@@ -19,7 +19,7 @@ import adp_common as common
 def parser():
     root = common.Parser(prog="adp product")
     commands = root.add_subparsers(dest="verb", required=True, parser_class=common.Parser)
-    for name in ("list", "create", "show", "history", "update", "lifecycle", "sources", "source-bind", "source-bindings"):
+    for name in ("list", "create", "show", "history", "update", "lifecycle", "sources", "source-bind", "source-bindings", "source-verify", "source-session", "source-discover", "source-operation", "source-apply"):
         command = commands.add_parser(name)
         command.add_argument("--json", action="store_true")
         if name == "list":
@@ -36,7 +36,7 @@ def parser():
             selection.add_argument("--existing-project")
             command.add_argument("--owner")
             command.add_argument("--team")
-        if name in ("show", "history", "update", "lifecycle", "sources", "source-bind", "source-bindings"):
+        if name in ("show", "history", "update", "lifecycle", "sources", "source-bind", "source-bindings", "source-verify", "source-session", "source-discover", "source-operation", "source-apply"):
             command.add_argument("--product", required=True)
             command.add_argument("--project", required=True)
         if name == "show":
@@ -53,16 +53,25 @@ def parser():
             command.add_argument("--resource-cursor")
         if name == "source-bind":
             command.add_argument("--input", required=True)
+        if name == "source-verify":
+            command.add_argument("--binding", required=True)
+        if name in ("source-session", "source-discover", "source-apply"):
+            command.add_argument("--session", required=name != "source-session")
+        if name == "source-discover":
+            command.add_argument("--binding", action="append", required=True)
+            command.add_argument("--cursor")
+        if name in ("source-operation", "source-apply"):
+            command.add_argument("--operation", required=True)
         if name == "update":
             command.add_argument("--input", required=True)
         if name == "lifecycle":
             command.add_argument("--action", choices=("archive", "restore"), required=True)
             command.add_argument("--reason", required=True)
             command.add_argument("--yes", action="store_true")
-        if name in ("create", "update", "lifecycle", "source-bind"):
-            command.add_argument("--idempotency-key", required=True)
-        if name in ("update", "lifecycle", "source-bind"):
-            command.add_argument("--revision", type=int, required=True)
+        if name in ("create", "update", "lifecycle", "source-bind", "source-verify", "source-session", "source-discover", "source-apply"):
+            command.add_argument("--idempotency-key", required=name != "source-session")
+        if name in ("update", "lifecycle", "source-bind", "source-verify", "source-session", "source-discover", "source-apply"):
+            command.add_argument("--revision", type=int, required=name != "source-session")
     projects = commands.add_parser("project")
     actions = projects.add_subparsers(dest="project_verb", required=True, parser_class=common.Parser)
     for name in ("list", "bindings", "bind", "update", "unbind"):
@@ -192,6 +201,24 @@ def validate_budget_selection(result, args):
         raise common.CliError("Project budget response does not match the selected Product and Project.", "invalid_response")
 
 
+def require_operation(result, args, kind):
+    if not isinstance(result, dict) or result.get("id") != args.operation or result.get("kind") != kind or result.get("product_id") != args.product or result.get("project_id") != args.project:
+        raise common.CliError("Operation readback does not match the selected Product, Project and operation.", "invalid_response")
+    return result
+
+
+def verify_applied_refs(result, profile):
+    if not isinstance(result, dict) or not isinstance(profile, dict):
+        raise common.CliError("Saved Profile readback is unavailable.", "invalid_response")
+    for proof in result.get("applied", []):
+        path = proof.get("paths", [])
+        if len(path) != 1 or not path[0].startswith("/configuration/"):
+            raise common.CliError("Applied source reference has an invalid Profile path.", "invalid_response")
+        section, field = path[0].removeprefix("/configuration/").split("/", 1)
+        if proof.get("source_refs") != profile.get("configuration", {}).get(section, {}).get(field):
+            raise common.CliError("Saved Profile does not match the applied source reference.", "invalid_response")
+
+
 def execute(args, client):
     path = "/v1/products"
     command = "product " + args.verb
@@ -269,23 +296,72 @@ def execute(args, client):
             available = {kind for source in result.get("items", []) for kind in source.get("capabilities", [])}
             result["next_prerequisites"] = [
                 f"{kind.capitalize()} adapter unavailable for these connections; connect a supported existing source when available."
-                for kind in ("pipeline", "support") if kind not in available
+                for kind, alternatives in (("pipeline", ("pipeline", "ci_job")), ("support", ("support", "incident_service")))
+                if not any(option in available for option in alternatives)
             ]
             if args.connection_id is not None:
                 for source in result.get("items", []):
                     if source.get("coverage") == "partial":
                         source["next_prerequisite"] = (
                             "Choose only a discovered native ID; other regions and pipeline/support adapters are not covered."
+                            if source.get("provider") == "aws" else
+                            "Choose only a discovered native ID from the current page; load more pages for additional coverage."
                         )
                     elif source.get("coverage") == "unavailable":
                         source["next_prerequisite"] = (
-                            "Verify the selected connection or wait for a supported adapter; Product save remains available."
+                            "Verify the selected connection or retry discovery; Product save remains available."
                         )
         elif args.verb == "source-bind":
             headers = mutation_headers(args)
             body = input_body(args.input)
             common.ensure_can_mutate("product.update", request=client.request)
             result = client.request("POST", path + "/bindings", body, extra_headers=headers)
+        elif args.verb == "source-verify":
+            headers = mutation_headers(args)
+            common.ensure_can_mutate("product.update", request=client.request)
+            result = client.request("POST", path + "/bindings/" + identifier(args.binding) + "/verify", extra_headers=headers)
+        elif args.verb == "source-session":
+            session_path = path + "/onboarding-sessions"
+            if args.session:
+                if args.idempotency_key or args.revision is not None:
+                    usage("--revision and --idempotency-key are only for starting a session.")
+                result = client.request("GET", session_path + "/" + identifier(args.session))
+            else:
+                if args.idempotency_key is None or args.revision is None:
+                    usage("Starting a session requires --revision and --idempotency-key.")
+                headers = mutation_headers(args)
+                common.ensure_can_mutate("product.update", request=client.request)
+                result = client.request("POST", session_path, {"mode": "direct", "selected_binding_ids": []}, extra_headers=headers)
+        elif args.verb == "source-operation":
+            result = client.request("GET", path + "/operations/" + identifier(args.operation))
+        elif args.verb == "source-discover":
+            headers = mutation_headers(args)
+            if len(args.binding) > 10 or len(set(args.binding)) != len(args.binding):
+                usage("Select between 1 and 10 distinct --binding IDs.")
+            session_path = path + "/onboarding-sessions/" + identifier(args.session)
+            session = client.request("GET", session_path)
+            if session.get("id") != args.session or session.get("revision") != args.revision or session.get("state") not in ("open", "waiting_external"):
+                raise common.CliError("Read the current open session and Profile revision before discovery.", "stale_revision")
+            for binding in args.binding:
+                identifier(binding)
+            body = {"binding_ids": args.binding, "adapter": "devlake"}
+            if args.cursor is not None:
+                body["cursor"] = identifier(args.cursor)
+            common.ensure_can_mutate("product.update", request=client.request)
+            result = client.request("POST", session_path + "/discoveries", body, extra_headers=headers)
+        elif args.verb == "source-apply":
+            headers = mutation_headers(args)
+            operation_path = path + "/operations/" + identifier(args.operation)
+            discovery = require_operation(client.request("GET", operation_path), args, "discoverSources")
+            if discovery.get("state") != "succeeded" or discovery.get("coverage") not in ("complete", "partial") or discovery.get("cursor"):
+                raise common.CliError("Discovery is incomplete or unavailable; read its operation before applying.", "dependency_pending", 4)
+            common.ensure_can_mutate("product.update", request=client.request)
+            result = client.request("POST", path + "/onboarding-sessions/" + identifier(args.session) + "/source-enrichment",
+                                    {"operation_id": args.operation}, extra_headers=headers)
+            profile = client.request("GET", path)
+            if profile.get("revision") != result.get("revision"):
+                raise common.CliError("Saved Profile revision does not match the apply receipt.", "invalid_response")
+            verify_applied_refs(result, profile)
         elif args.verb == "history":
             if not 1 <= args.limit <= 100:
                 usage("--limit must be between 1 and 100.")

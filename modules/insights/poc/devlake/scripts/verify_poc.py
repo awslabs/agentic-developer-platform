@@ -134,7 +134,7 @@ def verify():
             if (schema["upstream_revision"] != lock["upstream"]["revision"] or
                     schema["raw"]["table_rule"] != "_raw_{table}" or
                     schema["raw"]["scope_rule"] != "_raw_{plugin}_scopes" or
-                    schema["raw"]["allowed_plugins"] != ["github", "jira"] or
+                    schema["raw"]["allowed_plugins"] != ["github", "jira", "slack", "sonarqube", "jenkins", "argocd", "gitlab", "pagerduty", "linear"] or
                     schema["raw"]["raw_collector_runtime_ddl"] is not False or
                     schema["raw"]["patch"] not in [patch["path"] for patch in lock["patches"]] or
                     schema["schema_version"] != 2 or schema["staging"]["status"] != "ready" or

@@ -88,3 +88,51 @@ func TestDisabledNeverReadsAuthority(t *testing.T) {
 		}
 	}
 }
+func TestAdmitExpandedSourcesRequiresCurrentScopedGrants(t *testing.T) {
+	t.Setenv("FEATURE_DEVLAKE_CONNECTORS_ENABLED", "true")
+	t.Setenv("DEVLAKE_COLLECTION_ENABLED", "true")
+	now := time.Now()
+	digest := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	providers := []string{"sonarqube", "jenkins", "argocd", "gitlab", "pagerduty", "linear", "slack"}
+	job := fixtureJob(now)
+	for _, provider := range providers {
+		source := job.Sources[0]
+		source.Tool = provider
+		source.Scope = provider + "-native-scope"
+		source.BindingID = provider + "-binding"
+		source.GrantID = provider + "-grant"
+		job.Sources = append(job.Sources, source)
+	}
+	for _, scenario := range []struct {
+		name string
+		edit func(*Job, *fixtureAuthority)
+		want error
+	}{
+		{"all current", func(*Job, *fixtureAuthority) {}, nil},
+		{"single expanded scope", func(job *Job, _ *fixtureAuthority) { job.Sources = job.Sources[2:3] }, nil},
+		{"foreign tenant", func(job *Job, _ *fixtureAuthority) { job.Sources[2].TenantID = "foreign" }, ErrUnauthorized},
+		{"foreign project", func(job *Job, _ *fixtureAuthority) { job.Sources[2].ProjectID = "foreign" }, ErrUnauthorized},
+		{"foreign cell", func(job *Job, _ *fixtureAuthority) { job.Sources[2].CellID = "foreign" }, ErrUnauthorized},
+		{"wrong consumer", func(job *Job, _ *fixtureAuthority) { job.Sources[2].Consumer = "foreign" }, ErrUnauthorized},
+		{"duplicate provider", func(job *Job, _ *fixtureAuthority) { job.Sources[3].Tool = job.Sources[2].Tool }, ErrUnauthorized},
+		{"extra provider", func(job *Job, _ *fixtureAuthority) { job.Sources = append(job.Sources, job.Sources[2]) }, ErrUnauthorized},
+		{"unsupported provider", func(job *Job, _ *fixtureAuthority) { job.Sources[2].Tool = "unknown" }, ErrUnauthorized},
+		{"missing grant", func(job *Job, _ *fixtureAuthority) { job.Sources[2].GrantID = "" }, ErrUnauthorized},
+		{"stale generation", func(_ *Job, authority *fixtureAuthority) { authority.wrong = true }, ErrUnauthorized},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			selected := job
+			selected.Sources = append([]Source(nil), job.Sources...)
+			authority := &fixtureAuthority{}
+			migration := &fixtureMigration{}
+			scenario.edit(&selected, authority)
+			err := Admit(context.Background(), selected, authority, migration, digest, now)
+			if !errors.Is(err, scenario.want) && (scenario.want != nil || err != nil) {
+				t.Fatalf("admission: %v, want %v", err, scenario.want)
+			}
+			if scenario.want == nil && (authority.reads != len(selected.Sources) || migration.reads != 1) {
+				t.Fatalf("authority reads %d, migration reads %d", authority.reads, migration.reads)
+			}
+		})
+	}
+}

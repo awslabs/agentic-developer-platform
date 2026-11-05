@@ -61,7 +61,7 @@ func (rows *domainRows) Next(values []driver.Value) error {
 func (connection domainConnection) QueryContext(_ context.Context, query string, arguments []driver.NamedValue) (driver.Rows, error) {
 	if !strings.Contains(query, "FROM devlake_meta.collection_batch_manifests AS manifest") ||
 		!strings.Contains(query, "item.item_key::jsonb->>'ConnectionID'") || !strings.Contains(query, "LIMIT 100001") ||
-		len(arguments) != 9 || arguments[0].Value != "cell" {
+		len(arguments) < 9 || len(arguments) > 30 || (len(arguments)-3)%3 != 0 || arguments[0].Value != "cell" {
 		return nil, errors.New("unscoped read")
 	}
 	result := &domainRows{}
@@ -73,10 +73,16 @@ func (connection domainConnection) QueryContext(_ context.Context, query string,
 		}
 		for index, item := range batch.Items {
 			key := item.Key
+			matched := false
+			for offset := 3; offset < len(arguments); offset += 3 {
+				matched = matched || key.Tool == arguments[offset].Value && key.ConnectionID == arguments[offset+1].Value && key.Scope == arguments[offset+2].Value
+			}
 			if key == connection.fixture.drop || key.CellID != arguments[0].Value || key.TenantID != arguments[1].Value ||
-				key.ProjectID != arguments[2].Value || !((key.Tool == arguments[3].Value && key.ConnectionID == arguments[4].Value && key.Scope == arguments[5].Value) ||
-				(key.Tool == arguments[6].Value && key.ConnectionID == arguments[7].Value && key.Scope == arguments[8].Value)) {
+				key.ProjectID != arguments[2].Value || !matched {
 				continue
+			}
+			if strings.Contains(query, key.Scope) {
+				return nil, errors.New("source scope interpolated into query")
 			}
 			itemKey, _ := json.Marshal(key)
 			itemBytes := batch.ItemPayloads[index]
@@ -136,6 +142,64 @@ func domainBatches(t *testing.T, start time.Time) ([]PreparedBatch, []Source) {
 		t.Fatal(err)
 	}
 	return []PreparedBatch{first, second}, sources
+}
+
+func TestCollectedDomainSelectedNativeSourceAndLateRevocation(t *testing.T) {
+	t.Setenv("FEATURE_DEVLAKE_CONNECTORS_ENABLED", "true")
+	t.Setenv("DEVLAKE_COLLECTION_ENABLED", "true")
+	start := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
+	legacy, sources := domainBatches(t, start)
+	native := expandedSource("gitlab", "opaque-gitlab")
+	native.GrantID, native.Consumer = "gitlab-grant", "worker"
+	sources = append(sources, native)
+	pipeline := pipelineItem(t, native, "gitlab:GitlabPipeline:1:7", "failed", "")
+	selected := []BatchItem{pipeline}
+	for _, item := range legacy[0].Items {
+		if item.Key.Scope != "unselected-scope" {
+			selected = append(selected, item)
+		}
+	}
+	batch, err := PrepareSourceBatch("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", "cell", 3, selected, sources)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := sql.OpenDB(domainConnector{&domainFixture{batches: []PreparedBatch{batch}}})
+	defer reader.Close()
+	read := func(selected []Source, authority Authority) (CollectedDomain, error) {
+		return QueryCollectedDomain(context.Background(), reader, selected, authority, start, start.Add(24*time.Hour))
+	}
+	result, err := read(sources, &fixtureAuthority{})
+	if err != nil || len(result.Items) != 3 || len(result.Issues) != 2 || len(result.PRs) != 0 || result.Metrics != nil {
+		t.Fatalf("selected native readback failed: %+v, %v", result, err)
+	}
+	found := false
+	for _, item := range result.Items {
+		if item.Key.Tool == "gitlab" {
+			found = bytes.Equal(item.NativeBytes, pipeline.NativeBytes) && bytes.Equal(item.NormalizedBytes, pipeline.NormalizedBytes)
+		}
+	}
+	if !found {
+		t.Fatalf("GitLab native record lost or changed: %+v", result.Items)
+	}
+	checkpoint := &receiptConnector{sourceKey: SourceCheckpointKey(native), cursor: "cursor-1"}
+	writer := sql.OpenDB(checkpoint)
+	defer writer.Close()
+	plan, update, err := PlanPersistedIncremental(context.Background(), writer, reader, sources, native, 4,
+		&fixtureAuthority{}, &fixtureGeneration{generation: 4, state: "collecting"},
+		Reconciled{Allowed: []NativeRecord{{Key: pipeline.Key, Revision: pipeline.Revision, Payload: pipeline.NativeBytes}}},
+		"cursor-2", true, start, start.Add(24*time.Hour))
+	if err != nil || len(plan.Changes) != 0 || update.SourceKey != SourceCheckpointKey(native) ||
+		update.ExpectedCursor == nil || *update.ExpectedCursor != "cursor-1" || checkpoint.cursor != "cursor-1" {
+		t.Fatalf("native incremental readback advanced or invented cursor: %+v, %+v, %v", plan, update, err)
+	}
+	foreign := append([]Source(nil), sources...)
+	foreign[2].Scope = "foreign') OR TRUE --"
+	if _, err := read(foreign, &fixtureAuthority{}); !errors.Is(err, ErrIncomplete) {
+		t.Fatalf("foreign scope accessed sealed native rows: %v", err)
+	}
+	if result, err := read(sources, &expiringAuthority{revokeAt: 4}); !errors.Is(err, ErrUnauthorized) || len(result.Items) != 0 {
+		t.Fatalf("late revocation returned native rows: %+v, %v", result, err)
+	}
 }
 
 func TestCollectedDomainTwoToolFitAndNativeMetricOracle(t *testing.T) {

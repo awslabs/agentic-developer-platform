@@ -15,6 +15,7 @@ from src.internal.connector_context_routes import ResolveContextInput, _authoriz
 from src.internal.connector_work_authority import get_connector_work_authorizer
 from src.internal.l5_product_routes import service_actor
 from src.product_onboarding.routes import fingerprint, preconditions
+from src.product_onboarding.source_discovery import connector_credential
 from src.products.models import ConnectorCell, ConnectorCollectionGrant, ConnectorOperationContext, ProductOperation, ProductSourceBinding
 from src.products.routes import scoped_product
 from src.products.source_routes import binding_view, connection_access
@@ -25,6 +26,17 @@ from src.shared.schemas.auth import TokenContext
 
 router = APIRouter(tags=["collection-jobs"])
 LEASE = timedelta(seconds=120)
+COLLECTION_KINDS = {
+    "github": "repository",
+    "jira": "tracker",
+    "gitlab": "repository",
+    "sonarqube": "quality_project",
+    "jenkins": "ci_job",
+    "argocd": "deployment_application",
+    "pagerduty": "incident_service",
+    "linear": "tracker_team",
+    "slack": "communication_channel",
+}
 
 
 class CollectionJobInput(BaseModel):
@@ -115,14 +127,23 @@ async def create_job(
             or binding.generation != grant.binding_generation
             or binding.unlinked_at is not None
             or binding_view(binding, True)["status"] != "healthy"
-            or await connection_access(db, actor, binding, lock=True) is None
         ):
             raise HTTPException(409, detail={"code": "stale_source"})
-        if not (
-            (binding.provider == "github" and binding.kind == "repository" and binding.installation_id)
-            or (binding.provider == "jira" and binding.kind == "tracker" and binding.credential_id)
+        connection = await connection_access(db, actor, binding, lock=True)
+        if connection is None:
+            raise HTTPException(409, detail={"code": "stale_source"})
+        if binding.kind != COLLECTION_KINDS.get(binding.provider) or not (
+            (binding.provider == "github" and binding.installation_id and not binding.credential_id)
+            or (binding.provider == "jira" and binding.credential_id and not binding.installation_id)
+            or (binding.provider not in ("github", "jira") and binding.credential_id and not binding.installation_id)
         ):
             raise HTTPException(422, detail={"code": "unsupported_collection_source"})
+        if binding.provider not in ("github", "jira"):
+            if not connector_credential(binding.provider, connection) or (
+                binding.provider == "gitlab"
+                and (not binding.native_id.isdecimal() or int(binding.native_id) < 1 or str(int(binding.native_id)) != binding.native_id)
+            ):
+                raise HTTPException(422, detail={"code": "unsupported_collection_source"})
         reference = {
             "tenant_id": actor.org_id,
             "project_id": project_id,
@@ -135,11 +156,7 @@ async def create_job(
             raise HTTPException(409, detail={"code": "stale_source"})
         selected.append((grant, binding, reference))
     first = selected[0][0]
-    if (
-        selected[1][0].cell_id != first.cell_id
-        or selected[1][0].consumer != first.consumer
-        or {row[1].provider for row in selected} != {"github", "jira"}
-    ):
+    if selected[1][0].cell_id != first.cell_id or selected[1][0].consumer != first.consumer or len({row[1].provider for row in selected}) != 2:
         raise HTTPException(422, detail={"code": "invalid_collection_selection"})
     cell = await db.get(ConnectorCell, (actor.org_id, first.cell_id), with_for_update=True, populate_existing=True)
     if cell is None or cell.state != "active" or cell.project_id != project_id or cell.workload_id != first.consumer:

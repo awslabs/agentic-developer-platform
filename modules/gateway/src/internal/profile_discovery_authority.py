@@ -9,6 +9,7 @@ from datetime import UTC
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.auth.atlassian_system_routes import adapter_read, current_system
@@ -17,13 +18,13 @@ from src.internal.l5_product_routes import service_actor
 from src.internal.service_authorization import service_tenant
 from src.product_onboarding.discovery import PAGE_LIMIT, connection_fence, connector_enabled, safe_candidate, valid_page
 from src.product_onboarding.routes import scoped_session
-from src.product_onboarding.source_discovery import github_resources
+from src.product_onboarding.source_discovery import DEVLAKE_CREDENTIAL_TYPES, connector_credential, github_resources
 from src.products.jira_context_contract import jira_board_in_project
 from src.products.models import ProductOperation, ProductSourceBinding
 from src.products.source_routes import binding_view, collection_connection_access
 from src.shared.database import get_db
 from src.shared.models.base import utcnow
-from src.shared.models.vault import ChannelTenantMap, UserCredential
+from src.shared.models.vault import ChannelTenantMap, UserCredential, UserIdentity
 
 router = APIRouter(prefix="/internal/v1/profile-discovery", tags=["internal-products"], dependencies=[Depends(verify_internal_or_irsa)])
 
@@ -116,7 +117,7 @@ async def resolve_profile_discovery_work(
         or binding.unlinked_at is not None
         or binding.generation != generations[receipt["index"]]
         or binding.status != "healthy"
-        or binding.provider not in ("github", "jira", "atlassian-mcp", "jenkins")
+        or binding.provider not in ("github", "jira", "atlassian-mcp", "jenkins", "sonarqube", "argocd", "gitlab", "pagerduty", "linear", "slack")
         or not isinstance(source_revisions[receipt["index"]], str)
         or not source_revisions[receipt["index"]]
         or (binding.observed or {}).get("source_revision") != source_revisions[receipt["index"]]
@@ -135,6 +136,10 @@ async def resolve_profile_discovery_work(
         _refuse()
     connection = await collection_connection_access(db, owner, binding, body.product_id, lock=True)
     if connection is None or binding_view(binding, True, now)["status"] != "healthy":
+        _refuse()
+    if binding.provider in DEVLAKE_CREDENTIAL_TYPES and (
+        not isinstance(connection, UserCredential) or not connector_credential(binding.provider, connection)
+    ):
         _refuse()
     revision = hashlib.sha256(json.dumps([str(value) for value in connection_fence(connection)], separators=(",", ":")).encode()).hexdigest()
     if fences[receipt["index"]] != revision:
@@ -155,6 +160,74 @@ async def resolve_profile_discovery_work(
         "cursor": body.cursor,
         "limit": PAGE_LIMIT,
     }
+
+
+class ProviderPageWork(ResolveProfileWork):
+    method: str
+    path: str
+    query: dict[str, list[str]] | None = None
+    body: dict | None = None
+
+
+async def gitlab_personal_identity(db, tenant_id, operation_id, namespace, instance):
+    if not namespace.startswith("user:"):
+        return True
+    operation = await db.get(ProductOperation, (tenant_id, operation_id), populate_existing=True)
+    linked = await db.scalar(
+        select(UserIdentity.id).where(
+            UserIdentity.org_id == tenant_id,
+            UserIdentity.user_id == operation.actor_id,
+            UserIdentity.provider == "gitlab",
+            UserIdentity.provider_user_id == instance + "#" + namespace.removeprefix("user:"),
+            UserIdentity.verified_at.is_not(None),
+        )
+    )
+    return linked is not None
+
+
+@router.post("/provider-page", operation_id="readProfileProviderPage")
+async def read_profile_provider_page(body: ProviderPageWork, request: Request, db: AsyncSession = Depends(get_db)):
+    from src.auth.vault_routes import get_secrets_manager
+    from src.product_onboarding.expanded_provider import PROVIDERS, expected, material, read
+
+    work = await resolve_profile_discovery_work(
+        ResolveProfileWork.model_validate(body.model_dump(exclude={"method", "path", "query", "body"})), request, db
+    )
+    if work["provider"] not in PROVIDERS or work["installation"]:
+        _refuse()
+    binding = await db.get(ProductSourceBinding, (body.tenant_id, body.binding_id), populate_existing=True)
+    pinned_selection = selection_pin(binding)
+    method, path, query, payload = expected(work["provider"], binding.namespace, body.cursor, body.limit)
+    if (body.method, body.path, body.query or {}, body.body) != (method, path, query, payload):
+        _refuse()
+    credential = await db.get(UserCredential, work["connection_id"], populate_existing=True)
+    if credential is None or credential.id != binding.credential_id or not isinstance((binding.observed or {}).get("credential_version"), str):
+        _refuse()
+    secrets = get_secrets_manager()
+    personal_instance = None
+    if work["provider"] == "gitlab" and binding.namespace.startswith("user:"):
+        base, _, _ = await material(credential, secrets, expected_version=binding.observed["credential_version"])
+        personal_instance = base.removesuffix("/api/v4")
+        if not await gitlab_personal_identity(db, body.tenant_id, body.operation_id, binding.namespace, personal_instance):
+            _refuse()
+    data, headers, _ = await read(credential, secrets, method, path, query, payload, expected_version=binding.observed["credential_version"])
+    await db.rollback()
+    db.expire_all()
+    current = await resolve_profile_discovery_work(
+        ResolveProfileWork.model_validate(body.model_dump(exclude={"method", "path", "query", "body"})), request, db
+    )
+    binding = await db.get(ProductSourceBinding, (body.tenant_id, body.binding_id), populate_existing=True)
+    if (
+        current != work
+        or binding is None
+        or selection_pin(binding) != pinned_selection
+        or (
+            personal_instance is not None
+            and not await gitlab_personal_identity(db, body.tenant_id, body.operation_id, binding.namespace, personal_instance)
+        )
+    ):
+        _refuse()
+    return {"contract_version": 1, "work": work, "data": data, "headers": headers}
 
 
 @router.post("/jenkins-page", operation_id="readProfileJenkinsPage")

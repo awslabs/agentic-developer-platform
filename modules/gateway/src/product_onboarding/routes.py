@@ -525,6 +525,7 @@ async def discover_sources(
         connector_enabled,
         progress,
         run_attempt,
+        valid_page,
     )
     from src.products.models import ProductSourceBinding
     from src.products.source_routes import (
@@ -587,6 +588,7 @@ async def discover_sources(
             parent is None
             or parent.actor_id != member.id
             or parent.operation != "discoverSources"
+            or parent.product_id != product_id
             or parent.session_id != session_id
             or parent.project_id != project_id
             or parent.request.get("binding_ids") != request.binding_ids
@@ -619,7 +621,17 @@ async def discover_sources(
         bindings.append(binding)
         if request.adapter == "devlake":
             connection = await collection_connection_access(db, actor, binding, product_id)
-            if connection is None or binding.provider not in ("github", "atlassian-mcp", "jenkins"):
+            if connection is None or binding.provider not in (
+                "github",
+                "atlassian-mcp",
+                "jenkins",
+                "sonarqube",
+                "argocd",
+                "gitlab",
+                "pagerduty",
+                "linear",
+                "slack",
+            ):
                 raise HTTPException(404, detail={"code": "not_found"})
             source_revision = (binding.observed or {}).get("source_revision")
             if binding_view(binding, True)["status"] != "healthy" or not isinstance(source_revision, str) or not source_revision:
@@ -631,6 +643,20 @@ async def discover_sources(
         raise HTTPException(400, detail={"code": "invalid_cursor"})
     if parent is not None and request.adapter == "devlake" and parent.request.get("source_revisions") != source_revisions:
         raise HTTPException(400, detail={"code": "invalid_cursor"})
+    if parent is not None and request.adapter == "devlake":
+        receipt = parent.receipt
+        index = receipt.get("index")
+        if (
+            parent.expected_revision != expected_revision
+            or parent.request.get("consumer") != configured_devlake()[1]
+            or parent.state not in ("running", "succeeded")
+            or (parent.state == "running" and parent.lease_until is None)
+            or receipt.get("coverage") not in ("partial", "unavailable")
+            or type(index) is not int
+            or not 0 <= index < len(bindings)
+            or not valid_page(receipt.get("page"), bindings[index])
+        ):
+            raise HTTPException(400, detail={"code": "invalid_cursor"})
     if parent is not None and parent.request.get("generations") != [binding.generation for binding in bindings]:
         raise HTTPException(400, detail={"code": "invalid_cursor"})
     operation = ProductOperation(

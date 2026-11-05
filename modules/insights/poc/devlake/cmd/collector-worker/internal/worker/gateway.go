@@ -189,10 +189,15 @@ func (gateway *Gateway) Admit(ctx context.Context, tenant, jobID, claimKey strin
 	if err := gateway.call(ctx, "POST", gateway.JobPath+"/claim", map[string]string{"claim_key": claimKey}, &gateway.Claim); err != nil {
 		return collection.Job{}, err
 	}
-	if gateway.Claim.JobID != jobID || gateway.Claim.TenantID != tenant || gateway.Claim.AttemptID == "" || gateway.Claim.Fence < 1 || len(gateway.Claim.Contexts) != 2 {
+	if gateway.Claim.JobID != jobID || gateway.Claim.TenantID != tenant || gateway.Claim.AttemptID == "" || gateway.Claim.Fence < 1 || len(gateway.Claim.Contexts) < 1 || len(gateway.Claim.Contexts) > 9 {
 		return collection.Job{}, ErrWork
 	}
 	job := collection.Job{Cutoff: gateway.Claim.Cutoff, PageSize: gateway.Claim.PageSize, PageLimit: gateway.Claim.PageLimit}
+	scopeKinds := map[string]string{
+		"github": "repository", "jira": "tracker", "sonarqube": "quality_project", "jenkins": "ci_job",
+		"argocd": "deployment_application", "gitlab": "repository", "pagerduty": "incident_service",
+		"linear": "tracker_team", "slack": "communication_channel",
+	}
 	gateway.Contexts = make(map[collection.Source]SourceContext)
 	for _, requested := range gateway.Claim.Contexts {
 		var handle struct {
@@ -210,12 +215,19 @@ func (gateway *Gateway) Admit(ctx context.Context, tenant, jobID, claimKey strin
 			return collection.Job{}, ErrWork
 		}
 		selected := current.Selections[0]
-		if selected.TenantID != tenant || selected.ProjectID != current.ProjectID || selected.Revision == "" {
+		if selected.TenantID != tenant || selected.ProjectID != current.ProjectID || selected.Revision == "" ||
+			scopeKinds[current.Provider] == "" || selected.RecordType != scopeKinds[current.Provider] ||
+			selected.ConnectionID == "" || selected.RecordID == "" || current.CellID == "" ||
+			current.BindingID == "" || current.GrantID == "" || current.Consumer == "" ||
+			current.BindingRevision < 1 || current.SourceGeneration < 1 {
 			return collection.Job{}, ErrWork
 		}
 		source := collection.Source{Tool: current.Provider, TenantID: tenant, ProjectID: current.ProjectID, CellID: current.CellID,
 			ConnectionID: selected.ConnectionID, BindingID: current.BindingID, BindingGeneration: current.SourceGeneration,
 			BindingRevision: current.BindingRevision, GrantID: current.GrantID, Consumer: current.Consumer, Scope: selected.RecordID}
+		if _, duplicate := gateway.Contexts[source]; duplicate {
+			return collection.Job{}, ErrWork
+		}
 		current.Handle = handle.Handle
 		gateway.Contexts[source] = current
 		job.Sources = append(job.Sources, source)

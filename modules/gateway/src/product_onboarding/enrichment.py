@@ -13,6 +13,12 @@ DESTINATIONS = {
     ("jira", "tracker"): "/configuration/basic/trackers",
     ("atlassian-mcp", "tracker"): "/configuration/basic/trackers",
     ("jenkins", "ci_job"): "/configuration/advanced/pipelines",
+    ("sonarqube", "quality_project"): "/configuration/advanced/observability",
+    ("argocd", "deployment_application"): "/configuration/advanced/deployments",
+    ("gitlab", "repository"): "/configuration/basic/repositories",
+    ("pagerduty", "incident_service"): "/configuration/advanced/support",
+    ("linear", "tracker_team"): "/configuration/basic/trackers",
+    ("slack", "communication_channel"): "/configuration/basic/collaboration",
 }
 
 
@@ -50,6 +56,10 @@ async def selected_source_fact(db, actor, binding, item, coverage):
         return None
     fields = (candidate["kind"], candidate["namespace"], candidate["native_id"], candidate["name"])
     if candidate["kind"] == "ci_job":
+        fields += (candidate["full_name"],)
+    if binding.provider == "gitlab":
+        if candidate["kind"] != "repository" or not candidate.get("full_name"):
+            return None
         fields += (candidate["full_name"],)
     digest = hashlib.sha256("\x00".join(fields).encode()).hexdigest()
     if revision != f"observation-sha256:{digest}":

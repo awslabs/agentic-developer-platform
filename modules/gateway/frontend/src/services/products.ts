@@ -309,7 +309,7 @@ export const setFinancialsApplicabilityStep = (
 });
 
 export interface SourceResource {
-  kind: 'repository' | 'tracker' | 'document' | 'environment' | 'pipeline' | 'ci_job' | 'support';
+  kind: 'repository' | 'tracker' | 'document' | 'environment' | 'pipeline' | 'ci_job' | 'support' | 'quality_project' | 'deployment_application' | 'incident_service' | 'tracker_team' | 'communication_channel';
   namespace: string; native_id: string; name: string; source_revision: string;
   full_name?: string;
   repository_id?: string;
@@ -342,6 +342,12 @@ export const inspectProductPipelines = (productId: string, projectId: string, co
 
 export const listSourceBindings = (productId: string, projectId: string) =>
   apiClient.get<{ items: SourceBinding[] }>(`/v1${productPath(productId, projectId)}/bindings`);
+
+export const verifySourceBinding = (productId: string, projectId: string, bindingId: string, revision: number, receipt = productReceipt()) =>
+  apiClient.request<{ operation_id: string; status: string; coverage: string | null }>(
+    `/v1${productPath(productId, projectId)}/bindings/${encodeURIComponent(bindingId)}/verify`, {
+      method: 'POST', headers: { 'Idempotency-Key': receipt, 'If-Profile-Revision': String(revision) },
+    });
 
 export const bindProductSource = (productId: string, projectId: string, revision: number, selection: {
   kind: SourceResource['kind']; provider: string; namespace: string; native_id: string;

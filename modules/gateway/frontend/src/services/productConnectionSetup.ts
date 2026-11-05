@@ -1,13 +1,13 @@
 import { productPath } from './products';
 
-export type ConnectionService = 'github' | 'aws' | 'jira' | 'slack';
+export type ConnectionService = 'github' | 'aws' | 'jira' | 'slack' | 'sonarqube' | 'jenkins' | 'argocd' | 'gitlab' | 'pagerduty' | 'linear' | 'slack_profile';
 export type ProductConnectionContext = { productId: string; projectId: string };
 type Actor = { id?: string; orgId?: string } | null;
 const returnKey = 'adp_product_connection_return';
 const lifetime = 30 * 60 * 1000;
 
 export function isConnectionService(value: unknown): value is ConnectionService {
-  return typeof value === 'string' && ['github', 'aws', 'jira', 'slack'].includes(value);
+  return typeof value === 'string' && ['github', 'aws', 'jira', 'slack', 'sonarqube', 'jenkins', 'argocd', 'gitlab', 'pagerduty', 'linear', 'slack_profile'].includes(value);
 }
 
 /** Navigation only. Provider callbacks and connection APIs still verify authority. */

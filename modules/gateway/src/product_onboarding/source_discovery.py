@@ -24,6 +24,25 @@ _UNSAFE_TEXT = re.compile(
     r"|(?:token|password|secret|api[_-]?key)\s*[:=]\s*\S+)"
 )
 
+DEVLAKE_CREDENTIAL_TYPES = {
+    "jenkins": {"basic_auth"},
+    "sonarqube": {"api_key", "bearer"},
+    "argocd": {"bearer", "api_key"},
+    "gitlab": {"api_key", "bearer", "oauth_token"},
+    "pagerduty": {"api_key", "bearer"},
+    "linear": {"api_key", "bearer"},
+    "slack": {"oauth_token", "bearer"},
+}
+
+
+def connector_credential(provider, credential):
+    if credential.credential_type not in DEVLAKE_CREDENTIAL_TYPES[provider]:
+        return False
+    if provider == "slack":
+        scopes = (credential.scopes or {}).get("oauth_scopes", [])
+        return isinstance(scopes, list) and all(isinstance(scope, str) for scope in scopes) and {"channels:read", "groups:read"} <= set(scopes)
+    return True
+
 
 def safe_native(value, limit=512):
     return (
@@ -128,12 +147,12 @@ async def authorized_connections(db, actor):
         )
     for credential in credentials:
         provider = credential.provider or credential.service
-        if provider not in ("gitlab", "github", "aws", "jira", "jenkins"):
+        if provider not in ("gitlab", "github", "aws", "jira", "jenkins", "sonarqube", "argocd", "pagerduty", "linear", "slack"):
             continue
-        if provider == "jenkins":
+        if provider in ("jenkins", "sonarqube", "argocd", "pagerduty", "linear", "slack"):
             from src.product_onboarding.discovery import connector_enabled
 
-            if credential.credential_type != "basic_auth" or not await connector_enabled(db, actor.org_id):
+            if not connector_credential(provider, credential) or not await connector_enabled(db, actor.org_id):
                 continue
         expiry = credential.expires_at
         if expiry is not None and expiry.replace(tzinfo=expiry.tzinfo or UTC) <= utcnow():
@@ -145,13 +164,16 @@ async def authorized_connections(db, actor):
                     "provider": provider,
                     "label": safe_name(credential.label) or "[unavailable]",
                     "health": "unverified",
-                    "capabilities": ["ci_job"]
-                    if provider == "jenkins"
-                    else ["environment"]
-                    if provider == "aws"
-                    else ["tracker"]
-                    if provider == "jira"
-                    else ["repository"],
+                    "capabilities": {
+                        "jenkins": ["ci_job"],
+                        "sonarqube": ["quality_project"],
+                        "argocd": ["deployment_application"],
+                        "pagerduty": ["incident_service"],
+                        "linear": ["tracker_team"],
+                        "slack": ["communication_channel"],
+                        "aws": ["environment"],
+                        "jira": ["tracker"],
+                    }.get(provider, ["repository"]),
                 },
                 credential,
             )

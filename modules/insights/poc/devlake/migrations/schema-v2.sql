@@ -17,7 +17,14 @@ CREATE OR REPLACE FUNCTION devlake_meta.require_compatible_schema(
 BEGIN
     IF EXISTS (SELECT 1 FROM devlake_meta.schema_receipts
         WHERE cell_id <> expected_cell OR db_resource_id <> expected_resource
-           OR manifest_sha256 NOT IN (expected_digest, 'db902ed429de0cd914efe352bb192bab72bcb410b6441fef8a8e207d7554b8d6')
+           OR manifest_sha256 NOT IN (expected_digest, 'fb8dc9cce5f944bb0b4e089c0363bb4ef3c476081e248c2d85ca7160740c5424',
+                 '7d540b58c73101396f3d7035060d87345ec8e780f2d7a50551a3e4fc1010fdb1',
+                 '8425fcbb6dc3994b35cea6ca8ac2a1dd15b141f2695df460361022f90285a846',
+                 '39b8bd6176045459b68132f13e78e1b8f2dda12b8ec7d116c0689936f50daa56',
+                 '3f8cc17bfe276a19061bcccb576875ae0db3999f6eea5dd7ef1daf4d9b698dbf',
+                 '99db0aefb66490a76ce11d55ddc531c5b190b51c9ad65c773281584585df47f3',
+                 'db902ed429de0cd914efe352bb192bab72bcb410b6441fef8a8e207d7554b8d6',
+                 '063c5665b420f80b123d8580fc56fe7ca2d30b85454feb6053b3f65e8c5878ff')
            OR status <> 'applied') THEN
         RAISE EXCEPTION 'incompatible schema receipt' USING ERRCODE = '55000';
     END IF;
@@ -35,6 +42,42 @@ CREATE TABLE IF NOT EXISTS devlake_meta.collection_generations (
     state text NOT NULL CHECK (state IN ('collecting', 'sealed', 'cancelled')),
     updated_at timestamptz NOT NULL DEFAULT now()
 );
+CREATE TABLE IF NOT EXISTS devlake_meta.native_connections (
+    native_connection_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    cell_id text NOT NULL,
+    tenant_id text NOT NULL,
+    project_id text NOT NULL,
+    tool text NOT NULL,
+    source_connection_id text NOT NULL,
+    UNIQUE (cell_id, tenant_id, project_id, tool, source_connection_id),
+    UNIQUE (cell_id, native_connection_id)
+);
+CREATE OR REPLACE FUNCTION devlake_meta.native_connection(
+    requested_cell text, requested_tenant text, requested_project text,
+    requested_tool text, requested_connection text, requested_generation bigint
+) RETURNS bigint LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, devlake_meta AS $function$
+DECLARE assigned bigint;
+BEGIN
+    PERFORM 1 FROM devlake_meta.collection_generations
+    WHERE cell_id = requested_cell AND tenant_id = requested_tenant AND
+        project_id = requested_project AND generation = requested_generation AND
+        state = 'collecting' FOR UPDATE;
+    IF NOT FOUND OR requested_tool NOT IN
+        ('sonarqube', 'jenkins', 'argocd', 'gitlab', 'pagerduty', 'linear', 'slack') OR
+        coalesce(requested_connection, '') = '' THEN
+        RAISE EXCEPTION 'native connection scope unavailable' USING ERRCODE = '42501';
+    END IF;
+    INSERT INTO devlake_meta.native_connections
+        (cell_id, tenant_id, project_id, tool, source_connection_id)
+    VALUES (requested_cell, requested_tenant, requested_project, requested_tool,
+        jsonb_build_array(requested_connection, requested_generation)::text)
+    ON CONFLICT (cell_id, tenant_id, project_id, tool, source_connection_id)
+    DO UPDATE SET source_connection_id = EXCLUDED.source_connection_id
+    RETURNING native_connection_id INTO assigned;
+    RETURN assigned;
+END;
+$function$;
 CREATE TABLE IF NOT EXISTS devlake_meta.collection_batch_manifests (
     batch_id uuid PRIMARY KEY,
     cell_id text NOT NULL,
@@ -199,7 +242,7 @@ BEGIN
             source_identity := supplied_source_key::jsonb;
             IF (source_identity->>'CellID', source_identity->>'TenantID', source_identity->>'ProjectID') IS DISTINCT FROM
                (requested_cell, active.tenant_id, active.project_id) OR
-               coalesce(source_identity->>'Tool', '') NOT IN ('github', 'jira') OR
+               coalesce(source_identity->>'Tool', '') NOT IN ('github', 'jira', 'sonarqube', 'jenkins', 'argocd', 'gitlab', 'pagerduty', 'linear', 'slack') OR
                coalesce(source_identity->>'ConnectionID', '') = '' OR coalesce(source_identity->>'Scope', '') = '' OR
                NOT EXISTS (SELECT 1 FROM jsonb_array_elements(checkpoints) WHERE value->>'source_key' = supplied_source_key) THEN
                 RAISE EXCEPTION 'invalid batch source coverage';
@@ -225,7 +268,7 @@ BEGIN
         IF jsonb_typeof(key) IS DISTINCT FROM 'object' OR
            (key->>'CellID', key->>'TenantID', key->>'ProjectID') IS DISTINCT FROM
            (requested_cell, active.tenant_id, active.project_id) OR
-           coalesce(key->>'Tool', '') NOT IN ('github', 'jira') OR
+           coalesce(key->>'Tool', '') NOT IN ('github', 'jira', 'sonarqube', 'jenkins', 'argocd', 'gitlab', 'pagerduty', 'linear', 'slack') OR
            coalesce(key->>'ConnectionID', '') = '' OR coalesce(key->>'Scope', '') = '' OR
            coalesce(key->>'Kind', '') = '' OR coalesce(key->>'NativeID', '') = '' OR
            coalesce(doc->>'PolicyVersion', '') = '' OR
@@ -238,8 +281,31 @@ BEGIN
             SELECT 1 FROM jsonb_array_elements_text(manifest->'SourceKeys') AS source(value)
             WHERE source.value::jsonb = key - 'Kind' - 'NativeID'
         ) THEN RAISE EXCEPTION 'item outside batch source coverage'; END IF;
+        IF coalesce(key->>'Tool', '') IN ('sonarqube', 'jenkins', 'argocd', 'gitlab', 'pagerduty', 'linear', 'slack') AND
+           coalesce(doc->>'RemovalReason', '') = '' THEN
+            IF NOT (manifest ? 'SourceKeys' AND manifest ? 'SourceBindings') OR
+               jsonb_typeof(doc->'RawDataOrigin') IS DISTINCT FROM 'object' OR
+               coalesce(doc->>'NativeConnectionID', '') = '' OR
+               left(coalesce(doc->'RawDataOrigin'->>'_raw_data_table', ''), length('_raw_' || (key->>'Tool') || '_')) <> '_raw_' || (key->>'Tool') || '_' OR
+               coalesce((doc->'RawDataOrigin'->>'_raw_data_id')::bigint, 0) <= 0 OR
+               coalesce(doc->'RawDataOrigin'->>'_raw_data_params', '') = '' OR
+               NOT EXISTS (
+                   SELECT 1 FROM devlake_meta.native_connections AS mapping
+                   WHERE mapping.cell_id = requested_cell AND mapping.tenant_id = active.tenant_id AND
+                         mapping.project_id = active.project_id AND mapping.tool = key->>'Tool' AND
+                         mapping.source_connection_id = jsonb_build_array(key->>'ConnectionID', requested_generation)::text AND
+                         mapping.native_connection_id::text = doc->>'NativeConnectionID' AND
+                         mapping.native_connection_id::text = coalesce(
+                             (doc->'RawDataOrigin'->>'_raw_data_params')::jsonb->>'connectionId',
+                             (doc->'RawDataOrigin'->>'_raw_data_params')::jsonb->>'ConnectionId')
+               ) OR
+               (doc->'Links' IS NOT NULL AND doc->'Links' NOT IN ('null'::jsonb, '[]'::jsonb)) THEN
+                RAISE EXCEPTION 'expanded native record requires scoped raw origin without inferred links';
+            END IF;
+        END IF;
         IF coalesce(doc->>'RemovalReason', '') <> '' THEN
             IF doc->>'RemovalReason' NOT IN ('policy_excluded', 'absent_in_complete_source') OR
+               doc->'RawDataOrigin' IS NOT NULL OR
                coalesce(doc->>'Revision', '') <> '' OR
                coalesce(octet_length(decode(doc->>'NativeBytes', 'base64')), 0) <> 0 OR
                coalesce(octet_length(decode(doc->>'NormalizedBytes', 'base64')), 0) <> 0 OR
@@ -361,6 +427,136 @@ CREATE TABLE IF NOT EXISTS public._raw_jira_api_boards (
 );
 
 CREATE TABLE IF NOT EXISTS public._raw_jira_api_issues (
+    "id" bigserial,
+    "params" varchar(255),
+    "data" bytea,
+    "url" text,
+    "input" json,
+    "created_at" timestamptz,
+    PRIMARY KEY ("id")
+);
+
+CREATE TABLE IF NOT EXISTS public._raw_slack_channel (
+    "id" bigserial,
+    "params" varchar(255),
+    "data" bytea,
+    "url" text,
+    "input" json,
+    "created_at" timestamptz,
+    PRIMARY KEY ("id")
+);
+
+CREATE TABLE IF NOT EXISTS public._raw_slack_channel_message (
+    "id" bigserial,
+    "params" varchar(255),
+    "data" bytea,
+    "url" text,
+    "input" json,
+    "created_at" timestamptz,
+    PRIMARY KEY ("id")
+);
+
+CREATE TABLE IF NOT EXISTS public._raw_sonarqube_api_projects (
+    "id" bigserial,
+    "params" varchar(255),
+    "data" bytea,
+    "url" text,
+    "input" json,
+    "created_at" timestamptz,
+    PRIMARY KEY ("id")
+);
+
+CREATE TABLE IF NOT EXISTS public._raw_sonarqube_api_issues (
+    "id" bigserial,
+    "params" varchar(255),
+    "data" bytea,
+    "url" text,
+    "input" json,
+    "created_at" timestamptz,
+    PRIMARY KEY ("id")
+);
+
+CREATE TABLE IF NOT EXISTS public._raw_jenkins_api_jobs (
+    "id" bigserial,
+    "params" varchar(255),
+    "data" bytea,
+    "url" text,
+    "input" json,
+    "created_at" timestamptz,
+    PRIMARY KEY ("id")
+);
+
+CREATE TABLE IF NOT EXISTS public._raw_jenkins_api_builds (
+    "id" bigserial,
+    "params" varchar(255),
+    "data" bytea,
+    "url" text,
+    "input" json,
+    "created_at" timestamptz,
+    PRIMARY KEY ("id")
+);
+
+CREATE TABLE IF NOT EXISTS public._raw_argocd_api_applications (
+    "id" bigserial,
+    "params" varchar(255),
+    "data" bytea,
+    "url" text,
+    "input" json,
+    "created_at" timestamptz,
+    PRIMARY KEY ("id")
+);
+
+CREATE TABLE IF NOT EXISTS public._raw_argocd_api_sync_operations (
+    "id" bigserial,
+    "params" varchar(255),
+    "data" bytea,
+    "url" text,
+    "input" json,
+    "created_at" timestamptz,
+    PRIMARY KEY ("id")
+);
+
+CREATE TABLE IF NOT EXISTS public._raw_gitlab_api_pipeline_details (
+    "id" bigserial,
+    "params" varchar(255),
+    "data" bytea,
+    "url" text,
+    "input" json,
+    "created_at" timestamptz,
+    PRIMARY KEY ("id")
+);
+
+CREATE TABLE IF NOT EXISTS public._raw_pagerduty_services (
+    "id" bigserial,
+    "params" varchar(255),
+    "data" bytea,
+    "url" text,
+    "input" json,
+    "created_at" timestamptz,
+    PRIMARY KEY ("id")
+);
+
+CREATE TABLE IF NOT EXISTS public._raw_pagerduty_incidents (
+    "id" bigserial,
+    "params" varchar(255),
+    "data" bytea,
+    "url" text,
+    "input" json,
+    "created_at" timestamptz,
+    PRIMARY KEY ("id")
+);
+
+CREATE TABLE IF NOT EXISTS public._raw_linear_teams (
+    "id" bigserial,
+    "params" varchar(255),
+    "data" bytea,
+    "url" text,
+    "input" json,
+    "created_at" timestamptz,
+    PRIMARY KEY ("id")
+);
+
+CREATE TABLE IF NOT EXISTS public._raw_linear_issues (
     "id" bigserial,
     "params" varchar(255),
     "data" bytea,
@@ -539,6 +735,432 @@ CREATE TABLE IF NOT EXISTS public._tool_jira_issues (
     PRIMARY KEY ("connection_id", "issue_id")
 );
 
+CREATE TABLE IF NOT EXISTS public._tool_slack_channels (
+    "created_at" timestamptz,
+    "updated_at" timestamptz,
+    "_raw_data_params" varchar(255),
+    "_raw_data_table" varchar(255),
+    "_raw_data_id" bigint,
+    "_raw_data_remark" text,
+    "connection_id" bigserial,
+    "scope_config_id" bigint,
+    "id" text,
+    "name" text,
+    "is_channel" boolean,
+    "is_group" boolean,
+    "is_im" boolean,
+    "is_mpim" boolean,
+    "is_private" boolean,
+    "created" bigint,
+    "is_archived" boolean,
+    "is_general" boolean,
+    "unlinked" bigint,
+    "name_normalized" text,
+    "is_shared" boolean,
+    "is_org_shared" boolean,
+    "is_pending_ext_shared" boolean,
+    "context_team_id" text,
+    "updated" bigint,
+    "creator" text,
+    "is_ext_shared" boolean,
+    "is_member" boolean,
+    "num_members" bigint,
+    PRIMARY KEY ("connection_id", "id")
+);
+
+CREATE TABLE IF NOT EXISTS public._tool_slack_channel_messages (
+    "created_at" timestamptz,
+    "updated_at" timestamptz,
+    "_raw_data_params" varchar(255),
+    "_raw_data_table" varchar(255),
+    "_raw_data_id" bigint,
+    "_raw_data_remark" text,
+    "connection_id" bigint,
+    "channel_id" text,
+    "ts" text,
+    "client_msg_id" text,
+    "type" text,
+    "subtype" text,
+    "thread_ts" text,
+    "user" text,
+    "text" text,
+    "team" text,
+    "reply_count" bigint,
+    "reply_users_count" bigint,
+    "latest_reply" text,
+    "is_locked" boolean,
+    "subscribed" boolean,
+    "parent_user_id" text,
+    PRIMARY KEY ("connection_id", "channel_id", "ts")
+);
+
+CREATE TABLE IF NOT EXISTS public._tool_sonarqube_projects (
+    "created_at" timestamptz,
+    "updated_at" timestamptz,
+    "_raw_data_params" varchar(255),
+    "_raw_data_table" varchar(255),
+    "_raw_data_id" bigint,
+    "_raw_data_remark" text,
+    "connection_id" bigserial,
+    "scope_config_id" bigint,
+    "project_key" varchar(500),
+    "name" varchar(500),
+    "qualifier" varchar(255),
+    "visibility" varchar(64),
+    "last_analysis_date" timestamptz,
+    "revision" varchar(128),
+    PRIMARY KEY ("connection_id", "project_key")
+);
+
+CREATE TABLE IF NOT EXISTS public._tool_sonarqube_issues (
+    "connection_id" bigint,
+    "issue_key" varchar(100),
+    "rule" varchar(255),
+    "severity" varchar(100),
+    "component" text,
+    "project_key" varchar(255),
+    "line" bigint,
+    "status" varchar(20),
+    "message" text,
+    "debt" bigint,
+    "effort" bigint,
+    "author" varchar(100),
+    "hash" varchar(100),
+    "tags" text,
+    "type" varchar(100),
+    "scope" varchar(255),
+    "start_line" bigint,
+    "end_line" bigint,
+    "start_offset" bigint,
+    "end_offset" bigint,
+    "creation_date" timestamptz,
+    "update_date" timestamptz,
+    "created_at" timestamptz,
+    "updated_at" timestamptz,
+    "_raw_data_params" varchar(255),
+    "_raw_data_table" varchar(255),
+    "_raw_data_id" bigint,
+    "_raw_data_remark" text,
+    PRIMARY KEY ("connection_id", "issue_key")
+);
+
+CREATE TABLE IF NOT EXISTS public._tool_sonarqube_issue_code_blocks (
+    "connection_id" bigint,
+    "id" text,
+    "issue_key" text,
+    "component" text,
+    "start_line" bigint,
+    "end_line" bigint,
+    "start_offset" bigint,
+    "end_offset" bigint,
+    "msg" text,
+    "created_at" timestamptz,
+    "updated_at" timestamptz,
+    "_raw_data_params" varchar(255),
+    "_raw_data_table" varchar(255),
+    "_raw_data_id" bigint,
+    "_raw_data_remark" text,
+    PRIMARY KEY ("connection_id", "id")
+);
+
+CREATE TABLE IF NOT EXISTS public._tool_sonarqube_issue_impacts (
+    "connection_id" bigint,
+    "issue_key" varchar(100),
+    "software_quality" varchar(255),
+    "severity" varchar(100),
+    "created_at" timestamptz,
+    "updated_at" timestamptz,
+    "_raw_data_params" varchar(255),
+    "_raw_data_table" varchar(255),
+    "_raw_data_id" bigint,
+    "_raw_data_remark" text,
+    PRIMARY KEY ("connection_id", "issue_key", "software_quality")
+);
+
+CREATE TABLE IF NOT EXISTS public._tool_jenkins_builds (
+    "created_at" timestamptz,
+    "updated_at" timestamptz,
+    "_raw_data_params" varchar(255),
+    "_raw_data_table" varchar(255),
+    "_raw_data_id" bigint,
+    "_raw_data_remark" text,
+    "connection_id" bigint,
+    "job_name" varchar(255),
+    "job_path" varchar(255),
+    "duration" decimal,
+    "full_name" varchar(255),
+    "estimated_duration" decimal,
+    "number" bigint,
+    "result" text,
+    "timestamp" bigint,
+    "start_time" timestamptz,
+    "type" varchar(255),
+    "class" varchar(255),
+    "triggered_by" varchar(255),
+    "building" boolean,
+    "has_stages" boolean,
+    PRIMARY KEY ("connection_id", "full_name")
+);
+
+CREATE TABLE IF NOT EXISTS public._tool_jenkins_build_commits (
+    "connection_id" bigint,
+    "build_name" varchar(255),
+    "commit_sha" varchar(255),
+    "branch" varchar(255),
+    "repo_url" varchar(255),
+    "number" bigint,
+    "created_at" timestamptz,
+    "updated_at" timestamptz,
+    "_raw_data_params" varchar(255),
+    "_raw_data_table" varchar(255),
+    "_raw_data_id" bigint,
+    "_raw_data_remark" text,
+    PRIMARY KEY ("connection_id", "build_name", "commit_sha")
+);
+
+CREATE TABLE IF NOT EXISTS public._tool_argocd_applications (
+    "created_at" timestamptz,
+    "updated_at" timestamptz,
+    "_raw_data_params" varchar(255),
+    "_raw_data_table" varchar(255),
+    "_raw_data_id" bigint,
+    "_raw_data_remark" text,
+    "connection_id" bigserial,
+    "scope_config_id" bigint,
+    "name" varchar(255),
+    "namespace" varchar(255),
+    "project" varchar(255),
+    "repo_url" varchar(500),
+    "path" varchar(255),
+    "target_revision" varchar(255),
+    "dest_server" varchar(255),
+    "dest_namespace" varchar(255),
+    "sync_status" varchar(100),
+    "health_status" varchar(100),
+    "created_date" timestamptz,
+    "summary_images" json,
+    PRIMARY KEY ("connection_id", "name")
+);
+
+CREATE TABLE IF NOT EXISTS public._tool_argocd_sync_operations (
+    "connection_id" bigint,
+    "application_name" varchar(255),
+    "deployment_id" bigint,
+    "revision" varchar(255),
+    "repo_url" varchar(500),
+    "kind" varchar(100),
+    "started_at" timestamptz,
+    "finished_at" timestamptz,
+    "phase" varchar(100),
+    "message" text,
+    "initiated_by" varchar(255),
+    "sync_status" varchar(100),
+    "health_status" varchar(100),
+    "resources_count" bigint,
+    "container_images" json,
+    "created_at" timestamptz,
+    "updated_at" timestamptz,
+    "_raw_data_params" varchar(255),
+    "_raw_data_table" varchar(255),
+    "_raw_data_id" bigint,
+    "_raw_data_remark" text,
+    PRIMARY KEY ("connection_id", "application_name", "deployment_id")
+);
+
+CREATE TABLE IF NOT EXISTS public._tool_argocd_revision_images (
+    "connection_id" bigint,
+    "application_name" varchar(255),
+    "revision" varchar(255),
+    "images" json,
+    "created_at" timestamptz,
+    "updated_at" timestamptz,
+    "_raw_data_params" varchar(255),
+    "_raw_data_table" varchar(255),
+    "_raw_data_id" bigint,
+    "_raw_data_remark" text,
+    PRIMARY KEY ("connection_id", "application_name", "revision")
+);
+
+CREATE TABLE IF NOT EXISTS public._tool_gitlab_pipelines (
+    "connection_id" bigint,
+    "gitlab_id" bigint,
+    "project_id" bigint,
+    "status" varchar(100),
+    "ref" varchar(255),
+    "sha" varchar(255),
+    "web_url" varchar(255),
+    "duration" bigint,
+    "queued_duration" decimal,
+    "gitlab_created_at" timestamptz,
+    "gitlab_updated_at" timestamptz,
+    "started_at" timestamptz,
+    "finished_at" timestamptz,
+    "coverage" text,
+    "type" varchar(255),
+    "environment" varchar(255),
+    "is_detail_required" boolean,
+    "source" text,
+    "created_at" timestamptz,
+    "updated_at" timestamptz,
+    "_raw_data_params" varchar(255),
+    "_raw_data_table" varchar(255),
+    "_raw_data_id" bigint,
+    "_raw_data_remark" text,
+    PRIMARY KEY ("connection_id", "gitlab_id")
+);
+
+CREATE TABLE IF NOT EXISTS public._devlake_subtask_states (
+    "plugin" varchar(255),
+    "subtask" varchar(255),
+    "params" varchar(255),
+    "prev_config" text,
+    "time_after" timestamptz,
+    "prev_started_at" timestamptz,
+    "created_at" timestamptz,
+    "updated_at" timestamptz,
+    PRIMARY KEY ("plugin", "subtask", "params")
+);
+
+CREATE TABLE IF NOT EXISTS public._tool_pagerduty_services (
+    "created_at" timestamptz,
+    "updated_at" timestamptz,
+    "_raw_data_params" varchar(255),
+    "_raw_data_table" varchar(255),
+    "_raw_data_id" bigint,
+    "_raw_data_remark" text,
+    "connection_id" bigserial,
+    "scope_config_id" bigint,
+    "id" text,
+    "url" text,
+    "name" text,
+    PRIMARY KEY ("connection_id", "id")
+);
+
+CREATE TABLE IF NOT EXISTS public._tool_pagerduty_incidents (
+    "created_at" timestamptz,
+    "updated_at" timestamptz,
+    "_raw_data_params" varchar(255),
+    "_raw_data_table" varchar(255),
+    "_raw_data_id" bigint,
+    "_raw_data_remark" text,
+    "connection_id" bigint,
+    "number" bigint,
+    "url" text,
+    "service_id" text,
+    "summary" text,
+    "status" text,
+    "urgency" text,
+    "priority" text,
+    "created_date" timestamptz,
+    "updated_date" timestamptz,
+    PRIMARY KEY ("connection_id", "number")
+);
+
+CREATE TABLE IF NOT EXISTS public._tool_pagerduty_assignments (
+    "created_at" timestamptz,
+    "updated_at" timestamptz,
+    "_raw_data_params" varchar(255),
+    "_raw_data_table" varchar(255),
+    "_raw_data_id" bigint,
+    "_raw_data_remark" text,
+    "connection_id" bigint,
+    "user_id" text,
+    "incident_number" bigint,
+    "assigned_at" timestamptz,
+    PRIMARY KEY ("user_id", "incident_number")
+);
+
+CREATE TABLE IF NOT EXISTS public._tool_pagerduty_users (
+    "created_at" timestamptz,
+    "updated_at" timestamptz,
+    "_raw_data_params" varchar(255),
+    "_raw_data_table" varchar(255),
+    "_raw_data_id" bigint,
+    "_raw_data_remark" text,
+    "connection_id" bigint,
+    "id" text,
+    "url" text,
+    "name" text,
+    PRIMARY KEY ("connection_id", "id")
+);
+
+CREATE TABLE IF NOT EXISTS public._tool_linear_teams (
+    "created_at" timestamptz,
+    "updated_at" timestamptz,
+    "_raw_data_params" varchar(255),
+    "_raw_data_table" varchar(255),
+    "_raw_data_id" bigint,
+    "_raw_data_remark" text,
+    "connection_id" bigserial,
+    "scope_config_id" bigint,
+    "team_id" varchar(255),
+    "name" varchar(255),
+    "key" varchar(255),
+    "description" text,
+    PRIMARY KEY ("connection_id", "team_id")
+);
+
+CREATE TABLE IF NOT EXISTS public._tool_linear_issues (
+    "connection_id" bigint,
+    "id" varchar(255),
+    "team_id" varchar(255),
+    "identifier" varchar(255),
+    "number" bigint,
+    "title" text,
+    "description" text,
+    "url" text,
+    "priority" bigint,
+    "priority_label" varchar(100),
+    "estimate" decimal,
+    "state_id" varchar(255),
+    "state_name" varchar(255),
+    "state_type" varchar(100),
+    "creator_id" varchar(255),
+    "assignee_id" varchar(255),
+    "cycle_id" varchar(255),
+    "parent_id" varchar(255),
+    "created_at" timestamptz,
+    "updated_at" timestamptz,
+    "started_at" timestamptz,
+    "completed_at" timestamptz,
+    "canceled_at" timestamptz,
+    "_raw_data_params" varchar(255),
+    "_raw_data_table" varchar(255),
+    "_raw_data_id" bigint,
+    "_raw_data_remark" text,
+    PRIMARY KEY ("connection_id", "id")
+);
+
+CREATE TABLE IF NOT EXISTS public._tool_linear_issue_labels (
+    "connection_id" bigint,
+    "issue_id" varchar(255),
+    "label_name" varchar(255),
+    "created_at" timestamptz,
+    "updated_at" timestamptz,
+    "_raw_data_params" varchar(255),
+    "_raw_data_table" varchar(255),
+    "_raw_data_id" bigint,
+    "_raw_data_remark" text,
+    PRIMARY KEY ("connection_id", "issue_id", "label_name")
+);
+
+CREATE TABLE IF NOT EXISTS public._tool_linear_accounts (
+    "connection_id" bigint,
+    "id" varchar(255),
+    "name" varchar(255),
+    "display_name" varchar(255),
+    "email" varchar(255),
+    "avatar_url" varchar(255),
+    "active" boolean,
+    "created_at" timestamptz,
+    "updated_at" timestamptz,
+    "_raw_data_params" varchar(255),
+    "_raw_data_table" varchar(255),
+    "_raw_data_id" bigint,
+    "_raw_data_remark" text,
+    PRIMARY KEY ("connection_id", "id")
+);
+
 CREATE TABLE IF NOT EXISTS public.repos (
     "id" varchar(255),
     "created_at" timestamptz,
@@ -654,6 +1276,214 @@ CREATE TABLE IF NOT EXISTS public.pull_requests (
     PRIMARY KEY ("id")
 );
 
+CREATE TABLE IF NOT EXISTS public.cq_projects (
+    "id" varchar(500),
+    "created_at" timestamptz,
+    "updated_at" timestamptz,
+    "_raw_data_params" varchar(255),
+    "_raw_data_table" varchar(255),
+    "_raw_data_id" bigint,
+    "_raw_data_remark" text,
+    "name" varchar(2000),
+    "qualifier" varchar(255),
+    "visibility" varchar(64),
+    "last_analysis_date" timestamptz,
+    "commit_sha" varchar(128),
+    PRIMARY KEY ("id")
+);
+
+CREATE TABLE IF NOT EXISTS public.cq_issues (
+    "id" varchar(255),
+    "created_at" timestamptz,
+    "updated_at" timestamptz,
+    "_raw_data_params" varchar(255),
+    "_raw_data_table" varchar(255),
+    "_raw_data_id" bigint,
+    "_raw_data_remark" text,
+    "rule" varchar(255),
+    "severity" varchar(100),
+    "component" text,
+    "project_key" varchar(500),
+    "line" bigint,
+    "status" varchar(20),
+    "message" text,
+    "debt" bigint,
+    "effort" bigint,
+    "commit_author_email" varchar(255),
+    "assignee" varchar(255),
+    "hash" varchar(100),
+    "tags" text,
+    "type" varchar(100),
+    "scope" varchar(255),
+    "start_line" bigint,
+    "end_line" bigint,
+    "start_offset" bigint,
+    "end_offset" bigint,
+    "vulnerability_probability" varchar(100),
+    "security_category" varchar(100),
+    "created_date" timestamptz,
+    "updated_date" timestamptz,
+    PRIMARY KEY ("id")
+);
+
+CREATE TABLE IF NOT EXISTS public.cicd_pipelines (
+    "id" varchar(255),
+    "created_at" timestamptz,
+    "updated_at" timestamptz,
+    "_raw_data_params" varchar(255),
+    "_raw_data_table" varchar(255),
+    "_raw_data_id" bigint,
+    "_raw_data_remark" text,
+    "name" text,
+    "display_title" text,
+    "url" text,
+    "result" varchar(100),
+    "status" varchar(100),
+    "original_status" varchar(100),
+    "original_result" varchar(100),
+    "type" varchar(100),
+    "duration_sec" decimal,
+    "queued_duration_sec" decimal,
+    "environment" varchar(255),
+    "created_date" timestamptz,
+    "queued_date" timestamptz,
+    "started_date" timestamptz,
+    "finished_date" timestamptz,
+    "cicd_scope_id" varchar(255),
+    "is_child" boolean,
+    PRIMARY KEY ("id")
+);
+
+CREATE TABLE IF NOT EXISTS public.cicd_tasks (
+    "id" varchar(255),
+    "created_at" timestamptz,
+    "updated_at" timestamptz,
+    "_raw_data_params" varchar(255),
+    "_raw_data_table" varchar(255),
+    "_raw_data_id" bigint,
+    "_raw_data_remark" text,
+    "name" text,
+    "pipeline_id" varchar(255),
+    "result" varchar(100),
+    "status" varchar(100),
+    "original_status" varchar(100),
+    "original_result" varchar(100),
+    "type" varchar(100),
+    "environment" varchar(255),
+    "duration_sec" decimal,
+    "queued_duration_sec" decimal,
+    "created_date" timestamptz,
+    "queued_date" timestamptz,
+    "started_date" timestamptz,
+    "finished_date" timestamptz,
+    "cicd_scope_id" varchar(255),
+    PRIMARY KEY ("id")
+);
+
+CREATE TABLE IF NOT EXISTS public.cicd_scopes (
+    "id" varchar(255),
+    "created_at" timestamptz,
+    "updated_at" timestamptz,
+    "_raw_data_params" varchar(255),
+    "_raw_data_table" varchar(255),
+    "_raw_data_id" bigint,
+    "_raw_data_remark" text,
+    "name" text,
+    "description" text,
+    "url" varchar(255),
+    "created_date" timestamptz,
+    "updated_date" timestamptz,
+    PRIMARY KEY ("id")
+);
+
+CREATE TABLE IF NOT EXISTS public.cicd_deployments (
+    "id" varchar(255),
+    "created_at" timestamptz,
+    "updated_at" timestamptz,
+    "_raw_data_params" varchar(255),
+    "_raw_data_table" varchar(255),
+    "_raw_data_id" bigint,
+    "_raw_data_remark" text,
+    "cicd_scope_id" varchar(255),
+    "name" text,
+    "display_title" text,
+    "url" text,
+    "result" varchar(100),
+    "status" varchar(100),
+    "original_status" varchar(100),
+    "original_result" varchar(100),
+    "environment" varchar(255),
+    "original_environment" varchar(255),
+    "created_date" timestamptz,
+    "queued_date" timestamptz,
+    "started_date" timestamptz,
+    "finished_date" timestamptz,
+    "duration_sec" decimal,
+    "queued_duration_sec" decimal,
+    "subtask_name" varchar(255),
+    PRIMARY KEY ("id")
+);
+
+CREATE TABLE IF NOT EXISTS public.cicd_deployment_commits (
+    "id" varchar(255),
+    "created_at" timestamptz,
+    "updated_at" timestamptz,
+    "_raw_data_params" varchar(255),
+    "_raw_data_table" varchar(255),
+    "_raw_data_id" bigint,
+    "_raw_data_remark" text,
+    "cicd_scope_id" varchar(255),
+    "cicd_deployment_id" varchar(255),
+    "name" text,
+    "display_title" text,
+    "url" text,
+    "result" varchar(100),
+    "status" varchar(100),
+    "original_status" varchar(100),
+    "original_result" varchar(100),
+    "environment" varchar(255),
+    "original_environment" varchar(255),
+    "created_date" timestamptz,
+    "queued_date" timestamptz,
+    "started_date" timestamptz,
+    "finished_date" timestamptz,
+    "duration_sec" decimal,
+    "queued_duration_sec" decimal,
+    "commit_sha" varchar(255),
+    "commit_msg" text,
+    "ref_name" text,
+    "repo_id" varchar(255),
+    "repo_url" text NOT NULL,
+    "prev_success_deployment_commit_id" varchar(255),
+    "subtask_name" text,
+    PRIMARY KEY ("id", "commit_sha")
+);
+
+CREATE TABLE IF NOT EXISTS public.board_issues (
+    "board_id" varchar(255),
+    "issue_id" varchar(255),
+    "created_at" timestamptz,
+    "updated_at" timestamptz,
+    "_raw_data_params" varchar(255),
+    "_raw_data_table" varchar(255),
+    "_raw_data_id" bigint,
+    "_raw_data_remark" text,
+    PRIMARY KEY ("board_id", "issue_id")
+);
+
+CREATE TABLE IF NOT EXISTS public.issue_assignees (
+    "issue_id" varchar(255),
+    "assignee_id" varchar(255),
+    "assignee_name" varchar(255),
+    "created_at" timestamptz,
+    "updated_at" timestamptz,
+    "_raw_data_params" varchar(255),
+    "_raw_data_table" varchar(255),
+    "_raw_data_id" bigint,
+    "_raw_data_remark" text,
+    PRIMARY KEY ("issue_id", "assignee_id")
+);
+
 -- END PINNED DEVLAKE MODELS
 
 DROP TRIGGER IF EXISTS collection_generation_guard ON public._raw_github_scopes;
@@ -674,6 +1504,18 @@ FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
 DROP TRIGGER IF EXISTS collection_generation_guard ON public._raw_jira_api_issues;
 CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public._raw_jira_api_issues
 FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+DROP TRIGGER IF EXISTS collection_generation_guard ON public._raw_slack_channel;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public._raw_slack_channel
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+DROP TRIGGER IF EXISTS collection_generation_guard ON public._raw_slack_channel_message;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public._raw_slack_channel_message
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+DROP TRIGGER IF EXISTS collection_generation_guard ON public._raw_sonarqube_api_projects;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public._raw_sonarqube_api_projects
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+DROP TRIGGER IF EXISTS collection_generation_guard ON public._raw_sonarqube_api_issues;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public._raw_sonarqube_api_issues
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
 DROP TRIGGER IF EXISTS collection_generation_guard ON public._tool_github_repos;
 CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public._tool_github_repos
 FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
@@ -689,6 +1531,117 @@ FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
 DROP TRIGGER IF EXISTS collection_generation_guard ON public._tool_jira_issues;
 CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public._tool_jira_issues
 FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+DROP TRIGGER IF EXISTS collection_generation_guard ON public._tool_slack_channels;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public._tool_slack_channels
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+DROP TRIGGER IF EXISTS collection_generation_guard ON public._tool_slack_channel_messages;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public._tool_slack_channel_messages
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+DROP TRIGGER IF EXISTS collection_generation_guard ON public._tool_sonarqube_projects;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public._tool_sonarqube_projects
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+DROP TRIGGER IF EXISTS collection_generation_guard ON public._tool_sonarqube_issues;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public._tool_sonarqube_issues
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+DROP TRIGGER IF EXISTS collection_generation_guard ON public._tool_sonarqube_issue_code_blocks;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public._tool_sonarqube_issue_code_blocks
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+DROP TRIGGER IF EXISTS collection_generation_guard ON public._tool_sonarqube_issue_impacts;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public._tool_sonarqube_issue_impacts
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+DROP TRIGGER IF EXISTS collection_generation_guard ON public._raw_jenkins_api_builds;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public._raw_jenkins_api_builds
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+DROP TRIGGER IF EXISTS collection_generation_guard ON public._raw_jenkins_api_jobs;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public._raw_jenkins_api_jobs
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+DROP TRIGGER IF EXISTS collection_generation_guard ON public._tool_jenkins_builds;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public._tool_jenkins_builds
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+DROP TRIGGER IF EXISTS collection_generation_guard ON public._tool_jenkins_build_commits;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public._tool_jenkins_build_commits
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+DROP TRIGGER IF EXISTS collection_generation_guard ON public.cicd_pipelines;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public.cicd_pipelines
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+DROP TRIGGER IF EXISTS collection_generation_guard ON public.cicd_tasks;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public.cicd_tasks
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+DROP TRIGGER IF EXISTS collection_generation_guard ON public._raw_argocd_api_applications;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public._raw_argocd_api_applications
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+DROP TRIGGER IF EXISTS collection_generation_guard ON public._raw_argocd_api_sync_operations;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public._raw_argocd_api_sync_operations
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+DROP TRIGGER IF EXISTS collection_generation_guard ON public._tool_argocd_applications;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public._tool_argocd_applications
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+DROP TRIGGER IF EXISTS collection_generation_guard ON public._tool_argocd_sync_operations;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public._tool_argocd_sync_operations
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+DROP TRIGGER IF EXISTS collection_generation_guard ON public._tool_argocd_revision_images;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public._tool_argocd_revision_images
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+DROP TRIGGER IF EXISTS collection_generation_guard ON public.cicd_scopes;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public.cicd_scopes
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+DROP TRIGGER IF EXISTS collection_generation_guard ON public.cicd_deployments;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public.cicd_deployments
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+DROP TRIGGER IF EXISTS collection_generation_guard ON public.cicd_deployment_commits;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public.cicd_deployment_commits
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+DROP TRIGGER IF EXISTS collection_generation_guard ON public._raw_gitlab_api_pipeline_details;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public._raw_gitlab_api_pipeline_details
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+DROP TRIGGER IF EXISTS collection_generation_guard ON public._tool_gitlab_pipelines;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public._tool_gitlab_pipelines
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+DROP TRIGGER IF EXISTS collection_generation_guard ON public._devlake_subtask_states;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public._devlake_subtask_states
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+DROP TRIGGER IF EXISTS collection_generation_guard ON public._raw_pagerduty_services;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public._raw_pagerduty_services
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+DROP TRIGGER IF EXISTS collection_generation_guard ON public._raw_pagerduty_incidents;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public._raw_pagerduty_incidents
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+DROP TRIGGER IF EXISTS collection_generation_guard ON public._raw_linear_teams;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public._raw_linear_teams
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+DROP TRIGGER IF EXISTS collection_generation_guard ON public._raw_linear_issues;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public._raw_linear_issues
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+DROP TRIGGER IF EXISTS collection_generation_guard ON public._tool_pagerduty_services;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public._tool_pagerduty_services
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+DROP TRIGGER IF EXISTS collection_generation_guard ON public._tool_pagerduty_incidents;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public._tool_pagerduty_incidents
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+DROP TRIGGER IF EXISTS collection_generation_guard ON public._tool_pagerduty_assignments;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public._tool_pagerduty_assignments
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+DROP TRIGGER IF EXISTS collection_generation_guard ON public._tool_pagerduty_users;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public._tool_pagerduty_users
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+DROP TRIGGER IF EXISTS collection_generation_guard ON public._tool_linear_teams;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public._tool_linear_teams
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+DROP TRIGGER IF EXISTS collection_generation_guard ON public._tool_linear_issues;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public._tool_linear_issues
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+DROP TRIGGER IF EXISTS collection_generation_guard ON public._tool_linear_issue_labels;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public._tool_linear_issue_labels
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+DROP TRIGGER IF EXISTS collection_generation_guard ON public._tool_linear_accounts;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public._tool_linear_accounts
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+DROP TRIGGER IF EXISTS collection_generation_guard ON public.board_issues;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public.board_issues
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+DROP TRIGGER IF EXISTS collection_generation_guard ON public.issue_assignees;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public.issue_assignees
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
 DROP TRIGGER IF EXISTS collection_generation_guard ON public.repos;
 CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public.repos
 FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
@@ -700,6 +1653,12 @@ CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON 
 FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
 DROP TRIGGER IF EXISTS collection_generation_guard ON public.pull_requests;
 CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public.pull_requests
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+DROP TRIGGER IF EXISTS collection_generation_guard ON public.cq_projects;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public.cq_projects
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+DROP TRIGGER IF EXISTS collection_generation_guard ON public.cq_issues;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public.cq_issues
 FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
 INSERT INTO devlake_meta.schema_receipts (
     cell_id, db_resource_id, schema_version, manifest_sha256, status

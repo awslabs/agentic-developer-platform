@@ -36,21 +36,29 @@ func PersistAndSealPreparedBatch(ctx context.Context, db *sql.DB, sources []Sour
 	if err := CheckFlags(); err != nil {
 		return "", err
 	}
-	if db == nil || authority == nil || len(sources) != 2 || len(checkpoints) != 2 ||
+	if db == nil || authority == nil || !validEvidenceSources(sources) ||
+		len(checkpoints) != len(sources) ||
 		VerifyPreparedBatch(batch) != nil {
 		return "", ErrBatch
 	}
+	for _, source := range sources {
+		if expandedEvidenceTool(source.Tool) && (len(batch.SourceKeys) != len(sources) || len(batch.SourceBindings) != len(sources)) {
+			return "", ErrBatch
+		}
+	}
 	allowed := make(map[NativeKey]bool, len(sources))
 	checkpointKeys := make(map[string]bool, len(sources))
+	tools := make(map[string]bool, len(sources))
 	for index, source := range sources {
 		if source.CellID != batch.CellID || source.TenantID == "" || source.ProjectID == "" ||
-			source.Tool == "" || source.ConnectionID == "" || source.Scope == "" ||
+			(!supportedEvidenceTool(source.Tool) || tools[source.Tool]) || source.ConnectionID == "" || source.Scope == "" ||
 			source.TenantID != sources[0].TenantID || source.ProjectID != sources[0].ProjectID ||
 			checkpoints[index].SourceKey != SourceCheckpointKey(source) ||
 			checkpoints[index].NextCursor == "" || checkpointKeys[checkpoints[index].SourceKey] {
 			return "", ErrBatch
 		}
 		checkpointKeys[checkpoints[index].SourceKey] = true
+		tools[source.Tool] = true
 		if len(batch.SourceBindings) > 0 && batch.SourceBindings[checkpoints[index].SourceKey] !=
 			(ObservationBinding{source.BindingID, source.BindingGeneration, source.BindingRevision}) {
 			return "", ErrBatch

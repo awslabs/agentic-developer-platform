@@ -11285,6 +11285,51 @@
       "tests": ["tests/products/test_i10.py"]
     },
     {
+      "command": "adp product source-verify",
+      "helper": "adp-product.py", "status": "shipped", "mutates": true,
+      "operation": "product.update",
+      "flags": ["--binding", "--idempotency-key", "--json", "--product", "--project", "--revision"], "arguments": [],
+      "request": {"kind": "http", "methods": ["POST"], "paths": ["/v1/products/{product_id}/projects/{project_id}/bindings/{binding_id}/verify"], "schema": "Selected binding verification with revision and idempotency key"},
+      "response": {"stream": "single-json", "schema": "Verification operation receipt; read the operation and binding to confirm health"},
+      "required_capabilities": ["product.update"], "tests": ["tests/cli/test_adp_product_profile_providers.py"]
+    },
+    {
+      "command": "adp product source-session",
+      "helper": "adp-product.py", "status": "shipped", "mutates": true,
+      "operation": "product.update",
+      "flags": ["--idempotency-key", "--json", "--product", "--project", "--revision", "--session"], "arguments": [],
+      "request": {"kind": "http", "methods": ["GET", "POST"], "paths": ["/v1/products/{product_id}/projects/{project_id}/onboarding-sessions", "/v1/products/{product_id}/projects/{project_id}/onboarding-sessions/{session_id}"], "schema": "Start or read an authorized Profile onboarding session"},
+      "response": {"stream": "single-json", "schema": "Saved session and current Profile revision"},
+      "required_capabilities": ["product.update"], "tests": ["tests/cli/test_adp_product_profile_providers.py"]
+    },
+    {
+      "command": "adp product source-discover",
+      "helper": "adp-product.py", "status": "shipped", "mutates": true,
+      "operation": "product.update",
+      "flags": ["--binding", "--cursor", "--idempotency-key", "--json", "--product", "--project", "--revision", "--session"], "arguments": [],
+      "request": {"kind": "http", "methods": ["GET", "POST"], "paths": ["/v1/products/{product_id}/projects/{project_id}/onboarding-sessions/{session_id}", "/v1/products/{product_id}/projects/{project_id}/onboarding-sessions/{session_id}/discoveries"], "schema": "Selected binding IDs and optional continuation through the DevLake adapter"},
+      "response": {"stream": "single-json", "schema": "Scoped discovery operation with coverage, typed resources and optional cursor"},
+      "required_capabilities": ["product.update"], "tests": ["tests/cli/test_adp_product_profile_providers.py"]
+    },
+    {
+      "command": "adp product source-operation",
+      "helper": "adp-product.py", "status": "shipped", "mutates": false,
+      "operation": "product.show",
+      "flags": ["--json", "--operation", "--product", "--project"], "arguments": [],
+      "request": {"kind": "http", "methods": ["GET"], "paths": ["/v1/products/{product_id}/projects/{project_id}/operations/{operation_id}"], "schema": "Read back a scoped verification or discovery operation"},
+      "response": {"stream": "single-json", "schema": "Current operation state and coverage"},
+      "required_capabilities": ["product.show"], "tests": ["tests/cli/test_adp_product_profile_providers.py"]
+    },
+    {
+      "command": "adp product source-apply",
+      "helper": "adp-product.py", "status": "shipped", "mutates": true,
+      "operation": "product.update",
+      "flags": ["--idempotency-key", "--json", "--operation", "--product", "--project", "--revision", "--session"], "arguments": [],
+      "request": {"kind": "http", "methods": ["GET", "POST"], "paths": ["/v1/products/{product_id}/projects/{project_id}/operations/{operation_id}", "/v1/products/{product_id}/projects/{project_id}/onboarding-sessions/{session_id}/source-enrichment", "/v1/products/{product_id}/projects/{project_id}"], "schema": "Apply completed served discovery under current Profile revision"},
+      "response": {"stream": "single-json", "schema": "Apply receipt checked against saved Profile references"},
+      "required_capabilities": ["product.update"], "tests": ["tests/cli/test_adp_product_profile_providers.py"]
+    },
+    {
       "command": "adp product show",
       "helper": "adp-product.py",
       "status": "shipped",

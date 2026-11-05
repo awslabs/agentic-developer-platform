@@ -30,7 +30,22 @@ from src.shared.services.secrets_manager import SecretsManagerHelper
 
 router = APIRouter(prefix="/v1/products/{product_id}/projects/{project_id}", tags=["products"])
 bindings_router = APIRouter(prefix="/bindings")
-KINDS = Literal["repository", "tracker", "document", "environment", "pipeline", "ci_job", "support", "communication", "finance"]
+KINDS = Literal[
+    "repository",
+    "tracker",
+    "document",
+    "environment",
+    "pipeline",
+    "ci_job",
+    "support",
+    "communication",
+    "finance",
+    "quality_project",
+    "deployment_application",
+    "incident_service",
+    "tracker_team",
+    "communication_channel",
+]
 
 
 class ConnectionRef(BaseModel):
@@ -67,6 +82,30 @@ class BindingInput(BaseModel):
 
     @model_validator(mode="after")
     def validate_selection(self):
+        kinds = {
+            "sonarqube": "quality_project",
+            "argocd": "deployment_application",
+            "pagerduty": "incident_service",
+            "linear": "tracker_team",
+            "slack": "communication_channel",
+        }
+        if self.kind in kinds.values() and kinds.get(self.provider) != self.kind:
+            raise ValueError("Connector scope kind requires its matching provider")
+        if self.provider in kinds and (
+            self.kind != kinds[self.provider]
+            or self.connection_ref.kind != "credential"
+            or (self.provider in ("sonarqube", "pagerduty", "linear") and self.namespace != "/")
+            or (self.provider == "slack" and self.namespace != "/" and re.fullmatch(r"T[A-Z0-9]{2,127}", self.namespace) is None)
+            or (
+                self.provider == "argocd"
+                and (
+                    len(self.namespace.split("/")) != 2
+                    or any(segment in ("", ".", "..") for segment in self.namespace.split("/"))
+                    or "/" in self.native_id
+                )
+            )
+        ):
+            raise ValueError("Connector selection requires its provider's native scope and credential")
         if self.provider == "jenkins" or self.kind == "ci_job":
             from src.product_onboarding.jenkins import selection
 
@@ -92,10 +131,17 @@ class BindingInput(BaseModel):
 async def connection_access(db: AsyncSession, actor: TokenContext, binding: ProductSourceBinding, *, lock=False):
     if actor.account_type != "human":
         return None
-    if binding.provider == "jenkins":
+    if binding.provider in ("jenkins", "sonarqube", "argocd", "pagerduty", "linear", "slack"):
         from src.product_onboarding.discovery import connector_enabled
 
-        if binding.kind != "ci_job" or not await connector_enabled(db, actor.org_id, lock=lock):
+        if binding.kind != {
+            "jenkins": "ci_job",
+            "sonarqube": "quality_project",
+            "argocd": "deployment_application",
+            "pagerduty": "incident_service",
+            "linear": "tracker_team",
+            "slack": "communication_channel",
+        }[binding.provider] or not await connector_enabled(db, actor.org_id, lock=lock):
             return None
     actor = await connection_actor(db, actor)
     if actor is None:
@@ -129,6 +175,11 @@ async def connection_access(db: AsyncSession, actor: TokenContext, binding: Prod
     credential = await db.scalar(query)
     if credential is None or (credential.provider or credential.service) != binding.provider:
         return None
+    if binding.provider in ("jenkins", "sonarqube", "argocd", "pagerduty", "linear", "slack"):
+        from src.product_onboarding.source_discovery import connector_credential
+
+        if not connector_credential(binding.provider, credential):
+            return None
     if binding.provider == "aws":
         try:
             verified_connection_evidence(credential)
@@ -212,6 +263,11 @@ _SOURCE_CHECKS = {
     "environment": "environment",
     "pipeline": "pipeline",
     "ci_job": "pipeline",
+    "quality_project": "observability",
+    "deployment_application": "deployment",
+    "incident_service": "support",
+    "tracker_team": "planning",
+    "communication_channel": "collaboration",
 }
 
 

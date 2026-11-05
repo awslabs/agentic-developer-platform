@@ -64,6 +64,64 @@ class CleanupFixture(FinalizerFixture):
         self.images["worker"][self.revision + "-worker"] = "sha256:" + "c" * 64
 
 
+class ToolCleanupTest(CleanupFixture):
+    def test_partial_tool_cleanup_precedes_image_retirement_and_resumes(self):
+        import tool_sources
+
+        namespace = "s14-" + self.pilot
+        resources = [{"kind": "Deployment", "name": "s14-" + tool, "namespace": namespace}
+                     for tool in tool_sources.TOOLS]
+        resources.append({"kind": "Namespace", "name": namespace, "namespace": ""})
+        config = {"pilot_id": self.pilot, "revision": self.revision,
+                  "expires_at": self.record["expires_at"], "operator": self.record["operator"],
+                  "account": self.account, "region": "us-east-1", "namespace": namespace,
+                  "cluster_ref": "sha256:" + "f" * 64, "context": "selected-fixture",
+                  "images": {tool: "registry.invalid/" + tool + "@sha256:" + character * 64
+                             for tool, character in zip(tool_sources.TOOLS, "abc")},
+                  "resources": resources, "bindings": {provider: None for provider in tool_sources.TOOLS + tool_sources.EXTERNAL}}
+        capacity = {"cluster_ref": "sha256:" + "f" * 64, "context": "selected-fixture", "free_cpu": 2,
+                    "free_gib": 8, "free_disk_gib": 20,
+                    "observed_at": datetime.datetime.now(datetime.timezone.utc).isoformat()}
+        intent = tool_sources.plan(config, self.record, capacity)
+        self.record["tool_sources"] = intent
+        objects = {}
+        for resource in resources:
+            metadata = {"name": resource["name"], "labels": {"adp.dev/pilot": self.pilot,
+                        "adp.dev/revision": self.revision}}
+            if resource["namespace"]:
+                metadata["namespace"] = resource["namespace"]
+            observed = {"kind": resource["kind"], "metadata": metadata}
+            if resource["kind"] == "Deployment":
+                observed["spec"] = {"template": {"spec": {"containers": [
+                    {"image": intent["images"][resource["name"].removeprefix("s14-")]}]}}}
+            objects[tool_sources.identity(intent, resource)] = observed
+        outsider = [True]
+        class Client:
+            def inspect(self, resource):
+                return objects.get(tool_sources.identity(intent, resource))
+            def delete(self, resource):
+                objects.pop(tool_sources.identity(intent, resource))
+            def empty(self, name):
+                if outsider:
+                    raise ValueError("namespace contains unrelated resource")
+        with mock.patch.object(tool_sources, "finalize", self.finalize), \
+             mock.patch.object(tool_sources, "Kubernetes", return_value=Client()):
+            with self.assertRaisesRegex(ValueError, "unrelated"):
+                self.artifacts.run("manual", "abort")
+            self.assertEqual(len(self.record["tool_sources"]["receipts"]), 3)
+            self.assertEqual(self.deletions, [])
+            self.assertNotIn("finalization_complete", self.record)
+            outsider.clear()
+            self.artifacts.run("manual", "abort")
+        self.assertEqual(len(self.record["tool_sources"]["receipts"]), 4)
+        self.assertEqual(self.deletions, [("api", self.revision + "-api")])
+        self.assertIn("finalization_complete", self.record)
+        self.assertEqual(self.images["api"], {"previous-good": "sha256:" + "d" * 64})
+        with mock.patch.object(tool_sources, "Kubernetes", side_effect=AssertionError("duplicate cleanup")):
+            self.artifacts.run("manual", "abort")
+        self.assertEqual(self.deletions, [("api", self.revision + "-api")])
+
+
 class ArtifactRecoveryTest(CleanupFixture):
     def test_optional_intent_fences_abort_before_image_cleanup(self):
         from intent_ledger import connectors

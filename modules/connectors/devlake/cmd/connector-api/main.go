@@ -295,6 +295,9 @@ func (broker *profileBroker) read(ctx context.Context, input profileJob) (discov
 	if input.Provider == "jenkins" {
 		return broker.readJenkins(ctx, input)
 	}
+	if expandedProvider(input.Provider) {
+		return broker.readExpanded(ctx, input)
+	}
 	if input.Provider != "github" && input.Provider != "jira" || input.TenantID == "" || input.ProductID == "" || input.ProjectID == "" || input.OperationID == "" || input.AttemptID == "" || input.BindingID == "" || input.Limit != 100 || len(input.Cursor) > 512 {
 		return discoveryPage{}, errInvalidPage
 	}

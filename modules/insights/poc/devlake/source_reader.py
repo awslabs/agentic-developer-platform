@@ -42,7 +42,7 @@ def approved_reader(manifest, plan, bindings, request=_github):
     An authorized GitHub read proves provenance, not that a source job ran a real probe;
     approved source workflows must implement their own live assertions.
     """
-    required = {row["criterion_id"] for row in plan["criteria"] if row["story"] != "S08"} | {"native"}
+    required = {row["criterion_id"] for row in plan["criteria"] if row["story"] != "S08"} | {"native", "providers"}
     if "delivery_cleanup_receipt" in manifest:
         required.add("delivery_cleanup")
     if not isinstance(bindings, dict) or set(bindings) != required:
@@ -59,6 +59,10 @@ def approved_reader(manifest, plan, bindings, request=_github):
             "workflow": ".github/workflows/devlake-poc-infrastructure-source.yml",
             "job": "observe", "artifact": "devlake-infrastructure-finalized-{run_id}-{run_attempt}"}:
         raise ValueError("delivery cleanup requires the finalized infrastructure source")
+    if bindings["providers"] != {
+            "workflow": ".github/workflows/devlake-poc-provider-profile.yml",
+            "job": "observe", "artifact": "devlake-provider-profile-{run_id}-{run_attempt}"}:
+        raise ValueError("provider evidence requires the independent provider/Profile source")
 
     def read(artifact_id):
         if not isinstance(artifact_id, str) or not artifact_id.isdecimal() or artifact_id == "0":
@@ -80,6 +84,7 @@ def approved_reader(manifest, plan, bindings, request=_github):
                 jobs.get("total_count", 0) != len(jobs["jobs"])):
             raise ValueError("independent source workflow is missing or incomplete")
         references = {**manifest["criteria"], "native": manifest.get("native_receipt"),
+                      "providers": manifest.get("provider_receipt"),
                       "delivery_cleanup": manifest.get("delivery_cleanup_receipt")}
         run_path = str(run.get("path") or "").split("@", 1)[0]
         matching = [criterion_id for criterion_id, reference in references.items()

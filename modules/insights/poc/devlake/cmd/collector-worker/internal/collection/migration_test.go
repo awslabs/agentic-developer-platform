@@ -20,6 +20,8 @@ type receiptConnector struct {
 	state      string
 	cursor     string
 	sourceKey  string
+	nativeID   int64
+	nativeErr  error
 }
 
 type receiptConnection struct{ connector *receiptConnector }
@@ -43,6 +45,17 @@ func (connection receiptConnection) Close() error              { return nil }
 func (connection receiptConnection) Begin() (driver.Tx, error) { return nil, errors.New("read only") }
 func (connection receiptConnection) QueryContext(_ context.Context, query string, arguments []driver.NamedValue) (driver.Rows, error) {
 	connection.connector.reads++
+	if query == "SELECT devlake_meta.native_connection($1, $2, $3, $4, $5, $6)" {
+		if len(arguments) != 6 || arguments[0].Value != "cell" || arguments[1].Value != "tenant" ||
+			arguments[2].Value != "project" || arguments[3].Value != "jenkins" ||
+			arguments[4].Value != "credential-opaque" || arguments[5].Value != int64(3) {
+			return nil, errors.New("wrong native connection scope")
+		}
+		if connection.connector.nativeErr != nil {
+			return nil, connection.connector.nativeErr
+		}
+		return &receiptNumberRows{number: connection.connector.nativeID}, nil
+	}
 	if query == "SELECT cursor_value FROM devlake_meta.collection_checkpoints WHERE cell_id = $1 AND source_key = $2" {
 		if len(arguments) != 2 || arguments[0].Value != "cell" || arguments[1].Value != connection.connector.sourceKey {
 			return nil, errors.New("wrong checkpoint scope")

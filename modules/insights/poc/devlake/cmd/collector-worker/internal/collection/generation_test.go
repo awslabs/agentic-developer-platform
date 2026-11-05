@@ -168,14 +168,19 @@ func TestWriteFencedWorkspaceRequiresGenerationLockAndRollsBackRevocation(t *tes
 }
 
 type selectiveAuthority struct {
-	revoked bool
-	reads   int
+	revoked  bool
+	reads    int
+	denyTool string
 }
 
 func (authority *selectiveAuthority) CurrentSource(_ context.Context, source Source) (CurrentSource, error) {
 	authority.reads++
+	denyTool := authority.denyTool
+	if denyTool == "" {
+		denyTool = "jira"
+	}
 	return CurrentSource{Source: source, BindingActive: true, CellActive: true,
-		GrantActive: !authority.revoked || source.Tool != "jira", GrantPurpose: "collection",
+		GrantActive: !authority.revoked || source.Tool != denyTool, GrantPurpose: "collection",
 		GrantExpires: time.Now().Add(time.Hour)}, nil
 }
 
@@ -226,3 +231,44 @@ func (connector *workspaceConnector) Connect(context.Context) (driver.Conn, erro
 	return workspaceConn{connector.state}, nil
 }
 func (connector *workspaceConnector) Driver() driver.Driver { return workspaceDriver{connector.state} }
+
+func TestWriteFencedWorkspaceSourcesRechecksExpandedGrants(t *testing.T) {
+	t.Setenv("FEATURE_DEVLAKE_CONNECTORS_ENABLED", "true")
+	t.Setenv("DEVLAKE_COLLECTION_ENABLED", "true")
+	for _, scenario := range []struct {
+		name   string
+		mutate func([]Source)
+		revoke bool
+		want   error
+	}{
+		{"all current", func([]Source) {}, false, nil},
+		{"last grant revoked after write", func([]Source) {}, true, ErrUnauthorized},
+		{"last source foreign", func(sources []Source) { sources[8].CellID = "foreign" }, false, ErrGenerationFenced},
+		{"duplicate provider", func(sources []Source) { sources[8].Tool = "linear" }, false, ErrGenerationFenced},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			sources := fixtureJob(time.Now()).Sources
+			for _, provider := range []string{"sonarqube", "jenkins", "argocd", "gitlab", "pagerduty", "linear", "slack"} {
+				source := sources[0]
+				source.Tool, source.Scope, source.GrantID = provider, provider+"-scope", provider+"-grant"
+				sources = append(sources, source)
+			}
+			scenario.mutate(sources)
+			state := &workspaceState{generation: 1, state: "collecting"}
+			database := sql.OpenDB(&workspaceConnector{state})
+			defer database.Close()
+			authority := &selectiveAuthority{denyTool: "slack"}
+			err := WriteFencedWorkspaceSources(context.Background(), database, sources, 1, authority, func(transaction *sql.Tx) error {
+				_, err := transaction.ExecContext(context.Background(), "INSERT INTO public.fixture VALUES (1)")
+				authority.revoked = scenario.revoke
+				return err
+			})
+			if !errors.Is(err, scenario.want) && (err != nil || scenario.want != nil) {
+				t.Fatalf("workspace write: %v, expected %v", err, scenario.want)
+			}
+			if (scenario.want == nil && state.commits != 1) || (scenario.want != nil && state.commits != 0) {
+				t.Fatalf("invalid commit: %+v", state)
+			}
+		})
+	}
+}

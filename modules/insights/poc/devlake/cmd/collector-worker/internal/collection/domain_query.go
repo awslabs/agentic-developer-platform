@@ -7,7 +7,9 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -50,18 +52,20 @@ func queryCollectedDomain(ctx context.Context, reader *sql.DB, sources []Source,
 	if err := CheckFlags(); err != nil {
 		return CollectedDomain{}, err
 	}
-	if reader == nil || authority == nil || len(sources) != 2 || sources[0].CellID == "" ||
-		sources[0].Tool == sources[1].Tool || !start.Before(end) || start.Location() != time.UTC || end.Location() != time.UTC {
+	if reader == nil || authority == nil || len(sources) < 2 || !validEvidenceSources(sources) || sources[0].CellID == "" ||
+		!start.Before(end) || start.Location() != time.UTC || end.Location() != time.UTC {
 		return CollectedDomain{}, ErrMapping
 	}
+	tools := make(map[string]bool, len(sources))
 	for _, source := range sources {
-		if (source.Tool != "github" && source.Tool != "jira") || source.CellID != sources[0].CellID ||
+		if tools[source.Tool] || source.CellID != sources[0].CellID ||
 			source.TenantID != sources[0].TenantID || source.ProjectID != sources[0].ProjectID ||
 			source.ConnectionID == "" || source.Scope == "" || source.BindingID == "" ||
 			source.GrantID == "" || source.Consumer == "" || source.BindingGeneration < 1 ||
 			source.BindingRevision < 1 {
 			return CollectedDomain{}, ErrMapping
 		}
+		tools[source.Tool] = true
 		if err := currentSource(ctx, source, authority); err != nil {
 			return CollectedDomain{}, err
 		}
@@ -71,22 +75,23 @@ func queryCollectedDomain(ctx context.Context, reader *sql.DB, sources []Source,
 		return CollectedDomain{}, ErrBatch
 	}
 	defer transaction.Rollback()
-	rows, err := transaction.QueryContext(ctx, `SELECT manifest.batch_id::text, manifest.generation, manifest.item_count,
+	filters := make([]string, 0, len(sources))
+	args := []any{sources[0].CellID, sources[0].TenantID, sources[0].ProjectID}
+	for index, source := range sources {
+		first := 4 + index*3
+		filters = append(filters, fmt.Sprintf("(item.item_key::jsonb->>'Tool' = $%d AND item.item_key::jsonb->>'ConnectionID' = $%d AND item.item_key::jsonb->>'Scope' = $%d)", first, first+1, first+2))
+		args = append(args, source.Tool, source.ConnectionID, source.Scope)
+	}
+	query := `SELECT manifest.batch_id::text, manifest.generation, manifest.item_count,
 		manifest.manifest_payload, manifest.content_digest, coalesce(item.item_key, ''), item.item_payload,
 		item.native_payload, item.normalized_payload, item.payload_digest
 		FROM devlake_meta.collection_batch_manifests AS manifest
 		LEFT JOIN devlake_meta.collection_batch_items AS item ON item.batch_id = manifest.batch_id
 		WHERE manifest.cell_id = $1 AND (manifest.item_count = 0 OR (item.item_key::jsonb->>'TenantID' = $2
 		AND item.item_key::jsonb->>'ProjectID' = $3 AND item.item_key::jsonb->>'CellID' = $1
-		AND item.item_key::jsonb->>'Tool' = $4 AND item.item_key::jsonb->>'ConnectionID' = $5
-		AND item.item_key::jsonb->>'Scope' = $6) OR (item.item_key::jsonb->>'TenantID' = $2
-		AND item.item_key::jsonb->>'ProjectID' = $3 AND item.item_key::jsonb->>'CellID' = $1
-		AND item.item_key::jsonb->>'Tool' = $7 AND item.item_key::jsonb->>'ConnectionID' = $8
-		AND item.item_key::jsonb->>'Scope' = $9) )
-		ORDER BY manifest.generation DESC, item.item_key LIMIT 100001`,
-		sources[0].CellID, sources[0].TenantID, sources[0].ProjectID,
-		sources[0].Tool, sources[0].ConnectionID, sources[0].Scope,
-		sources[1].Tool, sources[1].ConnectionID, sources[1].Scope)
+		AND (` + strings.Join(filters, " OR ") + `)))
+		ORDER BY manifest.generation DESC, item.item_key LIMIT 100001`
+	rows, err := transaction.QueryContext(ctx, query, args...)
 	if err != nil {
 		return CollectedDomain{}, ErrBatch
 	}

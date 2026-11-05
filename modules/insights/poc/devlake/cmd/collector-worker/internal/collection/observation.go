@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+
+	"github.com/apache/devlake/core/models/common"
 )
 
 const ObservationSchemaVersion = "devlake-observation/1.0"
@@ -51,6 +53,7 @@ type Observation struct {
 	SourceRevision        string                  `json:"source_revision"`
 	SourceSnapshot        ObservationSnapshot     `json:"source_snapshot"`
 	Binding               ObservationBinding      `json:"binding"`
+	RawDataOrigin         *common.RawDataOrigin   `json:"raw_data_origin,omitempty"`
 	NativeBytes           []byte                  `json:"native_bytes"`
 	NativeSHA256          string                  `json:"native_sha256"`
 	NormalizedBytes       []byte                  `json:"normalized_bytes"`
@@ -110,6 +113,11 @@ func MapPreparedObservations(batch PreparedBatch, sources []Source) ([]Observati
 			}
 			resolved = append(resolved, QualifiedRelationship{qualify(item.Key, item.Revision), qualify(link.To, revision), link.Relation, link.NativeEvidenceID})
 		}
+		var rawOrigin *common.RawDataOrigin
+		if item.RawDataOrigin != nil {
+			origin := *item.RawDataOrigin
+			rawOrigin = &origin
+		}
 		nativeDigest := sha256.Sum256(item.NativeBytes)
 		normalizedDigest := sha256.Sum256(item.NormalizedBytes)
 		observations = append(observations, Observation{
@@ -117,8 +125,8 @@ func MapPreparedObservations(batch PreparedBatch, sources []Source) ([]Observati
 			SubjectRef: qualify(item.Key, item.Revision), SourceRef: qualify(item.Key, item.Revision),
 			SourceNativeKey: item.Key, SourceRevision: item.Revision,
 			SourceSnapshot: ObservationSnapshot{batch.BatchID, batch.Generation, batch.ContentSHA256, batch.ItemDigests[index].SHA256},
-			Binding:        batch.SourceBindings[key],
-			NativeBytes:    bytes.Clone(item.NativeBytes), NativeSHA256: hex.EncodeToString(nativeDigest[:]),
+			Binding:        batch.SourceBindings[key], RawDataOrigin: rawOrigin,
+			NativeBytes: bytes.Clone(item.NativeBytes), NativeSHA256: hex.EncodeToString(nativeDigest[:]),
 			NormalizedBytes: bytes.Clone(item.NormalizedBytes), NormalizedSHA256: hex.EncodeToString(normalizedDigest[:]),
 			FieldMapVersion: item.FieldMapVersion, SourceSchema: item.SchemaVersion, SourcePolicy: item.PolicyVersion,
 			Relationships: append([]EvidenceLink{}, item.Links...), ResolvedRelationships: resolved, ObservationStatus: "observation_only",

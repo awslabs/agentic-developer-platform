@@ -466,8 +466,40 @@ class SchemaMigrationTest(unittest.TestCase):
         original = json.loads(self.schema_path.read_text())
         for change in ({"staging": {**original["staging"], "tables": []}},
                        {"staging": {**original["staging"], "generation_guards": []}},
+                       {"staging": {**original["staging"], "generation_guards": [
+                           table for table in original["staging"]["generation_guards"] if table != "_tool_slack_channel_messages"]}},
+                       {"staging": {**original["staging"], "generation_guards": [
+                           table for table in original["staging"]["generation_guards"] if table != "cq_issues"]}},
                        {"raw": {"tables": []}}, {"raw": {"tables": ["_raw_foreign_table"]}},
+                       {"raw": {**original["raw"], "tables": [
+                           table for table in original["raw"]["tables"] if table != "_raw_slack_channel_message"]}},
+                       {"raw": {**original["raw"], "tables": [
+                           table for table in original["raw"]["tables"] if table != "_raw_sonarqube_api_issues"]}},
                        {"tool": ["_tool_github_repos"]},
+                       {"tool": [table for table in original["tool"] if table != "_tool_slack_channel_messages"]},
+                       {"tool": [table for table in original["tool"] if table != "_tool_sonarqube_issue_code_blocks"]},
+                       {"raw": {**original["raw"], "tables": [
+                           table for table in original["raw"]["tables"] if table != "_raw_jenkins_api_builds"]}},
+                       {"tool": [table for table in original["tool"] if table != "_tool_jenkins_build_commits"]},
+                       {"domain": [table for table in original["domain"] if table != "cicd_tasks"]},
+                       {"raw": {**original["raw"], "tables": [
+                           table for table in original["raw"]["tables"] if table != "_raw_argocd_api_sync_operations"]}},
+                       {"tool": [table for table in original["tool"] if table != "_tool_argocd_revision_images"]},
+                       {"domain": [table for table in original["domain"] if table != "cicd_deployment_commits"]},
+                       {"raw": {**original["raw"], "tables": [
+                           table for table in original["raw"]["tables"] if table != "_raw_gitlab_api_pipeline_details"]}},
+                       {"tool": [table for table in original["tool"] if table != "_tool_gitlab_pipelines"]},
+                       {"tool": [table for table in original["tool"] if table != "_devlake_subtask_states"]},
+                       {"raw": {**original["raw"], "tables": [
+                           table for table in original["raw"]["tables"] if table != "_raw_pagerduty_incidents"]}},
+                       {"raw": {**original["raw"], "tables": [
+                           table for table in original["raw"]["tables"] if table != "_raw_linear_issues"]}},
+                       {"tool": [table for table in original["tool"] if table != "_tool_pagerduty_assignments"]},
+                       {"tool": [table for table in original["tool"] if table != "_tool_linear_issue_labels"]},
+                       {"domain": [table for table in original["domain"] if table != "board_issues"]},
+                       {"staging": {**original["staging"], "generation_guards": [
+                           table for table in original["staging"]["generation_guards"] if table != "cicd_pipelines"]}},
+                       {"domain": [table for table in original["domain"] if table != "cq_issues"]},
                        {"migration_sql_sha256": "not-a-digest"}):
             with self.subTest(change=change):
                 self.schema_path.write_text(json.dumps({**original, **change}))

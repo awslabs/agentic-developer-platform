@@ -164,13 +164,15 @@
     "pilot_artifact": {
       "allOf": [
         {"$ref": "#/$defs/pilot_summary"},
-        {"type": "object", "required": ["gateway_revision", "unresolved_operations",
+        {"type": "object", "required": ["gateway_revision", "provider_evidence_verified", "provider_revisions_digest", "unresolved_operations",
             "authority_snapshot_valid", "requirements_snapshot_matches", "human_interventions",
             "live_profile_contract_verified", "unattended"], "properties": {
           "scope": {"const": "live-evidence-evaluation"},
           "status": {"const": "pass"},
           "independent_verification": {"const": "confirmed"},
           "gateway_revision": {"$ref": "#/$defs/text"},
+          "provider_evidence_verified": {"const": true},
+          "provider_revisions_digest": {"$ref": "#/$defs/digest"},
           "unresolved_operations": {"type": "array"},
           "authority_snapshot_valid": {"type": "boolean"},
           "requirements_snapshot_matches": {"type": "boolean"},

@@ -22,6 +22,7 @@ def receipt(summary, manifest, plan, cleanup_raw, target, environment):
     pins = _pilot_pins(manifest)
     selected = {field: pins[field] for field in ("source_revision", "definition_revision",
                                                   "run_id", "run_attempt")}
+    selected["provider_selection"] = json.loads(environment.get("ADP_DEVLAKE_PROVIDER_SELECTION", ""))
     native_pilot_artifact(summary, selected,
                           f"devlake-pilot-{pins['run_id']}-{pins['run_attempt']}", plan)
     if any(summary.get(field) != value for field, value in pins.items()):

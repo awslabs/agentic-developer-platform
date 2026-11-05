@@ -8,16 +8,16 @@ import * as github from '@/services/connections';
 import * as oauth from '@/services/oauthConnections';
 import * as credentials from '@/services/credentials';
 
-const { admin } = vi.hoisted(() => ({ admin: { value: true } }));
+const { admin, devlake } = vi.hoisted(() => ({ admin: { value: true }, devlake: { enabled: false } }));
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 'user', orgId: 'org' }, hasRole: () => admin.value }) }));
-vi.mock('@/hooks/useFeatures', () => ({ useRevalidatingFeaturesQuery: () => ({ data: { assistant_ui: false } }) }));
+vi.mock('@/hooks/useFeatures', () => ({ useRevalidatingFeaturesQuery: () => ({ data: { assistant_ui: false, devlake_connectors: devlake.enabled } }) }));
 vi.mock('@/services/jiraContext', () => ({
   jiraConnections: vi.fn(), jiraSources: vi.fn(), jiraResources: vi.fn(), selectJiraSource: vi.fn(),
   listJiraSystemConnections: vi.fn(), saveJiraSystemConnection: vi.fn(), updateJiraConnectionAccess: vi.fn(),
 }));
 vi.mock('@/services/connections', () => ({ listConnections: vi.fn(), getGitHubAppStatus: vi.fn(), startGitHubInstall: vi.fn(), startGitHubAppRegistration: vi.fn() }));
 vi.mock('@/services/oauthConnections', () => ({ getOAuthProviders: vi.fn(), getAtlassianConnectionStatus: vi.fn(), getOAuthApp: vi.fn(), automateSlackApp: vi.fn(), startOAuthConnection: vi.fn() }));
-vi.mock('@/services/credentials', async original => ({ ...await original<typeof import('@/services/credentials')>(), listCredentials: vi.fn(), startAwsConnect: vi.fn(), verifyAwsConnect: vi.fn() }));
+vi.mock('@/services/credentials', async original => ({ ...await original<typeof import('@/services/credentials')>(), listCredentials: vi.fn(), startAwsConnect: vi.fn(), verifyAwsConnect: vi.fn(), registerProfileCredential: vi.fn() }));
 
 function Location() { const location = useLocation(); return <output data-testid="location">{location.pathname}{location.search}</output>; }
 function setup() {
@@ -28,7 +28,7 @@ function setup() {
   return { onClose, onSaved };
 }
 beforeEach(() => {
-  vi.resetAllMocks(); sessionStorage.clear(); admin.value = true;
+  vi.resetAllMocks(); sessionStorage.clear(); admin.value = true; devlake.enabled = false;
   vi.mocked(jira.listJiraSystemConnections).mockResolvedValue({ connections: [] });
   vi.mocked(jira.jiraConnections).mockResolvedValue({ connections: [] });
   vi.mocked(jira.jiraSources).mockResolvedValue({ sources: [] });
@@ -39,6 +39,50 @@ beforeEach(() => {
 });
 
 describe('Product connection setup', () => {
+  it('gates connector setup and stores a read-only SonarQube connection in the existing vault', async () => {
+    devlake.enabled = true;
+    const { onSaved } = setup();
+    fireEvent.click(screen.getByRole('button', { name: 'SonarQube' }));
+    const dialog = screen.getByRole('dialog', { name: 'Connect SonarQube' });
+    vi.mocked(credentials.registerProfileCredential).mockResolvedValue({ id: 'credential' } as never);
+    fireEvent.change(within(dialog).getByLabelText('Connection label'), { target: { value: 'My quality projects' } });
+    fireEvent.change(within(dialog).getByLabelText('Provider HTTPS endpoint'), { target: { value: 'https://sonar.example.test' } });
+    fireEvent.change(within(dialog).getByLabelText('Read-only token'), { target: { value: 'fixture-only' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Register credential' }));
+    await waitFor(() => expect(credentials.registerProfileCredential).toHaveBeenCalledOnce());
+    const [operationId, request] = vi.mocked(credentials.registerProfileCredential).mock.calls[0];
+    expect(operationId).toMatch(/^[a-f0-9-]{36}$/);
+    expect(request).toMatchObject({ service: 'sonarqube', credential_type: 'bearer', scope_hint: 'user' });
+    expect(JSON.parse(request.value)).toEqual({ url: 'https://sonar.example.test', token: 'fixture-only' });
+    expect(await within(dialog).findByText(/Credential registered/)).toBeInTheDocument();
+    expect(onSaved).toHaveBeenCalledOnce();
+  });
+
+  it('does not offer connector credential setup when the master flag is off', () => {
+    setup();
+    expect(screen.queryByRole('button', { name: 'SonarQube' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Slack', exact: true })).toBeInTheDocument();
+  });
+
+  it.each(['api_key', 'bearer'] as const)('registers Linear %s credentials without changing their authentication type', async (credentialType) => {
+    devlake.enabled = true;
+    setup();
+    fireEvent.click(screen.getByRole('button', { name: 'Linear', exact: true }));
+    const dialog = screen.getByRole('dialog', { name: 'Connect Linear' });
+    vi.mocked(credentials.registerProfileCredential).mockResolvedValue({ id: 'credential' } as never);
+    expect(within(dialog).getByLabelText('Linear credential type')).toHaveValue('api_key');
+    fireEvent.change(within(dialog).getByLabelText('Linear credential type'), { target: { value: credentialType } });
+    fireEvent.change(within(dialog).getByLabelText('Connection label'), { target: { value: 'Team access' } });
+    fireEvent.change(within(dialog).getByLabelText('Provider HTTPS endpoint'), { target: { value: 'https://api.linear.app/graphql' } });
+    fireEvent.change(within(dialog).getByLabelText('Read-only token'), { target: { value: 'fixture-only' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Register credential' }));
+    await waitFor(() => expect(credentials.registerProfileCredential).toHaveBeenCalledOnce());
+    const [, request] = vi.mocked(credentials.registerProfileCredential).mock.calls[0];
+    expect(request).toMatchObject({ service: 'linear', credential_type: credentialType, scope_hint: 'user' });
+    expect(JSON.parse(request.value)).toEqual({ url: 'https://api.linear.app/graphql', token: 'fixture-only' });
+    expect(await within(dialog).findByText(/Credential registered/)).toBeInTheDocument();
+  });
+
   it('opens the Jira credential form directly and completes source selection inside the dialog', async () => {
     setup(); fireEvent.click(screen.getByRole('button', { name: 'Jira', exact: true }));
     const dialog = screen.getByRole('dialog', { name: 'Connect Jira' });

@@ -114,6 +114,9 @@ def validate(record, pilot, account, region, now, allow_expired=False):
             raise ValueError("artifact cleanup attempt bound differs")
     if "optional_resources" in record:
         intent_ledger.validate(record["optional_resources"], account, region, record["artifacts"])
+    if "tool_sources" in record:
+        import tool_sources
+        tool_sources.validate(record["tool_sources"], record)
 
 
 def get_registered(role, allow_expired=False, label_override=None):

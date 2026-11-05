@@ -2,14 +2,26 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import ProductSources from '@/pages/products/ProductSources';
-import { bindProductSource, getProduct, inspectProductPipelines, inspectProductSource, listProductSources, listSourceBindings, type ProductSource } from '@/services/products';
+import { bindProductSource, getProduct, inspectProductPipelines, inspectProductSource, listProductSources, listSourceBindings, verifySourceBinding, type ProductSource } from '@/services/products';
+import { registerProfileCredential } from '@/services/credentials';
+
+const { devlake } = vi.hoisted(() => ({ devlake: { enabled: false } }));
 
 vi.mock('@/pages/products/JiraContextSources', () => ({ default: () => null }));
+vi.mock('@/hooks/useFeatures', async original => ({
+  ...await original<typeof import('@/hooks/useFeatures')>(),
+  useRevalidatingFeaturesQuery: () => ({ data: { devlake_connectors: devlake.enabled } }),
+}));
+
+vi.mock('@/services/credentials', async original => ({
+  ...await original<typeof import('@/services/credentials')>(), registerProfileCredential: vi.fn(),
+}));
 
 vi.mock('@/services/products', () => ({
   bindProductSource: vi.fn(), getProduct: vi.fn(), inspectProductSource: vi.fn(),
   inspectProductPipelines: vi.fn(),
-  listProductSources: vi.fn(), listSourceBindings: vi.fn(), productReceipt: () => 'i10_browser_receipt_123',
+  listProductSources: vi.fn(), listSourceBindings: vi.fn(), verifySourceBinding: vi.fn(),
+  productReceipt: () => 'i10_browser_receipt_123',
 }));
 
 const aws: ProductSource = {
@@ -27,6 +39,7 @@ const discovered: ProductSource = {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  devlake.enabled = false;
   vi.mocked(listProductSources).mockResolvedValue({ items: [aws], next_cursor: null });
   vi.mocked(listSourceBindings).mockResolvedValue({ items: [] });
   vi.mocked(inspectProductSource).mockResolvedValue({ items: [discovered] });
@@ -38,6 +51,127 @@ beforeEach(() => {
 const renderPicker = (section?: 'basic' | 'advanced') => render(<MemoryRouter><ProductSources productId="product-1" projectId="project-1" onSaved={vi.fn()} section={section} /></MemoryRouter>);
 
 describe('Product sources', () => {
+  it.each([undefined, 'basic'] as const)('keeps project context without advanced-only notices in the %s view', async (section) => {
+    render(<MemoryRouter><ProductSources productId="product-1" projectId="project-1" projectName="Checkout" onSaved={vi.fn()} section={section}>
+      <div>Embedded project content</div>
+    </ProductSources></MemoryRouter>);
+    await screen.findByRole('button', { name: /Browse Test AWS/ });
+    expect(screen.getByRole('heading', { name: 'Connections' })).toBeInTheDocument();
+    expect(screen.getByText('Checkout')).toBeInTheDocument();
+    expect(screen.getByText('Embedded project content')).toBeInTheDocument();
+    expect(screen.queryByText(/Pipeline selection unavailable/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Support selection unavailable/)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['sonarqube', 'quality_project', '/', 'team:api', 'advanced'],
+    ['jenkins', 'ci_job', 'team', 'team/api', 'advanced'],
+    ['argocd', 'deployment_application', 'team/ns', 'api', 'advanced'],
+    ['gitlab', 'repository', '77', '901', 'basic'],
+    ['pagerduty', 'incident_service', '/', 'P123', 'advanced'],
+    ['linear', 'tracker_team', '/', 'team-a', 'basic'],
+    ['slack', 'communication_channel', 'T123', 'C123', 'basic'],
+  ] as const)('keeps %s native identity when linking a discovered page', async (provider, kind, namespace, nativeId, section) => {
+    const connection: ProductSource = {
+      connection_ref: { kind: 'credential', id: `${provider}-connection` }, provider,
+      label: `Controlled ${provider}`, health: 'healthy', coverage: 'unavailable', capabilities: [kind],
+    };
+    const first = { ...connection, coverage: 'partial' as const, resource_cursor: 'next', resources: [
+      { kind, namespace, native_id: `${nativeId}-other`, name: 'Same name', source_revision: 'old-revision' },
+    ] };
+    const second = { ...connection, coverage: 'complete' as const, resources: [
+      { kind, namespace, native_id: nativeId, name: 'Same name', source_revision: 'current-revision' },
+    ] };
+    vi.mocked(listProductSources).mockResolvedValue({ items: [connection], next_cursor: null });
+    vi.mocked(inspectProductSource).mockResolvedValueOnce({ items: [first] }).mockResolvedValueOnce({ items: [second] });
+    render(<MemoryRouter><ProductSources productId="product-1" projectId="project-1" onSaved={vi.fn()} section={section} /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: `Browse Controlled ${provider}` }));
+    if (provider === 'pagerduty') expect(screen.queryByText(/Support selection unavailable/)).not.toBeInTheDocument();
+    const linkLabel = `Link ${kind === 'ci_job' ? 'Jenkins job' : kind} to project`;
+    await screen.findByRole('button', { name: linkLabel });
+    fireEvent.click(screen.getByRole('button', { name: 'More resources' }));
+    await waitFor(() => expect(screen.getAllByRole('button', { name: linkLabel })).toHaveLength(2));
+    fireEvent.click(screen.getAllByRole('button', { name: linkLabel })[1]);
+    await waitFor(() => expect(bindProductSource).toHaveBeenCalledWith('product-1', 'project-1', 1, {
+      kind, provider, namespace, native_id: nativeId, connection_ref: connection.connection_ref,
+    }, 'i10_browser_receipt_123'));
+    expect(inspectProductSource).toHaveBeenNthCalledWith(2, 'product-1', 'project-1', connection.connection_ref, 'next');
+  });
+
+  it('does not offer a selection when connector discovery is unavailable', async () => {
+    const connection: ProductSource = { connection_ref: { kind: 'credential', id: 'sonar-connection' }, provider: 'sonarqube',
+      label: 'Controlled SonarQube', health: 'unverified', coverage: 'unavailable', capabilities: ['quality_project'] };
+    vi.mocked(listProductSources).mockResolvedValue({ items: [connection], next_cursor: null });
+    vi.mocked(inspectProductSource).mockResolvedValue({ items: [{ ...connection, resources: [] }] });
+    renderPicker();
+    fireEvent.click(await screen.findByRole('button', { name: 'Browse Controlled SonarQube' }));
+    expect(await screen.findByText('No sources are available from this connection. Check its access or refresh to try again.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Link quality_project/ })).not.toBeInTheDocument();
+    expect(bindProductSource).not.toHaveBeenCalled();
+  });
+
+  it('registers a connector, browses its served scopes, links and verifies before claiming Profile readiness', async () => {
+    devlake.enabled = true;
+    const connection: ProductSource = { connection_ref: { kind: 'credential', id: 'sonar-connection' },
+      provider: 'sonarqube', label: 'Controlled SonarQube', health: 'unverified', coverage: 'unavailable',
+      capabilities: ['quality_project'] };
+    const resource = { kind: 'quality_project' as const, namespace: '/', native_id: 'team:api',
+      name: 'API quality', source_revision: 'observation-sha256:fixture' };
+    const selection = { kind: resource.kind, provider: 'sonarqube', namespace: '/', native_id: resource.native_id,
+      connection_ref: connection.connection_ref };
+    const unverified = { id: 'binding-1', project_id: 'project-1', status: 'unverified', selection };
+    vi.mocked(listProductSources).mockResolvedValueOnce({ items: [], next_cursor: null })
+      .mockResolvedValue({ items: [connection], next_cursor: null });
+    vi.mocked(inspectProductSource).mockResolvedValue({ items: [{ ...connection, coverage: 'complete', resources: [resource] }] });
+    vi.mocked(registerProfileCredential).mockResolvedValue({ id: connection.connection_ref.id } as never);
+    vi.mocked(bindProductSource).mockResolvedValue(unverified);
+    vi.mocked(listSourceBindings).mockResolvedValueOnce({ items: [] }).mockResolvedValueOnce({ items: [] })
+      .mockResolvedValueOnce({ items: [unverified] }).mockResolvedValue({ items: [{ ...unverified, status: 'healthy' }] });
+    vi.mocked(verifySourceBinding).mockResolvedValue({ operation_id: 'operation-1', status: 'succeeded', coverage: 'complete' });
+    const onSaved = vi.fn();
+    render(<MemoryRouter><ProductSources productId="product-1" projectId="project-1" onSaved={onSaved} section="advanced" /></MemoryRouter>);
+    fireEvent.click(screen.getByRole('button', { name: 'Add connection' }));
+    const dialog = screen.getByRole('dialog', { name: 'Add connection' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'SonarQube' }));
+    fireEvent.change(within(dialog).getByLabelText('Connection label'), { target: { value: 'Controlled SonarQube' } });
+    fireEvent.change(within(dialog).getByLabelText('Provider HTTPS endpoint'), { target: { value: 'https://sonar.example.test' } });
+    fireEvent.change(within(dialog).getByLabelText('Read-only token'), { target: { value: 'fixture-only' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Register credential' }));
+    fireEvent.click(await within(dialog).findByRole('button', { name: 'Done — return to Product' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Browse Controlled SonarQube' }));
+    expect(inspectProductSource).toHaveBeenCalledWith('product-1', 'project-1', connection.connection_ref);
+    fireEvent.click(await screen.findByRole('button', { name: 'Link quality_project to project' }));
+    await screen.findByText('Linked quality_project to this project. Verify its native scope before using it in Profile.');
+    expect(screen.queryByText('Native scope verified. Its Profile source is ready.')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText('Linked source details'));
+    fireEvent.click(screen.getByRole('button', { name: 'Verify sonarqube native scope' }));
+    await screen.findByText('Native scope verified. Its Profile source is ready.');
+    expect(verifySourceBinding).toHaveBeenCalledWith('product-1', 'project-1', 'binding-1', 1, 'i10_browser_receipt_123');
+    expect(onSaved).toHaveBeenCalledTimes(3);
+  });
+
+  it('keeps a denied or failed connector verification out of Profile readiness', async () => {
+    const connection: ProductSource = { connection_ref: { kind: 'credential', id: 'sonar-connection' },
+      provider: 'sonarqube', label: 'Controlled SonarQube', health: 'unverified', coverage: 'unavailable',
+      capabilities: ['quality_project'] };
+    const binding = { id: 'binding-1', project_id: 'project-1', status: 'unverified',
+      selection: { kind: 'quality_project', provider: 'sonarqube', namespace: '/', native_id: 'team:api' } };
+    vi.mocked(listProductSources).mockResolvedValue({ items: [connection], next_cursor: null });
+    vi.mocked(listSourceBindings).mockResolvedValue({ items: [binding] });
+    vi.mocked(inspectProductSource).mockRejectedValue(new Error('Go unavailable'));
+    vi.mocked(verifySourceBinding).mockResolvedValue({ operation_id: 'operation-1', status: 'failed', coverage: 'unavailable' });
+    const onSaved = vi.fn();
+    render(<MemoryRouter><ProductSources productId="product-1" projectId="project-1" onSaved={onSaved} section="advanced" /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Browse Controlled SonarQube' }));
+    expect(await screen.findByText('Source access changed or discovery is unavailable. Refresh choices or reconnect.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Link quality_project/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText('Linked source details'));
+    fireEvent.click(screen.getByRole('button', { name: 'Verify sonarqube native scope' }));
+    expect(await screen.findByText('Native scope could not be verified. Check access and refresh the binding before retrying.')).toBeInTheDocument();
+    expect(screen.queryByText('Native scope verified. Its Profile source is ready.')).not.toBeInTheDocument();
+    expect(onSaved).not.toHaveBeenCalled();
+  });
+
   it('recognizes a registered Jenkins job capability in the advanced section', async () => {
     const jenkins: ProductSource = {
       connection_ref: { kind: 'credential', id: 'jenkins-connection' }, provider: 'jenkins',

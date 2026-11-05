@@ -174,7 +174,11 @@ async def go_profile_process(test_client, db_session, app, source_member, jenkin
             assert self.headers["Authorization"].startswith("AWS4-HMAC-SHA256 Credential=fixture-access/")
             assert self.headers["X-Amz-Security-Token"] == "fixture-session"
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-            assert set(body) == {"tenant_id", "product_id", "project_id", "operation_id", "attempt_id", "binding_id", "cursor", "limit"}
+            original = {"tenant_id", "product_id", "project_id", "operation_id", "attempt_id", "binding_id", "cursor", "limit"}
+            if self.path.endswith("/provider-page"):
+                assert set(body) == original | {"method", "path", "query"} | ({"body"} if body.get("method") == "POST" else set())
+            else:
+                assert set(body) == original
             state["callbacks"].append(self.path)
             result = asyncio.run_coroutine_threadsafe(gateway(self.path, body), loop).result(timeout=15)
             assert "private-sibling" not in result.text
@@ -314,3 +318,360 @@ async def test_jenkins_flag_off_and_secret_rotation_fail_before_provider(test_cl
     bindings = await test_client.get(source["root"] + "/bindings")
     assert bindings.json()["items"][0]["status"] == "restricted"
     assert len(state["reads"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_sonarqube_real_go_profile_and_stopped_service(test_client, db_session, source_member, jenkins_source, go_profile_process, monkeypatch):
+    from src.product_onboarding import expanded_provider
+
+    source = jenkins_source
+    credential = UserCredential(
+        org_id=source_member.org_id,
+        user_id=source_member.user_id,
+        service="sonarqube",
+        credential_type="api_key",
+        label="Controlled Sonar",
+        secret_arn="fixture-sonar",
+    )
+    db_session.add(credential)
+    await db_session.commit()
+    secrets = Mock(
+        current_version_id=Mock(return_value="fixture-version"),
+        get_secret_at_version=Mock(return_value=(json.dumps({"url": "https://sonar.example.test", "token": "fixture-only"}), "fixture-version")),
+    )
+    monkeypatch.setattr("src.auth.vault_routes.get_secrets_manager", lambda: secrets)
+    reads = []
+
+    def provider(request):
+        reads.append(request)
+        assert request.url.host == "sonar.example.test" and request.headers["authorization"] == "Bearer fixture-only"
+        assert request.method == "GET"
+        if request.url.path == "/api/components/show":
+            assert request.url.params["component"] == "team:api"
+            return httpx.Response(200, json={"component": {"key": "team:api", "name": "API"}})
+        assert request.url.path == "/api/components/search_projects"
+        assert dict(request.url.params) == {"p": "1", "ps": "100"}
+        return httpx.Response(200, json={"paging": {"pageIndex": 1, "pageSize": 100, "total": 1}, "components": [{"key": "team:api", "name": "API"}]})
+
+    monkeypatch.setattr(
+        expanded_provider,
+        "httpx",
+        SimpleNamespace(
+            AsyncClient=lambda **kwargs: httpx.AsyncClient(transport=httpx.MockTransport(provider), **kwargs),
+        ),
+    )
+    selection = {
+        "kind": "quality_project",
+        "provider": "sonarqube",
+        "namespace": "/",
+        "native_id": "team:api",
+        "connection_ref": {"kind": "credential", "id": credential.id},
+    }
+    linked = await test_client.post(source["root"] + "/bindings", json=selection, headers=mutation(2, "sonar_binding_123456"))
+    assert linked.status_code == 201, linked.text
+    verified = await test_client.post(source["root"] + f"/bindings/{linked.json()['id']}/verify", headers=mutation(3, "sonar_verify_123456"))
+    assert verified.status_code == 202 and verified.json()["status"] == "succeeded", verified.text
+    candidate = {**source, "binding_id": linked.json()["id"]}
+    discovered = await discover(test_client, candidate, "sonar_discovery_123456", revision=3)
+    assert discovered["coverage"] == "complete" and len(discovered["resources"]) == 1, discovered
+    item = discovered["resources"][0]
+    assert (item["kind"], item["namespace"], item["native_id"]) == ("quality_project", "/", "team:api")
+    assert item["provenance"] == "observation_only"
+    applied = await test_client.post(
+        source["root"] + f"/onboarding-sessions/{candidate['session_id']}/source-enrichment",
+        json={"operation_id": discovered["id"]},
+        headers=mutation(3, "sonar_apply_123456"),
+    )
+    assert applied.status_code == 200 and applied.json()["revision"] == 4, applied.text
+    profile = await test_client.get(source["root"])
+    reference = profile.json()["configuration"]["advanced"]["observability"][0]
+    assert reference["record_type"] == "quality_project" and reference["record_id"] == "team:api"
+    assert reference["record_revision"] == item["source_revision"]
+    assert source["state"]["callbacks"][-3:] == [
+        "/internal/v1/profile-discovery/resolve",
+        "/internal/v1/profile-discovery/provider-page",
+        "/internal/v1/profile-discovery/resolve",
+    ]
+    assert len(reads) == 2
+    go_profile_process.terminate()
+    await asyncio.to_thread(go_profile_process.wait, timeout=10)
+    failed = await discover(test_client, candidate, "sonar_stopped_123456", revision=4)
+    assert failed["coverage"] == "unavailable" and not failed.get("resources")
+    assert len(reads) == 2
+
+
+@pytest.mark.asyncio
+async def test_sonarqube_real_go_does_not_select_by_display_name(
+    test_client, db_session, source_member, jenkins_source, go_profile_process, monkeypatch
+):
+    from src.product_onboarding import expanded_provider
+
+    source = jenkins_source
+    credential = UserCredential(
+        org_id=source_member.org_id,
+        user_id=source_member.user_id,
+        service="sonarqube",
+        credential_type="api_key",
+        label="Controlled Sonar",
+        secret_arn="fixture-sonar-collision",
+    )
+    db_session.add(credential)
+    await db_session.commit()
+    secrets = Mock(
+        current_version_id=Mock(return_value="fixture-version"),
+        get_secret_at_version=Mock(return_value=(json.dumps({"url": "https://sonar.example.test", "token": "fixture-only"}), "fixture-version")),
+    )
+    monkeypatch.setattr("src.auth.vault_routes.get_secrets_manager", lambda: secrets)
+    reads = []
+
+    def provider(request):
+        reads.append(request)
+        assert request.url.host == "sonar.example.test" and request.headers["authorization"] == "Bearer fixture-only"
+        if request.url.path == "/api/components/show":
+            assert request.url.params["component"] == "team:api"
+            return httpx.Response(200, json={"component": {"key": "team:api", "name": "API"}})
+        assert request.url.path == "/api/components/search_projects"
+        assert dict(request.url.params) == {"p": "1", "ps": "100"}
+        return httpx.Response(
+            200,
+            json={
+                "paging": {"pageIndex": 1, "pageSize": 100, "total": 2},
+                "components": [{"key": "team:api", "name": "API"}, {"key": "other:api", "name": "API"}],
+            },
+        )
+
+    monkeypatch.setattr(
+        expanded_provider,
+        "httpx",
+        SimpleNamespace(
+            AsyncClient=lambda **kwargs: httpx.AsyncClient(transport=httpx.MockTransport(provider), **kwargs),
+        ),
+    )
+    selection = {
+        "kind": "quality_project",
+        "provider": "sonarqube",
+        "namespace": "/",
+        "native_id": "team:api",
+        "connection_ref": {"kind": "credential", "id": credential.id},
+    }
+    bound = await test_client.post(source["root"] + "/bindings", json=selection, headers=mutation(2, "collision_binding_123456"))
+    assert bound.status_code == 201, bound.text
+    verified = await test_client.post(source["root"] + f"/bindings/{bound.json()['id']}/verify", headers=mutation(3, "collision_verify_123456"))
+    assert verified.status_code == 202 and verified.json()["status"] == "succeeded", verified.text
+    discovered = await discover(test_client, {**source, "binding_id": bound.json()["id"]}, "collision_discovery_123456", revision=3)
+    assert discovered["coverage"] == "complete", discovered
+    assert {(item["kind"], item["namespace"], item["native_id"], item["name"]) for item in discovered["resources"]} == {
+        ("quality_project", "/", "team:api", "API"),
+        ("quality_project", "/", "other:api", "API"),
+    }
+    assert len({item["source_revision"] for item in discovered["resources"]}) == 2
+    applied = await test_client.post(
+        source["root"] + f"/onboarding-sessions/{source['session_id']}/source-enrichment",
+        json={"operation_id": discovered["id"]},
+        headers=mutation(3, "collision_apply_123456"),
+    )
+    assert applied.status_code == 200 and applied.json()["revision"] == 4, applied.text
+    profile = await test_client.get(source["root"])
+    references = profile.json()["configuration"]["advanced"]["observability"]
+    assert len(references) == 1
+    assert (references[0]["record_type"], references[0]["record_id"]) == ("quality_project", "team:api")
+    assert len(reads) == 2
+
+
+EXPANDED_SOURCES = [
+    (
+        "argocd",
+        "deployment_application",
+        "team/ns",
+        "api",
+        "bearer",
+        "https://argo.example.test",
+        "advanced",
+        "deployments",
+        {"metadata": {"name": "api", "namespace": "ns"}, "spec": {"project": "team"}},
+        {"items": [{"metadata": {"name": "api", "namespace": "ns"}, "spec": {"project": "team"}}]},
+    ),
+    (
+        "gitlab",
+        "repository",
+        "77",
+        "901",
+        "api_key",
+        "https://gitlab.example.test",
+        "basic",
+        "repositories",
+        {"id": 901, "name": "API", "path_with_namespace": "team/api", "namespace": {"id": 77, "kind": "group"}},
+        [{"id": 901, "name": "API", "path_with_namespace": "team/api", "namespace": {"id": 77, "kind": "group"}}],
+    ),
+    (
+        "pagerduty",
+        "incident_service",
+        "/",
+        "P123",
+        "api_key",
+        "https://api.pagerduty.com",
+        "advanced",
+        "support",
+        {"service": {"id": "P123", "name": "API"}},
+        {"offset": 0, "limit": 100, "more": False, "services": [{"id": "P123", "name": "API"}]},
+    ),
+    (
+        "linear",
+        "tracker_team",
+        "/",
+        "team-a",
+        "bearer",
+        "https://api.linear.app",
+        "basic",
+        "trackers",
+        {"data": {"team": {"id": "team-a", "name": "Engineering"}}},
+        {
+            "data": {
+                "teams": {"nodes": [{"id": "team-a", "name": "Engineering", "key": "ENG"}], "pageInfo": {"hasNextPage": False, "endCursor": None}}
+            }
+        },
+    ),
+    (
+        "slack",
+        "communication_channel",
+        "T123",
+        "C123",
+        "oauth_token",
+        "https://slack.com",
+        "basic",
+        "collaboration",
+        {"ok": True, "channel": {"id": "C123", "name": "team", "is_channel": True, "context_team_id": "T123"}},
+        {
+            "ok": True,
+            "channels": [{"id": "C123", "name": "team", "is_channel": True, "context_team_id": "T123"}],
+            "response_metadata": {"next_cursor": ""},
+        },
+    ),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("provider,kind,namespace,native_id,credential_type,endpoint,section,field,selected,listing", EXPANDED_SOURCES)
+async def test_expanded_real_go_profile_selection_pages_and_go_loss(
+    test_client,
+    db_session,
+    source_member,
+    jenkins_source,
+    go_profile_process,
+    monkeypatch,
+    provider,
+    kind,
+    namespace,
+    native_id,
+    credential_type,
+    endpoint,
+    section,
+    field,
+    selected,
+    listing,
+):
+    from src.product_onboarding import expanded_provider
+
+    source = jenkins_source
+    credential = UserCredential(
+        org_id=source_member.org_id,
+        user_id=source_member.user_id,
+        service=provider,
+        credential_type=credential_type,
+        label=f"Controlled {provider}",
+        secret_arn=f"fixture-{provider}",
+        scopes={"oauth_scopes": ["channels:read", "groups:read"]} if provider == "slack" else None,
+    )
+    db_session.add(credential)
+    await db_session.commit()
+    secrets = Mock(
+        current_version_id=Mock(return_value="fixture-version"),
+        get_secret_at_version=Mock(return_value=(json.dumps({"url": endpoint, "token": "fixture-only"}), "fixture-version")),
+    )
+    monkeypatch.setattr("src.auth.vault_routes.get_secrets_manager", lambda: secrets)
+    reads = []
+
+    def provider_api(request):
+        reads.append(request)
+        assert request.url.host == httpx.URL(endpoint).host and request.headers.get("authorization", request.headers.get("private-token"))
+        if provider == "argocd":
+            assert request.url.path in ("/api/v1/applications/api", "/api/v1/applications")
+            if request.url.path.endswith("/api"):
+                assert request.url.params["appNamespace"] == namespace.split("/", 1)[1]
+            return httpx.Response(200, json=selected if request.url.path.endswith("/api") else listing)
+        if provider == "gitlab":
+            assert request.url.path.startswith("/api/v4/")
+            if request.url.path.endswith("/projects/901"):
+                return httpx.Response(200, json=selected)
+            if request.url.path.endswith("/subgroups"):
+                return httpx.Response(200, json=[{"id": 78, "name": "Subteam", "full_path": "team/subteam", "parent_id": 77}])
+            assert request.url.path.endswith("/groups/77/projects")
+            return httpx.Response(200, json=listing)
+        if provider == "pagerduty":
+            assert request.url.path in ("/services/P123", "/services")
+            return httpx.Response(200, json=selected if request.url.path.endswith("P123") else listing)
+        if provider == "linear":
+            assert request.method == "POST" and request.url.path == "/graphql"
+            assert request.headers["Authorization"] == "Bearer fixture-only"
+            query = request.content.decode()
+            assert "query" in query and ("team(id:" in query or "teams(first: 100" in query)
+            return httpx.Response(200, json=selected if "team(id:" in query else listing)
+        assert provider == "slack" and request.url.path in ("/api/conversations.info", "/api/conversations.list")
+        return httpx.Response(200, json=selected if request.url.path.endswith(".info") else listing)
+
+    monkeypatch.setattr(
+        expanded_provider,
+        "httpx",
+        SimpleNamespace(
+            AsyncClient=lambda **kwargs: httpx.AsyncClient(transport=httpx.MockTransport(provider_api), **kwargs),
+            HTTPError=httpx.HTTPError,
+        ),
+    )
+    binding = {
+        "kind": kind,
+        "provider": provider,
+        "namespace": namespace,
+        "native_id": native_id,
+        "connection_ref": {"kind": "credential", "id": credential.id},
+    }
+    linked = await test_client.post(source["root"] + "/bindings", json=binding, headers=mutation(2, f"{provider}_binding_123456"))
+    assert linked.status_code == 201, linked.text
+    verified = await test_client.post(source["root"] + f"/bindings/{linked.json()['id']}/verify", headers=mutation(3, f"{provider}_verify_123456"))
+    assert verified.status_code == 202 and verified.json()["status"] == "succeeded", verified.text
+    chosen = {**source, "binding_id": linked.json()["id"]}
+    result = await discover(test_client, chosen, f"{provider}_discovery_123456", revision=3)
+    assert result["coverage"] == "complete" and result["resources"], result
+    matches = [item for item in result["resources"] if (item["kind"], item["namespace"], item["native_id"]) == (kind, namespace, native_id)]
+    assert len(matches) == 1 and matches[0]["provenance"] == "observation_only", result
+    assert all(item["provenance"] == "observation_only" for item in result["resources"])
+    if provider == "gitlab":
+        navigation = [item for item in result["resources"] if item["kind"] == "namespace"]
+        assert len(navigation) == 1 and navigation[0]["native_id"] == "78" and navigation[0]["namespace"] == "77"
+    applied = await test_client.post(
+        source["root"] + f"/onboarding-sessions/{chosen['session_id']}/source-enrichment",
+        json={"operation_id": result["id"]},
+        headers=mutation(3, f"{provider}_apply_123456"),
+    )
+    assert applied.status_code == 200 and applied.json()["revision"] == 4, applied.text
+    profile = await test_client.get(source["root"])
+    reference = profile.json()["configuration"][section][field][0]
+    assert (reference["record_type"], reference["record_id"], reference["record_revision"]) == (kind, native_id, matches[0]["source_revision"])
+    assert len(profile.json()["configuration"][section][field]) == 1
+    assert source["state"]["callbacks"].count("/internal/v1/profile-discovery/provider-page") == (2 if provider == "gitlab" else 1)
+    expected_reads = 3 if provider == "gitlab" else 2
+    assert len(reads) == expected_reads
+    if provider == "gitlab":
+
+        async def native_fallback(*_args, **_kwargs):
+            pytest.fail("selected DevLake connection used native GitLab fallback")
+
+        monkeypatch.setattr("src.product_onboarding.source_discovery.gitlab_resources", native_fallback)
+    go_profile_process.terminate()
+    await asyncio.to_thread(go_profile_process.wait, timeout=10)
+    stopped = await discover(test_client, chosen, f"{provider}_stopped_123456", revision=4)
+    assert stopped["coverage"] == "unavailable" and not stopped.get("resources")
+    assert len(reads) == expected_reads
+    if provider == "gitlab":
+        unchanged = await test_client.get(source["root"])
+        assert unchanged.json()["revision"] == 4
+        assert unchanged.json()["configuration"][section][field] == profile.json()["configuration"][section][field]

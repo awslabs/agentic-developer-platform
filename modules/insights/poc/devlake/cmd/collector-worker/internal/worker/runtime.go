@@ -55,27 +55,14 @@ func Run(ctx context.Context, config Config, gateway *Gateway, open OpenPool) (r
 			_ = gateway.Finish(ctx, "failed", Result{})
 		}
 	}()
-	if len(job.Sources) != 2 || len(config.Cells) == 0 || open == nil {
+	if len(job.Sources) < 2 || len(job.Sources) > 9 || open == nil {
 		return result, ErrWork
+	}
+	target, err := selectCell(job, gateway.Contexts, config.Cells)
+	if err != nil {
+		return result, err
 	}
 	first := gateway.Contexts[job.Sources[0]]
-	second := gateway.Contexts[job.Sources[1]]
-	if first.CellID != second.CellID || first.Destination != second.Destination {
-		return result, ErrWork
-	}
-	var target *Cell
-	for index := range config.Cells {
-		candidate := &config.Cells[index]
-		if candidate.DatabaseRef == first.Destination.DatabaseRef && candidate.RoleRef == first.Destination.RoleRef {
-			if target != nil {
-				return result, ErrWork
-			}
-			target = candidate
-		}
-	}
-	if target == nil || target.Writer == target.Reader || target.ResourceID == "" {
-		return result, ErrWork
-	}
 	poolConfig := celldb.Config{Host: target.Host, Database: target.Database, Username: target.Writer, Region: target.Region, CAPath: target.CAPath, MaxOpen: 2}
 	writer, err := open(poolConfig)
 	if err != nil {
@@ -130,7 +117,14 @@ func Run(ctx context.Context, config Config, gateway *Gateway, open OpenPool) (r
 	var items []collection.BatchItem
 	var checkpoints []collection.CheckpointUpdate
 	for _, source := range job.Sources {
-		current, normalized, err := collect(ctx, gateway, writer, source, job, generation)
+		var current collection.Reconciled
+		var normalized map[collection.NativeKey]collection.BatchItem
+		var err error
+		if source.Tool != "github" && source.Tool != "jira" {
+			current, normalized, err = collectAndProcessNative(ctx, gateway, writer, source, job, generation)
+		} else {
+			current, normalized, err = collect(ctx, gateway, writer, source, job, generation)
+		}
 		if err != nil {
 			return result, err
 		}
@@ -145,7 +139,11 @@ func Run(ctx context.Context, config Config, gateway *Gateway, open OpenPool) (r
 				upserts = append(upserts, normalized[change.Key])
 			}
 		}
-		prepared, err := collection.PrepareIncrementalItems(plan, upserts, fmt.Sprint(gateway.Contexts[source].PolicyRevision), "provider-native-v1", "schema-v2")
+		fieldMap := "provider-native-v1"
+		if source.Tool != "github" && source.Tool != "jira" {
+			fieldMap = "devlake-pinned"
+		}
+		prepared, err := collection.PrepareIncrementalItems(plan, upserts, fmt.Sprint(gateway.Contexts[source].PolicyRevision), fieldMap, "schema-v2")
 		if err != nil {
 			return result, err
 		}
@@ -156,8 +154,14 @@ func Run(ctx context.Context, config Config, gateway *Gateway, open OpenPool) (r
 	if err != nil {
 		return result, err
 	}
+	var legacyItems []collection.BatchItem
+	for _, item := range batch.Items {
+		if item.Key.Tool == "github" || item.Key.Tool == "jira" {
+			legacyItems = append(legacyItems, item)
+		}
+	}
 	sealed, err := collection.PersistAndSealPreparedBatch(ctx, writer, job.Sources, gateway, batch, checkpoints,
-		func(transaction *sql.Tx) error { return persist(ctx, transaction, batch.Items) })
+		func(transaction *sql.Tx) error { return persist(ctx, transaction, legacyItems) })
 	if err != nil {
 		return result, err
 	}
@@ -175,10 +179,93 @@ func Run(ctx context.Context, config Config, gateway *Gateway, open OpenPool) (r
 	return result, nil
 }
 
+func selectCell(job collection.Job, contexts map[collection.Source]SourceContext, cells []Cell) (*Cell, error) {
+	if len(job.Sources) == 0 || len(job.Sources) > 9 || len(contexts) != len(job.Sources) || len(cells) == 0 {
+		return nil, ErrWork
+	}
+	first, exists := contexts[job.Sources[0]]
+	if !exists || first.CellID == "" || first.Destination.DatabaseRef == "" || first.Destination.RoleRef == "" {
+		return nil, ErrWork
+	}
+	tools := make(map[string]bool, len(job.Sources))
+	for _, source := range job.Sources {
+		current, exists := contexts[source]
+		if !exists || tools[source.Tool] || source.CellID != first.CellID || current.CellID != first.CellID ||
+			current.TenantID != source.TenantID || source.TenantID != job.Sources[0].TenantID ||
+			source.ProjectID != job.Sources[0].ProjectID ||
+			source.Consumer != job.Sources[0].Consumer || current.Destination != first.Destination ||
+			current.Provider != source.Tool || current.ProjectID != source.ProjectID ||
+			current.Consumer != source.Consumer || current.BindingID != source.BindingID ||
+			current.BindingRevision != source.BindingRevision || current.SourceGeneration != source.BindingGeneration ||
+			current.GrantID != source.GrantID || current.Handle == "" {
+			return nil, ErrWork
+		}
+		tools[source.Tool] = true
+	}
+	var target *Cell
+	for index := range cells {
+		candidate := &cells[index]
+		if candidate.DatabaseRef == first.Destination.DatabaseRef && candidate.RoleRef == first.Destination.RoleRef {
+			if target != nil {
+				return nil, ErrWork
+			}
+			target = candidate
+		}
+	}
+	if target == nil || target.Writer == "" || target.Reader == "" || target.Writer == target.Reader ||
+		target.ResourceID == "" {
+		return nil, ErrWork
+	}
+	return target, nil
+}
+
 func batchIdentity(job, attempt string) string {
 	digest := sha256.Sum256([]byte(job + "\x00" + attempt))
 	encoded := hex.EncodeToString(digest[:16])
 	return encoded[:8] + "-" + encoded[8:12] + "-" + encoded[12:16] + "-" + encoded[16:20] + "-" + encoded[20:]
+}
+
+type collectionPageKind struct {
+	kind  string
+	limit int
+}
+
+func pageKinds(tool string, pageSize int) ([]collectionPageKind, error) {
+	if pageSize < 1 || pageSize > 100 {
+		return nil, ErrWork
+	}
+	var kinds []string
+	switch tool {
+	case "github":
+		kinds = []string{"repository", "issue", "pull_request"}
+	case "jira":
+		kinds = []string{"board", "issue"}
+	case "sonarqube":
+		kinds = []string{"project", "issue"}
+	case "argocd":
+		kinds = []string{"application", "sync_operation"}
+	case "jenkins":
+		kinds = []string{"job", "build"}
+	case "slack":
+		kinds = []string{"channel", "channel_message"}
+	case "linear":
+		kinds = []string{"team", "issue"}
+	case "pagerduty":
+		kinds = []string{"service", "incident"}
+	case "gitlab":
+		kinds = []string{"pipeline_detail"}
+	default:
+		return nil, ErrWork
+	}
+	result := make([]collectionPageKind, 0, len(kinds))
+	for _, kind := range kinds {
+		limit := pageSize
+		if kind == "pipeline_detail" && limit > 10 {
+			limit = 10
+		}
+		result = append(result, collectionPageKind{kind: kind, limit: limit})
+	}
+	return result, nil
 }
 
 func collect(ctx context.Context, gateway *Gateway, writer *sql.DB, source collection.Source, job collection.Job, generation int64) (collection.Reconciled, map[collection.NativeKey]collection.BatchItem, error) {
@@ -187,12 +274,13 @@ func collect(ctx context.Context, gateway *Gateway, writer *sql.DB, source colle
 	seen := map[collection.NativeKey]bool{}
 	nativePulls := map[string]collection.NativeKey{}
 	nativeReferences := map[collection.NativeKey]string{}
-	kinds := []string{"repository", "issue", "pull_request"}
-	if source.Tool == "jira" {
-		kinds = []string{"board", "issue"}
+	kinds, err := pageKinds(source.Tool, job.PageSize)
+	if err != nil {
+		return result, nil, err
 	}
 	used, total := 0, 0
-	for _, kind := range kinds {
+	for _, spec := range kinds {
+		kind := spec.kind
 		for page := 1; ; page++ {
 			used++
 			if used > job.PageLimit {
@@ -203,11 +291,11 @@ func collect(ctx context.Context, gateway *Gateway, writer *sql.DB, source colle
 			_, err := collection.FetchFencedPage(ctx, source, generation, gateway, collection.SQLGenerationReader{DB: writer},
 				func(ctx context.Context) (collection.NativePage, error) {
 					var err error
-					response, err = gateway.Page(ctx, source, kind, page, job.PageSize)
+					response, err = gateway.Page(ctx, source, kind, page, spec.limit)
 					if err != nil {
 						return collection.NativePage{}, err
 					}
-					records, err = sourceapi.DecodePage(source.Tool, kind, source.Scope, response.Payload, job.PageSize, response.Private)
+					records, err = sourceapi.DecodePage(source.Tool, kind, source.Scope, response.Payload, spec.limit, response.Private)
 					return collection.NativePage{}, err
 				})
 			if err != nil {
@@ -215,7 +303,7 @@ func collect(ctx context.Context, gateway *Gateway, writer *sql.DB, source colle
 			}
 			for _, record := range records {
 				key := collection.NativeKey{CellID: source.CellID, TenantID: source.TenantID, ProjectID: source.ProjectID,
-					Tool: source.Tool, ConnectionID: source.ConnectionID, Scope: source.Scope, Kind: kind, NativeID: record.ID}
+					Tool: source.Tool, ConnectionID: source.ConnectionID, Scope: source.Scope, Kind: record.Kind, NativeID: record.ID}
 				total += len(record.Raw)
 				if seen[key] || total > 100*1024*1024 {
 					return result, nil, collection.ErrIncomplete

@@ -2208,6 +2208,7 @@ Check what works here, and why something failed:
     insights context show --project ID --product ID --as-of RFC3339 [--portfolio ID] [--json]
                           Read dated, authorized business context without changing native costs
     product list|create|show|update|budget show|budget set
+    product sources|source-bind|source-bindings|source-verify|source-session|source-discover|source-operation|source-apply
     product lifecycle    Archive or restore with --action and --revision
                           Hosted chat readiness and owned retained history
     tenant list           List visible ADP tenant memberships

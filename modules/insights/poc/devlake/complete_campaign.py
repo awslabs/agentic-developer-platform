@@ -3,9 +3,11 @@
 import hashlib
 import re
 
+from provider_evidence import verify
+
 
 REQUIRED_CHECKS = frozenset(("AC-01", "AC-02", "AC-03", "AC-04",
-                             "SCN-01", "SCN-02", "SCN-03", "SCN-04"))
+                             "AC-05", "SCN-01", "SCN-02", "SCN-03", "SCN-04", "SCN-05"))
 REVISION = re.compile(r"[a-f0-9]{64}\Z")
 REPOSITORY = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z")
 RUN_ID = re.compile(r"[A-Za-z0-9_-]{1,80}\Z")
@@ -40,7 +42,9 @@ def consume(run_id, host):
 
     The protected host reads the native verdict and accepted bindings. Its
     close_issue_if_current operation must atomically compare the current
-    requirement revision and store closure_key with the close. A CLI-supplied
+    requirement revision and provider revision digest and store closure_key with
+    the close. The protected host reads current provider revisions independently
+    before each close. A CLI-supplied
     verdict, ordinary workflow summary or unconditional GitHub PATCH is not a
     valid host implementation.
     """
@@ -57,6 +61,14 @@ def consume(run_id, host):
             not verdict["acceptance"] or
             any(value != "pass" for value in verdict["acceptance"].values())):
         raise ValueError("protected final machine verdict is not eligible")
+    def current_provider_proof():
+        selection = host.read_current_provider_revisions(run_id)
+        digest = verify(verdict.get("provider_evidence"), selection, selection.get("source_revision")
+                        if isinstance(selection, dict) else None, run_id, verdict["run_attempt"])
+        if digest != verdict.get("provider_revisions_digest"):
+            raise ValueError("protected provider revision digest differs from current selection")
+
+    current_provider_proof()
     if not isinstance(bindings, list) or not bindings or len(bindings) > 100:
         raise ValueError("accepted issue bindings are unavailable")
     pinned = [_binding(binding) for binding in bindings]
@@ -76,17 +88,20 @@ def consume(run_id, host):
         ).hexdigest()
         targets.append((repository, number, revision, closure_key))
     for repository, number, revision, closure_key in targets:
+        current_provider_proof()
         _issue(host, repository, number, revision, closure_key)
     closed = []
     replayed = []
     for repository, number, revision, closure_key in targets:
+        current_provider_proof()
         current = _issue(host, repository, number, revision, closure_key)
         target = {"repository": repository, "issue_number": number}
         if current["state"] == "closed":
             replayed.append(target)
             continue
         try:
-            host.close_issue_if_current(repository, number, revision, closure_key)
+            host.close_issue_if_current(repository, number, revision, closure_key,
+                                        verdict["provider_revisions_digest"])
         except Exception:
             observed = _issue(host, repository, number, revision, closure_key)
             if observed["state"] != "closed":

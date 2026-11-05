@@ -113,7 +113,7 @@ class CollectionSchemaPostgresTest(unittest.TestCase):
             )
             c.execute("TRUNCATE " + ", ".join("public." + name for name in names))
             c.execute(
-                "TRUNCATE devlake_meta.collection_generations, devlake_meta.collection_batch_manifests, devlake_meta.collection_checkpoints CASCADE"
+                "TRUNCATE devlake_meta.collection_generations, devlake_meta.collection_batch_manifests, devlake_meta.collection_checkpoints, devlake_meta.native_connections CASCADE"
             )
 
     def begin(self, c, expected=0, attempt="attempt-one"):
@@ -162,6 +162,96 @@ class CollectionSchemaPostgresTest(unittest.TestCase):
                 (generation, *batch, json.dumps(checkpoints or [])),
             ).fetchone()[0]
         )
+
+    def test_expanded_native_seal_preserves_raw_origin_and_rejects_invented_links(self):
+        providers = ("sonarqube", "jenkins", "argocd", "gitlab", "pagerduty", "linear", "slack")
+
+        def native_batch(native_ids, bad_origin=False, invented_link=False, generation=1, previous=None):
+            batch_id = str(uuid4())
+            keys, payloads, source_keys, updates = [], [], [], []
+            for provider in providers:
+                key = dict(CellID="fixture-cell", TenantID="tenant-one", ProjectID="project-one",
+                           Tool=provider, ConnectionID="credential-opaque", Scope="selected", Kind="native_row",
+                           NativeID=f"{provider}:Model:{native_ids[provider]}:7")
+                source_key = encoded({field: key[field] for field in
+                                      ("CellID", "TenantID", "ProjectID", "Tool", "ConnectionID", "Scope")}).decode()
+                origin = dict(_raw_data_table=f"_raw_{provider}_api_record", _raw_data_id=7,
+                              _raw_data_params=json.dumps({"connectionId": native_ids[provider] + 1 if bad_origin else native_ids[provider]}))
+                links = ([dict(From=key, To=key, Relation="source-reference", NativeEvidenceID="status")]
+                         if invented_link else None)
+                item = dict(Key=key, Revision="native-r7", NativeConnectionID=native_ids[provider], RawDataOrigin=origin,
+                            NativeBytes=base64.b64encode(b'{"status":"raw-failure"}').decode(),
+                            NormalizedBytes=base64.b64encode(encoded({"id": key["NativeID"],
+                                                                         "OriginalStatus": "raw-failure"})).decode(),
+                            Links=links, PolicyVersion="policy-7", FieldMapVersion="devlake-pin",
+                            SchemaVersion="schema-v2")
+                keys.append(dict(Key=key, SHA256=hashlib.sha256(encoded(item)).hexdigest()))
+                payloads.append(encoded(item))
+                source_keys.append(source_key)
+                updates.append(dict(source_key=source_key, expected_cursor=previous, next_cursor="complete"))
+            bindings = {key: dict(ID=key, Generation=1, Revision=1) for key in source_keys}
+            manifest = encoded(dict(BatchID=batch_id, CellID="fixture-cell", Generation=generation,
+                                    ItemDigests=keys, SourceKeys=sorted(source_keys), SourceBindings=bindings))
+            return (batch_id, payloads, manifest), updates
+
+        with self.pg.connect(self.dsns["writer"], autocommit=True) as writer:
+            self.begin(writer)
+            native_ids = {
+                provider: writer.execute(
+                    "SELECT devlake_meta.native_connection('fixture-cell', 'tenant-one', 'project-one', %s, 'credential-opaque', 1)",
+                    (provider,),
+                ).fetchone()[0] for provider in providers
+            }
+            self.assertEqual(len(set(native_ids.values())), len(providers))
+            self.assertEqual(native_ids["jenkins"], writer.execute(
+                "SELECT devlake_meta.native_connection('fixture-cell', 'tenant-one', 'project-one', 'jenkins', 'credential-opaque', 1)"
+            ).fetchone()[0])
+            for scope in (("foreign", "tenant-one", "project-one"),
+                          ("fixture-cell", "foreign", "project-one"),
+                          ("fixture-cell", "tenant-one", "foreign")):
+                with self.assertRaises(self.pg.errors.InsufficientPrivilege):
+                    writer.execute(
+                        "SELECT devlake_meta.native_connection(%s, %s, %s, 'jenkins', 'credential-opaque', 1)", scope
+                    )
+            for bad_origin, invented_link in ((True, False), (False, True)):
+                batch, updates = native_batch(native_ids, bad_origin, invented_link)
+                with self.assertRaises(self.pg.errors.RaiseException):
+                    self.seal(writer, batch, checkpoints=updates)
+            batch, updates = native_batch(native_ids)
+            self.assertEqual(self.seal(writer, batch, checkpoints=updates),
+                             hashlib.sha256(batch[2]).digest())
+            with self.assertRaises(self.pg.errors.InsufficientPrivilege):
+                writer.execute(
+                    "SELECT devlake_meta.native_connection('fixture-cell', 'tenant-one', 'project-one', 'jenkins', 'credential-opaque', 1)"
+                )
+            self.begin(writer, expected=1, attempt="attempt-two")
+            second_ids = {
+                provider: writer.execute(
+                    "SELECT devlake_meta.native_connection('fixture-cell', 'tenant-one', 'project-one', %s, 'credential-opaque', 2)",
+                    (provider,),
+                ).fetchone()[0] for provider in providers
+            }
+            self.assertTrue(set(native_ids.values()).isdisjoint(second_ids.values()))
+            stale_batch, updates = native_batch(native_ids, generation=2, previous="complete")
+            with self.assertRaises(self.pg.errors.RaiseException):
+                self.seal(writer, stale_batch, checkpoints=updates, generation=2)
+            fresh_batch, updates = native_batch(second_ids, generation=2, previous="complete")
+            self.assertEqual(self.seal(writer, fresh_batch, checkpoints=updates, generation=2),
+                             hashlib.sha256(fresh_batch[2]).digest())
+        with self.pg.connect(self.dsns["reader"], autocommit=True) as reader:
+            with self.assertRaises(self.pg.errors.InsufficientPrivilege):
+                reader.execute(
+                    "SELECT devlake_meta.native_connection('fixture-cell', 'tenant-one', 'project-one', 'jenkins', 'credential-opaque', 1)"
+                )
+        with self.pg.connect(self.dsns["reader"]) as reader:
+            rows = reader.execute(
+                "SELECT native_payload, normalized_payload FROM devlake_meta.collection_batch_items WHERE batch_id=%s",
+                (batch[0],),
+            ).fetchall()
+            self.assertEqual(len(rows), 7)
+            for native, normalized in rows:
+                self.assertEqual(bytes(native), b'{"status":"raw-failure"}')
+                self.assertEqual(json.loads(normalized)["OriginalStatus"], "raw-failure")
 
     def test_migration_replay_and_actual_role_boundaries(self):
         with self.pg.connect(self.dsns["migration"]) as c:
@@ -338,6 +428,49 @@ class CollectionSchemaPostgresTest(unittest.TestCase):
             [os.environ["DEVLAKE_S03_WORKER_TEST_BINARY"], "-test.run=^TestPostgresWorkerEntryPoint$", "-test.v"],
             env={**os.environ, "DEVLAKE_S03_WRITER_DSN": self.dsns["writer"],
                  "DEVLAKE_S03_READER_DSN": self.dsns["reader"], "DEVLAKE_S03_SCHEMA_PATH": str(POC / "schema-manifest.json")},
+            capture_output=True, text=True, timeout=120,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    @unittest.skipUnless(os.environ.get("DEVLAKE_S03_NATIVE_WORKER_TEST_BINARY"), "requires pinned native worker test binary")
+    def test_go_native_worker_conversion_and_sealed_readback(self):
+        with self.pg.connect(self.dsns["writer"], autocommit=True) as writer:
+            self.begin(writer)
+        result = subprocess.run(
+            [os.environ["DEVLAKE_S03_NATIVE_WORKER_TEST_BINARY"], "-test.run=^TestPostgresNativeWorkerConversion$", "-test.v"],
+            env={**os.environ, "DEVLAKE_S03_WRITER_DSN": self.dsns["writer"], "DEVLAKE_S03_READER_DSN": self.dsns["reader"]},
+            capture_output=True, text=True, timeout=120,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    @unittest.skipUnless(os.environ.get("DEVLAKE_S03_NATIVE_WORKER_TEST_BINARY"), "requires pinned native worker test binary")
+    def test_go_native_worker_run_with_scoped_pages(self):
+        result = subprocess.run(
+            [os.environ["DEVLAKE_S03_NATIVE_WORKER_TEST_BINARY"], "-test.run=^TestPostgresNativeRun$", "-test.v"],
+            env={**os.environ, "DEVLAKE_S03_WRITER_DSN": self.dsns["writer"], "DEVLAKE_S03_READER_DSN": self.dsns["reader"],
+                 "DEVLAKE_S03_SCHEMA_PATH": str(POC / "schema-manifest.json")},
+            capture_output=True, text=True, timeout=120,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    @unittest.skipUnless(os.environ.get("DEVLAKE_S03_NATIVE_WORKER_TEST_BINARY"), "requires pinned native worker test binary")
+    def test_go_native_malformed_record_rolls_back(self):
+        with self.pg.connect(self.dsns["writer"], autocommit=True) as writer:
+            self.begin(writer)
+        result = subprocess.run(
+            [os.environ["DEVLAKE_S03_NATIVE_WORKER_TEST_BINARY"], "-test.run=^TestPostgresMalformedNativeRollback$", "-test.v"],
+            env={**os.environ, "DEVLAKE_S03_WRITER_DSN": self.dsns["writer"], "DEVLAKE_S03_READER_DSN": self.dsns["reader"]},
+            capture_output=True, text=True, timeout=120,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    @unittest.skipUnless(os.environ.get("DEVLAKE_S03_NATIVE_WORKER_TEST_BINARY"), "requires pinned native worker test binary")
+    def test_go_pagerduty_native_conversion(self):
+        with self.pg.connect(self.dsns["writer"], autocommit=True) as writer:
+            self.begin(writer)
+        result = subprocess.run(
+            [os.environ["DEVLAKE_S03_NATIVE_WORKER_TEST_BINARY"], "-test.run=^TestPostgresPagerDutyConversion$", "-test.v"],
+            env={**os.environ, "DEVLAKE_S03_WRITER_DSN": self.dsns["writer"]},
             capture_output=True, text=True, timeout=120,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

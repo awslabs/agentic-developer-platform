@@ -122,12 +122,16 @@ async def run_verification(
             from src.auth.aws_connection_authority import verified_connection_evidence
 
             aws_authority = verified_connection_evidence(installation)
-        if binding.provider == "jenkins":
+        if binding.provider in {"jenkins", "sonarqube", "argocd", "gitlab", "pagerduty", "linear", "slack"}:
             from src.product_onboarding.discovery import connection_fence
 
             jenkins_authority = connection_fence(installation)
         result = await observe(
-            binding, installation if isinstance(installation, ChannelTenantMap) or binding.provider in {"jira", "aws", "jenkins"} else None
+            binding,
+            installation
+            if isinstance(installation, ChannelTenantMap)
+            or binding.provider in {"jira", "aws", "jenkins", "sonarqube", "argocd", "gitlab", "pagerduty", "linear", "slack"}
+            else None,
         )
     db.expire_all()
     locked = await db.scalar(

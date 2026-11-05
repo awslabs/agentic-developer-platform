@@ -7,12 +7,13 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router-dom';
 import { LineIcon } from '@/components/ui/LineIcon';
 import { ProviderIcon } from '@/components/ui/ProviderIcon';
-import { bindProductSource, confirmRepository, getProduct, inspectProductSource, listProductSources, listSourceBindings, previewRepository, productReceipt, repositoryOptions, startOnboarding, type ProductProfile, type ProductSource, type RepositoryPlan, type SourceBinding, type SourceResource } from '@/services/products';
+import { bindProductSource, confirmRepository, getProduct, inspectProductSource, listProductSources, listSourceBindings, previewRepository, productReceipt, repositoryOptions, startOnboarding, verifySourceBinding, type ProductProfile, type ProductSource, type RepositoryPlan, type SourceBinding, type SourceResource } from '@/services/products';
 
 type Props = { productId: string; projectId: string; onSaved: () => void; section?: 'basic' | 'advanced'; projectName?: string; children?: ReactNode; profile?: Pick<ProductProfile, 'delivery_home_repository' | 'delivery_home_implied'> };
 
 const connectionKey = (source: ProductSource) => `connection:${source.connection_ref.kind}:${source.connection_ref.id}`;
 const resourceKey = (resource: SourceResource) => `resource:${resource.kind}:${resource.namespace}:${resource.native_id}`;
+const connectorProviders = new Set(['sonarqube', 'jenkins', 'argocd', 'gitlab', 'pagerduty', 'linear', 'slack']);
 
 function selectionFailure(error: unknown): string | undefined {
   if (!error || typeof error !== 'object') return;
@@ -33,6 +34,13 @@ function providerLabel(provider: string) {
   switch (provider.toLowerCase()) {
     case 'github': return 'GitHub';
     case 'aws': return 'AWS';
+    case 'sonarqube': return 'SonarQube';
+    case 'jenkins': return 'Jenkins';
+    case 'argocd': return 'Argo CD';
+    case 'gitlab': return 'GitLab';
+    case 'pagerduty': return 'PagerDuty';
+    case 'linear': return 'Linear';
+    case 'slack': return 'Slack';
     default: return provider;
   }
 }
@@ -70,6 +78,7 @@ export default function ProductSources({ productId, projectId, onSaved, section,
   const [repositoryVisibility, setRepositoryVisibility] = useState<'private' | 'public' | 'internal'>('private');
   const [repositoryPreview, setRepositoryPreview] = useState<{ id: string; sessionId: string; revision: number; plan: RepositoryPlan; protections: Record<string, unknown>; receipt: string } | null>(null);
   const pending = useRef<{ resource: SourceResource; source: ProductSource; revision: number; receipt: string; environmentName: string; environmentClass: string } | null>(null);
+  const verification = useRef<{ bindingId: string; revision: number; receipt: string } | null>(null);
 
   useEffect(() => {
     if (message) feedbackRef.current?.scrollIntoView?.({ block: 'nearest' });
@@ -109,6 +118,7 @@ export default function ProductSources({ productId, projectId, onSaved, section,
 
   useEffect(() => {
     pending.current = null;
+    verification.current = null;
     setRepositoryPreview(null);
     void load();
   }, [load]);
@@ -248,9 +258,12 @@ export default function ProductSources({ productId, projectId, onSaved, section,
       const readback = await listSourceBindings(productId, projectId);
       if (scopeRef.current !== scope || loadVersion.current !== version) return;
       setBindings(readback.items);
-      if (readback.items.some((binding) => binding.id === saved.id && binding.project_id === projectId)) {
+      const linked = readback.items.find(binding => binding.id === saved.id && binding.project_id === projectId);
+      if (linked) {
         pending.current = null;
-        setMessage(`Linked ${resource.kind === 'pipeline' ? 'workflow' : resource.kind} to this project.`);
+        setMessage(connectorProviders.has(source.provider) && linked?.status !== 'healthy'
+          ? `Linked ${resource.kind} to this project. Verify its native scope before using it in Profile.`
+          : `Linked ${resource.kind === 'pipeline' ? 'workflow' : resource.kind} to this project.`);
         onSaved();
       } else {
         setMessage('Source write outcome is unknown. Check the saved Project before retrying the same selection.');
@@ -266,7 +279,47 @@ export default function ProductSources({ productId, projectId, onSaved, section,
     }
   }
 
-  const accepts = (kind: string) => !section || (section === 'basic' ? ['repository', 'tracker', 'document'] : ['environment', 'pipeline', 'ci_job', 'support']).includes(kind);
+  async function verify(binding: SourceBinding) {
+    if (busy || !binding.selection || !connectorProviders.has(binding.selection.provider)) return;
+    const version = loadVersion.current;
+    setBusy(true);
+    setFeedbackFor(`binding:${binding.id}`);
+    setMessage('Verifying the selected native scope…');
+    try {
+      const request = verification.current?.bindingId === binding.id
+        ? verification.current
+        : { bindingId: binding.id, revision: (await getProduct(productId, projectId)).revision, receipt: productReceipt() };
+      if (scopeRef.current !== scope || loadVersion.current !== version) return;
+      verification.current = request;
+      const result = await verifySourceBinding(productId, projectId, binding.id, request.revision, request.receipt);
+      const readback = await listSourceBindings(productId, projectId);
+      if (scopeRef.current !== scope || loadVersion.current !== version) return;
+      setBindings(readback.items);
+      const current = readback.items.find(item => item.id === binding.id && item.project_id === projectId);
+      if (result.status === 'succeeded' && result.coverage === 'complete' && current?.status === 'healthy'
+        && binding.selection.connection_ref
+        && current.selection?.provider === binding.selection.provider && current.selection.kind === binding.selection.kind
+        && current.selection.native_id === binding.selection.native_id
+        && current.selection.connection_ref?.kind === binding.selection.connection_ref.kind
+        && current.selection.connection_ref?.id === binding.selection.connection_ref.id
+        && current.selection.namespace === binding.selection.namespace) {
+        verification.current = null;
+        setMessage('Native scope verified. Its Profile source is ready.');
+        onSaved();
+      } else {
+        if (!current?.selection || ['revoked', 'restricted', 'unlinked'].includes(current.status)) verification.current = null;
+        setMessage('Native scope could not be verified. Check access and refresh the binding before retrying.');
+      }
+    } catch {
+      if (scopeRef.current === scope && loadVersion.current === version) {
+        setMessage('Verification outcome is unknown. Refresh the binding before retrying this operation.');
+      }
+    } finally {
+      if (scopeRef.current === scope && loadVersion.current === version) setBusy(false);
+    }
+  }
+
+  const accepts = (kind: string) => !section || (section === 'basic' ? ['repository', 'tracker', 'document', 'tracker_team', 'communication_channel'] : ['environment', 'pipeline', 'ci_job', 'support', 'quality_project', 'deployment_application', 'incident_service']).includes(kind);
   const hasAdapter = (kind: string) => sources.some((source) => source.capabilities.includes(kind));
 
   async function prepareRepository(source: ProductSource, resource: SourceResource) {
@@ -423,7 +476,7 @@ export default function ProductSources({ productId, projectId, onSaved, section,
     {coverage === 'ready' && nextCursor && <button type="button" disabled={busy} onClick={() => void moreConnections()}>More connections</button>}
     {coverage === 'ready' && nextCursor && <p>Other connections may have additional adapters; load them to check coverage.</p>}
     {section === 'advanced' && coverage === 'ready' && !nextCursor && !hasAdapter('pipeline') && !hasAdapter('ci_job') && <p>Pipeline selection unavailable: connect a supported existing pipeline adapter when available. No pipeline will be created.</p>}
-    {section === 'advanced' && coverage === 'ready' && !nextCursor && !hasAdapter('support') && <p>Support selection unavailable: connect a supported existing support adapter when available.</p>}
+    {section === 'advanced' && coverage === 'ready' && !nextCursor && !hasAdapter('support') && !hasAdapter('incident_service') && <p>Support selection unavailable: connect a supported existing support adapter when available.</p>}
     {repositoryPreview && <div aria-label="Repository creation preview">
       <p>Owner ID {repositoryPreview.plan.owner_native_id} · {repositoryPreview.plan.name} · {repositoryPreview.plan.visibility}</p>
       <p>Template ID {repositoryPreview.plan.template_ref.record_id} at {repositoryPreview.plan.template_ref.record_revision}</p>
@@ -431,7 +484,12 @@ export default function ProductSources({ productId, projectId, onSaved, section,
       <pre>{JSON.stringify(repositoryPreview.protections, null, 2)}</pre>
       <button type="button" disabled={busy} onClick={() => void createRepository()}>Confirm and create this repository</button>
     </div>}
-    {bindings.length > 0 && <details><summary>Linked source details</summary>{bindings.map((binding) => <p key={binding.id}>{binding.selection ? `${binding.selection.kind}: ${binding.selection.native_id}` : 'Restricted source'} · {binding.status}</p>)}</details>}
+    {bindings.length > 0 && <details><summary>Linked source details</summary>{bindings.map(binding => <div key={binding.id}>
+      <p>{binding.selection ? `${binding.selection.kind}: ${binding.selection.native_id}` : 'Restricted source'} · {binding.status}</p>
+      {binding.selection && connectorProviders.has(binding.selection.provider) && binding.status !== 'healthy' &&
+        <button type="button" disabled={busy} onClick={() => void verify(binding)}>Verify {binding.selection.provider} native scope</button>}
+      {feedback(`binding:${binding.id}`)}
+    </div>)}</details>}
 
     {profile && <div aria-label="Delivery home">
       <p><strong>Delivery home repository:</strong> {profile.delivery_home_repository?.repository ?? 'Not set'}{profile.delivery_home_implied && ' (implied)'}</p>

@@ -6,6 +6,13 @@
 
 import { apiClient } from './api';
 
+export function registerProfileCredential(operationId: string, data: {
+  service: string; label: string; credential_type: 'basic_auth' | 'bearer' | 'oauth_token' | 'api_key';
+  value: string; scope_hint: 'user'; scopes?: { oauth_scopes: string[] };
+}) {
+  return apiClient.put<CredentialItem>(`/auth/credentials/${encodeURIComponent(operationId)}`, data);
+}
+
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------

@@ -6,6 +6,11 @@ This package runs actual tasks from the DevLake revision in `../source-lock.json
 |---|---|---|
 | `JenkinsBuilds` | `ExtractApiBuilds`, `ConvertBuildsToCicdTasks` | `JenkinsBuild`, `JenkinsBuildCommit`, `devops.CICDPipeline`, `devops.CICDTask` |
 | `GitLabPipelines` | `ExtractApiPipelineDetails`, `ConvertDetailPipelines` | `GitlabPipeline`, `devops.CICDPipeline`, `SubtaskState` |
+| `SonarProject` | `ConvertProjects`, `ExtractIssues`, `ConvertIssues` | `CqProject`, `CqIssue` |
+| `ArgoApplication` | `ExtractApplications`, `ConvertApplications`, `ExtractSyncOperations`, `ConvertSyncOperations` | `ArgocdApplication`, `CicdScope`, `CICDDeployment` |
+| `PagerDutyService` | `ConvertServices`, `ExtractIncidents`, `ConvertIncidents` | `Board`, `Issue`, `BoardIssue` |
+| `LinearTeam` | `ConvertTeams`, `ExtractIssues`, `ConvertIssues` | `Board`, `Issue`, `BoardIssue` |
+| `SlackChannel` | `ExtractChannel`, `ExtractChannelMessage` | Tool-layer channel and messages only |
 
 The wrappers provide task contexts, validate the supported scope and invoke the
 upstream implementation. All field mapping, domain IDs, raw provenance, batch
@@ -17,14 +22,27 @@ the package; the served collector worker has not yet been wired to call it.
 
 Supply an already-admitted cell DAL and the native options, an explicit
 `RegexEnricher`, config reader and safe logger. Register real
-`jenkins/impl.Jenkins{}` and `gitlab/impl.Gitlab{}` metadata with upstream
+`jenkins/impl.Jenkins{}`, `gitlab/impl.Gitlab{}` and the five additional provider implementations with upstream
 `plugin.RegisterPlugin` once at worker startup, before concurrent tasks. Do not
 initialize global plugin APIs to run these database-only tasks. The caller must
 bind database operations to the supplied context as well as passing that context
 to the task wrappers.
 
 Raw responses must already have been collected under the current connection and
-source grant. Use upstream `api.RawData`, the provider raw table and upstream
+source grant. Expanded wrappers process selected staged raw/tool rows and invoke
+pinned native extraction/conversion; they do not collect provider HTTP responses.
+Missing raw issue, incident, sync-operation or message rows leave those native
+entities unobserved, not verified empty. The worker must gate publication on
+complete scoped collection; wrapper success alone is not proof of coverage.
+Slack channel raw input must be the sole selected channel, and message raw input
+must match its selected channel. Argo CD conversion requires an isolated
+application in the admitted cell because the pinned converter scans the
+connection, not the selected application. A revision without a native sync-operation
+repository URL is refused before conversion; the pinned converter otherwise fills
+a missing URL with the deployment name, which is not repository evidence. Never
+share native connection IDs across independent scopes in a cell.
+
+ Use upstream `api.RawData`, the provider raw table and upstream
 scope params. Provision the required native raw/tool/domain tables and GitLab's
 `_devlake_subtask_states` through the authorized schema path before invocation;
 the runtime receives DML permissions only. The test's `AutoMigrate` is disposable

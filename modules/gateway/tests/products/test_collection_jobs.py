@@ -13,7 +13,7 @@ from fastapi import Request
 from sqlalchemy import select
 
 from src.internal.auth_deps import verify_internal_or_irsa
-from src.products.models import ConnectorCollectionGrant, ProductOperation, ProductSourceBinding
+from src.products.models import ConnectorCollectionGrant, ConnectorModuleAdmission, ProductOperation, ProductSourceBinding
 from src.shared.models.vault import ChannelTenantMap, CredentialServiceDelegation, UserCredential
 from tests.products.test_connector_grants import make_registered_selection
 
@@ -89,6 +89,110 @@ async def admit(test_client, selected):
     claim = await test_client.post(path + "/claim", json={"claim_key": "fixture_worker_claim_1234"})
     assert claim.status_code == 200, claim.text
     return created.json(), path, claim.json()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "provider,kind,credential_type,native_id",
+    [
+        ("sonarqube", "quality_project", "api_key", "quality"),
+        ("jenkins", "ci_job", "basic_auth", "folder/job"),
+        ("argocd", "deployment_application", "bearer", "example"),
+        ("gitlab", "repository", "api_key", "91"),
+        ("pagerduty", "incident_service", "api_key", "P123"),
+        ("linear", "tracker_team", "api_key", "team"),
+        ("slack", "communication_channel", "oauth_token", "C123"),
+    ],
+)
+async def test_native_grant_is_admitted_with_current_scope(test_client, db_session, two_sources, provider, kind, credential_type, native_id):
+    db_session.add(ConnectorModuleAdmission(tenant_id=two_sources["tenant"], enabled=True))
+    credential = two_sources["credential"]
+    credential.service = credential.provider = provider
+    credential.credential_type = credential_type
+    if provider == "slack":
+        credential.scopes = {"oauth_scopes": ["channels:read", "groups:read"]}
+    grant = await db_session.get(ConnectorCollectionGrant, (two_sources["tenant"], two_sources["body"]["grant_ids"][0]))
+    binding = await db_session.get(ProductSourceBinding, (two_sources["tenant"], grant.binding_id))
+    binding.provider, binding.kind, binding.native_id = provider, kind, native_id
+    reference = {**grant.source_selections[0], "record_type": kind, "record_id": native_id}
+    grant.source_selections = [reference]
+    await db_session.commit()
+    _, _, claim = await admit(test_client, two_sources)
+    assert len(claim["contexts"]) == 2
+    resolved = []
+    for request in claim["contexts"]:
+        response = await test_client.post("/internal/v1/connector-contexts/resolve", json=request)
+        assert response.status_code == 201, response.text
+        read = await test_client.get("/internal/v1/connector-contexts/" + response.json()["handle"])
+        resolved.append(read.json())
+    assert any(context["provider"] == provider and context["source_selections"] == [reference] for context in resolved)
+
+
+@pytest.mark.asyncio
+async def test_native_grant_denies_unsupported_scope_and_credential(test_client, db_session, two_sources):
+    grant = await db_session.get(ConnectorCollectionGrant, (two_sources["tenant"], two_sources["body"]["grant_ids"][0]))
+    db_session.add(ConnectorModuleAdmission(tenant_id=two_sources["tenant"], enabled=True))
+    binding = await db_session.get(ProductSourceBinding, (two_sources["tenant"], grant.binding_id))
+    credential = two_sources["credential"]
+    credential.service = credential.provider = "gitlab"
+    binding.provider, binding.kind, binding.native_id = "gitlab", "repository", "non-numeric"
+    grant.source_selections = [{**grant.source_selections[0], "record_id": "non-numeric", "record_type": "repository"}]
+    await db_session.commit()
+    response = await test_client.post(two_sources["path"], json=two_sources["body"], headers=two_sources["headers"])
+    assert response.status_code == 422
+    assert not (await db_session.scalars(select(ProductOperation).where(ProductOperation.operation == "collectConnectorSources"))).all()
+    binding.native_id = "91"
+    grant.source_selections = [{**grant.source_selections[0], "record_id": "91"}]
+    credential.credential_type = "basic_auth"
+    await db_session.commit()
+    response = await test_client.post(two_sources["path"], json=two_sources["body"], headers=two_sources["headers"])
+    assert response.status_code == 422
+    assert not (await db_session.scalars(select(ProductOperation).where(ProductOperation.operation == "collectConnectorSources"))).all()
+
+    credential.credential_type = "api_key"
+    binding.kind = "tracker_team"
+    grant.source_selections = [{**grant.source_selections[0], "record_type": "tracker_team"}]
+    await db_session.commit()
+    response = await test_client.post(two_sources["path"], json=two_sources["body"], headers=two_sources["headers"])
+    assert response.status_code == 422
+    assert not (await db_session.scalars(select(ProductOperation).where(ProductOperation.operation == "collectConnectorSources"))).all()
+
+
+@pytest.mark.asyncio
+async def test_two_native_grants_share_only_their_current_cell(test_client, db_session, two_sources):
+    db_session.add(ConnectorModuleAdmission(tenant_id=two_sources["tenant"], enabled=True))
+    first = await db_session.get(ConnectorCollectionGrant, (two_sources["tenant"], two_sources["body"]["grant_ids"][0]))
+    second = await db_session.get(ConnectorCollectionGrant, (two_sources["tenant"], two_sources["body"]["grant_ids"][1]))
+    first_binding = await db_session.get(ProductSourceBinding, (two_sources["tenant"], first.binding_id))
+    second_binding = await db_session.get(ProductSourceBinding, (two_sources["tenant"], second.binding_id))
+    credential = two_sources["credential"]
+    credential.provider = credential.service = "gitlab"
+    credential.credential_type = "api_key"
+    first_binding.provider, first_binding.kind, first_binding.native_id = "gitlab", "repository", "91"
+    first.source_selections = [{**first.source_selections[0], "record_type": "repository"}]
+    second_credential = UserCredential(
+        org_id=two_sources["tenant"],
+        user_id=credential.user_id,
+        service="linear",
+        provider="linear",
+        credential_type="api_key",
+        label="native-pair-fixture",
+        secret_arn="synthetic-test-ref",
+    )
+    db_session.add(second_credential)
+    await db_session.flush()
+    second_binding.installation_id = None
+    second_binding.credential_id = second_credential.id
+    second_binding.provider, second_binding.kind, second_binding.native_id = "linear", "tracker_team", "team"
+    second.source_selections = [
+        {**second.source_selections[0], "source_connection_id": second_credential.id, "record_type": "tracker_team", "record_id": "team"}
+    ]
+    await db_session.commit()
+    _, _, claim = await admit(test_client, two_sources)
+    assert len(claim["contexts"]) == 2
+    for request in claim["contexts"]:
+        response = await test_client.post("/internal/v1/connector-contexts/resolve", json=request)
+        assert response.status_code == 201, response.text
 
 
 @pytest.mark.asyncio

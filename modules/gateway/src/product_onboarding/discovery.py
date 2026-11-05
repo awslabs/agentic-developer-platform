@@ -125,7 +125,11 @@ def configured_devlake():
 
 async def discover_devlake_page(db, actor, binding, connection, page, limit, operation):
     config = configured_devlake()
-    if config is None or binding.provider not in ("github", "atlassian-mcp", "jenkins") or limit != PAGE_LIMIT:
+    if (
+        config is None
+        or binding.provider not in ("github", "atlassian-mcp", "jenkins", "sonarqube", "argocd", "gitlab", "pagerduty", "linear", "slack")
+        or limit != PAGE_LIMIT
+    ):
         return [], None, "unavailable"
     cursor = "" if type(page) is int and page == 1 else page.get("cursor") if isinstance(page, dict) else None
     if cursor is None or not valid_page(page, binding):
@@ -148,6 +152,8 @@ async def discover_devlake_page(db, actor, binding, connection, page, limit, ope
             return [], None, "unavailable"
         result = response.json()
         resources = result["items"]
+        if isinstance(resources, list) and binding.provider in ("sonarqube", "gitlab", "pagerduty", "linear", "slack"):
+            resources = [root_scope(item) if isinstance(item, dict) and item.get("namespace") == "" else item for item in resources]
         next_cursor_value = result["next_cursor"]
         coverage = result["coverage"]
         if (
@@ -156,12 +162,13 @@ async def discover_devlake_page(db, actor, binding, connection, page, limit, ope
             or len(resources) > limit
             or coverage not in ("partial", "complete")
             or not isinstance(next_cursor_value, str)
-            or (coverage == "partial") != bool(next_cursor_value)
+            or (
+                bool(next_cursor_value)
+                if coverage == "complete"
+                else not next_cursor_value and result.get("reason") not in ("discovery_page_limit", "unpaginated_provider_limit")
+            )
             or any(
-                safe_candidate(item) is None
-                or item["namespace"] != binding.namespace
-                or item["kind"] != {"jira": "tracker", "github": "repository", "jenkins": "ci_job"}[body["provider"]]
-                or item.get("provenance") != "observation_only"
+                safe_candidate(item) is None or not provider_scope(binding, item) or item.get("provenance") != "observation_only"
                 for item in resources
             )
         ):
@@ -171,7 +178,54 @@ async def discover_devlake_page(db, actor, binding, connection, page, limit, ope
         return [], None, "unavailable"
 
 
-RESOURCE_KINDS = {"repository", "tracker", "document", "environment", "pipeline", "ci_job", "support", "communication", "finance"}
+def root_scope(item):
+    fields = (item.get("kind"), item.get("namespace"), item.get("native_id"), item.get("name"))
+    if not all(isinstance(value, str) for value in fields):
+        return item
+    if item.get("full_name"):
+        fields += (item["full_name"],)
+    original = "observation-sha256:" + hashlib.sha256("\x00".join(fields).encode()).hexdigest()
+    if item.get("source_revision") != original:
+        return item
+    updated = (fields[0], "/", *fields[2:])
+    return {**item, "namespace": "/", "source_revision": "observation-sha256:" + hashlib.sha256("\x00".join(updated).encode()).hexdigest()}
+
+
+def provider_scope(binding, item):
+    provider = binding.provider
+    if provider in ("github", "atlassian-mcp", "jenkins"):
+        return (
+            item["namespace"] == binding.namespace
+            and item["kind"] == {"github": "repository", "atlassian-mcp": "tracker", "jenkins": "ci_job"}[provider]
+        )
+    if provider in ("sonarqube", "pagerduty", "linear", "slack"):
+        kind = {"sonarqube": "quality_project", "pagerduty": "incident_service", "linear": "tracker_team", "slack": "communication_channel"}[provider]
+        return item["kind"] == kind and item["namespace"] == binding.namespace
+    if provider == "argocd":
+        project = binding.namespace.split("/", 1)[0]
+        return item["kind"] == "deployment_application" and item["namespace"].startswith(project + "/")
+    if provider == "gitlab":
+        return item["kind"] in ("namespace", "repository") and item["namespace"] == binding.namespace
+    return False
+
+
+RESOURCE_KINDS = {
+    "namespace",
+    "repository",
+    "tracker",
+    "document",
+    "environment",
+    "pipeline",
+    "ci_job",
+    "support",
+    "communication",
+    "finance",
+    "quality_project",
+    "deployment_application",
+    "incident_service",
+    "tracker_team",
+    "communication_channel",
+}
 
 
 def safe_candidate(resource):
@@ -201,6 +255,10 @@ def safe_candidate(resource):
             candidate["default_branch"] = branch
     if resource.get("kind") == "ci_job":
         if not safe_native(resource.get("full_name")) or resource["full_name"] != resource["native_id"]:
+            return None
+        candidate["full_name"] = resource["full_name"]
+    if resource.get("kind") in ("repository", "namespace") and "full_name" in resource:
+        if not safe_native(resource["full_name"]):
             return None
         candidate["full_name"] = resource["full_name"]
     return candidate
@@ -262,6 +320,9 @@ def binding_fence(binding):
 def valid_cursor(cursor, binding):
     if binding.provider == "jenkins":
         return False  # This first integration enriches one explicit selected job.
+    if binding.provider in ("sonarqube", "argocd", "gitlab", "pagerduty", "linear", "slack"):
+        match = re.fullmatch(r"v1:(sonarqube|argocd|gitlab|pagerduty|linear|slack):100:([2-5]):([^\s]{0,448})", cursor)
+        return match is not None and match.group(1) == binding.provider
     if CURSOR_PATTERN.fullmatch(cursor):
         return True
     token = re.fullmatch(r"v1:jira:100:t([1-9][0-9]{0,5})\.([A-Za-z0-9_-]{2,256})", cursor)
@@ -307,7 +368,12 @@ def next_cursor(receipt, next_page, binding):
     ):
         if isinstance(receipt["page"], dict) and receipt["page"]["cursor"].startswith("v1:") != next_page["cursor"].startswith("v1:"):
             return None
-        if next_page["cursor"].startswith("v1:"):
+        if next_page["cursor"].startswith("v1:") and binding.provider in ("sonarqube", "argocd", "gitlab", "pagerduty", "linear", "slack"):
+            position = int(next_page["cursor"].split(":", 4)[3])
+            previous = receipt["page"]
+            if position <= (int(previous["cursor"].split(":", 4)[3]) if isinstance(previous, dict) else 1):
+                return None
+        elif next_page["cursor"].startswith("v1:"):
             suffix = next_page["cursor"].rsplit(":", 1)[1]
             position = int(suffix[1:].split(".", 1)[0] if suffix.startswith("t") else suffix)
             previous = receipt["page"]
@@ -324,7 +390,9 @@ def next_cursor(receipt, next_page, binding):
                 return None
             if position <= previous:
                 return None
-        cursor_marker = suffix.split(".", 1)[1] if next_page["cursor"].startswith("v1:jira:100:t") else next_page["cursor"]
+        cursor_marker = next_page["cursor"]
+        if cursor_marker.startswith("v1:jira:100:t"):
+            cursor_marker = cursor_marker.rsplit(":", 1)[-1].split(".", 1)[1]
         marker = hashlib.sha256(cursor_marker.encode()).hexdigest()
         if marker in receipt["seen_cursors"]:
             return None

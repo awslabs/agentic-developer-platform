@@ -25,7 +25,7 @@ type profileWork struct {
 	Namespace          string `json:"namespace"`
 }
 
-func (broker *profileBroker) profileCall(ctx context.Context, route string, body profileRequest, output any) error {
+func (broker *profileBroker) profileCall(ctx context.Context, route string, body any, output any) error {
 	payload, err := json.Marshal(body)
 	if err != nil {
 		return errSourceUnavailable

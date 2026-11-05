@@ -14,7 +14,7 @@ from src.product_onboarding.discovery import connection_fence
 from src.products.models import ConnectorModuleAdmission, ProductOperation, ProductSourceBinding
 from src.products.source_routes import collection_connection_access
 from src.shared.models.atlassian_system import AtlassianSystemConnection
-from src.shared.models.vault import ChannelTenantMap, UserCredential
+from src.shared.models.vault import ChannelTenantMap, UserCredential, UserIdentity
 from tests.products.test_i08_api import mutation, setup_source
 
 
@@ -899,3 +899,202 @@ async def test_profile_jira_boards_page_never_reads_unadmitted_shared_work(
     result = await test_client.post("/internal/v1/profile-discovery/jira-boards-page", json=fixture["body"])
     assert result.status_code == 404
     assert not called
+
+
+@pytest.mark.asyncio
+async def test_gitlab_personal_discovery_requires_current_verified_instance_identity(
+    test_client, db_session, profile_discovery_work, source_member, monkeypatch
+):
+    from src.product_onboarding import expanded_provider
+
+    fixture = profile_discovery_work
+    credential = UserCredential(
+        org_id=source_member.org_id,
+        user_id=source_member.user_id,
+        service="gitlab",
+        credential_type="api_key",
+        label="Controlled GitLab",
+        secret_arn="fixture-gitlab-personal",
+    )
+    db_session.add(credential)
+    await db_session.flush()
+    binding = fixture["binding"]
+    binding.installation_id = None
+    binding.credential_id = credential.id
+    binding.provider = "gitlab"
+    binding.kind = "repository"
+    binding.namespace = "user:77"
+    binding.native_id = "901"
+    binding.observed = {**binding.observed, "credential_version": "fixture-version"}
+    operation = fixture["operation"]
+    revision = hashlib.sha256(json.dumps([str(value) for value in connection_fence(credential)], separators=(",", ":")).encode()).hexdigest()
+    operation.request = {**operation.request, "connection_fences": [revision]}
+    await db_session.commit()
+
+    calls = []
+
+    async def material(_credential, _secrets, *, expected_version):
+        assert expected_version == "fixture-version"
+        return "https://gitlab.example.test/api/v4", "fixture-only", "fixture-version"
+
+    async def read(*args, **kwargs):
+        calls.append(args)
+        return [], {}, "fixture-version"
+
+    monkeypatch.setattr("src.auth.vault_routes.get_secrets_manager", lambda: object())
+    monkeypatch.setattr(expanded_provider, "material", material)
+    monkeypatch.setattr(expanded_provider, "read", read)
+    method, path, query, payload = expanded_provider.expected("gitlab", "user:77", "", 100)
+    request = {**fixture["body"], "method": method, "path": path, "query": query}
+    assert payload is None
+    endpoint = "/internal/v1/profile-discovery/provider-page"
+
+    missing = await test_client.post(endpoint, json=request)
+    assert missing.status_code == 404 and calls == []
+    identity = UserIdentity(
+        org_id=source_member.org_id,
+        user_id=source_member.user_id,
+        team_id=source_member.team_id,
+        provider="gitlab",
+        provider_user_id="https://other.example.test#77",
+        verification_method="oauth",
+        verified_at=datetime.now(UTC),
+    )
+    db_session.add(identity)
+    await db_session.commit()
+    foreign_instance = await test_client.post(endpoint, json=request)
+    assert foreign_instance.status_code == 404 and calls == []
+
+    identity.provider_user_id = "https://gitlab.example.test#77"
+    identity.verified_at = None
+    await db_session.commit()
+    unverified = await test_client.post(endpoint, json=request)
+    assert unverified.status_code == 404 and calls == []
+
+    identity.verified_at = datetime.now(UTC)
+    await db_session.commit()
+    allowed = await test_client.post(endpoint, json=request)
+    assert allowed.status_code == 200 and allowed.json()["work"]["namespace"] == "user:77", allowed.text
+    assert len(calls) == 1
+
+    identity.verified_at = None
+    await db_session.commit()
+    revoked = await test_client.post(endpoint, json=request)
+    assert revoked.status_code == 404 and len(calls) == 1
+
+    credential.credential_type = "basic_auth"
+    operation.request = {
+        **operation.request,
+        "connection_fences": [
+            hashlib.sha256(json.dumps([str(value) for value in connection_fence(credential)], separators=(",", ":")).encode()).hexdigest()
+        ],
+    }
+    await db_session.commit()
+    ineligible = await test_client.post("/internal/v1/profile-discovery/resolve", json=fixture["body"])
+    assert ineligible.status_code == 404 and len(calls) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "denial",
+    [
+        "foreign_tenant",
+        "foreign_service",
+        "foreign_attempt",
+        "foreign_binding",
+        "revoked_binding",
+        "revoked_connection",
+        "rotated",
+        "disabled",
+    ],
+)
+async def test_denied_profile_page_never_calls_provider_or_exposes_checkpoint(test_client, db_session, profile_discovery_work, monkeypatch, denial):
+    fixture = profile_discovery_work
+    operation = fixture["operation"]
+    cursor = "v1:github:100:2"
+    operation.receipt = {
+        **operation.receipt,
+        "cursor": True,
+        "page": {
+            "contract_version": 1,
+            "cursor": cursor,
+            "binding_id": fixture["binding"].id,
+            "generation": fixture["binding"].generation,
+            "namespace": fixture["binding"].namespace,
+        },
+        "resources": [{"binding_id": fixture["binding"].id, "native_id": "private-record", "name": "private-name"}],
+    }
+    body = {**fixture["body"], "cursor": cursor}
+    if denial == "foreign_tenant":
+        body["tenant_id"] = "foreign-tenant"
+    elif denial == "foreign_service":
+        service = fixture["identity"]["service"]
+        fixture["identity"]["service"] = service.model_copy(update={"org_id": "foreign-tenant"})
+    elif denial == "foreign_attempt":
+        body["attempt_id"] = "another-attempt"
+    elif denial == "foreign_binding":
+        body["binding_id"] = "another-binding"
+    elif denial == "revoked_binding":
+        fixture["binding"].status = "revoked"
+    elif denial == "revoked_connection":
+        fixture["connection"].ownership_disputed = True
+    elif denial == "rotated":
+        fixture["binding"].generation += 1
+    else:
+        monkeypatch.setenv("FEATURE_DEVLAKE_CONNECTORS_ENABLED", "false")
+    await db_session.commit()
+    calls = []
+
+    async def provider(*args, **kwargs):
+        calls.append((args, kwargs))
+        return [], None, "complete"
+
+    monkeypatch.setattr(profile_authority, "github_resources", provider)
+    refused = await test_client.post("/internal/v1/profile-discovery/github-page", json=body)
+    assert refused.status_code in (403, 404) and calls == []
+    assert "private-name" not in refused.text and "private-record" not in refused.text
+    if denial in ("revoked_binding", "revoked_connection", "rotated", "disabled"):
+        readback = await test_client.get(f"/v1/products/{operation.product_id}/projects/{operation.project_id}/operations/{operation.id}")
+        assert readback.status_code == 200, readback.text
+        assert readback.json()["coverage"] == "denied"
+        assert not readback.json().get("resources") and "cursor" not in readback.json()
+        assert "checkpoint_sha256" not in readback.json()
+        assert "private-name" not in readback.text and "private-record" not in readback.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("denial", ["revoked_binding", "revoked_connection"])
+async def test_revocation_during_provider_read_discards_late_profile_page(test_client, db_session, profile_discovery_work, monkeypatch, denial):
+    fixture = profile_discovery_work
+    calls = []
+
+    async def provider(*args, **kwargs):
+        calls.append((args, kwargs))
+        if denial == "revoked_binding":
+            fixture["binding"].status = "revoked"
+        else:
+            fixture["connection"].ownership_disputed = True
+        await db_session.commit()
+        return (
+            [
+                {
+                    "kind": "repository",
+                    "namespace": fixture["binding"].namespace,
+                    "native_id": "private-record",
+                    "name": "private-name",
+                    "source_revision": "private-revision",
+                    "observed_at": datetime.now(UTC).isoformat(),
+                }
+            ],
+            None,
+            "complete",
+        )
+
+    monkeypatch.setattr(profile_authority, "github_resources", provider)
+    refused = await test_client.post("/internal/v1/profile-discovery/github-page", json=fixture["body"])
+    assert refused.status_code == 404 and len(calls) == 1
+    assert "private-name" not in refused.text and "private-record" not in refused.text
+    operation = fixture["operation"]
+    readback = await test_client.get(f"/v1/products/{operation.product_id}/projects/{operation.project_id}/operations/{operation.id}")
+    assert readback.status_code == 200, readback.text
+    assert readback.json()["coverage"] == "denied" and not readback.json().get("resources")

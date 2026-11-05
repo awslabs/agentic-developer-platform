@@ -26,14 +26,8 @@ def job_path(name):
     return "/".join("job/" + quote(segment, safe="") for segment in name.split("/")) if name else ""
 
 
-async def read_jenkins(credential, secrets, *, name, expected_version=None):
-    """Read only the exact selected job, with no parent or sibling enumeration."""
-    if (
-        credential is None
-        or (credential.provider or credential.service) != "jenkins"
-        or credential.credential_type != "basic_auth"
-        or not full_name(name)
-    ):
+async def jenkins_credential(credential, secrets, *, expected_version=None):
+    if credential is None or (credential.provider or credential.service) != "jenkins" or credential.credential_type != "basic_auth":
         raise HTTPException(409, detail={"code": "jenkins_source_unavailable"})
     try:
         version = await asyncio.to_thread(secrets.current_version_id, credential.secret_arn)
@@ -60,11 +54,22 @@ async def read_jenkins(credential, secrets, *, name, expected_version=None):
             or not token
         ):
             raise ValueError()
+        return endpoint.rstrip("/"), httpx.BasicAuth(username, token), version
+    except Exception:
+        raise HTTPException(409, detail={"code": "jenkins_source_unavailable"}) from None
+
+
+async def read_jenkins(credential, secrets, *, name, expected_version=None):
+    """Read only the exact selected job, with no parent or sibling enumeration."""
+    if not full_name(name):
+        raise HTTPException(409, detail={"code": "jenkins_source_unavailable"})
+    try:
+        endpoint, auth, version = await jenkins_credential(credential, secrets, expected_version=expected_version)
         tree = "fullName,name,_class"
         path = job_path(name)
-        target = endpoint.rstrip("/") + "/" + (path + "/" if path else "") + "api/json"
+        target = endpoint + "/" + (path + "/" if path else "") + "api/json"
         async with httpx.AsyncClient(timeout=20, follow_redirects=False, trust_env=False) as client:
-            raw, _ = await bounded_read(client, target, auth=httpx.BasicAuth(username, token), params={"tree": tree})
+            raw, _ = await bounded_read(client, target, auth=auth, params={"tree": tree})
         if len(raw) > 1024 * 1024 or await asyncio.to_thread(secrets.current_version_id, credential.secret_arn) != version:
             raise ValueError()
         data = json.loads(raw)

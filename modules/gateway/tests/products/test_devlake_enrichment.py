@@ -78,6 +78,41 @@ async def test_selected_provider_fact_has_only_typed_reference_and_provenance(mo
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "provider,kind,namespace,native_id,path",
+    [
+        ("sonarqube", "quality_project", "/", "team:api", "/configuration/advanced/observability"),
+        ("jenkins", "ci_job", "team", "team/api", "/configuration/advanced/pipelines"),
+        ("argocd", "deployment_application", "team/ns", "api", "/configuration/advanced/deployments"),
+        ("gitlab", "repository", "88", "901", "/configuration/basic/repositories"),
+        ("pagerduty", "incident_service", "/", "P123", "/configuration/advanced/support"),
+        ("linear", "tracker_team", "/", "team-a", "/configuration/basic/trackers"),
+        ("slack", "communication_channel", "/", "C123", "/configuration/basic/collaboration"),
+    ],
+)
+async def test_expanded_selected_reference_uses_native_identity(monkeypatch, provider, kind, namespace, native_id, path):
+    from src.product_onboarding.enrichment import source_changes
+
+    monkeypatch.setattr("src.product_onboarding.enrichment.connection_access", AsyncMock(return_value=object()))
+    binding = selection(provider, kind)
+    binding.namespace, binding.native_id, binding.credential_id = namespace, native_id, "registered-connection"
+    item = observed(kind=kind, namespace=namespace, native_id=native_id)
+    if provider in ("jenkins", "gitlab"):
+        item["full_name"] = native_id if provider == "jenkins" else "person/api"
+        item["source_revision"] = (
+            "observation-sha256:" + hashlib.sha256("\x00".join((kind, namespace, native_id, item["name"], item["full_name"])).encode()).hexdigest()
+        )
+    fact = await selected_source_fact(None, SimpleNamespace(org_id="tenant"), binding, item, "complete")
+    assert fact and fact["field_path"] == path and fact["value"]["record_id"] == native_id
+    updated, proofs, conflicts, suggestions = source_changes({}, [], [fact])
+    section, field = path.removeprefix("/configuration/").split("/")
+    assert updated[section][field][0]["record_revision"] == item["source_revision"]
+    assert len(proofs) == 1 and not conflicts and not suggestions
+    if provider == "gitlab":
+        assert await selected_source_fact(None, SimpleNamespace(org_id="tenant"), binding, {**item, "full_name": "other/api"}, "complete") is None
+
+
+@pytest.mark.asyncio
 async def test_shared_jira_fact_requires_current_product_access(monkeypatch):
     access = AsyncMock(return_value=object())
     monkeypatch.setattr("src.product_onboarding.enrichment.collection_connection_access", access)
@@ -650,3 +685,112 @@ def test_discovery_checkpoint_fingerprint_refuses_invalid_or_ineligible_page(cha
         operation.receipt["coverage"] = "denied"
 
     assert "checkpoint_sha256" not in view(operation, 4)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("changed", ["consumer", "profile_revision", "scope", "generation", "finished", "cancelled", "unleased", "product"])
+async def test_connector_resume_refuses_stale_checkpoint_before_provider_access(test_client, db_session, source_member, monkeypatch, changed):
+    from src.products.models import ProductOperation, ProductSourceBinding
+    from tests.products.test_i08_api import mutation
+
+    root, session_id, operation_id, item = await setup_enrichment(test_client, db_session, source_member, monkeypatch)
+    operation = await db_session.get(ProductOperation, (source_member.org_id, operation_id))
+    binding = await db_session.get(ProductSourceBinding, (source_member.org_id, operation.request["binding_ids"][0]))
+    operation.request = {**operation.request, "consumer": "registered-connector-api"}
+    page = {
+        "contract_version": 1,
+        "cursor": "v1:github:100:2",
+        "binding_id": binding.id,
+        "generation": binding.generation,
+        "namespace": binding.namespace,
+    }
+    operation.receipt = {**operation.receipt, "coverage": "partial", "cursor": True, "index": 0, "page": page}
+    if changed == "consumer":
+        operation.request = {**operation.request, "consumer": "retired-connector"}
+    elif changed == "profile_revision":
+        operation.expected_revision = 1
+    elif changed == "scope":
+        operation.receipt = {**operation.receipt, "page": {**page, "namespace": "foreign-namespace"}}
+    elif changed == "generation":
+        operation.receipt = {**operation.receipt, "page": {**page, "generation": page["generation"] - 1}}
+    elif changed == "finished":
+        operation.receipt = {**operation.receipt, "coverage": "complete"}
+    elif changed == "cancelled":
+        operation.state = "cancelled"
+    elif changed == "unleased":
+        operation.state = "running"
+        operation.lease_until = None
+    else:
+        operation.product_id = "another-product"
+    await db_session.commit()
+    monkeypatch.setenv("CONNECTOR_PROFILE_DISCOVERY_URL", "http://connector-api.insights.svc.cluster.local:8080/v1/profile-discovery")
+    monkeypatch.setenv("CONNECTOR_PROFILE_DISCOVERY_CONSUMER", "registered-connector-api")
+    calls = []
+
+    async def connector_page(*args):
+        calls.append(args)
+        return [item], None, "complete"
+
+    monkeypatch.setattr("src.product_onboarding.discovery.discover_devlake_page", connector_page)
+    resumed = await test_client.post(
+        root + f"/onboarding-sessions/{session_id}/discoveries",
+        json={"binding_ids": [binding.id], "adapter": "devlake", "cursor": operation_id},
+        headers=mutation(2, "stale_connector_resume_123"),
+    )
+    assert resumed.status_code == 400 and resumed.json()["detail"] == {"code": "invalid_cursor"}
+    await db_session.refresh(operation)
+    assert operation.receipt.get("consumed") is not True and calls == []
+
+
+@pytest.mark.asyncio
+async def test_connector_resume_uses_bound_checkpoint_after_restart(test_client, db_session, test_engine, source_member, monkeypatch):
+    from httpx import ASGITransport, AsyncClient
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from src.app import create_app
+    from src.auth.dependencies import get_current_user
+    from src.products.models import ProductOperation, ProductSourceBinding
+    from src.shared.database import get_db
+    from tests.products.test_i08_api import mutation
+
+    root, session_id, operation_id, item = await setup_enrichment(test_client, db_session, source_member, monkeypatch)
+    operation = await db_session.get(ProductOperation, (source_member.org_id, operation_id))
+    binding = await db_session.get(ProductSourceBinding, (source_member.org_id, operation.request["binding_ids"][0]))
+    operation.request = {**operation.request, "consumer": "registered-connector-api"}
+    page = {
+        "contract_version": 1,
+        "cursor": "v1:github:100:2",
+        "binding_id": binding.id,
+        "generation": binding.generation,
+        "namespace": binding.namespace,
+    }
+    operation.receipt = {"coverage": "partial", "cursor": True, "index": 0, "page": page, "seen": [], "seen_cursors": [], "resources": []}
+    await db_session.commit()
+    monkeypatch.setenv("CONNECTOR_PROFILE_DISCOVERY_URL", "http://connector-api.insights.svc.cluster.local:8080/v1/profile-discovery")
+    monkeypatch.setenv("CONNECTOR_PROFILE_DISCOVERY_CONSUMER", "registered-connector-api")
+    calls = []
+
+    async def connector_page(db, actor, selected, connection, current_page, limit, attempt):
+        calls.append((current_page, attempt.request["connection_fences"], selected.generation))
+        return [item], None, "complete"
+
+    monkeypatch.setattr("src.product_onboarding.discovery.discover_devlake_page", connector_page)
+    restarted_app = create_app()
+    restarted_app.dependency_overrides[get_current_user] = lambda: source_member
+
+    async def restored_db():
+        async with async_sessionmaker(test_engine, expire_on_commit=False)() as session:
+            yield session
+
+    restarted_app.dependency_overrides[get_db] = restored_db
+    async with AsyncClient(transport=ASGITransport(app=restarted_app), base_url="http://test") as restarted:
+        resumed = await restarted.post(
+            root + f"/onboarding-sessions/{session_id}/discoveries",
+            json={"binding_ids": [binding.id], "adapter": "devlake", "cursor": operation_id},
+            headers=mutation(2, "bound_connector_resume_123"),
+        )
+    assert resumed.status_code == 202, resumed.text
+    assert resumed.json()["coverage"] == "complete" and len(calls) == 1
+    assert calls[0] == (page, operation.request["connection_fences"], binding.generation)
+    await db_session.refresh(operation)
+    assert operation.receipt["consumed"] is True

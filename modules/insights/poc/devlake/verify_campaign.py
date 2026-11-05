@@ -526,6 +526,11 @@ def native_pilot_artifact(summary, selected, artifact_name, plan):
             raise ValueError(f"pilot artifact {field} differs from selected workflow")
     if summary.get("gateway_revision") != selected["source_revision"]:
         raise ValueError("pilot artifact gateway revision differs from selected source")
+    from provider_evidence import selection_digest
+    if (summary.get("provider_evidence_verified") is not True or
+            summary.get("provider_revisions_digest") != selection_digest(
+                selected.get("provider_selection"), selected["source_revision"])):
+        raise ValueError("pilot artifact lacks verified current provider evidence")
     required = set(required_pilot_criteria(plan))
     results = summary.get("criteria")
     if (not isinstance(results, dict) or set(results) != required or
@@ -573,7 +578,23 @@ def live_pilot_document(manifest, plan, read_receipt, selected, artifact_name):
             not isinstance(proof.get("observer"), str) or not proof["observer"] or
             not isinstance(proof.get("evidence_ref"), str) or not proof["evidence_ref"]):
         raise ValueError("independent native readback has changed pins or no observation")
+    from provider_evidence import from_measurement, verify
+    provider_receipt = manifest.get("provider_receipt")
+    if (not isinstance(provider_receipt, dict) or not isinstance(provider_receipt.get("ref"), str) or
+            not isinstance(provider_receipt.get("sha256"), str)):
+        raise ValueError("independent provider readback is missing")
+    provider_raw = read_receipt(provider_receipt["ref"])
+    if (not isinstance(provider_raw, bytes) or
+            hashlib.sha256(provider_raw).hexdigest() != provider_receipt["sha256"]):
+        raise ValueError("independent provider readback digest differs")
+    measured = from_measurement(provider_raw, provider_receipt["ref"], selected.get("provider_selection"),
+                                manifest["source_revision"], manifest["run_id"], manifest["run_attempt"])
+    if proof.get("provider_evidence") != measured:
+        raise ValueError("native provider proof differs from independent readback")
+    provider_digest = verify(measured, selected.get("provider_selection"),
+                             manifest["source_revision"], manifest["run_id"], manifest["run_attempt"])
     summary = {**offline, "scope": "live-evidence-evaluation", "gateway_revision": manifest["source_revision"],
+               "provider_evidence_verified": True, "provider_revisions_digest": provider_digest,
                "independent_verification": "confirmed",
                "criteria": {criterion_id: {"outcome": result["outcome"]}
                             for criterion_id, result in offline["criteria"].items()},
@@ -607,7 +628,12 @@ def main(argv=None):
         selected = {field: os.environ.get(environment) for field, environment in (
             ("source_revision", "GITHUB_SHA"), ("definition_revision", "ADP_DEVLAKE_WORKFLOW_SHA"),
             ("run_id", "GITHUB_RUN_ID"), ("run_attempt", "GITHUB_RUN_ATTEMPT"))}
-        if any(manifest.get(field) != value or not value for field, value in selected.items()):
+        try:
+            selected["provider_selection"] = json.loads(os.environ.get("ADP_DEVLAKE_PROVIDER_SELECTION", ""))
+        except json.JSONDecodeError as error:
+            raise ValueError("protected provider selection is missing") from error
+        if any(manifest.get(field) != selected[field] or not selected[field] for field in
+               ("source_revision", "definition_revision", "run_id", "run_attempt")):
             raise ValueError("launch manifest differs from selected workflow revision or run")
         try:
             bindings = json.loads(os.environ.get("ADP_DEVLAKE_SOURCE_BINDINGS", ""))

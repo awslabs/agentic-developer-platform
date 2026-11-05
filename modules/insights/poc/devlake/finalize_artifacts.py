@@ -114,6 +114,13 @@ def run(mode, action="probe", component=None):
     if ((overdue or (delayed and mode == "manual")) and
             (mode != "manual" or actor != record["operator"])):
         raise ValueError("cleanup deadline or polling bound exceeded; registered operator must resume manually")
+    if record.get("tool_sources"):
+        import tool_sources
+        if not tool_sources.complete(record["tool_sources"]):
+            tool_sources.finalize_owned()
+            scope, previous, record = finalize.get_registered("finalizer", allow_expired=True)
+            if not tool_sources.complete(record["tool_sources"]):
+                raise ValueError("owned tool cleanup is incomplete")
     if record.get("optional_resources"):
         raise ValueError("optional resource cleanup requires a qualified finalizer before artifact retirement")
 

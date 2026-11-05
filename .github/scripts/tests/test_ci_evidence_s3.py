@@ -368,11 +368,16 @@ def test_devlake_retained_handoffs_match_the_authenticated_reader_contracts():
     name = step['with']['name'].replace('${{ github.run_id }}', '{run_id}').replace('${{ github.run_attempt }}', '{run_attempt}')
     binding = {'workflow': '.github/workflows/devlake-poc-infrastructure-source.yml', 'job': 'observe', 'artifact': name}
     bindings = {'native': {'workflow': '.github/workflows/approved-native.yml', 'job': 'observe', 'artifact': 'native-{run_id}-{run_attempt}'},
+                'providers': {'workflow': '.github/workflows/devlake-poc-provider-profile.yml',
+                              'job': 'observe', 'artifact': 'devlake-provider-profile-{run_id}-{run_attempt}'},
                 'delivery_cleanup': binding}
     assert step['if'] == "inputs.phase == 'finalized'"
     assert step['with']['path'] == '${{ runner.temp }}/observation.json' and step['with']['retention-days'] == 7
     # Exercise the real reader's binding admission, including the phase fence.
     assert callable(reader.approved_reader({'delivery_cleanup_receipt': {}}, {'criteria': []}, bindings))
+    with pytest.raises(ValueError, match='inventory is incomplete'):
+        reader.approved_reader({'delivery_cleanup_receipt': {}}, {'criteria': []},
+                               {key: value for key, value in bindings.items() if key != 'providers'})
     bindings['delivery_cleanup'] = {**binding, 'artifact': name.replace('finalized', 'active')}
     with pytest.raises(ValueError, match='finalized infrastructure source'):
         reader.approved_reader({'delivery_cleanup_receipt': {}}, {'criteria': []}, bindings)
