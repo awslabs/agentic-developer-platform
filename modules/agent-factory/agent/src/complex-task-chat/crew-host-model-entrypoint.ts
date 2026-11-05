@@ -12,6 +12,7 @@ import { crewHostModelClient } from './crew-host-model-client';
 import { clearToolsQuarantine, ensureGhWrapperFirst, renderCrewToolsServer } from './crew-kirocrew';
 import { crewHostToolsServer, type CrewToolsServer } from './crew-tools';
 import { currentCrewHostAuthority, readTrustedJson } from './crew-host-trusted';
+import { writeCrewHomeCodexConfig, type CrewCodexSettings } from './crew-home-codex-config';
 
 const modelConfigSchema = z.object({
   run_id: z.string().uuid(), lease_generation: z.number().int().positive(),
@@ -161,6 +162,7 @@ export async function startCrewHostModel(options: {
   warmupWaitMs?: number;
   clearQuarantine?: (home: string) => Promise<void>;
   seedSkills?: (home: string) => Promise<void>;
+  codexConfig?: (home: string, settings: CrewCodexSettings) => Promise<unknown>;
   refreshAws?: (environment: NodeJS.ProcessEnv) => Promise<void>;
   report?: (line: string) => void;
 } = {}) {
@@ -216,6 +218,12 @@ export async function startCrewHostModel(options: {
     // Kiro Crew still starts.
     try { await (options.seedSkills ?? (home => seedCrewHomeSkills(home)))('/mnt/crew'); }
     catch (error) { report(JSON.stringify({ event: 'crew_home_skills_unseeded', message: error instanceof Error ? error.message.slice(0, 200) : 'unknown' })); }
+    // #9628: Claude Code is configured by the ANTHROPIC_* environment below; Codex needs a provider in
+    // this home's ~/.codex/config.toml (the owner shell's codex() function never applies here). The
+    // managed block carries the same adp-shell provider the owner shell uses: this boot's loopback
+    // adapter, the published model, no web search, the adp-tools MCP server. Advisory like the skills.
+    try { await (options.codexConfig ?? ((home, settings) => writeCrewHomeCodexConfig(home, settings, report)))('/mnt/crew', { modelId: initial.modelId, baseUrl: adapter.baseUrl }); }
+    catch (error) { report(JSON.stringify({ event: 'crew_home_codex_unconfigured', message: error instanceof Error ? error.message.slice(0, 200) : 'unknown' })); }
     // #8835: list the tools now (and keep trying until the host is bound) so Kiro Crew's first MCP
     // probe answers from the adapter's memory.
     await warmCrewTools(options.warmTools ?? adapter.warmTools, report, { waitMs: options.warmupWaitMs, signal: hostCancellation.signal });
@@ -239,6 +247,8 @@ export async function startCrewHostModel(options: {
       CLAUDE_AGENT_ACP_BIN: '/opt/adp/crew/current/clients/node_modules/.bin/claude-agent-acp',
       CLAUDE_CODE_EXECUTABLE: '/opt/adp/crew/current/clients/node_modules/.bin/claude',
       ANTHROPIC_BASE_URL: adapter.baseUrl, ANTHROPIC_API_KEY: adapter.secret, ANTHROPIC_MODEL: initial.modelId,
+      // #9628: the Codex provider written into ~/.codex/config.toml names this variable (env_key).
+      OPENAI_API_KEY: adapter.secret,
       ANTHROPIC_DEFAULT_OPUS_MODEL: CREW_MODEL_FAMILY_DEFAULTS.opus, ANTHROPIC_DEFAULT_SONNET_MODEL: CREW_MODEL_FAMILY_DEFAULTS.sonnet,
       ANTHROPIC_DEFAULT_HAIKU_MODEL: CREW_MODEL_FAMILY_DEFAULTS.haiku,
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', DISABLE_TELEMETRY: '1',

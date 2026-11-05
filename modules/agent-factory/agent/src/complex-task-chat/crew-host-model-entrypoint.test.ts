@@ -53,7 +53,7 @@ it('boots Crew with only an ephemeral loopback key and refuses model calls after
   const seedSkills = jest.fn(async (home: string) => { expect(home).toBe('/mnt/crew'); expect(command).toEqual([]); });
   const supervisor = await startCrewHostModel({ refreshAws: async (env) => {
     expect(env).toMatchObject({ AWS_CONFIG_FILE: "/run/adp-crew-aws/config", AWS_EC2_METADATA_DISABLED: "true", AWS_SHARED_CREDENTIALS_FILE: "/dev/null" });
-  }, probeBackend, warmTools, clearQuarantine, seedSkills, report: line => reported.push(line), config: () => {
+  }, probeBackend, warmTools, clearQuarantine, seedSkills, codexConfig: async () => undefined, report: line => reported.push(line), config: () => {
     if (!active) throw new Error('rotated');
     return { runId, modelId, region: 'us-east-1', gatewayUrl };
   }, publishShell, removeShell, credentials: async () => ({ accessKeyId: 'TESTACCESSKEY', secretAccessKey: 'synthetic', sessionToken: 'temporary' }),
@@ -258,6 +258,48 @@ test('the Crew home receives both clients\' ADP skills from the bundle installer
   try {
     expect(launch).toHaveBeenCalledTimes(1);
     expect(reported.some(line => line.includes('crew_home_skills_unseeded') && line.includes('synthetic skills installer refused'))).toBe(true);
+  } finally {
+    await supervisor.close();
+  }
+});
+
+test('Kiro Crew\'s environment names the adapter secret for Codex too, and the Crew home Codex config is written for this boot (#9628)', async () => {
+  const reported: string[] = [];
+  let environment: NodeJS.ProcessEnv = {};
+  const codexWrites: Array<[string, { modelId: string; baseUrl: string }]> = [];
+  const launch = jest.fn(() => Object.assign(new EventEmitter(), { kill: jest.fn(() => true) }) as unknown as ChildProcess);
+  const supervisor = await startCrewHostModel({ config: () => ({ runId, modelId, region: 'us-east-1', gatewayUrl }),
+    verifyProfile: () => modelId, renderTools: async () => undefined, ensureGhWrapper: async () => undefined,
+    publishShell: async () => undefined, removeShell: async () => undefined, launch, warmTools: async () => 200,
+    clearQuarantine: async () => undefined, probeBackend: async () => [], refreshAws: async env => { environment = env; },
+    seedSkills: async () => undefined, codexConfig: async (home, settings) => { codexWrites.push([home, settings]); },
+    report: line => reported.push(line),
+    credentials: async () => ({ accessKeyId: 'TESTACCESSKEY', secretAccessKey: 'synthetic', sessionToken: 'temporary' }),
+    send: jest.fn(async () => new Response(null, { status: 204 })), modelToken: async () => 'eyJ0ZXN0IjoidG9rZW4ifQ.signature' });
+  try {
+    expect(environment.OPENAI_API_KEY).toBeTruthy();
+    expect(environment.OPENAI_API_KEY).toBe(environment.ANTHROPIC_API_KEY);
+    expect(codexWrites).toEqual([['/mnt/crew', { modelId, baseUrl: environment.ANTHROPIC_BASE_URL }]]);
+    expect(reported.some(line => line.includes('crew_home_codex_unconfigured'))).toBe(false);
+  } finally {
+    await supervisor.close();
+  }
+});
+
+test('a Codex config write failure is advisory: journaled, and Kiro Crew still starts (#9628)', async () => {
+  const reported: string[] = [];
+  const launch = jest.fn(() => Object.assign(new EventEmitter(), { kill: jest.fn(() => true) }) as unknown as ChildProcess);
+  const supervisor = await startCrewHostModel({ config: () => ({ runId, modelId, region: 'us-east-1', gatewayUrl }),
+    verifyProfile: () => modelId, renderTools: async () => undefined, ensureGhWrapper: async () => undefined,
+    publishShell: async () => undefined, removeShell: async () => undefined, launch, warmTools: async () => 200,
+    clearQuarantine: async () => undefined, probeBackend: async () => [], refreshAws: async () => undefined,
+    seedSkills: async () => undefined, codexConfig: async () => { throw new Error('synthetic codex config refused'); },
+    report: line => reported.push(line),
+    credentials: async () => ({ accessKeyId: 'TESTACCESSKEY', secretAccessKey: 'synthetic', sessionToken: 'temporary' }),
+    send: jest.fn(async () => new Response(null, { status: 204 })), modelToken: async () => 'eyJ0ZXN0IjoidG9rZW4ifQ.signature' });
+  try {
+    expect(launch).toHaveBeenCalledTimes(1);
+    expect(reported.some(line => line.includes('crew_home_codex_unconfigured') && line.includes('synthetic codex config refused'))).toBe(true);
   } finally {
     await supervisor.close();
   }
