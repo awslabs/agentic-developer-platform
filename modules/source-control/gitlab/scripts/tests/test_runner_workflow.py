@@ -108,6 +108,45 @@ def test_manager_recovery_never_mutates_before_paused_and_idle_proof(monkeypatch
     mutation.assert_not_called()
 
 
+@pytest.mark.parametrize("case", ["same_source", "new_source", "wrong_operation", "paused", "rollout_failed"])
+def test_finished_registration_maintenance_preserves_pause_drain_and_identity(case):
+    integration = runtime.InlineIntegration.__new__(runtime.InlineIntegration)
+    integration.config, _ = fixture()
+    events = []
+
+    async def request(method, path, **kwargs):
+        assert path == "runners/7"
+        if method == "GET":
+            return {"paused": case == "paused", "runner_type": "group_type"}
+        assert method == "PUT"
+        events.append(("pause", kwargs["json"]["paused"]))
+
+    async def switch(runner_id):
+        assert runner_id == 7 and events[-1] == ("pause", True)
+        events.append(("switch", runner_id))
+        if case == "rollout_failed":
+            raise ValueError("runner_post_apply_drift")
+
+    async def verify(runner_id):
+        events.append(("verify", runner_id))
+
+    integration.admin = SimpleNamespace(request=request)
+    integration.switch = switch
+    integration.manager_uses = verify
+    integration.kube = Mock(return_value={"spec": {"template": {"metadata": {"annotations": {
+        "adp.aws-e/runner-operation": "other" if case == "wrong_operation" else integration.config["product"]["operation_id"],
+        "adp.aws-e/source-revision": integration.config["source_revision"] if case == "same_source" else "f" * 40,
+    }}}}})
+    if case in {"wrong_operation", "paused", "rollout_failed"}:
+        with pytest.raises(ValueError):
+            asyncio.run(integration.refresh_finished_manager(7))
+        assert events == ([("pause", True), ("switch", 7)] if case == "rollout_failed" else [])
+    else:
+        asyncio.run(integration.refresh_finished_manager(7))
+        assert events == ([("verify", 7)] if case == "same_source" else
+                          [("pause", True), ("switch", 7), ("verify", 7), ("pause", False)])
+
+
 @pytest.mark.parametrize('already_terminating', [False, True])
 def test_terminating_pod_recovery_waits_for_reviewed_configuration_during_apply(monkeypatch, tmp_path, already_terminating):
     integration = runtime.InlineIntegration.__new__(runtime.InlineIntegration)
