@@ -24,7 +24,7 @@ def verify(receipt, env, account, checkout):
     require(set(receipt["checks"]) == LIVE_CHECKS)
     product = config["product"]
     required = {
-        "eks-manager-ready": {"group_id": product["group_id"], "ready_replicas": 1, "online_managers": 1},
+        "eks-manager-ready": {"group_id": product["group_id"], "ready_replicas": 1, "live_managers": 1},
         "same-vpc-private-asg": {"vpc_id": config["vpc_id"], "asg_arn": config["asg_arn"], "public_ip": False},
         "qualified-image-lock": {"release_lock_sha256": config["release_lock_sha256"], "ami_id": config["ami_id"]},
         "project-ci-enabled": {"project_id": product["project_id"], "enabled": True, "shared_runners": False,

@@ -14,6 +14,7 @@ RUNNERS = Path(__file__).resolve().parents[1] / "runners"
 sys.path.insert(0, str(RUNNERS / "scripts"))
 from activate_manager import fresh_registration, stamp
 from deployment_guard import check_identity
+from manager_identity import verify_current_manager
 
 
 class IntegrationError(ValueError):
@@ -202,14 +203,13 @@ class ManagerIntegration:
         if isinstance(modified, str):
             modified = stamp(modified)
         require(heartbeat["Value"] == "active" and 0 <= (now - modified).total_seconds() <= 120)
-        managers = await self.admin.pages(f"runners/{runner_id}/managers")
+        managers = await self.admin.request("GET", f"runners/{runner_id}/managers")
         now = datetime.now(timezone.utc)
-        require(isinstance(managers, list) and all(isinstance(item, dict) for item in managers))
-        active = [manager for manager in managers if manager.get("status") == "online"]
-        require(len(active) == 1 and active[0].get("system_id") == registration["system_id"]
-                and active[0].get("version") == self.runner_version
-                and active[0].get("platform") == "linux" and active[0].get("architecture") == "amd64"
-                and 0 <= (now - stamp(active[0]["contacted_at"])).total_seconds() <= 120)
+        try:
+            receipt["manager_history"] = verify_current_manager(managers, registration, self.runner_version,
+                                                                parameter["LastModifiedDate"], now)
+        except (ValueError, KeyError, TypeError):
+            require(False)
         receipt["verified_manager"] = registration
         receipt["manager_verified_at"] = now.isoformat()
         self.retain(receipt)

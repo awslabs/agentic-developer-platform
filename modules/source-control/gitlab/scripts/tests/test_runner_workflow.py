@@ -1,7 +1,7 @@
 """Exercise live runner gates without AWS/GitLab credentials or job capacity."""
 import asyncio
 import copy
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import io
 import json
 import os
@@ -42,6 +42,57 @@ def test_protected_runtime_config_binds_original_backend_and_lifecycle():
     config,env=fixture();assert runtime.validate(config,env) is config
     env.update(LIFECYCLE_SOURCE=config['source_revision'],LIFECYCLE_GROUP='42',LIFECYCLE_OPERATION=config['product']['operation_id'],LIFECYCLE_PLAN=config['plan_sha256'])
     assert runtime.validate(config,env) is config
+
+
+@pytest.mark.parametrize("replacement", [False, True])
+def test_manager_list_is_one_unpaginated_request_bound_to_one_owned_pod(replacement):
+    integration = runtime.InlineIntegration.__new__(runtime.InlineIntegration)
+    integration.config, _ = fixture()
+    integration.lock = {"chart": {"runner_version": "19.5.2"}}
+    now = datetime.now(timezone.utc)
+    registration = {"runner_id": 7, "system_id": "r_" + "a" * 12}
+    pod = {"metadata": {"uid": "pod-current", "creationTimestamp": (now - timedelta(seconds=20)).isoformat(),
+                        "ownerReferences": [{"kind": "ReplicaSet", "controller": True, "name": "manager-rs", "uid": "rs-uid"}]},
+           "spec": {"serviceAccountName": "gitlab-runner"},
+           "status": {"phase": "Running", "containerStatuses": [{"ready": True}, {"ready": True}]}}
+    deployment = {"metadata": {"generation": 2, "uid": "deployment-uid"},
+                  "status": dict(observedGeneration=2, replicas=1, updatedReplicas=1, readyReplicas=1, availableReplicas=1),
+                  "spec": {"template": {"metadata": {"annotations": {
+                      "adp.aws-e/runner-operation": integration.config["product"]["operation_id"],
+                      "adp.aws-e/source-revision": integration.config["source_revision"],
+                      "adp.aws-e/rollout-started-at": (now - timedelta(minutes=1)).isoformat()}}}}}
+    reads = []
+    def kube(*args):
+        if args[0] == "rollout": return None
+        if args[:2] == ("get", "deployment"): return deployment
+        if args[:2] == ("get", "replicaset"):
+            return {"metadata": {"uid": "rs-uid", "ownerReferences": [
+                {"kind": "Deployment", "controller": True, "uid": "deployment-uid"}]}}
+        assert args[:2] == ("get", "pods")
+        reads.append(True)
+        observed = copy.deepcopy(pod)
+        if replacement and len(reads) == 2: observed["metadata"]["uid"] = "replacement"
+        return {"items": [observed]}
+    integration.kube = kube
+    ssm = Mock()
+    ssm.get_parameter.side_effect = lambda **kw: {"Parameter": {
+        "LastModifiedDate": now - timedelta(seconds=10),
+        "Value": "active" if kw["Name"].endswith("manager-alive") else json.dumps(registration)}}
+    integration.session = SimpleNamespace(client=lambda _: ssm)
+    current = {"system_id": registration["system_id"], "status": "online", "version": "19.5.2",
+               "platform": "linux", "architecture": "amd64", "contacted_at": now.isoformat()}
+    # The real endpoint returns every record, even when there are over 100.
+    managers = [{"system_id": f"old-{i}", "status": "offline"} for i in range(150)] + [current]
+    integration.admin = AsyncMock()
+    integration.admin.request.return_value = managers
+    if replacement:
+        with pytest.raises(ValueError, match="runner_manager_changed_during_verification"):
+            asyncio.run(integration.manager_uses(7))
+    else:
+        assert asyncio.run(integration.manager_uses(7)) is True
+        assert integration.manager_history["historical_manager_records"] == 150
+    integration.admin.request.assert_awaited_once_with("GET", "runners/7/managers")
+    integration.admin.pages.assert_not_called()
 
 
 @pytest.mark.parametrize('paused,drained', [(False, True), (True, False)])
@@ -184,7 +235,7 @@ def test_wrong_or_failed_product_pipeline_cannot_pass(tmp_path,change):
 
 def observations(c):
     p=c['product'];return {
-        'eks-manager-ready':{'group_id':p['group_id'],'ready_replicas':1,'online_managers':1},
+        'eks-manager-ready':{'group_id':p['group_id'],'ready_replicas':1,'live_managers':1},
         'same-vpc-private-asg':{'vpc_id':c['vpc_id'],'asg_arn':c['asg_arn'],'public_ip':False},
         'qualified-image-lock':{'release_lock_sha256':c['release_lock_sha256'],'ami_id':c['ami_id']},
         'project-ci-enabled':{'project_id':p['project_id'],'enabled':True,'shared_runners':False,'developer_user_id':c['developer_user_id'],'developer_access':30},
