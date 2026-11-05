@@ -57,13 +57,14 @@ mock_provider "external" {
 override_data {
   target = data.terraform_remote_state.platform
   values = { outputs = {
-    vpc_id                     = "vpc-0123456789abcdef0"
-    private_subnet_ids         = ["subnet-0123456789abcdef0"]
-    eks_security_group_id      = "sg-0123456789abcdef0"
-    eks_cluster_name           = "example-cluster"
-    eks_cluster_endpoint       = "https://eks.example.test"
-    eks_cluster_ca_certificate = "Y2E="
-    eks_oidc_provider_arn      = "arn:aws:iam::123456789012:oidc-provider/oidc.eks.us-east-1.amazonaws.com/id/EXAMPLE"
+    vpc_id                        = "vpc-0123456789abcdef0"
+    private_subnet_ids            = ["subnet-0123456789abcdef0"]
+    eks_security_group_id         = "sg-0123456789abcdef0"
+    eks_cluster_security_group_id = "sg-0123456789abcdef2"
+    eks_cluster_name              = "example-cluster"
+    eks_cluster_endpoint          = "https://eks.example.test"
+    eks_cluster_ca_certificate    = "Y2E="
+    eks_oidc_provider_arn         = "arn:aws:iam::123456789012:oidc-provider/oidc.eks.us-east-1.amazonaws.com/id/EXAMPLE"
   } }
 }
 override_data {
