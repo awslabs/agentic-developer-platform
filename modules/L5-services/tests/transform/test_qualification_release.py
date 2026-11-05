@@ -7,6 +7,7 @@ import runpy
 import sys
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from hashlib import sha256
 from pathlib import Path
 
@@ -225,6 +226,10 @@ async def test_release_composition_rechecks_external_evidence_before_emission(as
     evidence.mkdir(mode=0o700)
     monkeypatch.setattr(resources, "sessions", lambda: sessions)
     monkeypatch.setattr(release.boto3, "client", lambda *args, **kwargs: s3)
+    # The assembled checkpoints and source evidence use NOW. Keep the release
+    # composition on that same clock so fixture retention does not age with CI.
+    monkeypatch.setattr(release, "TransformArtifacts", partial(TransformArtifacts, clock=lambda: NOW))
+    monkeypatch.setattr(release, "qualify", partial(release.qualify, clock=lambda: NOW))
     initialize = httpx.AsyncClient.__init__
 
     def with_transport(instance, **kwargs):
