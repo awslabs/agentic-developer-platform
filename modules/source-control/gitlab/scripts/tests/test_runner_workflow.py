@@ -326,13 +326,15 @@ def test_reviewed_image_update_is_limited_to_existing_empty_group(kind, changed)
                   "iam_instance_profile": [], "network_interfaces": [{"associate_public_ip_address": False}],
                   "latest_version": 1, "default_version": 1}
         after = {**copy.deepcopy(before), "image_id": config["ami_id"], "user_data": "new", "latest_version": None}
-        unknown = {"latest_version": True}
+        unknown = {"latest_version": True, "block_device_mappings": [{"ebs": [{}]}],
+                   "network_interfaces": [{"security_groups": [False]}], "metadata_options": [{}]}
     else:
         before = {"arn": config["asg_arn"], "name": config["asg_name"], "desired_capacity": 0,
                   "launch_template": [{"id": config["launch_template_id"], "name": "job", "version": "1"}]}
         after = copy.deepcopy(before)
         after["launch_template"][0]["version"] = None
-        unknown = {"launch_template": [{"version": True}]}
+        unknown = {"launch_template": [{"version": True}], "tag": [{}, {}, {}],
+                   "vpc_zone_identifier": [False, False], "availability_zone_distribution": [{}]}
     resource = {"type": kind, "address": f'{kind}.job["42"]', "change": {
         "actions": ["update"], "before": before, "after": after, "after_unknown": unknown}}
     if changed == "wrong_address": resource["address"] = f'{kind}.job["99"]'

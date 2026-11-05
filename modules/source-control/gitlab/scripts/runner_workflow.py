@@ -109,7 +109,16 @@ def reviewed_image_change(config, resource):
         return False
     group = str(config["product"]["group_id"])
     changed = {key for key in set(before) | set(after) if before.get(key) != after.get(key)}
-    unknown = {key for key, value in resource["change"].get("after_unknown", {}).items() if value}
+    def contains_unknown(value):
+        # Terraform retains nested block/list structure even when every leaf
+        # is known (for example [{"security_groups": [False]}]).
+        if isinstance(value, dict):
+            return any(contains_unknown(item) for item in value.values())
+        if isinstance(value, list):
+            return any(contains_unknown(item) for item in value)
+        return value is True
+
+    unknown = {key for key, value in resource["change"].get("after_unknown", {}).items() if contains_unknown(value)}
     if resource.get("type") == "aws_launch_template":
         return (resource.get("address") == f'aws_launch_template.job["{group}"]'
                 and before.get("id") == after.get("id") == config["launch_template_id"]
