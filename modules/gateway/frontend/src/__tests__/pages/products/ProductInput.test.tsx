@@ -7,6 +7,8 @@ import ProductOverview from '@/pages/products/ProductOverview';
 import { getProductPeople, createProduct, getProduct, updateProduct, type ProductProfile } from '@/services/products';
 import { productDraftKey, readProductDraft, writeProductDraft } from '@/pages/products/productDraft';
 
+vi.mock('@/pages/products/ProductSources', () => ({ default: () => null }));
+
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 'actor-a', orgId: 'tenant-a' } }) }));
 vi.mock('@/services/products', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/services/products')>(),
@@ -24,7 +26,7 @@ async function renderPage(path: string) {
     <Route path="/products/:productId/projects/:projectId/*" element={<ProductOverview />} />
   </Routes></MemoryRouter>);
   if (path.includes('/projects/')) {
-    await userEvent.click(await screen.findByRole('button', { name: 'Product settings' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit information' }));
   }
   return view;
 }

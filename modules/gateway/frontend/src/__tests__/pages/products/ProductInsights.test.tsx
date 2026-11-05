@@ -45,7 +45,7 @@ describe('Product Insights', () => {
     mount(); await userEvent.click(screen.getByRole('button', { name: 'Data sources & coverage' }));
     expect(await screen.findByText(/Analytics collection not reported/)).toBeVisible();
     expect(listSourceBindings).toHaveBeenCalledWith('product', 'project');
-    expect(screen.getByRole('link', { name: 'Review product connections' })).toHaveAttribute('href', '/products/product/projects/project/settings?section=basic');
+    expect(screen.getByRole('link', { name: 'Review product connections' })).toHaveAttribute('href', '/products/product/projects/project#product-connections');
   });
 
   it('reads scoped published evidence without interpreting mapped work as shipped stories', async () => {

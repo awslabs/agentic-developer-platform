@@ -60,10 +60,10 @@ function BusinessEvidence({ productId, projectId }: Props) {
 function Sources({ productId, projectId }: Props) {
   const { user } = useAuth();
   const query = useQuery({ queryKey: ['insight-source-bindings', user?.orgId, user?.id, productId, projectId], queryFn: () => listSourceBindings(productId, projectId), retry: false, gcTime: 0 });
-  return <div className="product-lifecycle"><p>Connections come from Product settings. Selecting a connection does not authorize historical collection or confirm metric coverage.</p>
+  return <div className="product-lifecycle"><p>Connections come from Product profile. Selecting a connection does not authorize historical collection or confirm metric coverage.</p>
     {query.isPending ? <p role="status">Loading saved sources…</p> : query.isError ? <p role="alert">Could not load saved sources. <button onClick={() => void query.refetch()}>Retry sources</button></p>
       : <ul>{query.data?.items.length ? query.data.items.map(binding => <li className="product-activity-row" key={binding.id}><div><h3>{binding.selection?.provider ?? 'Saved source'} · {binding.selection?.kind ?? 'Source'}</h3><p>{binding.selection?.namespace} {binding.selection?.native_id}</p><p className="product-muted">Binding status: {binding.status}. Analytics collection not reported by this view.</p></div></li>) : <li>No source bindings are saved for this project.</li>}</ul>}
-    <Link className="product-action-link" to={`${workspacePath(productId, projectId, 'setup')}?section=basic`}>Review product connections</Link></div>;
+    <Link className="product-action-link" to={`${workspacePath(productId, projectId, 'profile')}#product-connections`}>Review product connections</Link></div>;
 }
 
 export default function ProductInsights(props: Props) {

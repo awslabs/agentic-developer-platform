@@ -37,8 +37,8 @@ export function ProductLifecycle({ workspace, ...props }: Props & { workspace: '
           <CapabilityRow {...props} workspace={workspace} service="security" capability="pentesting" /></ul>
       </section>
       <section><h3>Deploy</h3><p>Use your deployment pipeline with an explicit environment and release approval.</p>
-        <p className="product-muted">Deployment from this workspace is not available yet. Saved pipelines and environments remain in Product settings.</p>
-        <Link className="product-action-link" to={`${workspacePath(props.productId, props.projectId, 'setup')}?section=advanced`}>Review environments &amp; delivery</Link></section>
+        <p className="product-muted">Deployment from this workspace is not available yet. Saved pipelines and environments are in Product profile.</p>
+        <Link className="product-action-link" to={`${workspacePath(props.productId, props.projectId, 'profile')}#product-connections`}>Review environments &amp; delivery</Link></section>
       <section><h3>Verify</h3><ul><CapabilityRow {...props} workspace={workspace} service="devops" capability="release_verification" /></ul></section>
     </> : <>
       <section><h3>Monitor &amp; detect</h3><p>AWS DevOps Agent uses connected telemetry and alerts in its native workspace. ADP does not yet show a consolidated environment health feed here.</p>

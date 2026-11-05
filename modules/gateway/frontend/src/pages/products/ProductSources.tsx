@@ -3,13 +3,13 @@ import ProductWorkflowPicker from './ProductWorkflowPicker';
 import { Button } from '@/components/ui';
 import ProductConnectionSetup from './ProductConnectionSetup';
 import { isConnectionService } from '@/services/productConnectionSetup';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { LineIcon } from '@/components/ui/LineIcon';
 import { ProviderIcon } from '@/components/ui/ProviderIcon';
 import { bindProductSource, confirmRepository, getProduct, inspectProductSource, listProductSources, listSourceBindings, previewRepository, productReceipt, repositoryOptions, startOnboarding, type ProductProfile, type ProductSource, type RepositoryPlan, type SourceBinding, type SourceResource } from '@/services/products';
 
-type Props = { productId: string; projectId: string; onSaved: () => void; section?: 'basic' | 'advanced'; profile?: Pick<ProductProfile, 'delivery_home_repository' | 'delivery_home_implied'> };
+type Props = { productId: string; projectId: string; onSaved: () => void; section?: 'basic' | 'advanced'; projectName?: string; children?: ReactNode; profile?: Pick<ProductProfile, 'delivery_home_repository' | 'delivery_home_implied'> };
 
 const connectionKey = (source: ProductSource) => `connection:${source.connection_ref.kind}:${source.connection_ref.id}`;
 const resourceKey = (resource: SourceResource) => `resource:${resource.kind}:${resource.namespace}:${resource.native_id}`;
@@ -39,7 +39,7 @@ function providerLabel(provider: string) {
 
 const sourceLabel = (source: ProductSource) => /^\d+$/.test(source.label) ? `${providerLabel(source.provider)} connection` : source.label;
 
-export default function ProductSources({ productId, projectId, onSaved, section, profile }: Props) {
+export default function ProductSources({ productId, projectId, onSaved, section, profile, projectName, children }: Props) {
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedService = searchParams.get('connection_setup');
   const scope = `${productId}:${projectId}`;
@@ -344,7 +344,8 @@ export default function ProductSources({ productId, projectId, onSaved, section,
     </div> : null;
 
   return <section aria-label="Project sources" className="blueprint-card product-card product-sources space-y-3">
-    <h2 className="text-xl font-semibold">{section === 'basic' ? 'Connections' : section === 'advanced' ? 'Environments & delivery' : 'Existing Project sources'}</h2>
+    <h2 className="text-xl font-semibold">{section === 'advanced' ? 'Environments & delivery' : 'Connections'}</h2>
+    {projectName && <p className="product-muted">Repositories, workflows and environments for <strong>{projectName}</strong>. Change the Project above to view another project.</p>}
     <button ref={addConnectionButton} type="button" className="product-primary" onClick={() => setAddingConnection(true)}>Add connection</button>
     {addingConnection && <ProductConnectionSetup productId={productId} projectId={projectId} onSaved={onSaved}
       initialService={isConnectionService(requestedService) ? requestedService : undefined}
@@ -371,7 +372,7 @@ export default function ProductSources({ productId, projectId, onSaved, section,
           <span className="product-provider-icon"><ProviderIcon provider={source.provider} /></span>
           <span className="product-connection-copy"><span>{sourceLabel(source)}</span><span className="product-provider-label">{providerLabel(source.provider)}{/^\d+$/.test(source.label) ? ` · Account ${source.label}` : ''}{linkedCount(source) > 0 ? ` · ${linkedCount(source)} linked` : ''}</span></span>
         </span>
-        <span className="flex items-center gap-2">Browse<LineIcon className="h-4 w-4 shrink-0"><path d="m9 5 7 7-7 7" /></LineIcon></span>
+        <span className="flex shrink-0 items-center gap-2 whitespace-nowrap">Browse<LineIcon className="h-4 w-4 shrink-0"><path d="m9 5 7 7-7 7" /></LineIcon></span>
       </button>
       {feedback(connectionKey(source))}
       {selected && connectionKey(selected) === connectionKey(source) && <div aria-label="Source coverage" className="product-source-results">
@@ -402,7 +403,7 @@ export default function ProductSources({ productId, projectId, onSaved, section,
             </details>}
           {section !== 'advanced' && resource.kind === 'repository' && selected.connection_ref.kind === 'github_installation' &&
             <details><summary>Connect a financial document</summary>
-              <p>Choose a JSON financial plan in this repository. Review its suggested amount and date in Financials.</p>
+              <p>Choose a JSON financial plan in this repository. Review its suggested amount and date in Budget & spend → Financial planning.</p>
               <label>Document path in {resource.name}<input placeholder="plans/financials.json" maxLength={400}
                 value={documentPaths[resource.native_id] ?? ''} disabled={busy || !!pending.current}
                 onChange={event => setDocumentPaths(current => ({ ...current, [resource.native_id]: event.target.value }))} /></label>
@@ -421,8 +422,8 @@ export default function ProductSources({ productId, projectId, onSaved, section,
     </div>)}
     {coverage === 'ready' && nextCursor && <button type="button" disabled={busy} onClick={() => void moreConnections()}>More connections</button>}
     {coverage === 'ready' && nextCursor && <p>Other connections may have additional adapters; load them to check coverage.</p>}
-    {section !== 'basic' && coverage === 'ready' && !nextCursor && !hasAdapter('pipeline') && !hasAdapter('ci_job') && <p>Pipeline selection unavailable: connect a supported existing pipeline adapter when available. No pipeline will be created.</p>}
-    {section !== 'basic' && coverage === 'ready' && !nextCursor && !hasAdapter('support') && <p>Support selection unavailable: connect a supported existing support adapter when available.</p>}
+    {section === 'advanced' && coverage === 'ready' && !nextCursor && !hasAdapter('pipeline') && !hasAdapter('ci_job') && <p>Pipeline selection unavailable: connect a supported existing pipeline adapter when available. No pipeline will be created.</p>}
+    {section === 'advanced' && coverage === 'ready' && !nextCursor && !hasAdapter('support') && <p>Support selection unavailable: connect a supported existing support adapter when available.</p>}
     {repositoryPreview && <div aria-label="Repository creation preview">
       <p>Owner ID {repositoryPreview.plan.owner_native_id} · {repositoryPreview.plan.name} · {repositoryPreview.plan.visibility}</p>
       <p>Template ID {repositoryPreview.plan.template_ref.record_id} at {repositoryPreview.plan.template_ref.record_revision}</p>
@@ -437,6 +438,7 @@ export default function ProductSources({ productId, projectId, onSaved, section,
       <p>Changing the home moves future epics, not existing ones.</p>
     </div>}
 
+    {children}
     <button type="button" onClick={() => void load()}>Refresh sources</button>
     {section !== 'advanced' && !addingConnection && <JiraContextSources key={`${scope}:${jiraRevision}`} productId={productId} projectId={projectId} onSaved={onSaved} />}
   </section>;

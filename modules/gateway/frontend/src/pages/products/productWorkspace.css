@@ -144,3 +144,11 @@
 @media (max-width: 600px) { .product-financial-fields { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 1100px) { .product-content-grid { grid-template-columns: minmax(0, 1fr); } .product-content-grid aside { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; } .product-content-grid aside > * { margin-top: 0; } }
 @media (max-width: 600px) { .product-action-grid, .product-content-grid aside { grid-template-columns: minmax(0, 1fr); } .product-card, .product-action-grid button { padding: 16px; } .product-tabs { gap: 20px; } .product-steps button { flex: 1 1 40%; text-align: left; } }
+
+.product-profile-cards > section, #product-connections, #financial-planning { scroll-margin-top: 24px; }
+.product-profile-people, .product-profile-more { border-top: 1px solid var(--product-line); padding-top: 18px; }
+.product-profile-people h3 { font-weight: 650; }
+.product-profile-more[open] > summary { margin-bottom: 12px; }
+.product-financial-planning .product-financials { margin-top: 20px; padding: 0; border: 0; box-shadow: none; }
+
+.product-sources > [aria-label="Jira context"] { border: 0; border-top: 1px solid var(--product-line); border-radius: 0; padding: 18px 0 0; }

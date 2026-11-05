@@ -35,7 +35,7 @@ beforeEach(() => {
   vi.mocked(bindProductSource).mockResolvedValue({ id: 'binding-1', project_id: 'project-1', status: 'healthy' });
 });
 
-const renderPicker = () => render(<MemoryRouter><ProductSources productId="product-1" projectId="project-1" onSaved={vi.fn()} /></MemoryRouter>);
+const renderPicker = (section?: 'basic' | 'advanced') => render(<MemoryRouter><ProductSources productId="product-1" projectId="project-1" onSaved={vi.fn()} section={section} /></MemoryRouter>);
 
 describe('Product sources', () => {
   it('recognizes a registered Jenkins job capability in the advanced section', async () => {
@@ -173,7 +173,7 @@ describe('Product sources', () => {
     expect(screen.queryByLabelText(/repository id|account id/i)).not.toBeInTheDocument();
   });
   it('shows partial coverage and missing adapters without inventing native IDs', async () => {
-    renderPicker();
+    renderPicker('advanced');
     expect(await screen.findByText(/Pipeline selection unavailable/)).toBeInTheDocument();
     expect(screen.getByText(/Support selection unavailable/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Browse Test AWS/ }));

@@ -3,7 +3,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import ProductOverview from '@/pages/products/ProductOverview';
-import { getProductPeople, getProduct, listProductSources, listSourceBindings, updateProduct, type ProductProfile } from '@/services/products';
+import { getProductPeople, getProduct, listProductScopes, listProductSources, listSourceBindings, updateProduct, type ProductProfile } from '@/services/products';
 
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 'actor-a', orgId: 'tenant-a' } }) }));
 vi.mock('@/pages/products/ProductGitlabHome', () => ({ default: () => null }));
@@ -12,7 +12,7 @@ vi.mock('@/pages/products/JiraContextSources', () => ({ default: () => null }));
 vi.mock('@/services/products', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/services/products')>(),
   getProductPeople: vi.fn(),
-  getProduct: vi.fn(), updateProduct: vi.fn(), listProductSources: vi.fn(), listSourceBindings: vi.fn(),
+  getProduct: vi.fn(), listProductScopes: vi.fn(), updateProduct: vi.fn(), listProductSources: vi.fn(), listSourceBindings: vi.fn(),
 }));
 
 const first: ProductProfile = { product_id: 'one', project_id: 'two', revision: 1, product: {
@@ -26,7 +26,7 @@ async function renderOverview() {
     <Route path="/products/:productId/projects/:projectId/services" element={<ProductOverview />} />
     <Route path="/products/:productId/projects/:projectId/services/security" element={<ProductOverview />} />
   </Routes></MemoryRouter>);
-  await userEvent.click(await screen.findByRole('button', { name: 'Product settings' }));
+  await userEvent.click(await screen.findByRole('button', { name: 'Edit information' }));
   return view;
 }
 
@@ -38,6 +38,9 @@ async function refresh() {
 describe('revision-aware information editing', () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    vi.mocked(listProductScopes).mockResolvedValue(['two']);
+    vi.mocked(listProductSources).mockResolvedValue({ items: [], next_cursor: null });
+    vi.mocked(listSourceBindings).mockResolvedValue({ items: [] });
     vi.mocked(getProductPeople).mockResolvedValue({ product_id: 'product-1', revision: 1, owner: { id: 'actor-a', name: 'Owner', github_username: null }, team: null, members: [], next_offset: null, is_owner: true, permissions: { manage_team: false, manage_people: false, enroll_github: false } });
     sessionStorage.clear();
     vi.mocked(getProduct).mockResolvedValueOnce(first).mockResolvedValue(latest);
@@ -59,7 +62,7 @@ describe('revision-aware information editing', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Agents' }));
     expect(await screen.findByRole('region', { name: 'Product agents' })).toBeInTheDocument();
     expect(within(section).getByText(availability.l5.message)).not.toBeVisible();
-    await userEvent.click(screen.getByRole('button', { name: 'Product settings' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Product profile' }));
     expect(screen.getByRole('button', { name: 'Save changes' })).toBeInTheDocument();
   });
 
@@ -149,7 +152,6 @@ describe('revision-aware information editing', () => {
     ] });
 
     await renderOverview();
-    await userEvent.click(screen.getByRole('button', { name: /Connections & people/ }));
     await screen.findByText('repository: 102 · healthy');
     const home = screen.getByLabelText('Delivery home');
     expect(screen.getAllByLabelText('Delivery home')).toHaveLength(1);

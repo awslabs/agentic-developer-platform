@@ -11,6 +11,8 @@ import { fetchFeatures, ALL_FEATURES_ENABLED } from '@/services/features';
 import { useFlows, type FlowFilters } from '@/hooks/useFlows';
 import type { FlowList, FlowSummary } from '@/types/orchestration';
 
+vi.mock('@/pages/products/ProductSources', () => ({ default: () => null }));
+
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 'member', orgId: 'tenant' } }) }));
 vi.mock('@/hooks/usePermissions', () => ({ usePermissions: () => ({ hasPermission: () => false }) }));
 vi.mock('@/pages/products/ProductPeople', () => ({ default: () => null }));

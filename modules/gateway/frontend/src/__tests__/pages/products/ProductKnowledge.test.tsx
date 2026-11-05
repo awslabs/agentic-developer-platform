@@ -6,6 +6,8 @@ import ProductOverview from '@/pages/products/ProductOverview';
 import { getProduct, listProductScopes } from '@/services/products';
 import { listAssets, createAsset, listProductKnowledgeSources } from '@/services/knowledge';
 
+vi.mock('@/pages/products/ProductSources', () => ({ default: () => null }));
+
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 'member-one', orgId: 'org-one' } }) }));
 vi.mock('@/contexts/ToastContext', () => ({ useToast: () => ({ success: vi.fn(), error: vi.fn() }) }));
 vi.mock('@/pages/products/ProductPeople', () => ({ default: () => null }));

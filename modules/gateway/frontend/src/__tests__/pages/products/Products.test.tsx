@@ -30,7 +30,7 @@ async function renderRoutes(path: string) {
     <Route path="/products/:productId/projects/:projectId/*" element={<ProductOverview />} />
   </Routes></MemoryRouter></QueryClientProvider>);
   if (path.includes('/projects/')) {
-    await userEvent.click(await screen.findByRole('button', { name: 'Projects', exact: true }));
+    await screen.findByRole('button', { name: 'New project', exact: true });
     await userEvent.click(screen.getByText('Current project settings', { selector: 'summary' }));
   }
   return view;
@@ -68,8 +68,8 @@ describe('Product screens', () => {
     expect(screen.queryByText('Restricted Project')).not.toBeInTheDocument();
     expect(listProjects).not.toHaveBeenCalled();
     expect(listProjectBindings).not.toHaveBeenCalled();
-    await user.click(screen.getByRole('button', { name: 'Product settings' }));
-    await user.click(screen.getByRole('button', { name: /Product information/ }));
+    await user.click(screen.getByRole('button', { name: 'Product profile' }));
+    await user.click(screen.getByRole('button', { name: 'Edit information' }));
     const purpose = screen.getByRole('textbox', { name: 'Purpose' });
     await user.clear(purpose);
     await user.type(purpose, 'Editor can still work');
@@ -266,7 +266,7 @@ describe('Product screens', () => {
     const user = userEvent.setup();
     await renderRoutes('/products');
     await user.click(await screen.findByRole('link', { name: 'Planner' }));
-    expect(await screen.findByRole('region', { name: 'Information' })).toHaveTextContent('Coordinate releases');
+    expect(await screen.findByRole('region', { name: 'Product details and team' })).toHaveTextContent('Coordinate releases');
     expect(getProduct).toHaveBeenCalledWith('product-1', 'project-1');
     expect(screen.queryByRole('combobox', { name: /delivery scope/i })).not.toBeInTheDocument();
     expect(screen.queryByText(/not yet enabled for this product/i)).not.toBeInTheDocument();
@@ -301,11 +301,11 @@ describe('Product screens', () => {
     await user.click(screen.getByRole('button', { name: 'Save product' }));
     expect(await screen.findByText('Saved revision 1')).toBeInTheDocument();
     expect(listPortfolios).not.toHaveBeenCalled();
-    await user.click(await screen.findByRole('button', { name: 'Product settings' }));
+    await user.click(await screen.findByRole('button', { name: 'Product profile' }));
     await user.click(screen.getByText('Organization and Portfolios'));
     expect(await screen.findByText(/Portfolio coverage unavailable/)).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Product settings' }));
-    await user.click(screen.getByRole('button', { name: /Product information/ }));
+    await user.click(screen.getByRole('button', { name: 'Product profile' }));
+    await user.click(screen.getByRole('button', { name: 'Edit information' }));
     const purpose = screen.getByRole('textbox', { name: 'Purpose' });
     await user.clear(purpose);
     await user.type(purpose, 'Edited during catalog outage');
