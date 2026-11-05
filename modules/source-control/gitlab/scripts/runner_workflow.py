@@ -18,6 +18,7 @@ from urllib.parse import quote
 
 from registration_workflow import canonical, digest, download, identity, registrar_module, restore_plan_lock, write_private
 from runner_delivery import LIVE_CHECKS, verify
+from manager_identity import verify_current_manager
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNNERS = ROOT / "runners"
@@ -215,6 +216,8 @@ class InlineIntegration:
     async def manager_uses(self, runner_id):
         group = self.config["product"]["group_id"]
         namespace = f"gitlab-runner-{group}"
+        # Node consolidation can replace a pod after the initial rollout check.
+        self.kube("rollout", "status", "deployment/gitlab-runner", "-n", namespace, "--timeout=240s")
         d = self.kube("get", "deployment", "gitlab-runner", "-n", namespace, "-o", "json")
         require(d["status"].get("observedGeneration", 0) >= d["metadata"]["generation"]
                 and all(d["status"].get(k) == 1 for k in ("replicas", "updatedReplicas", "readyReplicas", "availableReplicas")), "runner_manager_not_ready")
@@ -223,16 +226,31 @@ class InlineIntegration:
         require(annotations.get("adp.aws-e/runner-operation") == self.config["product"]["operation_id"]
                 and annotations.get("adp.aws-e/source-revision") == self.config["source_revision"], "runner_manager_source_mismatch")
         started = stamp(annotations["adp.aws-e/rollout-started-at"])
+        pods = self.kube("get", "pods", "-n", namespace, "-l", "app=gitlab-runner", "-o", "json")["items"]
+        require(len(pods) == 1, "runner_single_manager_pod_required")
+        pod = pods[0]
+        require(not pod["metadata"].get("deletionTimestamp")
+                and pod["spec"]["serviceAccountName"] == "gitlab-runner"
+                and pod["status"]["phase"] == "Running"
+                and all(c["ready"] for c in pod["status"]["containerStatuses"]), "runner_manager_pod_not_ready")
+        owner = pod["metadata"]["ownerReferences"]
+        require(len(owner) == 1 and owner[0]["kind"] == "ReplicaSet" and owner[0].get("controller"), "runner_manager_owner_mismatch")
+        replica = self.kube("get", "replicaset", owner[0]["name"], "-n", namespace, "-o", "json")
+        require(replica["metadata"]["uid"] == owner[0]["uid"]
+                and any(o.get("controller") and o["kind"] == "Deployment" and o["uid"] == d["metadata"]["uid"]
+                        for o in replica["metadata"]["ownerReferences"]), "runner_manager_owner_mismatch")
+        started = max(started, stamp(pod["metadata"]["creationTimestamp"]))
         reg = fresh_registration(parameter, runner_id, started, datetime.now(timezone.utc))
         heartbeat = self.session.client("ssm").get_parameter(Name=f"/adp/dev/gitlab-runners/{group}/manager-alive")["Parameter"]
         require(heartbeat["Value"] == "active" and 0 <= (datetime.now(timezone.utc) - heartbeat["LastModifiedDate"]).total_seconds() <= 120,
                 "runner_heartbeat_stale")
-        managers = await self.admin.pages(f"runners/{runner_id}/managers")
-        active = [x for x in managers if x.get("status") == "online"]
-        require(len(active) == 1 and active[0].get("system_id") == reg["system_id"]
-                and active[0].get("version") == self.lock["chart"]["runner_version"]
-                and active[0].get("platform") == "linux" and active[0].get("architecture") == "amd64"
-                and 0 <= (datetime.now(timezone.utc) - stamp(active[0]["contacted_at"])).total_seconds() <= 120, "runner_manager_identity_mismatch")
+        # This endpoint returns the entire list and does not support pagination.
+        managers = await self.admin.request("GET", f"runners/{runner_id}/managers")
+        self.manager_history = verify_current_manager(managers, reg, self.lock["chart"]["runner_version"],
+                                                      parameter["LastModifiedDate"], datetime.now(timezone.utc))
+        current = self.kube("get", "pods", "-n", namespace, "-l", "app=gitlab-runner", "-o", "json")["items"]
+        require(len(current) == 1 and current[0]["metadata"]["uid"] == pod["metadata"]["uid"]
+                and not current[0]["metadata"].get("deletionTimestamp"), "runner_manager_changed_during_verification")
         self.registration = reg
         return True
 
@@ -316,7 +334,7 @@ async def activate(config, directory, session, plan):
         else:
             result = await lifecycle.qualify(p["operation_id"], integration)
             runner_id = result["runner_id"]
-        observations["eks-manager-ready"] = {"group_id": p["group_id"], "ready_replicas": 1, "online_managers": 1}
+        observations["eks-manager-ready"] = {"group_id": p["group_id"], "ready_replicas": 1, "live_managers": 1}
         await registrar.enable_project_ci(admin, p["tenant_id"], p["group_id"], p["product_id"], p["product_group_id"], p["project_id"], config["developer_user_id"])
         observations["project-ci-enabled"] = {"project_id": p["project_id"], "enabled": True, "shared_runners": False,
             "developer_user_id": config["developer_user_id"], "developer_access": 30}
@@ -326,7 +344,8 @@ async def activate(config, directory, session, plan):
         observations["legal-pipeline-ran"], details = await pipeline(config, admin, runner_id, directory)
         require(await integration.drained(runner_id), "runner_idle_cleanup_timeout")
         observations["idle-scale-to-zero"] = {"asg_arn": config["asg_arn"], "desired_capacity": 0, "instances": 0, "active_jobs": 0}
-        details.update(runner_id=runner_id, manager_system_id=integration.registration["system_id"])
+        details.update(runner_id=runner_id, manager_system_id=integration.registration["system_id"],
+                       **integration.manager_history)
     return observations, details
 
 

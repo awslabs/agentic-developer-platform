@@ -41,6 +41,8 @@ def setup(tmp_path):
                                   "run_untagged": False, "tag_list": ["adp-group-42"]}
     managers = [{"status": "online", "system_id": "r_" + "a" * 12, "version": "19.5.2",
                  "platform": "linux", "architecture": "amd64", "contacted_at": now.isoformat()}]
+    original_runner = admin.request.return_value
+    admin.request.side_effect = lambda method, path, **kwargs: managers if path.endswith("/managers") else original_runner
     admin.pages.side_effect = lambda path, **kwargs: ([{"id": 101}] if path.startswith("groups/") else
                                                     managers if path.endswith("/managers") else [])
     state = {"run": None, "posts": 0, "ambiguous": False}
