@@ -336,62 +336,48 @@ def test_continuation_restore_needs_a_registered_pull_request():
     assert any(p.code == "pull_request_registered" and p.met is False and "refuses a missing binding" in p.detail for p in option.preconditions)
 
 
-def test_a_live_workers_budget_wait_is_the_engines_to_clear_and_the_overlay_helper_matches():
+def test_a_live_workers_budget_wait_is_the_engines_to_clear_and_the_precomputed_map_matches_the_real_overlay():
     from types import SimpleNamespace
 
-    from src.orchestration.unblock_options import options_for_runtime_budget_wait
+    from src.orchestration.delivery_progress import with_runtime_budget_wait
+    from src.orchestration.unblock_options import RUNTIME_WAIT_CODES, options_when_waiting
+    from src.shared.model_admission import RuntimeBudgetWait
 
-    waiting = exhausted(
+    healthy = DeliveryProgress(
         stage="awaiting_review",
         actor="reviewer",
-        detail="Waiting for model budget admission",
-        blocker="budget_reservations_pending",
-        blockers=["budget_reservations_pending"],
-        next_action="Wait for reconciliation",
-        scheduled_action=None,
+        detail="Review is running",
+        automation="engine",
         next_check_at="2026-11-06T18:30:00Z",
+        scheduled_action="Reconcile this execution",
     )
-    # A live worker's node keeps its running display state; only its progress is overlaid.
-    options = unblock_options(
+    context = dict(
         flow_id=FLOW,
         node_id=NODE,
         kind="story",
         state="running",
         display_state="running",
         stalled=False,
-        progress=waiting,
         bound_pull_request=PR,
-        execution_paused=False,
+        execution_paused=True,
+        issue_url=None,
     )
-    codes = [o.code for o in options]
-    assert codes.count("wait_for_engine") == 1 and "budget_increase" not in codes and "report_block" not in codes
-    assert by_code(options)["wait_for_engine"].why == BLOCK_WHY["budget_reservations_pending"]
-    # The activity projection ships the same options the server would compute after the overlay.
-    wait = SimpleNamespace(
-        blocker="budget_reservations_pending",
-        detail="Waiting for model budget admission",
-        next_action="Wait for reconciliation",
-        observed_at="2026-11-06T18:29:00Z",
-    )
-    projected = options_for_runtime_budget_wait(
-        flow_id=FLOW,
-        node_id=NODE,
-        kind="story",
-        state="running",
-        wait=wait,
-        persona="agent-codex-reviewer",
-        bound_pull_request=PR,
-        execution_paused=False,
-    )
-    assert [o.code for o in projected] == codes
-    unavailable = options_for_runtime_budget_wait(
-        flow_id=FLOW,
-        node_id=NODE,
-        kind="story",
-        state="running",
-        wait=SimpleNamespace(blocker="budget_unavailable", detail="", next_action=None, observed_at=None),
-        persona="agent-codex-developer",
-        bound_pull_request=None,
-        execution_paused=False,
-    )
-    assert {o.code for o in unavailable} >= {"wait_for_engine", "report_block"}
+    precomputed = options_when_waiting(progress=healthy, **context)
+    assert set(precomputed) == set(RUNTIME_WAIT_CODES)
+    for code in RUNTIME_WAIT_CODES:
+        wait = RuntimeBudgetWait(
+            blocker=code, detail="Model admission is waiting", next_action="Wait for reconciliation", observed_at="2026-11-06T18:29:00Z"
+        )
+        activity = SimpleNamespace(runtime_budget_wait=wait, persona="agent-codex-reviewer")
+        overlaid = with_runtime_budget_wait(healthy, activity)
+        live = unblock_options(progress=overlaid, **context)
+        # Same options, same wording, same scheduled check: the dashboard overlay can trust the map.
+        assert [o.model_dump() for o in precomputed[code]] == [o.model_dump() for o in live], code
+        codes = [o.code for o in live]
+        assert "flow_resume" in codes and codes.count("wait_for_engine") == 1
+        assert "budget_increase" not in codes and "review_recovery" not in codes
+        assert "at 2026-11-06T18:30:00Z" in by_code(live)["wait_for_engine"].effect
+    assert "report_block" in [o.code for o in precomputed["budget_unavailable"]]
+    # No map for a node the overlay cannot apply to.
+    assert options_when_waiting(progress=healthy, **{**context, "state": "ready"}) == {}
+    assert options_when_waiting(progress=healthy.model_copy(update={"blocker": "attempts_exhausted"}), **context) == {}

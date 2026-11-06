@@ -1246,7 +1246,6 @@ async def test_activity_scope_and_attempt(activity_session, activity_app_with_ro
             "availability": "unavailable",
             "execution_history": None,
             "run_insight": None,
-            "unblock_options_when_blocked": [],
         },
         {
             "node_id": changed.id,
@@ -1255,7 +1254,6 @@ async def test_activity_scope_and_attempt(activity_session, activity_app_with_ro
             "availability": "not_started",
             "execution_history": None,
             "run_insight": None,
-            "unblock_options_when_blocked": [],
         },
         {
             "node_id": available.id,
@@ -1264,7 +1262,6 @@ async def test_activity_scope_and_attempt(activity_session, activity_app_with_ro
             "availability": "available",
             "execution_history": StoryExecution(run_id="server-a").model_dump(),
             "run_insight": None,
-            "unblock_options_when_blocked": [],
         },
         {
             "node_id": pending.id,
@@ -1273,7 +1270,6 @@ async def test_activity_scope_and_attempt(activity_session, activity_app_with_ro
             "availability": "not_started",
             "execution_history": None,
             "run_insight": None,
-            "unblock_options_when_blocked": [],
         },
     ]
 

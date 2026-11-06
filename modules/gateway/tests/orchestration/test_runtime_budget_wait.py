@@ -208,17 +208,20 @@ async def test_overlay_options_match_the_graph_with_activity_for_a_paused_flow_w
     await session.commit()
     service = MagicMock()
     service.get_chain.return_value = current_chain()
+    service.get_chain_bounded.return_value = current_chain()
     monkeypatch.setattr("src.orchestration.node_activity._activity_service", lambda: service)
     client = read.client_for(app_with_router)
 
     with_activity = client.get(read.route(flow.id)).json()["nodes"][0]
     without = client.get(read.route(flow.id) + "?include_activity=false").json()["nodes"][0]
-    activity = client.get(f"/orchestration/flows/{flow.id}/activity?node_ids={node.id}").json()["items"][0]
 
     assert with_activity["delivery_progress"]["blocker"] == "budget_reservations_pending"
     assert without["delivery_progress"]["blocker"] is None
     graph_codes = [option["code"] for option in with_activity["unblock_options"]]
     assert "flow_resume" in graph_codes and "wait_for_engine" in graph_codes
     assert "review_recovery" not in graph_codes and "budget_increase" not in graph_codes
-    # The overlay path ships exactly what the graph-with-activity path computed.
-    assert activity["unblock_options_when_blocked"] == with_activity["unblock_options"]
+    # The dashboard overlays the wait itself and switches to the graph's precomputed options
+    # for that wait code; they must be exactly what the graph-with-activity path computed.
+    assert without["unblock_options"] == []
+    assert without["unblock_options_when_waiting"]["budget_reservations_pending"] == with_activity["unblock_options"]
+    assert with_activity["unblock_options_when_waiting"] == {}

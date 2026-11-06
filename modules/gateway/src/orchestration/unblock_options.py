@@ -496,46 +496,46 @@ def unblock_options(
     return options
 
 
-def options_for_runtime_budget_wait(
+RUNTIME_WAIT_CODES = ("budget_wait", "budget_reservations_pending", "budget_unavailable")
+
+
+def options_when_waiting(
     *,
     flow_id: str,
     node_id: str,
     kind: str,
     state: str,
-    wait,
-    persona: str,
+    display_state: str | None,
+    stalled: bool,
+    progress: DeliveryProgress | None,
     bound_pull_request: dict | None,
     execution_paused: bool,
-    display_state: str | None = None,
-) -> list[UnblockOption]:
-    """The options a node would carry if its live worker's budget wait is overlaid on its progress.
+    issue_url: str | None = None,
+) -> dict[str, list[UnblockOption]]:
+    """The options the node would carry under each live-worker budget wait the overlay can apply.
 
-    The dashboard reads the graph without activity and applies the overlay itself
-    (``withStoryActivity``); the activity response ships these so the overlaid node shows
-    the same options the server would have computed. Mirrors
-    ``delivery_progress.with_runtime_budget_wait``: blocker, blockers and automation come
-    from the wait, the actor from the persona.
+    The dashboard reads the graph without activity and applies ``with_runtime_budget_wait``
+    itself; it then needs the options for the overlaid node without recomputing server
+    logic. This precomputes them in the graph route, from the very progress and context
+    the graph serves, by applying the same overlay the server would: blocker, blockers and
+    automation from the wait, everything else (scheduled action, next check, stage) kept.
+    Empty when the overlay cannot apply to this node.
     """
-    progress = DeliveryProgress(
-        stage="runtime_budget_wait",
-        actor="reviewer" if "reviewer" in persona else "developer",
-        detail=getattr(wait, "detail", "") or BLOCK_WHY.get(getattr(wait, "blocker", ""), "The current worker is waiting."),
-        blocker=getattr(wait, "blocker", None),
-        blockers=[getattr(wait, "blocker", None)] if getattr(wait, "blocker", None) else [],
-        next_action=getattr(wait, "next_action", None),
-        observed_at=getattr(wait, "observed_at", None),
-        automation="blocked",
-    )
-    # The caller supplies the graph's own binding, pause and display state: absent context
-    # is never replaced with a negative fact such as "no pull request is registered".
-    return unblock_options(
-        flow_id=flow_id,
-        node_id=node_id,
-        kind=kind,
-        state=state,
-        display_state=display_state,
-        stalled=False,
-        progress=progress,
-        bound_pull_request=bound_pull_request,
-        execution_paused=execution_paused,
-    )
+    if kind != "story" or state not in ("running", "awaiting_merge") or progress is None or progress.blocker or progress.automation != "engine":
+        return {}
+    options: dict[str, list[UnblockOption]] = {}
+    for code in RUNTIME_WAIT_CODES:
+        overlaid = progress.model_copy(update={"blocker": code, "blockers": [code], "automation": "blocked", "detail": BLOCK_WHY[code]})
+        options[code] = unblock_options(
+            flow_id=flow_id,
+            node_id=node_id,
+            kind=kind,
+            state=state,
+            display_state=display_state,
+            stalled=stalled,
+            progress=overlaid,
+            bound_pull_request=bound_pull_request,
+            execution_paused=execution_paused,
+            issue_url=issue_url,
+        )
+    return options

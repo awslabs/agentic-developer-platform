@@ -116,7 +116,6 @@ from src.orchestration.policy_admission import display_policy_from_plan
 from src.orchestration.pr_bindings import (
     BindingError,
     BindingRefusal,
-    active_binding_for_node,
     active_bindings_for_flow,
     binding_summary,
     completion_candidate,
@@ -140,7 +139,7 @@ from src.shared.schemas.auth import TokenContext
 
 from .delivery_progress import DeliveryProgress, current_executions, is_preserved_execution, node_progress, with_runtime_budget_wait
 from .story_run_insights import StoryRunInsight, budget_failure_insight, current_story_run_insights
-from .unblock_options import UnblockOption, options_for_runtime_budget_wait, unblock_options
+from .unblock_options import UnblockOption, options_when_waiting, unblock_options
 
 logger = logging.getLogger("bedrockgateway.orchestration")
 
@@ -1566,6 +1565,9 @@ class GraphNodeResponse(BaseModel):
     # fields above so the dashboard, the CLI and the engine never disagree. Empty when
     # nothing needs attention.
     unblock_options: list[UnblockOption] = Field(default_factory=list)
+    # #9691: the options this node carries under each live-worker budget wait the dashboard
+    # may overlay client-side (keyed by the wait's blocker code); empty when none can apply.
+    unblock_options_when_waiting: dict[str, list[UnblockOption]] = Field(default_factory=dict)
     evaluation_waiver: dict | None = None
     cost: NodeCostResponse
     created_at: str
@@ -1708,9 +1710,6 @@ class StoryActivityItem(BaseModel):
     availability: Literal["available", "unavailable", "not_started"]
     execution_history: StoryExecution | None
     run_insight: StoryRunInsight | None = None
-    # #9691: the options the node carries once the dashboard overlays this activity's
-    # runtime budget wait on its progress (the graph was read without activity).
-    unblock_options_when_blocked: list[UnblockOption] = Field(default_factory=list)
 
 
 class FlowActivityResponse(BaseModel):
@@ -1735,17 +1734,6 @@ async def get_flow_activity(
             await access.check_permission(current_user, Permission.USAGE_READ, target_org_id=current_user.org_id)
             nodes = await _authorize_story_selection(db=db, current_user=current_user, flow_id=flow_id, node_ids=node_ids)
             bindings = await _current_story_bindings(db=db, org_id=current_user.org_id, flow_id=flow_id, nodes=nodes, deadline=deadline)
-            # #9691: the overlay options need the same context the graph route uses: the flow's
-            # pause state and each node's registered pull request.
-            flow_row = await OrchestrationRepository(db).get_flow(org_id=current_user.org_id, flow_id=flow_id)
-            execution_paused = bool(flow_row.execution_paused) if flow_row is not None else False
-            pull_requests: dict[str, dict | None] = {}
-            for node in nodes:
-                try:
-                    binding = await active_binding_for_node(db, org_id=current_user.org_id, node_id=node.id, attempt=node.attempts)
-                except BindingError:
-                    binding = None
-                pull_requests[node.id] = binding_summary(binding) if binding else None
             selected = [(node.id, node.attempts, bindings[node.id]) for node in nodes]
             run_insights = await current_story_run_insights(db, current_user=current_user, flow_id=flow_id, node_ids=[node.id for node in nodes])
             current = await current_continuations(db, org_id=current_user.org_id, flow_id=flow_id, node_ids=[node.id for node in nodes])
@@ -1766,13 +1754,10 @@ async def get_flow_activity(
         continuations=continuations,
     )
     items = []
-    nodes_by_id = {node.id: node for node in nodes}
     for node_id, attempt, run_id in selected:
         execution = executions.get(run_id) if run_id else None
         if execution is not None and execution.run_id != run_id:
             execution = None
-        wait = execution.activity.runtime_budget_wait if execution is not None and execution.activity is not None else None
-        node = nodes_by_id.get(node_id)
         items.append(
             StoryActivityItem(
                 node_id=node_id,
@@ -1781,20 +1766,6 @@ async def get_flow_activity(
                 availability="not_started" if run_id is None else "available" if execution is not None else "unavailable",
                 execution_history=execution,
                 run_insight=run_insights.get(node_id) or budget_failure_insight(execution, run_id=run_id, attempt=attempt),
-                unblock_options_when_blocked=(
-                    options_for_runtime_budget_wait(
-                        flow_id=flow_id,
-                        node_id=node_id,
-                        kind=node.kind,
-                        state=node.state,
-                        wait=wait,
-                        persona=execution.activity.persona,
-                        bound_pull_request=pull_requests.get(node_id),
-                        execution_paused=execution_paused,
-                    )
-                    if wait is not None and node is not None and node.state in ("running", "awaiting_merge")
-                    else []
-                ),
             )
         )
     return FlowActivityResponse(flow_id=flow_id, observed_at=observed_at, items=items)
@@ -1889,7 +1860,7 @@ async def get_flow_graph(
 
 def _attach_unblock_options(node: "GraphNodeResponse", *, flow_id: str, execution_paused: bool) -> None:
     """Compute a node's unblock options from the read model exactly as it will be shown."""
-    node.unblock_options = unblock_options(
+    context = dict(
         flow_id=flow_id,
         node_id=node.id,
         kind=node.kind,
@@ -1901,6 +1872,8 @@ def _attach_unblock_options(node: "GraphNodeResponse", *, flow_id: str, executio
         execution_paused=execution_paused,
         issue_url=node.issue_url,
     )
+    node.unblock_options = unblock_options(**context)
+    node.unblock_options_when_waiting = options_when_waiting(**context)
 
 
 async def _flow_graph_core(

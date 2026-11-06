@@ -363,6 +363,8 @@ export interface GraphNode {
   } | null;
   binding_hold?: string | null;
   unblock_options?: UnblockOption[];
+  /** #9691: the options this node carries under each live-worker budget wait, keyed by the wait's blocker code. */
+  unblock_options_when_waiting?: Record<string, UnblockOption[]>;
   delivery_progress?: DeliveryProgress | null;
   run_insight?: StoryRunInsight | null;
   configuration_problem?: string | null;
@@ -564,8 +566,6 @@ export interface FlowActivityItem {
   availability: 'available' | 'unavailable' | 'not_started';
   execution_history: StoryExecution | null;
   run_insight?: StoryRunInsight | null;
-  /** #9691: the options the node carries once this activity's budget wait is overlaid on its progress. */
-  unblock_options_when_blocked?: UnblockOption[];
 }
 
 export interface FlowActivity {
