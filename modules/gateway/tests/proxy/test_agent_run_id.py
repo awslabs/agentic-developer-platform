@@ -178,6 +178,8 @@ class TestHostRunRouteAllowlist:
         "/crew/orchestration/flows/{flow_id}/decisions",
         "/crew/orchestration/flows/drafts/preview",
         "/crew/orchestration/flows/drafts",
+        # #9640: a verified host run exchanges its proof for the owner's session (POST, mint only).
+        "/crew/orchestration/owner-session",
         "/v1/projects/{project_id}/budget",
         "/openai/v1/responses",
     }

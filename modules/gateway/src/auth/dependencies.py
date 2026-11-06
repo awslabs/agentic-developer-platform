@@ -283,6 +283,14 @@ async def get_current_user(
 
         token, tenant_lease = split_token(token)
 
+        # #9640: an owner session minted for a verified Dev Box host run authenticates
+        # like the owner's login (signature, expiry, revocation, current admin authority,
+        # delegation attribution). A workspace lease never rides on one.
+        from src.auth.owner_session import owner_session_delegation, validate_owner_session
+
+        if tenant_lease is None and owner_session_delegation(token) is not None:
+            return await validate_owner_session(token)
+
         # Get Cognito validator
         validator = _get_cognito_validator()
         if validator is None:

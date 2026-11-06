@@ -1041,6 +1041,18 @@ session is logged with that `delegation`, and the mint itself is audited
 (`dev_box_owner_session_minted`). A fenced or expired host run cannot mint; an
 existing session lasts at most an hour.
 
+The public API accepts the session through its own trusted path
+(`src/auth/owner_session.py`, wired into `get_current_user` and the token middleware
+beside Cognito validation): signature, expiry and database revocation are checked on
+every request, the subject must still be an unrevoked member of the session's
+workspace, platform-admin standing is re-decided exactly as for a Cognito login
+(database revocations plus current Cognito groups, so offboarding takes effect on a
+live session), and the delegation is attribution only. Ordinary legacy exchange tokens
+carry no `dev-box:` delegation and keep their existing restrictions. The regression
+`tests/auth/test_owner_session_auth.py` mints a session on the full application and
+uses it against `/v1/products` and the gate route as member, admin, demoted admin,
+revoked session, removed membership, forged and legacy tokens.
+
 Consequences: `adp flow gate approve|reject`, `adp flow budget|retry|node|execution`,
 `adp product create|update|lifecycle|source-*` and `adp product budget set` work on the
 box; `adp product list` shows what the owner sees in the dashboard. Code running as the
@@ -1069,7 +1081,8 @@ Crew home (for example `/mnt/crew/workspace/<repo>`); ask for the skill in plain
 words or with Kiro Crew's `$adp-flow` mention. Kiro Crew auto-approves Claude Code's
 read-only built-ins (Read, Grep, Glob) and the ADP tools server; every `adp …` Bash
 call asks for the owner's approval once in the dashboard unless the session runs in
-YOLO mode. Flow gate approval stays refused on the box, as in the owner shell.
+YOLO mode. Since #9640 the CLI there acts with the owner's own authority (see above),
+gate decisions included.
 
 ## Crew image pipeline
 

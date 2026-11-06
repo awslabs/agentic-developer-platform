@@ -112,37 +112,24 @@ async def owner_session(
     member = await workspace_user(db, owner.user_id, owner.tenant_id, refresh=True)
     if member is None:
         raise HTTPException(403, detail={"error": "workspace_membership_denied"})
-    is_admin = await run_in_threadpool(current_cognito_admin, member.cognito_sub or member.id, member.cognito_username or "")
+    # The session's subject is the owner's login subject, exactly what a Cognito login
+    # carries, so every membership and authority lookup resolves the same person.
+    subject = member.cognito_sub or member.id
+    is_admin = await run_in_threadpool(current_cognito_admin, subject, member.cognito_username or "")
     delegation = f"dev-box:{target.lease.target_ref}:{target.host_run_id or run_id}"
     gateway_url = public_api_url()
     token_manager = AuthService().token_manager
-    token, expires_at = token_manager.generate_token(
-        TenantInfo(
-            org_id=owner.tenant_id,
-            org_name=owner.tenant_id,
-            department_id="",
-            team_id=member.team_id,
-            account_type="human",
-            entity_id=member.id,
-            is_admin=bool(is_admin),
-        ),
-        duration_minutes=OWNER_SESSION_MINUTES,
-        delegation=delegation,
+    session_identity = TenantInfo(
+        org_id=owner.tenant_id,
+        org_name=owner.tenant_id,
+        department_id="",
+        team_id=member.team_id,
+        account_type="human",
+        entity_id=subject,
+        is_admin=bool(is_admin),
     )
-    await token_manager.store_token(
-        token,
-        TenantInfo(
-            org_id=owner.tenant_id,
-            org_name=owner.tenant_id,
-            department_id="",
-            team_id=member.team_id,
-            account_type="human",
-            entity_id=member.id,
-            is_admin=bool(is_admin),
-        ),
-        expires_at,
-        db,
-    )
+    token, expires_at = token_manager.generate_token(session_identity, duration_minutes=OWNER_SESSION_MINUTES, delegation=delegation)
+    await token_manager.store_token(token, session_identity, expires_at, db)
     db.add(
         AuditLog(
             org_id=owner.tenant_id,
@@ -158,7 +145,7 @@ async def owner_session(
         "expires_at": expires_at.isoformat(),
         "gateway_url": gateway_url,
         "delegation": delegation,
-        "user_id": member.id,
+        "user_id": subject,
         "is_admin": bool(is_admin),
     }
 
