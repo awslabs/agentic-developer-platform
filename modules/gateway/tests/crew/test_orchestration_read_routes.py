@@ -33,6 +33,15 @@ def host_identity():
 
 
 @pytest.fixture
+def owner_session_signing_key(monkeypatch):
+    key = "owner-session-test-signing-key"
+    # Other collected modules set a different process-wide signing key.
+    # Own this test's key explicitly while retaining the real JWT mint/verify.
+    monkeypatch.setenv("BG_TOKEN_SECRET_KEY", key)
+    return key
+
+
+@pytest.fixture
 async def client(active, db_session, host_identity):  # noqa: F811
     for tenant, owner in (("tenant-a", "owner-a"), ("tenant-b", "owner-b")):
         db_session.add(Organization(id=tenant, name=tenant))
@@ -335,7 +344,7 @@ async def test_host_run_reads_owner_product_profile_and_project_budget(client, a
 # --- #9640: owner session for a verified host run -----------------------------------------
 
 
-async def test_verified_host_run_mints_the_owners_session_with_delegation(client, active, db_session, monkeypatch):  # noqa: F811
+async def test_verified_host_run_mints_the_owners_session_with_delegation(client, active, db_session, monkeypatch, owner_session_signing_key):  # noqa: F811
     from src.admin import platform_authority
     from src.auth.token_manager import TokenManager
     from src.shared.models.audit import AuditLog
@@ -350,7 +359,7 @@ async def test_verified_host_run_mints_the_owners_session_with_delegation(client
     assert body["delegation"] == f"dev-box:{active.target.lease.target_ref}:{active.run_id}"
     assert response.headers["cache-control"] == "no-store"
     # The token IS the owner's login-equivalent context, and it names the delegate.
-    context = await TokenManager("test-secret-key-do-not-use-in-production").validate_token(body["access_token"], db_session)
+    context = await TokenManager(owner_session_signing_key).validate_token(body["access_token"], db_session)
     assert (context.user_id, context.org_id, context.team_id, context.account_type) == ("owner-a", "tenant-a", "tenant-a-team", "human")
     assert context.is_admin is True
     assert context.delegation == body["delegation"]
@@ -359,7 +368,7 @@ async def test_verified_host_run_mints_the_owners_session_with_delegation(client
     assert len(minted) == 1 and minted[0].actor_id == "owner-a" and minted[0].details["delegation"] == body["delegation"]
 
 
-async def test_owner_session_is_not_an_admin_session_for_a_plain_member(client, active, db_session, monkeypatch):  # noqa: F811
+async def test_owner_session_is_not_an_admin_session_for_a_plain_member(client, active, db_session, monkeypatch, owner_session_signing_key):  # noqa: F811
     from src.admin import platform_authority
     from src.auth.token_manager import TokenManager
 
@@ -369,7 +378,7 @@ async def test_owner_session_is_not_an_admin_session_for_a_plain_member(client, 
     response = await client.post("/crew/orchestration/owner-session", headers={"X-Agent-RunId": active.run_id})
     assert response.status_code == 201, response.text
     assert response.json()["gateway_url"] == "https://portal.example.test/api"
-    context = await TokenManager("test-secret-key-do-not-use-in-production").validate_token(response.json()["access_token"], db_session)
+    context = await TokenManager(owner_session_signing_key).validate_token(response.json()["access_token"], db_session)
     assert context.is_admin is False and context.user_id == "owner-a"
 
 
