@@ -1044,14 +1044,19 @@ existing session lasts at most an hour.
 The public API accepts the session through its own trusted path
 (`src/auth/owner_session.py`, wired into `get_current_user` and the token middleware
 beside Cognito validation): signature, expiry and database revocation are checked on
-every request, the subject must still be an unrevoked member of the session's
+every request, the subject (the owner's verified login subject, resolved with
+`login_subject_for_user`, so linked workspace accounts whose login lives in their
+placement link are handled) must still resolve to an unrevoked member of the session's
 workspace, platform-admin standing is re-decided exactly as for a Cognito login
 (database revocations plus current Cognito groups, so offboarding takes effect on a
 live session), and the delegation is attribution only. Ordinary legacy exchange tokens
 carry no `dev-box:` delegation and keep their existing restrictions. The regression
 `tests/auth/test_owner_session_auth.py` mints a session on the full application and
 uses it against `/v1/products` and the gate route as member, admin, demoted admin,
-revoked session, removed membership, forged and legacy tokens.
+linked-account admin, revoked session, removed membership, forged and legacy tokens,
+and checks that the `request_end` log lines of those public requests carry the owner
+as principal and the exact `dev-box:` delegation (the dependency stores the session
+context on the request state, since public paths are outside the token middleware).
 
 Consequences: `adp flow gate approve|reject`, `adp flow budget|retry|node|execution`,
 `adp product create|update|lifecycle|source-*` and `adp product budget set` work on the

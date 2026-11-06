@@ -289,7 +289,11 @@ async def get_current_user(
         from src.auth.owner_session import owner_session_delegation, validate_owner_session
 
         if tenant_lease is None and owner_session_delegation(token) is not None:
-            return await validate_owner_session(token)
+            context = await validate_owner_session(token)
+            # Public routes are outside the token middleware's enforced paths; the
+            # request log reads the principal and the delegation from this state.
+            request.state.token_context = context
+            return context
 
         # Get Cognito validator
         validator = _get_cognito_validator()

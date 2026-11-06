@@ -24,6 +24,7 @@ from src.products.models import Product, ProductProjectBinding, Project
 from src.proxy.routes import get_token_context, set_agent_run_id_from_header
 from src.shared.models.onboarding import TenantMembership
 from src.shared.models.organization import Department, Organization, Team, TeamMembership, User
+from src.shared.models.vault import UserIdentity
 from src.shared.schemas.auth import TokenContext
 from tests.crew.test_host_tools import active, host_context, registry  # noqa: F401
 
@@ -43,7 +44,11 @@ async def probe(context: TokenContext = Depends(get_current_user)):
 
 
 @pytest.fixture
-async def owner(test_client, app, db_session, test_engine, active, monkeypatch):  # noqa: F811
+async def owner(request, test_client, app, db_session, test_engine, active, monkeypatch):  # noqa: F811
+    """``native``: users.cognito_sub carries the login. ``linked``: the login lives only in
+    the account's verified UserIdentity placement link (cognito_sub is null), as for
+    linked workspace accounts (reviewer R1)."""
+    shape = getattr(request, "param", "native")
     for tenant, owner_id in (("tenant-a", "owner-a"), ("tenant-b", "owner-b")):
         db_session.add(Organization(id=tenant, name=tenant))
         db_session.add(Department(id=f"{tenant}-department", org_id=tenant, name="Engineering"))
@@ -54,10 +59,37 @@ async def owner(test_client, app, db_session, test_engine, active, monkeypatch):
                 org_id=tenant,
                 team_id=f"{tenant}-team",
                 email=f"{owner_id}@example.test",
-                cognito_sub=f"sub-{owner_id}",
+                cognito_sub=None if shape == "linked" else f"sub-{owner_id}",
                 cognito_username=owner_id,
             )
         )
+        if shape == "linked":
+            # The login's canonical row lives in the person's home org; the tenant's
+            # member row is reached through the verified placement link.
+            db_session.add(Organization(id=f"home-{owner_id}", name=f"home-{owner_id}"))
+            db_session.add(Department(id=f"home-{owner_id}-department", org_id=f"home-{owner_id}", name="Home"))
+            db_session.add(Team(id=f"home-{owner_id}-team", org_id=f"home-{owner_id}", department_id=f"home-{owner_id}-department", name="Home"))
+            db_session.add(
+                User(
+                    id=f"canonical-{owner_id}",
+                    org_id=f"home-{owner_id}",
+                    team_id=f"home-{owner_id}-team",
+                    email=f"{owner_id}@example.test",
+                    cognito_sub=f"sub-{owner_id}",
+                    cognito_username=owner_id,
+                )
+            )
+            db_session.add(
+                UserIdentity(
+                    user_id=owner_id,
+                    org_id=tenant,
+                    team_id=f"{tenant}-team",
+                    provider="cognito",
+                    provider_user_id=f"sub-{owner_id}",
+                    verification_method="org_placement",
+                    verified_at=datetime.now(UTC),
+                )
+            )
         db_session.add(TeamMembership(org_id=tenant, user_id=owner_id, team_id=f"{tenant}-team", is_primary=True))
         db_session.add(TenantMembership(tenant_id=tenant, user_id=owner_id, role="member", is_active=True))
         db_session.add(
@@ -211,3 +243,51 @@ async def test_forged_and_legacy_tokens_do_not_take_the_owner_session_path(owner
     denied = await owner.client.get("/v1/products", headers={"Authorization": f"Bearer {legacy}"})
     assert denied.status_code in (401, 503), denied.text
     assert denied.json()["detail"]["error"] != "owner_session_invalid"
+
+
+@pytest.mark.parametrize("owner", ["linked"], indirect=True)
+async def test_linked_workspace_owner_keeps_the_verified_login_subject_and_admin_standing(owner):
+    owner.cognito_admin.return_value = True
+    session = await owner.mint()
+    # The signed subject is the login in the placement link, never the local users.id,
+    # and Cognito standing was asked for that login.
+    assert session["user_id"] == OWNER_SUB and session["is_admin"] is True
+    assert owner.cognito_admin.call_args.args[0] == OWNER_SUB
+
+    products = await owner.client.get("/v1/products", headers=bearer(session))
+    assert products.status_code == 200, products.text
+    assert {item["id"] for item in products.json()["items"]} >= {"tenant-a-product"}
+    seen = await owner.client.get("/v1/owner-session-probe", headers=bearer(session))
+    assert seen.status_code == 200, seen.text
+    assert (seen.json()["user_id"], seen.json()["team_id"], seen.json()["is_admin"]) == (OWNER_SUB, "tenant-a-team", True)
+    assert owner.cognito_admin.call_args.args[0] == OWNER_SUB
+
+
+async def test_request_logs_name_the_owner_and_the_delegation(owner, caplog, monkeypatch):
+    import logging
+
+    from src.shared.middleware import logging_middleware
+
+    session = await owner.mint()
+    # The principal reaches the log line through the request context the middleware sets
+    # from the same state; capture what it was given.
+    attributed = []
+    real_set_request_context = logging_middleware.set_request_context
+
+    def record_context(**fields):
+        attributed.append(fields)
+        return real_set_request_context(**fields)
+
+    monkeypatch.setattr(logging_middleware, "set_request_context", record_context)
+    caplog.set_level(logging.INFO, logger="src.shared.middleware.logging_middleware")
+    caplog.clear()
+    assert (await owner.client.get("/v1/products", headers=bearer(session))).status_code == 200
+    gate = await owner.client.post(f"/orchestration/gates/{uuid4()}/approve", headers=bearer(session), json={"reason": "ok"})
+    assert gate.status_code == 404, gate.text
+
+    ended = {r.path: r for r in caplog.records if getattr(r, "event", "") == "request_end"}
+    assert "/v1/products" in ended and any(path.startswith("/orchestration/gates/") for path in ended), sorted(ended)
+    for record in ended.values():
+        assert record.delegation == session["delegation"], (record.path, record.__dict__.get("delegation"))
+    principals = [fields for fields in attributed if "user_id" in fields]
+    assert len(principals) == 2 and all(fields["user_id"] == OWNER_SUB and fields["org_id"] == "tenant-a" for fields in principals), attributed

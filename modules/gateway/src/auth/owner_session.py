@@ -95,21 +95,23 @@ async def validate_owner_session(token: str, db: AsyncSession | None = None) -> 
     if not context.delegation.startswith(OWNER_SESSION_DELEGATION_PREFIX) or context.account_type != "human":
         raise _denied("owner_session_invalid", "Owner session is invalid, revoked, or expired")
 
+    # Resolved like every login's membership: the subject's canonical row and its
+    # verified placement links, so linked workspace accounts resolve to their member row.
     member = await workspace_user(db, context.user_id, context.org_id)
     if member is None:
         raise _denied("workspace_membership_denied", "The owner is no longer a member of this workspace", status=403)
 
     context = context.model_copy(
         update={
-            # The identity a login carries: the owner's login subject, their current
-            # username and team from the workspace record, authenticated as a login.
-            "user_id": member.cognito_sub or member.id,
+            # The subject stays the verified login subject the mint signed; the
+            # workspace record supplies the current username and team, as a login's
+            # membership resolution does. Authenticated as a login.
             "cognito_username": member.cognito_username or "",
             "team_id": member.team_id,
             "auth_source": "jwt",
         }
     )
-    context._authenticated_subject_id = member.cognito_sub or member.id
+    context._authenticated_subject_id = context.user_id
     # Admin standing is a current decision, never the claim: the same database
     # revocation + IdP group check every Cognito login goes through on every request.
     context = await apply_platform_admin_authority(context, db)

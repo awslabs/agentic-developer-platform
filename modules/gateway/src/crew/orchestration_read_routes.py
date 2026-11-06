@@ -100,7 +100,7 @@ async def owner_session(
     from src.admin.platform_authority import current_cognito_admin
     from src.auth.auth_service import AuthService
     from src.auth.schemas import TenantInfo
-    from src.shared.identity.workspaces import workspace_user
+    from src.shared.identity.workspaces import login_subject_for_user, workspace_user
 
     # Same proof as owner_context: the box's signed instance identity, its current host
     # lease and the gateway-minted model token for this very run.
@@ -112,9 +112,16 @@ async def owner_session(
     member = await workspace_user(db, owner.user_id, owner.tenant_id, refresh=True)
     if member is None:
         raise HTTPException(403, detail={"error": "workspace_membership_denied"})
-    # The session's subject is the owner's login subject, exactly what a Cognito login
-    # carries, so every membership and authority lookup resolves the same person.
-    subject = member.cognito_sub or member.id
+    # The session's subject is the owner's verified login subject, exactly what their
+    # Cognito login carries, so membership and authority lookups resolve the same person.
+    # Linked workspace accounts keep that subject in UserIdentity (users.cognito_sub is
+    # null); login_subject_for_user is the platform's resolver for both shapes. A member
+    # with no verified Cognito link has no Cognito standing to carry: the session then
+    # names the workspace row itself and current_cognito_admin answers False.
+    try:
+        subject = await login_subject_for_user(db, member) or member.id
+    except ValueError:
+        raise HTTPException(403, detail={"error": "ambiguous_identity"})
     is_admin = await run_in_threadpool(current_cognito_admin, subject, member.cognito_username or "")
     delegation = f"dev-box:{target.lease.target_ref}:{target.host_run_id or run_id}"
     gateway_url = public_api_url()
