@@ -16,7 +16,7 @@ async function install(page: Page, service: 'security' | 'devops', missingInputs
   config.settings.devops.accounts = [{ account_id: selection.account_id, environments: [{ environment_ref: config.settings.source_refs[0], resource_refs: resources.resource_refs }] }];
   config.settings.devops.trigger_policies = [{ trigger_id: 'saved-manual', kind: 'manual', enabled: true, capability: 'investigation', binding_id: 'binding', environment_ref: config.settings.source_refs[0], resource_refs: resources.resource_refs, telemetry_refs: resources.telemetry_refs }];
   const document = reference('document', 'architecture');
-  const repository = reference('repository_commit', 'example/application');
+  const repository = { ...reference('repository_commit', '12345'), source_connection_id: 'github' };
   let current: DevOpsConfiguration | SecurityConfiguration = service === 'devops' ? config : { ...config, settings: {
     purpose: 'Review architecture and source code', classification: 'internal', profile_ref: config.settings.profile_ref, connection_ref: reference(), region: 'us-east-1', enabled: true,
     capabilities: ['threat_model', 'code_review'], source_refs: [document, repository], visibility: 'only_me', exclusions: [], overrides: [],
@@ -58,6 +58,14 @@ async function install(page: Page, service: 'security' | 'devops', missingInputs
     if (target === '/api/v1/products/product/projects/project') return reply({ tenant_id: 'tenant', product_id: 'product', project_id: 'project', revision: 1,
       product: { name: 'Demo application', purpose: 'Review and operate the application', intended_users: ['Maintainers'], owner_ref: { kind: 'user', id: 'owner' } }, project: { id: 'project', name: 'Development', owner_user_id: 'owner' }, configuration: {} });
     if (target.endsWith('/people')) return reply({ product_id: 'product', revision: 1, owner: { id: 'owner', name: 'Example owner' }, team: null, members: [], is_owner: true, permissions: { manage_team: false } });
+    if (target === '/api/v1/products/product/projects/project/sources') {
+      const aws = { connection_ref: { kind: 'credential', id: 'connection' }, provider: 'aws', label: 'Demo account', coverage: 'partial', resources: [
+        { kind: 'environment', native_id: 'us-east-1', source_revision: 'revision', verified_environment: { account_id: '123456789012' } }] };
+      const github = { connection_ref: { kind: 'github_installation', id: 'github' }, provider: 'github', coverage: 'complete', resources: [
+        { kind: 'repository', native_id: '12345', full_name: 'example/application' }] };
+      const id = url.searchParams.get('connection_id');
+      return reply({ items: id ? [id === 'connection' ? aws : github] : [aws, github], next_cursor: null });
+    }
     if (!target.startsWith(path)) return reply({ detail: { code: 'not_found' } }, undefined, 404);
     if (method === 'GET') {
       if (target.endsWith('/configuration/options')) return reply({ connections: missingInputs ? [] : [reference()], sources: current.settings.source_refs, regions: ['us-east-1'], capabilities: current.settings.capabilities, unavailable_reasons: [] });
@@ -158,6 +166,9 @@ for (const mobile of [false, true]) {
     await expect(page.getByRole('checkbox', { name: 'Code scanning', exact: true })).toBeChecked();
     await expect(page.getByRole('link', { name: 'Capabilities', exact: true })).toHaveCount(0);
     await expect(page.getByText('Pen testing · Not available yet')).toBeVisible();
+    await expect(page.getByRole('option', { name: '123456789012 · Demo account' })).toHaveCount(1);
+    await expect(page.getByRole('group', { name: 'Source revisions for Security' }).getByText('example/application', { exact: true })).toBeVisible();
+    await expect(page.getByLabel('AWS account')).toHaveValue('0');
     await expect(page.getByLabel('AWS region', { exact: false }).first()).toHaveValue('us-east-1');
     await expect(page.getByRole('group', { name: 'Source revisions for Security' }).getByRole('checkbox', { name: /architecture/ })).toBeChecked();
     await expect(page.getByText('Review architecture and source code', { exact: true })).toBeVisible();
@@ -211,6 +222,6 @@ test('Security setup explains missing Product inputs and links to its profile', 
   await page.goto('/products/product/projects/project/services/security');
   await expect(page.getByText('No architecture document is available. Add and verify one in the Product profile.')).toBeVisible();
   await expect(page.getByText('No repository is available. Connect and verify a repository in the Product profile.')).toBeVisible();
-  await expect(page.getByText('No AWS connection is available. Add a connection in the Product profile before connecting the Security workspace.')).toBeVisible();
+  await expect(page.getByText('No AWS account is available. Connect an AWS account in the Product profile before connecting the Security workspace.')).toBeVisible();
   await expect(page.getByRole('link', { name: 'Open Product profile', exact: true })).toHaveAttribute('href', '/products/product/projects/project');
 });

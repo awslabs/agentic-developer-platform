@@ -101,7 +101,7 @@ describe('Security scheduled assessments in the configuration page', () => {
     } }, etag: '"configuration-four"' } as never);
     mount();
     await screen.findByLabelText('Scheduled threat_model');
-    expect(screen.getByLabelText('AWS connection')).toHaveValue('0');
+    expect(screen.getByLabelText('AWS account')).toHaveValue('0');
     expect(within(screen.getByRole('group', { name: 'Source revisions for Security' })).getAllByRole('checkbox').every(input => (input as HTMLInputElement).checked)).toBe(true);
     expect(within(screen.getByRole('group', { name: 'Trigger source revisions' })).getByRole('checkbox')).toBeChecked();
     expect(within(screen.getByLabelText('Scheduled threat_model')).getByRole('checkbox', { name: /design-doc/ })).toBeChecked();
