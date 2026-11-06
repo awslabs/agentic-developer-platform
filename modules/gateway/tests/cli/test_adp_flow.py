@@ -4478,3 +4478,48 @@ def test_superseded_nodes_are_never_listed_as_needing_attention(server):
 
     assert [b["id"] for b in result["detail"]["blocked"]] == ["n2"]
     assert "story-old" not in result["next_action"] and result["next_action"].startswith("1 node(s) need attention")
+
+
+def test_a_finished_node_with_a_recorded_budget_refusal_raises_no_budget_warning(server):
+    engine_on(server)
+    budget_progress = {
+        "stage": "development",
+        "actor": "orchestration-owner",
+        "detail": "budget_exhausted",
+        "blocker": "budget_exhausted",
+        "blockers": ["budget_exhausted"],
+        "automation": "blocked",
+    }
+    finished = {
+        "id": "old",
+        "state": "superseded",
+        "kind": "story",
+        "node_ref": "finished-story",
+        "title": "old",
+        "delivery_progress": budget_progress,
+        "unblock_options": [],
+    }
+    live = {
+        "id": "n2",
+        "state": "running",
+        "kind": "story",
+        "node_ref": "live-story",
+        "title": "live",
+        "display_state": "stalled",
+        "delivery_progress": budget_progress,
+        "unblock_options": [
+            _option(
+                "budget_increase",
+                cli=None,
+                ui="Flow page → Budget panel → Increase",
+                why="A run was refused at a spend ceiling of the flow's budget.",
+            )
+        ],
+    }
+    route(server, "GET", f"/api/orchestration/flows/{FLOW_ID}", _graph([finished, live]))
+
+    _, result = run_cli(["show", FLOW_ID])
+
+    assert result["detail"]["budget_blocked"] == ["live-story"]
+    assert [b["id"] for b in result["detail"]["blocked"]] == ["n2"]
+    assert "finished-story" not in result["next_action"] and "1 node(s) are waiting on budget (live-story)" in result["next_action"]

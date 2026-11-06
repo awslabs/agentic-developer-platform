@@ -454,7 +454,7 @@ def graph_readback(payload):
     budget_blocked = [
         node.get("node_ref") or node.get("title") or node.get("id", "")
         for node in nodes
-        if (node.get("delivery_progress") or {}).get("blocker") == "budget_exhausted"
+        if node.get("state") not in TERMINAL_NODE_STATES and (node.get("delivery_progress") or {}).get("blocker") == "budget_exhausted"
     ]
     return {
         "flow_id": payload.get("flow_id"),
