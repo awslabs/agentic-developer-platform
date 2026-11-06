@@ -363,7 +363,12 @@ def node_summary(node):
     }
 
 
+TERMINAL_NODE_STATES = ("superseded", "passed", "waived", "skipped", "cancelled", "complete", "completed")
+
+
 def node_needs_attention(node):
+    if node.get("state") in TERMINAL_NODE_STATES:
+        return False
     progress = node.get("delivery_progress") or {}
     return bool(
         node.get("state") in BLOCKED_STATES
@@ -449,7 +454,7 @@ def graph_readback(payload):
     budget_blocked = [
         node.get("node_ref") or node.get("title") or node.get("id", "")
         for node in nodes
-        if (node.get("delivery_progress") or {}).get("blocker") == "budget_exhausted"
+        if node.get("state") not in TERMINAL_NODE_STATES and (node.get("delivery_progress") or {}).get("blocker") == "budget_exhausted"
     ]
     return {
         "flow_id": payload.get("flow_id"),

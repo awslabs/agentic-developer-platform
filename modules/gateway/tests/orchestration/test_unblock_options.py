@@ -381,3 +381,29 @@ def test_a_live_workers_budget_wait_is_the_engines_to_clear_and_the_precomputed_
     # No map for a node the overlay cannot apply to.
     assert options_when_waiting(progress=healthy, **{**context, "state": "ready"}) == {}
     assert options_when_waiting(progress=healthy.model_copy(update={"blocker": "attempts_exhausted"}), **context) == {}
+
+
+def test_superseded_and_passed_nodes_never_carry_options_even_with_a_recorded_blocker():
+    """Live 2026-11-06: fourteen superseded stories of a re-planned flow were listed as needing attention."""
+    stale = exhausted(
+        blocker="This story was superseded.",
+        blockers=["This story was superseded."],
+        detail="This story was superseded.",
+        stage="superseded",
+        automation="blocked",
+    )
+    for state in ("superseded", "passed", "waived"):
+        assert (
+            unblock_options(
+                flow_id=FLOW,
+                node_id=NODE,
+                kind="story",
+                state=state,
+                display_state="stalled",
+                stalled=True,
+                progress=stale,
+                bound_pull_request=PR,
+                execution_paused=True,
+            )
+            == []
+        ), state

@@ -25,6 +25,9 @@ from .delivery_progress import DeliveryProgress
 
 # The server's canonical resumable states (controls._RESUMABLE_STATES); "rejected" is not a node state.
 RESUMABLE_STATES = ("failed", "halted", "rejected_at_gate", "awaiting_merge")
+# Nothing is ever owed on a node the engine has finished with or replaced (dev 2026-11-06:
+# fourteen superseded stories of a re-planned flow were listed as needing attention).
+TERMINAL_STATES = ("superseded", "passed", "waived", "skipped", "cancelled", "complete", "completed")
 ATTENTION_STATES = ("failed", "halted", "rejected", "rejected_at_gate")
 REVIEW_RECOVERY_STATES = ("running", "awaiting_merge", "failed")
 
@@ -397,6 +400,8 @@ def _report_block(*, flow_id: str, node_id: str, code: str) -> UnblockOption:
 def needs_attention(
     *, kind: str, state: str, display_state: str | None, stalled: bool, progress: DeliveryProgress | None, execution_paused: bool
 ) -> bool:
+    if state in TERMINAL_STATES:
+        return False
     if state in ATTENTION_STATES or stalled or display_state == "stalled":
         return True
     if kind == "gate" and state == "awaiting_gate":
