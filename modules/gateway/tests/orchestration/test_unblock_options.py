@@ -351,12 +351,13 @@ def test_a_live_workers_budget_wait_is_the_engines_to_clear_and_the_overlay_help
         scheduled_action=None,
         next_check_at="2026-11-06T18:30:00Z",
     )
+    # A live worker's node keeps its running display state; only its progress is overlaid.
     options = unblock_options(
         flow_id=FLOW,
         node_id=NODE,
         kind="story",
         state="running",
-        display_state="stalled",
+        display_state="running",
         stalled=False,
         progress=waiting,
         bound_pull_request=PR,
