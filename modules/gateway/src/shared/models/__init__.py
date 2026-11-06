@@ -49,6 +49,7 @@ from src.shared.models.organization import (
 )
 from src.shared.models.platform_admin import PlatformAdminGrant
 from src.shared.models.provenance import ActionProvenance
+from src.shared.models.smart_endpoint import SmartEndpointEvent, SmartEndpointOperation
 from src.shared.models.usage import (
     BedrockPoolAccount,
     ModelAlias,
@@ -90,6 +91,8 @@ __all__ = [
     "DevBoxResource",
     "DevBoxTemplate",
     "DevBoxUsage",
+    "SmartEndpointEvent",
+    "SmartEndpointOperation",
     "ActionProvenance",
     "Base",
     "TenantMixin",

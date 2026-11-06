@@ -1,0 +1,544 @@
+{
+  "version": 2,
+  "issue": 9660,
+  "updated_at": "2026-11-06T10:26:28.917Z",
+  "node_address": "adp-9658/epic-9658/w1/story-admin-admission-api",
+  "flow_id": "276a50d5-2baa-4a9d-b9b9-2bb4cccbe287",
+  "plan": [
+    {
+      "id": "admission",
+      "title": "Record each admin toggle without changing infrastructure",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t1",
+        "AC-01-c2",
+        "AC-01-t2",
+        "AC-01-c-wire",
+        "AC-01-t3",
+        "AC-01-c4",
+        "AC-01-t5"
+      ],
+      "completed": 8,
+      "total": 8
+    },
+    {
+      "id": "controls",
+      "title": "Give admins consistent API and CLI controls",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c3",
+        "AC-01-t4"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "authority",
+      "title": "Limit every Smart Endpoint control to platform admins",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "safety",
+      "title": "Prevent duplicate and competing toggles",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "status",
+      "title": "Show requested state separately from confirmed state",
+      "status": "done",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "ci-stability",
+      "title": "Keep the required frontend check reliable",
+      "status": "done",
+      "taskIds": [
+        "CI-frontend-t1"
+      ],
+      "completed": 1,
+      "total": 1
+    },
+    {
+      "id": "ci-artifact-stability",
+      "title": "Keep deployment-context test artifacts consistent",
+      "status": "done",
+      "taskIds": [
+        "CI-deployment-t1"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Create platform-wide operation and event models and migration",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/shared/models/smart_endpoint.py",
+        "modules/gateway/src/shared/models/__init__.py",
+        "modules/gateway/alembic/versions/184_smart_endpoint_operations.py"
+      ],
+      "note": "Prior completion retained; untouched by this test-fixture repair.",
+      "planStep": {
+        "id": "admission",
+        "title": "Record each admin toggle without changing infrastructure"
+      },
+      "started_at": "2026-11-06T10:26:28.917Z",
+      "finished_at": "2026-11-06T10:26:28.917Z",
+      "run_id": "c3354640-22e5-5200-a8b5-6ccda756d7de",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; untouched by this test-fixture repair."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run unit schema tests for operation and event persistence",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/admin/smart_endpoint/test_models.py"
+      ],
+      "note": "Prior SQLite/PostgreSQL results retained; not rerun in this batch.",
+      "planStep": {
+        "id": "admission",
+        "title": "Record each admin toggle without changing infrastructure"
+      },
+      "started_at": "2026-11-06T10:26:28.917Z",
+      "finished_at": "2026-11-06T10:26:28.917Z",
+      "run_id": "c3354640-22e5-5200-a8b5-6ccda756d7de",
+      "attempt": 1,
+      "checkpoint_note": "Prior SQLite/PostgreSQL results retained; not rerun in this batch."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Implement operation admission and admitted event",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/admin/smart_endpoint/routes.py"
+      ],
+      "note": "Prior completion retained; unchanged.",
+      "planStep": {
+        "id": "admission",
+        "title": "Record each admin toggle without changing infrastructure"
+      },
+      "started_at": "2026-11-06T10:26:28.917Z",
+      "finished_at": "2026-11-06T10:26:28.917Z",
+      "run_id": "c3354640-22e5-5200-a8b5-6ccda756d7de",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; unchanged."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run admin route unit test for 202 pending operation and event",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/admin/smart_endpoint/test_routes.py"
+      ],
+      "note": "Prior admission results retained; not rerun in this batch.",
+      "planStep": {
+        "id": "admission",
+        "title": "Record each admin toggle without changing infrastructure"
+      },
+      "started_at": "2026-11-06T10:26:28.917Z",
+      "finished_at": "2026-11-06T10:26:28.917Z",
+      "run_id": "c3354640-22e5-5200-a8b5-6ccda756d7de",
+      "attempt": 1,
+      "checkpoint_note": "Prior admission results retained; not rerun in this batch."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Register admission and status router in running gateway",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/app.py"
+      ],
+      "note": "Prior completion retained; unchanged.",
+      "planStep": {
+        "id": "admission",
+        "title": "Record each admin toggle without changing infrastructure"
+      },
+      "started_at": "2026-11-06T10:26:28.917Z",
+      "finished_at": "2026-11-06T10:26:28.917Z",
+      "run_id": "c3354640-22e5-5200-a8b5-6ccda756d7de",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; unchanged."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run gateway route-registration unit test with test client",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/admin/smart_endpoint/test_routes.py"
+      ],
+      "note": "Prior registration result retained, including its unrelated L5 backend-install stub limitation; not rerun.",
+      "planStep": {
+        "id": "admission",
+        "title": "Record each admin toggle without changing infrastructure"
+      },
+      "started_at": "2026-11-06T10:26:28.917Z",
+      "finished_at": "2026-11-06T10:26:28.917Z",
+      "run_id": "c3354640-22e5-5200-a8b5-6ccda756d7de",
+      "attempt": 1,
+      "checkpoint_note": "Prior registration result retained, including its unrelated L5 backend-install stub limitation; not rerun."
+    },
+    {
+      "id": "AC-01-c4",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Align migration-head contract with Smart Endpoint migration",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/migrations/head_contract.py",
+        "modules/gateway/tests/migrations/test_163_merge_connector_cost.py"
+      ],
+      "note": "Prior completion retained; no migration changes in this batch.",
+      "planStep": {
+        "id": "admission",
+        "title": "Record each admin toggle without changing infrastructure"
+      },
+      "started_at": "2026-11-06T10:26:28.917Z",
+      "finished_at": "2026-11-06T10:26:28.917Z",
+      "run_id": "c3354640-22e5-5200-a8b5-6ccda756d7de",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; no migration changes in this batch."
+    },
+    {
+      "id": "AC-01-t5",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run migration-chain unit tests against the new head",
+      "status": "done",
+      "covers": [
+        "AC-01-c4"
+      ],
+      "files": [
+        "modules/gateway/tests/migrations/test_i08_migration_chain.py",
+        "modules/gateway/tests/migrations/test_163_merge_connector_cost.py"
+      ],
+      "note": "Prior migration-chain results retained; not rerun in this batch.",
+      "planStep": {
+        "id": "admission",
+        "title": "Record each admin toggle without changing infrastructure"
+      },
+      "started_at": "2026-11-06T10:26:28.917Z",
+      "finished_at": "2026-11-06T10:26:28.917Z",
+      "run_id": "c3354640-22e5-5200-a8b5-6ccda756d7de",
+      "attempt": 1,
+      "checkpoint_note": "Prior migration-chain results retained; not rerun in this batch."
+    },
+    {
+      "id": "AC-01-c3",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Expose enable, disable and status commands in CLI and manifest",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp-admin.py",
+        "modules/gateway/cli/command-manifest.json",
+        "modules/gateway/cli/README.md",
+        "modules/gateway/src/cli_capabilities/contract.py"
+      ],
+      "note": "Prior completion retained; unchanged. Supplied current-head DevLake checks pass.",
+      "planStep": {
+        "id": "controls",
+        "title": "Give admins consistent API and CLI controls"
+      },
+      "started_at": "2026-11-06T10:26:28.917Z",
+      "finished_at": "2026-11-06T10:26:28.917Z",
+      "run_id": "c3354640-22e5-5200-a8b5-6ccda756d7de",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; unchanged. Supplied current-head DevLake checks pass."
+    },
+    {
+      "id": "AC-01-t4",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run CLI unit tests with stubbed API responses for toggle and status",
+      "status": "done",
+      "covers": [
+        "AC-01-c3"
+      ],
+      "files": [
+        "modules/gateway/tests/admin/smart_endpoint/test_cli.py"
+      ],
+      "note": "Prior CLI results retained; not rerun in this batch.",
+      "planStep": {
+        "id": "controls",
+        "title": "Give admins consistent API and CLI controls"
+      },
+      "started_at": "2026-11-06T10:26:28.917Z",
+      "finished_at": "2026-11-06T10:26:28.917Z",
+      "run_id": "c3354640-22e5-5200-a8b5-6ccda756d7de",
+      "attempt": 1,
+      "checkpoint_note": "Prior CLI results retained; not rerun in this batch."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Enforce platform-admin authority and inventory the mutation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/admin/smart_endpoint/routes.py",
+        "modules/gateway/tests/admin/admin_mutation_inventory.json",
+        "modules/gateway/tests/admin/admin_audit_inventory.py"
+      ],
+      "note": "Prior completion retained; authorization and inventory are unchanged.",
+      "planStep": {
+        "id": "authority",
+        "title": "Limit every Smart Endpoint control to platform admins"
+      },
+      "started_at": "2026-11-06T10:26:28.917Z",
+      "finished_at": "2026-11-06T10:26:28.917Z",
+      "run_id": "c3354640-22e5-5200-a8b5-6ccda756d7de",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; authorization and inventory are unchanged."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run platform-admin access unit test on toggle and status routes",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/admin/smart_endpoint/test_routes.py"
+      ],
+      "note": "Prior admin-access results retained; not rerun in this batch.",
+      "planStep": {
+        "id": "authority",
+        "title": "Limit every Smart Endpoint control to platform admins"
+      },
+      "started_at": "2026-11-06T10:26:28.917Z",
+      "finished_at": "2026-11-06T10:26:28.917Z",
+      "run_id": "c3354640-22e5-5200-a8b5-6ccda756d7de",
+      "attempt": 1,
+      "checkpoint_note": "Prior admin-access results retained; not rerun in this batch."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run non-admin rejection unit test asserting 403 and no writes",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/admin/smart_endpoint/test_routes.py"
+      ],
+      "note": "Prior rejection and no-write results retained; not rerun in this batch.",
+      "planStep": {
+        "id": "authority",
+        "title": "Limit every Smart Endpoint control to platform admins"
+      },
+      "started_at": "2026-11-06T10:26:28.917Z",
+      "finished_at": "2026-11-06T10:26:28.917Z",
+      "run_id": "c3354640-22e5-5200-a8b5-6ccda756d7de",
+      "attempt": 1,
+      "checkpoint_note": "Prior rejection and no-write results retained; not rerun in this batch."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Replay matching keys and reject conflicting or in-flight toggles",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/admin/smart_endpoint/routes.py"
+      ],
+      "note": "Prior completion retained; unchanged.",
+      "planStep": {
+        "id": "safety",
+        "title": "Prevent duplicate and competing toggles"
+      },
+      "started_at": "2026-11-06T10:26:28.917Z",
+      "finished_at": "2026-11-06T10:26:28.917Z",
+      "run_id": "c3354640-22e5-5200-a8b5-6ccda756d7de",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; unchanged."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run idempotency unit test for matching and mismatched request bodies",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/admin/smart_endpoint/test_routes.py"
+      ],
+      "note": "Prior replay and conflict results retained; not rerun in this batch.",
+      "planStep": {
+        "id": "safety",
+        "title": "Prevent duplicate and competing toggles"
+      },
+      "started_at": "2026-11-06T10:26:28.917Z",
+      "finished_at": "2026-11-06T10:26:28.917Z",
+      "run_id": "c3354640-22e5-5200-a8b5-6ccda756d7de",
+      "attempt": 1,
+      "checkpoint_note": "Prior replay and conflict results retained; not rerun in this batch."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run competing-toggle unit test asserting 409 and no second row",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/admin/smart_endpoint/test_routes.py"
+      ],
+      "note": "Prior route-conflict and PostgreSQL constraint results retained; not rerun.",
+      "planStep": {
+        "id": "safety",
+        "title": "Prevent duplicate and competing toggles"
+      },
+      "started_at": "2026-11-06T10:26:28.917Z",
+      "finished_at": "2026-11-06T10:26:28.917Z",
+      "run_id": "c3354640-22e5-5200-a8b5-6ccda756d7de",
+      "attempt": 1,
+      "checkpoint_note": "Prior route-conflict and PostgreSQL constraint results retained; not rerun."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Calculate requested and successful state and return recent events",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/admin/smart_endpoint/state.py",
+        "modules/gateway/src/admin/smart_endpoint/routes.py"
+      ],
+      "note": "Prior completion retained; unchanged.",
+      "planStep": {
+        "id": "status",
+        "title": "Show requested state separately from confirmed state"
+      },
+      "started_at": "2026-11-06T10:26:28.917Z",
+      "finished_at": "2026-11-06T10:26:28.917Z",
+      "run_id": "c3354640-22e5-5200-a8b5-6ccda756d7de",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; unchanged."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run mixed-operation unit test for desired, observed and recent events",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/admin/smart_endpoint/test_routes.py"
+      ],
+      "note": "Prior state and event-ordering results retained; not rerun in this batch.",
+      "planStep": {
+        "id": "status",
+        "title": "Show requested state separately from confirmed state"
+      },
+      "started_at": "2026-11-06T10:26:28.917Z",
+      "finished_at": "2026-11-06T10:26:28.917Z",
+      "run_id": "c3354640-22e5-5200-a8b5-6ccda756d7de",
+      "attempt": 1,
+      "checkpoint_note": "Prior state and event-ordering results retained; not rerun in this batch."
+    },
+    {
+      "id": "CI-frontend-t1",
+      "kind": "test",
+      "criterion": "Required Frontend Unit Tests check",
+      "title": "Synchronize tenant selection with rendered options and verify delayed loading",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/admin/TenantOrgLinks.test.tsx"
+      ],
+      "note": "Earlier repair is preserved in head 819b966109f9804ff11fb5e7e076537d88c36f5e. Supplied current-head CI confirms Frontend Unit Tests pass; not rerun locally this turn.",
+      "planStep": {
+        "id": "ci-stability",
+        "title": "Keep the required frontend check reliable"
+      },
+      "started_at": "2026-11-06T10:26:28.917Z",
+      "finished_at": "2026-11-06T10:26:28.917Z",
+      "run_id": "c3354640-22e5-5200-a8b5-6ccda756d7de",
+      "attempt": 1,
+      "checkpoint_note": "Earlier repair is preserved in head 819b966109f9804ff11fb5e7e076537d88c36f5e. Supplied current-head CI confirms Frontend Unit Tests pass; not rerun locally this turn."
+    },
+    {
+      "id": "CI-deployment-t1",
+      "kind": "test",
+      "criterion": "Required Test shard 5 check",
+      "title": "Make deployment-context fixture archives deterministic across clock changes",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/orchestration/test_deployment_workflow_provider.py"
+      ],
+      "note": "Controlled clock changes reproduced the exact digest mismatch. Fixed ZIP metadata and retained the regression test. All 52 provider tests pass serially; 54 provider and integrity tests pass with two workers. Ruff lint, formatting and diff checks pass. Production validation is unchanged.",
+      "planStep": {
+        "id": "ci-artifact-stability",
+        "title": "Keep deployment-context test artifacts consistent"
+      },
+      "started_at": "2026-11-06T10:26:28.917Z",
+      "finished_at": "2026-11-06T10:26:28.917Z",
+      "run_id": "c3354640-22e5-5200-a8b5-6ccda756d7de",
+      "attempt": 1,
+      "checkpoint_note": "Controlled clock changes reproduced the exact digest mismatch. Fixed ZIP metadata and retained the regression test. All 52 provider tests pass serially; 54 provider and integrity tests pass with two workers. Ruff lint, formatting and diff checks pass. Production validation is unchanged."
+    }
+  ]
+}

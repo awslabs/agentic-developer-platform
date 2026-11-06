@@ -782,6 +782,20 @@ adp admin setup          # check existing setup and resume missing providers
 adp admin setup --dry-run --json
 ```
 
+Platform administrators can request a Smart Endpoint toggle and inspect its recorded state:
+
+```sh
+adp admin smart-endpoint enable --json
+adp admin smart-endpoint status --json
+adp admin smart-endpoint disable --json
+```
+
+Each enable or disable submits an admission operation with a fresh idempotency key.
+The command returns the pending operation; it does not immediately change the
+running service. `status` reads the latest requested state, the last successful
+state, and recent events. A request made while another toggle is active fails
+with HTTP 409; only platform administrators may use these commands.
+
 On a fresh deployment, `adp admin setup` offers Cognito login before GitHub is
 configured. Ordinary developers continue using `adp login` and their existing
 `adp codex` / `adp claude` commands. Admin login requires no local AWS credentials.

@@ -589,6 +589,13 @@
   },
   {
     "method": "POST",
+    "path": "/admin/smart-endpoint/operations",
+    "module": "src.admin.smart_endpoint.routes",
+    "endpoint": "admit_operation",
+    "classification": "durable-operation"
+  },
+  {
+    "method": "POST",
     "path": "/admin/tenants/{tenant_id}/orgs",
     "module": "src.admin.tenants.routes",
     "endpoint": "link_org_to_tenant",

@@ -6,6 +6,60 @@
   ],
   "commands": [
     {
+      "command": "adp admin smart-endpoint enable",
+      "helper": "adp-admin.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "smart_endpoint.write",
+      "flags": ["--json"],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": ["POST"],
+        "paths": ["/admin/smart-endpoint/operations", "/me/cli-capabilities"],
+        "schema": "Smart Endpoint operation admission with Idempotency-Key"
+      },
+      "response": {"stream": "single-json", "schema": "adp_common JSON envelope"},
+      "tests": ["tests/admin/smart_endpoint/test_cli.py", "tests/cli/test_command_manifest.py"],
+      "required_capabilities": ["smart_endpoint.write"]
+    },
+    {
+      "command": "adp admin smart-endpoint disable",
+      "helper": "adp-admin.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "smart_endpoint.write",
+      "flags": ["--json"],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": ["POST"],
+        "paths": ["/admin/smart-endpoint/operations", "/me/cli-capabilities"],
+        "schema": "Smart Endpoint operation admission with Idempotency-Key"
+      },
+      "response": {"stream": "single-json", "schema": "adp_common JSON envelope"},
+      "tests": ["tests/admin/smart_endpoint/test_cli.py", "tests/cli/test_command_manifest.py"],
+      "required_capabilities": ["smart_endpoint.write"]
+    },
+    {
+      "command": "adp admin smart-endpoint status",
+      "helper": "adp-admin.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "smart_endpoint.read",
+      "flags": ["--json"],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": ["GET"],
+        "paths": ["/admin/smart-endpoint"],
+        "schema": "Smart Endpoint desired, observed and recent events"
+      },
+      "response": {"stream": "single-json", "schema": "adp_common JSON envelope"},
+      "tests": ["tests/admin/smart_endpoint/test_cli.py", "tests/cli/test_command_manifest.py"],
+      "required_capabilities": ["smart_endpoint.read"]
+    },
+    {
       "command": "adp admin bedrock connect",
       "helper": "adp-bedrock.py",
       "status": "shipped",

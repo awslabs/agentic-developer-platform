@@ -88,18 +88,14 @@ describe('TenantOrgLinks Page', () => {
 
   it('loads and displays tenants in the selector', async () => {
     renderPage();
-    await waitFor(() => {
-      expect(mockGetOrganizations).toHaveBeenCalledTimes(1);
-    });
-    expect(screen.getByText('Contoso')).toBeInTheDocument();
+    expect(await screen.findByRole('option', { name: 'Contoso' })).toBeInTheDocument();
+    expect(mockGetOrganizations).toHaveBeenCalledTimes(1);
     expect(screen.getByText('Acme')).toBeInTheDocument();
   });
 
   it('shows link form when a tenant is selected', async () => {
     renderPage();
-    await waitFor(() => {
-      expect(mockGetOrganizations).toHaveBeenCalled();
-    });
+    await screen.findByRole('option', { name: 'Contoso' });
 
     const select = screen.getByLabelText('Parent Tenant');
     await userEvent.selectOptions(select, 'tenant-a');
@@ -111,9 +107,7 @@ describe('TenantOrgLinks Page', () => {
   it('fetches linked orgs when tenant is selected', async () => {
     mockGetLinkedOrgs.mockResolvedValue(mockLinkedOrgs);
     renderPage();
-    await waitFor(() => {
-      expect(mockGetOrganizations).toHaveBeenCalled();
-    });
+    await screen.findByRole('option', { name: 'Contoso' });
 
     const select = screen.getByLabelText('Parent Tenant');
     await userEvent.selectOptions(select, 'tenant-a');
@@ -126,10 +120,11 @@ describe('TenantOrgLinks Page', () => {
   });
 
   it('links an org when form is submitted', async () => {
+    mockGetOrganizations.mockImplementationOnce(() => new Promise((resolve) => {
+      setTimeout(() => resolve(mockTenants), 100);
+    }));
     renderPage();
-    await waitFor(() => {
-      expect(mockGetOrganizations).toHaveBeenCalled();
-    });
+    await screen.findByRole('option', { name: 'Contoso' });
 
     const select = screen.getByLabelText('Parent Tenant');
     await userEvent.selectOptions(select, 'tenant-a');
@@ -148,9 +143,7 @@ describe('TenantOrgLinks Page', () => {
   it('shows unlink confirmation modal', async () => {
     mockGetLinkedOrgs.mockResolvedValue(mockLinkedOrgs);
     renderPage();
-    await waitFor(() => {
-      expect(mockGetOrganizations).toHaveBeenCalled();
-    });
+    await screen.findByRole('option', { name: 'Contoso' });
 
     const select = screen.getByLabelText('Parent Tenant');
     await userEvent.selectOptions(select, 'tenant-a');
@@ -169,9 +162,7 @@ describe('TenantOrgLinks Page', () => {
   it('unlinks an org when confirmed', async () => {
     mockGetLinkedOrgs.mockResolvedValue(mockLinkedOrgs);
     renderPage();
-    await waitFor(() => {
-      expect(mockGetOrganizations).toHaveBeenCalled();
-    });
+    await screen.findByRole('option', { name: 'Contoso' });
 
     const select = screen.getByLabelText('Parent Tenant');
     await userEvent.selectOptions(select, 'tenant-a');
@@ -197,9 +188,7 @@ describe('TenantOrgLinks Page', () => {
   it('shows empty state when no orgs are linked', async () => {
     mockGetLinkedOrgs.mockResolvedValue({ tenantId: 'tenant-a', linkedOrgs: [] });
     renderPage();
-    await waitFor(() => {
-      expect(mockGetOrganizations).toHaveBeenCalled();
-    });
+    await screen.findByRole('option', { name: 'Contoso' });
 
     const select = screen.getByLabelText('Parent Tenant');
     await userEvent.selectOptions(select, 'tenant-a');
@@ -212,9 +201,7 @@ describe('TenantOrgLinks Page', () => {
   it('shows error when link fails', async () => {
     mockLinkOrg.mockRejectedValue(new Error('409: Organization already linked'));
     renderPage();
-    await waitFor(() => {
-      expect(mockGetOrganizations).toHaveBeenCalled();
-    });
+    await screen.findByRole('option', { name: 'Contoso' });
 
     const select = screen.getByLabelText('Parent Tenant');
     await userEvent.selectOptions(select, 'tenant-a');

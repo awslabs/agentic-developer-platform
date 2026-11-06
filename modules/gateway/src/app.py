@@ -249,6 +249,7 @@ UNIT_MODULES = [
     # here is platform-admin-only, asserted against its own source by
     # tests/admin/persona_models/test_posture_authz.py.
     "src.admin.persona_models.posture_routes",
+    "src.admin.smart_endpoint.routes",
     "src.admin.persona_models.default_routes",
     "src.admin.persona_models.persona_default_routes",
     # Issue #5420 (PMM-03): read-only persona/model catalogue on the same
