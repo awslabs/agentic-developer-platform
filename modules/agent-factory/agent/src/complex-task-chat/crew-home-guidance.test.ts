@@ -80,6 +80,25 @@ test('misplaced or unmatched markers never delete user text: the file is left al
   expect(composeCrewGuidance(`${CREW_GUIDANCE_MANAGED_BEGIN}\na\n${CREW_GUIDANCE_MANAGED_END}\n\n${CREW_GUIDANCE_MANAGED_END}\n`, '/mnt/crew', settings)).toBeNull();
 });
 
+test('a duplicate opening marker before the closing one, or a closing marker alone, is ambiguous and leaves the file byte-identical (R2)', async () => {
+  const dir = home();
+  mkdirSync(join(dir, '.claude'));
+  mkdirSync(join(dir, '.codex'));
+  const duplicateOpening = `${CREW_GUIDANCE_MANAGED_BEGIN}\nstale\nNever deploy without approval.\n${CREW_GUIDANCE_MANAGED_BEGIN}\nsecond\n${CREW_GUIDANCE_MANAGED_END}\n`;
+  const closingOnly = `# Mine\n${CREW_GUIDANCE_MANAGED_END}\nNever deploy without approval.\n`;
+  writeFileSync(join(dir, '.claude/CLAUDE.md'), duplicateOpening);
+  writeFileSync(join(dir, '.codex/AGENTS.md'), closingOnly);
+  const reported: string[] = [];
+  expect(await writeCrewHomeGuidance(dir, settings, line => reported.push(line))).toEqual([]);
+  expect(readFileSync(join(dir, '.claude/CLAUDE.md'), 'utf8')).toBe(duplicateOpening);
+  expect(readFileSync(join(dir, '.codex/AGENTS.md'), 'utf8')).toBe(closingOnly);
+  expect(reported.filter(line => line.includes('crew_home_guidance_ambiguous'))).toHaveLength(2);
+  expect(stripGuidanceBlock(duplicateOpening)).toBeNull();
+  expect(stripGuidanceBlock(closingOnly)).toBeNull();
+  // Markers inside the user's text after a valid block are theirs to keep, so that file is ambiguous too.
+  expect(stripGuidanceBlock(`${CREW_GUIDANCE_MANAGED_BEGIN}\na\n${CREW_GUIDANCE_MANAGED_END}\n\nsee ${CREW_GUIDANCE_MANAGED_BEGIN}\n`)).toBeNull();
+});
+
 test('the block never carries anything but the home path and the region, and refuses odd values', () => {
   expect(() => renderCrewGuidance('/mnt/crew', { region: 'us-east-1; rm -rf' })).toThrow('region');
   expect(() => renderCrewGuidance('/mnt/crew\n', settings)).toThrow('home path');

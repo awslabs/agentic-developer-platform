@@ -86,15 +86,21 @@ export function renderCrewGuidance(home: string, settings: CrewGuidanceSettings)
  * user instructions, as a prefix-only strip would).
  */
 export function stripGuidanceBlock(text: string): string | null {
-  if (!text.includes(CREW_GUIDANCE_MANAGED_BEGIN)) return text;
-  if (!text.startsWith(CREW_GUIDANCE_MANAGED_BEGIN)) return null;
-  const end = text.indexOf(CREW_GUIDANCE_MANAGED_END);
-  if (end === -1) return null;
-  let rest = text.slice(end + CREW_GUIDANCE_MANAGED_END.length);
+  const openings = occurrences(text, CREW_GUIDANCE_MANAGED_BEGIN);
+  const closings = occurrences(text, CREW_GUIDANCE_MANAGED_END);
+  if (openings.length === 0 && closings.length === 0) return text;
+  // Exactly one block, at the top, properly closed. Anything else is not ours to rewrite.
+  if (openings.length !== 1 || closings.length !== 1 || openings[0] !== 0 || closings[0] < CREW_GUIDANCE_MANAGED_BEGIN.length) return null;
+  let rest = text.slice(closings[0] + CREW_GUIDANCE_MANAGED_END.length);
   if (rest.startsWith('\n\n')) rest = rest.slice(2);
   else if (rest.startsWith('\n')) rest = rest.slice(1);
-  if (rest.includes(CREW_GUIDANCE_MANAGED_BEGIN) || rest.includes(CREW_GUIDANCE_MANAGED_END)) return null;
   return rest;
+}
+
+function occurrences(text: string, needle: string): number[] {
+  const found: number[] = [];
+  for (let at = text.indexOf(needle); at !== -1; at = text.indexOf(needle, at + needle.length)) found.push(at);
+  return found;
 }
 
 /** The file to write, or `null` when the existing file is ambiguous and must be left alone. */
