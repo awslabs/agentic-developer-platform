@@ -43,10 +43,13 @@ from typing import Any
 
 import boto3
 import httpx
+from botocore.config import Config as BotoConfig
+from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.concurrency import run_in_threadpool
 
 from src.auth.client_source import login_source
 from src.auth.cognito_jwt import CognitoTokenClaims, get_cognito_validator
@@ -226,13 +229,52 @@ async def _get_cognito_claims(
     """
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(status_code=401, detail={"error": "missing_token", "message": "Authorization header required"})
+    token = authorization.removeprefix("Bearer ").strip()
     try:
         validator = get_cognito_validator()
-        return validator.validate_token(authorization.removeprefix("Bearer ").strip())
+        claims = await run_in_threadpool(validator.validate_token, token)
+        browser_client = get_settings().cognito_client_id
+        # This route creates a new session. A token accepted by another API or
+        # app client is not browser consent to issue CLI credentials.
+        if not (
+            browser_client
+            and claims.token_use == "access"
+            and claims.client_id == browser_client
+            and claims.account_type in {None, "human"}
+            and claims.username
+            and claims.jti
+            and claims.auth_time > 0
+        ):
+            raise HTTPException(status_code=401, detail={"error": "browser_session_required"})
+        # Password accounts can deny a request but cannot approve one below.
+        # Their hosted-UI tokens need not have Cognito's GetUser scope; only
+        # broker accounts can use this route to mint a new session.
+        if _is_broker_provisioned(claims.username):
+            await run_in_threadpool(_check_browser_session, token, claims)
+        return claims
     except HTTPException:
         raise
+    except ClientError as error:
+        if error.response.get("Error", {}).get("Code") in {"NotAuthorizedException", "UserNotFoundException"}:
+            raise HTTPException(status_code=401, detail={"error": "browser_session_required"}) from None
+        raise HTTPException(status_code=503, detail={"error": "browser_session_unavailable"}) from None
+    except BotoCoreError:
+        raise HTTPException(status_code=503, detail={"error": "browser_session_unavailable"}) from None
     except Exception:
         raise HTTPException(status_code=401, detail={"error": "invalid_token", "message": "Token validation failed"})
+
+
+def _check_browser_session(token: str, claims: CognitoTokenClaims) -> None:
+    """Reject revoked sessions without imposing a new browser re-login interval."""
+    client = boto3.client(
+        "cognito-idp",
+        region_name=get_settings().aws_region,
+        config=BotoConfig(connect_timeout=5, read_timeout=10, retries={"total_max_attempts": 1}),
+    )
+    user = client.get_user(AccessToken=token)
+    attributes = {item["Name"]: item["Value"] for item in user.get("UserAttributes", [])}
+    if attributes.get("sub") != claims.sub or user.get("Username", "").casefold() != claims.username.casefold() or claims.exp <= time.time():
+        raise HTTPException(status_code=401, detail={"error": "browser_session_required"})
 
 
 class CliTokenMinter:
