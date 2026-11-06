@@ -628,7 +628,7 @@ def test_backend_observation_does_not_convert_uncertainty_to_absence(
 def test_owner_attests_partial_init_only_with_bound_policy_and_backend(
     collection, tmp_path, monkeypatch, lock_refusal, maintenance
 ):
-    from workspace_provisioning.terraform import copy_source
+    from workspace_provisioning.terraform import copy_source, source_digest
     from workspace_provisioning.planning_boundary import snapshot, inspection_documents
 
     c = collection
@@ -835,6 +835,14 @@ def test_owner_attests_partial_init_only_with_bound_policy_and_backend(
 
             kwargs["interrupted"] = True
             del c.report["provider_lock_refusal"]
+            # As with the saved-plan runtime fixtures above, qualify this synthetic
+            # recipe only for the owner-join test. Production qualification stays
+            # pinned to its historical bytes when the maintained module changes.
+            monkeypatch.setattr(
+                interrupted_plan,
+                "QUALIFIED_MODULE_SHA256",
+                source_digest(historical / "infra/workspaces"),
+            )
             # Source-pin refusal is tested independently; this exercises the
             # complete owner join against retained files and the stopped pod.
             monkeypatch.setattr(
