@@ -23,6 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import capacity_subnets  # noqa: E402
 from native_credential_inputs import native_credential_settings  # noqa: E402
 from product_dispatch_inputs import product_dispatch_settings  # noqa: E402
+from teardown import instances as teardown_instances, protected as teardown_protected  # noqa: E402
 
 
 def aws(*args):
@@ -43,6 +44,21 @@ def resources(state, kind=None):
 
 def output(state, name, default=None):
     return state.get("outputs", {}).get(name, {}).get("value", default)
+
+
+def integration_outputs(state):
+    """Ignore stale endpoints only when teardown left retained resources alone.
+
+    Targeted teardown preserves credential containers/versions and their keys in
+    state. Terraform can also retain old outputs after removing the API. Use the
+    same resource classification as teardown; any remaining non-retained resource
+    keeps endpoint preservation strict, including partially removed deployments.
+    """
+    owned = {address for address, _, _ in teardown_instances(state)}
+    if not owned - teardown_protected(state):
+        return {}
+    return {key: value["value"] for key, value in state.get("outputs", {}).items()
+            if key in ("webhook_url", "github_oauth_callback_url", "github_sign_in_url", "gateway_ws_endpoint")}
 
 
 def write_json(path, data):
@@ -597,9 +613,7 @@ def prepare(args):
     write_json(directory / "webhook-ingress.tfvars.json", webhook)
     snapshot = integration_snapshot(states, args.environment)
     snapshot.update(account=args.account, environment=args.environment, modules=list(states),
-                    outputs={name: {key: value["value"] for key, value in state.get("outputs", {}).items()
-                             if key in ("webhook_url", "github_oauth_callback_url", "github_sign_in_url", "gateway_ws_endpoint")}
-                             for name, state in states.items()},
+                    outputs={name: integration_outputs(state) for name, state in states.items()},
                     broker_function=brokers[0]["function_name"] if brokers else None,
                     broker_settings={k: v for k, v in broker_before.items() if k in (
                         "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET_ARN", "CALLBACK_URL", "FRONTEND_URL",
@@ -693,6 +707,10 @@ def verify(args):
     modules = set(before.get("outputs", {})) | required
     for name in sorted(modules):
         expected = before.get("outputs", {}).get(name, {})
+        # Older snapshots may contain outputs from a credentials-only remnant.
+        # Classify the original state, never the newly deployed resources.
+        if name in states and not integration_outputs(states[name]):
+            expected = {}
         key = f"{before['environment']}/" + ("platform" if name == "platform" else "modules/" + name) + "/terraform.tfstate"
         target = directory / f"{name}-after.tfstate"
         aws("s3api", "get-object", "--bucket", f"adp-terraform-state-{before['account']}", "--key", key, str(target))
