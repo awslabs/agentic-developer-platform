@@ -167,6 +167,13 @@ model instead of retaining a model version after its retirement. Budget and
 rate-limit CRUD use a temporary department/team, verify the persisted values and
 remove their configurations before removing the hierarchy.
 
+IAM E2E cases additionally require `iam_role_arn`: an account-local
+`eval-regression-*` role registered to the owned tenant. Its trust must allow the
+checks identity to assume it, and its policy should permit only the target API's
+`/agent/*` requests. The harness assumes this role explicitly, sends IAM traffic
+through `/agent`, and signs the exact encoded URL, query and body transmitted by
+HTTPX. Do not register a platform administration role as a tenant fixture.
+
 The coordinator does not provision a regression deployment, enable Chat, create
 the required persistent fixture tenants, or grant missing IAM permissions. Existing
 live harnesses do create temporary identities, data and compute. In particular,

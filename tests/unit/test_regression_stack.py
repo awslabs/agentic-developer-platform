@@ -234,6 +234,9 @@ def bindings():
         {"test_bedrock_model": None},
         {"test_bedrock_model": "model\nINJECTED=value"},
         {"test_bedrock_model": "https://untrusted.example/model"},
+        {"iam_role_arn": "arn:aws:iam::000000000102:role/eval-regression-foreign"},
+        {"iam_role_arn": "arn:aws:iam::000000000101:role/adp-platform-role"},
+        {"iam_role_arn": None},
     ],
 )
 def test_gateway_binding_rejects_wrong_target_and_unowned_fixture(override):
@@ -254,6 +257,12 @@ def test_gateway_bindings_allow_a_reviewed_model_override():
     selected = "global.anthropic.fixture-model"
     result = gateway.resolve(json.dumps(bindings() | {"test_bedrock_model": selected}), "000000000101")
     assert result["TEST_BEDROCK_MODEL"] == selected
+
+
+def test_gateway_bindings_export_only_the_owned_iam_fixture():
+    role = "arn:aws:iam::000000000101:role/eval-regression-iam"
+    result = gateway.resolve(json.dumps(bindings() | {"iam_role_arn": role}), "000000000101")
+    assert result["GATEWAY_IAM_ROLE_ARN"] == role
 
 
 def test_one_scheduler_and_no_child_schedule():

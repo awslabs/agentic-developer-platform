@@ -65,6 +65,15 @@ def resolve(raw, account):
     except models.AccessError as exc:
         raise ValueError("Invalid gateway test_bedrock_model binding") from exc
     result["TEST_BEDROCK_MODEL"] = model
+    if "iam_role_arn" in bindings:
+        role = bindings["iam_role_arn"]
+        if not isinstance(role, str) or not re.fullmatch(
+            rf"arn:aws:iam::{account}:role/eval-regression-[A-Za-z0-9_+=,.@-]+", role
+        ):
+            raise ValueError(
+                "IAM regression requires an account-local eval-regression-* role"
+            )
+        result["GATEWAY_IAM_ROLE_ARN"] = role
     return result
 
 
