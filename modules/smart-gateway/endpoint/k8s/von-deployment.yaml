@@ -1,0 +1,32 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: von
+  namespace: smart-gateway
+spec:
+  replicas: 0
+  selector:
+    matchLabels:
+      app: von
+  template:
+    metadata:
+      labels:
+        app: von
+    spec:
+      tolerations:
+        - key: nvidia.com/gpu
+          operator: Equal
+          value: present
+          effect: NoSchedule
+      containers:
+        - name: von
+          image: REPLACE_WITH_SMART_GATEWAY_VON_IMAGE
+          securityContext:
+            allowPrivilegeEscalation: false
+          ports:
+            - containerPort: 8000
+          resources:
+            requests:
+              nvidia.com/gpu: 1
+            limits:
+              nvidia.com/gpu: 1

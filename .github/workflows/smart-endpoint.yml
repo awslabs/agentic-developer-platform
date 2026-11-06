@@ -1,0 +1,57 @@
+name: Smart Endpoint
+
+on:
+  pull_request:
+    paths:
+      - 'modules/smart-gateway/**'
+      - '.github/workflows/smart-endpoint.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'modules/smart-gateway/**'
+      - '.github/workflows/smart-endpoint.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  static:
+    name: Smart Endpoint Static
+    runs-on: arc-runner-org
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: '1.15.7'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check Terraform formatting and configuration
+        working-directory: modules/smart-gateway/endpoint/infra
+        run: |
+          terraform fmt -check
+          terraform init -backend=false -input=false
+          terraform validate
+      - name: Parse Kubernetes manifests
+        run: |
+          python -m pip install PyYAML
+          python - <<'PY'
+          from pathlib import Path
+          import yaml
+
+          for manifest in Path('modules/smart-gateway/endpoint/k8s').glob('*.yaml'):
+              yaml.safe_load(manifest.read_text())
+          PY
+
+  test:
+    name: Smart Endpoint Test
+    runs-on: arc-runner-org
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run manifest and image dependency tests
+        run: |
+          python -m pip install pytest PyYAML python-hcl2==7.3.1 uv==0.12.17
+          pytest modules/smart-gateway/endpoint/tests

@@ -1,0 +1,256 @@
+{
+  "version": 2,
+  "issue": 9659,
+  "updated_at": "2026-11-06T07:06:45.928Z",
+  "node_address": "adp-9658/epic-9658/w1/story-gpu-infra",
+  "flow_id": "276a50d5-2baa-4a9d-b9b9-2bb4cccbe287",
+  "scope_hash": "3a99c654551e1d35a605d6df6c827567a107a96f2bda7aad77f54294611140b0",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Prepare a self-contained GPU serving module and its CI checks",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "P2",
+      "title": "Limit GPU capacity and remove idle nodes promptly",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "P3",
+      "title": "Keep the serving workload off until explicitly enabled",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Create module scaffold, ECR definition and CUDA image recipe",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/smart-gateway/endpoint/README.md",
+        "modules/smart-gateway/endpoint/infra/versions.tf",
+        "modules/smart-gateway/endpoint/infra/variables.tf",
+        "modules/smart-gateway/endpoint/infra/ecr.tf",
+        "modules/smart-gateway/endpoint/Dockerfile.gpu",
+        "modules/smart-gateway/endpoint/requirements.gpu.txt"
+      ],
+      "note": "Prior completion and dependency repair retained unchanged. Full image build remains unverified.",
+      "planStep": {
+        "id": "P1",
+        "title": "Prepare a self-contained GPU serving module and its CI checks"
+      },
+      "commits": [
+        "01cb623"
+      ],
+      "started_at": "2026-11-06T06:37:20.368Z",
+      "finished_at": "2026-11-06T06:40:10.982Z",
+      "run_id": "orch:78f95fd3-3ace-5216-a806-4c53c05d60ca",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion and dependency repair retained unchanged. Full image build remains unverified."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire static and test CI jobs to module changes",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/smart-endpoint.yml"
+      ],
+      "note": "Prior runner repair retained unchanged. No workflow or scanner policy changes in this batch.",
+      "planStep": {
+        "id": "P1",
+        "title": "Prepare a self-contained GPU serving module and its CI checks"
+      },
+      "commits": [
+        "6846c03"
+      ],
+      "started_at": "2026-11-06T06:40:10.982Z",
+      "finished_at": "2026-11-06T06:40:10.982Z",
+      "run_id": "orch:78f95fd3-3ace-5216-a806-4c53c05d60ca",
+      "attempt": 1,
+      "checkpoint_note": "Prior runner repair retained unchanged. No workflow or scanner policy changes in this batch."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify module Terraform, image contract and CI workflow with local static checks",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/smart-gateway/endpoint/tests/test_manifests.py"
+      ],
+      "note": "Prior completion retained. Seven endpoint tests and all 35 hardening-job tests pass locally. Unchanged Terraform and workflow-contract suites were not rerun this batch.",
+      "planStep": {
+        "id": "P1",
+        "title": "Prepare a self-contained GPU serving module and its CI checks"
+      },
+      "commits": [
+        "177fec0"
+      ],
+      "started_at": "2026-11-06T06:40:10.982Z",
+      "finished_at": "2026-11-06T06:40:10.982Z",
+      "run_id": "orch:78f95fd3-3ace-5216-a806-4c53c05d60ca",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. Seven endpoint tests and all 35 hardening-job tests pass locally. Unchanged Terraform and workflow-contract suites were not rerun this batch."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Define a one-GPU g5.xlarge pool with empty-node consolidation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/smart-gateway/endpoint/infra/node-pool.tf"
+      ],
+      "note": "Prior implementation retained unchanged; existing pool tests pass.",
+      "planStep": {
+        "id": "P2",
+        "title": "Limit GPU capacity and remove idle nodes promptly"
+      },
+      "commits": [
+        "88d8646"
+      ],
+      "started_at": "2026-11-06T06:40:10.982Z",
+      "finished_at": "2026-11-06T06:42:28.062Z",
+      "run_id": "orch:78f95fd3-3ace-5216-a806-4c53c05d60ca",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation retained unchanged; existing pool tests pass."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Assert pool limits and consolidation with unit manifest tests",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/smart-gateway/endpoint/tests/test_manifests.py",
+        ".github/workflows/smart-endpoint.yml"
+      ],
+      "note": "Existing assertions pass in the seven-test endpoint suite.",
+      "planStep": {
+        "id": "P2",
+        "title": "Limit GPU capacity and remove idle nodes promptly"
+      },
+      "commits": [
+        "1a9ef8d"
+      ],
+      "started_at": "2026-11-06T06:42:28.062Z",
+      "finished_at": "2026-11-06T06:42:28.062Z",
+      "run_id": "orch:78f95fd3-3ace-5216-a806-4c53c05d60ca",
+      "attempt": 1,
+      "checkpoint_note": "Existing assertions pass in the seven-test endpoint suite."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject an excessive GPU pool limit in a negative-path unit test",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/smart-gateway/endpoint/tests/test_manifests.py"
+      ],
+      "note": "Existing negative-path test passes in the endpoint suite.",
+      "planStep": {
+        "id": "P2",
+        "title": "Limit GPU capacity and remove idle nodes promptly"
+      },
+      "commits": [
+        "2367882"
+      ],
+      "started_at": "2026-11-06T06:42:28.062Z",
+      "finished_at": "2026-11-06T06:42:28.062Z",
+      "run_id": "orch:78f95fd3-3ace-5216-a806-4c53c05d60ca",
+      "attempt": 1,
+      "checkpoint_note": "Existing negative-path test passes in the endpoint suite."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Define zero-replica GPU serving Deployment and ClusterIP Service",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/smart-gateway/endpoint/k8s/namespace.yaml",
+        "modules/smart-gateway/endpoint/k8s/von-deployment.yaml",
+        "modules/smart-gateway/endpoint/k8s/von-service.yaml"
+      ],
+      "note": "Added allowPrivilegeEscalation: false to the von container. Disabled replicas, GPU resources, and Service wiring remain unchanged. No definitions were applied.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep the serving workload off until explicitly enabled"
+      },
+      "commits": [
+        "dedfdc1"
+      ],
+      "started_at": "2026-11-06T06:42:28.062Z",
+      "finished_at": "2026-11-06T06:45:31.138Z",
+      "run_id": "orch:78f95fd3-3ace-5216-a806-4c53c05d60ca",
+      "attempt": 1,
+      "checkpoint_note": "Added allowPrivilegeEscalation: false to the von container. Disabled replicas, GPU resources, and Service wiring remain unchanged. No definitions were applied."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Assert replica count, GPU limit and Service port with unit manifest tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/smart-gateway/endpoint/tests/test_manifests.py"
+      ],
+      "note": "Added privilege-escalation regression coverage and demonstrated failure before repair. All seven endpoint tests and the required hardening job's 35 tests pass locally.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep the serving workload off until explicitly enabled"
+      },
+      "commits": [
+        "b1c7dc7"
+      ],
+      "started_at": "2026-11-06T06:45:31.138Z",
+      "finished_at": "2026-11-06T06:45:31.138Z",
+      "run_id": "orch:78f95fd3-3ace-5216-a806-4c53c05d60ca",
+      "attempt": 1,
+      "checkpoint_note": "Added privilege-escalation regression coverage and demonstrated failure before repair. All seven endpoint tests and the required hardening job's 35 tests pass locally."
+    }
+  ]
+}
