@@ -13,6 +13,7 @@ import { clearToolsQuarantine, ensureGhWrapperFirst, renderCrewToolsServer } fro
 import { crewHostToolsServer, type CrewToolsServer } from './crew-tools';
 import { currentCrewHostAuthority, readTrustedJson } from './crew-host-trusted';
 import { writeCrewHomeCodexConfig, type CrewCodexSettings } from './crew-home-codex-config';
+import { writeCrewHomeGuidance, type CrewGuidanceSettings } from './crew-home-guidance';
 
 const modelConfigSchema = z.object({
   run_id: z.string().uuid(), lease_generation: z.number().int().positive(),
@@ -163,6 +164,7 @@ export async function startCrewHostModel(options: {
   clearQuarantine?: (home: string) => Promise<void>;
   seedSkills?: (home: string) => Promise<void>;
   codexConfig?: (home: string, settings: CrewCodexSettings) => Promise<unknown>;
+  guidance?: (home: string, settings: CrewGuidanceSettings) => Promise<unknown>;
   refreshAws?: (environment: NodeJS.ProcessEnv) => Promise<void>;
   report?: (line: string) => void;
 } = {}) {
@@ -224,6 +226,12 @@ export async function startCrewHostModel(options: {
     // adapter, the published model, no web search, the adp-tools MCP server. Advisory like the skills.
     try { await (options.codexConfig ?? ((home, settings) => writeCrewHomeCodexConfig(home, settings, report)))('/mnt/crew', { modelId: initial.modelId, baseUrl: adapter.baseUrl }); }
     catch (error) { report(JSON.stringify({ event: 'crew_home_codex_unconfigured', message: error instanceof Error ? error.message.slice(0, 200) : 'unknown' })); }
+    // #9655: the facts an agent in this home needs and nothing on the box used to state: the retained
+    // workspace, the organisation's commit-reference rule, the owner's AWS connections through the
+    // SDK. One managed block in ~/.claude/CLAUDE.md and ~/.codex/AGENTS.md; the user's own text is
+    // kept. Advisory like the skills and the Codex provider.
+    try { await (options.guidance ?? ((home, settings) => writeCrewHomeGuidance(home, settings, report)))('/mnt/crew', { region: initial.region }); }
+    catch (error) { report(JSON.stringify({ event: 'crew_home_guidance_unwritten', message: error instanceof Error ? error.message.slice(0, 200) : 'unknown' })); }
     // #8835: list the tools now (and keep trying until the host is bound) so Kiro Crew's first MCP
     // probe answers from the adapter's memory.
     await warmCrewTools(options.warmTools ?? adapter.warmTools, report, { waitMs: options.warmupWaitMs, signal: hostCancellation.signal });
