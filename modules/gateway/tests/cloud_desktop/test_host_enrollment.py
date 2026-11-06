@@ -2764,11 +2764,17 @@ async def test_explicit_owner_enrollment_binds_one_inert_canonical_executor(appr
 @pytest.mark.parametrize("from_pod", (False, True))
 @pytest.mark.parametrize("conflicting_lease", (False, True))
 async def test_verified_current_host_publishes_owner_lease_once(approved, run_store, monkeypatch, conflicting_lease, from_pod):
+    from unittest.mock import AsyncMock
+
     from controller.launch import LaunchTemplate
 
     from src.crew.inventory import CrewExecutorInventory
     from src.crew.targets import CrewLeaseFencedError, CrewOwner, OwnerTargetResolver
 
+    # This fixture models an attested host; its example private address is not
+    # a live endpoint. Transport readiness has its own probe tests.
+    answers = AsyncMock(return_value=True)
+    monkeypatch.setattr("src.crew.host_readiness.crew_host_answers", answers)
     factory, approval, url = approved
     generation = 2 if from_pod else 1
     instance_ref = "i-0123456789abcdef1" if from_pod else "i-0123456789abcdef0"
@@ -2989,12 +2995,15 @@ async def test_verified_current_host_publishes_owner_lease_once(approved, run_st
         # The conflicting mirror still fences the owner's resolution; it no longer withholds the
         # run's activation, which the controller completed at attestation.
         assert run_store.read_run(run_id)["status"] == "active"
+        answers.assert_not_awaited()
         return
     target = await resolver.resolve(owner, now=now)
     assert target.lease.generation == generation and target.lease.target_ref == "host-box"
     assert target.host_run_id == run_id and target.host_fingerprint == "a" * 64
     assert run_store.read_run(run_id)["status"] == "active"
     assert (await resolver.resolve(owner, now=now)).endpoint == "https://10.4.0.3:8443"
+    assert answers.await_count == 2
+    assert all(call.args[0].host_run_id == run_id and call.args[0].lease.generation == generation for call in answers.await_args_list)
     async with factory() as db:
         executor = await db.scalar(select(CrewExecutor).where(CrewExecutor.generation == generation))
         assert (executor.state, executor.generation, executor.lease_generation) == ("ready", generation, generation)
@@ -3010,6 +3019,7 @@ async def test_verified_current_host_publishes_owner_lease_once(approved, run_st
     with pytest.raises(CrewLeaseFencedError):
         await resolver.resolve(owner, now=now)
     assert context_table.get_item(Key={"PK": "crew#one#alice", "SK": "executor"})["Item"] == lease
+    assert answers.await_count == 2
 
 
 @pytest.mark.asyncio
