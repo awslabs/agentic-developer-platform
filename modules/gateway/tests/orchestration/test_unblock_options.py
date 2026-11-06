@@ -200,3 +200,111 @@ def test_a_healthy_node_has_no_options():
         )
         == []
     )
+
+
+def test_a_rejected_gate_can_be_resumed_while_a_waiting_gate_is_only_decided():
+    rejected = by_code(
+        unblock_options(
+            flow_id=FLOW,
+            node_id="gate-1",
+            kind="gate",
+            state="rejected_at_gate",
+            display_state="stalled",
+            stalled=False,
+            progress=None,
+            bound_pull_request=None,
+            execution_paused=False,
+        )
+    )
+    assert rejected["node_resume"].applicable is True and "gate_decision" not in rejected
+    waiting = by_code(
+        unblock_options(
+            flow_id=FLOW,
+            node_id="gate-1",
+            kind="gate",
+            state="awaiting_gate",
+            display_state="gate",
+            stalled=False,
+            progress=None,
+            bound_pull_request=None,
+            execution_paused=False,
+        )
+    )
+    assert list(waiting) == ["gate_decision"]
+
+
+def test_continuation_restore_follows_the_servers_contract():
+    stale = exhausted(
+        blocker="execution_stale",
+        blockers=["execution_stale"],
+        detail="execution_stale",
+        stage="continuation",
+        scheduled_action=None,
+        next_check_at=None,
+    )
+    running_story = by_code(
+        unblock_options(
+            flow_id=FLOW,
+            node_id=NODE,
+            kind="story",
+            state="running",
+            display_state="stalled",
+            stalled=False,
+            progress=stale,
+            bound_pull_request=PR,
+            execution_paused=False,
+        )
+    )["resume_continuation"]
+    assert running_story.applicable is True and running_story.ui is None and running_story.cli is None
+    assert running_story.api.body_fields == ["expected_attempt", "expected_plan_version", "expected_run_id", "reason"]
+    ready_story = by_code(
+        unblock_options(
+            flow_id=FLOW,
+            node_id=NODE,
+            kind="story",
+            state="ready",
+            display_state="stalled",
+            stalled=False,
+            progress=stale,
+            bound_pull_request=PR,
+            execution_paused=False,
+        )
+    )["resume_continuation"]
+    assert ready_story.applicable is False
+    assert any(p.code == "node_state_current_or_outer_timeout" and p.met is False and "'ready'" in p.detail for p in ready_story.preconditions)
+    eval_node = by_code(
+        unblock_options(
+            flow_id=FLOW,
+            node_id=NODE,
+            kind="eval",
+            state="running",
+            display_state="stalled",
+            stalled=False,
+            progress=stale,
+            bound_pull_request=None,
+            execution_paused=False,
+        )
+    )["resume_continuation"]
+    assert eval_node.applicable is False and any(p.code == "story_node" and p.met is False for p in eval_node.preconditions)
+    expired = exhausted(
+        blocker="report_assignment_expired",
+        blockers=["report_assignment_expired"],
+        detail="report_assignment_expired",
+        stage="continuation",
+        scheduled_action=None,
+        next_check_at=None,
+    )
+    expired_story = by_code(
+        unblock_options(
+            flow_id=FLOW,
+            node_id=NODE,
+            kind="story",
+            state="running",
+            display_state="stalled",
+            stalled=False,
+            progress=expired,
+            bound_pull_request=PR,
+            execution_paused=False,
+        )
+    )["resume_continuation"]
+    assert expired_story.applicable is False and any(p.code == "assignment_not_expired" and p.met is False for p in expired_story.preconditions)

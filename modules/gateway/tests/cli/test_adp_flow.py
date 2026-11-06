@@ -4322,7 +4322,11 @@ def test_review_recovery_previews_then_accepts_exactly_the_previewed_snapshot(se
         server,
         "GET",
         f"/api/orchestration/flows/{FLOW_ID}/plans",
-        {"versions": [{"version": 2, "superseded_at": "x"}, {"version": 3, "superseded_at": None}]},
+        # The real route answers an array of plan versions, not a wrapper object.
+        [
+            {"version": 2, "plan_hash": "a" * 64, "superseded_at": "2026-11-06T06:14:31Z"},
+            {"version": 3, "plan_hash": "b" * 64, "superseded_at": None},
+        ],
     )
     route(
         server,
@@ -4364,3 +4368,30 @@ def test_review_recovery_refuses_a_malformed_head_before_any_request(server):
     code, result = run_cli(["node", "review-recovery", "n1", "--flow", FLOW_ID, "--head", "abc", "--reason", "checks pass on the current head"])
     assert code != 0 and result["error"]["code"] == "usage_error"
     assert server.received == []
+
+
+def test_an_option_without_a_command_or_dashboard_location_shows_its_api_call_and_body_fields(server):
+    engine_on(server)
+    option = _option("resume_continuation", cli=None, ui=None, why="The recorded execution belongs to a previous attempt or plan.")
+    option["api"] = {
+        "method": "POST",
+        "path": "/orchestration/nodes/n1/resume-continuation",
+        "body_fields": ["expected_attempt", "expected_plan_version", "expected_run_id", "reason"],
+    }
+    node = {
+        "id": "n1",
+        "state": "running",
+        "kind": "story",
+        "node_ref": "story-x",
+        "title": "x",
+        "display_state": "stalled",
+        "unblock_options": [option],
+    }
+    route(server, "GET", f"/api/orchestration/flows/{FLOW_ID}", _graph([node]))
+
+    _, result = run_cli(["show", FLOW_ID])
+
+    assert (
+        "API POST /orchestration/nodes/n1/resume-continuation with body fields expected_attempt, expected_plan_version, expected_run_id, reason"
+        in result["next_action"]
+    )

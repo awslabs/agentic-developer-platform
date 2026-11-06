@@ -74,6 +74,18 @@ describe('UnblockOptions (#9691)', () => {
     expect(within(section).getByTestId('unblock-not-now-node_resume')).toHaveTextContent("Node state is 'running'");
   });
 
+  it('shows the API call with its body fields for an option that has no command or dashboard control', () => {
+    const restore: UnblockOption = {
+      code: 'resume_continuation', title: 'Restore the current worker assignment', why: 'The recorded execution belongs to a previous attempt or plan.',
+      effect: 'Restores only the current assignment.', actor: 'owner', applicable: true, preconditions: [], cli: null, ui: null,
+      api: { method: 'POST', path: '/orchestration/nodes/n1/resume-continuation', body_fields: ['expected_attempt', 'expected_plan_version', 'expected_run_id', 'reason'] },
+    };
+    mount({ ...node, unblock_options: [restore] });
+    expect(screen.getByTestId('unblock-option-resume_continuation')).toHaveTextContent(
+      'API: POST /orchestration/nodes/n1/resume-continuation with body fields expected_attempt, expected_plan_version, expected_run_id, reason'
+    );
+  });
+
   it('previews and then accepts exactly the previewed snapshot through the review recovery routes', async () => {
     vi.mocked(getCurrentPlanVersion).mockResolvedValue(3);
     vi.mocked(previewReviewRecovery).mockResolvedValue({ snapshot: 'b'.repeat(64), next_action: 'fresh_codex_review' });

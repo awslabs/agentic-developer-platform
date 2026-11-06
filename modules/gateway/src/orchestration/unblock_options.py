@@ -23,7 +23,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .delivery_progress import DeliveryProgress
 
-RESUMABLE_STATES = ("failed", "halted", "rejected", "awaiting_merge")
+# The server's canonical resumable states (controls._RESUMABLE_STATES); "rejected" is not a node state.
+RESUMABLE_STATES = ("failed", "halted", "rejected_at_gate", "awaiting_merge")
 ATTENTION_STATES = ("failed", "halted", "rejected", "rejected_at_gate")
 REVIEW_RECOVERY_STATES = ("running", "awaiting_merge", "failed")
 
@@ -132,7 +133,7 @@ def _node_resume(*, flow_id: str, node_id: str, state: str) -> UnblockOption:
                 detail=(
                     f"Node state is '{state}'."
                     if resumable
-                    else f"Node state is '{state}'; only a failed, halted, rejected or awaiting-merge node can be resumed."
+                    else f"Node state is '{state}'; only a failed, halted, rejected-at-gate or awaiting-merge node can be resumed."
                 ),
             )
         ],
@@ -226,7 +227,17 @@ def _recover_pr(*, flow_id: str, node_id: str, kind: str, bound_pr: dict | None)
     )
 
 
-def _resume_continuation(*, node_id: str, progress: DeliveryProgress | None) -> UnblockOption:
+def _resume_continuation(*, node_id: str, kind: str, state: str, blockers: set, progress: DeliveryProgress | None) -> UnblockOption:
+    """Restore the current assignment after an engine-recorded outer timeout.
+
+    Applicability follows ``lifecycle_recovery.resume_continuation``: a story whose node
+    is running (same assignment) or failed by an outer timeout; the shared path refuses an
+    expired report assignment outright. What the read model cannot see (the last decision
+    kind, the claim) stays an unknown precondition for the server to check.
+    """
+    is_story = kind == "story"
+    state_ok = state in ("running", "failed")
+    expired = "report_assignment_expired" in blockers
     return UnblockOption(
         code="resume_continuation",
         title="Restore the current worker assignment",
@@ -236,13 +247,32 @@ def _resume_continuation(*, node_id: str, progress: DeliveryProgress | None) -> 
             "mark a worker finished, reset attempts or create a dispatch."
         ),
         actor="owner",
-        applicable=True,
+        applicable=is_story and state_ok and not expired,
         preconditions=[
+            UnblockPrecondition(
+                code="story_node", met=is_story, detail="Story node." if is_story else "Only story nodes carry a worker assignment to restore."
+            ),
+            UnblockPrecondition(
+                code="node_state_current_or_outer_timeout",
+                met=state_ok,
+                detail=(
+                    f"Node state is '{state}'."
+                    if state_ok
+                    else f"Node state is '{state}'; the assignment is restored only for a running node or one failed by an outer timeout."
+                ),
+            ),
+            UnblockPrecondition(
+                code="assignment_not_expired",
+                met=not expired,
+                detail="The worker's report assignment expired; the continuation path refuses it. Resume the node instead once it fails."
+                if expired
+                else "The assignment has not expired.",
+            ),
             UnblockPrecondition(
                 code="assignment_current",
                 met=None,
                 detail="The assignment must still be the current one for this attempt and plan; the server checks this.",
-            )
+            ),
         ],
         cli=None,
         api=UnblockApi(
@@ -250,7 +280,7 @@ def _resume_continuation(*, node_id: str, progress: DeliveryProgress | None) -> 
             path=f"/orchestration/nodes/{node_id}/resume-continuation",
             body_fields=["expected_attempt", "expected_plan_version", "expected_run_id", "reason"],
         ),
-        ui="Flow page → this node → Unblock → Restore assignment",
+        ui=None,
     )
 
 
@@ -422,9 +452,10 @@ def unblock_options(
         options.append(_review_recovery(flow_id=flow_id, node_id=node_id, state=state, progress=progress, bound_pr=bound_pull_request))
     if kind == "story" and (blockers & pr_codes or (state in ATTENTION_STATES and bound_pull_request)):
         options.append(_recover_pr(flow_id=flow_id, node_id=node_id, kind=kind, bound_pr=bound_pull_request))
-    if blockers & {"execution_stale", "ownership_lost", "authority_unverifiable", "report_assignment_expired"} and state in ("running", "ready"):
-        options.append(_resume_continuation(node_id=node_id, progress=progress))
-    if kind != "gate":
+    if blockers & {"execution_stale", "ownership_lost", "authority_unverifiable", "report_assignment_expired"}:
+        options.append(_resume_continuation(node_id=node_id, kind=kind, state=state, blockers=blockers, progress=progress))
+    # Gates are decided while awaiting; a rejected gate is resumed like any other node.
+    if kind != "gate" or state == "rejected_at_gate":
         options.append(_node_resume(flow_id=flow_id, node_id=node_id, state=state))
 
     engine_owned = (

@@ -145,7 +145,12 @@ function OptionList({ node, options }: { node: GraphNode; options: UnblockOption
             <p>{option.effect}</p>
             {option.cli && <CopyCommand command={option.cli} />}
             {option.ui && <p className="mt-1 text-gray-600 dark:text-gray-400">Dashboard: {option.ui}</p>}
-            {!option.cli && !option.ui && option.api && <p className="mt-1 text-gray-600 dark:text-gray-400">API: {option.api.method} {option.api.path}</p>}
+            {!option.cli && !option.ui && option.api && (
+              <p className="mt-1 text-gray-600 dark:text-gray-400">
+                API: {option.api.method} {option.api.path}
+                {option.api.body_fields.length > 0 && <> with body fields {option.api.body_fields.join(', ')}</>}
+              </p>
+            )}
             {option.code === 'review_recovery' && flowId && mayAct && <ReviewRecoveryForm node={node} flowId={flowId} />}
           </li>
         ))}

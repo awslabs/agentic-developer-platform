@@ -406,10 +406,11 @@ def unblock_text(detail):
                 continue
             number += 1
             api = option.get("api") or {}
+            fields = ", ".join(api.get("body_fields") or [])
             how = (
                 option.get("cli")
                 or (f"dashboard: {option['ui']}" if option.get("ui") else None)
-                or (f"API {api.get('method')} {api.get('path')}" if api else "no command")
+                or ((f"API {api.get('method')} {api.get('path')}" + (f" with body fields {fields}" if fields else "")) if api else "no command")
             )
             lines.append(f"    {number}. {option['title']} ({option['actor']}): {how}")
         for option in options:
@@ -2994,8 +2995,9 @@ def review_recovery(args, api):
     run_id = args.run or (runs[-1].get("invocation_id") if runs else None) or node.get("run_id")
     if not run_id:
         raise CliError("No worker run is recorded for this node; pass --run RUN_ID.", "invalid_state", 4)
+    # The plans route answers a list of plan versions; the current one is the non-superseded row.
     plans = api.request("GET", f"{FLOWS}/{segment(flow_id)}/plans")
-    current = [v for v in (plans or {}).get("versions", []) if v.get("superseded_at") is None]
+    current = [v for v in plans if isinstance(v, dict) and v.get("superseded_at") is None] if isinstance(plans, list) else []
     if len(current) != 1 or type(current[0].get("version")) is not int:
         raise CliError("Could not determine the flow's current plan version.", "invalid_response", 5)
     body = {
