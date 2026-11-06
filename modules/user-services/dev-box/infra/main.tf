@@ -239,7 +239,11 @@ resource "aws_iam_role_policy" "guest_gateway" {
         # Owner-scoped host-run reads and inert draft registration for the Dev Box adp CLI (#9485).
         # GET covers products, sources, GitHub status and flow reads; POST is limited to the two
         # draft routes. No gate, execution or amendment route is reachable from a box.
-      "${local.gateway_execute_arn}/GET/agent/crew/orchestration/*", "${local.gateway_execute_arn}/POST/agent/crew/orchestration/flows/drafts", "${local.gateway_execute_arn}/POST/agent/crew/orchestration/flows/drafts/preview"]
+        "${local.gateway_execute_arn}/GET/agent/crew/orchestration/*", "${local.gateway_execute_arn}/POST/agent/crew/orchestration/flows/drafts", "${local.gateway_execute_arn}/POST/agent/crew/orchestration/flows/drafts/preview",
+        # #9640: the verified host run exchanges its proof for the owner's session (mint only; the
+        # session itself is then used against the public API, never through this grant). Owner
+        # decision 2026-11-05: the box CLI acts with the owner's own authority.
+      "${local.gateway_execute_arn}/POST/agent/crew/orchestration/owner-session"]
     }]
   })
   lifecycle {

@@ -224,6 +224,7 @@ def _iam(manifest: dict, outputs: dict, iam) -> None:
                         f"{gateway_arn}/GET/agent/crew/orchestration/*",
                         f"{gateway_arn}/POST/agent/crew/orchestration/flows/drafts",
                         f"{gateway_arn}/POST/agent/crew/orchestration/flows/drafts/preview",
+                        f"{gateway_arn}/POST/agent/crew/orchestration/owner-session",
                     ],
                 }
             ],
