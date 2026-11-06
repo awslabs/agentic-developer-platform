@@ -172,7 +172,8 @@ def canonical_repository_file(archive, directory, selected, request, *, cancelle
                         info.external_attr = int(item["mode"], 8) << 16
                         info.file_size = item["size"]
                         sha256 = hashlib.sha256()
-                        git_sha = hashlib.sha1(b"blob " + str(item["size"]).encode() + b"\0")
+                        # Preserve Git's object-ID format alongside the SHA-256 manifest.
+                        git_sha = hashlib.sha1(b"blob " + str(item["size"]).encode() + b"\0", usedforsecurity=False)
                         size = 0
                         with source.open(inventory[path]) as blob, target.open(info, "w") as captured:
                             while chunk := blob.read(MAX_RANGE_BYTES):

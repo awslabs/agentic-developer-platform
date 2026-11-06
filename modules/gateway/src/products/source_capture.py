@@ -263,7 +263,8 @@ async def github_selected_tree(client, name, headers, commit, request):
             ):
                 raise refused("source_integrity_mismatch", 409)
             data = base64.b64decode(blob["content"].replace("\n", ""), validate=True)
-            if len(data) != item["size"] or hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest() != item["sha"]:
+            # Git's object ID is SHA-1; the captured manifest separately pins SHA-256.
+            if len(data) != item["size"] or hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data, usedforsecurity=False).hexdigest() != item["sha"]:
                 raise refused("source_integrity_mismatch", 409)
             return item, data
 
