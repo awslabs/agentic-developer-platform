@@ -96,4 +96,7 @@ class TestFrontendSmoke:
                 && Number(sessionStorage.getItem('cognito_token_expiry')) > Date.now()""",
             timeout=15000,
         )
+        page.get_by_role("navigation", name="Main navigation", exact=True).wait_for(
+            state="visible", timeout=30000,
+        )
         assert len(page.inner_text("body")) > 50, "Authenticated view should have substantial content"
