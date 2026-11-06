@@ -214,50 +214,12 @@ function buildUseAdp(features: FeatureFlags, perms: JourneyPermissions): Journey
     });
   }
 
-  // Chats are one capability across two current-UI pages; the design groups both
-  // under Agent activity.
-  if (features.chat) {
-    // Two entries, because chats really are two current-UI pages: /chat holds a
-    // conversation, /my-conversations lists past ones. Both mirror `Navigation.tsx`'s gate
-    // exactly — `features.chat` and NO role or permission predicate (#5123). Gating
-    // either more tightly than the current sidebar would silently take chat away
-    // from someone who has it today.
-    work.push({
-      id: 'chats-new',
-      to: '/chat',
-      label: 'Agent chat',
-      description: 'Start a conversation with an agent.',
-      currentUi: true,
-    });
-    work.push({
-      id: 'chats',
-      to: '/my-conversations',
-      // Not "and starting a new chat": this page lists past conversations and
-      // contains no navigation to /chat. Starting one is the entry above.
-      label: 'My conversations',
-      description: 'Your conversations across Claude Code, Codex, Kiro Crew and the web chat, newest first.',
-      currentUi: true,
-    });
-  }
   if (features.orchestration_engine) {
     work.push({
       id: 'flows',
       to: '/flows',
       label: 'Delivery flows',
       description: 'Flow inventory and flow details.',
-      currentUi: true,
-    });
-  }
-  // Issue #5037. Mirrors the sidebar's condition exactly — `features.superplane` and no
-  // role or permission predicate — because the journey model's coverage guard (#5123)
-  // compares this model against Navigation.tsx. A different condition here would show the
-  // destination in one surface and hide it in the other.
-  if (features.superplane) {
-    work.push({
-      id: 'superplane',
-      to: '/superplane',
-      label: 'Superplane',
-      description: 'The Superplane domain app.',
       currentUi: true,
     });
   }
@@ -319,17 +281,6 @@ function buildUseAdp(features: FeatureFlags, perms: JourneyPermissions): Journey
       label: 'Agent Models',
       description: 'Choose the certified model each agent persona uses.',
       currentUi: true,
-    });
-  }
-  if (features.gitlab) {
-    setup.push({
-      id: 'gitlab',
-      to: '/gitlab-launch',
-      label: 'GitLab',
-      description: 'Open the connected GitLab instance.',
-      currentUi: true,
-      // Server-owned path, not a react-router route — see `external` (#5123).
-      external: true,
     });
   }
 
@@ -522,16 +473,6 @@ function buildAdministration(
       label: 'Logs',
       description: 'The logs you are authorized to read.',
       currentUi: true,
-    });
-  }
-  if (features.indexing && perms.isPlatformAdmin) {
-    system.push({
-      id: 'indexing',
-      to: '/admin/indexing',
-      label: 'Indexing status',
-      description: 'Repository indexing status.',
-      currentUi: true,
-      scope: 'platform',
     });
   }
 

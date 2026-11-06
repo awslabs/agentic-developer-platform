@@ -108,9 +108,6 @@ def upgrade(args):
                  '--chat', '--chat-exception', '--dev-box', '--dev-box-only'):
         if flag in flags and flag + ')' not in script.read_text():
             raise ValueError(f'This release does not support {flag}; select a release containing this fix')
-    bootstrap = source / 'platform/scripts/bootstrap.sh'
-    if not args.update and not bootstrap.is_file():
-        raise ValueError('This release does not contain bootstrap.sh for fresh installation')
     receipt = dict(repository=REPOSITORY, release=args.release, release_id=release['id'],
                    source_sha=sha, account_id=identity['Account'], caller_arn=identity['Arn'],
                    environment=args.env, region=args.region,
@@ -146,13 +143,9 @@ def upgrade(args):
             receipt['image_reuse_receipt'] = str(image_receipt)
             save()
             subprocess.run(command, check=True)
-        if not args.update:
-            result = subprocess.run(['bash', str(bootstrap)], cwd=source, env=child_env)
-            if result.returncode:
-                receipt['status'] = 'failed'
-                receipt['failed_stage'] = 'bootstrap'
-                receipt['exit_code'] = result.returncode
-                return result.returncode if result.returncode >= 0 else 128 - result.returncode
+        # deploy-all owns bootstrap after its preflight and administrator gates.
+        # Running bootstrap separately would provision the backend before those
+        # checks, duplicate the stage and bypass its recovery checkpoint.
         result = subprocess.run(['bash', str(script), *flags], cwd=source, env=child_env, umask=0o022)
         receipt['status'] = 'complete' if result.returncode == 0 else 'failed'
         receipt['exit_code'] = result.returncode

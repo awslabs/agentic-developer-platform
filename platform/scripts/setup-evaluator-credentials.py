@@ -163,10 +163,18 @@ def protect_environment(repository, target):
     )
 
 
+def resource_environment(args):
+    return getattr(args, "resource_environment", None) or args.environment
+
+
 def validate_inputs(args, bindings, catalog):
     require(
         SLUG.fullmatch(args.environment),
         "Environment must be a lowercase slug of 1–63 characters",
+    )
+    require(
+        SLUG.fullmatch(resource_environment(args)),
+        "Resource environment must be a lowercase slug of 1–63 characters",
     )
     require(
         re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", args.repository),
@@ -472,8 +480,19 @@ def validate_output_directory(out, target):
     if not out.exists() or not any(out.iterdir()):
         return
     marker = out / "setup-target.json"
+
+    def normalized(value):
+        return {
+            **value,
+            "resource_environment": value.get(
+                "resource_environment", value.get("environment")
+            ),
+        }
+
     require(
-        marker.is_file() and not marker.is_symlink() and read_json(marker) == target,
+        marker.is_file()
+        and not marker.is_symlink()
+        and normalized(read_json(marker)) == normalized(target),
         "Output directory belongs to another setup or has no setup marker; use a new private directory",
     )
     for path in out.iterdir():
@@ -661,6 +680,11 @@ def delete_credentials(args, session, cfg, selected, name, out, target):
     variables = read_json(out / "terraform.tfvars.json")
     original = variables.get("config", {})
     require(
+        (original.get("resource_environment") or original.get("target"))
+        == resource_environment(args),
+        "Saved setup uses a different AWS resource environment",
+    )
+    require(
         all(
             original.get(k) == v
             for k, v in {
@@ -782,6 +806,10 @@ def main(argv=None):
         help="AWS operator profile (otherwise standard AWS credential chain)",
     )
     parser.add_argument(
+        "--resource-environment",
+        help="AWS resource namespace for gateway parameters (defaults to --environment)",
+    )
+    parser.add_argument(
         "--kubeconfig",
         help="Operator access to the target cluster; required for --apply",
     )
@@ -807,6 +835,7 @@ def main(argv=None):
         "account": args.account,
         "repository": args.repository,
         "environment": args.environment,
+        "resource_environment": resource_environment(args),
         "region": cfg["region"],
         "state_bucket": args.state_bucket,
     }
@@ -835,6 +864,7 @@ def main(argv=None):
             "region": cfg["region"],
             "repository": args.repository,
             "target": args.environment,
+            "resource_environment": resource_environment(args),
             "prefix": name,
             "bucket": cfg["state_bucket"],
             "cluster": selected["cluster"],

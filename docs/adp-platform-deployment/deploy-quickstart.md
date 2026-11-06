@@ -77,6 +77,12 @@ Fresh installs use an [operator-selected administrator](bootstrap-administrator.
 and a Cognito temporary-password invitation. Portable releases do not create
 shared test accounts. Updates preserve existing administrator configuration.
 
+Release upgrades also retain the target's chat and assistant UI enablement and
+model-root bindings. For older releases that omitted these inputs from their
+saved configuration, the upgrader recovers the target's Terraform-managed
+parameters. Fresh installations keep the module defaults until those settings
+are configured for the account.
+
 Both paths build from the selected release's source in the target account;
 they do not consume prebuilt GitHub release assets. The original checkout stays
 untouched. The printed working directory contains the deployment journal and a

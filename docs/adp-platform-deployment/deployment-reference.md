@@ -1369,6 +1369,13 @@ Items marked *(fixed on `main`)* only bite on older checkouts.
 
 ## Teardown
 
+Installation-owned evaluator smoke fixtures have a separate state owner. Use
+`platform/scripts/undeploy.sh --evaluator-fixtures --help` to prepare a private
+delete-only plan for the exact evaluator target, review it, and repeat with
+`--apply`. This checks fixture IAM identities, security-group ownership and no
+attached network interfaces before deletion; shared evaluator evidence and
+credentials retain their separate cleanup policy.
+
 ### Primary: `undeploy.sh` (self-managed)
 
 ```bash
@@ -1420,6 +1427,18 @@ gateway's CloudFront distribution and VPC origin are removed before its ingress.
 `--skip` and `--from` are refused if an omitted deployed consumer
 still requires a selected dependency. `--bootstrap` refuses to delete a backend
 that still tracks resources, including intentionally retained credentials.
+
+Before removing the Superplane control plane, webhook, gateway or platform,
+the script also discovers separately managed Superplane workspace, reader,
+runtime, provider and foundation states in the selected environment. Nonempty
+states stop core teardown before any deletion and are recorded in the private
+`superplane-auxiliary-inventory.json`. Remove those resources through their
+app-owned lifecycle scripts in dependency order, then repeat the preview. This
+check also refuses unfamiliar Superplane state owners; it never discards state
+or treats core module deletion as a complete workspace reset.
+The launcher exposes app-owned preparation, quiesce and apply commands; follow
+[Superplane decommissioning](../../modules/domain-apps/superplane/scripts/TEARDOWN.md)
+for their scope and dependency order.
 
 Teardown empties only buckets and repositories in its reviewed deletion plans.
 It also removes service-created log groups tied to recorded Lambda, CodeBuild,

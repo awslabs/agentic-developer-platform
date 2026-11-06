@@ -21,6 +21,8 @@ output "release_configuration" {
     enable_lambda_reserved_concurrency           = var.enable_lambda_reserved_concurrency
     enable_mantle_passthrough                    = var.enable_mantle_passthrough
     enable_task_api_route                        = var.enable_task_api_route
+    feature_chat_enabled                         = var.feature_chat_enabled
+    feature_assistant_ui_enabled                 = var.feature_assistant_ui_enabled
     github_auth_allow_open_signup                = var.github_auth_allow_open_signup
     github_auth_allowed_orgs                     = var.github_auth_allowed_orgs
     github_auth_allowlist_mode                   = var.github_auth_allowlist_mode
@@ -37,6 +39,7 @@ output "release_configuration" {
     model_probe_model_allowlist                  = var.model_probe_model_allowlist
     model_probe_evidence_ttl_hours               = var.model_probe_evidence_ttl_hours
     native_credentials_enabled                   = var.native_credentials_enabled
+    model_root_bindings                          = var.model_root_bindings
     chat_model_policy_posture                    = var.chat_model_policy_posture
     rds_allocated_storage                        = var.rds_allocated_storage
     rds_instance_class                           = var.rds_instance_class

@@ -36,6 +36,11 @@ Never bootstrap with the evaluator role or from a pull-request job.
 Provide:
 
 - The expected AWS account and operator profile, repository, and target environment.
+- The AWS resource environment when it differs from the GitHub target name.
+  Pass `--resource-environment` to select gateway SSM paths. For example, a
+  GitHub target named `staging` can test resources named `dev`; use
+  `--environment staging --resource-environment dev`. OIDC trust continues to
+  use `staging`. Omitting the option retains the target name as the namespace.
 - An existing private Terraform backend bucket owned by the target account, in
   the target region. Setup uses a separate repository/environment-specific key
   and S3 state locking; it does not reuse platform deployment state.
@@ -105,6 +110,7 @@ Set these shell variables from private operator configuration:
 python3 platform/scripts/setup-evaluator-credentials.py \
   --profile "$AWS_PROFILE" --account "$TARGET_ACCOUNT" \
   --repository "$GITHUB_REPOSITORY" --environment "$TARGET_ENVIRONMENT" \
+  --resource-environment "$RESOURCE_ENVIRONMENT" \
   --bindings "$PRIVATE_BINDINGS" --catalog "$PRIVATE_CATALOG" \
   --state-bucket "$TERRAFORM_STATE_BUCKET" --output-dir "$PRIVATE_SETUP_DIR"
 ```
@@ -151,6 +157,7 @@ Preview with the same private arguments used for setup:
 python3 platform/scripts/setup-evaluator-credentials.py \
   --profile "$AWS_PROFILE" --account "$TARGET_ACCOUNT" \
   --repository "$GITHUB_REPOSITORY" --environment "$TARGET_ENVIRONMENT" \
+  --resource-environment "$RESOURCE_ENVIRONMENT" \
   --bindings "$PRIVATE_BINDINGS" --catalog "$PRIVATE_CATALOG" \
   --state-bucket "$TERRAFORM_STATE_BUCKET" --output-dir "$PRIVATE_SETUP_DIR" \
   --kubeconfig "$OPERATOR_KUBECONFIG" --delete
@@ -182,6 +189,8 @@ This removes evaluator access, not retained data. Storage and KMS charges may
 continue. There is no evidence-purge option. Keep the private directory and
 backend state for recovery and audit. To reinstall credentials, rerun the normal
 setup command with `--apply`; it reuses the retained bucket and key.
+Keep the same resource-environment selection for setup, deletion and recovery.
+An existing private directory cannot be retargeted to another resource namespace.
 
 For commissioning a new environment after setup, use the [new environment E2E smoke pack](new-environment-smoke.md). It groups existing tests and accepts explicit target, resource environment, region and gateway release inputs.
 

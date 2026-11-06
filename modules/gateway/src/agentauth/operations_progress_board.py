@@ -158,7 +158,8 @@ async def verify_progress_board(provider, entry, *, head, issue):
         raise OperationRefusedError("inherited progress board blob is unavailable or exceeds 256 KiB")
     try:
         raw = base64.b64decode(blob["content"].encode("ascii").translate(None, b" \t\r\n"), validate=True)
-        digest = hashlib.sha1(b"blob " + str(len(raw)).encode("ascii") + b"\0" + raw).hexdigest()
+        # Match the Git object ID returned by the authenticated repository API.
+        digest = hashlib.sha1(b"blob " + str(len(raw)).encode("ascii") + b"\0" + raw, usedforsecurity=False).hexdigest()
         if len(raw) != blob["size"] or digest != tree_sha:
             raise ValueError("blob integrity")
         value = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object, parse_constant=invalid_constant)

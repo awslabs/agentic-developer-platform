@@ -1,21 +1,10 @@
-/**
- * Tests for Navigation component — Issues #3590, #3773.
- *
- * Verifies: GitLab link is feature-gated behind FEATURE_GITLAB_ENABLED
- * (fail-closed). When enabled, renders as a plain <a> tag (not NavLink),
- * with href="/gitlab-launch" so the fallback resumes ADP authentication.
- */
+/** Navigation visibility and permission gates. */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { Navigation } from '@/components/Navigation';
 import { Permission } from '@/types';
-
-// Mock auth service — getAccessToken returns null by default (no SSO redirect)
-vi.mock('@/services/auth', () => ({
-  getAccessToken: () => null,
-}));
 
 // Mock usePermissions — defaults to a basic authenticated user (no admin roles).
 // Individual tests override the role predicates via mockPermissions.
@@ -107,87 +96,15 @@ describe('Navigation', () => {
     });
   });
 
-  describe('GitLab link (feature-gated, Issue #3773)', () => {
-    it('does NOT render when features.gitlab is false (fail-closed default)', () => {
+  describe('Release navigation', () => {
+    it.each([false, true])('hides deferred destinations even with their flags set to %s', (enabled) => {
+      mockUseFeatures.mockReturnValue({ chat: enabled, gitlab: enabled, indexing: enabled, superplane: enabled });
+      mockUsePermissions.mockReturnValue(permissions({ isPlatformAdmin: () => true }));
       renderNavigation();
-
-      expect(screen.queryByText('GitLab')).not.toBeInTheDocument();
-    });
-
-    it('renders when features.gitlab is true', () => {
-      mockUseFeatures.mockReturnValue({
-        chat: true,
-        knowledge: true,
-        indexing: true,
-        connections: true,
-        credentials: true,
-        system_dashboard: true,
-        logs: true,
-        gitlab: true,
-      });
-
-      renderNavigation();
-
-      const gitlabLink = screen.getByText('GitLab');
-      expect(gitlabLink).toBeInTheDocument();
-    });
-
-    it('uses a plain <a> tag, not a NavLink (full page navigation)', () => {
-      mockUseFeatures.mockReturnValue({
-        chat: true,
-        knowledge: true,
-        indexing: true,
-        connections: true,
-        credentials: true,
-        system_dashboard: true,
-        logs: true,
-        gitlab: true,
-      });
-
-      renderNavigation();
-
-      const gitlabLink = screen.getByText('GitLab').closest('a');
-      expect(gitlabLink).not.toBeNull();
-      expect(gitlabLink!.tagName).toBe('A');
-      // NavLink renders with data-discover attribute; plain <a> does not
-      expect(gitlabLink!.getAttribute('data-discover')).toBeNull();
-    });
-
-    it('uses the ADP login handoff path', () => {
-      mockUseFeatures.mockReturnValue({
-        chat: true,
-        knowledge: true,
-        indexing: true,
-        connections: true,
-        credentials: true,
-        system_dashboard: true,
-        logs: true,
-        gitlab: true,
-      });
-
-      renderNavigation();
-
-      const gitlabLink = screen.getByText('GitLab').closest('a');
-      expect(gitlabLink).toHaveAttribute('href', '/gitlab-launch');
-    });
-
-    it('displays the fox emoji icon when enabled', () => {
-      mockUseFeatures.mockReturnValue({
-        chat: true,
-        knowledge: true,
-        indexing: true,
-        connections: true,
-        credentials: true,
-        system_dashboard: true,
-        logs: true,
-        gitlab: true,
-      });
-
-      renderNavigation();
-
-      const gitlabLink = screen.getByText('GitLab').closest('a');
-      expect(gitlabLink).not.toBeNull();
-      expect(gitlabLink!.textContent).toContain('🦊');
+      for (const label of ['Agent Chat', 'My conversations', 'GitLab', 'Indexing Status', 'Superplane']) {
+        expect(screen.queryByRole('link', { name: label })).not.toBeInTheDocument();
+      }
+      expect(screen.getByRole('link', { name: 'Dashboard' })).toBeInTheDocument();
     });
   });
 
@@ -307,7 +224,7 @@ describe('optional menu entries', () => {
     mockUsePermissions.mockReturnValue(permissions({ isPlatformAdmin: () => true }));
     mockUseFeatures.mockReturnValue({ tenant_org_links: enabled, knowledge: enabled, indexing: enabled });
     renderNavigation();
-    for (const label of ['Tenant Org Links', 'Context', 'Indexing Status']) {
+    for (const label of ['Tenant Org Links', 'Context']) {
       if (enabled) expect(screen.getByText(label)).toBeInTheDocument();
       else expect(screen.queryByText(label)).not.toBeInTheDocument();
     }

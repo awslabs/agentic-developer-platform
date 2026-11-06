@@ -389,8 +389,9 @@ def test_environment_variable_takes_precedence_over_repository_variable(monkeypa
 @pytest.mark.parametrize(
     "apply,destructive", [(False, False), (True, False), (True, True)]
 )
+@pytest.mark.parametrize("resource_namespace", [None, "dev"])
 def test_complete_setup_orders_access_before_secret_publication(
-    inputs, tmp_path, monkeypatch, apply, destructive
+    inputs, tmp_path, monkeypatch, apply, destructive, resource_namespace
 ):
     import sys
 
@@ -472,6 +473,8 @@ def test_complete_setup_orders_access_before_secret_publication(
     ]
     if apply:
         argv += ["--apply", "--kubeconfig", str(tmp_path / "kubeconfig")]
+    if resource_namespace:
+        argv += ["--resource-environment", resource_namespace]
     previous_umask = __import__("os").umask(0o077)
     try:
         if destructive:
@@ -486,6 +489,9 @@ def test_complete_setup_orders_access_before_secret_publication(
         __import__("os").umask(previous_umask)
     assert (out / "bindings.json").stat().st_mode & 0o777 == 0o600
     assert out.stat().st_mode & 0o777 == 0o700
+    variables = json.loads((out / "terraform.tfvars.json").read_text())["config"]
+    assert variables["target"] == args.environment
+    assert variables["resource_environment"] == (resource_namespace or args.environment)
     if not apply:
         assert commands == []
         return
@@ -512,6 +518,21 @@ def test_output_directory_cannot_retarget_or_load_unrelated_terraform(tmp_path):
     setup.validate_output_directory(tmp_path, target)
     with pytest.raises(setup.SetupError, match="another setup"):
         setup.validate_output_directory(tmp_path, {**target, "account": "999900001111"})
+    setup.validate_output_directory(
+        tmp_path, {**target, "resource_environment": "staging"}
+    )
+    with pytest.raises(setup.SetupError, match="another setup"):
+        setup.validate_output_directory(
+            tmp_path, {**target, "resource_environment": "dev"}
+        )
+
+
+@pytest.mark.parametrize("namespace", ["../dev", "/dev", "dev/gateway", "Prod"])
+def test_rejects_invalid_resource_namespace(inputs, namespace):
+    args, bindings, catalog = inputs
+    args.resource_environment = namespace
+    with pytest.raises(setup.SetupError, match="Resource environment"):
+        setup.validate_inputs(args, bindings, catalog)
 
 
 def test_tightens_unrestricted_environment_without_removing_reviewers(monkeypatch):

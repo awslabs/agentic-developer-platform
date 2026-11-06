@@ -142,6 +142,7 @@ def parse_model_card(content: bytes, model_id: str, templates: tuple[RateRow, ..
         geography_map = {
             "In-Region": ("in_region",),
             "Mantle in-Region": ("in_region",),
+            "In-Region (bedrock-mantle)": ("in_region",),
             "US Geo CRIS": ("geo_cris",),
             "Geo CRIS": ("geo_cris",),
             "Global CRIS": ("global_cris",),
@@ -158,7 +159,10 @@ def parse_model_card(content: bytes, model_id: str, templates: tuple[RateRow, ..
         if geographies is None:
             raise SourceValidationError(f"unrecognized inference option {cells[0]!r}")
         if scope == "govcloud":
-            if geographies != ("in_region",):
+            # GovCloud cards publish Mantle and Geo CRIS separately. The
+            # reviewed manifest has one GovCloud price per endpoint/context;
+            # _insert rejects the source if these rows disagree on any rate.
+            if geographies not in (("in_region",), ("geo_cris",)):
                 raise SourceValidationError("unrecognized GovCloud inference mode")
             geographies = ("govcloud",)
         input_rate, write, read, output = map(_money, cells[1:])

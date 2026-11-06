@@ -14,24 +14,29 @@ mock_provider "aws" {
 }
 override_data {
   target = data.aws_ssm_parameter.gateway_internal_invoke_url
-  values = { value = "https://abc123.execute-api.us-east-1.amazonaws.com/staging" }
+  values = { value = "https://abc123.execute-api.us-east-1.amazonaws.com/dev" }
 }
 override_data {
   target = data.aws_ssm_parameter.agent_registry_table
-  values = { value = "adp-staging-agent-registry" }
+  values = { value = "adp-dev-agent-registry" }
 }
 variables {
   config = {
-    account         = "000000000101", region = "us-east-1", repository = "example/adp", target = "staging",
-    prefix          = "adp-eval-staging-test", bucket = "adp-eval-staging-test-000000000101",
-    cluster         = "adp-dev-eks-cluster", namespace = "adp-gateway", image_repository = "adp-gateway",
-    subnet          = "subnet-00000000000000001", security_group = "sg-00000000000000001",
-    user_pool       = "us-east-1_Example001", fixture_arn = "arn:aws:secretsmanager:us-east-1:000000000101:secret:adp/dev/gateway/test-admin-credentials-AbCdEf",
-    fixture_kms_arn = "", instance_type = "t3.small", destination_roles = [], create_oidc = true
+    account              = "000000000101", region = "us-east-1", repository = "example/adp", target = "staging",
+    resource_environment = "dev",
+    prefix               = "adp-eval-staging-test", bucket = "adp-eval-staging-test-000000000101",
+    cluster              = "adp-dev-eks-cluster", namespace = "adp-gateway", image_repository = "adp-gateway",
+    subnet               = "subnet-00000000000000001", security_group = "sg-00000000000000001",
+    user_pool            = "us-east-1_Example001", fixture_arn = "arn:aws:secretsmanager:us-east-1:000000000101:secret:adp/dev/gateway/test-admin-credentials-AbCdEf",
+    fixture_kms_arn      = "", instance_type = "t3.small", destination_roles = [], create_oidc = true
   }
 }
 run "scoped_identity_and_lifecycle" {
   command = apply
+  assert {
+    condition     = data.aws_ssm_parameter.gateway_internal_invoke_url[0].name == "/adp/dev/gateway/apigw-invoke-url" && data.aws_ssm_parameter.agent_registry_table[0].name == "/adp/dev/gateway/agent-registry-table"
+    error_message = "Gateway parameters must use the AWS resource namespace independently of the GitHub target."
+  }
   assert {
     condition     = jsondecode(aws_iam_role.evaluator[0].assume_role_policy).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:sub"] == "repo:example/adp:environment:staging" && length(jsondecode(aws_iam_role.evaluator[0].assume_role_policy).Statement) == 1
     error_message = "Only the selected protected GitHub environment may assume the evaluator."
@@ -59,7 +64,7 @@ run "scoped_identity_and_lifecycle" {
   assert {
     condition = jsondecode(aws_iam_role_policy.product_retire[0].policy).Statement == [{
       Effect   = "Allow", Action = ["execute-api:Invoke"],
-      Resource = "arn:aws:execute-api:us-east-1:000000000101:abc123/staging/POST/internal/v1/product-evaluation/retire"
+      Resource = "arn:aws:execute-api:us-east-1:000000000101:abc123/dev/POST/internal/v1/product-evaluation/retire"
     }] && length([for statement in jsondecode(aws_iam_role_policy.evaluator[0].policy).Statement : statement if contains(statement.Action, "execute-api:Invoke")]) == 0
     error_message = "Only the instance can invoke the exact protected Product retirement method."
   }
@@ -124,5 +129,16 @@ run "restore_credentials" {
   assert {
     condition     = length(aws_iam_role.evaluator) == 1 && length(aws_eks_access_entry.evaluator) == 1
     error_message = "Setup must support reinstalling credentials over retained evidence."
+  }
+}
+
+run "legacy_resource_namespace_follows_target" {
+  command = plan
+  variables {
+    config = merge(var.config, { resource_environment = null })
+  }
+  assert {
+    condition     = data.aws_ssm_parameter.gateway_internal_invoke_url[0].name == "/adp/staging/gateway/apigw-invoke-url" && data.aws_ssm_parameter.agent_registry_table[0].name == "/adp/staging/gateway/agent-registry-table"
+    error_message = "Existing evaluator inputs must retain their original namespace when the option is absent."
   }
 }

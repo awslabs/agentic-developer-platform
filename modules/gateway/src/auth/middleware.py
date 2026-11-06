@@ -14,7 +14,6 @@ Issue #119: Unified Cognito JWT Auth
 """
 
 import logging
-from datetime import UTC, datetime
 
 import jwt
 from fastapi import Depends, HTTPException, Request
@@ -680,40 +679,15 @@ async def validate_cognito_jwt(authorization: str) -> TokenContext:
 
 
 def _cognito_claims_to_context(claims: CognitoTokenClaims) -> TokenContext:
+    """Use the same verified Cognito identity on proxy and dependency paths.
+
+    Cognito fills a missing username with sub. Service aliases are keyed by
+    client_id, so that fallback must never select the machine's identity.
     """
-    Convert Cognito token claims to TokenContext.
+    from .dependencies import _cognito_claims_to_context as claims_to_context
+    from .dependencies import _stamp_trusted_alias_source
 
-    Issue #119: Supports both human and service account tokens.
-
-    Args:
-        claims: Validated Cognito token claims
-
-    Returns:
-        TokenContext: Token context for authorization decisions
-    """
-    # Determine account type from custom claim
-    account_type = claims.account_type or "human"
-
-    # Determine if user is admin based on role or groups
-    is_admin = (
-        claims.role == "platform_admin" or claims.role == "admin" or "admins" in claims.cognito_groups or "platform-admins" in claims.cognito_groups
-    )
-
-    # For service accounts, use client_id as user_id
-    user_id = claims.sub
-    if account_type == "service" and not claims.username:
-        user_id = claims.client_id or claims.sub
-
-    context = TokenContext(
-        user_id=user_id,
-        org_id=claims.org_id or "",
-        team_id=claims.team_id or "",
-        department_id=claims.department_id or "",
-        account_type=account_type,
-        cognito_username=claims.username or "",
-        is_admin=is_admin,
-        expires_at=datetime.fromtimestamp(claims.exp, UTC),
-    )
+    context = _stamp_trusted_alias_source(claims_to_context(claims))
     context._authenticated_subject_id = claims.sub
     return context
 

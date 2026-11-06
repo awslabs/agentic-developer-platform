@@ -11,7 +11,8 @@ from hashlib import sha1, sha256
 
 
 def _git_object(kind: bytes, contents: bytes) -> bytes:
-    return sha1(kind + b" " + str(len(contents)).encode() + b"\0" + contents).digest()
+    # Git object IDs use the repository's SHA-1 wire format; patches use SHA-256.
+    return sha1(kind + b" " + str(len(contents)).encode() + b"\0" + contents, usedforsecurity=False).digest()
 
 
 def _file_tree(files: dict[str, bytes], modes: dict[str, str] | None = None) -> str:
