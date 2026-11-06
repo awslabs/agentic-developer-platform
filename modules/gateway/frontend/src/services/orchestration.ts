@@ -206,6 +206,40 @@ export async function getGatePlanPreview(flowId: string, gateId?: string): Promi
   return gateId ? { ...current[0], execution: await apiClient.get<GateExecutionPreview>(`/orchestration/gates/${encodeURIComponent(gateId)}/execution-preview`) } : current[0];
 }
 
+/** #9691: the revision-bound review recovery the dashboard's unblock option drives. */
+export interface ReviewRecoveryRequest {
+  expected_attempt: number;
+  expected_plan_version: number;
+  expected_run_id: string;
+  expected_head_sha: string;
+  reason: string;
+  expected_snapshot?: string;
+}
+export interface ReviewRecoveryPreview {
+  snapshot: string;
+  next_action?: string;
+  attempts_preserved?: boolean;
+  receipts_preserved?: boolean;
+  accepted?: boolean;
+  created?: boolean;
+  decision_id?: string;
+}
+
+export async function previewReviewRecovery(nodeId: string, body: ReviewRecoveryRequest): Promise<ReviewRecoveryPreview> {
+  return apiClient.post<ReviewRecoveryPreview>(`/orchestration/nodes/${encodeURIComponent(nodeId)}/review-recovery/preview`, body);
+}
+
+export async function acceptReviewRecovery(nodeId: string, body: ReviewRecoveryRequest): Promise<ReviewRecoveryPreview> {
+  return apiClient.post<ReviewRecoveryPreview>(`/orchestration/nodes/${encodeURIComponent(nodeId)}/review-recovery/accept`, body);
+}
+
+/** The flow's current (non-superseded) accepted plan version, or null when it cannot be read. */
+export async function getCurrentPlanVersion(flowId: string): Promise<number | null> {
+  const plans = await apiClient.get<Array<{ version?: number; superseded_at?: string | null }>>(`/orchestration/flows/${encodeURIComponent(flowId)}/plans`);
+  const current = Array.isArray(plans) ? plans.filter(plan => plan?.superseded_at === null) : [];
+  return current.length === 1 && typeof current[0].version === 'number' ? current[0].version : null;
+}
+
 /**
  * Resume a stalled (`failed`) or halted node back to `ready` (AC-9).
  *

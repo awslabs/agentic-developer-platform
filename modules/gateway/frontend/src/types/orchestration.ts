@@ -285,6 +285,31 @@ export interface StoryRunInsight {
   failure: { code: string; detail: string; responsible: string; next_action: string; exit_code: number | null; report_available: boolean; report_text?: string | null; reported_blocker?: string | null; suggested_fix?: string | null } | null;
 }
 
+/** #9691: one thing a person can do about a node that stopped moving; computed server-side. */
+export interface UnblockPrecondition {
+  code: string;
+  met: boolean | null;
+  detail: string;
+}
+export interface UnblockApi {
+  method: 'GET' | 'POST';
+  path: string;
+  body_fields: string[];
+  preview_path?: string | null;
+}
+export interface UnblockOption {
+  code: string;
+  title: string;
+  why: string;
+  effect: string;
+  actor: 'owner' | 'platform_admin' | 'engine';
+  applicable: boolean;
+  preconditions: UnblockPrecondition[];
+  cli?: string | null;
+  api?: UnblockApi | null;
+  ui?: string | null;
+}
+
 export interface GraphNode {
   evaluation_waiver?: {
     decision_id: string;
@@ -337,6 +362,7 @@ export interface GraphNode {
     state: 'active' | 'superseded';
   } | null;
   binding_hold?: string | null;
+  unblock_options?: UnblockOption[];
   delivery_progress?: DeliveryProgress | null;
   run_insight?: StoryRunInsight | null;
   configuration_problem?: string | null;

@@ -193,6 +193,14 @@ async def test_bounded_lineage_queries_cover_rows_chips_waves_and_graph(session,
     assert sum(body["status_counts"].values()) == 20
     graph_story = next(node for node in graph.json()["nodes"] if node["id"] == story.id)
     assert graph_story["display_state"] == "stalled"
+    # #9691: a stalled node names what a person can do, computed from the same read model.
+    options = {option["code"]: option for option in graph_story["unblock_options"]}
+    # The fixture's flow is paused and its execution is stale for the current attempt.
+    assert options["flow_resume"]["applicable"] is True
+    assert options["resume_continuation"]["api"]["path"] == f"/orchestration/nodes/{story.id}/resume-continuation"
+    assert options["resume_continuation"]["why"].startswith("The recorded execution belongs to a previous attempt")
+    assert options["node_resume"]["applicable"] is False and "'running'" in options["node_resume"]["preconditions"][0]["detail"]
+    assert all(not node["unblock_options"] for node in graph.json()["nodes"] if node["id"] != story.id and node["state"] in {"pending", "passed"})
     graph_lineage = lineage_statements(statements)[len(list_lineage) :]
     assert 0 < len(list_lineage) <= 8, list_lineage
     assert 0 < len(graph_lineage) <= 8, graph_lineage

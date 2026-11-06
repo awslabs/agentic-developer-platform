@@ -139,6 +139,7 @@ from src.shared.schemas.auth import TokenContext
 
 from .delivery_progress import DeliveryProgress, current_executions, is_preserved_execution, node_progress, with_runtime_budget_wait
 from .story_run_insights import StoryRunInsight, budget_failure_insight, current_story_run_insights
+from .unblock_options import UnblockOption, unblock_options
 
 logger = logging.getLogger("bedrockgateway.orchestration")
 
@@ -1560,6 +1561,10 @@ class GraphNodeResponse(BaseModel):
     # generic message — so this never claims a binding exists where one does not.
     bound_pull_request: dict | None = None
     binding_hold: str | None = None
+    # #9691: what a person can do about a node that stopped moving, computed from the
+    # fields above so the dashboard, the CLI and the engine never disagree. Empty when
+    # nothing needs attention.
+    unblock_options: list[UnblockOption] = Field(default_factory=list)
     evaluation_waiver: dict | None = None
     cost: NodeCostResponse
     created_at: str
@@ -2294,6 +2299,20 @@ async def _flow_graph_core(
                 graph_nodes[-1].display_state = "stalled"
             if graph_nodes[-1].delivery_progress.stage in {"awaiting_gate", "evidence_wait", "admission"}:
                 graph_nodes[-1].configuration_problem = None
+        # #9691: after every adjustment above, so the options match what the reader sees.
+        latest = graph_nodes[-1]
+        latest.unblock_options = unblock_options(
+            flow_id=flow.id,
+            node_id=latest.id,
+            kind=latest.kind,
+            state=latest.state,
+            display_state=latest.display_state,
+            stalled=latest.stalled,
+            progress=latest.delivery_progress,
+            bound_pull_request=latest.bound_pull_request,
+            execution_paused=flow.execution_paused,
+            issue_url=latest.issue_url,
+        )
 
     response = FlowGraphResponse(
         flow_id=flow.id,

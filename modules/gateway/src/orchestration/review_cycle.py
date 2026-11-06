@@ -93,7 +93,13 @@ def block(reason: str, code: BlockCode = BlockCode.DEPENDENCY_UNSATISFIED) -> Bl
             "The PR is merged but a required repository check on the merged head failed or is missing. "
             "Repair or rerun the checks on that head; the engine re-verifies and records delivery once they pass."
         ),
-    }.get(reason, f"Resolve review cycle condition: {reason}")
+        # #9691: the one condition owners hit most. The node's unblock options name the two
+        # actions (re-review the current head, or bind the reviewed head) with exact commands.
+        "continuation_attempts_exhausted": (
+            "The review and repair cycle used up its allowed attempts without a verified review of the current "
+            "pull request head. Re-review the current head or bind the reviewed head; see the node's unblock options."
+        ),
+    }.get(reason, f"The engine stopped on '{reason}'. The node's unblock options list what you can do; if none applies, report the code.")
     return BlockRecord(
         code=code,
         owner="engine" if reason in {"worker_dispatch_unpublished", "worker_start_pending"} else "orchestration-owner",
