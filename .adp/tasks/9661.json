@@ -1,0 +1,251 @@
+{
+  "version": 2,
+  "issue": 9661,
+  "updated_at": "2026-11-06T13:21:55.308Z",
+  "node_address": "adp-9658/epic-9658/w2/story-calibration",
+  "flow_id": "276a50d5-2baa-4a9d-b9b9-2bb4cccbe287",
+  "scope_hash": "6f4b302624db545abd642a8654c231a98c233c2821ff810f615cb1a28a9ba925",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Create a balanced, explainable set of routing examples",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "P2",
+      "title": "Fit a usable confidence map to the three choices",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "P3",
+      "title": "Measure routing accuracy on unseen, balanced requests",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "P4",
+      "title": "Prevent remote predictions from replacing calibrated holdout results",
+      "status": "in_progress",
+      "taskIds": [
+        "F1"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Author 30–50 varied coding requests with rubric-based tier labels and rationales",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/smart-gateway/endpoint/eval/model_routing_eval.jsonl"
+      ],
+      "note": "Prior completion retained; dataset unchanged and structural tests pass.",
+      "planStep": {
+        "id": "P1",
+        "title": "Create a balanced, explainable set of routing examples"
+      },
+      "commits": [
+        "e5016fc"
+      ],
+      "started_at": "2026-11-06T12:54:40.401Z",
+      "finished_at": "2026-11-06T12:57:19.019Z",
+      "run_id": "orch:51c7b65f-4116-5f34-87f0-c5f3fe810924",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; dataset unchanged and structural tests pass."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run unit checks for row count, tier coverage, rationale, and wire-question validity",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/smart-gateway/endpoint/tests/test_eval_set.py"
+      ],
+      "note": "Checks rerun successfully in the full endpoint suite.",
+      "planStep": {
+        "id": "P1",
+        "title": "Create a balanced, explainable set of routing examples"
+      },
+      "started_at": "2026-11-06T12:57:19.019Z",
+      "finished_at": "2026-11-06T12:57:19.019Z",
+      "run_id": "orch:51c7b65f-4116-5f34-87f0-c5f3fe810924",
+      "attempt": 1,
+      "checkpoint_note": "Checks rerun successfully in the full endpoint suite."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Define three described Choice options and commit von’s calibration output",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/smart-gateway/endpoint/eval/choice_schema.json",
+        "modules/smart-gateway/endpoint/eval/calibrated/marker_calibration.json",
+        "modules/smart-gateway/endpoint/eval/README.md"
+      ],
+      "note": "Prior completion retained; schema and artifact unchanged. README now documents local-only enforcement.",
+      "planStep": {
+        "id": "P2",
+        "title": "Fit a usable confidence map to the three choices"
+      },
+      "commits": [
+        "0d473cd"
+      ],
+      "started_at": "2026-11-06T12:57:19.019Z",
+      "finished_at": "2026-11-06T13:03:22.613Z",
+      "run_id": "orch:51c7b65f-4116-5f34-87f0-c5f3fe810924",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; schema and artifact unchanged. README now documents local-only enforcement."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run von calibrate on training rows and verify its artifact and three-choice schema",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/smart-gateway/endpoint/tests/test_eval_set.py",
+        "modules/smart-gateway/endpoint/eval/calibrated/marker_calibration.json"
+      ],
+      "note": "Prior completion retained. Artifact/schema structural checks rerun successfully; calibration execution and backend loading were not repeated.",
+      "planStep": {
+        "id": "P2",
+        "title": "Fit a usable confidence map to the three choices"
+      },
+      "started_at": "2026-11-06T13:03:22.613Z",
+      "finished_at": "2026-11-06T13:03:22.613Z",
+      "run_id": "orch:51c7b65f-4116-5f34-87f0-c5f3fe810924",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. Artifact/schema structural checks rerun successfully; calibration execution and backend loading were not repeated."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Reserve labeled examples outside calibration for an independent accuracy check",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/smart-gateway/endpoint/eval/evaluate_holdout.py",
+        "modules/smart-gateway/endpoint/eval/holdout_report.json",
+        "modules/smart-gateway/endpoint/eval/README.md"
+      ],
+      "note": "Split unchanged; balance and separation checks pass.",
+      "planStep": {
+        "id": "P3",
+        "title": "Measure routing accuracy on unseen, balanced requests"
+      },
+      "commits": [
+        "7be3417"
+      ],
+      "started_at": "2026-11-06T13:03:22.613Z",
+      "finished_at": "2026-11-06T13:07:28.606Z",
+      "run_id": "orch:51c7b65f-4116-5f34-87f0-c5f3fe810924",
+      "attempt": 1,
+      "checkpoint_note": "Split unchanged; balance and separation checks pass."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run CPU inference on held-out requests and disclose accuracy and tier distribution",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/smart-gateway/endpoint/eval/holdout_report.json",
+        "modules/smart-gateway/endpoint/tests/test_eval_set.py"
+      ],
+      "note": "Prior completion retained. Committed 8/9 report unchanged; consistency checks pass. Real-model inference was not repeated.",
+      "planStep": {
+        "id": "P3",
+        "title": "Measure routing accuracy on unseen, balanced requests"
+      },
+      "started_at": "2026-11-06T13:07:28.606Z",
+      "finished_at": "2026-11-06T13:07:28.606Z",
+      "run_id": "orch:51c7b65f-4116-5f34-87f0-c5f3fe810924",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. Committed 8/9 report unchanged; consistency checks pass. Real-model inference was not repeated."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run negative unit checks rejecting undersized or tier-skewed eval splits",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/smart-gateway/endpoint/tests/test_eval_set.py"
+      ],
+      "note": "Negative split checks rerun successfully.",
+      "planStep": {
+        "id": "P3",
+        "title": "Measure routing accuracy on unseen, balanced requests"
+      },
+      "started_at": "2026-11-06T13:07:28.606Z",
+      "finished_at": "2026-11-06T13:07:28.606Z",
+      "run_id": "orch:51c7b65f-4116-5f34-87f0-c5f3fe810924",
+      "attempt": 1,
+      "checkpoint_note": "Negative split checks rerun successfully."
+    },
+    {
+      "id": "F1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Reject remote configuration before SDK import or report writes",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/smart-gateway/endpoint/eval/evaluate_holdout.py",
+        "modules/smart-gateway/endpoint/tests/test_eval_set.py",
+        "modules/smart-gateway/endpoint/eval/README.md"
+      ],
+      "note": "Regression failed before the fix and passes afterward for HTTPS, localhost, and empty values. Mocked local-path and direct CLI checks pass; full suite: 43 tests and 75 subtests.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prevent remote predictions from replacing calibrated holdout results"
+      },
+      "started_at": "2026-11-06T13:21:55.308Z",
+      "finished_at": "2026-11-06T13:21:55.308Z",
+      "run_id": "e75d154a-e0df-5c68-82d4-3def82326bd4",
+      "attempt": 1,
+      "checkpoint_note": "Regression failed before the fix and passes afterward for HTTPS, localhost, and empty values. Mocked local-path and direct CLI checks pass; full suite: 43 tests and 75 subtests."
+    }
+  ]
+}
