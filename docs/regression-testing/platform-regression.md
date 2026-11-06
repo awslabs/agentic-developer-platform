@@ -121,7 +121,7 @@ substituting ambient or administrator credentials.
 | --- | --- |
 | [Snapshots](../../.github/workflows/_regression-snapshot.yml) and [CLI EC2](../../.github/workflows/eval-cli-uplift.yml) | Selected target's private bindings and gateway catalog, plus CLI variable overrides. Check platform/destination accounts, region, gateway URL, Cognito pool, VPC/subnet/security group, instance profile and EKS observer selectors. Catalog key must match `gateway_deployment`; network access, fixture identity and recovery storage must be ready. |
 | [Gateway smoke](../../.github/workflows/gateway-smoke.yml) | Checks role plus [deployment config resolution](../../.github/actions/load-deploy-config/action.yml): explicit action inputs, then `config/deployment.yml` on the checked-out ref, then runtime fallbacks such as STS account. The coordinator supplies no account/resource-environment override. Refresh-token ARN must match the resolved account, region and `adp/<environment>/gateway/smoke-user-refresh-token` name. |
-| [Live gateway API](../../.github/workflows/gateway-live-tests.yml) | `GATEWAY_LIVE_TEST_BINDINGS_JSON` explicitly identifies account, both endpoints, M2M secret and owned organization. Account must match STS; organization ID and exact `eval-regression-*` name are verified before mutation. |
+| [Live gateway API](../../.github/workflows/gateway-live-tests.yml) | `GATEWAY_LIVE_TEST_BINDINGS_JSON` explicitly identifies account, both endpoints, machine and native-administrator secrets, and owned organization. Account must match STS; organization ID and exact `eval-regression-*` name are verified before mutation. |
 | [Chat](../../.github/workflows/e2e-chat-playwright.yml) and [New UI](../../.github/workflows/e2e-new-ui-playwright.yml) | [URL resolver](../../.github/scripts/resolve-dashboard-url.sh) reads `/adp/${ENVIRONMENT}/gateway/frontend-url`, falling back to `/adp/${ENVIRONMENT}/gateway/cloudfront-domain`; standalone callers may supply `cloudfront_url`. Check the resulting CloudFront SPA origin, authentication fixtures and feature flags. An internal ALB URL is not the browser target. |
 | [Onboarding](../../.github/workflows/eval-cli-onboarding.yml), [budget](../../.github/workflows/eval-budget-ratelimit.yml) and [credential adversarial](../../.github/workflows/credential-binding-adversarial-e2e.yml) | Deploy role, resource-environment SSM paths, EKS/database access and owned identities. Coordinated onboarding/budget use `dev`; adversarial hardcodes `dev` paths. Budget derives cluster name `adp-${ENVIRONMENT}-eks-cluster`. Verify mutation and restoration scope before running. |
 | GitHub/GitLab integrations | Selected CLI/checks configuration and provider-specific repository, installation, identity and token fixtures. [GitLab workflow](../../.github/workflows/gitlab-integration-tests.yml) uses the checks environment. Base evaluator setup does not create these fixtures. |
@@ -140,6 +140,7 @@ identifiers, not credential values. Its shape is:
   "gateway_url": "https://gateway.example.com",
   "api_gateway_url": "https://api.example.com/stage",
   "m2m_secret_name": "adp/dev/gateway/regression-m2m",
+  "admin_secret_name": "adp/dev/gateway/test-admin-credentials",
   "organization_id": "owned-regression-organization-id",
   "organization_name": "eval-regression-owned-fixture"
 }
@@ -151,6 +152,13 @@ configured organization ID and its exact `eval-regression-*` name before mutatio
 It no longer selects the first available organization. Use an organization owned
 exclusively by this harness. Configure the remaining Cognito/IAM fixtures required
 by the gateway E2E package through its existing SSM/Secrets Manager contract.
+The native-administrator secret uses `username`, `password`,
+`cognito_user_pool_id` and `cognito_client_id`; its password challenge must already
+be complete. The checks role needs access to that exact secret and
+`cognito-idp:AdminInitiateAuth` on its pool. The harness checks the pool against
+gateway discovery before login. Administrator reads, owned fixture mutations and
+cleanup use this native identity. Model requests keep the registered machine
+identity, whose administrator access must remain denied.
 
 The coordinator does not provision a regression deployment, enable Chat, create
 the required persistent fixture tenants, or grant missing IAM permissions. Existing

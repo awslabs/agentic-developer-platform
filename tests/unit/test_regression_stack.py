@@ -214,6 +214,7 @@ def bindings():
         "gateway_url": "https://gateway.example.com",
         "api_gateway_url": "https://api.example.com/v1",
         "m2m_secret_name": "adp/test/gateway/test-m2m",
+        "admin_secret_name": "adp/test/gateway/test-admin-credentials",
         "organization_id": "owned-test-org",
         "organization_name": "eval-regression-fixture",
     }
@@ -227,6 +228,8 @@ def bindings():
         {"organization_name": "production"},
         {"organization_id": "a\nINJECTED=value"},
         {"api_gateway_url": "https://user:password@example.com"},
+        {"admin_secret_name": ""},
+        {"admin_secret_name": "test\nINJECTED=value"},
     ],
 )
 def test_gateway_binding_rejects_wrong_target_and_unowned_fixture(override):
@@ -238,6 +241,8 @@ def test_gateway_bindings_export_distinct_transport_targets():
     result = gateway.resolve(json.dumps(bindings()), "000000000101")
     assert result["GATEWAY_URL"] == "https://gateway.example.com"
     assert result["API_GATEWAY_URL"] == "https://api.example.com/v1"
+    assert result["GATEWAY_ADMIN_SECRET"] == "adp/test/gateway/test-admin-credentials"
+    assert result["GATEWAY_M2M_SECRET"] == "adp/test/gateway/test-m2m"
     assert "password" not in result
 
 
@@ -475,6 +480,56 @@ def test_scanner_empty_or_failed_output_cannot_pass(monkeypatch):
     valid["runs"][0]["invocations"] = [{"executionSuccessful": False}]
     with pytest.raises(ValueError):
         scanner.validate("bandit", valid)
+
+
+@pytest.mark.parametrize("outcome", ["success", "foreign-pool", "foreign-region", "challenge", "missing-binding"])
+def test_native_admin_auth_validates_target_and_refuses_incomplete_login(monkeypatch, outcome):
+    spec = importlib.util.spec_from_file_location(
+        "gateway_admin_fixture", ROOT / "modules/gateway/tests/integration/test_live_api.py"
+    )
+    fixture = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fixture)
+    monkeypatch.setenv("GATEWAY_URL", "https://gateway.example.com")
+    monkeypatch.setenv("GATEWAY_ADMIN_SECRET", "" if outcome == "missing-binding" else "owned-admin")
+    monkeypatch.setattr(fixture, "BASE_URL", "https://gateway.example.com/api")
+    monkeypatch.setattr(fixture, "AWS_REGION", "us-east-1")
+    calls = []
+    creds = {"username": "fixture@example.com", "password": "private-test-password",
+             "cognito_user_pool_id": "us-east-1_Owned", "cognito_client_id": "owned-client"}
+
+    class Aws:
+        def get_secret_value(self, **kwargs):
+            calls.append(("secret", kwargs))
+            return {"SecretString": json.dumps(creds)}
+
+        def admin_initiate_auth(self, **kwargs):
+            calls.append(("login", kwargs))
+            if outcome == "challenge":
+                return {"ChallengeName": "NEW_PASSWORD_REQUIRED"}
+            return {"AuthenticationResult": {"AccessToken": "native-admin-token"}}
+
+    class Discovery:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"user_pool_id": "us-east-1_Foreign" if outcome == "foreign-pool" else "us-east-1_Owned",
+                    "region": "eu-west-1" if outcome == "foreign-region" else "us-east-1"}
+
+    monkeypatch.setattr(fixture.boto3, "client", lambda *a, **kw: Aws())
+    monkeypatch.setattr(fixture.httpx, "get", lambda *a, **kw: Discovery())
+    if outcome == "success":
+        assert fixture.admin_auth_token.__wrapped__() == "native-admin-token"
+        assert calls[-1][0] == "login"
+        assert calls[-1][1]["AuthFlow"] == "ADMIN_USER_PASSWORD_AUTH"
+        assert calls[-1][1]["AuthParameters"]["USERNAME"] == creds["username"]
+    else:
+        with pytest.raises(pytest.fail.Exception):
+            fixture.admin_auth_token.__wrapped__()
+        if outcome in {"foreign-pool", "foreign-region", "missing-binding"}:
+            assert not any(name == "login" for name, _ in calls)
+        if outcome == "missing-binding":
+            assert not calls
 
 
 def test_gateway_cleanup_failure_is_not_swallowed_and_other_intents_are_swept():

@@ -14,6 +14,7 @@ def resolve(raw, account):
         "gateway_url": "GATEWAY_URL",
         "api_gateway_url": "API_GATEWAY_URL",
         "m2m_secret_name": "GATEWAY_M2M_SECRET",
+        "admin_secret_name": "GATEWAY_ADMIN_SECRET",
         "organization_id": "GATEWAY_TEST_ORG_ID",
         "organization_name": "GATEWAY_TEST_ORG_NAME",
     }
