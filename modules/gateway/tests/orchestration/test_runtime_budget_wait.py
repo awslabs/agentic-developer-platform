@@ -222,6 +222,8 @@ async def test_overlay_options_match_the_graph_with_activity_for_a_paused_flow_w
     assert "review_recovery" not in graph_codes and "budget_increase" not in graph_codes
     # The dashboard overlays the wait itself and switches to the graph's precomputed options
     # for that wait code; they must be exactly what the graph-with-activity path computed.
-    assert without["unblock_options"] == []
+    # Without the overlay the paused flow is still actionable: resume the flow; the node itself cannot be resumed.
+    quiet = {option["code"]: option["applicable"] for option in without["unblock_options"]}
+    assert quiet == {"flow_resume": True, "node_resume": False}
     assert without["unblock_options_when_waiting"]["budget_reservations_pending"] == with_activity["unblock_options"]
     assert with_activity["unblock_options_when_waiting"] == {}
