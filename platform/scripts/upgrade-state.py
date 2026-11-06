@@ -96,6 +96,44 @@ def legacy_worker_settings(state):
                 agent_authority_legacy_workers_drained=False)
 
 
+def legacy_chat_settings(state, saved):
+    """Recover omitted chat inputs from this target's Terraform-owned parameters.
+
+    Older release_configuration outputs omitted these settings even when they
+    were enabled. An output can therefore exist without carrying the chat
+    inputs. Explicit retained inputs take precedence over resource recovery.
+    """
+    result = {}
+    mapping = {
+        "feature_chat": "feature_chat_enabled",
+        "feature_assistant_ui": "feature_assistant_ui_enabled",
+        "model_root_bindings": "model_root_bindings",
+    }
+    for name, key in mapping.items():
+        if key in (saved or {}):
+            continue
+        matches = [attrs for resource, attrs in resources(state, "aws_ssm_parameter")
+                   if not resource.get("module") and resource["name"] == name]
+        if not matches:
+            continue
+        if len(matches) != 1:
+            raise ValueError(f"Ambiguous retained chat input: {key}")
+        value = matches[0].get("value")
+        if key == "model_root_bindings":
+            try:
+                value = json.loads(value)
+            except (TypeError, ValueError):
+                raise ValueError("Invalid retained model_root_bindings") from None
+            if not isinstance(value, list) or any(not isinstance(item, dict) for item in value):
+                raise ValueError("Invalid retained model_root_bindings")
+        else:
+            if value not in ("true", "false"):
+                raise ValueError(f"Invalid retained chat input: {key}")
+            value = value == "true"
+        result[key] = value
+    return result
+
+
 def release_settings(state, module):
     """Retain account-local inputs; never import platform dev activation flags."""
     native = native_credential_settings(state) if module == "gateway" else {}
@@ -122,13 +160,14 @@ def release_settings(state, module):
         saved = {key: value for key, value in saved.items() if key != "orchestration_dispatch_repo"}
     if saved is not None and (not isinstance(saved, dict) or set(saved) - keys):
         raise ValueError(f"Invalid retained {module} release configuration")
+    chat = legacy_chat_settings(state, saved) if module == "gateway" else {}
     if module == "gateway" and "create_test_users" not in (saved or {}) and any(
             r["type"] == "aws_cognito_user" and r["name"] in {"test_user", "test_admin"}
             for r, _ in resources(state)):
         raise ValueError("Existing test users have no retained configuration; use a reviewed direct upgrade with original "
                          "target-specific tfvars before a portable upgrade, to avoid deleting the only administrator")
     if saved is not None:
-        return {**saved, **native, **dispatch}
+        return {**chat, **saved, **native, **dispatch}
     # Older states did not retain inputs. Basic settings can be recovered from
     # their resources. Activated Task/authority configurations need exact original
     # inputs; guessing could disable active work or copy another account's proof.
@@ -168,7 +207,7 @@ def release_settings(state, module):
             env = (attrs.get("environment") or [{}])[0].get("variables", {})
             if "FEATURE_ORCHESTRATION_ENGINE_ENABLED" in env:
                 result["orchestration_engine_enabled"] = env["FEATURE_ORCHESTRATION_ENGINE_ENABLED"] == "true"
-    return {**result, **native, **dispatch}
+    return {**result, **chat, **native, **dispatch}
 
 
 def preserve_access(state, cluster, extra=(), requested_cidrs=()):
