@@ -227,6 +227,12 @@ describe('journey model — Issue #5080', () => {
       expect(adminIds({}, MEMBER)).not.toContain('tool-entitlements');
     });
 
+    it('mirrors the Smart Endpoint link for platform admins only', () => {
+      expect(adminIds({}, PLATFORM_ADMIN)).toContain('smart-endpoint');
+      expect(adminIds({}, ORG_ADMIN)).not.toContain('smart-endpoint');
+      expect(adminIds({}, MEMBER)).not.toContain('smart-endpoint');
+    });
+
     it('hides Rate limits from an admin lacking RATELIMIT_READ', () => {
       expect(adminIds({}, { ...ORG_ADMIN, canViewRateLimits: false })).not.toContain('ratelimits');
     });

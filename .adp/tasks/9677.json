@@ -1,0 +1,383 @@
+{
+  "version": 2,
+  "issue": 9677,
+  "updated_at": "2026-11-06T11:44:16.146Z",
+  "node_address": "adp-9658/epic-9658/w1/story-admin-ui",
+  "flow_id": "276a50d5-2baa-4a9d-b9b9-2bb4cccbe287",
+  "scope_hash": "4fcb80a4f56a432f2aff8db1ee4457384411e0cb80b8d0e5af8015ec84daabe4",
+  "plan": [
+    {
+      "id": "step-1",
+      "title": "Let administrators view state and request a safe toggle",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "step-2",
+      "title": "Keep failed changes visible without falsely changing the state",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "step-3",
+      "title": "Restrict discovery and access to platform administrators",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-c2",
+        "AC-03-t3"
+      ],
+      "completed": 6,
+      "total": 6
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Fetch Smart Endpoint state and request operations with a fresh idempotency key",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/services/smartEndpoint.ts"
+      ],
+      "note": "Unchanged; service tests pass in the 123-test affected suite.",
+      "planStep": {
+        "id": "step-1",
+        "title": "Let administrators view state and request a safe toggle"
+      },
+      "commits": [
+        "b0557a4"
+      ],
+      "started_at": "2026-11-06T11:02:16.506Z",
+      "finished_at": "2026-11-06T11:04:15.111Z",
+      "run_id": "orch:bdcd2505-7e09-5610-8a36-9496d38308a0",
+      "attempt": 1,
+      "checkpoint_note": "Unchanged; service tests pass in the 123-test affected suite."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Display desired and observed state, pending provisioning, events and GPU cost",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/pages/admin/SmartEndpoint.tsx"
+      ],
+      "note": "Pending admission now remains visible after refresh failures; page tests pass.",
+      "planStep": {
+        "id": "step-1",
+        "title": "Let administrators view state and request a safe toggle"
+      },
+      "commits": [
+        "a0d6334"
+      ],
+      "started_at": "2026-11-06T11:04:15.111Z",
+      "finished_at": "2026-11-06T11:05:43.766Z",
+      "run_id": "orch:bdcd2505-7e09-5610-8a36-9496d38308a0",
+      "attempt": 1,
+      "checkpoint_note": "Pending admission now remains visible after refresh failures; page tests pass."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect the page's initial load, polling and toggle to the API service",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/pages/admin/SmartEndpoint.tsx"
+      ],
+      "note": "F1 repaired locally: retain admission across failed refreshes, continue polling and disable the control until status recovery.",
+      "planStep": {
+        "id": "step-1",
+        "title": "Let administrators view state and request a safe toggle"
+      },
+      "commits": [
+        "f87b034"
+      ],
+      "started_at": "2026-11-06T11:05:43.766Z",
+      "finished_at": "2026-11-06T11:05:43.766Z",
+      "run_id": "orch:bdcd2505-7e09-5610-8a36-9496d38308a0",
+      "attempt": 1,
+      "checkpoint_note": "F1 repaired locally: retain admission across failed refreshes, continue polling and disable the control until status recovery."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run frontend unit service tests for GET and keyed POST requests",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/services/smartEndpoint.test.ts"
+      ],
+      "note": "Service tests pass.",
+      "planStep": {
+        "id": "step-1",
+        "title": "Let administrators view state and request a safe toggle"
+      },
+      "started_at": "2026-11-06T11:04:15.111Z",
+      "finished_at": "2026-11-06T11:04:15.111Z",
+      "run_id": "orch:bdcd2505-7e09-5610-8a36-9496d38308a0",
+      "attempt": 1,
+      "checkpoint_note": "Service tests pass."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run frontend unit page tests for toggling, polling, pending state and events",
+      "status": "done",
+      "covers": [
+        "AC-01-c2",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/admin/SmartEndpoint.test.tsx"
+      ],
+      "note": "Six page tests pass. New enable/disable regressions failed before repair and now verify repeated refresh failures, ten-second retries, control disabling, recovery and polling termination.",
+      "planStep": {
+        "id": "step-1",
+        "title": "Let administrators view state and request a safe toggle"
+      },
+      "started_at": "2026-11-06T11:05:43.766Z",
+      "finished_at": "2026-11-06T11:05:43.766Z",
+      "run_id": "orch:bdcd2505-7e09-5610-8a36-9496d38308a0",
+      "attempt": 1,
+      "checkpoint_note": "Six page tests pass. New enable/disable regressions failed before repair and now verify repeated refresh failures, ten-second retries, control disabling, recovery and polling termination."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Preserve the confirmed toggle state and show failed operation errors",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/pages/admin/SmartEndpoint.tsx"
+      ],
+      "note": "Rejected POST behavior remains unchanged; both failure-direction tests pass.",
+      "planStep": {
+        "id": "step-2",
+        "title": "Keep failed changes visible without falsely changing the state"
+      },
+      "started_at": "2026-11-06T11:05:43.766Z",
+      "finished_at": "2026-11-06T11:06:42.241Z",
+      "run_id": "orch:bdcd2505-7e09-5610-8a36-9496d38308a0",
+      "attempt": 1,
+      "checkpoint_note": "Rejected POST behavior remains unchanged; both failure-direction tests pass."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run frontend unit page test for visible POST rejection errors",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/admin/SmartEndpoint.test.tsx"
+      ],
+      "note": "Enable and disable rejection tests pass.",
+      "planStep": {
+        "id": "step-2",
+        "title": "Keep failed changes visible without falsely changing the state"
+      },
+      "commits": [
+        "7e9ac8a"
+      ],
+      "started_at": "2026-11-06T11:06:42.241Z",
+      "finished_at": "2026-11-06T11:06:42.241Z",
+      "run_id": "orch:bdcd2505-7e09-5610-8a36-9496d38308a0",
+      "attempt": 1,
+      "checkpoint_note": "Enable and disable rejection tests pass."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run frontend unit negative-path test confirming a rejected save reverts the checkbox",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/admin/SmartEndpoint.test.tsx"
+      ],
+      "note": "Tests confirm rejected operations retain the previously confirmed checkbox state.",
+      "planStep": {
+        "id": "step-2",
+        "title": "Keep failed changes visible without falsely changing the state"
+      },
+      "started_at": "2026-11-06T11:06:42.241Z",
+      "finished_at": "2026-11-06T11:06:42.241Z",
+      "run_id": "orch:bdcd2505-7e09-5610-8a36-9496d38308a0",
+      "attempt": 1,
+      "checkpoint_note": "Tests confirm rejected operations retain the previously confirmed checkbox state."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Show Smart Endpoint navigation only to platform admins",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/components/Navigation.tsx"
+      ],
+      "note": "Unchanged; navigation tests pass.",
+      "planStep": {
+        "id": "step-3",
+        "title": "Restrict discovery and access to platform administrators"
+      },
+      "commits": [
+        "1eeffbe"
+      ],
+      "started_at": "2026-11-06T11:06:42.241Z",
+      "finished_at": "2026-11-06T11:07:43.414Z",
+      "run_id": "orch:bdcd2505-7e09-5610-8a36-9496d38308a0",
+      "attempt": 1,
+      "checkpoint_note": "Unchanged; navigation tests pass."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Connect the new route to the existing platform-admin guard",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/App.tsx"
+      ],
+      "note": "Guard remains unchanged; production routing tests pass.",
+      "planStep": {
+        "id": "step-3",
+        "title": "Restrict discovery and access to platform administrators"
+      },
+      "commits": [
+        "a181e28"
+      ],
+      "started_at": "2026-11-06T11:07:43.414Z",
+      "finished_at": "2026-11-06T11:27:44.241Z",
+      "run_id": "orch:bdcd2505-7e09-5610-8a36-9496d38308a0",
+      "attempt": 1,
+      "checkpoint_note": "Guard remains unchanged; production routing tests pass."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run frontend unit navigation test for admin-only entry",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/components/Navigation.test.tsx"
+      ],
+      "note": "Navigation suite passes.",
+      "planStep": {
+        "id": "step-3",
+        "title": "Restrict discovery and access to platform administrators"
+      },
+      "started_at": "2026-11-06T11:07:43.414Z",
+      "finished_at": "2026-11-06T11:07:43.414Z",
+      "run_id": "orch:bdcd2505-7e09-5610-8a36-9496d38308a0",
+      "attempt": 1,
+      "checkpoint_note": "Navigation suite passes."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run frontend unit negative-path route test for non-admin redirect",
+      "status": "done",
+      "covers": [
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/AppNextRouting.test.tsx"
+      ],
+      "note": "Production route suite passes, including Smart Endpoint admin access and non-admin redirect.",
+      "planStep": {
+        "id": "step-3",
+        "title": "Restrict discovery and access to platform administrators"
+      },
+      "started_at": "2026-11-06T11:27:44.241Z",
+      "finished_at": "2026-11-06T11:27:44.241Z",
+      "run_id": "orch:bdcd2505-7e09-5610-8a36-9496d38308a0",
+      "attempt": 1,
+      "checkpoint_note": "Production route suite passes, including Smart Endpoint admin access and non-admin redirect."
+    },
+    {
+      "id": "AC-03-c2",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Mirror the platform-admin destination in the preview journey model",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/components/next/journeys.ts"
+      ],
+      "note": "Unchanged; journey-model tests pass.",
+      "planStep": {
+        "id": "step-3",
+        "title": "Restrict discovery and access to platform administrators"
+      },
+      "commits": [
+        "f0ffd57"
+      ],
+      "started_at": "2026-11-06T11:27:44.241Z",
+      "finished_at": "2026-11-06T11:27:44.241Z",
+      "run_id": "orch:bdcd2505-7e09-5610-8a36-9496d38308a0",
+      "attempt": 1,
+      "checkpoint_note": "Unchanged; journey-model tests pass."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run frontend unit journey-model tests for admin-only destination and sidebar coverage",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/components/next/journeys.test.tsx"
+      ],
+      "note": "Journey-model suite passes.",
+      "planStep": {
+        "id": "step-3",
+        "title": "Restrict discovery and access to platform administrators"
+      },
+      "started_at": "2026-11-06T11:27:44.241Z",
+      "finished_at": "2026-11-06T11:27:44.241Z",
+      "run_id": "orch:bdcd2505-7e09-5610-8a36-9496d38308a0",
+      "attempt": 1,
+      "checkpoint_note": "Journey-model suite passes."
+    }
+  ]
+}

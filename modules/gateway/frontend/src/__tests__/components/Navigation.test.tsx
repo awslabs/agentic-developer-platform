@@ -244,3 +244,21 @@ describe('Dev Box is the single entry (#8864)', () => {
     expect(screen.getByText('Dev Box').closest('a')).toHaveAttribute('href', '/settings/dev-box');
   });
 });
+
+describe('Smart Endpoint navigation', () => {
+  it('shows the Smart Endpoint admin page only to platform admins', () => {
+    mockUsePermissions.mockReturnValue(permissions({ isPlatformAdmin: () => true }));
+    renderNavigation();
+    expect(screen.getByRole('link', { name: 'Smart Endpoint' })).toHaveAttribute('href', '/admin/smart-endpoint');
+  });
+
+  it.each(['member', 'org admin', 'dept admin'])('hides Smart Endpoint from a %s', role => {
+    mockUsePermissions.mockReturnValue(permissions({
+      isOrgAdmin: () => role === 'org admin',
+      isDeptAdmin: () => role === 'dept admin',
+      hasPermission: () => true,
+    }));
+    renderNavigation();
+    expect(screen.queryByRole('link', { name: 'Smart Endpoint' })).not.toBeInTheDocument();
+  });
+});

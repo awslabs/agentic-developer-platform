@@ -409,6 +409,9 @@ function buildAdministration(
   if (perms.canManageTools) {
     limits.push({ id: 'tool-entitlements', to: '/admin/tools', label: 'Tool access', description: 'Tenant and team tool grants and cost ceilings.', currentUi: true });
   }
+  if (perms.isPlatformAdmin) {
+    limits.push({ id: 'smart-endpoint', to: '/admin/smart-endpoint', label: 'Smart Endpoint', description: 'Manage platform-wide Smart Endpoint provisioning.', currentUi: true, scope: 'platform' });
+  }
 
   // Routing configuration stays platform-admin-only on its own Model access page.
   if (perms.isPlatformAdmin && perms.canViewBudgets) {
