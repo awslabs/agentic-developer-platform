@@ -64,3 +64,17 @@ describe('current-attempt budget wait display', () => {
     expect(withStoryActivity({ ...node, state }, history, now).delivery_progress).toBe(node.delivery_progress);
   });
 });
+
+
+describe('unblock options follow the overlay (#9691)', () => {
+  it('replaces the node options with the server-computed options for the blocked projection', () => {
+    const blockedOptions = [{
+      code: 'wait_for_engine', title: 'Wait for the engine\'s next check', why: 'The current worker is waiting for earlier budget reservations to settle.',
+      effect: 'The engine will recheck.', actor: 'engine' as const, applicable: true, preconditions: [], cli: null, api: null, ui: null,
+    }];
+    const waiting = withStoryActivity({ ...node, unblock_options: [] }, history, now, blockedOptions);
+    expect(waiting.unblock_options).toBe(blockedOptions);
+    const quiet = withStoryActivity({ ...node, unblock_options: [] }, { ...history, activity: { ...history.activity!, runtime_budget_wait: null } }, now, blockedOptions);
+    expect(quiet.unblock_options).toEqual([]);
+  });
+});

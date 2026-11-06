@@ -141,7 +141,7 @@ export function GraphView() {
     nodes: data.nodes.map((node) => {
       const item = activity.item(node);
       const current = item && activity.status(node) !== 'unavailable'
-        ? withStoryActivity(node, item.execution_history) : node;
+        ? withStoryActivity(node, item.execution_history, Date.now(), item.unblock_options_when_blocked) : node;
       // SQL task progress can remain available when optional run-history reads
       // fail. A new attempt receives its own item; earlier cards never leak in.
       return item ? { ...current, run_insight: item.run_insight ?? null } : current;

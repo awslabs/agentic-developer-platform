@@ -107,6 +107,29 @@ describe('UnblockOptions (#9691)', () => {
     expect(await screen.findByText(/fresh review of the current head is authorized/)).toBeInTheDocument();
   });
 
+  it('discards a preview whose inputs were edited while it was pending, so acceptance cannot submit stale values', async () => {
+    vi.mocked(getCurrentPlanVersion).mockResolvedValue(3);
+    let resolvePreview: (value: { snapshot: string }) => void = () => undefined;
+    vi.mocked(previewReviewRecovery).mockImplementation(() => new Promise(resolve => { resolvePreview = resolve; }));
+    const user = userEvent.setup();
+    mount(node);
+    const form = screen.getByRole('form', { name: 'Re-review the current pull request head' });
+    const headInput = within(form).getByLabelText('Current pull request head SHA');
+    await user.type(headInput, HEAD);
+    await user.type(within(form).getByLabelText('Why the head is ready for review'), 'checks pass on the current head');
+    await user.click(within(form).getByRole('button', { name: 'Preview review recovery' }));
+    await waitFor(() => expect(previewReviewRecovery).toHaveBeenCalledTimes(1));
+    // Inputs are locked while the preview is in flight; a re-enabled edit must still invalidate it.
+    expect(headInput).toBeDisabled();
+    resolvePreview({ snapshot: 'c'.repeat(64) });
+    await waitFor(() => expect(screen.getByTestId('review-recovery-preview')).toBeInTheDocument());
+    await user.clear(headInput);
+    await user.type(headInput, 'b'.repeat(40));
+    expect(screen.queryByTestId('review-recovery-preview')).toBeNull();
+    expect(within(form).queryByRole('button', { name: 'Accept exactly this preview' })).toBeNull();
+    expect(acceptReviewRecovery).not.toHaveBeenCalled();
+  });
+
   it('keeps the preview button disabled until the head is a full SHA and the reason is long enough', async () => {
     const user = userEvent.setup();
     mount(node);

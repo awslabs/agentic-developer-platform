@@ -139,7 +139,7 @@ from src.shared.schemas.auth import TokenContext
 
 from .delivery_progress import DeliveryProgress, current_executions, is_preserved_execution, node_progress, with_runtime_budget_wait
 from .story_run_insights import StoryRunInsight, budget_failure_insight, current_story_run_insights
-from .unblock_options import UnblockOption, unblock_options
+from .unblock_options import UnblockOption, options_for_runtime_budget_wait, unblock_options
 
 logger = logging.getLogger("bedrockgateway.orchestration")
 
@@ -1707,6 +1707,9 @@ class StoryActivityItem(BaseModel):
     availability: Literal["available", "unavailable", "not_started"]
     execution_history: StoryExecution | None
     run_insight: StoryRunInsight | None = None
+    # #9691: the options the node carries once the dashboard overlays this activity's
+    # runtime budget wait on its progress (the graph was read without activity).
+    unblock_options_when_blocked: list[UnblockOption] = Field(default_factory=list)
 
 
 class FlowActivityResponse(BaseModel):
@@ -1751,10 +1754,13 @@ async def get_flow_activity(
         continuations=continuations,
     )
     items = []
+    nodes_by_id = {node.id: node for node in nodes}
     for node_id, attempt, run_id in selected:
         execution = executions.get(run_id) if run_id else None
         if execution is not None and execution.run_id != run_id:
             execution = None
+        wait = execution.activity.runtime_budget_wait if execution is not None and execution.activity is not None else None
+        node = nodes_by_id.get(node_id)
         items.append(
             StoryActivityItem(
                 node_id=node_id,
@@ -1763,6 +1769,13 @@ async def get_flow_activity(
                 availability="not_started" if run_id is None else "available" if execution is not None else "unavailable",
                 execution_history=execution,
                 run_insight=run_insights.get(node_id) or budget_failure_insight(execution, run_id=run_id, attempt=attempt),
+                unblock_options_when_blocked=(
+                    options_for_runtime_budget_wait(
+                        flow_id=flow_id, node_id=node_id, kind=node.kind, state=node.state, wait=wait, persona=execution.activity.persona
+                    )
+                    if wait is not None and node is not None and node.state in ("running", "awaiting_merge")
+                    else []
+                ),
             )
         )
     return FlowActivityResponse(flow_id=flow_id, observed_at=observed_at, items=items)
@@ -1850,7 +1863,25 @@ async def get_flow_graph(
             if node.state in ("running", "awaiting_merge"):
                 node.activity = execution.activity if execution else None
                 node.delivery_progress = with_runtime_budget_wait(node.delivery_progress, node.activity)
+                # #9691: the overlay can turn a healthy node into a blocked one; the options follow it.
+                _attach_unblock_options(node, flow_id=response.flow_id, execution_paused=bool(response.execution_paused))
     return response
+
+
+def _attach_unblock_options(node: "GraphNodeResponse", *, flow_id: str, execution_paused: bool) -> None:
+    """Compute a node's unblock options from the read model exactly as it will be shown."""
+    node.unblock_options = unblock_options(
+        flow_id=flow_id,
+        node_id=node.id,
+        kind=node.kind,
+        state=node.state,
+        display_state=node.display_state,
+        stalled=node.stalled,
+        progress=node.delivery_progress,
+        bound_pull_request=node.bound_pull_request,
+        execution_paused=execution_paused,
+        issue_url=node.issue_url,
+    )
 
 
 async def _flow_graph_core(
@@ -2300,19 +2331,7 @@ async def _flow_graph_core(
             if graph_nodes[-1].delivery_progress.stage in {"awaiting_gate", "evidence_wait", "admission"}:
                 graph_nodes[-1].configuration_problem = None
         # #9691: after every adjustment above, so the options match what the reader sees.
-        latest = graph_nodes[-1]
-        latest.unblock_options = unblock_options(
-            flow_id=flow.id,
-            node_id=latest.id,
-            kind=latest.kind,
-            state=latest.state,
-            display_state=latest.display_state,
-            stalled=latest.stalled,
-            progress=latest.delivery_progress,
-            bound_pull_request=latest.bound_pull_request,
-            execution_paused=flow.execution_paused,
-            issue_url=latest.issue_url,
-        )
+        _attach_unblock_options(graph_nodes[-1], flow_id=flow.id, execution_paused=flow.execution_paused)
 
     response = FlowGraphResponse(
         flow_id=flow.id,

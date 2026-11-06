@@ -9,7 +9,7 @@
  * previewed snapshot); node resume, gate decisions and flow execution already have their
  * own controls, which the option text points at.
  */
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { acceptReviewRecovery, getCurrentPlanVersion, previewReviewRecovery, type ReviewRecoveryPreview, type ReviewRecoveryRequest } from '@/services/orchestration';
@@ -50,6 +50,10 @@ function ReviewRecoveryForm({ node, flowId }: { node: GraphNode; flowId: string 
   const [reason, setReason] = useState('');
   const [preview, setPreview] = useState<ReviewRecoveryPreview | null>(null);
   const [request, setRequest] = useState<ReviewRecoveryRequest | null>(null);
+  // Every edit starts a new input generation; a preview answer for an older generation is
+  // discarded, so acceptance can only ever submit what the form shows.
+  const generation = useRef(0);
+  const invalidate = () => { generation.current += 1; setPreview(null); setRequest(null); };
   const runs = node.execution_history?.runs ?? [];
   const runId = runs.length ? runs[runs.length - 1].invocation_id : node.run_id ?? null;
   const headOk = /^[a-f0-9]{40}$/.test(head.trim());
@@ -57,6 +61,7 @@ function ReviewRecoveryForm({ node, flowId }: { node: GraphNode; flowId: string 
 
   const previewMutation = useMutation({
     mutationFn: async () => {
+      const started = generation.current;
       const planVersion = await getCurrentPlanVersion(flowId);
       if (planVersion === null) throw new Error('The flow\'s current plan version could not be read.');
       if (!runId) throw new Error('No worker run is recorded for this node.');
@@ -65,11 +70,15 @@ function ReviewRecoveryForm({ node, flowId }: { node: GraphNode; flowId: string 
         expected_head_sha: head.trim(), reason: reason.trim(),
       };
       const result = await previewReviewRecovery(node.id, body);
-      setRequest(body);
-      return result;
+      return { result, body, started };
     },
-    onSuccess: result => setPreview(result),
+    onSuccess: ({ result, body, started }) => {
+      if (started !== generation.current) return; // inputs changed while the preview was pending
+      setRequest(body);
+      setPreview(result);
+    },
   });
+  const previewMatchesInputs = Boolean(preview && request && request.expected_head_sha === head.trim() && request.reason === reason.trim());
   const acceptMutation = useMutation({
     mutationFn: async () => {
       if (!request || !preview) throw new Error('Preview first.');
@@ -90,14 +99,16 @@ function ReviewRecoveryForm({ node, flowId }: { node: GraphNode; flowId: string 
         id={`unblock-head-${node.id}`}
         label="Current pull request head SHA"
         value={head}
-        onChange={event => { setHead(event.target.value); setPreview(null); }}
+        onChange={event => { setHead(event.target.value); invalidate(); }}
+        disabled={previewMutation.isPending || acceptMutation.isPending}
         placeholder="40 hexadecimal characters, from the pull request"
       />
       <Textarea
         id={`unblock-reason-${node.id}`}
         label="Why the head is ready for review"
         value={reason}
-        onChange={event => { setReason(event.target.value); setPreview(null); }}
+        onChange={event => { setReason(event.target.value); invalidate(); }}
+        disabled={previewMutation.isPending || acceptMutation.isPending}
         placeholder="At least 10 characters; recorded on the decision"
       />
       <p className="text-xs text-gray-600 dark:text-gray-400">Replaces run {runId ?? 'unknown'} on attempt {node.attempts}. Attempts and receipts are preserved.</p>
@@ -105,13 +116,13 @@ function ReviewRecoveryForm({ node, flowId }: { node: GraphNode; flowId: string 
         <Button type="submit" size="sm" disabled={!headOk || !reasonOk || previewMutation.isPending}>
           {previewMutation.isPending ? 'Previewing…' : 'Preview review recovery'}
         </Button>
-        {preview && !acceptMutation.isSuccess && (
+        {previewMatchesInputs && !acceptMutation.isSuccess && (
           <Button type="button" size="sm" variant="primary" disabled={acceptMutation.isPending} onClick={() => acceptMutation.mutate()}>
             {acceptMutation.isPending ? 'Accepting…' : 'Accept exactly this preview'}
           </Button>
         )}
       </div>
-      {preview && !acceptMutation.isSuccess && (
+      {previewMatchesInputs && preview && !acceptMutation.isSuccess && (
         <p className="text-xs" data-testid="review-recovery-preview">
           Preview snapshot <code>{preview.snapshot.slice(0, 12)}…</code>; next action: {preview.next_action ?? 'fresh review'}.
         </p>

@@ -66,6 +66,9 @@ BLOCK_WHY = {
     "wall_clock_limit_exceeded": "The flow's wall-clock limit was exceeded.",
     "review_worker_budget_exhausted": "The reviewer's run budget was exhausted.",
     "execution_stale": "The recorded execution belongs to a previous attempt or plan; the engine continues it under the current one.",
+    "budget_wait": "The current worker is waiting for model budget admission.",
+    "budget_reservations_pending": "The current worker is waiting for earlier budget reservations to settle.",
+    "budget_unavailable": "Budget enforcement could not verify spend for the current worker's request; the worker retries.",
     "report_assignment_expired": "The worker's assignment expired before it reported back.",
 }
 
@@ -462,6 +465,7 @@ def unblock_options(
         options.append(_review_recovery(flow_id=flow_id, node_id=node_id, state=state, progress=progress, bound_pr=bound_pull_request))
     if kind == "story" and (blockers & pr_codes or (state in ATTENTION_STATES and bound_pull_request)):
         options.append(_recover_pr(flow_id=flow_id, node_id=node_id, kind=kind, bound_pr=bound_pull_request))
+    runtime_waits = blockers & {"budget_wait", "budget_reservations_pending", "budget_unavailable"}
     if blockers & {"execution_stale", "ownership_lost", "authority_unverifiable", "report_assignment_expired"}:
         options.append(
             _resume_continuation(node_id=node_id, kind=kind, state=state, blockers=blockers, progress=progress, bound_pr=bound_pull_request)
@@ -470,16 +474,65 @@ def unblock_options(
     if kind != "gate" or state == "rejected_at_gate":
         options.append(_node_resume(flow_id=flow_id, node_id=node_id, state=state))
 
+    if runtime_waits:
+        # A live worker's budget wait is the engine's to clear; the owner raises limits only on an actual refusal.
+        options.append(_wait_for_engine(progress=progress))
+        if "budget_unavailable" in blockers:
+            options.append(_report_block(flow_id=flow_id, node_id=node_id, code="budget_unavailable"))
     engine_owned = (
         progress is not None
         and (progress.actor == "engine" or progress.scheduled_action)
         and not any(o.applicable and o.actor != "engine" for o in options)
     )
     known = blockers & set(BLOCK_WHY) or blockers & {"dependency_unsatisfied", "provider_unavailable", "ownership_lost", "authority_unverifiable"}
-    if engine_owned or (progress is not None and progress.next_check_at and not any(o.applicable for o in options)):
+    if (engine_owned or (progress is not None and progress.next_check_at and not any(o.applicable for o in options))) and not any(
+        o.code == "wait_for_engine" for o in options
+    ):
         options.append(_wait_for_engine(progress=progress))
     if blockers and not known and not any(o.applicable and o.actor != "engine" for o in options):
         options.append(_report_block(flow_id=flow_id, node_id=node_id, code=sorted(blockers)[0]))
 
     options.sort(key=lambda o: (not o.applicable, o.actor == "engine"))
     return options
+
+
+def options_for_runtime_budget_wait(
+    *,
+    flow_id: str,
+    node_id: str,
+    kind: str,
+    state: str,
+    wait,
+    persona: str,
+    bound_pull_request: dict | None = None,
+    execution_paused: bool = False,
+) -> list[UnblockOption]:
+    """The options a node would carry if its live worker's budget wait is overlaid on its progress.
+
+    The dashboard reads the graph without activity and applies the overlay itself
+    (``withStoryActivity``); the activity response ships these so the overlaid node shows
+    the same options the server would have computed. Mirrors
+    ``delivery_progress.with_runtime_budget_wait``: blocker, blockers and automation come
+    from the wait, the actor from the persona.
+    """
+    progress = DeliveryProgress(
+        stage="runtime_budget_wait",
+        actor="reviewer" if "reviewer" in persona else "developer",
+        detail=getattr(wait, "detail", "") or BLOCK_WHY.get(getattr(wait, "blocker", ""), "The current worker is waiting."),
+        blocker=getattr(wait, "blocker", None),
+        blockers=[getattr(wait, "blocker", None)] if getattr(wait, "blocker", None) else [],
+        next_action=getattr(wait, "next_action", None),
+        observed_at=getattr(wait, "observed_at", None),
+        automation="blocked",
+    )
+    return unblock_options(
+        flow_id=flow_id,
+        node_id=node_id,
+        kind=kind,
+        state=state,
+        display_state="stalled",
+        stalled=False,
+        progress=progress,
+        bound_pull_request=bound_pull_request,
+        execution_paused=execution_paused,
+    )

@@ -334,3 +334,54 @@ def test_continuation_restore_needs_a_registered_pull_request():
     )["resume_continuation"]
     assert option.applicable is False
     assert any(p.code == "pull_request_registered" and p.met is False and "refuses a missing binding" in p.detail for p in option.preconditions)
+
+
+def test_a_live_workers_budget_wait_is_the_engines_to_clear_and_the_overlay_helper_matches():
+    from types import SimpleNamespace
+
+    from src.orchestration.unblock_options import options_for_runtime_budget_wait
+
+    waiting = exhausted(
+        stage="awaiting_review",
+        actor="reviewer",
+        detail="Waiting for model budget admission",
+        blocker="budget_reservations_pending",
+        blockers=["budget_reservations_pending"],
+        next_action="Wait for reconciliation",
+        scheduled_action=None,
+        next_check_at="2026-11-06T18:30:00Z",
+    )
+    options = unblock_options(
+        flow_id=FLOW,
+        node_id=NODE,
+        kind="story",
+        state="running",
+        display_state="stalled",
+        stalled=False,
+        progress=waiting,
+        bound_pull_request=PR,
+        execution_paused=False,
+    )
+    codes = [o.code for o in options]
+    assert codes.count("wait_for_engine") == 1 and "budget_increase" not in codes and "report_block" not in codes
+    assert by_code(options)["wait_for_engine"].why == BLOCK_WHY["budget_reservations_pending"]
+    # The activity projection ships the same options the server would compute after the overlay.
+    wait = SimpleNamespace(
+        blocker="budget_reservations_pending",
+        detail="Waiting for model budget admission",
+        next_action="Wait for reconciliation",
+        observed_at="2026-11-06T18:29:00Z",
+    )
+    projected = options_for_runtime_budget_wait(
+        flow_id=FLOW, node_id=NODE, kind="story", state="running", wait=wait, persona="agent-codex-reviewer", bound_pull_request=PR
+    )
+    assert [o.code for o in projected] == codes
+    unavailable = options_for_runtime_budget_wait(
+        flow_id=FLOW,
+        node_id=NODE,
+        kind="story",
+        state="running",
+        wait=SimpleNamespace(blocker="budget_unavailable", detail="", next_action=None, observed_at=None),
+        persona="agent-codex-developer",
+    )
+    assert {o.code for o in unavailable} >= {"wait_for_engine", "report_block"}

@@ -564,6 +564,8 @@ export interface FlowActivityItem {
   availability: 'available' | 'unavailable' | 'not_started';
   execution_history: StoryExecution | null;
   run_insight?: StoryRunInsight | null;
+  /** #9691: the options the node carries once this activity's budget wait is overlaid on its progress. */
+  unblock_options_when_blocked?: UnblockOption[];
 }
 
 export interface FlowActivity {
