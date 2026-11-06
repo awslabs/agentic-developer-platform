@@ -23,6 +23,7 @@ import os
 import time
 import uuid
 from collections.abc import Generator
+from decimal import Decimal
 
 import boto3
 import httpx
@@ -42,10 +43,6 @@ BASE_URL = os.environ.get("GATEWAY_URL", "").rstrip("/") + "/api"
 SECRET_ID = os.environ.get("GATEWAY_M2M_SECRET", "")
 AWS_REGION = os.environ.get("AWS_REGION", "us-east-1")
 
-# Model to use for Bedrock tests - using inference profile
-TEST_MODEL = "us.anthropic.claude-sonnet-4-20250514-v1:0"
-TEST_MODEL_GLOBAL = "global.anthropic.claude-opus-4-5-20251101-v1:0"
-
 # Timeout for requests (Bedrock can be slow)
 REQUEST_TIMEOUT = 120.0
 STREAM_TIMEOUT = 180.0
@@ -54,6 +51,15 @@ STREAM_TIMEOUT = 180.0
 # =============================================================================
 # Fixtures
 # =============================================================================
+
+
+@pytest.fixture(scope="session")
+def test_model() -> str:
+    """Use the model selected by the reviewed regression target resolver."""
+    model = os.environ.get("TEST_BEDROCK_MODEL", "")
+    if not model:
+        pytest.fail("Live model tests require TEST_BEDROCK_MODEL from regression_gateway_config.py")
+    return model
 
 
 @pytest.fixture(scope="session")
@@ -189,6 +195,7 @@ class _TestDataTracker:
     def __init__(self):
         self.budgets_to_delete: list[tuple[str, str, str, str]] = []  # (org_id, entity_type, entity_id, period_type)
         self.ratelimits_to_delete: list[tuple[str, str, str]] = []  # (org_id, entity_type, entity_id)
+        self.hierarchy_to_delete: list[str] = []
 
     def add_budget(self, org_id: str, entity_type: str, entity_id: str, period_type: str):
         self.budgets_to_delete.append((org_id, entity_type, entity_id, period_type))
@@ -201,6 +208,22 @@ class _TestDataTracker:
 def data_tracker() -> _TestDataTracker:
     """Track test data for cleanup."""
     return _TestDataTracker()
+
+
+@pytest.fixture(scope="module")
+def test_team_id(admin_client: httpx.Client, test_org_id: str, unique_id: str, data_tracker: _TestDataTracker) -> str:
+    """Create a real, owned team so budget reads validate its tenant membership."""
+    department_id, team_id = f"dept-{unique_id}", f"team-{unique_id}"
+    base = f"/admin/organizations/{test_org_id}"
+    data_tracker.hierarchy_to_delete.append(f"{base}/departments/{department_id}")
+    response = admin_client.post(f"{base}/departments", json={"id": department_id, "name": department_id})
+    assert response.status_code == 201, response.text
+    assert response.json()["id"] == department_id
+    data_tracker.hierarchy_to_delete.append(f"{base}/teams/{team_id}")
+    response = admin_client.post(f"{base}/departments/{department_id}/teams", json={"id": team_id, "name": team_id})
+    assert response.status_code == 201, response.text
+    assert response.json()["id"] == team_id
+    return team_id
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -229,6 +252,14 @@ def cleanup_test_data(
                 errors.append("rate-limit cleanup failed")
         except Exception:
             errors.append("rate-limit cleanup unavailable")
+    # Children follow their configurations; parents follow their children.
+    for path in reversed(data_tracker.hierarchy_to_delete):
+        try:
+            response = admin_client.delete(path)
+            if response.status_code not in {200, 204, 404}:
+                errors.append("hierarchy cleanup failed")
+        except Exception:
+            errors.append("hierarchy cleanup unavailable")
     if errors:
         pytest.fail("; ".join(errors))
 
@@ -269,14 +300,14 @@ class TestHealthConnectivity:
 class TestProxyBedrock:
     """Test proxy endpoints with real Bedrock calls."""
 
-    def test_v1_messages_anthropic_format(self, client: httpx.Client):
+    def test_v1_messages_anthropic_format(self, client: httpx.Client, test_model: str):
         """
         POST /v1/messages (Anthropic format) -> verify content, usage, stop_reason.
         """
         response = client.post(
             "/v1/messages",
             json={
-                "model": TEST_MODEL,
+                "model": test_model,
                 "max_tokens": 100,
                 "messages": [{"role": "user", "content": "Say hello in exactly 3 words."}],
             },
@@ -296,7 +327,7 @@ class TestProxyBedrock:
         assert "input_tokens" in usage
         assert "output_tokens" in usage
 
-    def test_v1_messages_streaming(self, client: httpx.Client):
+    def test_v1_messages_streaming(self, client: httpx.Client, test_model: str):
         """
         POST /v1/messages with stream: true -> verify SSE events.
         """
@@ -304,7 +335,7 @@ class TestProxyBedrock:
             "POST",
             "/v1/messages",
             json={
-                "model": TEST_MODEL,
+                "model": test_model,
                 "max_tokens": 100,
                 "stream": True,
                 "messages": [{"role": "user", "content": "Count from 1 to 5."}],
@@ -326,11 +357,11 @@ class TestProxyBedrock:
             has_message_start = any("message_start" in event for event in events)
             assert has_message_start, f"No message_start event found in: {events[:5]}"
 
-    def test_model_invoke_bedrock_format(self, client: httpx.Client):
+    def test_model_invoke_bedrock_format(self, client: httpx.Client, test_model: str):
         """
         POST /model/{model_id}/invoke -> verify Bedrock format response.
         """
-        model_id = TEST_MODEL.replace("/", "%2F")  # URL encode if needed
+        model_id = test_model.replace("/", "%2F")  # URL encode if needed
 
         response = client.post(
             f"/model/{model_id}/invoke",
@@ -347,11 +378,11 @@ class TestProxyBedrock:
         # Verify Bedrock response structure
         assert "content" in data or "completion" in data, f"Unexpected response: {data}"
 
-    def test_model_invoke_with_response_stream(self, client: httpx.Client):
+    def test_model_invoke_with_response_stream(self, client: httpx.Client, test_model: str):
         """
         POST /model/{model_id}/invoke-with-response-stream -> verify streaming SSE.
         """
-        model_id = TEST_MODEL.replace("/", "%2F")
+        model_id = test_model.replace("/", "%2F")
 
         with client.stream(
             "POST",
@@ -368,14 +399,14 @@ class TestProxyBedrock:
             chunks = list(response.iter_lines())
             assert len(chunks) > 0, "No streaming chunks received"
 
-    def test_bedrock_invoke_passthrough(self, client: httpx.Client):
+    def test_bedrock_invoke_passthrough(self, client: httpx.Client, test_model: str):
         """
         POST /bedrock/invoke -> verify pass-through works.
         """
         response = client.post(
             "/bedrock/invoke",
             json={
-                "modelId": TEST_MODEL,
+                "modelId": test_model,
                 "anthropic_version": "bedrock-2023-05-31",
                 "max_tokens": 100,
                 "messages": [{"role": "user", "content": "Respond with OK."}],
@@ -384,14 +415,14 @@ class TestProxyBedrock:
         )
         assert response.status_code == 200, f"Response: {response.text}"
 
-    def test_v1_chat_completions_openai_format(self, client: httpx.Client):
+    def test_v1_chat_completions_openai_format(self, client: httpx.Client, test_model: str):
         """
         POST /v1/chat/completions (OpenAI format) -> verify OpenAI format response.
         """
         response = client.post(
             "/v1/chat/completions",
             json={
-                "model": TEST_MODEL,
+                "model": test_model,
                 "max_tokens": 100,
                 "messages": [{"role": "user", "content": "Say hi."}],
             },
@@ -416,20 +447,21 @@ class TestProxyBedrock:
         # Verify response structure (OpenAI format)
         assert "data" in data or isinstance(data, list), f"Unexpected response: {data}"
 
-    def test_v1_messages_count_tokens(self, client: httpx.Client):
+    def test_v1_messages_count_tokens(self, client: httpx.Client, test_model: str):
         """
         POST /v1/messages/count_tokens -> verify token counting.
         """
         response = client.post(
             "/v1/messages/count_tokens",
             json={
-                "model": TEST_MODEL,
+                "model": test_model,
                 "messages": [{"role": "user", "content": "Hello, world!"}],
             },
         )
-        assert response.status_code == 200
+        assert response.status_code == 200, response.text
         data = response.json()
         assert "input_tokens" in data
+        assert data["input_tokens"] > 0
 
 
 # =============================================================================
@@ -558,13 +590,13 @@ class TestBudgetCRUD:
         self,
         admin_client: httpx.Client,
         test_org_id: str,
-        unique_id: str,
+        test_team_id: str,
         data_tracker: _TestDataTracker,
     ):
         """
         Full CRUD cycle for budgets: create -> read -> update -> delete.
         """
-        entity_id = f"test-entity-{unique_id}"
+        entity_id = test_team_id
         entity_type = "team"
         period_type = "monthly"
 
@@ -577,39 +609,42 @@ class TestBudgetCRUD:
                 "entity_type": entity_type,
                 "entity_id": entity_id,
                 "period_type": period_type,
-                "budget_amount": 1000.0,
-                "warning_threshold": 0.8,
-                "hard_limit": True,
+                "budget_amount_usd": 1000.0,
+                "enforcement_mode": "hard",
             },
         )
         assert create_response.status_code == 201, f"Create failed: {create_response.text}"
         created = create_response.json()
         assert created["entity_id"] == entity_id
+        assert Decimal(str(created["budget_amount_usd"])) == Decimal("1000")
 
         # READ
         read_response = admin_client.get(f"/admin/organizations/{test_org_id}/budget/{entity_type}/{entity_id}")
         assert read_response.status_code == 200, f"Read failed: {read_response.text}"
         read_data = read_response.json()
-        # Handle potentially null response or list
-        if read_data:
-            if isinstance(read_data, list):
-                assert len(read_data) > 0
-            else:
-                assert read_data.get("entity_id") == entity_id or "budget_amount" in read_data
+        assert read_data["entity_id"] == entity_id
+        assert Decimal(str(read_data["budget_amount_usd"])) == Decimal("1000")
 
         # UPDATE
         update_response = admin_client.put(
             f"/admin/organizations/{test_org_id}/budget/{entity_type}/{entity_id}",
             json={
-                "budget_amount": 2000.0,
-                "warning_threshold": 0.9,
+                "budget_amount_usd": 2000.0,
+                "enforcement_mode": "soft",
             },
         )
         assert update_response.status_code == 200, f"Update failed: {update_response.text}"
+        read_response = admin_client.get(f"/admin/organizations/{test_org_id}/budget/{entity_type}/{entity_id}")
+        assert read_response.status_code == 200, read_response.text
+        assert Decimal(str(read_response.json()["budget_amount_usd"])) == Decimal("2000")
+        assert read_response.json()["enforcement_mode"] == "soft"
 
         # DELETE
         delete_response = admin_client.delete(f"/admin/organizations/{test_org_id}/budget/{entity_type}/{entity_id}/{period_type}")
         assert delete_response.status_code == 204, f"Delete failed: {delete_response.text}"
+        read_response = admin_client.get(f"/admin/organizations/{test_org_id}/budget/{entity_type}/{entity_id}")
+        assert read_response.status_code == 200, read_response.text
+        assert read_response.json() is None
 
 
 class TestRateLimitCRUD:
@@ -619,13 +654,13 @@ class TestRateLimitCRUD:
         self,
         admin_client: httpx.Client,
         test_org_id: str,
-        unique_id: str,
+        test_team_id: str,
         data_tracker: _TestDataTracker,
     ):
         """
         Full CRUD cycle for rate limits: create -> read -> update -> delete.
         """
-        entity_id = f"test-entity-{unique_id}"
+        entity_id = test_team_id
         entity_type = "team"
 
         data_tracker.add_ratelimit(test_org_id, entity_type, entity_id)
@@ -635,8 +670,8 @@ class TestRateLimitCRUD:
             json={
                 "entity_type": entity_type,
                 "entity_id": entity_id,
-                "requests_per_minute": 100,
-                "tokens_per_minute": 10000,
+                "rpm": 100,
+                "tpm": 10000,
                 "concurrent_requests": 10,
             },
         )
@@ -648,22 +683,30 @@ class TestRateLimitCRUD:
         read_response = admin_client.get(f"/admin/organizations/{test_org_id}/ratelimit/{entity_type}/{entity_id}")
         assert read_response.status_code == 200, f"Read failed: {read_response.text}"
         read_data = read_response.json()
-        if read_data:
-            assert read_data.get("entity_id") == entity_id or "requests_per_minute" in read_data
+        assert read_data["entity_id"] == entity_id
+        assert read_data["rpm"] == 100
+        assert read_data["tpm"] == 10000
 
         # UPDATE
         update_response = admin_client.put(
             f"/admin/organizations/{test_org_id}/ratelimit/{entity_type}/{entity_id}",
             json={
-                "requests_per_minute": 200,
-                "tokens_per_minute": 20000,
+                "rpm": 200,
+                "tpm": 20000,
             },
         )
         assert update_response.status_code == 200, f"Update failed: {update_response.text}"
+        read_response = admin_client.get(f"/admin/organizations/{test_org_id}/ratelimit/{entity_type}/{entity_id}")
+        assert read_response.status_code == 200, read_response.text
+        assert read_response.json()["rpm"] == 200
+        assert read_response.json()["tpm"] == 20000
 
         # DELETE
         delete_response = admin_client.delete(f"/admin/organizations/{test_org_id}/ratelimit/{entity_type}/{entity_id}")
         assert delete_response.status_code == 204, f"Delete failed: {delete_response.text}"
+        read_response = admin_client.get(f"/admin/organizations/{test_org_id}/ratelimit/{entity_type}/{entity_id}")
+        assert read_response.status_code == 200, read_response.text
+        assert read_response.json() is None
 
 
 # =============================================================================
@@ -836,7 +879,7 @@ class TestValidation:
                 "entity_type": "team",
                 "entity_id": entity_id,
                 "period_type": "monthly",
-                "budget_amount": -100.0,  # Negative amount
+                "budget_amount_usd": -100.0,  # Negative amount
             },
         )
         # Should reject negative amounts

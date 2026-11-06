@@ -230,6 +230,10 @@ def bindings():
         {"api_gateway_url": "https://user:password@example.com"},
         {"admin_secret_name": ""},
         {"admin_secret_name": "test\nINJECTED=value"},
+        {"test_bedrock_model": ""},
+        {"test_bedrock_model": None},
+        {"test_bedrock_model": "model\nINJECTED=value"},
+        {"test_bedrock_model": "https://untrusted.example/model"},
     ],
 )
 def test_gateway_binding_rejects_wrong_target_and_unowned_fixture(override):
@@ -244,6 +248,12 @@ def test_gateway_bindings_export_distinct_transport_targets():
     assert result["GATEWAY_ADMIN_SECRET"] == "adp/test/gateway/test-admin-credentials"
     assert result["GATEWAY_M2M_SECRET"] == "adp/test/gateway/test-m2m"
     assert "password" not in result
+
+
+def test_gateway_bindings_allow_a_reviewed_model_override():
+    selected = "global.anthropic.fixture-model"
+    result = gateway.resolve(json.dumps(bindings() | {"test_bedrock_model": selected}), "000000000101")
+    assert result["TEST_BEDROCK_MODEL"] == selected
 
 
 def test_one_scheduler_and_no_child_schedule():
@@ -542,6 +552,7 @@ def test_gateway_cleanup_failure_is_not_swallowed_and_other_intents_are_swept():
     tracker = fixture._TestDataTracker()
     tracker.add_budget("owned", "team", "synthetic", "monthly")
     tracker.add_ratelimit("owned", "team", "synthetic")
+    tracker.hierarchy_to_delete.extend(["/owned/department", "/owned/team"])
     calls = []
 
     class Client:
@@ -553,7 +564,8 @@ def test_gateway_cleanup_failure_is_not_swallowed_and_other_intents_are_swept():
     next(cleanup)
     with pytest.raises(pytest.fail.Exception, match="cleanup unavailable"):
         next(cleanup)
-    assert len(calls) == 2
+    assert len(calls) == 4
+    assert calls[-2:] == ["/owned/team", "/owned/department"]
 
 
 @pytest.mark.parametrize(

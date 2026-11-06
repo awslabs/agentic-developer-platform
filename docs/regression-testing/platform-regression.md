@@ -160,6 +160,13 @@ gateway discovery before login. Administrator reads, owned fixture mutations and
 cleanup use this native identity. Model requests keep the registered machine
 identity, whose administrator access must remain denied.
 
+The resolver exports `TEST_BEDROCK_MODEL` from the installer's current runtime
+defaults. An optional `test_bedrock_model` binding can select a reviewed Anthropic
+foundation or inference-profile ID. The live API module requires this resolved
+model instead of retaining a model version after its retirement. Budget and
+rate-limit CRUD use a temporary department/team, verify the persisted values and
+remove their configurations before removing the hierarchy.
+
 The coordinator does not provision a regression deployment, enable Chat, create
 the required persistent fixture tenants, or grant missing IAM permissions. Existing
 live harnesses do create temporary identities, data and compute. In particular,
