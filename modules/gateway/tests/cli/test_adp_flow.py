@@ -4441,3 +4441,40 @@ def test_a_budget_block_does_not_hide_the_other_nodes_options(server):
     assert "story-budget (running, stalled): A run was refused at a spend ceiling" in text
     assert "1. Budget increase (owner): dashboard: Flow page → Budget panel → Increase" in text
     assert "story-review (running, stalled)" in text and "1. Review recovery (owner): adp flow node review-recovery n2" in text
+
+
+def test_superseded_nodes_are_never_listed_as_needing_attention(server):
+    engine_on(server)
+    superseded = {
+        "id": "old",
+        "state": "superseded",
+        "kind": "story",
+        "node_ref": "story-old",
+        "title": "old",
+        "display_state": "stalled",
+        "stalled": True,
+        "delivery_progress": {
+            "stage": "superseded",
+            "actor": "engine",
+            "detail": "This story was superseded.",
+            "blocker": "This story was superseded.",
+            "blockers": [],
+            "automation": "blocked",
+        },
+        "unblock_options": [],
+    }
+    live = {
+        "id": "n2",
+        "state": "running",
+        "kind": "story",
+        "node_ref": "story-live",
+        "title": "live",
+        "display_state": "stalled",
+        "unblock_options": [_option("review_recovery", cli="adp flow node review-recovery n2 --flow 7f3c2a10 --head <sha> --reason ...")],
+    }
+    route(server, "GET", f"/api/orchestration/flows/{FLOW_ID}", _graph([superseded, live]))
+
+    _, result = run_cli(["show", FLOW_ID])
+
+    assert [b["id"] for b in result["detail"]["blocked"]] == ["n2"]
+    assert "story-old" not in result["next_action"] and result["next_action"].startswith("1 node(s) need attention")

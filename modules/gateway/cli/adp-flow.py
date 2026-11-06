@@ -363,7 +363,12 @@ def node_summary(node):
     }
 
 
+TERMINAL_NODE_STATES = ("superseded", "passed", "waived", "skipped", "cancelled", "complete", "completed")
+
+
 def node_needs_attention(node):
+    if node.get("state") in TERMINAL_NODE_STATES:
+        return False
     progress = node.get("delivery_progress") or {}
     return bool(
         node.get("state") in BLOCKED_STATES
