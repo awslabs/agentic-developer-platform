@@ -4395,3 +4395,49 @@ def test_an_option_without_a_command_or_dashboard_location_shows_its_api_call_an
         "API POST /orchestration/nodes/n1/resume-continuation with body fields expected_attempt, expected_plan_version, expected_run_id, reason"
         in result["next_action"]
     )
+
+
+def test_a_budget_block_does_not_hide_the_other_nodes_options(server):
+    engine_on(server)
+    budget = {
+        "id": "n1",
+        "state": "running",
+        "kind": "story",
+        "node_ref": "story-budget",
+        "title": "budget",
+        "display_state": "stalled",
+        "delivery_progress": {
+            "stage": "development",
+            "actor": "orchestration-owner",
+            "detail": "budget_exhausted",
+            "blocker": "budget_exhausted",
+            "blockers": ["budget_exhausted"],
+            "automation": "blocked",
+        },
+        "unblock_options": [
+            _option(
+                "budget_increase",
+                cli=None,
+                ui="Flow page → Budget panel → Increase",
+                why="A run was refused at a spend ceiling of the flow's budget.",
+            )
+        ],
+    }
+    review = {
+        "id": "n2",
+        "state": "running",
+        "kind": "story",
+        "node_ref": "story-review",
+        "title": "review",
+        "display_state": "stalled",
+        "unblock_options": [_option("review_recovery", cli="adp flow node review-recovery n2 --flow 7f3c2a10 --head <sha> --reason ...")],
+    }
+    route(server, "GET", f"/api/orchestration/flows/{FLOW_ID}", _graph([budget, review]))
+
+    _, result = run_cli(["show", FLOW_ID])
+
+    text = result["next_action"]
+    assert text.startswith("1 node(s) are waiting on budget (story-budget)")
+    assert "story-budget (running, stalled): A run was refused at a spend ceiling" in text
+    assert "1. Budget increase (owner): dashboard: Flow page → Budget panel → Increase" in text
+    assert "story-review (running, stalled)" in text and "1. Review recovery (owner): adp flow node review-recovery n2" in text

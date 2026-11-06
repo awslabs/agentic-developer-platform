@@ -499,11 +499,13 @@ def show_next_action(detail):
     # not in `blocked`; "Nothing is waiting on you" hid an owner action for an hour on dev.
     if detail.get("budget_blocked"):
         names = ", ".join(detail["budget_blocked"])
-        return (
+        budget = (
             f"{len(detail['budget_blocked'])} node(s) are waiting on budget ({names}): a run was refused at a spend "
             f"ceiling. Raise the flow's limits (dashboard Budget panel, or the flow's budget increase preview/accept) "
             f"and the engine rechecks on its own; a recorded increase needs no resume."
         )
+        # #9691: a budget refusal does not hide the other blocked nodes' options.
+        return budget + ("\n" + unblock_text(detail) if detail["blocked"] else "")
     if detail["blocked"]:
         return unblock_text(detail)
     if detail["outstanding_gates"]:

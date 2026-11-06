@@ -308,3 +308,29 @@ def test_continuation_restore_follows_the_servers_contract():
         )
     )["resume_continuation"]
     assert expired_story.applicable is False and any(p.code == "assignment_not_expired" and p.met is False for p in expired_story.preconditions)
+
+
+def test_continuation_restore_needs_a_registered_pull_request():
+    stale = exhausted(
+        blocker="execution_stale",
+        blockers=["execution_stale"],
+        detail="execution_stale",
+        stage="continuation",
+        scheduled_action=None,
+        next_check_at=None,
+    )
+    option = by_code(
+        unblock_options(
+            flow_id=FLOW,
+            node_id=NODE,
+            kind="story",
+            state="running",
+            display_state="stalled",
+            stalled=False,
+            progress=stale,
+            bound_pull_request=None,
+            execution_paused=False,
+        )
+    )["resume_continuation"]
+    assert option.applicable is False
+    assert any(p.code == "pull_request_registered" and p.met is False and "refuses a missing binding" in p.detail for p in option.preconditions)

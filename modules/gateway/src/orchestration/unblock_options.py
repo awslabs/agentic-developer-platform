@@ -227,7 +227,9 @@ def _recover_pr(*, flow_id: str, node_id: str, kind: str, bound_pr: dict | None)
     )
 
 
-def _resume_continuation(*, node_id: str, kind: str, state: str, blockers: set, progress: DeliveryProgress | None) -> UnblockOption:
+def _resume_continuation(
+    *, node_id: str, kind: str, state: str, blockers: set, progress: DeliveryProgress | None, bound_pr: dict | None
+) -> UnblockOption:
     """Restore the current assignment after an engine-recorded outer timeout.
 
     Applicability follows ``lifecycle_recovery.resume_continuation``: a story whose node
@@ -238,6 +240,7 @@ def _resume_continuation(*, node_id: str, kind: str, state: str, blockers: set, 
     is_story = kind == "story"
     state_ok = state in ("running", "failed")
     expired = "report_assignment_expired" in blockers
+    has_pr = bool(bound_pr) and bound_pr.get("state", "active") == "active"
     return UnblockOption(
         code="resume_continuation",
         title="Restore the current worker assignment",
@@ -247,10 +250,17 @@ def _resume_continuation(*, node_id: str, kind: str, state: str, blockers: set, 
             "mark a worker finished, reset attempts or create a dispatch."
         ),
         actor="owner",
-        applicable=is_story and state_ok and not expired,
+        applicable=is_story and state_ok and not expired and has_pr,
         preconditions=[
             UnblockPrecondition(
                 code="story_node", met=is_story, detail="Story node." if is_story else "Only story nodes carry a worker assignment to restore."
+            ),
+            UnblockPrecondition(
+                code="pull_request_registered",
+                met=has_pr,
+                detail="A current pull request is registered."
+                if has_pr
+                else "No active pull request is registered for this attempt; the continuation path refuses a missing binding.",
             ),
             UnblockPrecondition(
                 code="node_state_current_or_outer_timeout",
@@ -453,7 +463,9 @@ def unblock_options(
     if kind == "story" and (blockers & pr_codes or (state in ATTENTION_STATES and bound_pull_request)):
         options.append(_recover_pr(flow_id=flow_id, node_id=node_id, kind=kind, bound_pr=bound_pull_request))
     if blockers & {"execution_stale", "ownership_lost", "authority_unverifiable", "report_assignment_expired"}:
-        options.append(_resume_continuation(node_id=node_id, kind=kind, state=state, blockers=blockers, progress=progress))
+        options.append(
+            _resume_continuation(node_id=node_id, kind=kind, state=state, blockers=blockers, progress=progress, bound_pr=bound_pull_request)
+        )
     # Gates are decided while awaiting; a rejected gate is resumed like any other node.
     if kind != "gate" or state == "rejected_at_gate":
         options.append(_node_resume(flow_id=flow_id, node_id=node_id, state=state))
