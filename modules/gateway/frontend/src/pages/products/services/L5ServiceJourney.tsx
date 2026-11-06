@@ -21,7 +21,7 @@ export function CompactServiceJourney({ children, capability = null, onNavigate 
 }
 const stepFromHash = (service: L5Service): ServiceStep => {
   const step = steps.find(item => window.location.hash === `#l5-${service}-${item.id}`)?.id ?? 'setup';
-  return service === 'devops' && step === 'capabilities' ? 'runs' : step;
+  return step === 'capabilities' ? service === 'security' ? 'setup' : service === 'devops' ? 'runs' : step : step;
 };
 
 export function ServiceJourney({ service, children, compact: compactOverride }: { service: L5Service; children: ReactNode; compact?: boolean }) {
@@ -61,7 +61,7 @@ export function ServiceJourney({ service, children, compact: compactOverride }: 
       const hash = target?.getAttribute('href');
       const step = steps.find(item => hash === `#l5-${service}-${item.id}`);
       if (!step || !hash) return;
-      event.preventDefault(); setActive(step.id);
+      event.preventDefault(); setActive(service === 'security' && step.id === 'capabilities' ? 'setup' : step.id);
       // Keep the navigation visible; a native fragment jump would put these
       // controls underneath ADP's fixed global header.
       if (navigateSection) navigateSection(hash);
@@ -76,7 +76,7 @@ export function ServiceJourney({ service, children, compact: compactOverride }: 
     }}>
     {capability && <p className="product-muted">Selected activity: {capability.title}. Review its saved setup and run requirements below.</p>}
     <nav aria-label={`${names[service]} service sections`} className="l5-journey-nav">
-      {steps.filter(step => !compact || step.id !== 'capabilities').map(step => <a key={step.id} href={`#l5-${service}-${step.id}`} aria-current={(active === step.id || compact && active === 'capabilities' && step.id === 'setup') ? 'location' : undefined}
+      {steps.filter(step => step.id !== 'capabilities' || !compact && service !== 'security').map(step => <a key={step.id} href={`#l5-${service}-${step.id}`} aria-current={(active === step.id || compact && active === 'capabilities' && step.id === 'setup') ? 'location' : undefined}
         onClick={event => {
           if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
           event.preventDefault(); setActive(step.id);

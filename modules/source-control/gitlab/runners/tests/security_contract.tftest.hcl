@@ -76,13 +76,14 @@ override_data {
   target = data.terraform_remote_state.platform
   values = {
     outputs = {
-      vpc_id                     = "vpc-0123456789abcdef0"
-      private_subnet_ids         = ["subnet-0123456789abcdef0"]
-      eks_security_group_id      = "sg-0123456789abcdef0"
-      eks_cluster_name           = "example-cluster"
-      eks_cluster_endpoint       = "https://eks.example.test"
-      eks_cluster_ca_certificate = "Y2E="
-      eks_oidc_provider_arn      = "arn:aws:iam::123456789012:oidc-provider/oidc.eks.us-east-1.amazonaws.com/id/EXAMPLE"
+      vpc_id                        = "vpc-0123456789abcdef0"
+      private_subnet_ids            = ["subnet-0123456789abcdef0"]
+      eks_security_group_id         = "sg-0123456789abcdef0"
+      eks_cluster_security_group_id = "sg-0123456789abcdef2"
+      eks_cluster_name              = "example-cluster"
+      eks_cluster_endpoint          = "https://eks.example.test"
+      eks_cluster_ca_certificate    = "Y2E="
+      eks_oidc_provider_arn         = "arn:aws:iam::123456789012:oidc-provider/oidc.eks.us-east-1.amazonaws.com/id/EXAMPLE"
     }
   }
 }
@@ -409,6 +410,7 @@ run "qualified_network_only" {
       alltrue([for rule in aws_vpc_security_group_egress_rule.job_https : rule.ip_protocol == "tcp" && rule.from_port == 443 && rule.to_port == 443]) &&
       aws_vpc_security_group_ingress_rule.manager_connector["42"].from_port == 22 &&
       aws_vpc_security_group_ingress_rule.manager_connector["42"].referenced_security_group_id == data.aws_security_group.eks_nodes.id &&
+      aws_vpc_security_group_ingress_rule.manager_connector["42"].referenced_security_group_id == "sg-0123456789abcdef2" &&
       tostring(aws_launch_template.job["42"].network_interfaces[0].associate_public_ip_address) == "false" &&
       aws_launch_template.job["42"].metadata_options[0].http_tokens == "required" &&
       aws_launch_template.job["42"].metadata_options[0].http_put_response_hop_limit == 1 &&

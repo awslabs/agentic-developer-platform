@@ -199,6 +199,15 @@ def repository_resource(repository, account_id, observed_at):
         "source_revision": revision,
         "observed_at": observed_at.isoformat().replace("+00:00", "Z"),
     }
+    login = owner.get("login")
+    if (
+        isinstance(login, str)
+        and re.fullmatch(r"[A-Za-z0-9-]{1,39}", login)
+        and isinstance(name, str)
+        and re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", name)
+        and name not in (".", "..")
+    ):
+        resource["full_name"] = f"{login}/{name}"
     branch = repository.get("default_branch")
     if isinstance(branch, str) and branch:
         resource["default_branch"] = safe_name(branch)

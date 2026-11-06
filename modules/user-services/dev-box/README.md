@@ -1020,6 +1020,50 @@ use this account" stops new mints within the hour. Operator setup is the existin
 one for the GitHub OAuth app in Settings → Connections (platform admin registers
 the app's client id and secret; the app's callback is AgentCore's).
 
+### The box CLI acts with the owner's full authority (#9640)
+
+Until #9640 the `adp` CLI on a box (owner shell and Kiro Crew sessions alike) was
+limited to Product/flow reads and inert flow drafts, and saw Products at
+membership scope. The owner decided their own Dev Box must have the same access as
+their laptop CLI, so an agent there can monitor flows and resolve what blocks them.
+
+How it works now: the CLI's host-run binding (the loopback adapter, its secret and
+the current host run) is exchanged through the adapter for an **owner session**:
+`POST /crew/orchestration/owner-session` on the gateway, callable only by the verified
+host run with its current model token. The gateway mints a one-hour token in its
+revocable token table that *is* the owner's login-equivalent context (their workspace
+user, their team, their platform-admin standing read from Cognito groups) and carries
+`delegation = dev-box:<box>:<host_run>`. The CLI caches it under `~/.adp/crew-owner-session.json`
+(0600; refreshed five minutes before expiry or when the run changes) and then calls
+the public API (`gateway_url` from the mint response; `ADP_PUBLIC_API_URL` overrides the
+`CORS_ALLOWED_ORIGINS` default) exactly as the laptop does. Every request made with the
+session is logged with that `delegation`, and the mint itself is audited
+(`dev_box_owner_session_minted`). A fenced or expired host run cannot mint; an
+existing session lasts at most an hour.
+
+The public API accepts the session through its own trusted path
+(`src/auth/owner_session.py`, wired into `get_current_user` and the token middleware
+beside Cognito validation): signature, expiry and database revocation are checked on
+every request, the subject (the owner's verified login subject, resolved with
+`login_subject_for_user`, so linked workspace accounts whose login lives in their
+placement link are handled) must still resolve to an unrevoked member of the session's
+workspace, platform-admin standing is re-decided exactly as for a Cognito login
+(database revocations plus current Cognito groups, so offboarding takes effect on a
+live session), and the delegation is attribution only. Ordinary legacy exchange tokens
+carry no `dev-box:` delegation and keep their existing restrictions. The regression
+`tests/auth/test_owner_session_auth.py` mints a session on the full application and
+uses it against `/v1/products` and the gate route as member, admin, demoted admin,
+linked-account admin, revoked session, removed membership, forged and legacy tokens,
+and checks that the `request_end` log lines of those public requests carry the owner
+as principal and the exact `dev-box:` delegation (the dependency stores the session
+context on the request state, since public paths are outside the token middleware).
+
+Consequences: `adp flow gate approve|reject`, `adp flow budget|retry|node|execution`,
+`adp product create|update|lifecycle|source-*` and `adp product budget set` work on the
+box; `adp product list` shows what the owner sees in the dashboard. Code running as the
+owner or Crew on the box therefore holds the owner's full ADP authority and must be
+trusted accordingly; the earlier read/draft relay remains for older bundles.
+
 ### ADP skills from the Kiro Crew dashboard (#9589)
 
 A dashboard session is not the owner shell. Kiro Crew runs Claude Code and Codex as
@@ -1035,14 +1079,17 @@ What `crew-host-model.js` does at every Crew start (`crew-host-model-entrypoint.
 |---|---|
 | `seedCrewHomeSkills` | Runs the bundle's `host/adp/adp_skills.py` for `claude-code` and `codex` with `--home /mnt/crew` and the verified `host/adp/skills` source — the same installer, source and provenance markers as `adp claude setup --skills-only` in the owner shell. Idempotent; a modified or user-owned skill directory is left alone with a warning. A failure is journaled (`crew_home_skills_unseeded`) and Kiro Crew still starts. |
 | Kiro Crew gateway environment | `PATH` has the bundle's `host/adp` right after `host/` (the bundle's Node stays first), and `ADP_CREW_TOOLS_URL`, `ADP_CREW_TOOLS_TOKEN`, `ADP_CREW_RUN_ID` carry the loopback adapter and this host run, exactly as the owner shell's `model.env` and the ADP tools shim receive them. `adp status --json` inside a dashboard session therefore answers `{"mode":"host-run",…}`. |
+| `writeCrewHomeGuidance` (#9655) | Writes one managed block (HTML-comment markers, always at the top of the file, rewritten at every start; everything after it is the user's and is kept byte for byte; a file whose markers are misplaced or unmatched is left untouched and journaled as `crew_home_guidance_ambiguous`) into `/mnt/crew/.claude/CLAUDE.md` and `/mnt/crew/.codex/AGENTS.md`, and creates `/mnt/crew/workspace`. It states what nothing on the box used to: this home is retained and the session scratch area is not, so checkouts go under `/mnt/crew/workspace/<repo>`; commit messages must reference their issue (`commit_refs_rules`); the box CLI acts with the owner's authority and gate decisions stay the owner's; the owner's connected AWS accounts are reachable through `AWS_CONFIG_FILE=/run/adp-crew-aws/config`, `adp-cred list`, `aws --profile …` / `adp-cred assume …`, 15-minute sessions, and what the credential errors mean. No secrets, no per-boot values beyond the region. Advisory: a failure journals `crew_home_guidance_unwritten` and Kiro Crew still starts. Origin: on 2026-11-06 a Crew session built an adp-flow plan in its scratch area, the push was refused for a missing issue reference, and the resume discarded the plan. |
 | `writeCrewHomeCodexConfig` (#9628) | Claude Code is configured by the `ANTHROPIC_*` environment; Codex reads a provider from `~/.codex/config.toml`, so the entrypoint writes a managed block into `/mnt/crew/.codex/config.toml` at every start: the same `adp-shell` provider the owner shell's `codex()` function passes (this boot's loopback adapter `/v1`, responses API, the published model, `web_search` disabled, the `adp-tools` MCP server, the home trusted) and exports `OPENAI_API_KEY` beside `ANTHROPIC_API_KEY`. Settings outside the marker lines (Codex's own `[tui]`, the user's) are kept; a user file that already defines those keys is left alone and `crew_home_codex_config_user_owned` is journaled. Advisory like the skills: a failure journals `crew_home_codex_unconfigured` and Kiro Crew still starts. |
 
 Using the `adp-flow` skill from the dashboard: keep repository checkouts under the
-Crew home (for example `/mnt/crew/workspace/<repo>`); ask for the skill in plain
+Crew home (`/mnt/crew/workspace/<repo>`; the guidance block above tells the agent so, and
+the skill refuses a scratch-directory checkout); ask for the skill in plain
 words or with Kiro Crew's `$adp-flow` mention. Kiro Crew auto-approves Claude Code's
 read-only built-ins (Read, Grep, Glob) and the ADP tools server; every `adp …` Bash
 call asks for the owner's approval once in the dashboard unless the session runs in
-YOLO mode. Flow gate approval stays refused on the box, as in the owner shell.
+YOLO mode. Since #9640 the CLI there acts with the owner's own authority (see above),
+gate decisions included.
 
 ## Crew image pipeline
 

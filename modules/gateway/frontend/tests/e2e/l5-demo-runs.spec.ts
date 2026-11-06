@@ -9,20 +9,21 @@ test.beforeEach(async ({ page }) => {
   await page.route('**/*', route => new URL(route.request().url()).hostname === '127.0.0.1' ? route.continue() : route.abort());
   await page.clock.install({ time: now });
 });
-async function install(page: Page, service: 'security' | 'devops') {
+async function install(page: Page, service: 'security' | 'devops', missingInputs = false) {
   const path = `/api/v1/products/product/projects/project/services/${service}`;
   const config = clone(baseConfiguration);
   config.settings.enabled = true; config.state = 'ready';
   config.settings.devops.accounts = [{ account_id: selection.account_id, environments: [{ environment_ref: config.settings.source_refs[0], resource_refs: resources.resource_refs }] }];
   config.settings.devops.trigger_policies = [{ trigger_id: 'saved-manual', kind: 'manual', enabled: true, capability: 'investigation', binding_id: 'binding', environment_ref: config.settings.source_refs[0], resource_refs: resources.resource_refs, telemetry_refs: resources.telemetry_refs }];
   const document = reference('document', 'architecture');
-  const repository = reference('repository_commit', 'example/application');
+  const repository = { ...reference('repository_commit', '12345'), source_connection_id: 'github' };
   let current: DevOpsConfiguration | SecurityConfiguration = service === 'devops' ? config : { ...config, settings: {
-    purpose: 'Review architecture and source code', profile_ref: config.settings.profile_ref, connection_ref: reference(), region: 'us-east-1', enabled: true,
+    purpose: 'Review architecture and source code', classification: 'internal', profile_ref: config.settings.profile_ref, connection_ref: reference(), region: 'us-east-1', enabled: true,
     capabilities: ['threat_model', 'code_review'], source_refs: [document, repository], visibility: 'only_me', exclusions: [], overrides: [],
     triggers: [{ trigger_id: 'manual-model', kind: 'manual', enabled: true, capability: 'threat_model', binding_id: 'binding', source_refs: [document], debounce_seconds: 0 },
       { trigger_id: 'manual-code', kind: 'manual', enabled: true, capability: 'code_review', binding_id: 'binding', source_refs: [repository], debounce_seconds: 0 }],
   } } as SecurityConfiguration;
+  if (missingInputs) { current.settings.source_refs = []; current.settings.connection_ref = undefined; current.settings.triggers = []; }
   const binding: DevOpsBinding = { ...clone(baseBinding), ownership: 'adp_created', readiness: service === 'devops'
     ? [{ kind: 'resource_access', observation: { resource_selection: selection, expires_at: '2026-11-04T20:00:00Z' } }]
     : [{ kind: 'code_review_source_registration', registration: { bucket: 'example-security-source', service_role: 'arn:aws:iam::123456789012:role/assessment' }, observed_at: '2026-11-04T20:00:00Z' },
@@ -57,9 +58,17 @@ async function install(page: Page, service: 'security' | 'devops') {
     if (target === '/api/v1/products/product/projects/project') return reply({ tenant_id: 'tenant', product_id: 'product', project_id: 'project', revision: 1,
       product: { name: 'Demo application', purpose: 'Review and operate the application', intended_users: ['Maintainers'], owner_ref: { kind: 'user', id: 'owner' } }, project: { id: 'project', name: 'Development', owner_user_id: 'owner' }, configuration: {} });
     if (target.endsWith('/people')) return reply({ product_id: 'product', revision: 1, owner: { id: 'owner', name: 'Example owner' }, team: null, members: [], is_owner: true, permissions: { manage_team: false } });
+    if (target === '/api/v1/products/product/projects/project/sources') {
+      const aws = { connection_ref: { kind: 'credential', id: 'connection' }, provider: 'aws', label: 'Demo account', coverage: 'partial', resources: [
+        { kind: 'environment', native_id: 'us-east-1', source_revision: 'revision', verified_environment: { account_id: '123456789012' } }] };
+      const github = { connection_ref: { kind: 'github_installation', id: 'github' }, provider: 'github', coverage: 'complete', resources: [
+        { kind: 'repository', native_id: '12345', full_name: 'example/application' }] };
+      const id = url.searchParams.get('connection_id');
+      return reply({ items: id ? [id === 'connection' ? aws : github] : [aws, github], next_cursor: null });
+    }
     if (!target.startsWith(path)) return reply({ detail: { code: 'not_found' } }, undefined, 404);
     if (method === 'GET') {
-      if (target.endsWith('/configuration/options')) return reply({ connections: [reference()], sources: current.settings.source_refs, regions: ['us-east-1'], capabilities: current.settings.capabilities, unavailable_reasons: [] });
+      if (target.endsWith('/configuration/options')) return reply({ connections: missingInputs ? [] : [reference()], sources: current.settings.source_refs, regions: ['us-east-1'], capabilities: current.settings.capabilities, unavailable_reasons: [] });
       if (target.endsWith('/configuration')) return reply(current, `"${current.hash}"`);
       if (target.endsWith('/bindings')) return reply({ items: [binding] });
       if (target.endsWith('/bindings/binding')) return reply(binding, `"${binding.revision}"`);
@@ -81,7 +90,7 @@ async function install(page: Page, service: 'security' | 'devops') {
       checked_at: now.toISOString(), valid_until: new Date(now.getTime() + 60_000).toISOString(),
     });
     attempts.push({ path: target, method, body, key: route.request().headers()['idempotency-key'] });
-    if (target.endsWith('/configuration') && method === 'PUT') { current = { ...current, settings: body, revision: current.revision + 1, hash: `hash-${current.revision + 1}` }; return reply(current, `"${current.hash}"`); }
+    if (target.endsWith('/configuration') && method === 'PUT') { current = { ...current, settings: { ...current.settings, ...body }, revision: current.revision + 1, hash: `hash-${current.revision + 1}` }; return reply(current, `"${current.hash}"`); }
     if (target.endsWith('/delegations')) {
       const scope = preview(service === 'security' ? body.for_control : Boolean(body.control_action)).scope;
       const grant = { ...clone(baseGrant), service_id: scope.service_id, execution_scope: scope, expires_at: body.expires_at, delegation_id: `grant-${grants.length + 1}`, capabilities: scope.capabilities };
@@ -145,3 +154,74 @@ for (const service of ['security', 'devops'] as const) for (const mobile of [fal
     expect(await page.locator('body').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
   });
 }
+
+for (const mobile of [false, true]) {
+  test(`Security setup: visible choices and focused tools, ${mobile ? 'mobile' : 'desktop'}`, async ({ page }, info) => {
+    if (mobile) await page.setViewportSize({ width: 390, height: 844 });
+    const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
+    const fixture = await install(page, 'security');
+    await page.goto('/products/product/projects/project/services/security#l5-security-capabilities');
+    await expect(page.getByRole('heading', { name: 'What do you want to check?' })).toBeVisible();
+    await expect(page.getByRole('checkbox', { name: 'Threat modeling', exact: true })).toBeChecked();
+    await expect(page.getByRole('checkbox', { name: 'Code scanning', exact: true })).toBeChecked();
+    await expect(page.getByRole('link', { name: 'Capabilities', exact: true })).toHaveCount(0);
+    await expect(page.getByText('Pen testing · Not available yet')).toBeVisible();
+    await expect(page.getByRole('option', { name: '123456789012 · Demo account' })).toHaveCount(1);
+    await expect(page.getByRole('group', { name: 'Source revisions for Security' }).getByText('example/application', { exact: true })).toBeVisible();
+    await expect(page.getByLabel('AWS account')).toHaveValue('0');
+    await expect(page.getByLabel('AWS region', { exact: false }).first()).toHaveValue('us-east-1');
+    await expect(page.getByRole('group', { name: 'Source revisions for Security' }).getByRole('checkbox', { name: /architecture/ })).toBeChecked();
+    await expect(page.getByText('Review architecture and source code', { exact: true })).toBeVisible();
+    await expect(page.getByLabel('Maximum cost per assessment (USD)')).not.toBeVisible();
+    await expect(page.getByLabel('Existing Security resource ID')).not.toBeVisible();
+    await page.screenshot({ path: info.outputPath('security-setup.png'), fullPage: true });
+    const workspaceButton = page.getByRole('button', { name: 'Manage workspace', exact: true });
+    await workspaceButton.click();
+    const workspace = page.getByRole('dialog', { name: 'Security workspace', exact: true });
+    await expect(workspace.getByLabel('Saved workspace')).toHaveValue('binding');
+    await expect(workspace.getByRole('button', { name: 'Verify workspace' })).toBeEnabled();
+    await expect(workspace.getByText('Registered execution role')).not.toBeVisible();
+    await page.screenshot({ path: info.outputPath('workspace.png'), fullPage: true });
+    await workspace.getByRole('button', { name: 'Close Security workspace', exact: true }).click();
+    await expect(workspaceButton).toBeFocused();
+    await page.getByRole('button', { name: 'Advanced settings', exact: true }).click();
+    const advanced = page.getByRole('dialog', { name: 'Advanced Security settings' });
+    await advanced.getByText('Advanced release verification', { exact: true }).click();
+    await advanced.getByLabel('Request ID', { exact: true }).fill('example-request');
+    await advanced.getByRole('button', { name: 'Close Advanced Security settings' }).click();
+    await expect(workspaceButton).toBeEnabled();
+    expect(fixture.attempts).toHaveLength(0);
+    await page.getByRole('button', { name: 'Review profile updates', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Read current Product profile' })).toBeVisible();
+    await page.getByRole('button', { name: 'Close Product profile updates' }).click();
+    await page.getByRole('button', { name: 'Refresh run access', exact: true }).click();
+    const access = page.getByRole('dialog', { name: 'Refresh run access' });
+    await access.getByRole('button', { name: 'Review access', exact: true }).click();
+    await access.getByLabel('Access duration').selectOption('1');
+    await access.getByRole('checkbox').check();
+    await access.getByRole('button', { name: 'Close Refresh run access' }).click();
+    await expect(workspaceButton).toBeEnabled();
+    expect(fixture.attempts).toHaveLength(0);
+    await page.getByLabel('Who can see results?').selectOption('product_team');
+    await expect(page.getByText(/You have unsaved changes/)).toBeVisible();
+    await expect(workspaceButton).toBeDisabled();
+    await page.getByRole('button', { name: 'Save setup', exact: true }).click();
+    await expect(page.getByText('Security setup saved. Open Runs & schedules to start an assessment.')).toBeVisible();
+    const save = fixture.attempts.find(item => item.method === 'PUT' && item.path.endsWith('/configuration'))!;
+    expect(save.body.visibility).toBe('product_team');
+    expect(save.body).not.toHaveProperty('limits');
+    expect((save.body.triggers as unknown[]).length).toBe(2);
+    expect(errors).toEqual([]);
+    expect(await page.locator('body').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+    await page.getByRole('link', { name: 'Go to Runs & schedules →' }).click();
+    await expect(page.getByRole('button', { name: 'Start Security assessment', exact: true })).toBeVisible();
+  });
+}
+test('Security setup explains missing Product inputs and links to its profile', async ({ page }) => {
+  await install(page, 'security', true);
+  await page.goto('/products/product/projects/project/services/security');
+  await expect(page.getByText('No architecture document is available. Add and verify one in the Product profile.')).toBeVisible();
+  await expect(page.getByText('No repository is available. Connect and verify a repository in the Product profile.')).toBeVisible();
+  await expect(page.getByText('No AWS account is available. Connect an AWS account in the Product profile before connecting the Security workspace.')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Open Product profile', exact: true })).toHaveAttribute('href', '/products/product/projects/project');
+});

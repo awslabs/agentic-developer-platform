@@ -389,7 +389,7 @@ export default function ProductSources({ productId, projectId, onSaved, section,
     && binding.selection?.connection_ref?.kind === source.connection_ref.kind
     && binding.selection.connection_ref.id === source.connection_ref.id).length;
   const availableResources = (selected?.resources ?? []).filter(resource => accepts(resource.kind) || (section === 'advanced' && resource.kind === 'repository'));
-  const filteredResources = availableResources.filter(resource => `${resource.name} ${resource.native_id}`.toLocaleLowerCase().includes(resourceQuery.trim().toLocaleLowerCase()));
+  const filteredResources = availableResources.filter(resource => `${resource.full_name ?? ''} ${resource.name} ${resource.native_id}`.toLocaleLowerCase().includes(resourceQuery.trim().toLocaleLowerCase()));
   const currentResourcePage = Math.min(resourcePage, Math.max(0, Math.ceil(filteredResources.length / 10) - 1));
   const visibleResources = filteredResources.slice(currentResourcePage * 10, (currentResourcePage + 1) * 10);
 
@@ -437,8 +437,8 @@ export default function ProductSources({ productId, projectId, onSaved, section,
         {(selected.coverage === 'unavailable' || selected.coverage === 'denied') && <p role="alert">Connection metadata unavailable. Verify or reconnect before selecting; Product saving remains available.</p>}
         {availableResources.length > 0 && <label>Search {selected.resource_cursor ? 'loaded ' : ''}sources<input type="search" placeholder="Source name" disabled={busy || !!pending.current} value={resourceQuery} onChange={event => { setResourceQuery(event.target.value); setResourcePage(0); }} /></label>}
         {availableResources.length > 0 && !filteredResources.length && <p>No loaded sources match your search.{selected.resource_cursor && ' Load more sources to continue searching.'}</p>}
-        {visibleResources.map((resource) => <div role="group" aria-label={`${resource.kind}: ${resource.name}`} className="product-source-resource" key={`${resource.kind}:${resource.namespace}:${resource.native_id}:${resource.source_revision}`}>
-          <div className="product-resource-heading"><strong>{resource.name}</strong><span className="product-muted">{resource.kind === 'ci_job' ? 'Jenkins job' : resource.kind}</span></div>
+        {visibleResources.map((resource) => <div role="group" aria-label={`${resource.kind}: ${resource.full_name || resource.name}`} className="product-source-resource" key={`${resource.kind}:${resource.namespace}:${resource.native_id}:${resource.source_revision}`}>
+          <div className="product-resource-heading"><strong>{resource.full_name || resource.name}</strong><span className="product-muted">{resource.kind === 'ci_job' ? 'Jenkins job' : resource.kind}</span></div>
           {resource.verified_environment && <p>Verified account {resource.verified_environment.account_id} · role {resource.verified_environment.role_ref} · regions {resource.verified_environment.regions.join(', ')}</p>}
           {resource.kind === 'environment' && <>
             <label>Environment name <input value={environmentName} onChange={(event) => setEnvironmentName(event.target.value)} /></label>

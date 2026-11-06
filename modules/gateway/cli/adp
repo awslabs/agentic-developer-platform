@@ -2372,19 +2372,18 @@ main() {
             print_error "Crew host-run binding cannot use a laptop deployment or tenant selector."
             return 2
         fi
+        # #9640: the box acts with the owner's session, so every product/flow/github command is the
+        # laptop's; only human login, full client setup and MCP registration stay laptop-only.
         case "${command}:${1:-}" in
-            status:*|product:list|product:show|product:sources|product:budget|flow:list|flow:show|flow:plans|flow:watch|flow:create|github:status|help:*|--help:*|version:*) ;;
-            mcp:) ;;
-            flow:gate)
-                print_error "A Dev Box cannot approve or reject a flow gate. Use the laptop adp CLI or the ADP dashboard."
-                return 2 ;;
             login:*)
                 print_error "Human login is unavailable on a Dev Box. Sign in with the laptop adp CLI or ADP dashboard; no token is stored here."
                 return 2 ;;
             codex:setup|claude:setup)
                 print_error "A Dev Box only supports 'adp ${command} setup --skills-only'; full setup requires a laptop."
                 return 2 ;;
-            *) print_error "This command is not available on a Dev Box; use the laptop CLI or dashboard."; return 2 ;;
+            mcp:configure)
+                print_error "MCP registration is not available on a Dev Box; the Crew home is configured by the host."
+                return 2 ;;
         esac
         case "${command}" in
             product) exec_python_helper "adp-product.py" "$@"; return $? ;;

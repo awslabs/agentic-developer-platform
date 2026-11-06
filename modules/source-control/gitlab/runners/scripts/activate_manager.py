@@ -116,8 +116,16 @@ def recover_terminating_manager(kube, group_id, account):
         body = Path(directory) / "delete-options.json"
         body.write_text(json.dumps({"apiVersion": "v1", "kind": "DeleteOptions", "gracePeriodSeconds": 30,
                                     "preconditions": {"uid": metadata["uid"], "resourceVersion": metadata["resourceVersion"]}}))
-        kube("delete", "--raw", f"/api/v1/namespaces/{namespace}/pods/{metadata['name']}", "-f", str(body))
-    kube("wait", "--for=delete", "pod/" + metadata["name"], "-n", namespace, "--timeout=90s")
+        try:
+            kube("delete", "--raw", f"/api/v1/namespaces/{namespace}/pods/{metadata['name']}", "-f", str(body))
+            kube("wait", "--for=delete", "pod/" + metadata["name"], "-n", namespace, "--timeout=90s")
+        except Exception:
+            # Graceful shutdown can remove the pod between our ownership read
+            # and DELETE/wait. Prove that exact UID is gone; never touch a
+            # replacement or conceal a failure while the original remains.
+            current = kube("get", "pods", "-n", namespace, "-l", "app=gitlab-runner", "-o", "json")["items"]
+            if any(item["metadata"]["uid"] == metadata["uid"] for item in current):
+                raise
 
 
 def rollout(kube, group_id, operation_id, revision, account, runner_id, call=aws, now=None):

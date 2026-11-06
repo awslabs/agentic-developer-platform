@@ -101,12 +101,12 @@ describe('Security scheduled assessments in the configuration page', () => {
     } }, etag: '"configuration-four"' } as never);
     mount();
     await screen.findByLabelText('Scheduled threat_model');
-    expect(screen.getByLabelText('AWS connection')).toHaveValue('0');
+    expect(screen.getByLabelText('AWS account')).toHaveValue('0');
     expect(within(screen.getByRole('group', { name: 'Source revisions for Security' })).getAllByRole('checkbox').every(input => (input as HTMLInputElement).checked)).toBe(true);
     expect(within(screen.getByRole('group', { name: 'Trigger source revisions' })).getByRole('checkbox')).toBeChecked();
     expect(within(screen.getByLabelText('Scheduled threat_model')).getByRole('checkbox', { name: /design-doc/ })).toBeChecked();
     expect(within(screen.getByLabelText('Scheduled code_review')).getByRole('checkbox', { name: /repo-one/ })).toBeChecked();
-    await userEvent.click(screen.getByRole('button', { name: 'Save Security configuration' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save setup' }));
     await waitFor(() => expect(saveSecurityConfiguration).toHaveBeenCalledTimes(1));
     const saved = vi.mocked(saveSecurityConfiguration).mock.calls[0][2];
     expect(saved.connection_ref).toEqual(connection);
@@ -120,14 +120,14 @@ describe('Security scheduled assessments in the configuration page', () => {
     await screen.findByLabelText('Scheduled threat_model');
     expect(screen.getByLabelText('Schedule binding for threat_model')).toHaveValue('binding-model');
     expect(screen.getByLabelText('Schedule binding for code_review')).toHaveValue('binding-code');
-    await userEvent.click(screen.getByRole('button', { name: 'Save Security configuration' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save setup' }));
     await waitFor(() => expect(saveSecurityConfiguration).toHaveBeenCalledWith('product-one', 'project-one', expect.objectContaining({
       triggers: [
         { trigger_id: 'trigger-threat', kind: 'schedule', enabled: true, capability: 'threat_model', binding_id: 'binding-model', source_refs: [documentSource], debounce_seconds: 0, schedule: '30 2 * * *' },
         { trigger_id: 'trigger-code', kind: 'schedule', enabled: true, capability: 'code_review', binding_id: 'binding-code', source_refs: [commitSource], debounce_seconds: 0, schedule: '15 3 * * *' },
       ],
     }), '"configuration-four"', undefined, undefined));
-    expect(await screen.findByText(/saved at revision 5/)).toBeInTheDocument();
+    expect(await screen.findByText(/Security setup saved/)).toBeInTheDocument();
   });
   it('saves an edited daily time from the run settings action without changing pinned sources', async () => {
     mount();

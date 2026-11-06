@@ -507,6 +507,15 @@ describe('signed Crew host draft registration', () => {
   });
 });
 
+describe('owner-session relay (#9640)', () => {
+  it('relays only POST /orchestration/owner-session without query parameters', () => {
+    expect(allowedCrewOrchestrationPath('POST', '/orchestration/owner-session')).toBe(true);
+    expect(allowedCrewOrchestrationPath('GET', '/orchestration/owner-session')).toBe(false);
+    expect(allowedCrewOrchestrationPath('POST', '/orchestration/owner-session?scope=all')).toBe(false);
+    expect(allowedCrewOrchestrationPath('POST', '/orchestration/owner-session/refresh')).toBe(false);
+  });
+});
+
 describe('host-run orchestration read allowlist (#9522)', () => {
   it('admits the Product profile and Project budget reads the adp-flow preflight needs, GET only', () => {
     expect(allowedCrewOrchestrationPath('GET', '/orchestration/products/p-1/projects/j-1')).toBe(true);

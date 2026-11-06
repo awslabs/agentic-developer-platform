@@ -296,11 +296,11 @@ def lambda_handler(event, context):
     channel_name, adapter = detect_channel(event)
 
     if channel_name == "slack":
+        if not adapter.verify_request(event.get("headers", {}), event.get("body", "").encode("utf-8")):
+            return {"statusCode": 401, "body": "Invalid signature"}
         payload = parse_body(event)
         if payload.get("type") == "url_verification":
             return {"statusCode": 200, "body": json.dumps(SlackAdapter.handle_url_verification(payload))}
-        if not adapter.verify_request(event.get("headers", {}), event.get("body", "").encode("utf-8")):
-            return {"statusCode": 401, "body": "Invalid signature"}
 
     # webchat needs the whole event (it reads `requestContext.authorizer.claims`);
     # gateway-api needs it too, because a direct invocation's event IS the envelope

@@ -89,9 +89,9 @@ test('configure_security: Product workspace setup is scoped, versioned and side-
   await setup.getByRole('button', { name: 'Refresh Security configuration' }).click();
   await expect(setup.getByRole('alert')).toContainText('Security could not be loaded');
   await setup.getByRole('button', { name: 'Refresh Security configuration' }).click();
-  await expect(setup.getByRole('combobox', { name: 'AWS connection' })).toBeVisible();
+  await expect(setup.getByRole('combobox', { name: 'AWS account' })).toBeVisible();
   await setup.getByLabel('threat model').check();
-  await setup.getByRole('combobox', { name: 'AWS connection' }).selectOption('1');
+  await setup.getByRole('combobox', { name: 'AWS account' }).selectOption('1');
   await setup.getByLabel('AWS region').fill('us-east-1');
   await setup.getByLabel('Reason for explicit Security choices').fill('Verified Security account and region');
   await setup.getByRole('button', { name: 'Save Security configuration' }).click();
@@ -286,7 +286,7 @@ test('cross_client_and_revocation: stale UI edits never overwrite CLI changes or
   await setup.getByRole('button', { name: 'Refresh Security configuration' }).click();
   await expect(setup.getByLabel('threat model')).toBeVisible();
   await setup.getByLabel('threat model').check();
-  await setup.getByLabel('AWS connection').selectOption('0');
+  await setup.getByLabel('AWS account').selectOption('0');
   await setup.getByLabel('AWS region').fill('us-east-1');
   await setup.getByLabel('Reason for explicit Security choices').fill('Verified account and region');
   await setup.getByRole('button', { name: 'Save Security configuration' }).click();

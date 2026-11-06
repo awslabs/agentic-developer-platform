@@ -1,6 +1,6 @@
 # Preflight and authoring checks
 
-Before writing: verify an authenticated ADP session or bound owner shell; working GitHub authentication; an accessible Product and its bound source repositories; the checkout's origin and Product delivery home; GitHub App installation and numeric repository ID for every selected repository; enabled orchestration engine; a Project budget result including capped or uncapped available headroom. Stop on a missing or conflicting fact, and do not provision infrastructure to compensate.
+Before writing: verify the checkout is under a retained path (never a session scratch directory or `/tmp`; on a Dev Box Crew session, under `/mnt/crew/workspace`); an authenticated ADP session or bound owner shell; working GitHub authentication; an accessible Product and its bound source repositories; the checkout's origin and Product delivery home; GitHub App installation and numeric repository ID for every selected repository; enabled orchestration engine; a Project budget result including capped or uncapped available headroom. Stop on a missing or conflicting fact, and do not provision infrastructure to compensate.
 
 Resolve `_shared/` using `python3 scripts/plan_writer.py --shared-dir` from the skill directory, as described in `SKILL.md`. Client setup leaves those resources in the CLI bundle, not beside the installed skills.
 

@@ -30,7 +30,14 @@ export default function RunAccess({ service, configuration, bindingId, disabled,
   }, [identity]);
   async function start() {
     setOpen(true); setProgress(null); setReviewed(false);
-    if (journalRef.current || error || disabled || busy) return;
+    if (disabled || busy) return;
+    // Setup and Runs keep their panels mounted. Read the shared receipt again
+    // so changing sections cannot replace another panel's unfinished request.
+    try {
+      const retained = readRunPreparation(service, configuration.value);
+      journalRef.current = retained; setJournal(retained); setError('');
+      if (retained) return;
+    } catch (failure) { showError(failure); return; }
     const epoch = generation.current;
     setBusy(true);
     try {

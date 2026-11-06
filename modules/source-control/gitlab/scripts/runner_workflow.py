@@ -2,6 +2,7 @@
 """Activate a paused group runner and prove real product CI in one protected job."""
 import argparse
 import asyncio
+import base64
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import hashlib
@@ -96,8 +97,39 @@ def terraform(directory, *args, allowed=(0,)):
     env = {k: v for k, v in os.environ.items() if not k.startswith(("TF_CLI_ARGS", "TF_VAR_"))}
     env.update(TF_DATA_DIR=str(directory / "terraform-data"), TF_IN_AUTOMATION="true", TF_WORKSPACE="default")
     result = subprocess.run(["terraform", f"-chdir={RUNNERS}", *args], capture_output=True, timeout=1800, env=env)
+    if result.returncode not in allowed:
+        failure = directory / "terraform-failure.json"
+        if not failure.exists():
+            write_private(failure, canonical({"phase": args[0], "exit_code": result.returncode,
+                "stdout_base64": base64.b64encode(result.stdout).decode(),
+                "stderr_base64": base64.b64encode(result.stderr).decode()}))
     require(result.returncode in allowed, "runner_terraform_failed")
     return result
+
+
+def retain_failure(config, directory, session, env):
+    """Keep provider output private, encrypted, and immutable before cleanup."""
+    path = directory / "terraform-failure.json"
+    if not path.exists():
+        return
+    repository, run, attempt = (int(env[name]) for name in
+        ("GITHUB_REPOSITORY_ID", "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT"))
+    require(min(repository, run, attempt) > 0, "runner_diagnostic_identity_invalid")
+    key = f"gitlab-runner-diagnostics/repos/{repository}/runs/{run}/attempts/{attempt}/terraform-failure.json"
+    bucket = f"adp-{config['environment']}-deployment-evidence-{config['account_id']}"
+    owner = {"ExpectedBucketOwner": config["account_id"]}
+    body = path.read_bytes()
+    s3 = session.client("s3")
+    result = s3.put_object(Bucket=bucket, Key=key, Body=body, ContentType="application/json",
+        ServerSideEncryption="AES256", IfNoneMatch="*", **owner)
+    version = result.get("VersionId")
+    require(version not in (None, "", "null"), "runner_diagnostic_version_missing")
+    actual = s3.get_object(Bucket=bucket, Key=key, VersionId=version, **owner)
+    try:
+        require(actual["Body"].read(len(body) + 1) == body and actual["VersionId"] == version
+                and actual["ServerSideEncryption"] == "AES256", "runner_diagnostic_readback_failed")
+    finally:
+        actual["Body"].close()
 
 
 def reviewed_image_change(config, resource):
@@ -139,11 +171,52 @@ def reviewed_image_change(config, resource):
     return False
 
 
+def reviewed_connector_change(config, plan, resource):
+    """Rebind existing SSH/cache rules to the discovered cluster nodes."""
+    group = str(config["product"]["group_id"])
+    connector = resource.get("address") == f'aws_vpc_security_group_ingress_rule.manager_connector["{group}"]'
+    cache = resource.get("address") == "aws_vpc_security_group_ingress_rule.cache_manager"
+    if (resource.get("type") != "aws_vpc_security_group_ingress_rule"
+            or not (connector or cache)
+            or resource.get("change", {}).get("actions") != ["update"]):
+        return False
+    before, after = resource["change"].get("before"), resource["change"].get("after")
+    if not isinstance(before, dict) or not isinstance(after, dict):
+        return False
+    values = {item["address"]: item.get("values", {})
+              for item in plan.get("planned_values", {}).get("root_module", {}).get("resources", [])}
+    # Terraform stores data read during refresh in prior_state; deferred reads
+    # appear in planned_values. The approved plan binds either representation.
+    discovered = {item["address"]: item.get("values", {}) for item in
+                  plan.get("prior_state", {}).get("values", {}).get("root_module", {}).get("resources", [])
+                  if item.get("mode") == "data"}
+    nodes = values.get("data.aws_security_group.eks_nodes", discovered.get("data.aws_security_group.eks_nodes", {}))
+    template = values.get(f'aws_launch_template.job["{group}"]', {})
+    interfaces = template.get("network_interfaces", [])
+    destination = values.get("aws_security_group.cache_endpoint", {}).get("id") if cache else (
+        interfaces[0]["security_groups"][0] if len(interfaces) == 1
+        and len(interfaces[0].get("security_groups", [])) == 1 else None)
+    changed = {key for key in set(before) | set(after) if before.get(key) != after.get(key)}
+    return (changed == {"referenced_security_group_id"}
+            and not any(resource["change"].get("after_unknown", {}).values())
+            and re.fullmatch(r"sgr-[0-9a-f]{8,17}", after.get("id", "")) is not None
+            and re.fullmatch(r"sg-[0-9a-f]{8,17}", nodes.get("id", "")) is not None
+            and nodes.get("vpc_id") == config["vpc_id"]
+            and after.get("referenced_security_group_id") == nodes["id"]
+            and template.get("id") == config["launch_template_id"]
+            and isinstance(destination, str)
+            and after.get("security_group_id") == destination
+            and after.get("ip_protocol") == "tcp"
+            and after.get("from_port") == after.get("to_port") == (443 if cache else 22)
+            and not any(after.get(key) for key in ("cidr_ipv4", "cidr_ipv6", "prefix_list_id")))
+
+
 def activation_plan(config, plan):
     require(plan["terraform_version"] == "1.14.6", "runner_terraform_version_mismatch")
     changes = [x for x in plan["resource_changes"] if x.get("mode") == "managed" and x["change"]["actions"] != ["no-op"]]
     require(all((x["type"] in {"helm_release", "kubernetes_config_map_v1"} and x["change"]["actions"] in (["create"], ["update"]))
                 or reviewed_image_change(config, x)
+                or reviewed_connector_change(config, plan, x)
                 for x in changes), "runner_activation_requires_reconciled_foundation")
     variables = {k: v["value"] for k, v in plan["variables"].items()}
     require(variables["manager_activation_enabled"] is True and variables["runtime_iam_policies_enabled"] is True
@@ -299,16 +372,20 @@ class InlineIntegration:
     async def refresh_finished_manager(self, runner_id):
         """Keep a finished registration while applying reviewed source maintenance."""
         detail = await self.admin.request("GET", f"runners/{runner_id}")
-        require(detail.get("paused") is False and detail.get("runner_type") == "group_type",
-                "runner_finished_but_paused")
+        require(type(detail.get("paused")) is bool and detail.get("runner_type") == "group_type",
+                "runner_finished_identity_invalid")
         namespace = f"gitlab-runner-{self.config['product']['group_id']}"
         deployment = self.kube("get", "deployment", "gitlab-runner", "-n", namespace, "-o", "json")
         annotations = deployment["spec"]["template"]["metadata"].get("annotations", {})
         require(annotations.get("adp.aws-e/runner-operation") == self.config["product"]["operation_id"],
                 "runner_manager_operation_mismatch")
         changed = annotations.get("adp.aws-e/source-revision") != self.config["source_revision"]
+        # A newly reviewed source may recover the same owned operation after
+        # an interrupted update. A same-source operator pause stays closed.
+        require(not detail["paused"] or changed, "runner_finished_but_paused")
         if changed:
-            await self.admin.request("PUT", f"runners/{runner_id}", json={"paused": True})
+            if not detail["paused"]:
+                await self.admin.request("PUT", f"runners/{runner_id}", json={"paused": True})
             # switch independently verifies the pause and drain before mutation.
             # A failed rollout deliberately leaves admission paused for recovery.
             await self.switch(runner_id)
@@ -436,6 +513,7 @@ def publish(config, env, s3, observations, details):
 def main():
     parser = argparse.ArgumentParser();parser.parse_args()
     logging.disable(logging.CRITICAL);os.umask(0o077)
+    config = directory = session = None
     try:
         import boto3
         config = validate(json.loads(os.environ["ADP_RUNNER_CONFIG_JSON"]), os.environ)
@@ -447,6 +525,11 @@ def main():
         write_private(directory / "receipt.json", canonical(receipt))
         with open(os.environ["GITHUB_ENV"], "a") as target:target.write(f"ADP_RUNNER_RECEIPT={directory / 'receipt.json'}\n")
     except Exception as error:
+        if config is not None and directory is not None and session is not None:
+            try:
+                retain_failure(config, directory, session, os.environ)
+            except Exception:
+                print("runner_diagnostic_retention_failed", file=sys.stderr)
         code = str(error) if type(error) is ValueError and re.fullmatch(r"[a-z_]{3,96}", str(error)) else "runner_activation_failed"
         print(code, file=sys.stderr);return 1
     print("Seven live runner checks verified");return 0

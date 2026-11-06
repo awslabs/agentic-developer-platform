@@ -1,5 +1,6 @@
 """Exercise live runner gates without AWS/GitLab credentials or job capacity."""
 import asyncio
+import base64
 import copy
 from datetime import datetime, timedelta, timezone
 import io
@@ -108,7 +109,7 @@ def test_manager_recovery_never_mutates_before_paused_and_idle_proof(monkeypatch
     mutation.assert_not_called()
 
 
-@pytest.mark.parametrize("case", ["same_source", "new_source", "wrong_operation", "paused", "rollout_failed"])
+@pytest.mark.parametrize("case", ["same_source", "new_source", "wrong_operation", "paused", "paused_new_source", "rollout_failed"])
 def test_finished_registration_maintenance_preserves_pause_drain_and_identity(case):
     integration = runtime.InlineIntegration.__new__(runtime.InlineIntegration)
     integration.config, _ = fixture()
@@ -117,12 +118,12 @@ def test_finished_registration_maintenance_preserves_pause_drain_and_identity(ca
     async def request(method, path, **kwargs):
         assert path == "runners/7"
         if method == "GET":
-            return {"paused": case == "paused", "runner_type": "group_type"}
+            return {"paused": case in {"paused", "paused_new_source"}, "runner_type": "group_type"}
         assert method == "PUT"
         events.append(("pause", kwargs["json"]["paused"]))
 
     async def switch(runner_id):
-        assert runner_id == 7 and events[-1] == ("pause", True)
+        assert runner_id == 7 and (case == "paused_new_source" or events[-1] == ("pause", True))
         events.append(("switch", runner_id))
         if case == "rollout_failed":
             raise ValueError("runner_post_apply_drift")
@@ -135,7 +136,7 @@ def test_finished_registration_maintenance_preserves_pause_drain_and_identity(ca
     integration.manager_uses = verify
     integration.kube = Mock(return_value={"spec": {"template": {"metadata": {"annotations": {
         "adp.aws-e/runner-operation": "other" if case == "wrong_operation" else integration.config["product"]["operation_id"],
-        "adp.aws-e/source-revision": integration.config["source_revision"] if case == "same_source" else "f" * 40,
+        "adp.aws-e/source-revision": integration.config["source_revision"] if case in {"same_source", "paused"} else "f" * 40,
     }}}}})
     if case in {"wrong_operation", "paused", "rollout_failed"}:
         with pytest.raises(ValueError):
@@ -144,7 +145,8 @@ def test_finished_registration_maintenance_preserves_pause_drain_and_identity(ca
     else:
         asyncio.run(integration.refresh_finished_manager(7))
         assert events == ([("verify", 7)] if case == "same_source" else
-                          [("pause", True), ("switch", 7), ("verify", 7), ("pause", False)])
+                          ([("switch", 7), ("verify", 7), ("pause", False)] if case == "paused_new_source" else
+                           [("pause", True), ("switch", 7), ("verify", 7), ("pause", False)]))
 
 
 @pytest.mark.parametrize('already_terminating', [False, True])
@@ -204,7 +206,47 @@ def test_invalid_runtime_input_refused_before_any_provider_operation(changed):
 def test_private_terraform_failure_never_exposes_provider_output(monkeypatch,tmp_path,capsys):
     monkeypatch.setattr(runtime.subprocess,'run',Mock(return_value=SimpleNamespace(returncode=1,stdout=b'glrt-secret-canary',stderr=b'private-state')))
     with pytest.raises(ValueError,match='runner_terraform_failed'):runtime.terraform(tmp_path,'apply','reviewed.tfplan')
-    assert not capsys.readouterr().out
+    captured=capsys.readouterr()
+    assert not captured.out and not captured.err
+    path=tmp_path/'terraform-failure.json'
+    failure=json.loads(path.read_text())
+    assert failure['phase']=='apply' and failure['exit_code']==1
+    assert base64.b64decode(failure['stdout_base64'])==b'glrt-secret-canary'
+    assert base64.b64decode(failure['stderr_base64'])==b'private-state'
+    assert path.stat().st_mode & 0o777 == 0o600
+    with pytest.raises(ValueError):runtime.terraform(tmp_path,'plan')
+    assert json.loads(path.read_text())==failure
+
+
+def test_changed_plan_is_not_a_failure_diagnostic(monkeypatch,tmp_path):
+    monkeypatch.setattr(runtime.subprocess,'run',Mock(return_value=SimpleNamespace(returncode=2,stdout=b'plan',stderr=b'')))
+    assert runtime.terraform(tmp_path,'plan',allowed=(0,2)).returncode==2
+    assert not (tmp_path/'terraform-failure.json').exists()
+
+
+def test_failure_diagnostic_uses_private_versioned_conditional_write(tmp_path):
+    config,env=fixture()
+    env.update(GITHUB_REPOSITORY_ID='123',GITHUB_RUN_ID='456',GITHUB_RUN_ATTEMPT='1')
+    body=b'{"stderr_base64":"cHJpdmF0ZQ=="}'
+    (tmp_path/'terraform-failure.json').write_bytes(body)
+    s3=Mock()
+    s3.put_object.return_value={'VersionId':'v1'}
+    response={'Body':io.BytesIO(body),'VersionId':'v1','ServerSideEncryption':'AES256'}
+    s3.get_object.return_value=response
+    runtime.retain_failure(config,tmp_path,SimpleNamespace(client=lambda _:s3),env)
+    s3.put_object.assert_called_once_with(Bucket='adp-dev-deployment-evidence-123456789012',
+        Key='gitlab-runner-diagnostics/repos/123/runs/456/attempts/1/terraform-failure.json',
+        Body=body,ContentType='application/json',ServerSideEncryption='AES256',IfNoneMatch='*',ExpectedBucketOwner='123456789012')
+    assert s3.get_object.call_args.kwargs['VersionId']=='v1' and response['Body'].closed
+
+
+def test_failure_diagnostic_rejects_unversioned_write(tmp_path):
+    config,env=fixture();env.update(GITHUB_REPOSITORY_ID='123',GITHUB_RUN_ID='456',GITHUB_RUN_ATTEMPT='1')
+    (tmp_path/'terraform-failure.json').write_bytes(b'{}')
+    s3=Mock();s3.put_object.return_value={'VersionId':'null'}
+    with pytest.raises(ValueError,match='runner_diagnostic_version_missing'):
+        runtime.retain_failure(config,tmp_path,SimpleNamespace(client=lambda _:s3),env)
+    s3.get_object.assert_not_called()
 
 
 def infrastructure():
@@ -358,3 +400,71 @@ def test_reviewed_image_update_rejects_another_bound_resource(kind):
     after = {**before, "image_id": config["ami_id"], "user_data": "new"} if kind == "aws_launch_template" else copy.deepcopy(before)
     assert not runtime.reviewed_image_change(config, {"type": kind, "address": f'{kind}.job["42"]',
         "change": {"actions": ["update"], "before": before, "after": after}})
+
+
+def connector_plan(cache=False):
+    config, _ = fixture()
+    before = {"id": "sgr-0123456789abcdef0", "security_group_id": "sg-0123456789abcdef1",
+              "referenced_security_group_id": "sg-0123456789abcdef0", "ip_protocol": "tcp",
+              "from_port": 22, "to_port": 22, "cidr_ipv4": None, "cidr_ipv6": None, "prefix_list_id": None}
+    after = {**before, "referenced_security_group_id": "sg-0123456789abcdef2"}
+    resource = {"mode": "managed", "type": "aws_vpc_security_group_ingress_rule",
+                "address": 'aws_vpc_security_group_ingress_rule.manager_connector["42"]',
+                "change": {"actions": ["update"], "before": before, "after": after, "after_unknown": {}}}
+    plan = {"terraform_version": "1.14.6", "resource_changes": [resource],
+            "variables": {k: {"value": v} for k, v in {"manager_activation_enabled": True,
+                "runtime_iam_policies_enabled": True, "groups": {"42": {}}}.items()},
+            "planned_values": {"root_module": {"resources": [
+                {"address": "data.aws_security_group.eks_nodes", "values": {
+                    "id": "sg-0123456789abcdef2", "vpc_id": config["vpc_id"]}},
+                {"address": 'aws_launch_template.job["42"]', "values": {
+                    "id": config["launch_template_id"], "network_interfaces": [
+                        {"security_groups": [before["security_group_id"]]}]}}]}}}
+    plan["planned_values"]["root_module"]["resources"].append({"address": "aws_security_group.cache_endpoint", "values": {"id": "sg-0123456789abcdef3"}})
+    if cache:
+        resource["address"] = "aws_vpc_security_group_ingress_rule.cache_manager"
+        for rule in (before, after):
+            rule.update(security_group_id="sg-0123456789abcdef3", from_port=443, to_port=443)
+    return config, plan, resource
+
+
+@pytest.mark.parametrize("cache", [False, True])
+def test_existing_manager_rules_can_follow_the_discovered_cluster_node_group(cache):
+    config, plan, resource = connector_plan(cache)
+    assert runtime.reviewed_connector_change(config, plan, resource)
+    assert runtime.activation_plan(config, plan)["manager_activation_enabled"]
+
+
+@pytest.mark.parametrize("change", ["create", "replace", "other_rule", "other_group", "wrong_node_group",
+    "other_vpc", "other_template", "wrong_destination", "open_ipv4", "open_ipv6", "prefix_list", "port", "protocol", "unknown"])
+def test_connector_recovery_cannot_open_or_change_unrelated_rules(change):
+    config, plan, resource = connector_plan()
+    rule = resource["change"]; after = rule["after"]
+    nodes, template = [item["values"] for item in plan["planned_values"]["root_module"]["resources"][:2]]
+    if change == "create": rule["actions"] = ["create"]
+    elif change == "replace": rule["actions"] = ["delete", "create"]
+    elif change == "other_rule": after["id"] = "sgr-0123456789abcdef9"
+    elif change == "other_group": resource["address"] = 'aws_vpc_security_group_ingress_rule.manager_connector["99"]'
+    elif change == "wrong_node_group": after["referenced_security_group_id"] = "sg-0123456789abcdef9"
+    elif change == "other_vpc": nodes["vpc_id"] = "vpc-0123456789abcdef9"
+    elif change == "other_template": template["id"] = "lt-0123456789abcdef9"
+    elif change == "wrong_destination": template["network_interfaces"][0]["security_groups"] = ["sg-0123456789abcdef9"]
+    elif change == "open_ipv4": after["cidr_ipv4"] = "0.0.0.0/0"
+    elif change == "open_ipv6": after["cidr_ipv6"] = "::/0"
+    elif change == "prefix_list": after["prefix_list_id"] = "pl-0123456789abcdef0"
+    elif change == "port": after["to_port"] = 65535
+    elif change == "protocol": after["ip_protocol"] = "-1"
+    elif change == "unknown": rule["after_unknown"] = {"referenced_security_group_id": True}
+    assert not runtime.reviewed_connector_change(config, plan, resource)
+    with pytest.raises(ValueError, match="runner_activation_requires_reconciled_foundation"):
+        runtime.activation_plan(config, plan)
+
+
+def test_connector_guard_uses_real_refreshed_data_representation():
+    config, plan, resource = connector_plan()
+    node = plan["planned_values"]["root_module"]["resources"].pop(0)
+    node["mode"] = "data"
+    plan["prior_state"] = {"values": {"root_module": {"resources": [node]}}}
+    assert runtime.reviewed_connector_change(config, plan, resource)
+    node["values"]["id"] = "sg-0123456789abcdef9"
+    assert not runtime.reviewed_connector_change(config, plan, resource)

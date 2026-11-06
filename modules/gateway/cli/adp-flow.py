@@ -3249,12 +3249,6 @@ HANDLERS = {
 
 
 def run(args, api):
-    if args.command == "gate" and common.crew_binding():
-        raise CliError(
-            "A Dev Box cannot approve or reject a flow gate. Use the laptop adp CLI or the ADP dashboard.",
-            "usage_error",
-            2,
-        )
     if args.command == "start" and args.resume is None and not any((args.outcome, args.repo, args.issue)):
         return HANDLERS[args.command](args, api)
     operation = None

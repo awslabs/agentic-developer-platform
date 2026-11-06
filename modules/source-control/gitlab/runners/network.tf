@@ -70,7 +70,9 @@ data "aws_subnet" "job" {
 }
 
 data "aws_security_group" "eks_nodes" {
-  id = data.terraform_remote_state.platform.outputs.eks_security_group_id
+  # Managed and Karpenter nodes use the cluster group. The additional EKS
+  # control-plane group is not necessarily attached to their network interfaces.
+  id = data.terraform_remote_state.platform.outputs.eks_cluster_security_group_id
 }
 
 resource "aws_security_group" "job" {
