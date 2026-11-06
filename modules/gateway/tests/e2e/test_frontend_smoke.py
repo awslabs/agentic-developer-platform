@@ -87,8 +87,10 @@ class TestFrontendSmoke:
         page.locator('input[name="signInSubmitButton"]:visible').click()
         target = urlsplit(base_url)
         page.wait_for_url(
-            lambda url: (urlsplit(url).scheme, urlsplit(url).netloc) == (target.scheme, target.netloc)
-            and urlsplit(url).path not in ("/login", "/auth/callback"),
+            lambda url: (
+                (urlsplit(url).scheme, urlsplit(url).netloc) == (target.scheme, target.netloc)
+                and urlsplit(url).path not in ("/login", "/auth/callback")
+            ),
             timeout=30000,
         )
         page.wait_for_function(
@@ -97,6 +99,7 @@ class TestFrontendSmoke:
             timeout=15000,
         )
         page.get_by_role("navigation", name="Main navigation", exact=True).wait_for(
-            state="visible", timeout=30000,
+            state="visible",
+            timeout=30000,
         )
         assert len(page.inner_text("body")) > 50, "Authenticated view should have substantial content"
