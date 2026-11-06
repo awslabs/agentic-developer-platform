@@ -3,12 +3,12 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import SecurityConfiguration from '@/pages/products/services/SecurityConfiguration';
 import { limitsDraft, parseLimits } from '@/pages/products/services/SecurityLimits';
-import { getProduct } from '@/services/products';
+import { getProduct, listProductSources, inspectProductSource } from '@/services/products';
 import { getSecurityConfiguration, getSecurityOptions, listSecurityBindings, refreshSecurityProfile, saveSecurityConfiguration } from '@/services/l5Services';
 
 vi.mock('@/services/l5Services', async importOriginal => ({ ...await importOriginal<typeof import('@/services/l5Services')>(),
   getSecurityConfiguration: vi.fn(), getSecurityOptions: vi.fn(), listSecurityBindings: vi.fn(), refreshSecurityProfile: vi.fn(), saveSecurityConfiguration: vi.fn() }));
-vi.mock('@/services/products', async importOriginal => ({ ...await importOriginal<typeof import('@/services/products')>(), getProduct: vi.fn() }));
+vi.mock('@/services/products', async importOriginal => ({ ...await importOriginal<typeof import('@/services/products')>(), getProduct: vi.fn(), listProductSources: vi.fn(), inspectProductSource: vi.fn() }));
 vi.mock('@/pages/products/services/L5OwnerConsent', () => ({ default: () => null }));
 vi.mock('@/pages/products/services/SecurityEvidencePanel', () => ({ default: () => null }));
 
@@ -26,6 +26,7 @@ const mount = () => render(<SecurityConfiguration productId="product-one" projec
 describe('Security setup limits and reviewed Product refresh', () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    vi.mocked(listProductSources).mockResolvedValue({ items: [], next_cursor: null });
     vi.mocked(getSecurityOptions).mockResolvedValue({ connections: [], sources: [], regions: [], capabilities: ['threat_model'], unavailable_reasons: [] });
     vi.mocked(getSecurityConfiguration).mockResolvedValue(configuration as never);
     vi.mocked(listSecurityBindings).mockResolvedValue({ items: [] });
@@ -144,21 +145,47 @@ describe('Security setup limits and reviewed Product refresh', () => {
   });
 });
 
-it.each([false, true])('resolves a numeric repository label only from the same Product scope (foreign: %s)', async foreign => {
-  vi.clearAllMocks();
+it('shows the repository name without a home repository and saves the original pinned source', async () => {
+  vi.resetAllMocks();
   const source = { ...ref, record_type: 'repository_commit', record_id: '12345', record_revision: 'abcdef1234567890' };
+  const github = { connection_ref: { kind: 'github_installation', id: ref.source_connection_id }, provider: 'github', label: 'Example', health: 'healthy', coverage: 'complete', capabilities: ['repository'] } as const;
   vi.mocked(getSecurityOptions).mockResolvedValue({ connections: [], sources: [source], regions: [], capabilities: ['code_review'], unavailable_reasons: [] });
   vi.mocked(getSecurityConfiguration).mockResolvedValue({ ...configuration, value: { ...configuration.value, settings: { ...configuration.value.settings, source_refs: [source], capabilities: ['code_review'] } } } as never);
   vi.mocked(listSecurityBindings).mockResolvedValue({ items: [] });
-  vi.mocked(getProduct).mockResolvedValue({ ...profile, tenant_id: foreign ? 'other-tenant' : scope.tenant_id,
-    delivery_home_repository: { provider: 'github', repository_id: 12345, repository: 'example/application' } } as never);
+  vi.mocked(listProductSources).mockResolvedValue({ items: [github], next_cursor: null } as never);
+  vi.mocked(inspectProductSource).mockResolvedValue({ items: [{ ...github, resources: [{ kind: 'repository', native_id: '12345', full_name: 'example/application' }] }] } as never);
+  vi.mocked(saveSecurityConfiguration).mockResolvedValue(configuration as never);
   mount();
-  await screen.findByLabelText('Code scanning');
-  if (foreign) {
-    await waitFor(() => expect(getProduct).toHaveBeenCalled());
-    expect(screen.queryByText('example/application')).not.toBeInTheDocument();
-    expect(screen.getByText('12345')).toBeVisible();
-  } else expect(await screen.findByText('example/application')).toBeVisible();
+  expect(await screen.findByText('example/application')).toBeVisible();
+  expect(getProduct).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByRole('button', { name: 'Save setup', exact: true }));
+  expect(vi.mocked(saveSecurityConfiguration).mock.calls[0][2]).not.toHaveProperty('source_refs');
+});
+
+it('selects by AWS account ID and saves the exact associated connection with its change reason', async () => {
+  vi.resetAllMocks();
+  const first = { ...ref, record_type: 'connection', record_id: 'aws-first', source_connection_id: 'aws-first' };
+  const second = { ...first, record_id: 'aws-second', source_connection_id: 'aws-second', record_revision: '8' };
+  const metadata = [first, second].map((connection, index) => ({ connection_ref: { kind: 'credential', id: connection.record_id },
+    provider: 'aws', label: index ? 'Production' : 'Development', coverage: 'partial', resources: [{ kind: 'environment',
+      source_revision: connection.record_revision, verified_environment: { account_id: index ? '999999999999' : '123456789012' } }] }));
+  vi.mocked(getSecurityOptions).mockResolvedValue({ connections: [first, second], sources: [], regions: ['us-east-1'], capabilities: ['threat_model'], unavailable_reasons: [] });
+  vi.mocked(getSecurityConfiguration).mockResolvedValue({ ...configuration, value: { ...configuration.value, settings: { ...configuration.value.settings, connection_ref: first } } } as never);
+  vi.mocked(listSecurityBindings).mockResolvedValue({ items: [] });
+  vi.mocked(listProductSources).mockResolvedValue({ items: metadata, next_cursor: null } as never);
+  vi.mocked(inspectProductSource).mockImplementation(async (_p, _j, connection) => ({ items: metadata.filter(item => item.connection_ref.id === connection.id) }) as never);
+  vi.mocked(saveSecurityConfiguration).mockResolvedValue(configuration as never);
+  mount();
+  await screen.findByRole('option', { name: '999999999999 · Production' });
+  expect(screen.getByLabelText('AWS account')).toHaveValue('0');
+  await userEvent.selectOptions(screen.getByLabelText('AWS account'), '1');
+  await userEvent.type(screen.getByLabelText('Why use these Security settings?'), 'Assess the production account');
+  await userEvent.click(screen.getByRole('button', { name: 'Save setup', exact: true }));
+  const saved = vi.mocked(saveSecurityConfiguration).mock.calls[0][2];
+  expect(saved.connection_ref).toEqual(second);
+  expect(saved.overrides).toContainEqual({ field: 'connection_ref', reason: 'Assess the production account', value: second });
+  expect(saved).not.toHaveProperty('limits');
+  expect(saved).not.toHaveProperty('source_refs');
 });
 
 it('shows server-inherited Product inputs and AWS settings immediately after the first save', async () => {
@@ -174,7 +201,7 @@ it('shows server-inherited Product inputs and AWS settings immediately after the
   await userEvent.click(await screen.findByLabelText('Threat modeling'));
   await userEvent.click(screen.getByRole('button', { name: 'Save setup', exact: true }));
   await screen.findByText(/Security setup saved/);
-  expect(screen.getByLabelText('AWS connection')).toHaveValue('0');
+  expect(screen.getByLabelText('AWS account')).toHaveValue('0');
   expect(screen.getByLabelText('AWS region')).toHaveValue('us-east-1');
   expect(within(screen.getByRole('group', { name: 'Source revisions for Security' })).getByRole('checkbox', { name: /design/ })).toBeChecked();
   expect(vi.mocked(saveSecurityConfiguration).mock.calls[0][2]).not.toHaveProperty('source_refs');

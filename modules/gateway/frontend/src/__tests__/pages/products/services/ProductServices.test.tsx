@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { listProductSources } from '@/services/products';
 import SecurityConfiguration from '@/pages/products/services/SecurityConfiguration';
 import ProductServices from '@/pages/products/services/ProductServices';
 import { getSecurityBinding, getSecurityBindingOperation, getSecurityConfiguration, getSecurityOptions, getSecurityResult, listSecurityFindings, listSecurityBindings, listSecurityRuns, listSecurityResults, reconcileSecurityBindingOperation, saveSecurityConfiguration, startSecurityBindingOperation } from '@/services/l5Services';
@@ -9,6 +10,8 @@ vi.mock('@/services/l5Services', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/services/l5Services')>(), getSecurityConfiguration: vi.fn(), getSecurityOptions: vi.fn(), listSecurityBindings: vi.fn(), listSecurityRuns: vi.fn(), listSecurityResults: vi.fn(), saveSecurityConfiguration: vi.fn(),
   getSecurityBinding: vi.fn(), getSecurityBindingOperation: vi.fn(), getSecurityResult: vi.fn(), listSecurityFindings: vi.fn(), reconcileSecurityBindingOperation: vi.fn(), startSecurityBindingOperation: vi.fn() }));
 
+vi.mock('@/services/products', async importOriginal => ({ ...await importOriginal<typeof import('@/services/products')>(), listProductSources: vi.fn() }));
+
 const reference = { tenant_id: 'tenant-one', project_id: 'project-one', source_connection_id: 'connection-one', record_type: 'connection', record_id: 'connection-one', record_revision: '7' };
 const options = { connections: [reference, { ...reference, record_id: 'connection-two', source_connection_id: 'connection-two' }], sources: [], regions: [], capabilities: ['threat_model' as const], unavailable_reasons: ['region_options_unavailable'] };
 const configuration = { value: { scope: { tenant_id: 'tenant-one', product_id: 'product-one', project_id: 'project-one', relationship_revision: '5' }, configuration_id: 'config-one', revision: 2, state: 'needs_input', handoff_state: 'linked', inherited_fields: ['purpose', 'classification', 'source_refs'], gaps: ['region'], hash: 'old', settings: { purpose: 'Secure collaboration tools', classification: 'Confidential', profile_ref: { ...reference, record_type: 'product', record_id: 'product-one', record_revision: '4' }, capabilities: ['threat_model' as const], source_refs: [{ ...reference, record_type: 'document', record_revision: '12' }], enabled: false, visibility: 'only_me' as const, exclusions: [], overrides: [], triggers: [] } }, etag: '"old"' };
@@ -16,6 +19,7 @@ const configuration = { value: { scope: { tenant_id: 'tenant-one', product_id: '
 describe('Security configuration', () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    vi.mocked(listProductSources).mockResolvedValue({ items: [], next_cursor: null });
     vi.mocked(getSecurityOptions).mockResolvedValue(options);
     vi.mocked(listSecurityBindings).mockResolvedValue({ items: [] });
     vi.mocked(listSecurityRuns).mockResolvedValue({ items: [] });
@@ -34,13 +38,13 @@ describe('Security configuration', () => {
       expect(screen.getByRole('region', { name: title })).toBeVisible();
     }
     await userEvent.click(navigation.getByRole('link', { name: 'Setup' }));
-    expect(screen.getByLabelText('AWS connection')).toBeVisible();
+    expect(screen.getByLabelText('AWS account')).toBeVisible();
     expect(screen.getByRole('checkbox', { name: 'Threat modeling' })).toBeChecked();
     expect(screen.getByText('Pen testing · Not available yet')).toBeVisible();
     expect(screen.queryByRole('checkbox', { name: /pen.?test/i })).not.toBeInTheDocument();
     expect(screen.getByLabelText('Maximum cost per assessment (USD)')).not.toBeVisible();
     const save = screen.getByRole('button', { name: 'Save setup' }) as HTMLButtonElement;
-    expect(save.form).toBe(screen.getByLabelText('AWS connection').closest('form'));
+    expect(save.form).toBe(screen.getByLabelText('AWS account').closest('form'));
     await userEvent.click(screen.getByRole('button', { name: 'Connect workspace' }));
     expect(screen.getByRole('region', { name: 'Security bindings' })).toBeVisible();
     await userEvent.click(screen.getByRole('button', { name: 'Close Security workspace' }));
@@ -59,7 +63,7 @@ describe('Security configuration', () => {
       expect(screen.getByRole('region', { name: title })).toBeInTheDocument();
     }
     await userEvent.click(screen.getByRole('link', { name: 'Setup' }));
-    expect(screen.getByLabelText('AWS connection')).toBeVisible();
+    expect(screen.getByLabelText('AWS account')).toBeVisible();
     expect(listSecurityBindings).not.toHaveBeenCalled();
     expect(listSecurityRuns).not.toHaveBeenCalled();
     expect(listSecurityResults).not.toHaveBeenCalled();
@@ -170,7 +174,7 @@ describe('Security configuration', () => {
     render(<SecurityConfiguration productId="product-one" projectId="project-one" />);
     expect(await screen.findByText('Secure collaboration tools')).toBeInTheDocument();
     expect(screen.getByText('Confidential')).toBeInTheDocument();
-    await userEvent.selectOptions(screen.getByLabelText('AWS connection'), '1');
+    await userEvent.selectOptions(screen.getByLabelText('AWS account'), '1');
     await userEvent.type(screen.getByLabelText('AWS region'), 'us-west-2');
     await userEvent.type(screen.getByLabelText('Why use these Security settings?'), 'Select the verified AWS connection and region');
     await userEvent.click(screen.getByRole('button', { name: 'Save setup' }));

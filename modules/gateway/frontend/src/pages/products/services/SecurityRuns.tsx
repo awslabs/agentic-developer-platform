@@ -1,5 +1,6 @@
 import RunAccess from './RunAccess';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { ProductSourceNameContext } from './useProductSourceLabels';
 import { ServiceDisclosure, useRequestedCapability } from './L5ServiceJourney';
 import { getSecurityRun, listSecurityBindings, listSecurityRuns, mutateSecurityRun, matchesSecurityScope, type SecurityBinding, type SecurityConfiguration, type SecurityRun, type SecurityRunInput, type Versioned } from '@/services/l5Services';
 import { productReceipt, type RecordReference } from '@/services/products';
@@ -22,6 +23,7 @@ export default function SecurityRuns(props: Props) {
 }
 
 function SecurityAssessments({ productId, projectId, configuration, onAccessDenied }: Props) {
+  const sourceName = useContext(ProductSourceNameContext);
   const requested = useRequestedCapability();
   const appliedRequest = useRef<string | null>(null);
   const defaultSelection = useRef('');
@@ -290,7 +292,7 @@ function SecurityAssessments({ productId, projectId, configuration, onAccessDeni
       {capability && !bindings.some(item => item.configuration_id === configuration.value.configuration_id && securityCapabilityReady(item, capability))
         && <p>Workspace access needs a fresh check before this assessment can start.</p>}
       <fieldset><legend>Sources from Setup</legend>{sources.map(item => <label className="block" key={referenceKey(item)}>
-        <input type="checkbox" disabled={checking} checked={sourceKeys.includes(referenceKey(item))} onChange={event => setSourceKeys(current => event.target.checked ? [...current, referenceKey(item)] : current.filter(key => key !== referenceKey(item)))} /> {item.record_id} (revision {item.record_revision})
+        <input type="checkbox" disabled={checking} checked={sourceKeys.includes(referenceKey(item))} onChange={event => setSourceKeys(current => event.target.checked ? [...current, referenceKey(item)] : current.filter(key => key !== referenceKey(item)))} /> {sourceName(item)} (revision {item.record_revision})
       </label>)}{!sources.length && <p>No pinned sources match this capability.</p>}</fieldset>
       {capability === 'code_review' && <ServiceDisclosure title="Limit to a pull request" hint="Optional — leave empty to scan the full repository"><div className="security-form-grid">
         <label className="block">Pull request base revision (optional) <input disabled={checking} value={prBase} onChange={event => setPrBase(event.target.value)} /></label>
@@ -314,7 +316,7 @@ function SecurityAssessments({ productId, projectId, configuration, onAccessDeni
       <h3>Run history</h3>
       <div className="security-list" aria-label="Assessment history">
         {runs.map(run => <button type="button" className="security-list-row" key={run.run_id} aria-pressed={selectedRunId === run.run_id} onClick={() => void inspect(run.run_id)}>
-          <span><strong>{securityCapabilityName(run.input?.capability)}</strong><small>{run.input?.sources.map(source => source.record_id).join(', ') || `Run ${run.run_id.slice(0, 8)}`} · Last checked {securityDate(run.monitoring?.last_successful_poll_at)}</small></span><SecurityBadge value={run.state} />
+          <span><strong>{securityCapabilityName(run.input?.capability)}</strong><small>{run.input?.sources.map(sourceName).join(', ') || `Run ${run.run_id.slice(0, 8)}`} · Last checked {securityDate(run.monitoring?.last_successful_poll_at)}</small></span><SecurityBadge value={run.state} />
         </button>)}
       </div>
       <ServiceDisclosure title="Find an assessment by reference">
