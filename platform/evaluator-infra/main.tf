@@ -12,12 +12,17 @@ variable "credentials_enabled" {
 }
 variable "config" {
   type = object({
-    account          = string, region = string, repository = string, target = string,
-    prefix           = string, bucket = string, cluster = string, namespace = string,
-    image_repository = string, subnet = string, security_group = string,
-    user_pool        = string, fixture_arn = string, fixture_kms_arn = string,
-    instance_type    = string, destination_roles = list(string), create_oidc = bool
+    account              = string, region = string, repository = string, target = string,
+    prefix               = string, bucket = string, cluster = string, namespace = string,
+    image_repository     = string, subnet = string, security_group = string,
+    user_pool            = string, fixture_arn = string, fixture_kms_arn = string,
+    instance_type        = string, destination_roles = list(string), create_oidc = bool,
+    resource_environment = optional(string)
   })
+  validation {
+    condition     = can(regex("^[a-z][a-z0-9-]{0,62}$", coalesce(var.config.resource_environment, var.config.target)))
+    error_message = "The AWS resource environment must be a lowercase namespace, not a parameter path."
+  }
 }
 provider "aws" {
   region              = var.config.region
@@ -27,13 +32,14 @@ provider "aws" {
   }
 }
 locals {
-  c      = var.config
-  arn    = "arn:aws"
-  region = "${local.arn}:${local.c.region}:${local.c.account}"
-  ec2    = "arn:aws:ec2:${local.c.region}:${local.c.account}"
-  group  = "adp:evaluator:${local.c.prefix}"
-  oidc   = "arn:aws:iam::${local.c.account}:oidc-provider/token.actions.githubusercontent.com"
-  owner  = { StringLike = { "ssm:ResourceTag/adp:cli-uplift-eval" = "adp-e2e-*" }, StringEquals = { "ssm:ResourceTag/adp:evaluator-target" = local.c.prefix } }
+  c                    = var.config
+  resource_environment = coalesce(local.c.resource_environment, local.c.target)
+  arn                  = "arn:aws"
+  region               = "${local.arn}:${local.c.region}:${local.c.account}"
+  ec2                  = "arn:aws:ec2:${local.c.region}:${local.c.account}"
+  group                = "adp:evaluator:${local.c.prefix}"
+  oidc                 = "arn:aws:iam::${local.c.account}:oidc-provider/token.actions.githubusercontent.com"
+  owner                = { StringLike = { "ssm:ResourceTag/adp:cli-uplift-eval" = "adp-e2e-*" }, StringEquals = { "ssm:ResourceTag/adp:evaluator-target" = local.c.prefix } }
   store = [
     { Effect = "Allow", Action = ["s3:GetBucketLocation"], Resource = aws_s3_bucket.state.arn },
     { Effect = "Allow", Action = ["s3:ListBucket"], Resource = aws_s3_bucket.state.arn,
@@ -69,12 +75,12 @@ resource "aws_iam_role" "evaluator" {
 }
 data "aws_ssm_parameter" "gateway_internal_invoke_url" {
   count = var.credentials_enabled ? 1 : 0
-  name  = "/adp/${local.c.target}/gateway/apigw-invoke-url"
+  name  = "/adp/${local.resource_environment}/gateway/apigw-invoke-url"
 }
 
 data "aws_ssm_parameter" "agent_registry_table" {
   count = var.credentials_enabled ? 1 : 0
-  name  = "/adp/${local.c.target}/gateway/agent-registry-table"
+  name  = "/adp/${local.resource_environment}/gateway/agent-registry-table"
 }
 
 locals {
