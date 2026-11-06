@@ -780,6 +780,9 @@ async def test_f09_f10_journal_wait_refuses_stale_dispatch_without_provider_call
         await engine.dispose()
 
 
+# F11 reaches the provider before losing its acknowledgement. Permit expiry has
+# separate wall/monotonic fault cases; runner scheduling must not select that fault.
+@pytest.mark.usefixtures("metering_clock")
 async def test_f11_lost_send_ack_keeps_armed_attempt_without_inference_replay(metering_db, journal, context, monkeypatch):
     context._policy_quote = quote(BODY)
     calls = []
@@ -793,7 +796,7 @@ async def test_f11_lost_send_ack_keeps_armed_attempt_without_inference_replay(me
     try:
         async with service._http_client, httpx.AsyncClient(transport=httpx.ASGITransport(app=route.app), base_url="http://test") as caller:
             first = await send(caller, headers=HEADERS | {"x-test-server-request-id": "lost-ack"})
-            assert first.status_code == 502 and len(calls) == 1
+            assert first.status_code == 502 and len(calls) == 1, first.text
             original = finance(metering_db)
             assert original[0] == [("tenant-1", "lost-ack", "dispatch_armed", Decimal("0.001000"))]
             assert len(original[1]) == 3 and original[2] == original[3] == []
