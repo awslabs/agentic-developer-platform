@@ -146,6 +146,15 @@ if [ "$UPDATE_MODE" = true ] || [ -n "$RELEASE" ] || [ "$RESUME" = true ]; then
     fi
     exec python3 "$PLATFORM_SCRIPTS/upgrade-github-release.py" --release "$RELEASE" "${UPDATE_ARGS[@]}"
   fi
+  if [ "$RESUME" = true ]; then
+    # Published release launches set these internally. Restore only the fixed
+    # build modes from a verified receipt; checkpoints still validate all inputs.
+    RESUME_CONTEXT=$(python3 "$PLATFORM_SCRIPTS/release-resume-context.py" \
+      --root "$ROOT_DIR" --env "$ENVIRONMENT" --region "$AWS_REGION" --update "$UPDATE_MODE") || exit 2
+    if [ "$RESUME_CONTEXT" = github-release ]; then
+      export ADP_RELEASE_BUILD=true ADP_PORTABLE_RELEASE_CONFIG=true
+    fi
+  fi
   if [ "$DRY_RUN" = true ]; then
     printf 'Would run:'; printf ' %q' bash "$PLATFORM_SCRIPTS/deploy-all.sh" "${UPDATE_ARGS[@]}"; printf '\n'
     exit 0
