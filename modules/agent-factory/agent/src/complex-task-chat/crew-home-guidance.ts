@@ -10,8 +10,8 @@
  * for a missing issue reference, and the resume discarded the plan.
  *
  * Both files are owned jointly, like the Codex provider block: the text between the two
- * marker comments is rewritten at every Crew start; anything outside belongs to the user
- * and is kept verbatim. The block carries no secrets and no per-boot values beyond the
+ * marker comments is rewritten at every Crew start and always sits at the top of the file;
+ * everything after it belongs to the user and is kept byte for byte. The block carries no secrets and no per-boot values beyond the
  * AWS region. The writer is advisory: the entrypoint journals a failure and still starts
  * Kiro Crew.
  */
@@ -76,20 +76,33 @@ export function renderCrewGuidance(home: string, settings: CrewGuidanceSettings)
   ].join('\n');
 }
 
-/** Everything outside a previous managed block, or the whole text when none is present. */
-export function stripGuidanceBlock(text: string): string {
-  const begin = text.indexOf(CREW_GUIDANCE_MANAGED_BEGIN);
-  if (begin === -1) return text;
-  const end = text.indexOf(CREW_GUIDANCE_MANAGED_END, begin);
-  if (end === -1) return text.slice(0, begin);
-  return text.slice(0, begin) + text.slice(end + CREW_GUIDANCE_MANAGED_END.length);
+/**
+ * The user's own text, exactly as written, with the managed block removed.
+ *
+ * The block is always the first thing in the file, followed by one blank line the writer
+ * owns; everything after that is the user's and is never trimmed or reflowed. A file whose
+ * marker lies elsewhere, lacks its closing marker, or carries a second marker is ambiguous:
+ * `null` tells the caller to leave it untouched rather than guess (and possibly delete
+ * user instructions, as a prefix-only strip would).
+ */
+export function stripGuidanceBlock(text: string): string | null {
+  if (!text.includes(CREW_GUIDANCE_MANAGED_BEGIN)) return text;
+  if (!text.startsWith(CREW_GUIDANCE_MANAGED_BEGIN)) return null;
+  const end = text.indexOf(CREW_GUIDANCE_MANAGED_END);
+  if (end === -1) return null;
+  let rest = text.slice(end + CREW_GUIDANCE_MANAGED_END.length);
+  if (rest.startsWith('\n\n')) rest = rest.slice(2);
+  else if (rest.startsWith('\n')) rest = rest.slice(1);
+  if (rest.includes(CREW_GUIDANCE_MANAGED_BEGIN) || rest.includes(CREW_GUIDANCE_MANAGED_END)) return null;
+  return rest;
 }
 
-export function composeCrewGuidance(existing: string, home: string, settings: CrewGuidanceSettings): string {
-  const user = stripGuidanceBlock(existing).trim();
+/** The file to write, or `null` when the existing file is ambiguous and must be left alone. */
+export function composeCrewGuidance(existing: string, home: string, settings: CrewGuidanceSettings): string | null {
+  const user = stripGuidanceBlock(existing);
+  if (user === null) return null;
   const block = [CREW_GUIDANCE_MANAGED_BEGIN, renderCrewGuidance(home, settings), CREW_GUIDANCE_MANAGED_END].join('\n');
-  // The user's own instructions come first; the block is appended so their precedence is theirs.
-  return user ? `${user}\n\n${block}\n` : `${block}\n`;
+  return user ? `${block}\n\n${user}` : `${block}\n`;
 }
 
 function writeManaged(path: string, next: string): boolean {
@@ -124,7 +137,12 @@ export async function writeCrewHomeGuidance(home: string, settings: CrewGuidance
     try { existing = readFileSync(path, 'utf8'); } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
-    if (writeManaged(path, composeCrewGuidance(existing, home, settings))) changed.push(relative);
+    const next = composeCrewGuidance(existing, home, settings);
+    if (next === null) {
+      report(JSON.stringify({ event: 'crew_home_guidance_ambiguous', path, message: 'managed markers are misplaced or unmatched; file left unchanged' }));
+      continue;
+    }
+    if (writeManaged(path, next)) changed.push(relative);
   }
   if (changed.length) report(JSON.stringify({ event: 'crew_home_guidance_written', files: changed }));
   return changed;

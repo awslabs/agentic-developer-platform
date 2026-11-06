@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { CREW_GUIDANCE_MANAGED_BEGIN, CREW_GUIDANCE_MANAGED_END, composeCrewGuidance, renderCrewGuidance, writeCrewHomeGuidance } from './crew-home-guidance';
+import { CREW_GUIDANCE_MANAGED_BEGIN, CREW_GUIDANCE_MANAGED_END, composeCrewGuidance, renderCrewGuidance, stripGuidanceBlock, writeCrewHomeGuidance } from './crew-home-guidance';
 
 const settings = { region: 'us-east-1' };
 
@@ -35,26 +35,55 @@ test('a fresh Crew home gets the workspace directory and the same guidance for C
   expect(reported).toEqual([JSON.stringify({ event: 'crew_home_guidance_written', files: ['.claude/CLAUDE.md', '.codex/AGENTS.md'] })]);
 });
 
-test('user-authored instructions stay first and verbatim; a stale block is replaced; a second run writes nothing (AC-02)', async () => {
+test('user-authored text is kept byte for byte after the block; a stale block is replaced; a second run writes nothing (AC-02)', async () => {
   const dir = home();
   mkdirSync(join(dir, '.claude'));
-  writeFileSync(join(dir, '.claude/CLAUDE.md'), '# Mine\n\nAlways answer in British English.\n');
+  // Leading indentation (a Markdown code block), inner blank lines and trailing blank lines all matter.
+  const mine = '    Preserve this Markdown code block\n\n\n# Mine\n\nAlways answer in British English.\n\n\n';
+  writeFileSync(join(dir, '.claude/CLAUDE.md'), mine);
   await writeCrewHomeGuidance(dir, { region: 'eu-west-1' }, () => undefined);
   const reported: string[] = [];
   expect(await writeCrewHomeGuidance(dir, settings, line => reported.push(line))).toEqual(['.claude/CLAUDE.md', '.codex/AGENTS.md']);
   const text = readFileSync(join(dir, '.claude/CLAUDE.md'), 'utf8');
-  expect(text.startsWith('# Mine\n\nAlways answer in British English.\n\n' + CREW_GUIDANCE_MANAGED_BEGIN)).toBe(true);
+  expect(text.startsWith(CREW_GUIDANCE_MANAGED_BEGIN)).toBe(true);
+  expect(text.endsWith(CREW_GUIDANCE_MANAGED_END + '\n\n' + mine)).toBe(true);
   expect(text.match(/adp-crew-host managed:/g)).toHaveLength(1);
   expect(text).not.toContain('eu-west-1');
   expect(text).toContain('us-east-1');
   expect(await writeCrewHomeGuidance(dir, settings, line => reported.push(line))).toEqual([]);
   expect(reported).toHaveLength(1);
+  // Codex's file had no user text: block only, no stray blank line.
+  expect(readFileSync(join(dir, '.codex/AGENTS.md'), 'utf8').endsWith(CREW_GUIDANCE_MANAGED_END + '\n')).toBe(true);
+});
+
+test('user text that starts with a newline survives a round trip', () => {
+  const user = '\n\n- Never deploy without approval.\n';
+  const once = composeCrewGuidance(user, '/mnt/crew', settings)!;
+  expect(once.endsWith(CREW_GUIDANCE_MANAGED_END + '\n\n' + user)).toBe(true);
+  expect(composeCrewGuidance(once, '/mnt/crew', settings)).toBe(once);
+  expect(stripGuidanceBlock(once)).toBe(user);
+});
+
+test('misplaced or unmatched markers never delete user text: the file is left alone and reported (R2)', async () => {
+  const dir = home();
+  mkdirSync(join(dir, '.claude'));
+  mkdirSync(join(dir, '.codex'));
+  const unmatched = `${CREW_GUIDANCE_MANAGED_BEGIN}\nstale block without its end\n\nNever deploy without approval.\n`;
+  const misplaced = `# Mine first\n\n${CREW_GUIDANCE_MANAGED_BEGIN}\nold\n${CREW_GUIDANCE_MANAGED_END}\n\nNever deploy without approval.\n`;
+  writeFileSync(join(dir, '.claude/CLAUDE.md'), unmatched);
+  writeFileSync(join(dir, '.codex/AGENTS.md'), misplaced);
+  const reported: string[] = [];
+  expect(await writeCrewHomeGuidance(dir, settings, line => reported.push(line))).toEqual([]);
+  expect(readFileSync(join(dir, '.claude/CLAUDE.md'), 'utf8')).toBe(unmatched);
+  expect(readFileSync(join(dir, '.codex/AGENTS.md'), 'utf8')).toBe(misplaced);
+  expect(reported.filter(line => line.includes('crew_home_guidance_ambiguous'))).toHaveLength(2);
+  expect(composeCrewGuidance(`${CREW_GUIDANCE_MANAGED_BEGIN}\na\n${CREW_GUIDANCE_MANAGED_END}\n\n${CREW_GUIDANCE_MANAGED_END}\n`, '/mnt/crew', settings)).toBeNull();
 });
 
 test('the block never carries anything but the home path and the region, and refuses odd values', () => {
   expect(() => renderCrewGuidance('/mnt/crew', { region: 'us-east-1; rm -rf' })).toThrow('region');
   expect(() => renderCrewGuidance('/mnt/crew\n', settings)).toThrow('home path');
-  const text = composeCrewGuidance('', '/mnt/crew', settings);
+  const text = composeCrewGuidance('', '/mnt/crew', settings)!;
   expect(text).not.toMatch(/[0-9a-f]{64}/);
   expect(text).not.toContain('127.0.0.1');
 });
