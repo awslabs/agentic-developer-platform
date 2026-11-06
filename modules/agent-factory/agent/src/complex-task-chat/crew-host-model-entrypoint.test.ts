@@ -53,7 +53,7 @@ it('boots Crew with only an ephemeral loopback key and refuses model calls after
   const seedSkills = jest.fn(async (home: string) => { expect(home).toBe('/mnt/crew'); expect(command).toEqual([]); });
   const supervisor = await startCrewHostModel({ refreshAws: async (env) => {
     expect(env).toMatchObject({ AWS_CONFIG_FILE: "/run/adp-crew-aws/config", AWS_EC2_METADATA_DISABLED: "true", AWS_SHARED_CREDENTIALS_FILE: "/dev/null" });
-  }, probeBackend, warmTools, clearQuarantine, seedSkills, codexConfig: async () => undefined, report: line => reported.push(line), config: () => {
+  }, probeBackend, warmTools, clearQuarantine, seedSkills, codexConfig: async () => undefined, guidance: async () => undefined, report: line => reported.push(line), config: () => {
     if (!active) throw new Error('rotated');
     return { runId, modelId, region: 'us-east-1', gatewayUrl };
   }, publishShell, removeShell, credentials: async () => ({ accessKeyId: 'TESTACCESSKEY', secretAccessKey: 'synthetic', sessionToken: 'temporary' }),
@@ -272,7 +272,7 @@ test('Kiro Crew\'s environment names the adapter secret for Codex too, and the C
     verifyProfile: () => modelId, renderTools: async () => undefined, ensureGhWrapper: async () => undefined,
     publishShell: async () => undefined, removeShell: async () => undefined, launch, warmTools: async () => 200,
     clearQuarantine: async () => undefined, probeBackend: async () => [], refreshAws: async env => { environment = env; },
-    seedSkills: async () => undefined, codexConfig: async (home, settings) => { codexWrites.push([home, settings]); },
+    seedSkills: async () => undefined, codexConfig: async (home, settings) => { codexWrites.push([home, settings]); }, guidance: async () => undefined,
     report: line => reported.push(line),
     credentials: async () => ({ accessKeyId: 'TESTACCESSKEY', secretAccessKey: 'synthetic', sessionToken: 'temporary' }),
     send: jest.fn(async () => new Response(null, { status: 204 })), modelToken: async () => 'eyJ0ZXN0IjoidG9rZW4ifQ.signature' });
@@ -293,7 +293,7 @@ test('a Codex config write failure is advisory: journaled, and Kiro Crew still s
     verifyProfile: () => modelId, renderTools: async () => undefined, ensureGhWrapper: async () => undefined,
     publishShell: async () => undefined, removeShell: async () => undefined, launch, warmTools: async () => 200,
     clearQuarantine: async () => undefined, probeBackend: async () => [], refreshAws: async () => undefined,
-    seedSkills: async () => undefined, codexConfig: async () => { throw new Error('synthetic codex config refused'); },
+    seedSkills: async () => undefined, codexConfig: async () => { throw new Error('synthetic codex config refused'); }, guidance: async () => undefined,
     report: line => reported.push(line),
     credentials: async () => ({ accessKeyId: 'TESTACCESSKEY', secretAccessKey: 'synthetic', sessionToken: 'temporary' }),
     send: jest.fn(async () => new Response(null, { status: 204 })), modelToken: async () => 'eyJ0ZXN0IjoidG9rZW4ifQ.signature' });
@@ -390,4 +390,41 @@ describe('tools warm-up (#8835)', () => {
     expect(parsed(reported).map(line => line.event)).toEqual(['crew_tools_warmup']);
     expect([TOOLS_WARMUP_WAIT_MS, TOOLS_WARMUP_RETRY_MS, TOOLS_WARMUP_GIVE_UP_MS]).toEqual([10_000, 5_000, 300_000]);
   });
+});
+
+
+test('the Crew home guidance is written for this home and region, and a failure is advisory (#9655 AC-03)', async () => {
+  const reported: string[] = [];
+  const guidanceWrites: Array<[string, { region: string }]> = [];
+  const launch = jest.fn(() => Object.assign(new EventEmitter(), { kill: jest.fn(() => true) }) as unknown as ChildProcess);
+  const supervisor = await startCrewHostModel({ config: () => ({ runId, modelId, region: 'us-east-1', gatewayUrl }),
+    verifyProfile: () => modelId, renderTools: async () => undefined, ensureGhWrapper: async () => undefined,
+    publishShell: async () => undefined, removeShell: async () => undefined, launch, warmTools: async () => 200,
+    clearQuarantine: async () => undefined, probeBackend: async () => [], refreshAws: async () => undefined,
+    seedSkills: async () => undefined, codexConfig: async () => undefined,
+    guidance: async (home, settings) => { guidanceWrites.push([home, settings]); },
+    report: line => reported.push(line),
+    credentials: async () => ({ accessKeyId: 'TESTACCESSKEY', secretAccessKey: 'synthetic', sessionToken: 'temporary' }),
+    send: jest.fn(async () => new Response(null, { status: 204 })), modelToken: async () => 'eyJ0ZXN0IjoidG9rZW4ifQ.signature' });
+  try {
+    expect(guidanceWrites).toEqual([['/mnt/crew', { region: 'us-east-1' }]]);
+    expect(reported.some(line => line.includes('crew_home_guidance_unwritten'))).toBe(false);
+  } finally {
+    await supervisor.close();
+  }
+  const failing = await startCrewHostModel({ config: () => ({ runId, modelId, region: 'us-east-1', gatewayUrl }),
+    verifyProfile: () => modelId, renderTools: async () => undefined, ensureGhWrapper: async () => undefined,
+    publishShell: async () => undefined, removeShell: async () => undefined, launch, warmTools: async () => 200,
+    clearQuarantine: async () => undefined, probeBackend: async () => [], refreshAws: async () => undefined,
+    seedSkills: async () => undefined, codexConfig: async () => undefined,
+    guidance: async () => { throw new Error('synthetic guidance refused'); },
+    report: line => reported.push(line),
+    credentials: async () => ({ accessKeyId: 'TESTACCESSKEY', secretAccessKey: 'synthetic', sessionToken: 'temporary' }),
+    send: jest.fn(async () => new Response(null, { status: 204 })), modelToken: async () => 'eyJ0ZXN0IjoidG9rZW4ifQ.signature' });
+  try {
+    expect(launch).toHaveBeenCalledTimes(2);
+    expect(reported.some(line => line.includes('crew_home_guidance_unwritten') && line.includes('synthetic guidance refused'))).toBe(true);
+  } finally {
+    await failing.close();
+  }
 });
