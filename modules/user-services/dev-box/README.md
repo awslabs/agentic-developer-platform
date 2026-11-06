@@ -1020,6 +1020,50 @@ use this account" stops new mints within the hour. Operator setup is the existin
 one for the GitHub OAuth app in Settings → Connections (platform admin registers
 the app's client id and secret; the app's callback is AgentCore's).
 
+### The box CLI acts with the owner's full authority (#9640)
+
+Until #9640 the `adp` CLI on a box (owner shell and Kiro Crew sessions alike) was
+limited to Product/flow reads and inert flow drafts, and saw Products at
+membership scope. The owner decided their own Dev Box must have the same access as
+their laptop CLI, so an agent there can monitor flows and resolve what blocks them.
+
+How it works now: the CLI's host-run binding (the loopback adapter, its secret and
+the current host run) is exchanged through the adapter for an **owner session**:
+`POST /crew/orchestration/owner-session` on the gateway, callable only by the verified
+host run with its current model token. The gateway mints a one-hour token in its
+revocable token table that *is* the owner's login-equivalent context (their workspace
+user, their team, their platform-admin standing read from Cognito groups) and carries
+`delegation = dev-box:<box>:<host_run>`. The CLI caches it under `~/.adp/crew-owner-session.json`
+(0600; refreshed five minutes before expiry or when the run changes) and then calls
+the public API (`gateway_url` from the mint response; `ADP_PUBLIC_API_URL` overrides the
+`CORS_ALLOWED_ORIGINS` default) exactly as the laptop does. Every request made with the
+session is logged with that `delegation`, and the mint itself is audited
+(`dev_box_owner_session_minted`). A fenced or expired host run cannot mint; an
+existing session lasts at most an hour.
+
+The public API accepts the session through its own trusted path
+(`src/auth/owner_session.py`, wired into `get_current_user` and the token middleware
+beside Cognito validation): signature, expiry and database revocation are checked on
+every request, the subject (the owner's verified login subject, resolved with
+`login_subject_for_user`, so linked workspace accounts whose login lives in their
+placement link are handled) must still resolve to an unrevoked member of the session's
+workspace, platform-admin standing is re-decided exactly as for a Cognito login
+(database revocations plus current Cognito groups, so offboarding takes effect on a
+live session), and the delegation is attribution only. Ordinary legacy exchange tokens
+carry no `dev-box:` delegation and keep their existing restrictions. The regression
+`tests/auth/test_owner_session_auth.py` mints a session on the full application and
+uses it against `/v1/products` and the gate route as member, admin, demoted admin,
+linked-account admin, revoked session, removed membership, forged and legacy tokens,
+and checks that the `request_end` log lines of those public requests carry the owner
+as principal and the exact `dev-box:` delegation (the dependency stores the session
+context on the request state, since public paths are outside the token middleware).
+
+Consequences: `adp flow gate approve|reject`, `adp flow budget|retry|node|execution`,
+`adp product create|update|lifecycle|source-*` and `adp product budget set` work on the
+box; `adp product list` shows what the owner sees in the dashboard. Code running as the
+owner or Crew on the box therefore holds the owner's full ADP authority and must be
+trusted accordingly; the earlier read/draft relay remains for older bundles.
+
 ### ADP skills from the Kiro Crew dashboard (#9589)
 
 A dashboard session is not the owner shell. Kiro Crew runs Claude Code and Codex as
@@ -1042,7 +1086,8 @@ Crew home (for example `/mnt/crew/workspace/<repo>`); ask for the skill in plain
 words or with Kiro Crew's `$adp-flow` mention. Kiro Crew auto-approves Claude Code's
 read-only built-ins (Read, Grep, Glob) and the ADP tools server; every `adp …` Bash
 call asks for the owner's approval once in the dashboard unless the session runs in
-YOLO mode. Flow gate approval stays refused on the box, as in the owner shell.
+YOLO mode. Since #9640 the CLI there acts with the owner's own authority (see above),
+gate decisions included.
 
 ## Crew image pipeline
 

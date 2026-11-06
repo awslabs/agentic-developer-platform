@@ -76,7 +76,10 @@ export function allowedCrewOrchestrationPath(method: string, path: string): bool
   const profile = /^\/orchestration\/products\/[A-Za-z0-9_-]+\/projects\/[A-Za-z0-9_-]+$/.test(route);
   const budget = /^\/orchestration\/projects\/[A-Za-z0-9_-]+\/budget$/.test(route);
   const flow = /^\/orchestration\/flows\/[A-Za-z0-9][A-Za-z0-9._-]{0,63}(?:\/(?:plans|decisions))?$/.test(route);
-  const parameters = method === 'POST' && route === '/orchestration/flows/drafts' ? ['reason'] :
+  // #9640: a verified host run exchanges its identity for the owner's session (the box CLI then
+  // calls the public API as the laptop does); the gateway proves the run, this only relays.
+  const parameters = method === 'POST' && route === '/orchestration/owner-session' ? [] :
+    method === 'POST' && route === '/orchestration/flows/drafts' ? ['reason'] :
     method === 'POST' && route === '/orchestration/flows/drafts/preview' ? [] :
     method === 'GET' && route === '/orchestration/products' ? ['limit', 'cursor'] :
     method === 'GET' && source ? ['limit', 'cursor', 'connection_id', 'connection_kind', 'resource_cursor'] :

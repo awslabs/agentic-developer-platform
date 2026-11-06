@@ -241,8 +241,9 @@ def test_invalid_reason_never_sends_request(monkeypatch, capsys, reason):
     client.request.assert_not_called()
 
 
-@pytest.mark.parametrize("binding", ["ADP_CREW_TOOLS_URL", "ADP_CREW_RUN_ID", "SIGV4_PROXY_TARGET"])
+@pytest.mark.parametrize("binding", ["SIGV4_PROXY_TARGET"])
 def test_set_refuses_crew_binding_before_any_request(monkeypatch, capsys, binding):
+    """#9640: a Dev Box owner session may set budgets (the owner's authority); an agent run behind the SigV4 proxy may not."""
     client = Mock()
     monkeypatch.setattr(product.common, "Api", lambda: client)
     monkeypatch.setenv(binding, "host-bound")
@@ -265,7 +266,7 @@ def test_set_refuses_crew_binding_before_any_request(monkeypatch, capsys, bindin
         )
         == 2
     )
-    assert "not available on a Dev Box" in json.loads(capsys.readouterr().out)["error"]["message"]
+    assert "not available to agent runs" in json.loads(capsys.readouterr().out)["error"]["message"]
     client.request.assert_not_called()
 
 

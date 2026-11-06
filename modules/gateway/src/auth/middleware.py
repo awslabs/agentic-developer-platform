@@ -626,6 +626,13 @@ async def validate_cognito_jwt(authorization: str) -> TokenContext:
 
     token, tenant_lease = split_token(token)
 
+    # #9640: owner sessions (Dev Box host run acting as the owner) take their own trusted
+    # path; see src.auth.owner_session. Request logs get the delegation from this context.
+    from src.auth.owner_session import owner_session_delegation, validate_owner_session
+
+    if tenant_lease is None and owner_session_delegation(token) is not None:
+        return await validate_owner_session(token)
+
     # Get Cognito validator
     validator = get_cognito_validator()
     if validator is None:
