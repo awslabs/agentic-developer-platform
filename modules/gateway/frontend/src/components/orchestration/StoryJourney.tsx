@@ -3,6 +3,7 @@ import type { DeliveryProgress, GraphNode } from '@/types/orchestration';
 import { storyJourney } from '@/utils/storyJourney';
 import { DeliveryChecks } from './DeliveryChecks';
 import { StoryAcceptanceChecklist } from './StoryAcceptanceChecklist';
+import { UnblockOptions } from './UnblockOptions';
 
 const stageLabels: Record<string, string> = {
   development: 'Development', delivering: 'Development', repair: 'Repairs', repairing: 'Repairs',
@@ -130,6 +131,7 @@ export function StoryJourney({ node, execution }: { node: GraphNode; execution?:
         <span>{progress?.blocker === 'budget_exhausted' ? `${stageLabels[progress.stage] ?? words(progress.stage)} blocked by budget` : progress ? stageLabels[progress.stage] ?? words(progress.stage) : headline}</span>
       </p>
       {progress && <DeliveryDiagnosis progress={progress} />}
+      <UnblockOptions node={node} />
       {progress?.acceptance && <StoryAcceptanceChecklist acceptance={progress.acceptance} />}
       {node.executor?.role === 'operate' && node.run_id && <Link to={`/activity?id=${encodeURIComponent(node.run_id)}`} className="mt-2 inline-block text-xs text-blue-600 underline dark:text-blue-400">View operations run</Link>}
       {node.executor?.role !== 'operate' && (progress?.acceptance ? (

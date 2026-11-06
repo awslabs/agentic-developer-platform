@@ -139,6 +139,7 @@ from src.shared.schemas.auth import TokenContext
 
 from .delivery_progress import DeliveryProgress, current_executions, is_preserved_execution, node_progress, with_runtime_budget_wait
 from .story_run_insights import StoryRunInsight, budget_failure_insight, current_story_run_insights
+from .unblock_options import UnblockOption, options_when_waiting, unblock_options
 
 logger = logging.getLogger("bedrockgateway.orchestration")
 
@@ -1560,6 +1561,13 @@ class GraphNodeResponse(BaseModel):
     # generic message — so this never claims a binding exists where one does not.
     bound_pull_request: dict | None = None
     binding_hold: str | None = None
+    # #9691: what a person can do about a node that stopped moving, computed from the
+    # fields above so the dashboard, the CLI and the engine never disagree. Empty when
+    # nothing needs attention.
+    unblock_options: list[UnblockOption] = Field(default_factory=list)
+    # #9691: the options this node carries under each live-worker budget wait the dashboard
+    # may overlay client-side (keyed by the wait's blocker code); empty when none can apply.
+    unblock_options_when_waiting: dict[str, list[UnblockOption]] = Field(default_factory=dict)
     evaluation_waiver: dict | None = None
     cost: NodeCostResponse
     created_at: str
@@ -1845,7 +1853,27 @@ async def get_flow_graph(
             if node.state in ("running", "awaiting_merge"):
                 node.activity = execution.activity if execution else None
                 node.delivery_progress = with_runtime_budget_wait(node.delivery_progress, node.activity)
+                # #9691: the overlay can turn a healthy node into a blocked one; the options follow it.
+                _attach_unblock_options(node, flow_id=response.flow_id, execution_paused=bool(response.execution_paused))
     return response
+
+
+def _attach_unblock_options(node: "GraphNodeResponse", *, flow_id: str, execution_paused: bool) -> None:
+    """Compute a node's unblock options from the read model exactly as it will be shown."""
+    context = dict(
+        flow_id=flow_id,
+        node_id=node.id,
+        kind=node.kind,
+        state=node.state,
+        display_state=node.display_state,
+        stalled=node.stalled,
+        progress=node.delivery_progress,
+        bound_pull_request=node.bound_pull_request,
+        execution_paused=execution_paused,
+        issue_url=node.issue_url,
+    )
+    node.unblock_options = unblock_options(**context)
+    node.unblock_options_when_waiting = options_when_waiting(**context)
 
 
 async def _flow_graph_core(
@@ -2294,6 +2322,8 @@ async def _flow_graph_core(
                 graph_nodes[-1].display_state = "stalled"
             if graph_nodes[-1].delivery_progress.stage in {"awaiting_gate", "evidence_wait", "admission"}:
                 graph_nodes[-1].configuration_problem = None
+        # #9691: after every adjustment above, so the options match what the reader sees.
+        _attach_unblock_options(graph_nodes[-1], flow_id=flow.id, execution_paused=flow.execution_paused)
 
     response = FlowGraphResponse(
         flow_id=flow.id,

@@ -25,6 +25,7 @@ import { CostFigureDisplay } from './CostFigureDisplay';
 import { StoryJourney } from './StoryJourney';
 import { StoryTaskBoard } from './StoryTaskBoard';
 import { DeliveryChecks } from './DeliveryChecks';
+import { UnblockOptions } from './UnblockOptions';
 import { NodeFilePlan } from './NodeFilePlan';
 import type { GraphNode } from '@/types/orchestration';
 import { Link } from 'react-router-dom';
@@ -182,6 +183,7 @@ export function NodeChip({ node, blockedBy = [], dependencies, dependencyWaveTit
             </details>
           )}
           {node.kind !== 'story' && !!node.delivery_progress?.validations?.length && <DeliveryChecks checks={node.delivery_progress.validations} />}
+          {node.kind !== 'story' && <UnblockOptions node={node} />}
           {node.kind === 'story' && <StoryJourney node={node} execution={execution} />}
           {node.kind === 'story' && node.run_insight && <StoryTaskBoard key={node.run_insight.run_id} insight={node.run_insight} accepted={node.state === 'passed'} />}
           {node.kind === 'story' && <NodeFilePlan groups={node.file_groups} />}

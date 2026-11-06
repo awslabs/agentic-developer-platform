@@ -317,6 +317,31 @@ adp flow gate approve|reject GATE_ID --expect-plan-hash HASH
   guarded by `scripts/check-assistant-deploy-boundary.sh`; deployment-boundary
   approval and live-acceptance gates remain human decisions.
 
+### Unblock options for stalled or blocked nodes (#9691)
+
+When the engine stops driving a node it records why (a block code such as
+`attempts_exhausted`, `budget_exhausted`, `credential_unavailable`, a gate waiting, a
+paused flow). Every such node now also carries `unblock_options` in the flow graph: a
+server-computed list of what a person can do, each with the engine's observation in
+plain words, the effect of taking it, who may take it (owner, platform admin, or the
+engine itself), whether its preconditions hold right now, the exact `adp` command, the
+API call and the dashboard location. Options whose preconditions are known to fail are
+still listed, marked "not now" with the reason, so a resume that the server would refuse
+is explained before it is tried.
+
+- **Dashboard:** the node panel shows an **Unblock** section with the options, copyable
+  commands, and a one-click **Re-review the current pull request head** form (preview,
+  then accept exactly the previewed snapshot) for the exhausted-review-cycle case. Node
+  resume, gate decisions and flow execution keep their existing controls, which the
+  option text points at.
+- **CLI:** `adp flow show` lists every node needing attention with its numbered options
+  and commands (detection uses the server's `display_state`, not only the `stalled`
+  flag); `adp flow node resume` refuses up front with the options when the node's state
+  does not allow a resume; `adp flow node review-recovery NODE --flow FLOW --head SHA
+  --reason TEXT` previews the review recovery and, with `--yes`, accepts it.
+- An unknown block code never produces silence: the node gets at least "wait for the
+  engine's next check" with the time, or "report this block" with the code.
+
 ### Budget visibility in the Delivery Flow UI
 
 Open a flow's **Overview** to see its effective flow budget, recorded model spend,

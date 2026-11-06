@@ -9112,6 +9112,46 @@
       ]
     },
     {
+      "command": "adp flow node review-recovery",
+      "helper": "adp-flow.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "flows.recovery.write",
+      "flags": [
+        "--flow",
+        "--head",
+        "--json",
+        "--reason",
+        "--run",
+        "--yes"
+      ],
+      "arguments": [
+        "node_id"
+      ],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET",
+          "POST"
+        ],
+        "paths": [
+          "/orchestration/**",
+          "/me/cli-capabilities"
+        ],
+        "schema": "ReviewRecoveryRequest"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "adp_common JSON envelope"
+      },
+      "tests": [
+        "tests/cli/test_adp_flow.py"
+      ],
+      "required_capabilities": [
+        "flows.recovery.write"
+      ]
+    },
+    {
       "command": "adp flow recover-pr",
       "helper": "adp-flow.py",
       "status": "shipped",

@@ -64,3 +64,21 @@ describe('current-attempt budget wait display', () => {
     expect(withStoryActivity({ ...node, state }, history, now).delivery_progress).toBe(node.delivery_progress);
   });
 });
+
+
+describe('unblock options follow the overlay (#9691)', () => {
+  it('switches to the graph-precomputed options for the applied wait code', () => {
+    const blockedOptions = [{
+      code: 'wait_for_engine', title: 'Wait for the engine\'s next check', why: 'The current worker is waiting for earlier budget reservations to settle.',
+      effect: 'The engine will recheck.', actor: 'engine' as const, applicable: true, preconditions: [], cli: null, api: null, ui: null,
+    }];
+    const withMap = { ...node, unblock_options: [], unblock_options_when_waiting: { budget_reservations_pending: blockedOptions } };
+    const waiting = withStoryActivity(withMap, history, now);
+    expect(waiting.unblock_options).toBe(blockedOptions);
+    const quiet = withStoryActivity(withMap, { ...history, activity: { ...history.activity!, runtime_budget_wait: null } }, now);
+    expect(quiet.unblock_options).toEqual([]);
+    // A wait code the graph did not precompute keeps the node's own options.
+    const other = withStoryActivity(withMap, { ...history, activity: { ...history.activity!, runtime_budget_wait: { ...history.activity!.runtime_budget_wait!, blocker: 'budget_wait' } } }, now);
+    expect(other.unblock_options).toEqual([]);
+  });
+});
