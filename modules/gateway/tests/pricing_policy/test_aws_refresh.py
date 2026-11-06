@@ -98,20 +98,27 @@ def test_govcloud_mantle_and_geo_rows_refresh_without_crossing_commercial_scope(
         assert row.verified_at == VERIFIED and row.source == "model_card"
 
 
-@pytest.mark.parametrize("mutation,message", [
-    (lambda text: text.replace(
-        "| Geo CRIS | $2.70 | $3.375 | $0.27 | $16.20 |", "| Geo CRIS | $3.00 | $3.75 | $0.30 | $18.00 |"
-    ), "conflicting duplicate"),
-    (lambda text: text.replace("In-Region (bedrock-mantle)", "In-Region (unknown-endpoint)"), "unrecognized inference option"),
-    (lambda text: text.replace("| Geo CRIS | $2.70", "| Global CRIS | $2.70"), "unrecognized GovCloud inference mode"),
-])
+@pytest.mark.parametrize(
+    "mutation,message",
+    [
+        (
+            lambda text: text.replace("| Geo CRIS | $2.70 | $3.375 | $0.27 | $16.20 |", "| Geo CRIS | $3.00 | $3.75 | $0.30 | $18.00 |"),
+            "conflicting duplicate",
+        ),
+        (lambda text: text.replace("In-Region (bedrock-mantle)", "In-Region (unknown-endpoint)"), "unrecognized inference option"),
+        (lambda text: text.replace("| Geo CRIS | $2.70", "| Global CRIS | $2.70"), "unrecognized GovCloud inference mode"),
+    ],
+)
 def test_govcloud_endpoint_disagreement_or_unknown_mode_rejects_whole_source(mutation, message):
     model = "openai.gpt-5.6-terra"
     content = (FIXTURES / "gpt-56-terra-govcloud.md").read_text()
     with pytest.raises(SourceValidationError, match=message):
         parse_model_card(
-            mutation(content).encode(), model, (template(model, "govcloud", region="us-gov-east-1"),),
-            source_url="https://aws.example", verified_at=VERIFIED,
+            mutation(content).encode(),
+            model,
+            (template(model, "govcloud", region="us-gov-east-1"),),
+            source_url="https://aws.example",
+            verified_at=VERIFIED,
         )
 
 

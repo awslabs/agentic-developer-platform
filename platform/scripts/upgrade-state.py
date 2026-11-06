@@ -525,7 +525,7 @@ def prepare(args):
         for origin in attrs.get("origin", []):
             if "gitlab" in origin.get("origin_id", "").lower():
                 gateway["gitlab_origin_dns"] = origin["domain_name"]
-        aliases = attrs.get("aliases", [])
+        aliases = attrs.get("aliases") or []
         if len(aliases) > 1:
             raise ValueError("Multiple CloudFront aliases require explicit environment configuration")
         if aliases:

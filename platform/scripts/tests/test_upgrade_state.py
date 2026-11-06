@@ -330,8 +330,7 @@ class EnginePreservationTests(unittest.TestCase):
                 "server_side_encryption": [{"kms_key_arn": "arn:aws:kms:eu-west-1:111122223333:key/existing"}]})]}
         return gateway, webhook
 
-    def test_prepare_keeps_live_dispatch_and_command_bridge_in_exported_gateway_inputs(self):
-        gateway, webhook = self.states()
+    def exported(self, gateway, webhook):
         platform = {"outputs": {"eks_cluster_name": {"value": "adp-test-eks-cluster"}},
                     "resources": [resource("aws_eks_cluster", "main", {"name": "adp-test-eks-cluster"})]}
         states = {"test/platform/terraform.tfstate": platform,
@@ -353,12 +352,43 @@ class EnginePreservationTests(unittest.TestCase):
                 patch.object(state, "integration_snapshot", return_value={"secrets": {}, "mappings": {}}):
             state.prepare(SimpleNamespace(directory=directory, account=self.account, region=self.region, environment="test"))
             exported = json.loads((Path(directory) / "gateway.tfvars.json").read_text())
+        return exported
+
+    def test_prepare_keeps_live_dispatch_and_command_bridge_in_exported_gateway_inputs(self):
+        gateway, webhook = self.states()
+        exported = self.exported(gateway, webhook)
         self.assertEqual(exported["orchestration_dispatch_queue_url"], self.queue)
         self.assertEqual(exported["orchestration_dispatch_queue_arn"], webhook["resources"][0]["instances"][0]["attributes"]["arn"])
         self.assertEqual(exported["orchestration_webhook_events_table"], "customer-events")
         self.assertEqual(exported["orchestration_webhook_events_kms_key_arn"], "arn:aws:kms:eu-west-1:111122223333:key/existing")
         self.assertEqual(exported["orchestration_github_app_secret_arn_pattern"], self.scope)
         self.assertNotIn("orchestration_agent_authority_enabled", exported)
+
+    def test_prepare_preserves_custom_domain_and_accepts_provider_null_aliases(self):
+        for aliases in (None, [], ["gateway.example.com"]):
+            with self.subTest(aliases=aliases):
+                gateway, webhook = self.states()
+                gateway["resources"].append(resource("aws_cloudfront_distribution", "frontend", {
+                    "aliases": aliases, "origin": [],
+                    "viewer_certificate": [{"acm_certificate_arn": "arn:aws:acm:us-east-1:111122223333:certificate/existing"}],
+                }))
+                exported = self.exported(gateway, webhook)
+                if aliases:
+                    self.assertEqual(exported["frontend_domain_name"], aliases[0])
+                    self.assertEqual(exported["frontend_acm_certificate_arn"],
+                                     "arn:aws:acm:us-east-1:111122223333:certificate/existing")
+                else:
+                    self.assertNotIn("frontend_domain_name", exported)
+                    self.assertNotIn("frontend_acm_certificate_arn", exported)
+                self.assertEqual(exported["orchestration_dispatch_queue_url"], self.queue)
+
+    def test_prepare_still_refuses_multiple_custom_domains(self):
+        gateway, webhook = self.states()
+        gateway["resources"].append(resource("aws_cloudfront_distribution", "frontend", {
+            "aliases": ["one.example.com", "two.example.com"], "origin": [],
+        }))
+        with self.assertRaisesRegex(ValueError, "Multiple CloudFront aliases"):
+            self.exported(gateway, webhook)
 
     def test_unwired_tick_does_not_gain_optional_integration(self):
         gateway, webhook = self.states()
