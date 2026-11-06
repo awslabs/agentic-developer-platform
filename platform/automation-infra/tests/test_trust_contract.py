@@ -201,6 +201,8 @@ def test_privileged_jobs_have_protected_context_and_early_oidc(kind):
                 assert job["environment"].startswith("adp-worker-deploy-"), name
             elif kind == "deployment" and name == "chat-agent-deploy.yml":
                 assert job["environment"] == "adp-chat-deploy-dev", name
+            elif kind == "deployment" and name == "smart-endpoint.yml":
+                assert job["environment"].startswith("adp-smart-endpoint-deploy-"), name
             elif kind == "deployment" and name in {"gateway-deploy.yml", "run-gateway-migrations.yml", "pricing-finalize.yml"}:
                 assert job["environment"].startswith("adp-gateway-deploy-"), name
             elif kind == "deployment" and name == "dev-box-controller-deploy.yml":

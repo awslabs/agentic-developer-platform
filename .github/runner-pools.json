@@ -18,6 +18,9 @@
     "tools-facade-deploy.yml"
   ],
   "arc-runner-deploy-jobs": {
+    "smart-endpoint.yml": [
+      "deploy"
+    ],
     "gateway-product-recovery.yml": [
       "quiesce",
       "baseline",

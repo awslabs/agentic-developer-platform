@@ -27,3 +27,22 @@ resource "aws_ecr_lifecycle_policy" "von" {
 output "von_ecr_repository_url" {
   value = aws_ecr_repository.von.repository_url
 }
+
+resource "aws_ecr_repository" "reconciler" {
+  name                 = "smart-endpoint-reconciler"
+  image_tag_mutability = "MUTABLE"
+
+  image_scanning_configuration {
+    scan_on_push = true
+  }
+}
+
+resource "aws_ecr_lifecycle_policy" "reconciler" {
+  repository = aws_ecr_repository.reconciler.name
+
+  policy = aws_ecr_lifecycle_policy.von.policy
+}
+
+output "reconciler_ecr_repository_url" {
+  value = aws_ecr_repository.reconciler.repository_url
+}

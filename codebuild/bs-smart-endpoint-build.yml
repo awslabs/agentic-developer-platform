@@ -1,0 +1,19 @@
+version: 0.2
+env:
+  shell: bash
+phases:
+  build:
+    commands:
+      - |
+        set -euo pipefail
+        test "$ADP_SOURCE_SHA" = "$IMAGE_TAG"
+        REGISTRY="${ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com"
+        aws ecr get-login-password --region "$AWS_REGION" | docker login --username AWS --password-stdin "$REGISTRY"
+        docker build -f modules/smart-gateway/endpoint/reconciler/Dockerfile -t "$REGISTRY/smart-endpoint-reconciler:$IMAGE_TAG" .
+        docker build -f modules/smart-gateway/endpoint/Dockerfile.gpu -t "$REGISTRY/smart-gateway-von:$IMAGE_TAG" modules/smart-gateway/endpoint
+        docker push "$REGISTRY/smart-endpoint-reconciler:$IMAGE_TAG"
+        docker push "$REGISTRY/smart-gateway-von:$IMAGE_TAG"
+        for repository in smart-endpoint-reconciler smart-gateway-von; do
+          digest=$(aws ecr describe-images --repository-name "$repository" --image-ids "imageTag=$IMAGE_TAG" --query 'imageDetails[0].imageDigest' --output text)
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+        done

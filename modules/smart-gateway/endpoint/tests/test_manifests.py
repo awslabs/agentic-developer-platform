@@ -129,3 +129,74 @@ def test_von_disables_privilege_escalation():
     deployment = k8s_manifest("von-deployment.yaml")
     container = deployment["spec"]["template"]["spec"]["containers"][0]
     assert container["securityContext"]["allowPrivilegeEscalation"] is False
+
+
+def test_reconciler_image_and_workload_are_scoped_and_hardened():
+    image = (MODULE / "reconciler/Dockerfile").read_text()
+    assert "COPY modules/gateway/src /app/src" in image
+    assert "COPY modules/smart-gateway/endpoint/reconciler /app/reconciler" in image
+    assert 'CMD ["python", "-m", "reconciler.worker"]' in image
+    assert "USER 65532:65532" in image
+    resources = list(yaml.safe_load_all((MODULE / "k8s/reconciler.yaml").read_text()))
+    service_account, role, binding, deployment = resources
+    assert service_account["metadata"]["namespace"] == "adp-gateway"
+    assert service_account["metadata"]["annotations"]["eks.amazonaws.com/role-arn"] == "REPLACE_WITH_RECONCILER_ROLE_ARN"
+    assert role["metadata"]["namespace"] == "smart-gateway"
+    assert role["rules"] == [
+        {"apiGroups": ["apps"], "resources": ["deployments/scale"], "resourceNames": ["von"], "verbs": ["get", "patch"]},
+        {"apiGroups": ["apps"], "resources": ["deployments"], "resourceNames": ["von"], "verbs": ["get", "patch"]},
+    ]
+    assert binding["subjects"] == [{"kind": "ServiceAccount", "name": "smart-endpoint-reconciler", "namespace": "adp-gateway"}]
+    assert deployment["spec"]["replicas"] == 1
+    assert deployment["spec"]["strategy"]["type"] == "Recreate"
+    pod = deployment["spec"]["template"]["spec"]
+    assert pod["serviceAccountName"] == service_account["metadata"]["name"]
+    assert pod["securityContext"]["runAsNonRoot"] is True
+    assert pod["securityContext"]["seccompProfile"]["type"] == "RuntimeDefault"
+    container = pod["containers"][0]
+    assert container["image"] == "REPLACE_WITH_SMART_ENDPOINT_RECONCILER_IMAGE"
+    security = container["securityContext"]
+    assert security["allowPrivilegeEscalation"] is False
+    assert security["readOnlyRootFilesystem"] is True
+    assert security["capabilities"]["drop"] == ["ALL"]
+    assert container["envFrom"] == [{"configMapRef": {"name": "bedrockgateway-config"}}]
+
+
+def test_reconciler_database_role_only_trusts_its_own_service_account():
+    infrastructure = (MODULE / "infra/build.tf").read_text()
+    assert 'values   = ["system:serviceaccount:adp-gateway:smart-endpoint-reconciler"]' in infrastructure
+    assert 'actions = ["sts:AssumeRoleWithWebIdentity"]' in infrastructure
+    assert 'Action   = ["rds-db:connect"]' in infrastructure
+    assert 'dbuser:*/${var.rds_username}' in infrastructure
+
+
+def test_push_only_deploy_publishes_both_images_and_applies_manifests():
+    workflow = yaml.load(WORKFLOW.read_text(), Loader=yaml.BaseLoader)
+    deploy = workflow["jobs"]["deploy"]
+    assert deploy["name"] == "Smart Endpoint Deploy"
+    assert deploy["if"] == "github.event_name == 'push' && github.ref == 'refs/heads/main'"
+    assert deploy["needs"] == ["static", "test"]
+    assert deploy["runs-on"] == "arc-runner-deploy"
+    assert deploy["environment"] == "adp-smart-endpoint-deploy-dev"
+    steps = deploy["steps"]
+    assert next(step for step in steps if step.get("uses") == "./.github/actions/trusted-deployment")["with"]["role_arn"] == "${{ vars.ADP_DEPLOY_ROLE_ARN }}"
+    apply = next(step["run"] for step in steps if step.get("name") == "Apply bounded GPU pool and image repositories")
+    assert "terraform plan" in apply and "terraform apply" in apply
+    assert '"delete" in change["change"]["actions"]' in apply
+    build = next(step for step in steps if step.get("uses") == "./.github/actions/codebuild-run")
+    assert build["with"]["project_name"] == "adp-dev-smart-endpoint-image-build"
+    buildspec = yaml.safe_load((MODULE.parents[2] / "codebuild/bs-smart-endpoint-build.yml").read_text())
+    commands = "\n".join(buildspec["phases"]["build"]["commands"])
+    assert "docker push \"$REGISTRY/smart-gateway-von:$IMAGE_TAG\"" in commands
+    assert "docker push \"$REGISTRY/smart-endpoint-reconciler:$IMAGE_TAG\"" in commands
+    publish = next(step["run"] for step in steps if step.get("name") == "Apply namespaced workloads with published image digests")
+    assert "kubectl apply -f modules/smart-gateway/endpoint/k8s/namespace.yaml" in publish
+    assert "kubectl apply -f -" in publish
+    assert "REPLACE_WITH_SMART_ENDPOINT_RECONCILER_IMAGE" in publish
+    assert "REPLACE_WITH_SMART_GATEWAY_VON_IMAGE" in publish
+    assert "REPLACE_WITH_RECONCILER_ROLE_ARN" in publish
+    assert "terraform output -raw reconciler_role_arn" in apply
+    assert publish.count("sha256:[0-9a-f]{64}") == 2
+    assert "for manifest in von-service.yaml reconciler.yaml" in publish
+    assert "von-deployment.yaml | python modules/smart-gateway/endpoint/deploy_von.py" in publish
+    assert "for manifest in von-deployment.yaml" not in publish

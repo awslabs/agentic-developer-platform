@@ -46,6 +46,7 @@
   "probe-schema-v4.yml",
   "run-gateway-migrations.yml",
   "seed-hosted-tenant.yml",
+  "smart-endpoint.yml",
   "shared-runtime-maintenance.yml",
   "superplane-infra-apply.yml",
   "superplane-infra-destroy.yml",

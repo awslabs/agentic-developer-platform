@@ -3,6 +3,31 @@ variable "aws_region" {
   type        = string
 }
 
+variable "environment" {
+  description = "Target ADP deployment environment."
+  type        = string
+}
+
+variable "state_bucket" {
+  description = "Existing deployment state bucket used for CodeBuild source archives."
+  type        = string
+}
+
+variable "oidc_provider_arn" {
+  description = "OIDC provider for the existing EKS cluster."
+  type        = string
+}
+
+variable "oidc_issuer_url" {
+  description = "Issuer URL for the existing EKS cluster."
+  type        = string
+}
+
+variable "rds_username" {
+  description = "Existing gateway database IAM username."
+  type        = string
+}
+
 variable "aws_account_id" {
   description = "Allowed AWS account for the EKS cluster and image repository."
   type        = string
