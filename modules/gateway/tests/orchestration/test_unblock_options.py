@@ -373,7 +373,14 @@ def test_a_live_workers_budget_wait_is_the_engines_to_clear_and_the_overlay_help
         observed_at="2026-11-06T18:29:00Z",
     )
     projected = options_for_runtime_budget_wait(
-        flow_id=FLOW, node_id=NODE, kind="story", state="running", wait=wait, persona="agent-codex-reviewer", bound_pull_request=PR
+        flow_id=FLOW,
+        node_id=NODE,
+        kind="story",
+        state="running",
+        wait=wait,
+        persona="agent-codex-reviewer",
+        bound_pull_request=PR,
+        execution_paused=False,
     )
     assert [o.code for o in projected] == codes
     unavailable = options_for_runtime_budget_wait(
@@ -383,5 +390,7 @@ def test_a_live_workers_budget_wait_is_the_engines_to_clear_and_the_overlay_help
         state="running",
         wait=SimpleNamespace(blocker="budget_unavailable", detail="", next_action=None, observed_at=None),
         persona="agent-codex-developer",
+        bound_pull_request=None,
+        execution_paused=False,
     )
     assert {o.code for o in unavailable} >= {"wait_for_engine", "report_block"}

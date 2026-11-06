@@ -116,6 +116,7 @@ from src.orchestration.policy_admission import display_policy_from_plan
 from src.orchestration.pr_bindings import (
     BindingError,
     BindingRefusal,
+    active_binding_for_node,
     active_bindings_for_flow,
     binding_summary,
     completion_candidate,
@@ -1734,6 +1735,17 @@ async def get_flow_activity(
             await access.check_permission(current_user, Permission.USAGE_READ, target_org_id=current_user.org_id)
             nodes = await _authorize_story_selection(db=db, current_user=current_user, flow_id=flow_id, node_ids=node_ids)
             bindings = await _current_story_bindings(db=db, org_id=current_user.org_id, flow_id=flow_id, nodes=nodes, deadline=deadline)
+            # #9691: the overlay options need the same context the graph route uses: the flow's
+            # pause state and each node's registered pull request.
+            flow_row = await OrchestrationRepository(db).get_flow(org_id=current_user.org_id, flow_id=flow_id)
+            execution_paused = bool(flow_row.execution_paused) if flow_row is not None else False
+            pull_requests: dict[str, dict | None] = {}
+            for node in nodes:
+                try:
+                    binding = await active_binding_for_node(db, org_id=current_user.org_id, node_id=node.id, attempt=node.attempts)
+                except BindingError:
+                    binding = None
+                pull_requests[node.id] = binding_summary(binding) if binding else None
             selected = [(node.id, node.attempts, bindings[node.id]) for node in nodes]
             run_insights = await current_story_run_insights(db, current_user=current_user, flow_id=flow_id, node_ids=[node.id for node in nodes])
             current = await current_continuations(db, org_id=current_user.org_id, flow_id=flow_id, node_ids=[node.id for node in nodes])
@@ -1771,7 +1783,14 @@ async def get_flow_activity(
                 run_insight=run_insights.get(node_id) or budget_failure_insight(execution, run_id=run_id, attempt=attempt),
                 unblock_options_when_blocked=(
                     options_for_runtime_budget_wait(
-                        flow_id=flow_id, node_id=node_id, kind=node.kind, state=node.state, wait=wait, persona=execution.activity.persona
+                        flow_id=flow_id,
+                        node_id=node_id,
+                        kind=node.kind,
+                        state=node.state,
+                        wait=wait,
+                        persona=execution.activity.persona,
+                        bound_pull_request=pull_requests.get(node_id),
+                        execution_paused=execution_paused,
                     )
                     if wait is not None and node is not None and node.state in ("running", "awaiting_merge")
                     else []

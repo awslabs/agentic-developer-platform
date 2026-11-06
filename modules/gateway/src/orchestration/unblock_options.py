@@ -504,8 +504,9 @@ def options_for_runtime_budget_wait(
     state: str,
     wait,
     persona: str,
-    bound_pull_request: dict | None = None,
-    execution_paused: bool = False,
+    bound_pull_request: dict | None,
+    execution_paused: bool,
+    display_state: str | None = None,
 ) -> list[UnblockOption]:
     """The options a node would carry if its live worker's budget wait is overlaid on its progress.
 
@@ -525,12 +526,14 @@ def options_for_runtime_budget_wait(
         observed_at=getattr(wait, "observed_at", None),
         automation="blocked",
     )
+    # The caller supplies the graph's own binding, pause and display state: absent context
+    # is never replaced with a negative fact such as "no pull request is registered".
     return unblock_options(
         flow_id=flow_id,
         node_id=node_id,
         kind=kind,
         state=state,
-        display_state="stalled",
+        display_state=display_state,
         stalled=False,
         progress=progress,
         bound_pull_request=bound_pull_request,
