@@ -13,6 +13,7 @@ from uuid import UUID, uuid4
 
 import boto3
 import httpx
+from adp_tools.answer_input import AnswerInput
 from adp_tools.search_input import SearchInput
 from botocore.auth import SigV4Auth
 from botocore.awsrequest import AWSRequest
@@ -20,7 +21,7 @@ from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationError, model_validator
 
 from tools_facade.credential_results import PRIVATE_DELIVERY_REQUIRED, PRIVATE_DELIVERY_TOOLS, require_generic_tool
 from tools_facade.encoding import canonical
@@ -46,6 +47,7 @@ def signed_headers(url, body, service, region, extra_headers=None):
 
 
 TOOL_NAME_PATTERN = r"^[a-z][a-z0-9_]{0,63}___[a-z][a-z0-9_]{0,63}$"
+WEB_QUERY_TOOLS = frozenset({"websearch___search", "websearch___answer"})
 
 INTERPRETER_START = "code_interpreter___start"
 INTERPRETER_CLOSE = "code_interpreter___close"
@@ -96,6 +98,9 @@ CLIENT_TOOL_FIELDS = {
 
 def client_tool_description(tool):
     description = tool.model_dump(by_alias=True, exclude_none=True)
+    if tool.name == "websearch___answer":
+        description["inputSchema"] = {**AnswerInput.model_json_schema(), "x-adp-schema-version": CLIENT_SCHEMA_VERSION}
+        return description
     if tool.name in CLIENT_TOOL_FIELDS:
         properties, required = CLIENT_TOOL_FIELDS[tool.name]
         if tool.name.startswith(("code_interpreter___", "browser___")) and not tool.name.endswith("___start"):
@@ -113,6 +118,13 @@ class ToolCall(BaseModel):
     execution_id: UUID | None = None
     request_id: UUID
     ttl_seconds: int | None = Field(default=None, strict=True, ge=1, le=900)
+
+    @model_validator(mode="after")
+    def validate_answer(self):
+        # Reject invalid input before authorization reserves a paid operation.
+        if self.tool == "websearch___answer":
+            AnswerInput.model_validate(self.arguments)
+        return self
 
 
 class Principal(BaseModel):
@@ -885,7 +897,7 @@ def create_app(*, gateway=None, agentcore=None):
             operation = await recover_browser_result(UUID(operation["operation_execution_id"]["S"]),
                                                     body.request_id, body.tool, decision, operation)
             receipt = await operation_receipt(operation, body.tool, decision)
-            if body.tool == "websearch___search" and receipt["status"] != "confirmed":
+            if body.tool in WEB_QUERY_TOOLS and receipt["status"] != "confirmed":
                 return await search_unknown_response(operation, decision)
             return JSONResponse(status_code=200 if receipt["status"] == "confirmed" else 202, content=receipt)
         if body.tool in {INTERPRETER_START, BROWSER_START}:
@@ -923,8 +935,8 @@ def create_app(*, gateway=None, agentcore=None):
             }
         try:
             arguments = body.arguments
-            if body.tool == "websearch___search" and isinstance(provider, AgentCoreClient):
-                arguments = {"query": body.arguments["query"], "execution_id": operation["operation_execution_id"]["S"],
+            if body.tool in WEB_QUERY_TOOLS and isinstance(provider, AgentCoreClient):
+                arguments = {**body.arguments, "execution_id": operation["operation_execution_id"]["S"],
                              "request_id": str(body.request_id)}
             if interpreter_operation is not None:
                 arguments = {**body.arguments, "execution_id": operation["operation_execution_id"]["S"]}
@@ -943,13 +955,16 @@ def create_app(*, gateway=None, agentcore=None):
             return JSONResponse(status_code=202, content=executions.receipt(operation))
         tool_result = result.get("result") if isinstance(result, dict) else None
         search_result = tool_result.get("result") if isinstance(tool_result, dict) else None
-        if body.tool == "websearch___search" and isinstance(provider, AgentCoreClient):
-            if (not isinstance(search_result, dict) or search_result.get("status") != "confirmed"
+        if body.tool in WEB_QUERY_TOOLS and isinstance(provider, AgentCoreClient):
+            terminal = {"confirmed", "failed"} if body.tool == "websearch___answer" else {"confirmed"}
+            if (not isinstance(search_result, dict) or search_result.get("status") not in terminal
                     or search_result.get("execution_id") != operation["operation_execution_id"]["S"]
                     or search_result.get("request_id") != str(body.request_id)
                     or search_result.get("receipt_id") != operation["receipt_id"]["S"]
                     or not search_artifact_valid(search_result)):
                 return await search_unknown_response(operation, decision, search_result)
+            if search_result["status"] == "failed":
+                result = {**result, "result": {**tool_result, "isError": True}}
         if interpreter_operation is not None:
             if (not isinstance(search_result, dict) or not isinstance(tool_result, dict) or
                     not interpreter_receipt_matches(operation["operation_execution_id"]["S"],
@@ -1221,7 +1236,7 @@ def create_app(*, gateway=None, agentcore=None):
             return operation
 
     async def recover_search_result(execution_id, request_id, tool, decision, operation):
-        if (tool != "websearch___search" or not isinstance(provider, AgentCoreClient)
+        if (tool not in WEB_QUERY_TOOLS or not isinstance(provider, AgentCoreClient)
                 or operation["status"]["S"] != "unknown"):
             return operation
         try:
@@ -1236,14 +1251,17 @@ def create_app(*, gateway=None, agentcore=None):
                 seconds = receipt.get("retry_after_seconds")
                 if type(seconds) is int and 0 < seconds <= 86400:
                     return {**operation, "retry_after_seconds": {"N": str(seconds)}}
-            if not isinstance(receipt, dict) or any(receipt.get(field) != value for field, value in (
-                ("status", "confirmed"), ("execution_id", str(execution_id)),
+            terminal = {"confirmed", "failed"} if tool == "websearch___answer" else {"confirmed"}
+            if (not isinstance(receipt, dict) or receipt.get("status") not in terminal or
+                    any(receipt.get(field) != value for field, value in (
+                ("execution_id", str(execution_id)),
                 ("request_id", str(request_id)), ("receipt_id", operation["receipt_id"]["S"]),
-            )) or not search_artifact_valid(receipt):
+            )) or not search_artifact_valid(receipt)):
                 return operation
             original = {"jsonrpc": "2.0", "id": "recovered", "result": {
                 "result": receipt, "receipt_id": receipt["receipt_id"],
                 "user_id": decision.principal.user_id, "tenant_id": decision.principal.tenant_id,
+                **({"isError": True} if receipt["status"] == "failed" else {}),
             }}
             operation_key = f"OP#{decision.principal.tenant_id}#{decision.principal.user_id}#{tool}#{request_id}"
             return await asyncio.to_thread(executions.confirmed, operation_key, original)

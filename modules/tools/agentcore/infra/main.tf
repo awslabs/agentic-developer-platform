@@ -103,6 +103,9 @@ resource "aws_lambda_function" "service" {
       ADP_WEBSEARCH_REGION            = var.aws_region
       ADP_WEBSEARCH_TARGET            = var.websearch_create_gateway ? aws_bedrockagentcore_gateway_target.websearch[0].name : var.websearch_target
       ADP_WEBSEARCH_CONNECTOR_VERSION = "1.2.0"
+      ADP_WEBANSWER_ENABLED           = tostring(local.webanswer_enabled)
+      ADP_WEBANSWER_TARGET            = local.webanswer_enabled && var.websearch_create_gateway ? aws_bedrockagentcore_gateway_target.webanswer[0].name : var.webanswer_target
+      ADP_WEBANSWER_CONNECTOR_VERSION = "1.1.0"
     }
   }
   dynamic "vpc_config" {

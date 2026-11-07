@@ -168,6 +168,7 @@ LOCAL_TOOLS = [{**tool, "inputSchema": {**tool["inputSchema"], "additionalProper
 
 TOOL_ARGUMENTS = {
     "websearch___search": ({"query"}, set()),
+    "websearch___answer": ({"query"}, {"filters", "userLocation"}),
     "code_interpreter___start": (set(), {"ttl_seconds"}),
     "code_interpreter___execute": ({"execution_ref", "session_id", "code", "language"}, set()),
     "code_interpreter___result": ({"execution_ref", "session_id", "provider_id"}, set()),
@@ -197,6 +198,8 @@ def validate_arguments(tool, arguments):
             valid = type(value) is int and 1 <= value <= 900
         elif name == "seconds":
             valid = type(value) is int
+        elif tool == "websearch___answer" and name in {"filters", "userLocation"}:
+            valid = isinstance(value, dict)
         else:
             valid = isinstance(value, str) and bool(value)
         if not valid:

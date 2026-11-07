@@ -22,6 +22,8 @@ locals {
     execution_id  = { type = "string", description = "Owned tool execution ID" }
     session_id    = { type = "string", description = "Owned provider session handle" }
     query         = { type = "string", description = "Bounded web search query" }
+    filters       = { type = "object", description = "Optional domain include/exclude lists and published-date bounds" }
+    userLocation  = { type = "object", description = "Optional country as an ISO two-letter code" }
     code          = { type = "string", description = "Python source to execute" }
     language      = { type = "string", description = "Execution language (python)" }
     provider_id   = { type = "string", description = "Original provider execution ID" }
@@ -37,12 +39,12 @@ locals {
   }
 
   lambda_tool_specs = {
-    websearch = {
+    websearch = merge({
       search          = ["execution_id", "request_id", "query"]
       operation_get   = ["execution_id", "request_id"]
       artifact_read   = ["execution_id", "artifact_id", "offset"]
       execution_close = ["execution_id"]
-    }
+    }, var.aws_region == "us-east-1" ? { answer = ["execution_id", "request_id", "query", "filters", "userLocation"] } : {})
     code-interpreter = {
       start           = ["execution_id", "request_id"]
       execute         = ["execution_id", "request_id", "session_id", "code", "language"]
@@ -68,10 +70,10 @@ locals {
     for target, tools in local.lambda_tool_specs : target => [
       for tool, fields in tools : {
         name        = tool
-        description = "${replace(target, "_", " ")} ${replace(tool, "_", " ")}"
+        description = target == "websearch" && tool == "answer" ? "Answer a focused question from current public web sources, with citations. Use domain filters for trusted sources and verify version-specific advice." : "${replace(target, "_", " ")} ${replace(tool, "_", " ")}"
         properties = concat([for field in fields : merge(local.lambda_tool_fields[field], {
           name     = field
-          required = !contains(["offset", "candidate_id", "url", "seconds"], field) || target == "browser" && tool == "start" && field == "url"
+          required = !contains(["offset", "candidate_id", "url", "seconds", "filters", "userLocation"], field) || target == "browser" && tool == "start" && field == "url"
         })], [merge(local.lambda_tool_fields.adp_assertion, { name = "adp_assertion", required = false })])
       }
     ]
