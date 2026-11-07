@@ -1568,6 +1568,143 @@ test("canonical strict-base repair still integrates and validates the published 
   assert.equal(result.merged, true);
 });
 
+test("a repair on a branch behind a clean base integrates the base before patching anything (#9702)", async t => {
+  const state = await fixture(t);
+  state.envelope.cycle.reviewer_owned_delivery = true;
+  // main gains a commit the story branch does not have; nothing conflicts and
+  // strict checks are off, so GitHub still reports the PR as mergeable/clean.
+  await state.git("checkout", "-b", "main");
+  await writeFile(join(state.workspace, "migration-184.txt"), "newer base migration\n");
+  await state.git("add", ".");
+  await state.git("commit", "-m", "base gains migration 184");
+  const base = await state.git("rev-parse", "HEAD");
+  await state.git("push", state.remote, "main");
+  await state.git("checkout", "story");
+  state.pr.base.sha = base;
+  let repairs = 0, observations = 0;
+  const prompts: string[] = [];
+  const result = await runEngineReview(state.envelope, state.runtime, {
+    github: state.github,
+    review: async () => approved,
+    fix: async prompt => {
+      repairs++;
+      prompts.push(prompt);
+      // The base is already merged into the working tree when the model starts.
+      assert.equal(await state.git("rev-parse", "MERGE_HEAD"), base);
+      assert.match(await state.git("show", ":migration-184.txt"), /newer base migration/);
+      return { outcome: "complete", summary: "Re-ran the failing checks against the merged tree", remainingWork: [] };
+    },
+    checks: async head => {
+      observations++;
+      // Failed required checks on the stale head; the canonical flag stays false.
+      return { ...checkObservation(head, repairs === 0 ? "failed" : "passed", base), base_repair_required: false };
+    },
+    deliver: async result => {
+      assert.equal(await state.git("rev-parse", "HEAD^2"), base);
+      assert.equal(result.report.verdict, "approve");
+      return { state: "merged" };
+    },
+  });
+  assert.equal(repairs, 1);
+  assert.ok(observations >= 2);
+  assert.match(prompts[0] ?? "", /behind its base, so the controller prepared a merge of current base/);
+  assert.match(prompts[0] ?? "", /never patch tests, other modules or workflows to make a stale branch pass/);
+  assert.match(prompts[0] ?? "", /Change only files inside the story's accepted scope/);
+  assert.equal(await state.git("rev-parse", "HEAD^"), state.sha);
+  assert.equal(await state.git("rev-parse", "HEAD^2"), base);
+  assert.equal(result.merged, true);
+});
+
+test("a repair that edits pre-existing files outside the story and its findings is reported (#9702)", async t => {
+  const state = await fixture(t);
+  // A shared verification script exists on the base and is not part of the story.
+  await mkdir(join(state.workspace, "shared"));
+  await writeFile(join(state.workspace, "shared", "verify.py"), "check order A then B\n");
+  await state.git("add", "shared/verify.py");
+  await state.git("commit", "-m", "shared verification script");
+  const root = await state.git("rev-parse", "HEAD");
+  await state.git("push", state.remote, "HEAD:refs/heads/story");
+  await state.git("checkout", "-b", "main");
+  await state.git("checkout", "story");
+  await writeFile(join(state.workspace, "code.txt"), "story behavior\n");
+  await state.git("commit", "-am", "story work");
+  const head = await state.git("rev-parse", "HEAD");
+  await state.git("push", state.remote, "HEAD:refs/heads/story");
+  state.pr.base.sha = root;
+  state.envelope.cycle.head_sha = head;
+  let reviews = 0;
+  const result = await runEngineReview(state.envelope, state.runtime, { github: state.github,
+    review: async () => (++reviews === 1 ? blocked : approved),
+    fix: async () => {
+      await writeFile(join(state.workspace, "code.txt"), "story behavior fixed\n");
+      await writeFile(join(state.workspace, "shared", "verify.py"), "check order B then A\n");
+      await writeFile(join(state.workspace, "new-test.txt"), "new coverage\n");
+    } });
+  assert.equal(result.report.verdict, "approve");
+  const note = result.body.split("\n").find(line => /outside the story's scope/.test(line));
+  assert.ok(note, `expected an out-of-scope note in ${JSON.stringify(result.body)}`);
+  assert.match(String(note), /shared\/verify\.py/);
+  assert.doesNotMatch(String(note), /code\.txt|new-test\.txt/);
+});
+
+test("an out-of-scope note from an earlier repair survives a later story-only repair (#9702 F1)", async t => {
+  const state = await fixture(t);
+  state.envelope.cycle.reviewer_owned_delivery = true;
+  await mkdir(join(state.workspace, "shared"));
+  await writeFile(join(state.workspace, "shared", "verify.py"), "check order A then B\n");
+  await state.git("add", "shared/verify.py");
+  await state.git("commit", "-m", "shared verification script");
+  const root = await state.git("rev-parse", "HEAD");
+  await state.git("push", state.remote, "HEAD:refs/heads/story");
+  await writeFile(join(state.workspace, "code.txt"), "story behavior\n");
+  await state.git("commit", "-am", "story work");
+  const head = await state.git("rev-parse", "HEAD");
+  await state.git("push", state.remote, "HEAD:refs/heads/story");
+  state.pr.base.sha = root;
+  state.envelope.cycle.head_sha = head;
+  let repairs = 0;
+  const result = await runEngineReview(state.envelope, state.runtime, {
+    github: state.github,
+    review: async () => approved,
+    fix: async () => {
+      repairs++;
+      if (repairs === 1) await writeFile(join(state.workspace, "shared", "verify.py"), "check order B then A\n");
+      else await writeFile(join(state.workspace, "code.txt"), `story behavior v${repairs}\n`);
+      return { outcome: "complete", summary: "Repaired", remainingWork: [] };
+    },
+    // Two CI failures in a row, then green: the first repair edits the shared script, the second only story code.
+    checks: async head => checkObservation(head, repairs < 2 ? "failed" : "passed", root),
+    deliver: async () => ({ state: "merged" }),
+  });
+  assert.equal(repairs, 2);
+  assert.equal(result.merged, true);
+  const notes = result.body.split("\n").filter(line => /outside the story's scope/.test(line));
+  assert.equal(notes.length, 1, result.body);
+  assert.match(notes[0] ?? "", /shared\/verify\.py/);
+});
+
+test("a finding that names an extensionless path keeps that file in scope (#9702 F2)", async t => {
+  const state = await fixture(t);
+  await writeFile(join(state.workspace, "Dockerfile"), "FROM scratch\n");
+  await state.git("add", "Dockerfile");
+  await state.git("commit", "-m", "container recipe");
+  const root = await state.git("rev-parse", "HEAD");
+  await state.git("push", state.remote, "HEAD:refs/heads/story");
+  await writeFile(join(state.workspace, "code.txt"), "story behavior\n");
+  await state.git("commit", "-am", "story work");
+  const head = await state.git("rev-parse", "HEAD");
+  await state.git("push", state.remote, "HEAD:refs/heads/story");
+  state.pr.base.sha = root;
+  state.envelope.cycle.head_sha = head;
+  const dockerfileFinding: EngineVerdict = { ...blocked, findings: [{ ...blocked.findings[0]!, file: "Dockerfile", title: "Image lacks the story's entrypoint" }] };
+  let reviews = 0;
+  const result = await runEngineReview(state.envelope, state.runtime, { github: state.github,
+    review: async () => (++reviews === 1 ? dockerfileFinding : approved),
+    fix: async () => { await writeFile(join(state.workspace, "Dockerfile"), "FROM scratch\nENTRYPOINT [\"story\"]\n"); } });
+  assert.equal(result.report.verdict, "approve");
+  assert.doesNotMatch(result.body, /outside the story's scope/);
+});
+
 test("review repairs retain omitted children and parent identity before evaluating completion", () => {
   const planStep = { id: "recover", title: "Keep conversations after disconnects" };
   const saved = [boardTask("AC1-c1", "code", "done"), boardTask("AC1-t1", "test", "in_progress", ["AC1-c1"])].map(task => ({ ...task, planStep }));
