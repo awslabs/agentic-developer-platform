@@ -144,7 +144,8 @@ export function GraphView() {
         ? withStoryActivity(node, item.execution_history) : node;
       // SQL task progress can remain available when optional run-history reads
       // fail. A new attempt receives its own item; earlier cards never leak in.
-      return item ? { ...current, run_insight: item.run_insight ?? null } : current;
+      // #9694: the attempt history travels with the activity item, like the run insight.
+      return item ? { ...current, run_insight: item.run_insight ?? null, review_history: item.review_history ?? current.review_history ?? null } : current;
     }),
   } : data;
   // Activity changes node details, never dependency order. Reuse the layout

@@ -365,6 +365,8 @@ export interface GraphNode {
   unblock_options?: UnblockOption[];
   /** #9691: the options this node carries under each live-worker budget wait, keyed by the wait's blocker code. */
   unblock_options_when_waiting?: Record<string, UnblockOption[]>;
+  /** #9694: what each review/repair attempt did, from the engine's own evidence rows. */
+  review_history?: ReviewHistory | null;
   delivery_progress?: DeliveryProgress | null;
   run_insight?: StoryRunInsight | null;
   configuration_problem?: string | null;
@@ -559,6 +561,30 @@ export interface FlowGraph {
   execution_policy?: PolicySummary | null;
 }
 
+export interface ReviewAttempt {
+  sequence: number;
+  action: string;
+  head_sha: string | null;
+  run_id: string;
+  dispatched_at: string | null;
+  asked_to_fix: string[];
+  verdict: string | null;
+  reviewed_head_sha: string | null;
+  complete_review: boolean;
+  failing_checks: string[];
+  findings: string[];
+  run_status: string | null;
+  outcome: string;
+}
+
+/** #9694: the review cycle narrated from the engine's own rows; `summary` is the one-paragraph cause. */
+export interface ReviewHistory {
+  pull_request: string | null;
+  attempts: ReviewAttempt[];
+  summary: string;
+  truncated: boolean;
+}
+
 export interface FlowActivityItem {
   node_id: string;
   attempt: number;
@@ -566,6 +592,7 @@ export interface FlowActivityItem {
   availability: 'available' | 'unavailable' | 'not_started';
   execution_history: StoryExecution | null;
   run_insight?: StoryRunInsight | null;
+  review_history?: ReviewHistory | null;
 }
 
 export interface FlowActivity {

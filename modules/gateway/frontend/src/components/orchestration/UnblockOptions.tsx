@@ -15,7 +15,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { acceptReviewRecovery, getCurrentPlanVersion, previewReviewRecovery, type ReviewRecoveryPreview, type ReviewRecoveryRequest } from '@/services/orchestration';
 import { usePermissions } from '@/hooks/usePermissions';
 import { Permission } from '@/types';
-import type { GraphNode, UnblockOption } from '@/types/orchestration';
+import type { GraphNode, ReviewHistory, UnblockOption } from '@/types/orchestration';
 import { Alert, Button, Input, Textarea } from '@/components/ui';
 
 const actorLabel: Record<UnblockOption['actor'], string> = { owner: 'owner', platform_admin: 'platform admin', engine: 'engine' };
@@ -135,6 +135,28 @@ function ReviewRecoveryForm({ node, flowId }: { node: GraphNode; flowId: string 
   );
 }
 
+const shortSha = (sha: string | null) => (sha ? sha.slice(0, 8) : 'unknown head');
+
+/** #9694: what each attempt did, so "attempts exhausted" is never the whole story. */
+function ReviewHistoryList({ history }: { history: ReviewHistory }) {
+  return (
+    <div className="mt-1 text-xs text-amber-900 dark:text-amber-100" data-testid="review-history">
+      <p className="font-medium">What happened</p>
+      <p>{history.summary}</p>
+      <ol className="list-decimal space-y-0.5 pl-5">
+        {history.attempts.map(attempt => (
+          <li key={attempt.run_id} data-testid={`review-attempt-${attempt.sequence}`}>
+            <span className="font-medium">{attempt.action === 'repair' ? 'Repair' : 'Review'}</span> of <code>{shortSha(attempt.head_sha)}</code>
+            {attempt.dispatched_at && <> at {new Date(attempt.dispatched_at).toLocaleString()}</>}: {attempt.outcome}
+            {attempt.run_status && attempt.run_status !== 'complete' && <> Worker {attempt.run_status}.</>}
+          </li>
+        ))}
+      </ol>
+      {history.truncated && <p>Only the first {history.attempts.length} attempts are shown.</p>}
+    </div>
+  );
+}
+
 /** Rendered only when a node carries options, so panels for healthy nodes never need auth or router context. */
 function OptionList({ node, options }: { node: GraphNode; options: UnblockOption[] }) {
   const { flowId } = useParams<{ flowId: string }>();
@@ -147,6 +169,7 @@ function OptionList({ node, options }: { node: GraphNode; options: UnblockOption
     <section aria-label="Unblock options" className="mt-2 rounded border border-amber-300 bg-amber-50 p-2 text-sm dark:border-amber-700 dark:bg-amber-950" data-testid={`unblock-${node.node_ref}`}>
       <p className="font-medium text-amber-900 dark:text-amber-200">What the engine observed</p>
       <p className="text-xs text-amber-900 dark:text-amber-100">{observation}</p>
+      {node.review_history && <ReviewHistoryList history={node.review_history} />}
       <p className="mt-2 font-medium text-amber-900 dark:text-amber-200">What you can do</p>
       {applicable.length === 0 && <p className="text-xs">Nothing is applicable right now; the options below say why.</p>}
       <ol className="list-decimal space-y-2 pl-5 text-xs">

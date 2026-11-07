@@ -138,6 +138,7 @@ from src.shared.database import get_db
 from src.shared.schemas.auth import TokenContext
 
 from .delivery_progress import DeliveryProgress, current_executions, is_preserved_execution, node_progress, with_runtime_budget_wait
+from .review_history import ReviewHistory, review_history, review_rows_by_node
 from .story_run_insights import StoryRunInsight, budget_failure_insight, current_story_run_insights
 from .unblock_options import UnblockOption, options_when_waiting, unblock_options
 
@@ -1538,6 +1539,8 @@ class GraphNodeResponse(BaseModel):
     result_summary: str | None = None
     delivery_progress: DeliveryProgress | None = None
     run_insight: StoryRunInsight | None = None
+    # #9694: what each review/repair attempt did, from the engine's own evidence rows.
+    review_history: ReviewHistory | None = None
     configuration_problem: str | None = None
     last_gate_decision: GateDecisionSummary | None = None
     # True when the most recent stall/halt decision for this node was a stall.
@@ -1710,6 +1713,7 @@ class StoryActivityItem(BaseModel):
     availability: Literal["available", "unavailable", "not_started"]
     execution_history: StoryExecution | None
     run_insight: StoryRunInsight | None = None
+    review_history: ReviewHistory | None = None
 
 
 class FlowActivityResponse(BaseModel):
@@ -1737,6 +1741,9 @@ async def get_flow_activity(
             selected = [(node.id, node.attempts, bindings[node.id]) for node in nodes]
             run_insights = await current_story_run_insights(db, current_user=current_user, flow_id=flow_id, node_ids=[node.id for node in nodes])
             current = await current_continuations(db, org_id=current_user.org_id, flow_id=flow_id, node_ids=[node.id for node in nodes])
+            review_rows = await review_rows_by_node(
+                db, org_id=current_user.org_id, flow_id=flow_id, attempts={node.id: node.attempts for node in nodes}
+            )
             continuations = {
                 run_id: current[node_id]
                 for node_id, attempt, run_id in selected
@@ -1766,9 +1773,17 @@ async def get_flow_activity(
                 availability="not_started" if run_id is None else "available" if execution is not None else "unavailable",
                 execution_history=execution,
                 run_insight=run_insights.get(node_id) or budget_failure_insight(execution, run_id=run_id, attempt=attempt),
+                review_history=review_history(review_rows.get(node_id, ()), run_status=_run_statuses(execution)),
             )
         )
     return FlowActivityResponse(flow_id=flow_id, observed_at=observed_at, items=items)
+
+
+def _run_statuses(execution) -> dict[str, str]:
+    """invocation id → status from an already-loaded story execution; nothing is fetched."""
+    if execution is None or not getattr(execution, "runs", None):
+        return {}
+    return {run.invocation_id: run.status for run in execution.runs if getattr(run, "invocation_id", None)}
 
 
 @router.get("/flows/{flow_id}", response_model=FlowGraphResponse)
@@ -1814,6 +1829,16 @@ async def get_flow_graph(
             if include_activity
             else {}
         )
+        review_rows = (
+            await review_rows_by_node(
+                read_db,
+                org_id=current_user.org_id,
+                flow_id=flow_id,
+                attempts={node.id: node.attempts for node in response.nodes if node.kind == "story" and node.run_id},
+            )
+            if include_activity
+            else {}
+        )
 
     # Optional spend must not hide the authorized graph. Finish its structural
     # snapshot before a separate cost read, so a cancelled ledger query cannot
@@ -1850,6 +1875,7 @@ async def get_flow_graph(
             execution = executions.get(node.run_id)
             node.execution_history = execution
             node.run_insight = node.run_insight or budget_failure_insight(execution, run_id=node.run_id, attempt=node.attempts)
+            node.review_history = review_history(review_rows.get(node.id, ()), run_status=_run_statuses(execution))
             if node.state in ("running", "awaiting_merge"):
                 node.activity = execution.activity if execution else None
                 node.delivery_progress = with_runtime_budget_wait(node.delivery_progress, node.activity)

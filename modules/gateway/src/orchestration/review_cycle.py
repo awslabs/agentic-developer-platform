@@ -7,7 +7,7 @@ merge_ready. Worker exit, prose and a provider's merged bit cannot accept delive
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -451,6 +451,12 @@ class ReviewCycleHandler:
                         )
             if snapshot["next_action"] == Action.REPAIR.value:
                 snapshot["remaining_attempts"] = facts.get("remaining_repair_attempts", facts["remaining_attempts"])
+            if snapshot["remaining_attempts"] <= 0:
+                # #9694: the block that follows must say what the attempts did, not just that they ran out.
+                from .review_history import review_history
+
+                history = review_history(rows)
+                snapshot["history_summary"] = history.summary if history else None
             await services.recheck(session, context, node, binding, facts)
             readiness = getattr(services, "dispatch_readiness", None)
             if readiness is not None:
@@ -542,7 +548,11 @@ class ReviewCycleHandler:
                     progress_note=f"Reviewer startup failed at {cause}; retry scheduled after backoff.",
                 )
         if snapshot["remaining_attempts"] <= 0:
-            return HandlerDecision(DecisionKind.BLOCK, block=block("continuation_attempts_exhausted", BlockCode.ATTEMPTS_EXHAUSTED))
+            exhausted = block("continuation_attempts_exhausted", BlockCode.ATTEMPTS_EXHAUSTED)
+            if summary := snapshot.get("history_summary"):
+                # #9694: the detail a reader sees is the evidence, not the reason code.
+                exhausted = replace(exhausted, detail=f"{summary} The allowed attempts are used up.")
+            return HandlerDecision(DecisionKind.BLOCK, block=exhausted)
         action = Action(snapshot.pop("next_action"))
         key = OperationIdentity.from_context(
             context, DISPATCH_KIND, action.value, str(snapshot["sequence"]), snapshot["head_sha"], snapshot["active_run_id"]

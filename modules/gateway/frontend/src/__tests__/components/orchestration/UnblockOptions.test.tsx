@@ -74,6 +74,36 @@ describe('UnblockOptions (#9691)', () => {
     expect(within(section).getByTestId('unblock-not-now-node_resume')).toHaveTextContent("Node state is 'running'");
   });
 
+  it('lists what each review and repair attempt did under the observation (#9694)', () => {
+    const summary = "4 attempts on aws-e/adp#9689: 1 review, 3 repairs. Every attempt ended with 'request-changes' because required check DevLake POC / verify failed (heads 1732553d, 756e1489). The allowed attempts are used up.";
+    mount({
+      ...node,
+      unblock_options: [{ ...reviewRecovery, why: summary }, resume],
+      review_history: {
+        pull_request: 'aws-e/adp#9689', summary, truncated: false,
+        attempts: [
+          { sequence: 1, action: 'review', head_sha: '07ebe39061ba8e675f7ed0d65551e02915b6d066', run_id: 'r1', dispatched_at: '2026-11-06T13:30:44Z', asked_to_fix: [], verdict: 'request-changes', reviewed_head_sha: '1732553d5e6c022d2b7812493c0943b47d8de1e0', complete_review: false, failing_checks: ['DevLake POC / verify'], findings: [], run_status: 'failed', outcome: "Reviewer posted 'request-changes' on head 1732553d: required check DevLake POC / verify failed." },
+          { sequence: 2, action: 'repair', head_sha: '1732553d5e6c022d2b7812493c0943b47d8de1e0', run_id: 'r2', dispatched_at: '2026-11-06T13:59:36Z', asked_to_fix: ['Repair the failing CI checks'], verdict: null, reviewed_head_sha: null, complete_review: false, failing_checks: [], findings: [], run_status: 'failed', outcome: 'The worker exited failed without recording a verdict.' },
+        ],
+      },
+    });
+    const section = screen.getByRole('region', { name: 'Unblock options' });
+    expect(within(section).getAllByText(summary).length).toBeGreaterThan(0);
+    const history = within(section).getByTestId('review-history');
+    expect(history).toHaveTextContent('What happened');
+    const first = within(history).getByTestId('review-attempt-1');
+    expect(first).toHaveTextContent('Review of 07ebe390');
+    expect(first).toHaveTextContent("required check DevLake POC / verify failed. Worker failed.");
+    expect(within(history).getByTestId('review-attempt-2')).toHaveTextContent('Repair of 1732553d');
+    // The cause comes before the options a person can take.
+    expect(section.textContent!.indexOf('What happened')).toBeLessThan(section.textContent!.indexOf('What you can do'));
+  });
+
+  it('shows no history list when the node carries none', () => {
+    mount({ ...node, review_history: null });
+    expect(screen.queryByTestId('review-history')).toBeNull();
+  });
+
   it('shows the API call with its body fields for an option that has no command or dashboard control', () => {
     const restore: UnblockOption = {
       code: 'resume_continuation', title: 'Restore the current worker assignment', why: 'The recorded execution belongs to a previous attempt or plan.',

@@ -114,6 +114,9 @@ class UnblockOption(BaseModel):
 def _why(progress: DeliveryProgress | None, fallback: str) -> str:
     if progress is None:
         return fallback
+    if progress.blocker == "attempts_exhausted" and progress.detail and " " in progress.detail:
+        # #9694: the engine recorded what the attempts did; that beats the generic sentence.
+        return progress.detail
     codes = [progress.blocker, *progress.blockers, progress.detail]
     for code in codes:
         if code and code in BLOCK_WHY:

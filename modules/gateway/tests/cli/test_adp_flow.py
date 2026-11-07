@@ -4261,6 +4261,85 @@ def test_a_node_the_engine_marks_stalled_through_display_state_is_listed_with_it
     assert "resume or re-plan in the dashboard" not in text
 
 
+def test_show_prints_what_each_review_attempt_did_under_the_block_reason(server):  # #9694 AC-01
+    engine_on(server)
+    summary = (
+        "4 attempts on aws-e/adp#9689: 1 review, 3 repairs. Every attempt ended with 'request-changes' because required check "
+        "DevLake POC / verify failed (heads 1732553d, 756e1489). The allowed attempts are used up."
+    )
+    node = {
+        "id": "n1",
+        "state": "running",
+        "kind": "story",
+        "node_ref": "story-pref",
+        "display_state": "stalled",
+        "delivery_progress": {
+            "stage": "repairing",
+            "actor": "orchestration-owner",
+            "detail": summary,
+            "blocker": "attempts_exhausted",
+            "blockers": ["attempts_exhausted"],
+            "automation": "blocked",
+        },
+        "unblock_options": [
+            _option("review_recovery", why=summary, cli="adp flow node review-recovery n1 --flow 7f3c2a10 --head <sha> --reason ...")
+        ],
+        "review_history": {
+            "pull_request": "aws-e/adp#9689",
+            "summary": summary,
+            "truncated": False,
+            "attempts": [
+                {
+                    "sequence": 1,
+                    "action": "review",
+                    "head_sha": "07ebe39061ba8e675f7ed0d65551e02915b6d066",
+                    "run_id": "r1",
+                    "dispatched_at": "2026-11-06T13:30:44Z",
+                    "asked_to_fix": [],
+                    "verdict": "request-changes",
+                    "reviewed_head_sha": "1732553d5e6c022d2b7812493c0943b47d8de1e0",
+                    "complete_review": False,
+                    "failing_checks": ["DevLake POC / verify"],
+                    "findings": [],
+                    "run_status": "failed",
+                    "outcome": "Reviewer posted 'request-changes' on head 1732553d: required check DevLake POC / verify failed.",
+                },
+                {
+                    "sequence": 2,
+                    "action": "repair",
+                    "head_sha": "1732553d5e6c022d2b7812493c0943b47d8de1e0",
+                    "run_id": "r2",
+                    "dispatched_at": "2026-11-06T13:59:36Z",
+                    "asked_to_fix": ["Repair the failing CI checks for this story and rerun validation: DevLake POC / verify: failure"],
+                    "verdict": None,
+                    "reviewed_head_sha": None,
+                    "complete_review": False,
+                    "failing_checks": [],
+                    "findings": [],
+                    "run_status": "failed",
+                    "outcome": "The worker exited failed without recording a verdict.",
+                },
+            ],
+        },
+    }
+    route(server, "GET", f"/api/orchestration/flows/{FLOW_ID}", _graph([node]))
+
+    code, result = run_cli(["show", FLOW_ID])
+
+    assert code == 0
+    blocked = result["detail"]["blocked"]
+    assert blocked[0]["why"] == summary and blocked[0]["review_history"]["attempts"][0]["failing_checks"] == ["DevLake POC / verify"]
+    text = result["next_action"]
+    assert f"- story-pref (running, stalled): {summary}" in text
+    assert f"    What happened: {summary}" in text
+    assert (
+        "      1. review of 07ebe390 at 2026-11-06 13:30: Reviewer posted 'request-changes' on head 1732553d: "
+        "required check DevLake POC / verify failed. Worker failed."
+    ) in text
+    assert "      2. repair of 1732553d at 2026-11-06 13:59: The worker exited failed without recording a verdict. Worker failed." in text
+    assert text.index("What happened") < text.index("1. Review recovery (owner)")
+
+
 def test_resuming_a_running_node_is_refused_up_front_with_the_options(server):
     engine_on(server)
     node = {

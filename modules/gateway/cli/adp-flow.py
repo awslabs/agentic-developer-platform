@@ -388,6 +388,23 @@ def block_reason(node):
     return progress.get("next_action") or progress.get("detail") or node.get("binding_hold") or node.get("configuration_problem")
 
 
+def review_history_lines(history):
+    """#9694: what each review/repair attempt did, in the server's words, under the block reason."""
+    if not isinstance(history, dict) or not history.get("attempts"):
+        return []
+    lines = [f"    What happened: {history.get('summary') or 'no summary recorded'}"]
+    for attempt in history["attempts"]:
+        head = (attempt.get("head_sha") or "")[:8] or "unknown head"
+        when = (attempt.get("dispatched_at") or "")[:16].replace("T", " ")
+        worker = attempt.get("run_status")
+        suffix = f" Worker {worker}." if worker and worker != "complete" else ""
+        at = f" at {when}" if when else ""
+        lines.append(f"      {attempt.get('sequence')}. {attempt.get('action', 'review')} of {head}{at}: {attempt.get('outcome')}{suffix}")
+    if history.get("truncated"):
+        lines.append(f"      (only the first {len(history['attempts'])} attempts are shown)")
+    return lines
+
+
 def unblock_text(detail):
     """Every blocked node with the options a person can take, applicable first.
 
@@ -401,6 +418,7 @@ def unblock_text(detail):
         if node.get("display_state") == "stalled" and state not in BLOCKED_STATES:
             state += ", stalled"
         lines.append(f"- {name} ({state}): {node.get('why') or 'the engine recorded no reason'}")
+        lines.extend(review_history_lines(node.get("review_history")))
         options = node.get("unblock_options") or []
         if not options:
             lines.append("    This gateway reported no unblock options; inspect the node with --json.")
@@ -472,6 +490,7 @@ def graph_readback(payload):
                 binding_hold=node.get("binding_hold"),
                 why=block_reason(node),
                 unblock_options=node.get("unblock_options") or [],
+                review_history=node.get("review_history"),
             )
             for node in blocked
         ],
