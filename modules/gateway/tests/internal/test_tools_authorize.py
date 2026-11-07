@@ -57,6 +57,8 @@ def test_web_answer_requires_and_reserves_its_provider_cost(decision_api, monkey
         assert client.app.state.tool_activity_recorder.call_args.kwargs["estimated_cost_usd"] == Decimal("0.01")
     else:
         budget.assert_not_awaited()
+
+
 HEADERS = {"x-adp-run-credential": "credential-one", "x-adp-workload-token": "pod-one"}
 
 
