@@ -38,10 +38,16 @@ class Authority:
 
 
 @pytest.mark.parametrize("failed,lost", [(False, False), (False, True), (True, False), (True, True)])
-def test_answer_receipt_recovery_and_cleanup(search_table, failed, lost):
+@pytest.mark.parametrize("null_options", [False, True])
+def test_answer_receipt_recovery_and_cleanup(search_table, failed, lost, null_options):
     call = {**CALL, "tool": "websearch___answer", "arguments": {
         "query": "A research question. " * 20,
         "filters": {"domainFilter": {"include": ["docs.example.org"]}}}}
+    expected = json.loads(json.dumps(call["arguments"]))
+    if null_options:
+        call["arguments"]["userLocation"] = None
+        call["arguments"]["filters"]["publishedDateFilter"] = None
+        call["arguments"]["filters"]["domainFilter"]["exclude"] = None
 
     class AnswerProvider(AgentCoreClient):
         def __init__(self):
@@ -52,6 +58,9 @@ def test_answer_receipt_recovery_and_cleanup(search_table, failed, lost):
             claims = {"principal": decision.principal.model_dump(exclude={"root_human_id"}),
                       "receipt_id": decision.receipt_id}
             if tool == "websearch___answer":
+                # AgentCore's Lambda target schema accepts objects, not null.
+                assert {key: value for key, value in arguments.items()
+                        if key not in {"execution_id", "request_id"}} == expected
                 def paid_answer(question, *, before_search):
                     before_search()
                     self.calls.append(question)
@@ -77,11 +86,11 @@ def test_answer_receipt_recovery_and_cleanup(search_table, failed, lost):
     recovered = client.get(path, params={"tool": call["tool"]}, headers=HEADERS)
     assert recovered.status_code == 200 and recovered.json()["status"] == "confirmed"
     assert recovered.json()["result_status"] == ("error" if failed else "success")
-    assert provider.calls == [call["arguments"]]
+    assert provider.calls == [expected]
     assert client.post("/agent/tools/call", json=call, headers=HEADERS).json() == recovered.json()
     closed = client.post(f'/agent/tools/executions/{execution}/close', params={"tool": call["tool"]}, headers=HEADERS)
     assert closed.status_code == 200 and closed.json()["cleanup_status"] == "confirmed"
-    assert provider.calls == [call["arguments"]]
+    assert provider.calls == [expected]
 
 
 def test_invalid_answer_is_rejected_before_authorization_and_reservation(search_table):
