@@ -687,7 +687,7 @@ def setup_cli(tmp_path):
     installed = tmp_path / "installed"
     installed.mkdir()
     for name in ("adp", "adp_deployments.py", "bg-gateway-proxy.py", "bg-cognito-auth.sh", "adp-mcp.py", "adp_mcp_config.py", "adp_common.py",
-                 "adp_native_test.py", "adp_native_credential_handoff.py"):
+                 "adp_native_test.py", "adp_native_credential_handoff.py", "adp_skills.py"):
         shutil.copy(cli_dir / name, installed / name)
         (installed / name).chmod(0o700)
     auth = home / ".bedrock-gateway"
