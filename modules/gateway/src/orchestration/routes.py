@@ -1741,7 +1741,9 @@ async def get_flow_activity(
             selected = [(node.id, node.attempts, bindings[node.id]) for node in nodes]
             run_insights = await current_story_run_insights(db, current_user=current_user, flow_id=flow_id, node_ids=[node.id for node in nodes])
             current = await current_continuations(db, org_id=current_user.org_id, flow_id=flow_id, node_ids=[node.id for node in nodes])
-            review_rows = await review_rows_by_node(db, org_id=current_user.org_id, flow_id=flow_id, node_ids=[node.id for node in nodes])
+            review_rows = await review_rows_by_node(
+                db, org_id=current_user.org_id, flow_id=flow_id, attempts={node.id: node.attempts for node in nodes}
+            )
             continuations = {
                 run_id: current[node_id]
                 for node_id, attempt, run_id in selected
@@ -1832,7 +1834,7 @@ async def get_flow_graph(
                 read_db,
                 org_id=current_user.org_id,
                 flow_id=flow_id,
-                node_ids=[node.id for node in response.nodes if node.kind == "story" and node.run_id],
+                attempts={node.id: node.attempts for node in response.nodes if node.kind == "story" and node.run_id},
             )
             if include_activity
             else {}

@@ -236,10 +236,13 @@ def summarize(attempts: list[ReviewAttempt], pull_request: str | None) -> str:
     return f"{count} Latest: {attempts[-1].outcome}"
 
 
-async def review_rows_by_node(session, *, org_id: str, flow_id: str, node_ids: list[str]) -> dict[str, list]:
-    """Review-cycle rows of each node's current execution, bounded like the engine's own read.
+async def review_rows_by_node(session, *, org_id: str, flow_id: str, attempts: dict[str, int]) -> dict[str, list]:
+    """Review-cycle rows of each node's CURRENT attempt, bounded like the engine's own read.
 
-    One query for the executions, one for the rows (at most MAX_ROWS + 1 per
+    `attempts` maps node id → the node's current attempt; only the execution
+    whose cycle equals it is read, so a retried node never shows an earlier
+    cycle's verdicts as the history of the attempt it is on (review F1). One
+    query for the executions, one for the rows (at most MAX_ROWS + 1 per
     execution so truncation is detectable). Tenant-filtered before anything is
     projected; nodes outside the flow are ignored.
     """
@@ -247,22 +250,20 @@ async def review_rows_by_node(session, *, org_id: str, flow_id: str, node_ids: l
 
     from .models import OrchestrationAction, OrchestrationExecution
 
-    if not node_ids:
+    if not attempts:
         return {}
     executions = await session.execute(
-        select(OrchestrationExecution.id, OrchestrationExecution.node_id)
+        select(OrchestrationExecution.id, OrchestrationExecution.node_id, OrchestrationExecution.cycle)
         .where(
             OrchestrationExecution.org_id == org_id,
             OrchestrationExecution.flow_id == flow_id,
-            OrchestrationExecution.node_id.in_(node_ids),
+            OrchestrationExecution.node_id.in_(list(attempts)),
         )
         .order_by(OrchestrationExecution.node_id, OrchestrationExecution.cycle.desc())
     )
     execution_node: dict[str, str] = {}
-    seen: set[str] = set()
-    for execution_id, node_id in executions.all():
-        if node_id not in seen:
-            seen.add(node_id)
+    for execution_id, node_id, cycle in executions.all():
+        if cycle == attempts.get(node_id) and node_id not in execution_node.values():
             execution_node[execution_id] = node_id
     if not execution_node:
         return {}
