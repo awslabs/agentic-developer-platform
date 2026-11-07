@@ -48,6 +48,7 @@ def signed_headers(url, body, service, region, extra_headers=None):
 
 TOOL_NAME_PATTERN = r"^[a-z][a-z0-9_]{0,63}___[a-z][a-z0-9_]{0,63}$"
 WEB_QUERY_TOOLS = frozenset({"websearch___search", "websearch___answer"})
+ORDINARY_DISCOVERY_PAGE_LIMIT = 32
 
 INTERPRETER_START = "code_interpreter___start"
 INTERPRETER_CLOSE = "code_interpreter___close"
@@ -331,7 +332,10 @@ class AgentCoreClient:
 
     async def discover(self, decision, *, require_search=True):
         tools, seen, names, cursor = [], set(), set(), None
-        for _ in range(1 if decision.native_admission is not None else 5):
+        # DYNAMIC targets have separate pages even when the combined catalogue
+        # is small. Keep ordinary discovery bounded without truncating at five
+        # targets; native admission retains its single-request allowance.
+        for _ in range(1 if decision.native_admission is not None else ORDINARY_DISCOVERY_PAGE_LIMIT):
             response = await self._request("tools/list", "tools/list", {"cursor": cursor} if cursor else {}, decision)
             result = response.get("result")
             if ("error" in response or not isinstance(result, dict) or not isinstance(result.get("tools"), list)
