@@ -182,6 +182,42 @@ variable "websearch_enabled" {
   type        = bool
   default     = false
 }
+
+variable "webanswer_enabled" {
+  description = "Enable cited Web Answer alongside configured Web Search in us-east-1."
+  type        = bool
+  default     = true
+}
+
+variable "webanswer_target" {
+  description = "Existing Web Answer target name when using an externally managed search gateway."
+  type        = string
+  default     = ""
+  validation {
+    condition     = var.webanswer_target == "" || can(regex("^[A-Za-z0-9_-]{1,64}$", var.webanswer_target))
+    error_message = "Web Answer target must be an AgentCore target name."
+  }
+}
+
+variable "webanswer_target_includes" {
+  description = "Optional administrator source-domain allowlist for Web Answer."
+  type        = list(string)
+  default     = []
+  validation {
+    condition     = length(var.webanswer_target_includes) <= 50 && alltrue([for domain in var.webanswer_target_includes : can(regex("^[a-z0-9.-]+\\.[a-z]{2,}$", domain))])
+    error_message = "Supply at most 50 source domains."
+  }
+}
+
+variable "webanswer_target_excludes" {
+  description = "Optional administrator source-domain denylist for Web Answer."
+  type        = list(string)
+  default     = []
+  validation {
+    condition     = length(var.webanswer_target_excludes) <= 50 && alltrue([for domain in var.webanswer_target_excludes : can(regex("^[a-z0-9.-]+\\.[a-z]{2,}$", domain))])
+    error_message = "Supply at most 50 source domains."
+  }
+}
 variable "websearch_create_gateway" {
   description = "Create a dedicated IAM AgentCore Gateway and pinned web-search target instead of reusing a qualified existing one."
   type        = bool

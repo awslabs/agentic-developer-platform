@@ -42,6 +42,23 @@ from tests.internal.test_tools_jira import dispatch
 
 HUMAN = "00000000-0000-4000-8000-000000000001"
 BODY = {"schema_version": "1.0", "tool": "websearch___search", "arguments": {"query": "example"}}
+
+
+@pytest.mark.parametrize("ceiling,allowed", [("0.009", False), ("0.01", True), ("0.20", True)])
+def test_web_answer_requires_and_reserves_its_provider_cost(decision_api, monkeypatch, ceiling, allowed):
+    client, _, _, policy, budget, _ = decision_api
+    policy["allowed_tools"].append("websearch.answer")
+    policy["consented_tools"].append("websearch.answer")
+    policy["tool_max_cost_usd"]["websearch.answer"] = ceiling
+    monkeypatch.setattr(routes, "gateway_catalogue", lambda: {"tools": [{"name": "websearch.answer"}]})
+    reply = client.post("/internal/v1/tools/authorize", json={**BODY, "tool": "websearch___answer"}, headers=HEADERS)
+    assert reply.status_code == (200 if allowed else 403)
+    if allowed:
+        assert client.app.state.tool_activity_recorder.call_args.kwargs["estimated_cost_usd"] == Decimal("0.01")
+    else:
+        budget.assert_not_awaited()
+
+
 HEADERS = {"x-adp-run-credential": "credential-one", "x-adp-workload-token": "pod-one"}
 
 

@@ -604,6 +604,10 @@ async def tools_authorize(
             return None, "tool_cost_policy_missing"
         if grant_ceiling is not None:
             ceiling = min(ceiling, grant_ceiling)
+        if tool == "websearch___answer":
+            if ceiling < Decimal("0.01"):
+                return None, "tool_cost_ceiling_exceeded"
+            ceiling = Decimal("0.01")
         from src.internal.tools_knowledge_memory import MEMORY_ESTIMATE_USD, MEMORY_TOOLS
 
         if tool in MEMORY_TOOLS:

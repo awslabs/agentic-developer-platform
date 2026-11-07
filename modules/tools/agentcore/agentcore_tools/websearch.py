@@ -12,6 +12,17 @@ from adp_tools.search_input import SearchInput
 from botocore.auth import SigV4Auth
 from botocore.awsrequest import AWSRequest
 from fastapi import HTTPException
+
+
+class GatewayToolError(ValueError):
+    """A complete JSON-RPC rejection, distinct from a lost or malformed reply."""
+
+    def __init__(self, code, message):
+        super().__init__("Gateway rejected the tool request")
+        self.code = code
+        self.message = message
+
+
 def gateway_call(
     endpoint, region, method, params, *, session=None, credentials=None, timeout=12
 ):
@@ -98,9 +109,13 @@ def gateway_call(
             not isinstance(packet, dict)
             or packet.get("jsonrpc") != "2.0"
             or packet.get("id") != 1
-            or "error" in packet
         ):
             raise ValueError("Invalid MCP response")
+        if "error" in packet:
+            error = packet["error"]
+            if not isinstance(error, dict) or type(error.get("code")) is not int or not isinstance(error.get("message"), str):
+                raise ValueError("Invalid MCP error")
+            raise GatewayToolError(error["code"], error["message"])
         return packet["result"]
     finally:
         if response is not None:

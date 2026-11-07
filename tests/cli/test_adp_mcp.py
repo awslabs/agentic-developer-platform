@@ -218,6 +218,30 @@ def test_next_mcp_session_sees_added_and_removed_tools_without_cli_update(client
     assert Gateway.provider_calls == 1
 
 
+def test_web_answer_preserves_structured_filters_and_location(client):
+    invoke, _, _ = client
+    arguments = {"query": "Explain Kubernetes readiness probes", "filters": {
+        "domainFilter": {"include": ["kubernetes.io"]},
+        "publishedDateFilter": {"from": "2026-01-01"}}, "userLocation": {"country": "US"}}
+    reply = invoke(packet("tools/call", 1, {"name": "websearch___answer", "arguments": arguments}))[0]
+    assert reply["result"]["isError"] is False
+    assert Gateway.requests[-1][2]["arguments"] == arguments
+    assert Gateway.provider_calls == 1
+    for field in ("filters", "userLocation"):
+        rejected = invoke(packet("tools/call", 2, {
+            "name": "websearch___answer", "arguments": {**arguments, field: "invalid"}}))[0]
+        assert rejected["error"]["message"] == "Arguments do not match the advertised client schema"
+    assert Gateway.provider_calls == 1
+
+
+def test_web_answer_accepts_absent_optional_filters_as_null(client):
+    invoke, _, _ = client
+    arguments = {"query": "Explain Kubernetes readiness probes", "filters": None, "userLocation": None}
+    reply = invoke(packet("tools/call", 1, {"name": "websearch___answer", "arguments": arguments}))[0]
+    assert reply["result"]["isError"] is False
+    assert Gateway.requests[-1][2]["arguments"] == arguments
+
+
 def test_large_eager_catalogue_keeps_every_named_tool_callable(client):
     invoke, _, _ = client
     Gateway.enforce_catalogue = True
@@ -671,7 +695,7 @@ def setup_cli(tmp_path):
     installed = tmp_path / "installed"
     installed.mkdir()
     for name in ("adp", "adp_deployments.py", "bg-gateway-proxy.py", "bg-cognito-auth.sh", "adp-mcp.py", "adp_mcp_config.py", "adp_common.py",
-                 "adp_native_test.py", "adp_native_credential_handoff.py"):
+                 "adp_native_test.py", "adp_native_credential_handoff.py", "adp_skills.py"):
         shutil.copy(cli_dir / name, installed / name)
         (installed / name).chmod(0o700)
     auth = home / ".bedrock-gateway"
