@@ -344,6 +344,8 @@ OPERATIONS = (
     Operation("models.policy.write", summary="Change platform defaults/posture with audited replay and rollback", platform_admin=True, mutates=True),
     Operation("smart_endpoint.read", summary="Read the platform-wide Smart Endpoint status", platform_admin=True),
     Operation("smart_endpoint.write", summary="Admit a platform-wide Smart Endpoint toggle", platform_admin=True, mutates=True),
+    Operation("smart_endpoint.self.read", summary="Read your own Smart Endpoint preference"),
+    Operation("smart_endpoint.self.write", summary="Set your own Smart Endpoint preference", mutates=True),
     Operation(
         "models.mapping.self.write",
         summary="Set or reset your own persona model mapping",

@@ -2,10 +2,27 @@
 
 from datetime import datetime
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Integer, String, text
+from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, String, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column
 
-from src.shared.models.base import Base, new_uuid, utcnow
+from src.shared.models.base import Base, TenantMixin, new_uuid, utcnow
+
+
+class SmartEndpointPreference(Base, TenantMixin):
+    __tablename__ = "smart_endpoint_preferences"
+    __table_args__ = (
+        UniqueConstraint("org_id", "principal_kind", "principal_id", "persona_key", name="uq_smart_endpoint_pref_scope"),
+        CheckConstraint("principal_kind IN ('human', 'service_account')", name="ck_smart_endpoint_pref_kind"),
+    )
+
+    id: Mapped[str] = mapped_column(String(255), primary_key=True, default=new_uuid)
+    principal_kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    principal_id: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    persona_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    updated_by: Mapped[str] = mapped_column(String(255), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 
 
 class SmartEndpointOperation(Base):

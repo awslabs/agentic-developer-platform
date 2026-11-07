@@ -6,6 +6,60 @@
   ],
   "commands": [
     {
+      "command": "adp smart-endpoint enable",
+      "helper": "adp-smart-endpoint.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "smart_endpoint.self.write",
+      "flags": ["--json"],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": ["PUT"],
+        "paths": ["/me/smart-endpoint", "/me/cli-capabilities"],
+        "schema": "Authenticated caller's claude-code Smart Endpoint preference"
+      },
+      "response": {"stream": "single-json", "schema": "adp_common JSON envelope"},
+      "tests": ["tests/admin/smart_endpoint/test_self_cli.py", "tests/cli/test_command_manifest.py"],
+      "required_capabilities": ["smart_endpoint.self.write"]
+    },
+    {
+      "command": "adp smart-endpoint disable",
+      "helper": "adp-smart-endpoint.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "smart_endpoint.self.write",
+      "flags": ["--json"],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": ["PUT"],
+        "paths": ["/me/smart-endpoint", "/me/cli-capabilities"],
+        "schema": "Authenticated caller's claude-code Smart Endpoint preference"
+      },
+      "response": {"stream": "single-json", "schema": "adp_common JSON envelope"},
+      "tests": ["tests/admin/smart_endpoint/test_self_cli.py", "tests/cli/test_command_manifest.py"],
+      "required_capabilities": ["smart_endpoint.self.write"]
+    },
+    {
+      "command": "adp smart-endpoint status",
+      "helper": "adp-smart-endpoint.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "smart_endpoint.self.read",
+      "flags": ["--json"],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": ["GET"],
+        "paths": ["/me/smart-endpoint"],
+        "schema": "Authenticated caller's resolved claude-code Smart Endpoint preference"
+      },
+      "response": {"stream": "single-json", "schema": "adp_common JSON envelope"},
+      "tests": ["tests/admin/smart_endpoint/test_self_cli.py", "tests/cli/test_command_manifest.py"],
+      "required_capabilities": ["smart_endpoint.self.read"]
+    },
+    {
       "command": "adp admin smart-endpoint enable",
       "helper": "adp-admin.py",
       "status": "shipped",

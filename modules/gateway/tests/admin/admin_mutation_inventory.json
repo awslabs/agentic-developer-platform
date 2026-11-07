@@ -742,6 +742,13 @@
     "classification": "existing-writer"
   },
   {
+    "method": "PUT",
+    "path": "/me/smart-endpoint",
+    "module": "src.admin.smart_endpoint.self_routes",
+    "endpoint": "set_my_preference",
+    "classification": "existing-writer"
+  },
+  {
     "method": "POST",
     "path": "/service-principals/register",
     "module": "src.admin.persona_models.routes",

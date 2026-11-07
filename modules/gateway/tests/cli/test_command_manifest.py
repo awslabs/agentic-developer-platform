@@ -164,6 +164,7 @@ def test_python_manifest_is_one_row_per_real_parser_leaf(shipped) -> None:
         ("adp-superplane.py", ["adp", "superplane"]),
         ("adp-superplane-research.py", ["adp", "superplane", "research"]),
         ("adp-models.py", ["adp", "models"]),
+        ("adp-smart-endpoint.py", ["adp", "smart-endpoint"]),
         ("adp-model-policy.py", ["adp", "admin", "models"]),
         ("adp-flow.py", ["adp", "flow"]),
         ("adp-task.py", ["adp", "task"]),

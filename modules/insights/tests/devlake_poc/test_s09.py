@@ -81,6 +81,25 @@ class SourceLockTest(unittest.TestCase):
         self.assertIn("component sources must be committed", result.stderr)
         self.assertEqual(result.stdout, "")
 
+    def test_workspace_validation_precedes_shared_cli_preflight(self):
+        spec = importlib.util.spec_from_file_location(
+            "devlake_scenario", ROOT / "modules/insights/poc/devlake/scripts/verify_poc.py")
+        verifier = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(verifier)
+        for status, message, preflight_calls in (
+            ("?? modules/connectors/devlake/dirty-source", "component sources must be committed", 0),
+            ("", "shared CLI preflight refused", 1),
+        ):
+            with self.subTest(status=status), \
+                    mock.patch.object(verifier, "read", side_effect=["a" * 40, status]), \
+                    mock.patch.object(verifier, "predecessor_preflight",
+                                      side_effect=ValueError("shared CLI preflight refused")) as preflight, \
+                    mock.patch.object(verifier.subprocess, "run") as build:
+                with self.assertRaisesRegex(ValueError, message):
+                    verifier.verify()
+                self.assertEqual(preflight.call_count, preflight_calls)
+                build.assert_not_called()
+
     def test_reject_missing_or_changed_patch(self):
         lock = json.loads(LOCK.read_text())
         lock["patches"] = []

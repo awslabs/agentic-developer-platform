@@ -95,10 +95,10 @@ def predecessor_preflight():
 
 
 def verify():
-    predecessor_preflight()
     revision = read(["git", "rev-parse", "HEAD"], cwd=ROOT)
     if read(["git", "status", "--porcelain", "--untracked-files=all", "--", CONNECTOR, WORKER], cwd=ROOT):
         raise ValueError("component sources must be committed before clean-workspace verification")
+    predecessor_preflight()
 
     results = {}
     with tempfile.TemporaryDirectory(prefix="devlake-scenario-") as temporary:

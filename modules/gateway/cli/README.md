@@ -27,6 +27,7 @@ or Codex.
 | `adp-superplane.py` | Workspaces, GPU deployments, cloud accounts and provider credentials — `adp superplane` ([guide](../../../docs/adp-cli/superplane.md)) |
 | `adp-superplane-onboarding.py` | Workspace and provider onboarding — `adp superplane onboarding`: capability and readiness reporting, plan review, credential-reference binding, durable operation receipts |
 | `adp-task.py`, `adp_task_client.py` | Submit, monitor and abort work as a registered Task principal — `adp task` ([guide](../../../docs/adp-cli/tasks.md)) |
+| `adp-smart-endpoint.py` | Set and read your own Claude Code Smart Endpoint preference — `adp smart-endpoint enable|disable|status` |
 | `adp-flow.py` | Follow and control AI-DLC delivery flows — `adp flow` ([guide](flow.md)) |
 | `adp-product.py` | Create, list, show, update, archive, restore and page scoped history — `adp product`; `show --revision N` reads a frozen revision. Discover, create, link, update and unlink governed Projects with `adp product project list\|bindings\|bind\|update\|unbind`. Binding uses `--input` with `{"mode":"create","name":"Scope name"}` or `{"mode":"select","project_id":"PROJECT_ID"}`; writes require `--idempotency-key`, update/lifecycle and Project mutations also require `--revision`, and unbind also requires `--yes`. Verify a saved source using `source-verify --binding ID`; use `source-operation --operation ID` and `source-bindings` to confirm verification before `source-session`, `source-discover --session ID --binding ID` and `source-apply --session ID --operation ID`. Mutations require the current `--revision` and a stable `--idempotency-key`; read the saved operation and Profile after uncertain outcomes. `source-discover` uses only the optional DevLake adapter, never native fallback; `source-apply` compares applied references with the saved Profile. |
 | `adp-doctor.py` | What this deployment offers you, and why a call failed — `adp capabilities`, `adp doctor` ([guide](doctor.md)). Read-only |
@@ -54,6 +55,17 @@ before starting a separate create with a different name.
 
 The `aws` CLI is **not** required. Refresh is routed through the gateway, so
 ordinary users need no AWS credentials of their own.
+
+### Your Smart Endpoint preference
+
+After `adp login`, use `adp smart-endpoint disable` to opt out of Smart Endpoint
+for Claude Code, or `adp smart-endpoint enable` to opt back in. Run
+`adp smart-endpoint status` to see the resolved choice and whether it came from
+your saved preference or the platform's observed state. Add `--json` to any of
+the three commands for machine-readable output. These commands change only your
+own choice; they do not change platform availability. An unset choice follows
+the platform's observed state, and the traffic-routing effect requires the
+separate gateway integration.
 
 ### Start to finish
 
