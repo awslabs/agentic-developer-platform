@@ -1,17 +1,20 @@
 name: Smart Endpoint
 
 on:
+  workflow_dispatch:
   pull_request:
     paths:
       - 'modules/smart-gateway/**'
       - '.github/workflows/smart-endpoint.yml'
       - 'codebuild/bs-smart-endpoint-build.yml'
+      - 'tests/performance/gateway/**'
   push:
     branches: [main]
     paths:
       - 'modules/smart-gateway/**'
       - '.github/workflows/smart-endpoint.yml'
       - 'codebuild/bs-smart-endpoint-build.yml'
+      - 'tests/performance/gateway/**'
 
 permissions:
   contents: read
@@ -47,6 +50,9 @@ jobs:
 
           for manifest in Path('modules/smart-gateway/endpoint/k8s').glob('*.yaml'):
               list(yaml.safe_load_all(manifest.read_text()))
+          workflow = yaml.load(Path('.github/workflows/smart-endpoint.yml').read_text(), Loader=yaml.BaseLoader)
+          assert "workflow_dispatch" in workflow["on"]
+          assert workflow["jobs"]["live-verify"]["if"] == "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'"
           PY
 
   test:
@@ -162,3 +168,67 @@ jobs:
                 "modules/smart-gateway/endpoint/k8s/$manifest" | kubectl apply -f -
           done
           kubectl rollout status deployment/smart-endpoint-reconciler -n adp-gateway --timeout=5m
+
+  live-verify:
+    name: Smart Endpoint Live Verify
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: [static, test]
+    runs-on: arc-runner-deploy
+    environment: adp-smart-endpoint-deploy-dev
+    permissions:
+      contents: read
+      id-token: write
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify source belongs to reviewed main history
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git fetch --no-tags origin "$GITHUB_SHA"
+          git merge-base --is-ancestor HEAD FETCH_HEAD
+      - name: Confirm dispatch and required test configuration
+        env:
+          SMART_ENDPOINT_VERIFY_TOKEN: ${{ secrets.SMART_ENDPOINT_VERIFY_TOKEN }}
+          SMART_ENDPOINT_TEST_TOKEN: ${{ secrets.SMART_ENDPOINT_TEST_TOKEN }}
+          SMART_ENDPOINT_GATEWAY_URL: ${{ vars.SMART_ENDPOINT_GATEWAY_URL }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+          test -n "$SMART_ENDPOINT_VERIFY_TOKEN"
+          test -n "$SMART_ENDPOINT_TEST_TOKEN"
+          test -n "$SMART_ENDPOINT_GATEWAY_URL"
+      - name: Establish trusted deployment identity
+        uses: ./.github/actions/trusted-deployment
+        with:
+          role_arn: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
+          region: ${{ vars.ADP_DEPLOY_REGION || 'us-east-1' }}
+      - name: Load deployment config
+        uses: ./.github/actions/load-deploy-config
+        with:
+          environment: dev
+          region: ${{ vars.ADP_DEPLOY_REGION || 'us-east-1' }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify endpoint cycle
+        env:
+          SMART_ENDPOINT_VERIFY_TOKEN: ${{ secrets.SMART_ENDPOINT_VERIFY_TOKEN }}
+          SMART_ENDPOINT_TEST_TOKEN: ${{ secrets.SMART_ENDPOINT_TEST_TOKEN }}
+          SMART_ENDPOINT_GATEWAY_URL: ${{ vars.SMART_ENDPOINT_GATEWAY_URL }}
+        run: |
+          set -euo pipefail
+          export KUBECONFIG="$RUNNER_TEMP/smart-endpoint-verify-kubeconfig"
+          aws eks update-kubeconfig --name "adp-${ENVIRONMENT}-eks-cluster" --region "$AWS_REGION" --kubeconfig "$KUBECONFIG"
+          python3 modules/smart-gateway/endpoint/scripts/live_verify.py \
+            --gateway-url "$SMART_ENDPOINT_GATEWAY_URL" --output "$RUNNER_TEMP/smart-endpoint-verify.json"
+      - name: Upload verification result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smart-endpoint-verify-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/smart-endpoint-verify.json
+          if-no-files-found: warn

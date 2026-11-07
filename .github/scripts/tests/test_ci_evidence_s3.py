@@ -277,6 +277,9 @@ def test_ordinary_ci_uploads_use_s3_and_handoffs_remain_explicit():
             'orchestration-evaluation-${{ github.run_id }}-${{ github.run_attempt }}',
             'qualification-${{ github.event.inputs.mode }}-${{ github.run_id }}',
         },
+        'smart-endpoint.yml': {
+            'smart-endpoint-verify-${{ github.run_id }}-${{ github.run_attempt }}',
+        },
         'tools-platform-deploy.yml': {
             'atlassian-identity-${{ github.run_id }}-${{ github.run_attempt }}',
         },

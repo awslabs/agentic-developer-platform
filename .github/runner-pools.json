@@ -19,7 +19,8 @@
   ],
   "arc-runner-deploy-jobs": {
     "smart-endpoint.yml": [
-      "deploy"
+      "deploy",
+      "live-verify"
     ],
     "gateway-product-recovery.yml": [
       "quiesce",

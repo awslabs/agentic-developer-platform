@@ -758,3 +758,27 @@ belong in public artifacts. Keep the independent diagnosis report separate.
   "human_acceptance": {"status": "pending", "owner_ref": null}
 }
 ```
+
+## Smart Endpoint latency mode
+
+`PERF_API=smart_endpoint` sends the calibrated choice request directly to von's
+`/v1/systemone` service. Run only while the endpoint is enabled and reachable
+from an authorized test location; this mode does **not** enable or disable the
+GPU node or use gateway test credentials. The operator owns the bounded live
+window and cleanup. Run the verifier's enable/disable cycle separately; this
+mode does not replace it. No `ADP_PERF_TOKEN_FILE` is needed for this mode.
+
+With an **already authorized** local connection to the service at
+`127.0.0.1:8000`, a bounded single-process example is:
+
+```bash
+PERF_API=smart_endpoint PERF_MAX_REQUESTS=30 PERF_STAGES=20:1 \
+  /tmp/gateway-perf-venv/bin/locust -f tests/performance/gateway/locustfile.py \
+  --headless --host http://127.0.0.1:8000 --only-summary
+```
+
+The final summary prints P50/P95/P99 in milliseconds for successful requests.
+P99 at or above 200 ms, any failed request, or zero successful requests prints
+`P99 <200ms target: FAIL`. This is a test-only latency observation, not live
+acceptance or proof that routing through the gateway worked. Keep the output
+folder private; do not commit raw results.
