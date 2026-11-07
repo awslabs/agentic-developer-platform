@@ -109,6 +109,23 @@ describe('Connections Page', () => {
     });
   });
 
+  it.each(['github', 'atlassian', 'slack'])('opens the %s setup section without starting authorization', async service => {
+    const scroll = vi.fn();
+    const original = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = scroll;
+    try {
+      renderConnections([`/settings/connections#${service}`]);
+      await waitFor(() => expect(scroll).toHaveBeenCalled());
+      expect(document.getElementById(service)).not.toBeNull();
+      expect(startGitHubInstall).not.toHaveBeenCalled();
+      expect(startGitHubAppRegistration).not.toHaveBeenCalled();
+      expect(startOAuthConnection).not.toHaveBeenCalled();
+      expect(startAtlassianConnection).not.toHaveBeenCalled();
+    } finally {
+      HTMLElement.prototype.scrollIntoView = original;
+    }
+  });
+
   describe('Product setup callback return', () => {
     const actor = { id: 'user-test', orgId: 'org-test' };
     function renderReturn(query: string) {

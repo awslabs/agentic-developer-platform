@@ -62,6 +62,13 @@ describe('Navigation', () => {
     });
   });
 
+  it('shows My Tools to an ordinary member independently of credential management', () => {
+    mockUseFeatures.mockReturnValue({ credentials: false, connections: false });
+    renderNavigation();
+    expect(screen.getByRole('link', { name: 'My Tools' })).toHaveAttribute('href', '/settings/tools');
+    expect(screen.queryByRole('link', { name: 'Tool access' })).not.toBeInTheDocument();
+  });
+
   it('shows tool access only to a principal with the dedicated permission', () => {
     renderNavigation();
     expect(screen.queryByText('Tool access')).not.toBeInTheDocument();

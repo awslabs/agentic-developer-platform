@@ -158,6 +158,8 @@ export function Navigation() {
     navItems.push({ to: '/settings/dev-box', label: 'Dev Box', icon: '🖥️' });
   }
 
+  navItems.push({ to: '/settings/tools', label: 'My Tools', icon: '⚙️' });
+
   // Connections page — link external services (Issue #465)
   if (features.connections) {
     navItems.push({ to: '/settings/connections', label: 'Connections', icon: '🔗' });

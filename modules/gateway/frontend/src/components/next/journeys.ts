@@ -232,6 +232,13 @@ function buildUseAdp(features: FeatureFlags, perms: JourneyPermissions): Journey
       description: 'Set up Codex or Claude Code against ADP.',
       currentUi: true,
     },
+    {
+      id: 'my-tools',
+      to: '/settings/tools',
+      label: 'My Tools',
+      description: 'See available tools, manage your preferences and set up connections.',
+      currentUi: true,
+    },
   ];
 
   if (features.crew_dashboard) {

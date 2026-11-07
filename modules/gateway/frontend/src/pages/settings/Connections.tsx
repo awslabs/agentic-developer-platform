@@ -16,7 +16,7 @@ import { deploymentSetting } from '@/config/runtime';
 
 import { switchWorkspace } from "@/services/workspaces";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useToast } from "@/contexts/ToastContext";
 import { FreeTierBanner } from "@/components/FreeTierBanner";
 import { PostInstallPanel } from "@/components/PostInstallPanel";
@@ -55,6 +55,7 @@ type ConnectionsProps = { service?: 'github' | 'slack'; productContext?: Product
 
 export default function Connections({ service: focusedService, productContext, onReadyChange }: ConnectionsProps = {}) {
   const navigate = useNavigate();
+  const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const initialOAuthReturn = useRef(searchParams.has("oauth_consent")).current;
   const handledOAuthReturn = useRef(false);
@@ -101,6 +102,14 @@ export default function Connections({ service: focusedService, productContext, o
   // Issue #3360: Lift manual registration warnings to page level so they
   // survive the status refetch that unmounts the form.
   const [manualRegWarnings, setManualRegWarnings] = useState<string[]>([]);
+
+  // My Tools links to the existing setup section; no OAuth or registration runs on arrival.
+  useEffect(() => {
+    const anchor = location.hash.slice(1);
+    if (!['github', 'atlassian', 'slack'].includes(anchor)) return;
+    if ((anchor === 'github' && isLoading) || (anchor === 'slack' && oauthLoading) || (anchor === 'atlassian' && atlassianLoading)) return;
+    document.getElementById(anchor)?.scrollIntoView({ block: 'start' });
+  }, [location.hash, isLoading, oauthLoading, atlassianLoading]);
 
   // -------------------------------------------------------------------------
   // Load connections + app status
@@ -867,7 +876,7 @@ export default function Connections({ service: focusedService, productContext, o
 
       {/* GitHub section */}
       <section aria-label="Service connections" className="space-y-6">
-        {showGithub && <GitHubTile
+        {showGithub && <div id="github" className="scroll-mt-32"><GitHubTile
           setupOnly={!!focusedService}
           connections={connections}
           isLoading={isLoading || (isPlatformAdmin && appStatusLoading)}
@@ -886,13 +895,13 @@ export default function Connections({ service: focusedService, productContext, o
           platformVerification={platformVerification}
           onRevalidateApp={isPlatformAdmin ? handleRevalidateApp : undefined}
           personalAccount={!focusedService && !oauthLoading && !oauthError ? renderOAuthAccount(OAUTH_PROVIDERS[0]) : null}
-        />}
+        /></div>}
         {focusedService === 'github' && <button type="button" className="underline" disabled={isLoading || isInstalling} onClick={() => { void loadConnections(); void loadAppStatus(); }}>Refresh GitHub connection</button>}
 
         <div className="space-y-3">
           {loadPersonalAccounts && oauthError && <p role="alert">Could not load third-party connections. <button type="button" className="underline" onClick={() => { void loadOauthCredentials().catch(() => {}); void loadOAuthProviders(); }}>Retry connection status</button></p>}
           {loadPersonalAccounts && oauthLoading && <p role="status">Loading third-party connections…</p>}
-          {showAtlassian && <div className="rounded-xl border border-gray-200 bg-white p-6 shadow-sm dark:border-gray-700 dark:bg-gray-900" aria-label="Atlassian — Jira & Confluence">
+          {showAtlassian && <div id="atlassian" className="scroll-mt-32 rounded-xl border border-gray-200 bg-white p-6 shadow-sm dark:border-gray-700 dark:bg-gray-900" aria-label="Atlassian — Jira & Confluence">
             <div className="flex items-center justify-between">
               <h3 className="font-semibold">Atlassian — Jira &amp; Confluence</h3>
               <span role="status">{atlassianLoading ? 'Checking connection…' : atlassianStatus?.status === 'policy_blocked' ? 'Policy approval needed' : atlassianStatus?.status === 'setup_required' ? 'Admin setup needed' : atlassianStatus?.status === 'consent_required' ? 'Account verification needed' : atlassianStatus?.status !== 'ready' ? 'Unavailable' : !atlassianStatus.connection ? 'Not connected' : !atlassianStatus.connection.selected_site_id ? 'Choose a site' : 'Site selected'}</span>
@@ -930,7 +939,7 @@ export default function Connections({ service: focusedService, productContext, o
               {!atlassianLoading && atlassianStatus?.status === 'ready' && atlassianStatus.connection?.selected_site_id && <button type="button" disabled={oauthBusy !== null} onClick={handleLegacyJiraDisconnect} className="mt-2 underline disabled:opacity-50">Disconnect old Jira connection</button>}
             </div>}
           </div>}
-          {showSlack && !oauthLoading && !oauthError && OAUTH_PROVIDERS.filter(({ service }) => service !== "github").map(renderOAuthAccount)}
+          {showSlack && <div id="slack" className="scroll-mt-32">{!oauthLoading && !oauthError && OAUTH_PROVIDERS.filter(({ service }) => service !== "github").map(renderOAuthAccount)}</div>}
           {focusedService === 'slack' && <button type="button" className="underline" disabled={oauthBusy !== null} onClick={() => { void loadOauthCredentials().catch(() => {}); void loadOAuthProviders(); }}>Refresh Slack connection</button>}
         </div>
       </section>
