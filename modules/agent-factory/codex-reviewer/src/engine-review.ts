@@ -218,8 +218,12 @@ async function runEngineReviewPass(
   runtime: ReviewRuntime,
   supplied?: EngineReviewServices,
   ciEvidence?: ReviewerChecks,
+  carriedScopeNotes: string[] = [],
 ) {
   const { cycle } = envelope;
+  // #9702: controller-generated out-of-scope observations survive later passes
+  // (another repair, base revalidation) so the final verdict still carries them.
+  const scopeNotes = [...carriedScopeNotes];
   if (!runtime.workspace || !runtime.githubToken || !runtime.proxyBaseUrl) {
     throw new Error("Engine Codex review requires the shared worker runtime");
   }
@@ -407,13 +411,26 @@ async function runEngineReviewPass(
       // #9702: pre-existing files outside the story and the assigned findings
       // that this batch edited. New files are the story's own additions; files
       // the base merge brought in are the base's. Reported, never silently merged.
-      const named = new Set(JSON.stringify(findings).match(/[\w./-]+\.[A-Za-z0-9_]+/g) ?? []);
+      const named = new Set<string>();
+      for (const finding of findings) {
+        if (finding && typeof finding === "object") {
+          for (const key of ["file", "path"]) {
+            const value = (finding as Record<string, unknown>)[key];
+            if (typeof value === "string") named.add(value.replace(/^\.\//, "").split(":")[0] ?? value);
+          }
+        }
+      }
+      // Legacy textual findings: any token that is an actual tracked path counts, extension or not.
+      for (const token of JSON.stringify(findings).match(/[\w./-]+/g) ?? []) {
+        const candidate = token.replace(/^\.\//, "");
+        if (trackedAtHead.has(candidate)) named.add(candidate);
+      }
       const outOfScope = batchFiles.filter(file => trackedAtHead.has(file) && !storyFiles.has(file) && !mergedFiles.has(file)
         && !named.has(file) && !file.startsWith(".adp/"));
       if (outOfScope.length) {
         const note = `Repair changed files outside the story's scope: ${outOfScope.slice(0, 20).join(", ")}${outOfScope.length > 20 ? ` (+${outOfScope.length - 20} more)` : ""}. The story's files and the assigned findings did not name them.`;
         runtime.observer?.activity(note);
-        verdict = { ...verdict, validationGaps: [...verdict.validationGaps, note] };
+        if (!scopeNotes.includes(note)) scopeNotes.push(note);
       }
       if (milestone) {
         verdict = { ...verdict, validationGaps: [...verdict.validationGaps,
@@ -495,9 +512,13 @@ async function runEngineReviewPass(
     if (current.head.sha !== head) throw new Error("PR head changed before review delivery");
   }
   if (!verdict) throw new Error("Engine review produced no inspection");
+  if (scopeNotes.length) {
+    verdict = { ...verdict, validationGaps: [...verdict.validationGaps, ...scopeNotes.filter(note => !verdict!.validationGaps.includes(note))] };
+  }
   // CI evidence remains bound to its observed base if main moved during this
   // inspection. The delivery loop must repair/revalidate that change next.
   return { status: "engine_reviewed", sha: head, merged, reviewed_base_sha: ciEvidence?.base_sha ?? baseSha,
+    ...(scopeNotes.length ? { scope_notes: scopeNotes } : {}),
     repair_base_sha: head !== expected ? expected : null,
     checkpoint_remaining: [] as string[], // Compatibility field; board metadata never schedules repairs.
     ...(milestone?.outcome === "awaiting_ci" ? { awaiting_ci: true } : {}),
@@ -564,7 +585,7 @@ async function runEngineReviewLoop(
       const previous = result;
       result = await runEngineReviewPass({ ...envelope, cycle: { ...envelope.cycle,
         head_sha: result.sha, action: "repair", findings: repairFindings(result.report.findings),
-      } }, runtime, controller);
+      } }, runtime, controller, undefined, result.scope_notes);
       if (result.sha === previous.sha) break;
     }
     return finish();
@@ -657,7 +678,7 @@ async function runEngineReviewLoop(
       const previous = result;
       result = await runEngineReviewPass({ ...envelope, cycle: { ...envelope.cycle,
         head_sha: result.sha, action: "review", findings: result.report.findings,
-      } }, runtime, controller, checks);
+      } }, runtime, controller, checks, result.scope_notes);
       deadline += Math.max(0, now() - validationStarted);
       result = { ...result, repair_base_sha: previous.repair_base_sha };
       continue; // Reobserve head/base and CI after the model call, before merge.
@@ -690,7 +711,7 @@ async function runEngineReviewLoop(
       const repairStarted = now();
       result = await runEngineReviewPass({ ...envelope, cycle: { ...envelope.cycle,
         head_sha: result.sha, action: needsRepair ? "repair" : "review", findings,
-      } }, runtime, controller);
+      } }, runtime, controller, undefined, result.scope_notes);
       // Repair work has its own shared model deadline. Preserve time already
       // spent waiting for CI without charging implementation against it too.
       deadline += Math.max(0, now() - repairStarted);

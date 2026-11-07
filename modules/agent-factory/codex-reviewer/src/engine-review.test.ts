@@ -1647,6 +1647,64 @@ test("a repair that edits pre-existing files outside the story and its findings 
   assert.doesNotMatch(String(note), /code\.txt|new-test\.txt/);
 });
 
+test("an out-of-scope note from an earlier repair survives a later story-only repair (#9702 F1)", async t => {
+  const state = await fixture(t);
+  state.envelope.cycle.reviewer_owned_delivery = true;
+  await mkdir(join(state.workspace, "shared"));
+  await writeFile(join(state.workspace, "shared", "verify.py"), "check order A then B\n");
+  await state.git("add", "shared/verify.py");
+  await state.git("commit", "-m", "shared verification script");
+  const root = await state.git("rev-parse", "HEAD");
+  await state.git("push", state.remote, "HEAD:refs/heads/story");
+  await writeFile(join(state.workspace, "code.txt"), "story behavior\n");
+  await state.git("commit", "-am", "story work");
+  const head = await state.git("rev-parse", "HEAD");
+  await state.git("push", state.remote, "HEAD:refs/heads/story");
+  state.pr.base.sha = root;
+  state.envelope.cycle.head_sha = head;
+  let repairs = 0;
+  const result = await runEngineReview(state.envelope, state.runtime, {
+    github: state.github,
+    review: async () => approved,
+    fix: async () => {
+      repairs++;
+      if (repairs === 1) await writeFile(join(state.workspace, "shared", "verify.py"), "check order B then A\n");
+      else await writeFile(join(state.workspace, "code.txt"), `story behavior v${repairs}\n`);
+      return { outcome: "complete", summary: "Repaired", remainingWork: [] };
+    },
+    // Two CI failures in a row, then green: the first repair edits the shared script, the second only story code.
+    checks: async head => checkObservation(head, repairs < 2 ? "failed" : "passed", root),
+    deliver: async () => ({ state: "merged" }),
+  });
+  assert.equal(repairs, 2);
+  assert.equal(result.merged, true);
+  const notes = result.body.split("\n").filter(line => /outside the story's scope/.test(line));
+  assert.equal(notes.length, 1, result.body);
+  assert.match(notes[0] ?? "", /shared\/verify\.py/);
+});
+
+test("a finding that names an extensionless path keeps that file in scope (#9702 F2)", async t => {
+  const state = await fixture(t);
+  await writeFile(join(state.workspace, "Dockerfile"), "FROM scratch\n");
+  await state.git("add", "Dockerfile");
+  await state.git("commit", "-m", "container recipe");
+  const root = await state.git("rev-parse", "HEAD");
+  await state.git("push", state.remote, "HEAD:refs/heads/story");
+  await writeFile(join(state.workspace, "code.txt"), "story behavior\n");
+  await state.git("commit", "-am", "story work");
+  const head = await state.git("rev-parse", "HEAD");
+  await state.git("push", state.remote, "HEAD:refs/heads/story");
+  state.pr.base.sha = root;
+  state.envelope.cycle.head_sha = head;
+  const dockerfileFinding: EngineVerdict = { ...blocked, findings: [{ ...blocked.findings[0]!, file: "Dockerfile", title: "Image lacks the story's entrypoint" }] };
+  let reviews = 0;
+  const result = await runEngineReview(state.envelope, state.runtime, { github: state.github,
+    review: async () => (++reviews === 1 ? dockerfileFinding : approved),
+    fix: async () => { await writeFile(join(state.workspace, "Dockerfile"), "FROM scratch\nENTRYPOINT [\"story\"]\n"); } });
+  assert.equal(result.report.verdict, "approve");
+  assert.doesNotMatch(result.body, /outside the story's scope/);
+});
+
 test("review repairs retain omitted children and parent identity before evaluating completion", () => {
   const planStep = { id: "recover", title: "Keep conversations after disconnects" };
   const saved = [boardTask("AC1-c1", "code", "done"), boardTask("AC1-t1", "test", "in_progress", ["AC1-c1"])].map(task => ({ ...task, planStep }));
