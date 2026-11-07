@@ -105,7 +105,7 @@ def private_file(path, maximum):
         os.close(descriptor)
 
 
-def request_json(opener, url, headers, *, method="GET", payload=None):
+def request_json(opener, url, headers, *, method="GET", payload=None, max_response=MAX_RESPONSE):
     data = canonical(payload) if payload is not None else None
     if data is not None and len(data) > 65536:
         raise AdmissionUnavailable("Native test request is oversized")
@@ -125,8 +125,8 @@ def request_json(opener, url, headers, *, method="GET", payload=None):
                 raise AdmissionUnavailable(
                     "Native test operation was not confirmed; inspect the original run"
                 )
-            raw = response.read(MAX_RESPONSE + 1)
-        if len(raw) > MAX_RESPONSE:
+            raw = response.read(max_response + 1)
+        if len(raw) > max_response:
             raise AdmissionUnavailable("Native test response is oversized")
         result = json.loads(raw, object_pairs_hook=unique_object)
         if not isinstance(result, dict):
