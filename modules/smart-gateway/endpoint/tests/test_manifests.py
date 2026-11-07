@@ -160,6 +160,8 @@ def test_reconciler_image_and_workload_are_scoped_and_hardened():
     assert security["readOnlyRootFilesystem"] is True
     assert security["capabilities"]["drop"] == ["ALL"]
     assert container["envFrom"] == [{"configMapRef": {"name": "bedrockgateway-config"}}]
+    # #9704: the explicit command lets sync-gateway-writers.py recognise and exclude this process.
+    assert container["command"] == ["python", "-m", "reconciler.worker"]
 
 
 def test_reconciler_database_role_only_trusts_its_own_service_account():

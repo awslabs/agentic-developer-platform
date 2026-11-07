@@ -63,6 +63,9 @@ spec:
       containers:
         - name: reconciler
           image: REPLACE_WITH_SMART_ENDPOINT_RECONCILER_IMAGE
+          # Explicit so the gateway writer inspector (sync-gateway-writers.py) can
+          # recognise this process and exclude it like the GitLab reconciler.
+          command: ["python", "-m", "reconciler.worker"]
           securityContext:
             runAsNonRoot: true
             allowPrivilegeEscalation: false
