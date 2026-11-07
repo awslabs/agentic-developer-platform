@@ -154,9 +154,15 @@ npm test
 # Reviewer reliability
 
 Engine repair assignments act on their supplied findings before verification.
-For a conflicting PR, the controller fetches and prepares the assigned base
-merge; Codex resolves the files, and the controller verifies and publishes the
-reviewed tree with the original head as its first parent. Review and repair use
+For a conflicting PR, or for a head that no longer contains the current base
+(a branch behind main, which GitHub still reports as mergeable when nothing
+conflicts), the controller fetches and prepares the assigned base merge before
+any repair batch (#9702); Codex resolves the files, and the controller verifies
+and publishes the reviewed tree with the original head as its first parent.
+Failures that newer base commits explain are therefore resolved by the merge,
+not by patching tests. A repair that edits pre-existing files outside the
+story's own files and the assigned findings is reported as an out-of-scope
+change in the review's evidence notes. Review and repair use
 separate retained conversations. Each pass publishes inspected progress before
 waiting for CI; subsequent failures stay in those same conversations.
 

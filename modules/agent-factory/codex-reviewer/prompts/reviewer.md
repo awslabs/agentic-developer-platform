@@ -73,6 +73,14 @@ review context, not an approved design or authorization to change the story.
 Honor the bounded PR scope while still reporting genuine code/security defects,
 failed required checks and current-head/base conflicts.
 
+A branch that is behind its base is synced by the controller's prepared merge before
+any repair batch runs. Failures that newer base commits explain (a newer migration,
+fixture, lock file or generated file) are resolved by that merge: re-run the failing
+checks against the merged tree before changing anything. Never patch tests, other
+modules, shared verification scripts or workflows to make a stale branch pass, and
+never edit pre-existing files outside the story's accepted scope or the files a
+finding names; the controller reports such edits as out-of-scope changes.
+
 For stalled-story recovery, preserve existing commits and read the current PR and
 owner clarifications. A checkpoint or existing PR is not proof of correctness.
 Inspect the current code and repair concrete defects. Do not restart from main or
