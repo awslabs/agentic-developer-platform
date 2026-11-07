@@ -635,7 +635,12 @@ async def test_unstarted_retirement_does_not_reset_stage_attempt_ceiling(cycle):
         await db.commit()
     result = await tick(cycle)
     assert result.blocked == 1 and not cycle.calls
-    assert len((await state(cycle))[3]) == 1
+    execution, _, _, actions = await state(cycle)
+    assert len(actions) == 1
+    # #9694: the block detail narrates the attempts instead of repeating the reason code.
+    assert execution.block_code == "attempts_exhausted"
+    assert execution.block_detail.startswith("1 attempt on ")
+    assert execution.block_detail.endswith("No review verdict was recorded for any attempt. The allowed attempts are used up.")
 
 
 async def test_preparation_race_rolls_back_unstarted_retirement(cycle, monkeypatch):

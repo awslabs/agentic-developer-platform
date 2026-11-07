@@ -341,6 +341,17 @@ is explained before it is tried.
   --reason TEXT` previews the review recovery and, with `--yes`, accepts it.
 - An unknown block code never produces silence: the node gets at least "wait for the
   engine's next check" with the time, or "report this block" with the code.
+- **Why it stopped (#9694):** a story that has been through the review cycle also carries
+  `review_history`: one entry per review or repair attempt (the head it was dispatched
+  for, the reviewer's verdict and the head it reviewed, the required checks that failed or
+  the findings left open, how the worker exited) and a one-paragraph `summary`. When the
+  engine stops on exhausted attempts it writes that summary as the block detail, so the
+  observation reads "4 attempts on aws-e/adp#9689: 1 review, 3 repairs. Every attempt
+  ended with 'request-changes' because required check DevLake POC / verify failed
+  (heads 1732553d, 756e1489)." instead of the code. The dashboard shows the list under
+  **What happened** in the Unblock section; `adp flow show` prints it under each node
+  needing attention. Nothing is fetched from the provider or the run logs: the history
+  is the engine's own evidence rows.
 
 ### Budget visibility in the Delivery Flow UI
 
