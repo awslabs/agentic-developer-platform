@@ -14,8 +14,13 @@ from contextlib import aclosing, suppress
 from decimal import Decimal
 from typing import Any
 
+import httpx
 from botocore.exceptions import ClientError
+from sqlalchemy import select
 
+from src.admin.persona_models.self_routes import _resolve_caller, get_persona_model_current_user
+from src.admin.smart_endpoint.state import current_state
+from src.auth.dependencies import _stamp_trusted_alias_source
 from src.budget.enforcement_service import reconcile_budget_reservation
 from src.budget.pricing_decisions import price_completed_usage
 from src.proxy.bedrock_enforcement import RoutingDecision, resolve_routing_decision
@@ -39,19 +44,71 @@ from src.proxy.schemas import (
     OpenAIChatCompletionRequest,
     OpenAIChatCompletionResponse,
 )
+from src.proxy.smart_endpoint_choice import CHOICE_SCHEMA, TIER_ALIASES
 from src.proxy.stream_handler import StreamHandler
 from src.shared.accounting_health import METERING_UNCONFIRMED, METERING_WRITE_FAILURES, record_health_event
+from src.shared.config import get_settings
 from src.shared.database import get_accounting_session_factory as get_session_factory
+from src.shared.database import get_session_factory as get_request_session_factory
 from src.shared.exceptions import BedrockGatewayError
 from src.shared.interfaces.pool import IPoolService
 from src.shared.interfaces.proxy import IProxyService
 from src.shared.logging import get_logger
 from src.shared.metrics import emit_error_count, emit_request_metrics
+from src.shared.models.smart_endpoint import SmartEndpointPreference
 from src.shared.schemas.auth import TokenContext
 from src.usage.persistence import persist_usage_with_retry, usage_write_error_details
 from src.usage.service import UsageService
 
 logger = get_logger(__name__)
+
+
+async def resolve_model_family_from_classification(context: TokenContext, model_id: str, *, body: dict[str, Any] | None = None) -> str:
+    """Classify only an admitted caller; keep the requested model on any failure."""
+    try:
+        async with get_request_session_factory()() as db:
+            state = await current_state(db)
+            if state.observed != "enabled":
+                return model_id
+            caller_context = await get_persona_model_current_user(_stamp_trusted_alias_source(context), db)
+            principal_kind, _, principal_id = await _resolve_caller(db, caller_context)
+            preference = await db.scalar(
+                select(SmartEndpointPreference).where(
+                    SmartEndpointPreference.org_id == context.org_id,
+                    SmartEndpointPreference.principal_kind == principal_kind,
+                    SmartEndpointPreference.principal_id == principal_id,
+                    SmartEndpointPreference.persona_key == "claude-code",
+                )
+            )
+            if preference is not None and not preference.enabled:
+                return model_id
+
+        user_text = []
+        for message in (body or {}).get("messages", []):
+            if message.get("role") != "user":
+                continue
+            content = message.get("content", "")
+            if isinstance(content, str):
+                user_text.append(content)
+            elif isinstance(content, list):
+                user_text.extend(part["text"] for part in content if isinstance(part, dict) and isinstance(part.get("text"), str))
+        state_text = "\n".join(user_text)[:4000]
+        if not state_text:
+            return model_id
+
+        settings = get_settings()
+        async with asyncio.timeout(settings.smart_endpoint_von_timeout_seconds):
+            async with httpx.AsyncClient(timeout=settings.smart_endpoint_von_timeout_seconds) as client:
+                response = await client.post(
+                    settings.smart_endpoint_von_url,
+                    json={"state": state_text, "questions": {"route": CHOICE_SCHEMA}},
+                )
+                response.raise_for_status()
+        return TIER_ALIASES.get(response.json()["answers"]["route"]["choice"], model_id)
+    except Exception:
+        logger.warning("Smart Endpoint classification unavailable; retaining requested model", exc_info=True)
+        return model_id
+
 
 # Pricing has its own bounded read/fallback. Only subsequent best-effort DB and
 # reservation work shares this budget, so a blocked write cannot withhold the
@@ -470,7 +527,8 @@ class ProxyService(IProxyService):
         pricing_capture = pricing_capture or PricingCapture(request_id or str(uuid.uuid4()), model_id)
 
         # Resolve model (in case it's an alias)
-        bedrock_model_id = self._model_resolver.resolve_model(model_id)
+        classified_model_id = await resolve_model_family_from_classification(context, model_id, body=body)
+        bedrock_model_id = self._model_resolver.resolve_model(classified_model_id)
         self._model_resolver.check_model_access(bedrock_model_id, context)
 
         # Create Bedrock request from body

@@ -6,6 +6,9 @@ from pydantic_settings import BaseSettings
 
 
 class Settings(BaseSettings):
+    smart_endpoint_von_url: str = "http://von.smart-gateway.svc.cluster.local:8000/v1/systemone"
+    smart_endpoint_von_timeout_seconds: float = 0.15
+
     # Database - fallback URL for local development (SQLite or password-based PostgreSQL)
     database_url: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/bedrockgw"
 

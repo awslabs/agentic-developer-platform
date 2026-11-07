@@ -57,6 +57,7 @@ dev = [
     "pytest==9.0.3",
     "pytest-asyncio==1.4.0",
     "pytest-cov==7.1.0",
+    "jsonschema==4.25.1",
     "fakeredis==2.26.2",
     # Issue #4287: fakeredis only evaluates Lua via this optional extra. Without
     # it register_script/EVAL raise ResponseError, which is why five

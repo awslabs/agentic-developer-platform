@@ -1,0 +1,295 @@
+{
+  "version": 2,
+  "issue": 9665,
+  "updated_at": "2026-11-07T12:01:57.180Z",
+  "node_address": "adp-9658/epic-9658/w3/story-gateway-integration",
+  "flow_id": "276a50d5-2baa-4a9d-b9b9-2bb4cccbe287",
+  "scope_hash": "d8d04c2f7cdf7ffb3ddbdd8cbbb9e765d7c5d232fdf8f1431cfeb7d3b3a13b34",
+  "plan": [
+    {
+      "id": "classify",
+      "title": "Choose a pinned model when smart routing is allowed",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "fallback",
+      "title": "Preserve manual model selection if classification fails",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "gate",
+      "title": "Leave manual model selection intact unless both toggles allow routing",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "ci-repair",
+      "title": "Keep the worker-limit check reliable under scheduling delays",
+      "status": "done",
+      "taskIds": [
+        "CI-14-t1"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Mirror calibrated Choice schema and map classifier tiers to pinned aliases",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/proxy/smart_endpoint_choice.py"
+      ],
+      "note": "Prior implementation and schema/alias verification preserved; unchanged by this repair.",
+      "planStep": {
+        "id": "classify",
+        "title": "Choose a pinned model when smart routing is allowed"
+      },
+      "commits": [
+        "106b38d"
+      ],
+      "started_at": "2026-11-07T10:15:33.044Z",
+      "finished_at": "2026-11-07T10:18:49.970Z",
+      "run_id": "orch:cc4eb282-33ea-5e12-994f-2786413b3cac",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and schema/alias verification preserved; unchanged by this repair."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Pass classified alias through invoke_model to the existing resolver",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/proxy/service.py"
+      ],
+      "note": "Prior invocation verification preserved; production wiring is unchanged.",
+      "planStep": {
+        "id": "classify",
+        "title": "Choose a pinned model when smart routing is allowed"
+      },
+      "commits": [
+        "dad0057"
+      ],
+      "started_at": "2026-11-07T10:18:49.970Z",
+      "finished_at": "2026-11-07T10:18:49.970Z",
+      "run_id": "orch:cc4eb282-33ea-5e12-994f-2786413b3cac",
+      "attempt": 1,
+      "checkpoint_note": "Prior invocation verification preserved; production wiring is unchanged."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run stubbed gateway unit tests for enabled classifier choices and invocation wiring",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/proxy/test_smart_endpoint_classification.py",
+        "modules/gateway/tests/proxy/fixtures/von_systemone_1_3_7.json",
+        "modules/gateway/pyproject.toml",
+        "modules/gateway/uv.lock"
+      ],
+      "note": "Preserved the preceding 97-test focused run against unchanged routing code. Live inference remains outside this repair.",
+      "planStep": {
+        "id": "classify",
+        "title": "Choose a pinned model when smart routing is allowed"
+      },
+      "started_at": "2026-11-07T10:18:49.970Z",
+      "finished_at": "2026-11-07T10:18:49.970Z",
+      "run_id": "orch:cc4eb282-33ea-5e12-994f-2786413b3cac",
+      "attempt": 1,
+      "checkpoint_note": "Preserved the preceding 97-test focused run against unchanged routing code. Live inference remains outside this repair."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Configure bounded von request and preserve original model on errors",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/shared/config.py",
+        "modules/gateway/src/proxy/service.py"
+      ],
+      "note": "Existing deadline and original-model fallback, with prior passing regressions, are unchanged.",
+      "planStep": {
+        "id": "fallback",
+        "title": "Preserve manual model selection if classification fails"
+      },
+      "started_at": "2026-11-07T10:18:49.970Z",
+      "finished_at": "2026-11-07T10:20:00.509Z",
+      "run_id": "orch:cc4eb282-33ea-5e12-994f-2786413b3cac",
+      "attempt": 1,
+      "checkpoint_note": "Existing deadline and original-model fallback, with prior passing regressions, are unchanged."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run gateway unit tests with stubbed slow classifier and original-model fallback",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/proxy/test_smart_endpoint_classification.py"
+      ],
+      "note": "Prior passing slow-classifier regression preserved; unchanged by this repair.",
+      "planStep": {
+        "id": "fallback",
+        "title": "Preserve manual model selection if classification fails"
+      },
+      "commits": [
+        "9c26200"
+      ],
+      "started_at": "2026-11-07T10:20:00.509Z",
+      "finished_at": "2026-11-07T10:20:00.509Z",
+      "run_id": "orch:cc4eb282-33ea-5e12-994f-2786413b3cac",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing slow-classifier regression preserved; unchanged by this repair."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run gateway unit tests with failing classifier and original-model fallback",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/proxy/test_smart_endpoint_classification.py"
+      ],
+      "note": "Prior passing HTTP-error and invalid-response fallback regressions preserved.",
+      "planStep": {
+        "id": "fallback",
+        "title": "Preserve manual model selection if classification fails"
+      },
+      "started_at": "2026-11-07T10:20:00.509Z",
+      "finished_at": "2026-11-07T10:20:00.509Z",
+      "run_id": "orch:cc4eb282-33ea-5e12-994f-2786413b3cac",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing HTTP-error and invalid-response fallback regressions preserved."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Require observed admin availability and effective caller preference before classification",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/proxy/service.py"
+      ],
+      "note": "Canonical identity and tenant-scoped preference handling, with prior verification, are unchanged.",
+      "planStep": {
+        "id": "gate",
+        "title": "Leave manual model selection intact unless both toggles allow routing"
+      },
+      "started_at": "2026-11-07T10:20:00.509Z",
+      "finished_at": "2026-11-07T10:27:03.902Z",
+      "run_id": "orch:cc4eb282-33ea-5e12-994f-2786413b3cac",
+      "attempt": 1,
+      "checkpoint_note": "Canonical identity and tenant-scoped preference handling, with prior verification, are unchanged."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run gateway unit tests with each toggle disabled and classifier not consulted",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/proxy/test_smart_endpoint_classification.py"
+      ],
+      "note": "Prior passing disabled-toggle regressions preserved, including the canonical IAM preference case.",
+      "planStep": {
+        "id": "gate",
+        "title": "Leave manual model selection intact unless both toggles allow routing"
+      },
+      "commits": [
+        "fe851e6"
+      ],
+      "started_at": "2026-11-07T10:27:03.902Z",
+      "finished_at": "2026-11-07T10:27:03.902Z",
+      "run_id": "orch:cc4eb282-33ea-5e12-994f-2786413b3cac",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing disabled-toggle regressions preserved, including the canonical IAM preference case."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run gateway unit tests for disabled-toggle impact-analysis failure path",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/proxy/test_smart_endpoint_classification.py"
+      ],
+      "note": "Prior passing preference-read failure and identity-isolation regressions preserved.",
+      "planStep": {
+        "id": "gate",
+        "title": "Leave manual model selection intact unless both toggles allow routing"
+      },
+      "started_at": "2026-11-07T10:27:03.902Z",
+      "finished_at": "2026-11-07T10:27:03.902Z",
+      "run_id": "orch:cc4eb282-33ea-5e12-994f-2786413b3cac",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing preference-read failure and identity-isolation regressions preserved."
+    },
+    {
+      "id": "CI-14-t1",
+      "kind": "test",
+      "criterion": "Required CI: Test shard 14",
+      "title": "Make the worker-limit test reliable under scheduling delays",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/orchestration/test_activity_reads.py"
+      ],
+      "note": "Reproduced the pre-repair assertion with a 3.2-second delay. Replaced timed provider release and completion sleeps with explicit synchronization; retained cancellation and slot assertions. Both delay cases pass within 17 focused tests and the full shard run (2,585 passed, 1 skipped). Full-run log: /tmp/shard14-repaired.log. Remote CI remains controller-owned.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Keep the worker-limit check reliable under scheduling delays"
+      },
+      "started_at": "2026-11-07T12:01:57.180Z",
+      "finished_at": "2026-11-07T12:01:57.180Z",
+      "run_id": "61917c11-1c73-5c5a-827b-475a7b1235c0",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced the pre-repair assertion with a 3.2-second delay. Replaced timed provider release and completion sleeps with explicit synchronization; retained cancellation and slot assertions. Both delay cases pass within 17 focused tests and the full shard run (2,585 passed, 1 skipped). Full-run log: /tmp/shard14-repaired.log. Remote CI remains controller-owned."
+    }
+  ]
+}
