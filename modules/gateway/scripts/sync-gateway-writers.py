@@ -142,6 +142,10 @@ def entrypoint(container, registry):
             # The optional GitLab module owns this reconciler. It imports its
             # Product models, never src.app or orchestration claim cleanup.
             return "gitlab-reconciler"
+        if not gateway_image and argv[1:] == ["-m", "reconciler.worker"]:
+            # The Smart Endpoint module's scale-only reconciler runs its own image
+            # and principal; it reads gateway configuration but never src.app.
+            return "smart-endpoint-reconciler"
         if gateway_image and argv[1:] == ["-m", "src.shared.identity.oauth_setup_worker", "--once"]:
             # The separately deployed CronJob reconciles Identity setup/grants;
             # it never starts src.app or orchestration work-claim cleanup.
@@ -188,10 +192,16 @@ def starting_init(pod, field, container):
     )
 
 
+# Processes that share the namespace but are proven non-writers of gateway application state.
+EXCLUDED_KINDS = frozenset({None, "controller", "identity-recovery", "gitlab-reconciler", "smart-endpoint-reconciler"})
+
+
 def potential_writer(container, spec, registry):
     kind = entrypoint(container, registry)
     if kind == "gitlab-reconciler" and spec.get("serviceAccountName") != "gitlab-home-reconciler":
         return "unknown"  # The exclusion requires the module's dedicated principal.
+    if kind == "smart-endpoint-reconciler" and spec.get("serviceAccountName") != "smart-endpoint-reconciler":
+        return "unknown"
     # A renamed image running as the gateway principal must not evade discovery.
     return "unknown" if kind is None and spec.get("serviceAccountName") == "gateway-service" else kind
 
@@ -329,7 +339,7 @@ class Writers:
         for name, deployment in deployments.items():
             for container in containers(deployment["spec"]["template"]["spec"]):
                 kind = potential_writer(container, deployment["spec"]["template"]["spec"], self.registry)
-                if kind in {None, "controller", "identity-recovery", "gitlab-reconciler"}:
+                if kind in EXCLUDED_KINDS:
                     continue
                 if name not in managed or container["name"] != self.inventory[name]["container"]:
                     raise ValueError(f"Unregistered or uncertain application writer: {name}/{container['name']}")
@@ -341,7 +351,7 @@ class Writers:
                 continue
             for field, container in active_pod_containers(pod):
                 kind = potential_writer(container, pod["spec"], self.registry)
-                if kind in {None, "controller", "identity-recovery", "gitlab-reconciler"}:
+                if kind in EXCLUDED_KINDS:
                     continue
                 owners = [x for x in pod["metadata"].get("ownerReferences", []) if x.get("controller") and x["kind"] == "ReplicaSet"]
                 rs = replicasets.get(owners[0]["uid"]) if len(owners) == 1 else None

@@ -492,6 +492,56 @@ def test_gitlab_reconciler_exclusion_requires_its_exact_process_and_principal(ch
     assert not cluster.patches
 
 
+def smart_endpoint_reconciler():
+    manifest = next(
+        item
+        for item in yaml.safe_load_all((ROOT / "modules/smart-gateway/endpoint/k8s/reconciler.yaml").read_text())
+        if item["kind"] == "Deployment"
+    )
+    result = deployment("smart-endpoint-reconciler", container="reconciler")
+    result["spec"] = copy.deepcopy(manifest["spec"])
+    result["spec"]["template"]["spec"]["containers"][0]["image"] = (
+        "879318057152.dkr.ecr.us-east-1.amazonaws.com/smart-endpoint-reconciler@sha256:" + "9e" * 32
+    )
+    return result
+
+
+def test_smart_endpoint_reconciler_does_not_join_gateway_application_rollout():
+    """#9704: the module's reconciler shares the namespace and configmap; it is not a gateway writer."""
+    reconciler = smart_endpoint_reconciler()
+    before = copy.deepcopy(reconciler)
+    cluster = Cluster([deployment(PRIMARY, image=NEW), reconciler], enrolled=False)
+    report = cluster.run()
+    assert report["status"] == "verified"
+    assert [item["deployment"] for item in report["pods"]] == [PRIMARY]
+    assert reconciler == before
+    assert not cluster.patches
+    assert not any("smart-endpoint-reconciler" in arg for call in cluster.calls if call[0] in {"exec", "patch"} for arg in call)
+
+
+@pytest.mark.parametrize("change", ["principal", "gateway_image", "wrapper", "extra_argument", "application", "no_command"])
+def test_smart_endpoint_reconciler_exclusion_requires_its_exact_process_and_principal(change):
+    reconciler = smart_endpoint_reconciler()
+    spec = reconciler["spec"]["template"]["spec"]
+    container = spec["containers"][0]
+    if change == "principal":
+        spec["serviceAccountName"] = "gateway-service"
+    elif change == "gateway_image":
+        container["image"] = OLD  # the gateway image running the reconciler module is not the module's own image
+    elif change == "wrapper":
+        container["command"] = ["sh", "-c", "python -m reconciler.worker"]
+    elif change == "extra_argument":
+        container["args"] = ["--unknown"]
+    elif change == "application":
+        container["command"] = ["python", "-m", "uvicorn", "src.app:create_app"]
+    else:
+        del container["command"]  # the image CMD alone is not evidence of the process (how the 2026-11-07 rollout was refused)
+    cluster = Cluster([deployment(PRIMARY, image=NEW), reconciler], enrolled=False)
+    with pytest.raises(ValueError, match="Unregistered or uncertain application writer"):
+        cluster.run()
+    assert not cluster.patches
+
+
 def recovery_pod():
     manifest = yaml.safe_load((ROOT / "modules/gateway/k8s/atlassian-mcp-recovery.yaml").read_text())
     spec = copy.deepcopy(manifest["spec"]["jobTemplate"]["spec"]["template"]["spec"])
