@@ -234,6 +234,14 @@ def test_web_answer_preserves_structured_filters_and_location(client):
     assert Gateway.provider_calls == 1
 
 
+def test_web_answer_accepts_absent_optional_filters_as_null(client):
+    invoke, _, _ = client
+    arguments = {"query": "Explain Kubernetes readiness probes", "filters": None, "userLocation": None}
+    reply = invoke(packet("tools/call", 1, {"name": "websearch___answer", "arguments": arguments}))[0]
+    assert reply["result"]["isError"] is False
+    assert Gateway.requests[-1][2]["arguments"] == arguments
+
+
 def test_large_eager_catalogue_keeps_every_named_tool_callable(client):
     invoke, _, _ = client
     Gateway.enforce_catalogue = True

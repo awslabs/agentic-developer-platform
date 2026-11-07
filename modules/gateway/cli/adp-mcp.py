@@ -199,7 +199,7 @@ def validate_arguments(tool, arguments):
         elif name == "seconds":
             valid = type(value) is int
         elif tool == "websearch___answer" and name in {"filters", "userLocation"}:
-            valid = isinstance(value, dict)
+            valid = value is None or isinstance(value, dict)
         else:
             valid = isinstance(value, str) and bool(value)
         if not valid:
