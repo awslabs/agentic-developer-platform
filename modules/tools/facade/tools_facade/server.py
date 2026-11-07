@@ -13,7 +13,7 @@ from uuid import UUID, uuid4
 
 import boto3
 import httpx
-from adp_tools.answer_input import AnswerInput
+from adp_tools.answer_input import AnswerInput, gateway_answer_arguments
 from adp_tools.search_input import SearchInput
 from botocore.auth import SigV4Auth
 from botocore.awsrequest import AWSRequest
@@ -938,6 +938,8 @@ def create_app(*, gateway=None, agentcore=None):
             if body.tool in WEB_QUERY_TOOLS and isinstance(provider, AgentCoreClient):
                 arguments = {**body.arguments, "execution_id": operation["operation_execution_id"]["S"],
                              "request_id": str(body.request_id)}
+                if body.tool == "websearch___answer":
+                    arguments = gateway_answer_arguments(arguments)
             if interpreter_operation is not None:
                 arguments = {**body.arguments, "execution_id": operation["operation_execution_id"]["S"]}
                 if interpreter_operation not in {"close"}:

@@ -66,3 +66,14 @@ class AnswerInput(BaseModel):
         if not self.query.strip():
             raise ValueError("Empty answer query")
         return self
+
+
+def gateway_answer_arguments(arguments):
+    """Omit nullable public options from the Gateway's object-only wire schema.
+
+    Keep original request arguments for admission and recovery; this projection
+    applies only to the signed provider payload and its native binding check.
+    """
+    identity = {key: arguments[key] for key in ("execution_id", "request_id") if key in arguments}
+    question = AnswerInput.model_validate({key: value for key, value in arguments.items() if key not in identity})
+    return {**question.model_dump(exclude_none=True, exclude_defaults=True, by_alias=True), **identity}
