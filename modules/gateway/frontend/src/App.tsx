@@ -42,6 +42,7 @@ const DevBox = lazy(() => import('./pages/settings/DevBox')); // Issue #8094
 const DevBoxOpen = lazy(() => import('./pages/settings/DevBoxOpen')); // #8223: the tab that becomes the Crew dashboard
 const AgentChat = lazy(() => import('./pages/AgentChat')); // Issue #97
 const Connections = lazy(() => import('./pages/settings/Connections')); // Issue #465
+const MyTools = lazy(() => import('./pages/settings/MyTools'));
 const SettingsCredentials = lazy(() => import('./pages/settings/SettingsCredentials')); // Issue #562
 const ConnectAws = lazy(() => import('./pages/settings/ConnectAws')); // Issue #562
 const AgentModels = lazy(() => import('./pages/settings/AgentModels')); // Issue #5422
@@ -164,6 +165,7 @@ function App() {
               {/* The Runtime page folded into the Dev Box page (#8864); the chat header keeps the per-conversation switch. */}
               <Route path="/settings/dev-box" element={<FeatureGate feature="crew_dashboard"><DevBox /></FeatureGate>} /> {/* Issue #8094 */}
               <Route path="/settings/connections" element={<FeatureGate feature="connections"><Connections /></FeatureGate>} /> {/* Issue #465 */}
+              <Route path="/settings/tools" element={<MyTools />} />
               <Route path="/settings/credentials" element={<FeatureGate feature="credentials"><SettingsCredentials /></FeatureGate>} /> {/* Issue #562 */}
               <Route path="/settings/credentials/aws/connect" element={<FeatureGate feature="credentials"><ConnectAws /></FeatureGate>} /> {/* Issue #562 */}
               <Route path="/settings/agent-models" element={<FeatureGate feature="agent_models"><AgentModels /></FeatureGate>} /> {/* Issue #5422 */}

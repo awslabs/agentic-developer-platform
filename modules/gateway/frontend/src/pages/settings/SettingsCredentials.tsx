@@ -14,7 +14,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { listCredentials, deleteCredential, extractCredentialError, getToolsConsent, setCredentialAgentConsent, setToolsConsent, setToolsConsentDefault, type CredentialItem, type ToolsConsent } from '@/services/credentials';
+import { listCredentials, deleteCredential, extractCredentialError, setCredentialAgentConsent, type CredentialItem } from '@/services/credentials';
 import { AwsConnectionRow } from '@/components/aws/AwsConnectionRow';
 import { BedrockAccountSelector } from '@/components/aws/BedrockAccountSelector';
 
@@ -22,9 +22,6 @@ export default function SettingsCredentials() {
   const [credentials, setCredentials] = useState<CredentialItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<'credentials' | 'tools'>('credentials');
-  const [tools, setTools] = useState<ToolsConsent | null>(null);
-  const [toolsLoading, setToolsLoading] = useState(false);
   const [savingConsent, setSavingConsent] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
@@ -45,24 +42,6 @@ export default function SettingsCredentials() {
     loadCredentials();
   }, [loadCredentials]);
 
-  useEffect(() => {
-    if (activeTab !== 'tools') return;
-    let cancelled = false;
-    setToolsLoading(true);
-    setError(null);
-    getToolsConsent().then((result) => {
-      if (!cancelled) setTools(result);
-    }).catch((err: unknown) => {
-      if (!cancelled) {
-        setTools(null);
-        if ((err as { status?: number }).status !== 404) setError(extractCredentialError(err));
-      }
-    }).finally(() => {
-      if (!cancelled) setToolsLoading(false);
-    });
-    return () => { cancelled = true; };
-  }, [activeTab]);
-
   const handleCredentialConsent = async (cred: CredentialItem) => {
     setSavingConsent(cred.id);
     setError(null);
@@ -73,49 +52,6 @@ export default function SettingsCredentials() {
       setError(extractCredentialError(err));
     } finally {
       setSavingConsent(null);
-    }
-  };
-
-  const defaultMode = tools?.consent_mode === 'default';
-  const canUseDefaults = tools?.tenant_consent_default === 'granted';
-
-  const saveTools = async (key: string, write: () => Promise<ToolsConsent>) => {
-    setSavingConsent(key);
-    setError(null);
-    try {
-      setTools(await write());
-    } catch (err: unknown) {
-      if ((err as { status?: number }).status === 409) {
-        try { setTools(await getToolsConsent()); } catch { setTools(null); }
-      }
-      setError(extractCredentialError(err));
-    } finally {
-      setSavingConsent(null);
-    }
-  };
-
-  const handleToolConsent = async (tool: string) => {
-    if (!tools) return;
-    if (defaultMode) {
-      // #8387: in the organization-default mode a switch records an opt-out, not a consent.
-      const optedOut = tools.opted_out_tools ?? [];
-      const next = tools.consented_tools.includes(tool) ? [...optedOut, tool] : optedOut.filter((name) => name !== tool);
-      await saveTools(tool, () => setToolsConsentDefault(next, tools.revision));
-      return;
-    }
-    const next = tools.consented_tools.includes(tool)
-      ? tools.consented_tools.filter((name) => name !== tool)
-      : [...tools.consented_tools, tool];
-    await saveTools(tool, () => setToolsConsent(next, tools.revision));
-  };
-
-  const handleConsentMode = async () => {
-    if (!tools) return;
-    if (defaultMode) {
-      // Keep exactly what is on today, but from now on the owner manages the list.
-      await saveTools('consent-mode', () => setToolsConsent(tools.consented_tools, tools.revision));
-    } else {
-      await saveTools('consent-mode', () => setToolsConsentDefault([], tools.revision));
     }
   };
 
@@ -162,12 +98,10 @@ export default function SettingsCredentials() {
         <Link to="/settings/connections" className="text-blue-600 underline">Connections</Link>.
       </p>
 
-      <div role="tablist" aria-label="Agent access" className="flex gap-4 mb-6 border-b">
-        <button type="button" role="tab" aria-selected={activeTab === 'credentials'}
-          onClick={() => { setError(null); setActiveTab('credentials'); }}>Credentials</button>
-        <button type="button" role="tab" aria-selected={activeTab === 'tools'}
-          onClick={() => setActiveTab('tools')}>Tools</button>
-      </div>
+      <p className="mb-6 text-sm text-gray-600 dark:text-gray-400">
+        See available tools and manage agent access in{' '}
+        <Link to="/settings/tools" className="text-blue-600 underline">My Tools</Link>.
+      </p>
 
       {error && (
         <div className="mb-4 bg-red-50 border border-red-200 rounded-md p-4">
@@ -175,36 +109,7 @@ export default function SettingsCredentials() {
         </div>
       )}
 
-      {activeTab === 'tools' ? (
-        <section role="tabpanel" aria-label="Tools">
-          <h2 className="text-lg font-semibold mb-3">Agent tools</h2>
-          {defaultMode ? (
-            <p className="text-sm text-gray-600 mb-4">Tools your organization enables for your team are on by default. Switch off any you do not want agents to use.</p>
-          ) : (
-            <p className="text-sm text-gray-600 mb-4">Only tools you allow here and your organization permits are available to agents.</p>
-          )}
-          {toolsLoading ? <p>Loading tools...</p> : tools?.allowed_tools.length ? (
-            <div className="space-y-3">
-              {tools.allowed_tools.map((tool) => (
-                <label key={tool} className="flex items-center gap-2">
-                  <input type="checkbox" checked={tools.consented_tools.includes(tool)}
-                    disabled={savingConsent !== null} onChange={() => handleToolConsent(tool)}
-                    aria-label={`Available to agents: ${tool}`} />
-                  {tool}
-                  {defaultMode && tools.entitled_tools && !tools.entitled_tools.includes(tool) && (
-                    <span className="text-xs text-gray-500">(not enabled by your organization)</span>
-                  )}
-                </label>
-              ))}
-              {(defaultMode || canUseDefaults) && (
-                <button type="button" className="mt-2 text-sm underline" disabled={savingConsent !== null} onClick={() => void handleConsentMode()}>
-                  {defaultMode ? 'Manage consent explicitly' : 'Use organization defaults'}
-                </button>
-              )}
-            </div>
-          ) : !error && <p>No tools currently available.</p>}
-        </section>
-      ) : isLoading ? (
+      {isLoading ? (
         <p className="text-gray-500">Loading credentials...</p>
       ) : (
         <>

@@ -1,7 +1,7 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { apiClient } from '@/services/api';
 import {
-  getToolAccess, getToolsCatalog, getToolsConsentDefault, getToolEntitlements, putToolEntitlement, putToolsConsentDefault,
+  getMyToolAccess, getToolAccess, getToolsCatalog, getToolsConsentDefault, getToolEntitlements, putToolEntitlement, putToolsConsentDefault,
 } from '@/services/toolEntitlements';
 
 vi.mock('@/services/api', () => ({
@@ -14,6 +14,11 @@ vi.mock('@/services/api', () => ({
 }));
 
 beforeEach(() => vi.clearAllMocks());
+
+it('reads the signed-in user access without selecting another user or using an admin endpoint', async () => {
+  await getMyToolAccess();
+  expect(apiClient.get).toHaveBeenCalledExactlyOnceWith('/auth/tools/access');
+});
 
 it('encodes tenant/team scope, and forwards the displayed revision rather than rewriting it', async () => {
   await getToolsCatalog('tenant/one');

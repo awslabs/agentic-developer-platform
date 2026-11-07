@@ -79,7 +79,13 @@ export interface ToolAccessReport {
   user_id: string;
   team_id: string;
   consent_mode?: 'default' | 'explicit';
+  policy_revision?: number;
   tools: { name: string; ready: boolean; reason: string | null; discovery_reason?: string | null; max_cost_usd: string | null }[];
+}
+
+/** The authenticated owner's access, without an administrator or user ID. */
+export function getMyToolAccess(): Promise<ToolAccessReport> {
+  return apiClient.get('/auth/tools/access');
 }
 
 export function getToolAccess(tenantId: string, userId: string): Promise<ToolAccessReport> {
