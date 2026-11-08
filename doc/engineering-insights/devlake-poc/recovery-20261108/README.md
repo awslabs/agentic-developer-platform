@@ -17,6 +17,18 @@ This recovery changes delivery units, not the POC's acceptance. Eight existing i
 | 7 | [#9729](https://github.com/aws-e/adp/issues/9729) | Complete correlated recovery and negative-build campaign evidence | S07-AC-02, S07-AC-03, S07-AC-04, S09-AC-03 |
 | 8 | [#9730](https://github.com/aws-e/adp/issues/9730) | Complete recommendation and independently verified cleanup evidence | S08-AC-01, S08-AC-02, S08-AC-03 |
 
+The integrated branch also needs the five existing S14 criteria restored through the campaign producer/oracle/consumer path: its current pass allowlist contains only the eight original integrations. The provider implementation remains merged and its passed node is preserved. These are existing acceptance obligations, assigned within the same recovery stories:
+
+| Existing provider supplement | Integration owner |
+|---|---|
+| S14-AC-01: seven-provider served discovery and stopped-Go behavior | #9724 |
+| S14-AC-02: provider authority, revocation and cursor negatives | #9725 |
+| S14-AC-03: normalized collection, original facts and raw lineage | #9727 |
+| S14-AC-04: tool qualification, ownership and cleanup | #9730 |
+| S14-AC-05: complete/current provider evidence through pilot and closure | #9728 |
+
+The current combined baseline therefore has 8 implemented original integrations, 36 remaining original integrations and 5 provider integrations to restore: all 49 required criteria. Track original and supplemental coverage separately; none of these code integrations substitutes for live qualification. No additional story, provider implementation or infrastructure module is introduced.
+
 The foundation story reuses the existing #9439 commits on `agent/issue-9723` in a replacement draft PR. Native PR bindings cannot cross issue identity, so #9439 remains the historical review reference rather than being reassigned. Its merge condition is reviewed reusable implementation with an honest readiness refusal for missing producers. It does not complete the #9437 umbrella. Reviewers retain all correctness findings on included code; only unfinished source integrations are assigned to successor stories. There is no blanket approval of the current 203-file diff.
 
 Each successor delivers source operation -> independent oracle -> protected artifact -> existing pilot and closure consumers, with a valid outcome and a plausible wrong result rejected. Reuse existing readers, runner, receipts and checkpoints. Shared observations can support several assertions. No new framework, service, secret store or workflow per criterion is required.

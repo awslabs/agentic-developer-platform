@@ -28,6 +28,8 @@ Starting point: [#9439](https://github.com/aws-e/adp/pull/9439) at `70c47b059c1c
 
 Reuse #9605 upstream raw/tool/domain normalization and existing governed collection/export/ingestion paths. Compare native provider events, sealed batches and independently read admitted evidence. Test incremental replay, missing batches and rejected scope, then restart from the actual persisted cursor/checkpoint. Provider and source/definition/requirement identities must remain distinct. Do not introduce a parallel data model or custom event store.
 
+**Existing provider supplement integration:** This slice also owns `S14-AC-03` from the already accepted S14 scope. The combined foundation currently refuses S14 pass outcomes; restoring its producer/oracle/consumer integration belongs here. Expose the existing real DevLake converters and cross-tool normalized query through campaign observations. Check original native values/raw lineage, cell isolation and unknown ambiguous joins; do not substitute source metadata or introduce a new data model. Reuse merged #9449/#9605; do not reimplement providers or reset that passed node. This is code integration followed by the existing live qualification obligation.
+
 **Owned files / existing entry points** (related fixes allowed when needed for the stated behavior):
 
 - `modules/insights/poc/devlake/native_source.py`

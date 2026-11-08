@@ -28,12 +28,18 @@ Starting point: [#9439](https://github.com/aws-e/adp/pull/9439) at `70c47b059c1c
 
 Reuse existing protected finalizer, ownership ledger, retention/cost observers and native completion SERVICE operation. Implement full owned inventory, authoritative absence, copied/held artifacts and retained cost checks, plus recommendation/review predicates from S08. Cleanup remains reachable on failure/expiry and after worker loss. Test one owned resource remaining, replaced ownership and acknowledgement loss. Native issue completion follows accepted closure and revision-matched targets, with ambiguous external writes retained as unknown. Do not add another service, store, callback loop or human gate.
 
+**Native completion compatibility:** The accepted v8 closure evaluation predates the S14/EC-11 supplements. Its `devlake_completion.read_machine_verdict` also hardcodes 25 native predicates. Support the coordinator's refreshed accepted pilot/closure contract with the existing five S14 criteria and EC-11, while preserving the original 44 and all provenance/authority checks. Do not leave a magic 25-predicate count that rejects the amended contract after a passing live campaign. Validate the exact accepted predicate inventory and required evidence, and exercise the refreshed contract through native readback/completion with controlled transports. The coordinator applies the runtime amendment only after code settles.
+
+**Existing provider supplement integration:** This slice also owns `S14-AC-04` from the already accepted S14 scope. The combined foundation currently refuses S14 pass outcomes; restoring its producer/oracle/consumer integration belongs here. Connect the existing disposable-tool and GitLab/SaaS qualification/ownership lifecycle to full cleanup evidence, including interrupted creation, owned absence, approved retention and unrelated-resource preservation. Unavailable sources stay explicit. Reuse merged #9449/#9605; do not reimplement providers or reset that passed node. This is code integration followed by the existing live qualification obligation.
+
 **Owned files / existing entry points** (related fixes allowed when needed for the stated behavior):
 
 - `modules/insights/poc/devlake/shared_state_source.py`
 - `modules/insights/poc/devlake/optional_resource_cleanup.py`
 - `modules/insights/poc/devlake/registry_preservation_source.py`
 - `modules/insights/poc/devlake/complete_campaign.py`
+- `modules/gateway/src/orchestration/devlake_completion.py`
+- `modules/gateway/src/orchestration/devlake_completion_routes.py`
 - `.github/workflows/insights-poc-finalize.yml`
 - `modules/insights/tests/devlake_poc/test_closure_campaign.py`
 - `modules/insights/tests/devlake_poc/test_s08.py`

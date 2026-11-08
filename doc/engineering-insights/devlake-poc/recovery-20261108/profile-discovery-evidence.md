@@ -28,6 +28,8 @@ Starting point: [#9439](https://github.com/aws-e/adp/pull/9439) at `70c47b059c1c
 
 Reuse the two-provider source and existing native Profile operations. Capture baseline field/capability comparisons, credential refresh/revocation, bounded cursor behavior, master flag/direct-Go/broker denials, Profile setup/conflict/resume and optional capability visibility. Share observations where the same operation establishes several subclaims; do not create one workflow or store per AC. Existing source revision, binding generation and Profile revision have distinct meanings. Pin and independently reread them. Preserve native connector paths and current authorization.
 
+**Existing provider supplement integration:** This slice also owns `S14-AC-02` from the already accepted S14 scope. The combined foundation currently refuses S14 pass outcomes; restoring its producer/oracle/consumer integration belongs here. Connect the existing foreign/revoked/disabled-context and stale-page checks for all selected providers to independent campaign observations. Preserve native GitHub/Jira compatibility and prove denied calls do not reach providers. Reuse merged #9449/#9605; do not reimplement providers or reset that passed node. This is code integration followed by the existing live qualification obligation.
+
 **Owned files / existing entry points** (related fixes allowed when needed for the stated behavior):
 
 - `modules/insights/poc/devlake/provider_profile_source.py`

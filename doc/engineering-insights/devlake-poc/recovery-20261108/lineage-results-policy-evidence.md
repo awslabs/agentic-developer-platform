@@ -28,6 +28,8 @@ Starting point: [#9439](https://github.com/aws-e/adp/pull/9439) at `70c47b059c1c
 
 Reuse existing evidence-chain and result API/CLI projection paths. Observe source -> normalized record -> admitted evidence -> selected requirement revision -> projected result, including attempts/gaps. Re-read current source policy for API/CLI reads and revocation; prior ingestion authorization is not current read authorization. Keep tenant/project/cell boundaries and publication policy. Prefer shared observation snapshots for related assertions; no new dashboard or SSO scope.
 
+**Existing provider supplement integration:** This slice also owns `S14-AC-05` from the already accepted S14 scope. The combined foundation currently refuses S14 pass outcomes; restoring its producer/oracle/consumer integration belongs here. Connect complete/missing/stale seven-provider evidence and current revision checks through both pilot and closure consumers. Reuse the existing protected provider proof and source reader; a bare pass claim or old binding cannot qualify. Reuse merged #9449/#9605; do not reimplement providers or reset that passed node. This is code integration followed by the existing live qualification obligation.
+
 **Owned files / existing entry points** (related fixes allowed when needed for the stated behavior):
 
 - `modules/insights/poc/devlake/evidence_chain.py`

@@ -14,7 +14,8 @@
       ".github/workflows/_devlake-poc-window.yml",
       "modules/gateway/src/orchestration/devlake_completion_routes.py",
       "modules/gateway/src/orchestration/devlake_completion_pass.py"
-    ]
+    ],
+    "provider_supplements": []
   },
   {
     "ordinal": 2,
@@ -33,6 +34,9 @@
       "modules/insights/poc/devlake/criterion_inventory.py",
       "modules/insights/poc/devlake/verify_campaign.py",
       "modules/insights/poc/devlake/source_reader.py"
+    ],
+    "provider_supplements": [
+      "S14-AC-01"
     ]
   },
   {
@@ -59,6 +63,9 @@
       "modules/insights/poc/devlake/criterion_inventory.py",
       "modules/insights/poc/devlake/verify_campaign.py",
       "modules/insights/poc/devlake/source_reader.py"
+    ],
+    "provider_supplements": [
+      "S14-AC-02"
     ]
   },
   {
@@ -82,7 +89,8 @@
       "modules/insights/poc/devlake/criterion_inventory.py",
       "modules/insights/poc/devlake/verify_campaign.py",
       "modules/insights/poc/devlake/source_reader.py"
-    ]
+    ],
+    "provider_supplements": []
   },
   {
     "ordinal": 5,
@@ -107,6 +115,9 @@
       "modules/insights/poc/devlake/criterion_inventory.py",
       "modules/insights/poc/devlake/verify_campaign.py",
       "modules/insights/poc/devlake/source_reader.py"
+    ],
+    "provider_supplements": [
+      "S14-AC-03"
     ]
   },
   {
@@ -136,6 +147,9 @@
       "modules/insights/poc/devlake/criterion_inventory.py",
       "modules/insights/poc/devlake/verify_campaign.py",
       "modules/insights/poc/devlake/source_reader.py"
+    ],
+    "provider_supplements": [
+      "S14-AC-05"
     ]
   },
   {
@@ -159,7 +173,8 @@
       "modules/insights/poc/devlake/criterion_inventory.py",
       "modules/insights/poc/devlake/verify_campaign.py",
       "modules/insights/poc/devlake/source_reader.py"
-    ]
+    ],
+    "provider_supplements": []
   },
   {
     "ordinal": 8,
@@ -181,7 +196,12 @@
       "modules/insights/tests/devlake_poc/test_s08.py",
       "modules/insights/poc/devlake/criterion_inventory.py",
       "modules/insights/poc/devlake/verify_campaign.py",
-      "modules/insights/poc/devlake/source_reader.py"
+      "modules/insights/poc/devlake/source_reader.py",
+      "modules/gateway/src/orchestration/devlake_completion.py",
+      "modules/gateway/src/orchestration/devlake_completion_routes.py"
+    ],
+    "provider_supplements": [
+      "S14-AC-04"
     ]
   }
 ]
