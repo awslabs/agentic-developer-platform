@@ -179,6 +179,10 @@ worker. Mention `@agent-codex-developer` after deploying the updated worker and
 persona registry and selecting a compatible model. It implements the issue,
 runs tests locally, commits, pushes, and opens a ready PR. The adapter verifies
 that the open PR contains the final local commit and substantive changes.
+The developer hands that PR back after implementation and local validation;
+pending repository CI, review and merge stay with the native delivery stage.
+They are reported in the handoff, not modeled as unfinished developer tasks.
+The reviewer still enforces the repository's required checks before merge.
 It does not depend on the Task API validation service. The embedded entrypoint
 requires scoped GitHub token mode; mediated GitHub tool support is not yet wired.
 

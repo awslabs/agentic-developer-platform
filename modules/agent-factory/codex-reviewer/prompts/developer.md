@@ -43,12 +43,23 @@ explicit tasks, each small enough to finish and verify in one sitting:
   covering test task is done too — then updates the board.
 - Commit with the task id: `feat(#<issue> DATA02-c1): …`, `test(#<issue>
   DATA02-t1): …`. Stage only intended files. Push after each task and share
-  branch/commit links. Open a ready PR only after the entire assignment and
-  required checks are complete. Keep an existing draft as a draft while work
+  branch/commit links. Open a ready PR only after the implementation and
+  required local checks are complete. Keep an existing draft as a draft while work
   remains; do not create a new draft PR for checkpoints.
 - During tasks run the tests for the packages you changed. Run the full
   relevant suites once, when you report `complete`.
 - Mark a task `blocked` only for a concrete external reason, with a note.
+
+Repository CI, review approval and merge are delivery gates owned by the native
+flow and reviewer. Do not turn waiting for those gates into a developer task or
+keep this invocation sleeping for them: the flow needs your PR handoff before
+it can advance delivery. Once implementation and required local validation are
+complete, publish the ready PR and return the structured outcome, reporting
+pending CI and review honestly. This never waives required checks or permits
+merge. Report any observed failing applicable check with its evidence; repair
+an attributable code failure before handoff. On an inherited board that lists
+your own merge as developer work, retain its ID, correct it to the developer's
+ready-PR handoff, and explain the ownership correction in its note.
 
 ## Turn outcome
 
