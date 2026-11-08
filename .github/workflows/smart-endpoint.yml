@@ -161,7 +161,7 @@ jobs:
           kubectl apply -f modules/smart-gateway/endpoint/k8s/namespace.yaml
           sed "s|REPLACE_WITH_SMART_GATEWAY_VON_IMAGE|$REGISTRY/smart-gateway-von@$VON_DIGEST|g" \
             modules/smart-gateway/endpoint/k8s/von-deployment.yaml | python modules/smart-gateway/endpoint/deploy_von.py
-          for manifest in von-service.yaml reconciler.yaml; do
+          for manifest in von-networkpolicy.yaml von-service.yaml reconciler.yaml; do
             sed -e "s|REPLACE_WITH_SMART_GATEWAY_VON_IMAGE|$REGISTRY/smart-gateway-von@$VON_DIGEST|g" \
                 -e "s|REPLACE_WITH_SMART_ENDPOINT_RECONCILER_IMAGE|$REGISTRY/smart-endpoint-reconciler@$RECONCILER_DIGEST|g" \
                 -e "s|REPLACE_WITH_RECONCILER_ROLE_ARN|$RECONCILER_ROLE_ARN|g" \

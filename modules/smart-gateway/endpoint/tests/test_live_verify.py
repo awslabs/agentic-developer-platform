@@ -20,7 +20,7 @@ def test_five_stages_write_result_and_measure_accuracy(monkeypatch, tmp_path):
     monkeypatch.setattr(verify, "cli_operation", lambda action, env, timeout=120: operations.append(action))
     monkeypatch.setattr(verify, "poll_replicas", lambda expected, timeout=900: operations.append(expected))
     monkeypatch.setattr(verify, "verify_health", lambda: {"latency_ms": 52})
-    monkeypatch.setattr(verify, "verify_routing", lambda url, token: {"enabled_model": "opus5", "opted_out_model": "claude-3.5-sonnet"})
+    monkeypatch.setattr(verify, "verify_routing", lambda url, token: {"enabled_model": "claude-opus-5", "opted_out_model": "anthropic.claude-haiku-4-5-20251001-v1:0"})
     monkeypatch.setattr(verify, "verify_accuracy", lambda: {"correct": 3, "total": 4, "accuracy": 0.75})
 
     output = tmp_path / "smart-endpoint-verify.json"
@@ -73,11 +73,12 @@ def test_routing_checks_enabled_model_and_test_principal_opt_out(monkeypatch):
         requests.append((url, body, token, method))
         if url.endswith("/me/smart-endpoint"):
             return {"enabled": body["enabled"]}
-        return {"model": "anthropic.claude-opus-4-5-20251101-v1:0" if len(requests) == 2 else "anthropic.claude-3-5-sonnet-20241022-v2:0"}
+        return {"model": "claude-opus-5" if len(requests) == 2 else "anthropic.claude-haiku-4-5-20251001-v1:0"}
 
     monkeypatch.setattr(verify, "request_json", respond)
     result = verify.verify_routing("https://gateway.example.test/api", "test-token")
     assert result["classified_tier"] == "opus"
+    assert result["enabled_model"] == "claude-opus-5" and "haiku" in result["opted_out_model"]
     assert len(requests) == 4
     assert all(token == "test-token" for _, _, token, _ in requests)
     assert requests[1][1]["messages"][0]["content"] == verify.ROUTING_QUERY
@@ -400,3 +401,27 @@ def test_smart_endpoint_locust_percentiles_and_failing_target(monkeypatch, tmp_p
     assert perf.smart_endpoint_summary([{"success": True, "duration_ms": 199}])["target"] == "PASS"
     assert perf.smart_endpoint_summary([{"success": False, "duration_ms": 1}])["target"] == "FAIL"
     perf.OUT.close()
+
+
+def test_cli_environment_drops_deployment_selection_and_bindings(tmp_path):
+    """#9707: a Dev Box's registered deployment must not redirect the admin operations."""
+    environ = {"PATH": "/usr/bin", "HOME": "/home/operator", "ADP_DEPLOYMENT_ID": "dev", "ADP_DEPLOYMENT_URL": "https://dev.example/api",
+               "ADP_LEGACY_CONFIG_DIR": "/home/operator/.bedrock-gateway", "ADP_TENANT_ID": "t1", "ADP_CREW_TOOLS_URL": "http://127.0.0.1:5476",
+               "BG_CONFIG_DIR": "/home/operator/.bedrock-gateway", "XDG_CONFIG_HOME": "/home/operator/.config", "AWS_PROFILE": "adp-integration-test"}
+    env = verify.isolated_cli_env(environ, tmp_path, tmp_path / ".bedrock-gateway")
+    assert not [key for key in env if key.startswith(("ADP_", "BG_")) and key != "BG_CONFIG_DIR"]
+    assert env["HOME"] == str(tmp_path) and env["BG_CONFIG_DIR"] == str(tmp_path / ".bedrock-gateway")
+    assert "XDG_CONFIG_HOME" not in env and env["PATH"] == "/usr/bin" and env["AWS_PROFILE"] == "adp-integration-test"
+
+
+def test_routing_fails_when_the_enabled_request_still_used_the_requested_family(monkeypatch):
+    monkeypatch.setattr(verify, "classify", lambda state: "opus")
+
+    def respond(url, body, token=None, method="POST"):
+        if url.endswith("/me/smart-endpoint"):
+            return {"enabled": body["enabled"]}
+        return {"model": "anthropic.claude-haiku-4-5-20251001-v1:0"}
+
+    monkeypatch.setattr(verify, "request_json", respond)
+    with pytest.raises(ValueError, match="did not invoke the classified model"):
+        verify.verify_routing("https://gateway.example.test/api", "test-token")

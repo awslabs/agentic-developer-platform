@@ -30,6 +30,19 @@ spec:
             allowPrivilegeEscalation: false
           ports:
             - containerPort: 8000
+          # "ready 1/1" must mean the classifier answers: the reconciler reports
+          # readiness from ready_replicas and the gateway only falls back on errors.
+          # Weight loading can take minutes on a fresh GPU node (#9707).
+          startupProbe:
+            tcpSocket:
+              port: 8000
+            periodSeconds: 5
+            failureThreshold: 120
+          readinessProbe:
+            tcpSocket:
+              port: 8000
+            periodSeconds: 5
+            failureThreshold: 3
           resources:
             requests:
               nvidia.com/gpu: 1

@@ -17,6 +17,15 @@ from .fencing import claim, finish, maintained_lease
 logger = logging.getLogger(__name__)
 
 
+SCALE_CONFLICT_RETRIES = 3
+
+
+def is_conflict(error):
+    """A Kubernetes optimistic-concurrency refusal (HTTP 409), from the client or a test double."""
+    status = getattr(error, "status", None)
+    return status == 409 or (isinstance(error, RuntimeError) and str(error).startswith("409"))
+
+
 async def scale_and_wait(client, replicas, progress, *, timeout=900, poll_interval=10):
     deadline = time.monotonic() + timeout
 
@@ -41,8 +50,25 @@ async def scale_and_wait(client, replicas, progress, *, timeout=900, poll_interv
                                                  "annotations": {"smart-endpoint.adp/claim": fence}}})
         resource_version = deployment.metadata.resource_version
         await progress("scaling")
-        await request(client.patch_namespaced_deployment_scale,
-                      {"metadata": {"resourceVersion": resource_version}, "spec": {"replicas": replicas}})
+        # The Deployment controller may write status right after the claim patch,
+        # moving the resourceVersion under us (observed on EKS Auto Mode: every
+        # scale patch answered 409 and the operation exhausted its recovery).
+        # The claim annotation is the fence that matters: re-read, confirm the
+        # claim is still ours, and retry the scale with the fresh resourceVersion.
+        for attempt in range(SCALE_CONFLICT_RETRIES + 1):
+            try:
+                await request(client.patch_namespaced_deployment_scale,
+                              {"metadata": {"resourceVersion": resource_version}, "spec": {"replicas": replicas}})
+                break
+            except Exception as error:  # only a 409 conflict is retried below; anything else propagates
+                if not is_conflict(error) or attempt == SCALE_CONFLICT_RETRIES:
+                    raise
+                deployment = await request(client.read_namespaced_deployment)
+                annotations = getattr(deployment.metadata, "annotations", None) or {}
+                if annotations.get("smart-endpoint.adp/claim") != fence:
+                    raise RuntimeError("Smart Endpoint claim was taken over during scaling") from error
+                resource_version = deployment.metadata.resource_version
+                await progress("scaling")
         while True:
             deployment = await request(client.read_namespaced_deployment)
             ready = deployment.status.ready_replicas or 0

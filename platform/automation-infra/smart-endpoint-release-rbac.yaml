@@ -22,7 +22,7 @@ spec:
     - expression: >-
         (request.resource.group in ['eks.amazonaws.com', 'karpenter.sh'] &&
          object.metadata.name == 'smart-gateway-von-gpu') ||
-        (request.namespace == 'smart-gateway' && object.metadata.name in ['von', 'smart-endpoint-reconciler']) ||
+        (request.namespace == 'smart-gateway' && object.metadata.name in ['von', 'smart-endpoint-reconciler', 'von-classifier-ingress']) ||
         (request.namespace == 'adp-gateway' && object.metadata.name == 'smart-endpoint-reconciler') ||
         (request.resource.resource == 'namespaces' && object.metadata.name == 'smart-gateway')
       message: Smart Endpoint publication may only write its named resources.
@@ -56,6 +56,13 @@ spec:
            (!has(container.envFrom) || container.envFrom.all(source,
              has(source.configMapRef) && source.configMapRef.name == 'bedrockgateway-config'))))
       message: Publication cannot mount secrets, use host access or start privileged containers.
+    - expression: >-
+        request.resource.resource != 'networkpolicies' ||
+        (object.spec.podSelector == {'matchLabels': {'app': 'von'}} &&
+         has(object.spec.policyTypes) && object.spec.policyTypes == ['Ingress'] && !has(object.spec.egress) &&
+         has(object.spec.ingress) && size(object.spec.ingress) == 1 &&
+         object.spec.ingress.all(rule, rule == {'ports': [{'protocol': 'TCP', 'port': 8000}]}))
+      message: The classifier network policy may only admit TCP 8000 to von.
     - expression: >-
         request.resource.resource != 'roles' ||
         (size(object.rules) == 2 && object.rules.all(rule,
@@ -198,6 +205,13 @@ rules:
   - apiGroups: [rbac.authorization.k8s.io]
     resources: [roles, rolebindings]
     resourceNames: [smart-endpoint-reconciler]
+    verbs: [get, patch]
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    verbs: [create]
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    resourceNames: [von-classifier-ingress]
     verbs: [get, patch]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
