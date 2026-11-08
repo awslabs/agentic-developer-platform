@@ -28,6 +28,8 @@ Starting point: [#9439](https://github.com/aws-e/adp/pull/9439) at `70c47b059c1c
 
 Reuse existing infrastructure/workload readers and default-off Terraform roots. Verify intended installation, actual tenant/project/cell isolation, durable restart, IAM token renewal with verified TLS and the disabled/connector-only/collection modes. Shared PostgreSQL is retained; password fallback is not acceptable. Authoritative DB/service readback must establish each result, including denied cross-cell routes. Do not provision new infrastructure for code tests or add another database instance.
 
+**Installation prerequisite found during recovery:** The inspected source creates `ConnectorCell`/`ConnectorPolicyRealm` only in tests; production routes consume existing registrations. Include a runnable, bounded operator setup procedure using the existing registry/schema and module-local deployment entry points, so S02 does not depend on undisclosed manual SQL. It must identify admitted cell/workload destinations and the three distinct IAM-only database users, detect an existing conflicting registration and read back the resulting identity. Reuse existing operator patterns; no new registry service or general provisioning framework. Controlled tests may supply registered rows, but their setup must correspond to this real procedure. The coordinator supplies actual private identities and executes authorized setup during the single live release.
+
 **Owned files / existing entry points** (related fixes allowed when needed for the stated behavior):
 
 - `modules/insights/poc/devlake/infrastructure_source.py`
