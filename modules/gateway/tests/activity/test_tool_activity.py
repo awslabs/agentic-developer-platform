@@ -97,7 +97,11 @@ def test_missing_and_unrecognized_sources_are_not_guessed_from_run_ids(service):
     insert(service, "unexpected", origin={"private": "unrecognized metadata"})
     rows = {row.id: row for row in query(service).items}
     assert {name: row.origin for name, row in rows.items()} == {
-        "user_client": "user_client", "dev_box": "dev_box", "adp_agent": "adp_agent", "legacy": None, "unexpected": None,
+        "user_client": "user_client",
+        "dev_box": "dev_box",
+        "adp_agent": "adp_agent",
+        "legacy": None,
+        "unexpected": None,
     }
     assert "unrecognized metadata" not in query(service).model_dump_json()
 
@@ -105,16 +109,36 @@ def test_missing_and_unrecognized_sources_are_not_guessed_from_run_ids(service):
 def test_original_source_survives_outcome_recovery_and_denial_storage(service):
     today = datetime.now(UTC).date()
     service.record_tool_call(
-        receipt_id="source-receipt", tenant_id="org", user_id="owner", team_id="team", run_id=None,
-        tool="websearch___answer", request_id="source-request", estimated_cost_usd=Decimal(".01"), origin="dev_box",
+        receipt_id="source-receipt",
+        tenant_id="org",
+        user_id="owner",
+        team_id="team",
+        run_id=None,
+        tool="websearch___answer",
+        request_id="source-request",
+        estimated_cost_usd=Decimal(".01"),
+        origin="dev_box",
     )
     service.record_tool_outcome(
-        receipt_id="source-receipt", tenant_id="org", user_id="owner", team_id="team", run_id=None,
-        tool="websearch___answer", request_id="source-request", execution_id="execution-one", result_status="confirmed",
+        receipt_id="source-receipt",
+        tenant_id="org",
+        user_id="owner",
+        team_id="team",
+        run_id=None,
+        tool="websearch___answer",
+        request_id="source-request",
+        execution_id="execution-one",
+        result_status="confirmed",
     )
     service.record_tool_denial(
-        tenant_id="org", user_id="owner", team_id="team", run_id=None,
-        tool="websearch___answer", request_id="denied-request", denial_code="personal_preference", origin="user_client",
+        tenant_id="org",
+        user_id="owner",
+        team_id="team",
+        run_id=None,
+        tool="websearch___answer",
+        request_id="denied-request",
+        denial_code="personal_preference",
+        origin="user_client",
     )
     rows = query(service, since=today, until=today).items
     assert {(row.outcome, row.origin) for row in rows} == {("succeeded", "dev_box"), ("denied", "user_client")}
