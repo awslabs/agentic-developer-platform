@@ -933,6 +933,15 @@ evidence-store publication permissions; the runner needs private GitLab/EKS
 
 ### Product runner activation through native delivery
 
+Set a group's `job_endpoints` entry to `{}` to discover a current interface
+belonging to the shared private GitLab ALB during planning. An explicit
+`gitlab_eni_id` remains available for a reviewed pin, but AWS can replace ALB
+interfaces. Refresh the complete runner plan before dispatch. Endpoint
+replacement updates the existing HTTPS `/32` egress rule, launch-template boot
+configuration and manager host mapping together; retain the existing pause,
+drain, source, saved-plan and exact IAM gates. Never replay an older plan after
+an endpoint disappears or changes.
+
 After foundation resources and their exact IAM policies are reconciled, the
 protected `gitlab-runners-apply.yml` retrieves the reviewed activation plan and
 release lock from versioned private evidence objects. Configure

@@ -468,3 +468,66 @@ def test_connector_guard_uses_real_refreshed_data_representation():
     assert runtime.reviewed_connector_change(config, plan, resource)
     node["values"]["id"] = "sg-0123456789abcdef9"
     assert not runtime.reviewed_connector_change(config, plan, resource)
+
+
+def endpoint_plan():
+    config, plan, resource = connector_plan()
+    resource.update(type="aws_vpc_security_group_egress_rule",
+                    address='aws_vpc_security_group_egress_rule.job_https["42/gitlab"]')
+    before = resource["change"]["before"]
+    before.update(from_port=443, to_port=443, referenced_security_group_id=None, cidr_ipv4="10.0.0.10/32")
+    resource["change"]["after"] = {**before, "cidr_ipv4": "10.0.0.20/32"}
+    plan["planned_values"]["root_module"]["resources"] += [
+        {"address": 'aws_security_group.job["42"]', "values": {
+            "id": before["security_group_id"], "vpc_id": config["vpc_id"]}},
+        {"address": "data.aws_lb.gitlab", "values": {
+            "arn_suffix": "app/example/abcdef", "internal": True, "load_balancer_type": "application",
+            "vpc_id": config["vpc_id"], "subnets": ["subnet-example"], "security_groups": ["sg-alb"]}},
+        {"address": 'data.aws_network_interface.endpoint["42/gitlab"]', "values": {
+            "id": "eni-0123456789abcdef0", "private_ip": "10.0.0.20", "vpc_id": config["vpc_id"],
+            "description": "ELB app/example/abcdef", "subnet_id": "subnet-example", "security_groups": ["sg-alb"]}}]
+    return config, plan, resource
+
+
+@pytest.mark.parametrize("refreshed_data", [False, True])
+def test_reviewed_endpoint_refresh_keeps_one_exact_private_alb_https_destination(refreshed_data):
+    config, plan, resource = endpoint_plan()
+    if refreshed_data:
+        resources = plan["planned_values"]["root_module"]["resources"]
+        data = resources[-2:]
+        del resources[-2:]
+        for item in data: item["mode"] = "data"
+        plan["prior_state"] = {"values": {"root_module": {"resources": data}}}
+    assert runtime.reviewed_endpoint_change(config, plan, resource)
+    assert runtime.activation_plan(config, plan)["manager_activation_enabled"]
+
+
+@pytest.mark.parametrize("case", ["create", "replace", "other_group", "cache", "other_rule", "other_job_sg",
+    "open_cidr", "public_ip", "other_eni", "other_alb", "public_alb", "other_vpc", "other_subnet", "other_alb_sg",
+    "port", "protocol", "ipv6", "prefix_list", "unknown"])
+def test_endpoint_refresh_rejects_unrelated_or_broader_network_changes(case):
+    config, plan, resource = endpoint_plan()
+    change = resource["change"]; after = change["after"]
+    job, alb, endpoint = [item["values"] for item in plan["planned_values"]["root_module"]["resources"][-3:]]
+    if case == "create": change["actions"] = ["create"]
+    elif case == "replace": change["actions"] = ["delete", "create"]
+    elif case == "other_group": resource["address"] = 'aws_vpc_security_group_egress_rule.job_https["99/gitlab"]'
+    elif case == "cache": resource["address"] = 'aws_vpc_security_group_egress_rule.job_https["42/cache"]'
+    elif case == "other_rule": after["id"] = "sgr-0123456789abcdef9"
+    elif case == "other_job_sg": job["id"] = "sg-0123456789abcdef9"
+    elif case == "open_cidr": after["cidr_ipv4"] = "10.0.0.0/8"
+    elif case == "public_ip": endpoint["private_ip"] = "8.8.8.8"; after["cidr_ipv4"] = "8.8.8.8/32"
+    elif case == "other_eni": endpoint["id"] = "*"
+    elif case == "other_alb": endpoint["description"] = "ELB app/other/abcdef"
+    elif case == "public_alb": alb["internal"] = False
+    elif case == "other_vpc": endpoint["vpc_id"] = "vpc-0123456789abcdef9"
+    elif case == "other_subnet": endpoint["subnet_id"] = "subnet-other"
+    elif case == "other_alb_sg": endpoint["security_groups"] = ["sg-other"]
+    elif case == "port": after["to_port"] = 65535
+    elif case == "protocol": after["ip_protocol"] = "-1"
+    elif case == "ipv6": after["cidr_ipv6"] = "::/0"
+    elif case == "prefix_list": after["prefix_list_id"] = "pl-0123456789abcdef0"
+    elif case == "unknown": change["after_unknown"] = {"cidr_ipv4": True}
+    assert not runtime.reviewed_endpoint_change(config, plan, resource)
+    with pytest.raises(ValueError, match="runner_activation_requires_reconciled_foundation"):
+        runtime.activation_plan(config, plan)

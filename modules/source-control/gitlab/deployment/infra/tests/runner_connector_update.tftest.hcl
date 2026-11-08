@@ -105,3 +105,37 @@ run "reject_manager_source_as_destination" {
   }
   expect_failures = [var.runner_connector_update]
 }
+
+run "optional_endpoint_update_adds_only_its_existing_rule" {
+  command = plan
+  variables {
+    runner_connector_update = {
+      group_id                  = 37
+      security_group_id         = "sg-0123456789abcdef0"
+      security_group_rule_id    = "sgr-0123456789abcdef0"
+      cache_security_group_id   = "sg-0123456789abcdef3"
+      cache_manager_rule_id     = "sgr-0123456789abcdef3"
+      manager_security_group_id = "sg-0123456789abcdef4"
+      gitlab_egress_rule_id     = "sgr-0123456789abcdef5"
+    }
+  }
+  assert {
+    condition     = length(jsondecode(aws_iam_role_policy.runner_connector_update[0].policy).Statement[0].Resource) == 6 && contains(jsondecode(aws_iam_role_policy.runner_connector_update[0].policy).Statement[0].Resource, "arn:aws:ec2:us-west-2:123456789012:security-group-rule/sgr-0123456789abcdef5")
+    error_message = "Endpoint maintenance adds exactly one existing egress rule."
+  }
+}
+run "reject_endpoint_rule_wildcard" {
+  command = plan
+  variables {
+    runner_connector_update = {
+      group_id                  = 37
+      security_group_id         = "sg-0123456789abcdef0"
+      security_group_rule_id    = "sgr-0123456789abcdef0"
+      cache_security_group_id   = "sg-0123456789abcdef3"
+      cache_manager_rule_id     = "sgr-0123456789abcdef3"
+      manager_security_group_id = "sg-0123456789abcdef4"
+      gitlab_egress_rule_id     = "*"
+    }
+  }
+  expect_failures = [var.runner_connector_update]
+}
