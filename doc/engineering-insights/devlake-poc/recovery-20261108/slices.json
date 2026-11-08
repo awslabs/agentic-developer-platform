@@ -88,7 +88,10 @@
       ".github/workflows/devlake-poc-infrastructure-source.yml",
       "modules/insights/poc/devlake/criterion_inventory.py",
       "modules/insights/poc/devlake/verify_campaign.py",
-      "modules/insights/poc/devlake/source_reader.py"
+      "modules/insights/poc/devlake/source_reader.py",
+      "modules/insights/poc/devlake/deploy_connectors.py",
+      "modules/connectors/devlake/infra/main.tf",
+      "modules/connectors/devlake/infra/tests/optional-root.tftest.hcl"
     ],
     "provider_supplements": []
   },

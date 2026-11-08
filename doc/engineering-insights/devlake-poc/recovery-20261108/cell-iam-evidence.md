@@ -32,6 +32,11 @@ Reuse existing infrastructure/workload readers and default-off Terraform roots. 
 
 **Owned files / existing entry points** (related fixes allowed when needed for the stated behavior):
 
+The inspected installer also omits Terraform's required `gateway_api_url`, `gateway_api_arn` and `gateway_api_egress_cidrs`. The API role allows only GitHub/Jira pages, while the served providers call `resolve`, `jenkins-page` and `provider-page`. Reconcile private configuration, emitted Terraform variables and exact callback ARNs within this installation slice. Exercise enabled installation with controlled transports; prove the intended broker routes are admitted and unrelated routes refused. Keep both roots default-off and retain saved-plan review. These are existing installation defects, not a new deployment mechanism.
+
+- `modules/insights/poc/devlake/deploy_connectors.py`
+- `modules/connectors/devlake/infra/main.tf`
+- `modules/connectors/devlake/infra/tests/optional-root.tftest.hcl`
 - `modules/insights/poc/devlake/infrastructure_source.py`
 - `modules/insights/poc/devlake/shared_state_source.py`
 - `modules/insights/poc/devlake/workload_source.py`
