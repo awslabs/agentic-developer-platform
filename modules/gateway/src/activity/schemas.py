@@ -22,7 +22,7 @@ Phase 6 additions (issue #1461):
 - `InvocationChainResponse` — tree/flat chain for the chain view.
 """
 
-from typing import Literal
+from typing import Literal, get_args
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -30,6 +30,10 @@ from src.activity.liveness import LivenessVerdict
 
 # Trigger kind: human (user-initiated), agent (spawned by another run), bot (cron/automated, not human-rooted)
 TriggerKind = Literal["human", "agent", "bot"]
+
+# Verified caller type at authorization time; never inferred from a device name or run ID.
+ToolOrigin = Literal["user_client", "dev_box", "adp_agent"]
+TOOL_ORIGINS = get_args(ToolOrigin)
 
 # Issue #4176: shared description for the derived liveness verdict. Defined once
 # so the two serializers that expose the field cannot describe it differently —

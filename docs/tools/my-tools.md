@@ -33,6 +33,20 @@ view covers seven calendar days. Dates filter UTC days; displayed timestamps use
 your browser's local time zone. **Load more activity** continues through older
 records, including when a filtered page has no matches.
 
+The **Source** column identifies the verified caller when ADP checked access:
+
+| Source | Meaning |
+| --- | --- |
+| User client | A signed-in client, such as the ADP CLI or its MCP connection. It can run on a laptop, a developer box, or another machine. |
+| Dev Box | A call using a verified ADP Dev Box session identity. |
+| ADP agent | An ADP agent run acting for its owner, including chat agents. |
+| Not recorded | The record predates source logging or the writer did not record a supported source. |
+
+Source describes the authenticated caller type, not physical location. ADP does
+not infer a device from an IP address, a client-supplied label, or a run ID.
+Allowed and refused calls use the same attribution. Outcome recovery preserves
+the original source; older records are not backfilled with guesses.
+
 | Outcome | Meaning |
 | --- | --- |
 | Authorized | Permission was granted, but no execution outcome was recorded. |

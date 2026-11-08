@@ -4,12 +4,17 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
 import { Permission } from '@/types';
 import { getMyToolAccess } from '@/services/toolEntitlements';
-import { getToolActivity, type ToolActivityFilters, type ToolActivityItem, type ToolActivityScope, type ToolOutcome } from '@/services/toolActivity';
+import { getToolActivity, type ToolActivityFilters, type ToolActivityItem, type ToolActivityScope, type ToolOrigin, type ToolOutcome } from '@/services/toolActivity';
 import { presentTool } from './toolPresentation';
 import MyToolsViews from './MyToolsViews';
 
 const outcomes: Record<ToolOutcome, string> = {
   succeeded: 'Succeeded', failed: 'Failed', denied: 'Not permitted', authorized: 'Authorized', unknown: 'Outcome unknown',
+};
+const origins: Record<ToolOrigin, { label: string; description: string }> = {
+  user_client: { label: 'User client', description: 'A signed-in client, such as the ADP CLI. Its physical device is not identified.' },
+  dev_box: { label: 'Dev Box', description: 'A verified ADP Dev Box session.' },
+  adp_agent: { label: 'ADP agent', description: 'An ADP agent run, including chat agents, acting for its owner.' },
 };
 const reasons: Record<string, string> = {
   organization_restricted: 'Your organization or team did not permit this tool.',
@@ -114,10 +119,11 @@ export default function ToolActivity() {
       {query.isError && <div role="alert" className="my-tools-error">Tool activity could not be loaded. Check your filters and refresh to try again.</div>}
       {!query.isPending && !query.isError && <>
         {items.length > 0 ? <table className="tool-activity-table"><caption className="sr-only">Recorded tool calls</caption>
-          <thead><tr><th>Time</th><th>Tool</th><th>Agent / run</th><th>Outcome</th><th>Cost</th><th>Details</th></tr></thead>
+          <thead><tr><th>Time</th><th>Tool</th><th>Source</th><th>Agent / run</th><th>Outcome</th><th>Cost</th><th>Details</th></tr></thead>
           <tbody>{items.map(item => <tr key={item.id}>
             <td data-label="Time"><time dateTime={item.occurred_at}>{new Date(item.occurred_at).toLocaleString()}</time></td>
             <td data-label="Tool"><strong>{presentTool(item.tool).title}</strong><small>{presentTool(item.tool).group}</small></td>
+            <td data-label="Source" title={item.origin ? origins[item.origin]?.description : undefined}>{item.origin ? origins[item.origin]?.label ?? 'Not recorded' : 'Not recorded'}</td>
             <td data-label="Agent / run">{item.run_id ? <Link to={`/activity?view=runs&id=${encodeURIComponent(item.run_id)}${scope === 'organization' ? '&scope=all' : ''}`}>Run {item.run_id}</Link> : <span className="tool-activity-muted">No linked agent run</span>}</td>
             <td data-label="Outcome"><span className={`tool-activity-outcome tool-activity-${item.outcome}`}>{outcomes[item.outcome] ?? 'Outcome unknown'}</span></td>
             <td data-label="Cost"><Cost item={item} /></td>
@@ -135,7 +141,7 @@ export default function ToolActivity() {
           {query.isFetchingNextPage ? 'Loading more…' : 'Load more activity'}
         </button>}
       </>}
-      <p className="my-tools-footnote">Times use your local time zone; date filters use UTC. Authorization confirms permission, not completion. Older calls may have no recorded outcome. Requests rejected before ADP verifies the user are not included. Tool inputs, outputs and credentials are not shown.</p>
+      <p className="my-tools-footnote">Source reflects the verified caller. User client can run on a laptop or another machine; older calls may have no recorded source. Times use your local time zone; date filters use UTC. Authorization confirms permission, not completion. Older calls may have no recorded outcome. Requests rejected before ADP verifies the user are not included. Tool inputs, outputs and credentials are not shown.</p>
     </section>
   </div>;
 }

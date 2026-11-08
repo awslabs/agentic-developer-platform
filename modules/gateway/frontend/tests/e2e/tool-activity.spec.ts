@@ -28,6 +28,7 @@ async function setup(page: Page) {
       const rows = ['authorized', 'succeeded', 'failed', 'unknown', 'denied'].map((outcome, i) => ({
         id: `call-${i}`, occurred_at: '2026-11-08T07:00:00Z', tool: 'websearch.answer', outcome,
         user_id: 'example-user', run_id: 'run-example', request_id: `request-${i}`,
+        origin: ['user_client', 'dev_box', 'adp_agent', null, 'adp_agent'][i],
         estimated_cost_usd: outcome === 'denied' ? null : .01,
         settled_cost_usd: outcome === 'succeeded' ? .01 : null,
         denial_code: outcome === 'denied' ? 'personal_preference' : null,
@@ -75,6 +76,9 @@ for (const width of [1440, 390]) {
     await card.getByRole('link', { name: 'View activity' }).click();
     await expect(page.getByRole('table', { name: 'Recorded tool calls' })).toBeVisible();
     await expect(page.locator('.tool-activity-table tbody tr')).toHaveCount(5);
+    for (const source of ['User client', 'Dev Box', 'ADP agent', 'Not recorded']) {
+      await expect(page.locator('td[data-label="Source"]').filter({ hasText: new RegExp(`^${source}$`) }).first()).toBeVisible();
+    }
     await page.getByRole('combobox', { name: 'Outcome', exact: true }).selectOption('failed');
     await page.getByRole('button', { name: 'Apply filters' }).click();
     await expect(page.locator('.tool-activity-table tbody tr')).toHaveCount(1);

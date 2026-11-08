@@ -44,6 +44,7 @@ def test_host_assertion_decides_as_the_owner_with_the_host_run_binding(decision_
     assert seen == ["host-assertion", "host-assertion"]
     recorded = client.app.state.tool_activity_recorder.call_args.kwargs
     assert recorded["user_id"] == HUMAN and recorded["run_id"] == RUN and recorded["tool"] == "websearch___search"
+    assert recorded["origin"] == "dev_box"
 
 
 def test_host_listing_is_filtered_by_the_owner_policy(decision_api, monkeypatch):

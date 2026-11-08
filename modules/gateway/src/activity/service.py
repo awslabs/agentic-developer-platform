@@ -39,12 +39,14 @@ from botocore.exceptions import BotoCoreError, ClientError
 
 from src.activity.liveness import OBSERVED_TERMINAL_STATUSES, compute_liveness
 from src.activity.schemas import (
+    TOOL_ORIGINS,
     ChainListResponse,
     ChainSummary,
     InvocationChainItem,
     InvocationChainResponse,
     InvocationItem,
     InvocationListResponse,
+    ToolOrigin,
     TriggerKind,
 )
 
@@ -134,6 +136,7 @@ class ActivityService:
         request_id: str | None = None,
         execution_id: str | None = None,
         consent_source: str | None = None,
+        origin: ToolOrigin | None = None,
     ) -> None:
         item = {
             "event_id": f"tool#{receipt_id}",
@@ -154,6 +157,10 @@ class ActivityService:
         }
         if request_id:
             item["request_id"] = request_id
+        if origin is not None:
+            if origin not in TOOL_ORIGINS:
+                raise ValueError("invalid tool origin")
+            item["origin"] = origin
         if execution_id:
             item["execution_id"] = execution_id
         if run_id:

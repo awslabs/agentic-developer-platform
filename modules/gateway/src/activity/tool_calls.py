@@ -9,6 +9,7 @@ from uuid import uuid4
 from boto3.dynamodb.conditions import Attr, Key
 from pydantic import BaseModel
 
+from src.activity.schemas import TOOL_ORIGINS, ToolOrigin
 from src.activity.service import ActivityService, _decode_cursor, _encode_cursor
 
 ToolOutcome = Literal["authorized", "succeeded", "failed", "unknown", "denied"]
@@ -36,6 +37,7 @@ class ToolActivityItem(BaseModel):
     occurred_at: str
     tool: str
     outcome: ToolOutcome
+    origin: ToolOrigin | None = None
     user_id: str
     run_id: str | None = None
     task_id: str | None = None
@@ -55,7 +57,7 @@ class ToolActivityPage(BaseModel):
     last_key: str | None = None
 
 
-def record_tool_denial(table, *, tenant_id, user_id, team_id, run_id, tool, request_id, denial_code):
+def record_tool_denial(table, *, tenant_id, user_id, team_id, run_id, tool, request_id, denial_code, origin: ToolOrigin | None = None):
     if denial_code not in SAFE_DENIAL_CODES:
         denial_code = "access_refused"
     item = {
@@ -71,6 +73,10 @@ def record_tool_denial(table, *, tenant_id, user_id, team_id, run_id, tool, requ
     }
     if run_id:
         item["run_id"] = run_id
+    if origin is not None:
+        if origin not in TOOL_ORIGINS:
+            raise ValueError("invalid tool origin")
+        item["origin"] = origin
     if request_id:
         item["request_id"] = request_id
     table.put_item(Item=item, ConditionExpression="attribute_not_exists(event_id)")
@@ -143,6 +149,7 @@ class ToolActivityService(ActivityService):
             "tool_name",
             "status",
             "result_status",
+            "origin",
             "run_id",
             "task_id",
             "receipt_id",
@@ -180,6 +187,7 @@ class ToolActivityService(ActivityService):
                         occurred_at=item["arrived_at"],
                         tool=item.get("tool_name", "unknown").replace("___", ".", 1),
                         outcome=_outcome(item),
+                        origin=item.get("origin") if item.get("origin") in TOOL_ORIGINS else None,
                         user_id=item.get("user_id", ""),
                         run_id=item.get("run_id"),
                         task_id=item.get("task_id"),

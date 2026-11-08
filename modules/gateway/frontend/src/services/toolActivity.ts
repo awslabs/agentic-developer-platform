@@ -2,11 +2,13 @@ import { apiClient, buildQueryString } from './api';
 
 export type ToolOutcome = 'authorized' | 'succeeded' | 'failed' | 'unknown' | 'denied';
 export type ToolActivityScope = 'mine' | 'organization';
+export type ToolOrigin = 'user_client' | 'dev_box' | 'adp_agent';
 export interface ToolActivityItem {
   id: string;
   occurred_at: string;
   tool: string;
   outcome: ToolOutcome;
+  origin?: ToolOrigin | null;
   user_id: string;
   run_id?: string | null;
   task_id?: string | null;
