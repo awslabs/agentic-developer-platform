@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import hashlib
 import importlib.util
+import ipaddress
 import json
 import logging
 import os
@@ -211,12 +212,54 @@ def reviewed_connector_change(config, plan, resource):
             and not any(after.get(key) for key in ("cidr_ipv4", "cidr_ipv6", "prefix_list_id")))
 
 
+def reviewed_endpoint_change(config, plan, resource):
+    """Refresh one existing HTTPS /32 rule to the shared private ALB interface."""
+    group = str(config["product"]["group_id"])
+    if (resource.get("type") != "aws_vpc_security_group_egress_rule"
+            or resource.get("address") != f'aws_vpc_security_group_egress_rule.job_https["{group}/gitlab"]'
+            or resource.get("change", {}).get("actions") != ["update"]):
+        return False
+    change = resource["change"]
+    before, after = change.get("before"), change.get("after")
+    if not isinstance(before, dict) or not isinstance(after, dict):
+        return False
+    values = {item["address"]: item.get("values", {}) for item in
+              plan.get("prior_state", {}).get("values", {}).get("root_module", {}).get("resources", [])
+              if item.get("mode") == "data"}
+    values.update({item["address"]: item.get("values", {}) for item in
+                   plan.get("planned_values", {}).get("root_module", {}).get("resources", [])})
+    endpoint = values.get(f'data.aws_network_interface.endpoint["{group}/gitlab"]', {})
+    alb = values.get("data.aws_lb.gitlab", {})
+    job = values.get(f'aws_security_group.job["{group}"]', {})
+    try:
+        address = ipaddress.IPv4Address(endpoint.get("private_ip", ""))
+    except ipaddress.AddressValueError:
+        return False
+    changed = {key for key in set(before) | set(after) if before.get(key) != after.get(key)}
+    return (changed == {"cidr_ipv4"} and not any(change.get("after_unknown", {}).values())
+            and re.fullmatch(r"sgr-[0-9a-f]{8,17}", after.get("id", "")) is not None
+            and re.fullmatch(r"eni-[0-9a-f]{8,17}", endpoint.get("id", "")) is not None
+            and re.fullmatch(r"sg-[0-9a-f]{8,17}", job.get("id", "")) is not None
+            and after.get("security_group_id") == job["id"]
+            and job.get("vpc_id") == endpoint.get("vpc_id") == alb.get("vpc_id") == config["vpc_id"]
+            and alb.get("internal") is True and alb.get("load_balancer_type") == "application"
+            and bool(alb.get("arn_suffix")) and endpoint.get("description") == "ELB " + alb["arn_suffix"]
+            and endpoint.get("subnet_id") in alb.get("subnets", [])
+            and bool(set(endpoint.get("security_groups", [])) & set(alb.get("security_groups", [])))
+            and address.is_private and not address.is_loopback and not address.is_link_local
+            and not address.is_unspecified and not address.is_multicast
+            and after.get("cidr_ipv4") == str(address) + "/32"
+            and after.get("ip_protocol") == "tcp" and after.get("from_port") == after.get("to_port") == 443
+            and not any(after.get(key) for key in ("cidr_ipv6", "prefix_list_id", "referenced_security_group_id")))
+
+
 def activation_plan(config, plan):
     require(plan["terraform_version"] == "1.14.6", "runner_terraform_version_mismatch")
     changes = [x for x in plan["resource_changes"] if x.get("mode") == "managed" and x["change"]["actions"] != ["no-op"]]
     require(all((x["type"] in {"helm_release", "kubernetes_config_map_v1"} and x["change"]["actions"] in (["create"], ["update"]))
                 or reviewed_image_change(config, x)
                 or reviewed_connector_change(config, plan, x)
+                or reviewed_endpoint_change(config, plan, x)
                 for x in changes), "runner_activation_requires_reconciled_foundation")
     variables = {k: v["value"] for k, v in plan["variables"].items()}
     require(variables["manager_activation_enabled"] is True and variables["runtime_iam_policies_enabled"] is True

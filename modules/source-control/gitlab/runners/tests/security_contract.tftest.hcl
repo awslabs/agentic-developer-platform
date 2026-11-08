@@ -647,3 +647,18 @@ run "larger_reviewed_ami_sets_its_own_root_device_and_size" {
     error_message = "Read root metadata from the exact reviewed AMI; never select an image or shrink its snapshot."
   }
 }
+
+run "discover_current_shared_alb_interface_without_stale_input" {
+  command = plan
+  variables {
+    job_endpoints = { "42" = {} }
+  }
+  override_data {
+    target = data.aws_network_interfaces.gitlab[0]
+    values = { ids = ["eni-00000000000000043", "eni-00000000000000042"] }
+  }
+  assert {
+    condition     = local.endpoint_interfaces["42/gitlab"] == "eni-00000000000000042" && aws_vpc_security_group_egress_rule.job_https["42/gitlab"].cidr_ipv4 == "10.0.0.10/32"
+    error_message = "Automatic discovery must keep the qualified ALB interface and a single HTTPS /32 destination."
+  }
+}
