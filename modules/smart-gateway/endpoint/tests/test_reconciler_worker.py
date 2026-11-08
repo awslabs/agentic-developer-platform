@@ -97,6 +97,63 @@ async def test_enable_then_disable_records_success_and_events(database):
         assert {event.operation_id for event in events} == {operation.id for operation in operations}
 
 
+class ControllerWritesAfterClaim(DeploymentClient):
+    """The Deployment controller bumps the resourceVersion right after the claim patch (EKS Auto Mode)."""
+
+    def __init__(self, *, steal_claim=False):
+        super().__init__()
+        self.annotations = {}
+        self.steal_claim = steal_claim
+        self.conflicts = 0
+
+    def patch_namespaced_deployment(self, name, namespace, body, *, _request_timeout):
+        result = super().patch_namespaced_deployment(name, namespace, body, _request_timeout=_request_timeout)
+        with self.lock:
+            self.annotations["smart-endpoint.adp/claim"] = body["metadata"]["annotations"]["smart-endpoint.adp/claim"]
+            self.version += 1  # status write by the controller, invisible to the caller
+            if self.steal_claim:
+                self.annotations["smart-endpoint.adp/claim"] = "another-worker:9"
+        return result
+
+    def patch_namespaced_deployment_scale(self, name, namespace, body, *, _request_timeout):
+        with self.lock:
+            if body["metadata"]["resourceVersion"] != str(self.version):
+                self.conflicts += 1
+        return super().patch_namespaced_deployment_scale(name, namespace, body, _request_timeout=_request_timeout)
+
+    def read_namespaced_deployment(self, name, namespace, *, _request_timeout):
+        result = super().read_namespaced_deployment(name, namespace, _request_timeout=_request_timeout)
+        result.metadata.annotations = dict(self.annotations)
+        return result
+
+
+@pytest.mark.asyncio
+async def test_scale_retries_a_conflict_after_the_claim_when_the_claim_is_still_ours(database):
+    """#9707: the 2026-11-07 dev deployment failed every operation with 409 on the scale patch."""
+    client = ControllerWritesAfterClaim()
+    async with database() as db:
+        db.add(SmartEndpointOperation(action="enable", status="pending", idempotency_key="k1", request_digest="d1", actor_user_id="admin"))
+        await db.commit()
+    await worker.scan_once(database, client, "worker-a")
+    async with database() as db:
+        operation = (await db.execute(select(SmartEndpointOperation))).scalars().one()
+    assert client.conflicts == 1 and client.replicas == 1
+    assert operation.status == "succeeded" and operation.error_class is None
+
+
+@pytest.mark.asyncio
+async def test_scale_conflict_does_not_retry_when_another_worker_took_the_claim(database):
+    client = ControllerWritesAfterClaim(steal_claim=True)
+    async with database() as db:
+        db.add(SmartEndpointOperation(action="enable", status="pending", idempotency_key="k2", request_digest="d2", actor_user_id="admin"))
+        await db.commit()
+    await worker.scan_once(database, client, "worker-a")
+    async with database() as db:
+        operation = (await db.execute(select(SmartEndpointOperation))).scalars().one()
+    assert client.replicas == 0 and client.patches == []
+    assert operation.status in {"unknown", "pending"} and operation.error_class == "RuntimeError"
+
+
 @pytest.mark.asyncio
 async def test_scale_failure_retries_then_exhausts_recovery(database):
     class FailingClient(DeploymentClient):

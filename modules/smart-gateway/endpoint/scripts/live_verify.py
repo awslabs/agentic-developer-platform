@@ -164,6 +164,19 @@ def run(gateway_url, test_token, cli_env, output):
     return report
 
 
+def isolated_cli_env(environ, home, config_dir):
+    """The admin CLI must reach only the gateway named on the command line (#9707).
+
+    The CLI prefers a Crew/Dev Box binding or a registered deployment selection
+    (`ADP_DEPLOYMENT_ID`, `ADP_LEGACY_CONFIG_DIR`, ...) over its config file. A run
+    from a Dev Box once sent its operations to another account that way.
+    """
+    env = {key: value for key, value in environ.items()
+           if not key.startswith(("ADP_", "BG_")) and key not in {"XDG_CONFIG_HOME", "XDG_STATE_HOME"}}
+    env.update(HOME=str(home), BG_CONFIG_DIR=str(config_dir))
+    return env
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--gateway-url", required=True, help="Test gateway base URL ending in /api")
@@ -182,7 +195,7 @@ def main():
             file = config_dir / name
             file.write_text(json.dumps(content))
             file.chmod(0o600)
-        cli_env = {**os.environ, "HOME": home, "BG_CONFIG_DIR": str(config_dir)}
+        cli_env = isolated_cli_env(os.environ, home, config_dir)
         report = run(args.gateway_url, test_token, cli_env, args.output)
     return 0 if all(item["phase_status"] == "pass" for item in report["criteria"]) else 1
 

@@ -400,3 +400,14 @@ def test_smart_endpoint_locust_percentiles_and_failing_target(monkeypatch, tmp_p
     assert perf.smart_endpoint_summary([{"success": True, "duration_ms": 199}])["target"] == "PASS"
     assert perf.smart_endpoint_summary([{"success": False, "duration_ms": 1}])["target"] == "FAIL"
     perf.OUT.close()
+
+
+def test_cli_environment_drops_deployment_selection_and_bindings(tmp_path):
+    """#9707: a Dev Box's registered deployment must not redirect the admin operations."""
+    environ = {"PATH": "/usr/bin", "HOME": "/home/operator", "ADP_DEPLOYMENT_ID": "dev", "ADP_DEPLOYMENT_URL": "https://dev.example/api",
+               "ADP_LEGACY_CONFIG_DIR": "/home/operator/.bedrock-gateway", "ADP_TENANT_ID": "t1", "ADP_CREW_TOOLS_URL": "http://127.0.0.1:5476",
+               "BG_CONFIG_DIR": "/home/operator/.bedrock-gateway", "XDG_CONFIG_HOME": "/home/operator/.config", "AWS_PROFILE": "adp-integration-test"}
+    env = verify.isolated_cli_env(environ, tmp_path, tmp_path / ".bedrock-gateway")
+    assert not [key for key in env if key.startswith(("ADP_", "BG_")) and key != "BG_CONFIG_DIR"]
+    assert env["HOME"] == str(tmp_path) and env["BG_CONFIG_DIR"] == str(tmp_path / ".bedrock-gateway")
+    assert "XDG_CONFIG_HOME" not in env and env["PATH"] == "/usr/bin" and env["AWS_PROFILE"] == "adp-integration-test"
