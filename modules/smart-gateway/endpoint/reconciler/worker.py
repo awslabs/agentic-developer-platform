@@ -60,7 +60,7 @@ async def scale_and_wait(client, replicas, progress, *, timeout=900, poll_interv
                 await request(client.patch_namespaced_deployment_scale,
                               {"metadata": {"resourceVersion": resource_version}, "spec": {"replicas": replicas}})
                 break
-            except Exception as error:  # noqa: BLE001 - only a 409 conflict is retried below
+            except Exception as error:  # only a 409 conflict is retried below; anything else propagates
                 if not is_conflict(error) or attempt == SCALE_CONFLICT_RETRIES:
                     raise
                 deployment = await request(client.read_namespaced_deployment)
