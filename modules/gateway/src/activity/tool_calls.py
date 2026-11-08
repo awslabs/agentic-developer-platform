@@ -155,7 +155,9 @@ class ToolActivityService(ActivityService):
         )
         query = {
             "IndexName": "user-index" if user_id else "tenant-index",
-            "KeyConditionExpression": Key(partition).eq(owner) & Key("arrived_at").between(f"{since}T00:00:00", f"{until}T23:59:59.999999Z"),
+            # ISO timestamps are string keys: Z sorts after fractional seconds.
+            # Include both millisecond and microsecond writers at day's end.
+            "KeyConditionExpression": Key(partition).eq(owner) & Key("arrived_at").between(f"{since}T00:00:00", f"{until}T23:59:59Z"),
             "FilterExpression": condition,
             "ScanIndexForward": False,
             "ProjectionExpression": ", ".join(f"#p{i}" for i in range(len(fields))),

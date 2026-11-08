@@ -126,6 +126,14 @@ def test_bounded_empty_pages_keep_cursor_and_do_not_omit_later_matches(service):
         query(service, last_key=_encode_cursor(edited))
 
 
+def test_date_range_includes_the_whole_last_second_and_excludes_adjacent_days(service):
+    for index, timestamp in enumerate(["00:00:00.000Z", "23:59:59Z", "23:59:59.999Z", "23:59:59.999999Z"]):
+        insert(service, str(index), arrived_at=f"{DAY}T{timestamp}")
+    insert(service, "previous-day", arrived_at="2026-11-07T23:59:59.999Z")
+    insert(service, "next-day", arrived_at="2026-11-09T00:00:00.000Z")
+    assert {row.id for row in query(service).items} == {"0", "1", "2", "3"}
+
+
 def test_store_failure_is_not_an_empty_history(service):
     service._table.delete()
     with pytest.raises(ClientError):
