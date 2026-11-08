@@ -203,6 +203,23 @@ def test_push_only_deploy_publishes_both_images_and_applies_manifests():
     assert "REPLACE_WITH_RECONCILER_ROLE_ARN" in publish
     assert "terraform output -raw reconciler_role_arn" in apply
     assert publish.count("sha256:[0-9a-f]{64}") == 2
-    assert "for manifest in von-service.yaml reconciler.yaml" in publish
+    assert "for manifest in von-networkpolicy.yaml von-service.yaml reconciler.yaml" in publish
     assert "von-deployment.yaml | python modules/smart-gateway/endpoint/deploy_von.py" in publish
     assert "for manifest in von-deployment.yaml" not in publish
+
+
+def test_von_network_policy_admits_only_the_classifier_port():
+    """#9709: von is scoped by this policy; the NodeClass itself stays DefaultAllow so probes and the gateway reach it."""
+    policy = k8s_manifest("von-networkpolicy.yaml")
+    assert policy["kind"] == "NetworkPolicy" and policy["metadata"]["namespace"] == "smart-gateway"
+    assert policy["spec"]["podSelector"] == {"matchLabels": {"app": "von"}}
+    assert policy["spec"]["policyTypes"] == ["Ingress"] and "egress" not in policy["spec"]
+    assert policy["spec"]["ingress"] == [{"ports": [{"protocol": "TCP", "port": 8000}]}]
+    workflow = (MODULE.parents[2] / ".github/workflows/smart-endpoint.yml").read_text()
+    assert "for manifest in von-networkpolicy.yaml von-service.yaml reconciler.yaml" in workflow
+
+
+def test_gpu_node_class_is_default_allow():
+    """#9709: DefaultDeny blocked kubelet probes and the gateway; the NetworkPolicy scopes von instead."""
+    text = (MODULE / "infra/node-pool.tf").read_text()
+    assert 'networkPolicy              = "DefaultAllow"' in text and "DefaultDeny\"" not in text

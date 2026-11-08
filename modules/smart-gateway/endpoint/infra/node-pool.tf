@@ -7,10 +7,15 @@ resource "kubernetes_manifest" "von_node_class" {
       role                       = var.node_role_name
       subnetSelectorTerms        = [for id in var.subnet_ids : { id = id }]
       securityGroupSelectorTerms = [for id in var.security_group_ids : { id = id }]
-      networkPolicy              = "DefaultDeny"
-      networkPolicyEventLogs     = "Enabled"
-      advancedCompute            = { kubelet = { podPidsLimit = 128 } }
-      ephemeralStorage           = { size = "80Gi" }
+      # DefaultDeny left von unreachable for the kubelet's probes and for the
+      # gateway (no PolicyEndpoint was ever materialised for the namespace's
+      # NetworkPolicy, so the classifier silently fell back on every request;
+      # #9709). Match the cluster's other node classes and scope von with the
+      # NetworkPolicy in k8s/von-networkpolicy.yaml instead.
+      networkPolicy          = "DefaultAllow"
+      networkPolicyEventLogs = "Enabled"
+      advancedCompute        = { kubelet = { podPidsLimit = 128 } }
+      ephemeralStorage       = { size = "80Gi" }
     }
   }
 }
