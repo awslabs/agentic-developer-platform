@@ -119,5 +119,9 @@ def test_classifier_network_policy_is_admitted_only_in_its_shipped_shape():
     other_pods["spec"]["podSelector"] = {}
     from_anywhere_named = copy.deepcopy(policy)
     from_anywhere_named["spec"]["ingress"][0]["from"] = [{"namespaceSelector": {}}]
-    for candidate in (extra_port, with_egress, other_pods, from_anywhere_named):
+    # Review R1: an added matchExpressions requirement would make the selector match no pod,
+    # silently lifting the restriction while matchLabels still reads app=von.
+    deselected_von = copy.deepcopy(policy)
+    deselected_von["spec"]["podSelector"]["matchExpressions"] = [{"key": "app", "operator": "DoesNotExist"}]
+    for candidate in (extra_port, with_egress, other_pods, from_anywhere_named, deselected_von):
         assert not admitted(candidate)
