@@ -46,14 +46,22 @@ Source describes the authenticated caller type, not physical location. ADP does
 not infer a device from an IP address, a client-supplied label, or a run ID.
 Allowed and refused calls use the same attribution. Outcome recovery preserves
 the original source; older records are not backfilled with guesses.
+Calls from earlier on the day source logging was enabled can also show
+**Not recorded**. This means the caller type was not saved for that call.
+An operator can recover a source from verified retained execution metadata;
+records without sufficient evidence remain **Not recorded**.
 
 | Outcome | Meaning |
 | --- | --- |
-| Authorized | Permission was granted, but no execution outcome was recorded. |
+| Result not recorded | Access was permitted, but ADP did not record the result. This does not establish whether the tool is still running, succeeded or failed. |
 | Succeeded | The tool reported successful completion. |
 | Failed | The tool reported a failure. |
 | Outcome unknown | Completion could not be confirmed; the operation may have run. |
 | Not permitted | Authorization was refused or unavailable. Expand the row for the reason. |
+
+**Result not recorded** is the display label for the API's `authorized` value.
+It is a missing result, not a completion status. Recovering an original retained
+receipt can fill in its result without submitting the tool call again.
 
 Costs are labeled **Estimated** or **Settled**. Missing cost is **Not reported**,
 not zero. **Inspect** shows safe reasons and request, receipt, execution and task

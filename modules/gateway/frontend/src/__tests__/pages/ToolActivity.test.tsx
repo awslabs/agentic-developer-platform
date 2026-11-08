@@ -52,14 +52,16 @@ it('distinguishes authorization, unknown execution, failure and settled zero cos
   ]));
   const user = userEvent.setup(); show();
   const table = await screen.findByRole('table', { name: 'Recorded tool calls' });
-  expect(within(table).getByText('Authorized', { exact: true })).toBeVisible();
+  expect(within(table).getByText('Result not recorded', { exact: true })).toBeVisible();
+  expect(within(table).getByText('Access permitted', { exact: true })).toBeVisible();
+  expect(within(table).queryByText('Authorized', { exact: true })).not.toBeInTheDocument();
   expect(within(table).getByText('Outcome unknown', { exact: true })).toBeVisible();
   expect(within(table).getByText('Succeeded', { exact: true })).toBeVisible();
   expect(within(table).getByText('$0.00')).toBeVisible();
   expect(within(table).getByText('$0.01')).toBeVisible();
   expect(within(table).getAllByRole('link')[0]).toHaveAttribute('href', '/activity?view=runs&id=run-one');
   await user.click(screen.getAllByText('Inspect', { exact: true })[0]);
-  expect(screen.getByText('Access was authorized. No execution outcome has been recorded.')).toBeVisible();
+  expect(screen.getByText('ADP permitted this call, but did not record its result. This does not tell us whether the tool is still running, succeeded or failed.')).toBeVisible();
   expect(screen.getByText('request-safe')).toBeVisible();
   expect(screen.queryByLabelText('Activity scope')).not.toBeInTheDocument();
 });
@@ -90,6 +92,7 @@ it('shows verified sources and leaves legacy records unattributed', async () => 
   for (const source of ['User client', 'Dev Box', 'ADP agent', 'Not recorded']) {
     expect(within(table).getByRole('cell', { name: source, exact: true })).toBeVisible();
   }
+  expect(screen.getByText(/Calls made before source logging was enabled/)).toBeVisible();
 });
 
 it('hides stale rows on refresh failure and recovers without a write', async () => {

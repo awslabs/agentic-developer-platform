@@ -76,6 +76,9 @@ for (const width of [1440, 390]) {
     await card.getByRole('link', { name: 'View activity' }).click();
     await expect(page.getByRole('table', { name: 'Recorded tool calls' })).toBeVisible();
     await expect(page.locator('.tool-activity-table tbody tr')).toHaveCount(5);
+    await expect(page.locator('.tool-activity-authorized')).toHaveText('Result not recorded');
+    await expect(page.getByText('Access permitted', { exact: true })).toBeVisible();
+    await expect(page.getByText(/Calls made before source logging was enabled/)).toBeVisible();
     for (const source of ['User client', 'Dev Box', 'ADP agent', 'Not recorded']) {
       await expect(page.locator('td[data-label="Source"]').filter({ hasText: new RegExp(`^${source}$`) }).first()).toBeVisible();
     }

@@ -9,7 +9,7 @@ import { presentTool } from './toolPresentation';
 import MyToolsViews from './MyToolsViews';
 
 const outcomes: Record<ToolOutcome, string> = {
-  succeeded: 'Succeeded', failed: 'Failed', denied: 'Not permitted', authorized: 'Authorized', unknown: 'Outcome unknown',
+  succeeded: 'Succeeded', failed: 'Failed', denied: 'Not permitted', authorized: 'Result not recorded', unknown: 'Outcome unknown',
 };
 const origins: Record<ToolOrigin, { label: string; description: string }> = {
   user_client: { label: 'User client', description: 'A signed-in client, such as the ADP CLI. Its physical device is not identified.' },
@@ -27,7 +27,7 @@ const reasons: Record<string, string> = {
 
 function explanation(item: ToolActivityItem) {
   if (item.outcome === 'denied') return reasons[item.denial_code ?? ''] ?? reasons.access_refused;
-  if (item.outcome === 'authorized') return 'Access was authorized. No execution outcome has been recorded.';
+  if (item.outcome === 'authorized') return 'ADP permitted this call, but did not record its result. This does not tell us whether the tool is still running, succeeded or failed.';
   if (item.outcome === 'unknown') return 'ADP could not confirm the execution outcome. The tool may have run.';
   if (item.outcome === 'failed') return 'The tool reported a failure. Open the agent run for more context.';
   return 'The tool reported successful completion.';
@@ -91,7 +91,7 @@ export default function ToolActivity() {
   }
 
   return <div className="my-tools">
-    <header className="my-tools-header"><div><h1>My Tools</h1><p>Inspect tool calls made by your agents.</p></div>
+    <header className="my-tools-header"><div><h1>My Tools</h1><p>Inspect tool calls from your clients and agents.</p></div>
       <button className="my-tools-button" disabled={query.isFetching} onClick={() => void query.refetch()}>
         {query.isFetching ? 'Loading activity…' : 'Refresh activity'}
       </button>
@@ -117,6 +117,7 @@ export default function ToolActivity() {
       </form>
       {query.isPending && <p role="status" className="my-tools-empty">Loading tool activity…</p>}
       {query.isError && <div role="alert" className="my-tools-error">Tool activity could not be loaded. Check your filters and refresh to try again.</div>}
+      {items.some(item => !item.origin) && <p className="my-tools-footnote">Some calls in this view have no saved source. Calls made before source logging was enabled can show “Not recorded”, including calls from earlier the same day.</p>}
       {!query.isPending && !query.isError && <>
         {items.length > 0 ? <table className="tool-activity-table"><caption className="sr-only">Recorded tool calls</caption>
           <thead><tr><th>Time</th><th>Tool</th><th>Source</th><th>Agent / run</th><th>Outcome</th><th>Cost</th><th>Details</th></tr></thead>
@@ -125,7 +126,7 @@ export default function ToolActivity() {
             <td data-label="Tool"><strong>{presentTool(item.tool).title}</strong><small>{presentTool(item.tool).group}</small></td>
             <td data-label="Source" title={item.origin ? origins[item.origin]?.description : undefined}>{item.origin ? origins[item.origin]?.label ?? 'Not recorded' : 'Not recorded'}</td>
             <td data-label="Agent / run">{item.run_id ? <Link to={`/activity?view=runs&id=${encodeURIComponent(item.run_id)}${scope === 'organization' ? '&scope=all' : ''}`}>Run {item.run_id}</Link> : <span className="tool-activity-muted">No linked agent run</span>}</td>
-            <td data-label="Outcome"><span className={`tool-activity-outcome tool-activity-${item.outcome}`}>{outcomes[item.outcome] ?? 'Outcome unknown'}</span></td>
+            <td data-label="Outcome"><span className={`tool-activity-outcome tool-activity-${item.outcome}`}>{outcomes[item.outcome] ?? 'Outcome unknown'}</span>{item.outcome === 'authorized' && <small>Access permitted</small>}</td>
             <td data-label="Cost"><Cost item={item} /></td>
             <td data-label="Details"><details><summary aria-label={`Inspect ${presentTool(item.tool).title} call`}>Inspect</summary>
               <p>{explanation(item)}</p><dl>
