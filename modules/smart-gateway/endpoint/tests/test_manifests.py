@@ -91,7 +91,12 @@ def test_gpu_pool_has_exact_limit_and_idle_consolidation():
         {"key": "nvidia.com/gpu", "value": "present", "effect": "NoSchedule"}
     ]
     requirements = {item["key"]: item["values"] for item in template["requirements"]}
-    assert requirements["node.kubernetes.io/instance-type"] == ["g5.xlarge"]
+    # Widened for capacity resilience (#9718): von has no node-level GPU-architecture
+    # requirement, so it is portable across these single-GPU families and both markets.
+    assert requirements["node.kubernetes.io/instance-type"] == [
+        "g5.xlarge", "g5.2xlarge", "g4dn.xlarge", "g6.xlarge"
+    ]
+    assert requirements["karpenter.sh/capacity-type"] == ["on-demand", "spot"]
 
 
 def test_gpu_pool_rejects_more_than_one_gpu():

@@ -32,10 +32,20 @@ resource "kubernetes_manifest" "von_node_pool" {
           nodeClassRef = { group = "eks.amazonaws.com", kind = "NodeClass", name = "smart-gateway-von-gpu" }
           taints       = [{ key = "nvidia.com/gpu", value = "present", effect = "NoSchedule" }]
           requirements = [
-            { key = "karpenter.sh/capacity-type", operator = "In", values = ["on-demand"] },
+            # capacity resilience: g5.xlarge-only, on-demand-only left von stuck for
+            # 15+ minutes retrying the same unavailable pool during a live AWS
+            # capacity shortage in us-east-1a/1b (confirmed via kubectl: repeated
+            # Karpenter InsufficientCapacityError). Von needs exactly one GPU and
+            # has no node-level GPU-architecture selector (k8s/von-deployment.yaml
+            # only requests nvidia.com/gpu: 1), so it is portable across single-GPU
+            # families. Widening both the instance-type and capacity-type pools
+            # lets Karpenter fail over to whichever pool actually has capacity,
+            # the same problem it already solves for every other NodePool here --
+            # this NodePool was just narrowed to a single SKU/market by accident.
+            { key = "karpenter.sh/capacity-type", operator = "In", values = ["on-demand", "spot"] },
             { key = "kubernetes.io/arch", operator = "In", values = ["amd64"] },
             { key = "kubernetes.io/os", operator = "In", values = ["linux"] },
-            { key = "node.kubernetes.io/instance-type", operator = "In", values = ["g5.xlarge"] }
+            { key = "node.kubernetes.io/instance-type", operator = "In", values = ["g5.xlarge", "g5.2xlarge", "g4dn.xlarge", "g6.xlarge"] }
           ]
         }
       }
