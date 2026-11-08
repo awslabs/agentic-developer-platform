@@ -66,7 +66,7 @@ _CHAIN_DEPTH_CAP = 50
 # "Show all events". This list was previously duplicated at four call sites;
 # it is defined once so the set cannot drift between the flat list, the chain
 # view, and the descendant fetch.
-NON_TRIGGERING_STATUSES = ["no_op", "webhook_received", "blocked", "skipped"]
+NON_TRIGGERING_STATUSES = ["no_op", "webhook_received", "blocked", "skipped", "tool_denied"]
 
 
 def _get_table_name() -> str:
@@ -168,6 +168,11 @@ class ActivityService:
             # #8387: whether the owner ticked the tool ("explicit") or the tenant posture granted it ("default").
             item["consent_source"] = consent_source
         self._table.put_item(Item=item, ConditionExpression="attribute_not_exists(event_id)")
+
+    def record_tool_denial(self, **identity):
+        from src.activity.tool_calls import record_tool_denial
+
+        record_tool_denial(self._table, **identity)
 
     def record_tool_outcome(
         self,

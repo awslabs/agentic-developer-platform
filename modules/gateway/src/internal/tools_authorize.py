@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
+from functools import wraps
 from typing import Literal
 from uuid import UUID, uuid4
 
@@ -20,6 +22,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse
 
 from src.activity.service import ActivityService
+from src.activity.tool_calls import DENIAL_CODES
 from src.agentauth.adapter import CREDENTIAL_HEADER
 from src.agentauth.bootstrap import BootstrapRefusedError
 from src.agentauth.chat_data_routes import contract_errors
@@ -62,6 +65,33 @@ from src.shared.schemas.auth import TokenContext
 from src.shared.schemas.budget import DenyReason
 
 router = APIRouter(dependencies=[Depends(require_agent_transport)])
+
+
+def audit_tool_denials(handler):
+    """Record only calls whose human/tenant ownership was authenticated below.
+
+    Preserve the original refusal if the audit store is unavailable. Neither
+    request arguments nor exception/provider text belongs in user activity.
+    """
+
+    @wraps(handler)
+    async def wrapped(*args, **kwargs):
+        try:
+            return await handler(*args, **kwargs)
+        except HTTPException as exc:
+            request = kwargs.get("request")
+            owner = getattr(request.state, "tool_audit_owner", None) if request else None
+            table = os.environ.get("WEBHOOK_EVENTS_TABLE")
+            if owner and table and exc.status_code in {403, 429, 503}:
+                code = DENIAL_CODES.get(exc.detail) if isinstance(exc.detail, str) else None
+                code = code or ("service_unavailable" if exc.status_code == 503 else "access_refused")
+                try:
+                    await run_in_threadpool(ActivityService(table_name=table).record_tool_denial, **owner, denial_code=code)
+                except Exception:
+                    logging.getLogger(__name__).warning("Tool denial activity could not be saved")
+            raise
+
+    return wrapped
 
 
 class ToolsAuthorizationBody(BaseModel):
@@ -388,6 +418,7 @@ async def _record_tools_outcome(body: ToolOutcomeBody):
 
 
 @router.post("/tools/authorize")
+@audit_tool_denials
 @contract_errors
 async def tools_authorize(
     body: ToolsAuthorizationBody,
@@ -450,6 +481,16 @@ async def tools_authorize(
         if user is None or user.user_kind != "human" or user.is_shadow or not user.team_id:
             raise HTTPException(403, "tool authority refused")
         team_id = user.team_id
+
+    if body.action == "call":
+        request.state.tool_audit_owner = {
+            "tenant_id": tenant_id,
+            "user_id": human_id,
+            "team_id": team_id,
+            "run_id": run_id,
+            "tool": body.tool,
+            "request_id": str(body.request_id) if body.request_id else None,
+        }
 
     async def check_native_designation(*, permit_native=False):
         subject = (getattr(context, "_authenticated_subject_id", None) or context.user_id) if bearer else getattr(user, "cognito_sub", None)

@@ -70,3 +70,48 @@
   .my-tools-filters { gap: 4px; }
 }
 @media (prefers-reduced-motion: reduce) { .my-tool-switch > span::after { transition: none; } }
+
+.my-tools-views { display: flex; gap: 24px; border-bottom: 1px solid var(--tools-line); margin-bottom: 26px; }
+.my-tools-views a { padding: 10px 2px; color: var(--tools-muted); font-size: 14px; border-bottom: 2px solid transparent; }
+.my-tools-views a[aria-current=page] { color: #235dcc; border-bottom-color: #3269c8; font-weight: 600; }
+.dark .my-tools-views a[aria-current=page] { color: #94baff; }
+.my-tool-activity-link { display: inline-block; margin-top: 14px; font-size: 12px; color: #235dcc; }
+.dark .my-tool-activity-link { color: #94baff; }
+.tool-activity-heading { display: flex; gap: 16px; justify-content: space-between; align-items: center; margin-bottom: 18px; }
+.tool-activity-heading h2 { font-size: 19px; font-weight: 650; }
+.tool-activity-heading p, .tool-activity-muted { color: var(--tools-muted); font-size: 13px; }
+.tool-activity-heading label, .tool-activity-filters label { display: flex; flex-direction: column; gap: 6px; min-width: 0; font-size: 12px; color: var(--tools-muted); }
+.tool-activity-filters { display: grid; grid-template-columns: 1.4fr 1fr 1fr 1fr 1fr auto; align-items: end; gap: 10px; margin-bottom: 24px; }
+.my-tools :is(select, .tool-activity-filters input) { width: 100%; min-width: 0; border: 1px solid var(--tools-line); border-radius: 8px; background: var(--tools-card); color: inherit; padding: 9px 10px; font-size: 13px; }
+.my-tools select:focus-visible { outline: 3px solid #629bf3; outline-offset: 3px; }
+.tool-activity-table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 12px; }
+.tool-activity-table th { color: var(--tools-muted); text-align: left; font-weight: 500; padding: 10px 8px; border-bottom: 1px solid var(--tools-line); }
+.tool-activity-table td { vertical-align: top; padding: 16px 8px; border-bottom: 1px solid var(--tools-line); overflow-wrap: anywhere; }
+.tool-activity-table th:nth-child(2) { width: 19%; }
+.tool-activity-table th:last-child { width: 23%; }
+.tool-activity-table small { display: block; font-size: 11px; color: var(--tools-muted); margin-top: 5px; }
+.tool-activity-table a { color: #235dcc; }
+.dark .tool-activity-table a { color: #94baff; }
+.tool-activity-table summary { cursor: pointer; color: var(--tools-muted); }
+.tool-activity-table details p { margin: 10px 0; }
+.tool-activity-table dt { color: var(--tools-muted); margin-top: 8px; }
+.tool-activity-table dd { font-family: monospace; font-size: 11px; }
+.tool-activity-outcome { display: inline-block; padding: 4px 7px; border-radius: 6px; background: #eff2f6; color: #526075; font-size: 11px; }
+.tool-activity-succeeded { background: #e9f6ee; color: #26713d; }
+.tool-activity-failed { background: #fff0ed; color: #983c30; }
+.tool-activity-denied { background: #fff3d9; color: #805711; }
+.dark .tool-activity-outcome { background: #2b384b; color: #c2ccda; }
+.dark .tool-activity-succeeded { background: #193e2f; color: #a4e3b6; }
+.dark .tool-activity-failed { background: #472720; color: #ffd0c8; }
+.dark .tool-activity-denied { background: #483c21; color: #f3d58e; }
+.tool-activity-more { display: block; margin: 22px auto; }
+@media (max-width: 1000px) { .tool-activity-filters { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 720px) {
+  .tool-activity-heading { align-items: stretch; flex-direction: column; }
+  .tool-activity-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tool-activity-table, .tool-activity-table tbody, .tool-activity-table tr, .tool-activity-table td { display: block; width: 100%; }
+  .tool-activity-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .tool-activity-table tr { border: 1px solid var(--tools-line); background: var(--tools-card); border-radius: 12px; padding: 12px; margin-bottom: 12px; }
+  .tool-activity-table td { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 8px; padding: 7px 0; border: none; }
+  .tool-activity-table td::before { content: attr(data-label); color: var(--tools-muted); grid-column: 1; grid-row: 1 / 5; }
+}

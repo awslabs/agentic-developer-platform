@@ -24,3 +24,40 @@ write. Tool details show the technical name when needed for troubleshooting.
 
 This page uses the existing owner access and consent APIs; it does not execute
 tools or modify organization entitlements when opened.
+
+## Tool activity
+
+Open the **Activity** tab to inspect recorded calls, or choose **View activity**
+on a tool card. Filter by tool, agent run ID, outcome and date range. The initial
+view covers seven calendar days. Dates filter UTC days; displayed timestamps use
+your browser's local time zone. **Load more activity** continues through older
+records, including when a filtered page has no matches.
+
+| Outcome | Meaning |
+| --- | --- |
+| Authorized | Permission was granted, but no execution outcome was recorded. |
+| Succeeded | The tool reported successful completion. |
+| Failed | The tool reported a failure. |
+| Outcome unknown | Completion could not be confirmed; the operation may have run. |
+| Not permitted | Authorization was refused or unavailable. Expand the row for the reason. |
+
+Costs are labeled **Estimated** or **Settled**. Missing cost is **Not reported**,
+not zero. **Inspect** shows safe reasons and request, receipt, execution and task
+references. Agent run links open the existing Activity detail view. Tool inputs,
+outputs, credentials and raw provider errors are excluded from this view.
+
+Users see calls attributed to them in the selected organization. Users with
+`activity:read_all` can select **Organization activity** for that organization.
+The server enforces both boundaries; query parameters cannot select another
+user or organization. History failures show an error rather than an empty log.
+
+The implementation reuses the Activity table and its user/tenant indexes through
+`GET /me/tool-calls` and `GET /admin/tool-calls`. Authenticated tool-authorization
+refusals are recorded prospectively; older refusals and requests rejected before
+ADP verifies ownership are not backfilled. Execution outcomes are shown only when
+reported by the tool path. Calls made outside ADP are not part of this history.
+
+Existing installations also need the bootstrap facade policy to allow the exact
+`POST /internal/v1/tools/outcome` endpoint. The bootstrap state owner applies that
+Terraform change; a gateway or frontend code deployment does not update it.
+Verify a fresh successful tool call appears as **Succeeded** after rollout.

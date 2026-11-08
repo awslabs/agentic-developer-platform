@@ -81,10 +81,11 @@ describe('skipReasonLabel', () => {
 });
 
 describe('isNonRunStatus', () => {
-  it('is true for the three statuses that mean "nothing ran"', () => {
+  it('is true for statuses that mean "nothing ran"', () => {
     expect(isNonRunStatus('no_op')).toBe(true);
     expect(isNonRunStatus('blocked')).toBe(true);
     expect(isNonRunStatus('skipped')).toBe(true);
+    expect(isNonRunStatus('tool_denied')).toBe(true);
   });
 
   it('is false for statuses that represent a real run', () => {
@@ -113,6 +114,6 @@ describe('NON_RUN_STATUSES', () => {
   it('matches the backend list minus webhook_received', () => {
     // The backend's NON_TRIGGERING_STATUSES is this set plus webhook_received;
     // AgentActivity composes the two so they cannot drift.
-    expect([...NON_RUN_STATUSES].sort()).toEqual(['blocked', 'no_op', 'skipped']);
+    expect([...NON_RUN_STATUSES].sort()).toEqual(['blocked', 'no_op', 'skipped', 'tool_denied']);
   });
 });

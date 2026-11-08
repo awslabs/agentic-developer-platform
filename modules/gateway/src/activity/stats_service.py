@@ -83,7 +83,7 @@ _TERMINAL_STATUSES = OBSERVED_TERMINAL_STATUSES
 _ACTIVE_STALENESS_HOURS = ACTIVE_STALENESS_HOURS
 
 # Statuses to exclude from stats (same as Issue #1658)
-_NON_TRIGGERING_STATUSES = {"no_op", "webhook_received"}
+_NON_TRIGGERING_STATUSES = {"no_op", "webhook_received", "tool_denied"}
 
 # Cache TTL in seconds
 _CACHE_TTL_SECONDS = 60
