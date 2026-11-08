@@ -181,12 +181,20 @@ def approved_reader(manifest, plan, bindings, request=_github, *, phase="pilot")
                             "artifact": "devlake-s01-ac02-{run_id}-{run_attempt}"}):
                     raise ValueError("S01 baseline provider fixtures require their protected native source workflow")
                 if "S10-AC-01" in matching and (
-                        document.get("observer") == "independent-jenkins-execution-source" or
+                        document.get("observer") in ("independent-jenkins-execution-source",
+                                                     "independent-two-provider-execution-source") or
                         "discovery_execution" in document["observations"]) and (
                         {key: value for key, value in bindings["S10-AC-01"].items() if key != "dispatch_revision"} != {
                             "workflow": ".github/workflows/devlake-poc-provider-fixture-source.yml", "job": "observe",
                             "artifact": "devlake-s10-ac01-{run_id}-{run_attempt}"}):
                     raise ValueError("S10 execution prerequisite requires its protected source workflow")
+                if "S14-AC-01" in matching and (
+                        document.get("observer") == "independent-seven-provider-profile-source" or
+                        "provider_profile" in document["observations"]) and (
+                        {key: value for key, value in bindings["S14-AC-01"].items() if key != "dispatch_revision"} != {
+                            "workflow": ".github/workflows/devlake-poc-provider-fixture-source.yml", "job": "observe",
+                            "artifact": "devlake-s14-ac01-{run_id}-{run_attempt}"}):
+                    raise ValueError("S14 provider/Profile result requires its protected source workflow")
                 if "S08-AC-03" in matching and document.get("observer") == "independent-cleanup-source" and (
                         {key: value for key, value in bindings["S08-AC-03"].items()
                          if key != "dispatch_revision"} != {

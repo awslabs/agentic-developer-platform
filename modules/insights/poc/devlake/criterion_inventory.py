@@ -58,6 +58,31 @@ S01_PARTIAL_PROVIDER_CONTRACT = {
     "partial_consumer": "modules/insights/poc/devlake/verify_campaign.py",
 }
 
+S10_EXECUTION_CONTRACT = {
+    "source_workflow": ".github/workflows/devlake-poc-provider-fixture-source.yml",
+    "source_producer": "modules/insights/poc/devlake/provider_fixture_source.py",
+    "native_reader": "modules/insights/poc/devlake/provider_profile_source.py",
+    "image_inspector": "modules/insights/poc/devlake/publish.py",
+    "go_connector": "modules/connectors/devlake/cmd/connector-api/main.go",
+    "go_provider": "modules/connectors/devlake/providers/discovery.go",
+    "gateway_execution": "modules/gateway/src/product_onboarding/discovery_evidence.py",
+    "gateway_binding": "modules/gateway/src/internal/profile_discovery_authority.py",
+    "artifact_reader": "modules/insights/poc/devlake/source_reader.py",
+    "pilot_consumer": "modules/insights/poc/devlake/verify_campaign.py",
+    "closure_consumer": "modules/insights/poc/devlake/verify_campaign.py",
+}
+
+S14_PROFILE_CONTRACT = {
+    "source_workflow": ".github/workflows/devlake-poc-provider-fixture-source.yml",
+    "source_producer": "modules/insights/poc/devlake/provider_fixture_source.py",
+    "native_reader": "modules/insights/poc/devlake/provider_profile_source.py",
+    "profile_oracle": "modules/insights/poc/devlake/provider_evidence.py",
+    "go_provider": "modules/connectors/devlake/providers/discovery.go",
+    "artifact_reader": "modules/insights/poc/devlake/source_reader.py",
+    "pilot_consumer": "modules/insights/poc/devlake/verify_campaign.py",
+    "closure_consumer": "modules/insights/poc/devlake/verify_campaign.py",
+}
+
 S09_PUBLICATION_CONTRACT = {
     "source_workflow": ".github/workflows/devlake-poc-infrastructure-source.yml",
     "source_producer": "modules/insights/poc/devlake/infrastructure_source.py",
@@ -218,6 +243,8 @@ def inventory(mapping, revision, digest):
                 "controlled_source_contract": (
                     definition_contract if protected_definition else
                     S07_OPERATING_CONTRACT if protected_operating else
+                    S10_EXECUTION_CONTRACT if row["criterion_id"] == "S10-AC-01" else
+                    S14_PROFILE_CONTRACT if row["criterion_id"] == "S14-AC-01" else
                     S09_BUILD_CONTRACT if row["criterion_id"] == "S09-AC-01" else
                     S09_PUBLICATION_CONTRACT if protected_publication else
                     S12_POLICY_CONTRACT if protected_policy else
@@ -333,7 +360,9 @@ def pinned_inventory(repository=REPOSITORY, run=subprocess.run):
                             ("controlled operating", S07_OPERATING_CONTRACT),
                             ("controlled cleanup", S08_CLEANUP_CONTRACT),
                             ("controlled policy realms", S12_POLICY_CONTRACT),
-                            ("controlled publication", S09_PUBLICATION_CONTRACT)):
+                            ("controlled publication", S09_PUBLICATION_CONTRACT),
+                            ("controlled two-provider execution", S10_EXECUTION_CONTRACT),
+                            ("controlled seven-provider Profile", S14_PROFILE_CONTRACT)):
         for path in contract.values():
             try:
                 local = (repository / path).read_bytes()

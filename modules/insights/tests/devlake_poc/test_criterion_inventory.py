@@ -123,6 +123,8 @@ class CriterionInventoryTests(unittest.TestCase):
                     (self.module.S01_EVALUATION_CONTRACT if entry["criterion_id"] == "S01-AC-01" else
                      self.module.S01_MEASUREMENT_CONTRACT if entry["criterion_id"] == "S01-AC-03" else
                      self.module.S07_OPERATING_CONTRACT if entry["criterion_id"] == "S07-AC-01" else
+                     self.module.S10_EXECUTION_CONTRACT if entry["criterion_id"] == "S10-AC-01" else
+                     self.module.S14_PROFILE_CONTRACT if entry["criterion_id"] == "S14-AC-01" else
                      self.module.S09_BUILD_CONTRACT if entry["criterion_id"] == "S09-AC-01" else
                      self.module.S09_PUBLICATION_CONTRACT if entry["criterion_id"] == "S09-AC-02" else
                      self.module.S12_POLICY_CONTRACT if entry["criterion_id"] in ("S12-AC-01", "S12-AC-02", "S12-AC-03") else
@@ -194,6 +196,41 @@ class CriterionInventoryTests(unittest.TestCase):
                 self.assertIsNone(entries[criterion_id]["offline_producer"])
         self.assertIsNotNone(entries["S09-AC-01"]["offline_producer"])
         self.assertIsNotNone(entries["S08-AC-03"]["offline_producer"])
+
+    def test_two_provider_and_profile_contracts_do_not_claim_live_qualification(self):
+        report = self.module.pinned_inventory()
+        rows = {row["criterion_id"]: row for row in report["criteria"]}
+        for criterion_id, contract in (("S10-AC-01", self.module.S10_EXECUTION_CONTRACT),
+                                       ("S14-AC-01", self.module.S14_PROFILE_CONTRACT)):
+            with self.subTest(criterion_id=criterion_id):
+                row = rows[criterion_id]
+                self.assertEqual(row["scenario_id"], "SCN-01")
+                self.assertEqual(row["scenario_reference"], next(original["scenario_reference"]
+                                 for original in self.mapping["criteria"] if original["criterion_id"] == criterion_id))
+                self.assertEqual(row["controlled_source_contract"], contract)
+                self.assertEqual(row["missing_pilot_links"],
+                                 ["live_producer", "independent_live_oracle", "pilot_consumer"])
+                self.assertEqual(row["missing_closure_links"],
+                                 ["live_producer", "independent_live_oracle", "closure_consumer"])
+                self.assertIn(criterion_id, report["missing_pilot"])
+                self.assertIn(criterion_id, report["missing_closure"])
+                self.assertTrue(all((ROOT / path).is_file() for path in contract.values()))
+        self.assertIsNone(rows["S14-AC-02"]["controlled_source_contract"])
+        self.assertIsNone(rows["S10-AC-02"]["controlled_source_contract"])
+        self.assertEqual(report["status"], "incomplete")
+
+    def test_execution_and_profile_contracts_refuse_changed_sources(self):
+        for label, path in (("controlled two-provider execution", self.module.S10_EXECUTION_CONTRACT["gateway_binding"]),
+                            ("controlled seven-provider Profile", self.module.S14_PROFILE_CONTRACT["profile_oracle"])):
+            def run(arguments, **kwargs):
+                if arguments[1:] == ["show", f"HEAD:{path}"]:
+                    return subprocess.CompletedProcess(arguments, 0, stdout=b"changed")
+                kwargs.pop("check")
+                return subprocess.run(arguments, check=False, **kwargs)
+
+            with self.subTest(path=path), self.assertRaisesRegex(
+                    ValueError, f"{label} source differs from pinned checkout"):
+                self.module.pinned_inventory(run=run)
 
     def test_controlled_build_contract_refuses_changed_or_absent_source(self):
         for path in self.module.S09_BUILD_CONTRACT.values():

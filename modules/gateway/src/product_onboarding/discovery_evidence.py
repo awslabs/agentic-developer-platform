@@ -12,10 +12,16 @@ MAX_BYTES = 128 * 1024
 RECEIPT_BYTES = 1024 * 1024
 FUNCTIONS = {
     "jenkins": "github.com/apache/devlake/plugins/jenkins/api.ADPListRemoteScopes",
+    "argocd": "github.com/apache/devlake/plugins/argocd/api.ADPListRemoteScopes",
     "github": "profileBroker.read/native-projection",
     "jira": "profileBroker.read/native-projection",
 }
-ACTIONS = {"jenkins": "jenkins.job.read", "github": "github.installation.repositories", "jira": "jira.project.boards"}
+ACTIONS = {
+    "jenkins": "jenkins.job.read",
+    "argocd": "argocd.application.read",
+    "github": "github.installation.repositories",
+    "jira": "jira.project.boards",
+}
 
 
 def encoded(value):

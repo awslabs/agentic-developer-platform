@@ -228,6 +228,8 @@ async def read_profile_provider_page(body: ProviderPageWork, request: Request, d
         )
     ):
         _refuse()
+    if work["provider"] == "argocd":
+        await record_broker(db, work, data)
     return {"contract_version": 1, "work": work, "data": data, "headers": headers}
 
 

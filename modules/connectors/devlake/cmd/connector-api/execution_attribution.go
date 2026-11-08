@@ -57,6 +57,8 @@ func attribution(input profileJob) *executionAttribution {
 	function := "profileBroker.read/native-projection"
 	if input.Provider == "jenkins" {
 		function = "github.com/apache/devlake/plugins/jenkins/api.ADPListRemoteScopes"
+	} else if input.Provider == "argocd" {
+		function = "github.com/apache/devlake/plugins/argocd/api.ADPListRemoteScopes"
 	}
 	digest := sha256.Sum256(sourceManifest)
 	return &executionAttribution{Request: input, CustomizationCommit: manifest.CustomizationCommit,

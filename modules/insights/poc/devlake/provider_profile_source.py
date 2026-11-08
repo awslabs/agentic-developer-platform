@@ -511,18 +511,45 @@ def collect_campaign(config, manifest, revision, read=None, selection=None):
 
 
 def collect_execution(config, manifest, read=None, image_inspect=None):
-    """Read the bounded Jenkins prerequisite, never complete S10 acceptance.
+    """Read independently authorized Go executions against one pinned OCI layout."""
+    from verify_campaign import _pilot_pins
 
-    Native provider readback is independent of the recorded Go page. The image
-    must be the immutable OCI layout inspected by the existing publisher.
-    """
+    connections = config.get("connections")
+    if connections is None:
+        measurement, _ = _collect_execution_one(config, manifest, read, image_inspect, "jenkins")
+        return measurement
+    if (not isinstance(connections, list) or len(connections) != 2 or
+            not all(isinstance(connection, dict) for connection in connections)):
+        raise ValueError("S10 requires exactly two selected connections")
+    observed = {}
+    identities = []
+    for provider, connection in zip(("jenkins", "argocd"), connections):
+        if set(connection) != {"gateway", provider}:
+            raise ValueError("S10 provider selection differs from the two pinned connections")
+        measured, identity = _collect_execution_one(
+            {**config, **connection}, manifest, read, image_inspect, provider)
+        observed[provider] = {**measured, "identity_sha256": {
+            field: hashlib.sha256(str(value).encode()).hexdigest()
+            for field, value in identity.items() if field != "scope"}}
+        identities.append(identity)
+    for field in ("operation_id", "binding_id", "connection_id"):
+        if identities[0][field] == identities[1][field]:
+            raise ValueError("S10 connections and operations must remain independent")
+    if identities[0]["scope"] != identities[1]["scope"]:
+        raise ValueError("S10 operations differ from the selected Product scope")
+    return {**_pilot_pins(manifest), "scope": "two-provider-execution-measurement",
+            "observations": observed}
+
+
+def _collect_execution_one(config, manifest, read, image_inspect, provider):
+    """Compare the Go page, current broker, Product operation and native readback."""
     import publish
     from verify_campaign import _instant, _pilot_pins
 
     pins = _pilot_pins(manifest)
     read = read or read_json
     hosts = config.get("allowed_hosts")
-    gateway, native, image = (config.get(key) for key in ("gateway", "jenkins", "image"))
+    gateway, native, image = (config.get(key) for key in ("gateway", provider, "image"))
     if (config.get("source_revision") != pins["source_revision"] or
             not isinstance(hosts, list) or not hosts or
             not all(isinstance(part, dict) for part in (gateway, native, image))):
@@ -536,15 +563,24 @@ def collect_execution(config, manifest, read=None, image_inspect=None):
     if parsed.query or not parsed.path.endswith("/products/" + gateway["product_id"] + "/projects/" + gateway["project_id"]):
         raise ValueError("execution source Product scope differs")
     validate_access(native.get("url"), native.get("authorization"), hosts)
-    name, namespace = native.get("full_name"), native.get("namespace")
-    if (not isinstance(name, str) or not name or len(name) > 512 or
-            any(part in ("", ".", "..") for part in name.split("/")) or
-            namespace != (name.rpartition("/")[0] or "/")):
-        raise ValueError("execution source Jenkins selection is missing")
+    namespace = native.get("namespace")
+    name = native.get("full_name") if provider == "jenkins" else native.get("name")
+    if not isinstance(name, str) or not name or len(name) > 512 or not isinstance(namespace, str):
+        raise ValueError("execution source native selection is missing")
     provider_url = urlsplit(native["url"])
-    job_path = "/" + "/".join("job/" + quote(part, safe="") for part in name.split("/")) + "/api/json"
-    if not provider_url.path.endswith(job_path) or provider_url.query:
-        raise ValueError("execution source native read is not the selected Jenkins job")
+    if provider == "jenkins":
+        job_path = "/" + "/".join("job/" + quote(part, safe="") for part in name.split("/")) + "/api/json"
+        if (any(part in ("", ".", "..") for part in name.split("/")) or
+                namespace != (name.rpartition("/")[0] or "/") or
+                not provider_url.path.endswith(job_path) or provider_url.query):
+            raise ValueError("execution source native read is not the selected Jenkins job")
+    else:
+        parts = namespace.split("/")
+        if (len(parts) != 2 or any(not re.fullmatch(r"[A-Za-z0-9_-]{1,255}", part) for part in parts) or
+                not re.fullmatch(r"[A-Za-z0-9_-]{1,255}", name) or
+                not provider_url.path.endswith("/applications/" + quote(name, safe="")) or
+                provider_url.query != urlencode({"project": parts[0], "appNamespace": parts[1]})):
+            raise ValueError("execution source native read is not the selected Argo CD application")
     layout = Path(image.get("layout") or "")
     if not layout.is_absolute() or layout.is_symlink():
         raise ValueError("execution source requires the independently retained OCI layout")
@@ -564,7 +600,8 @@ def collect_execution(config, manifest, read=None, image_inspect=None):
     evidence = observe(evidence_url, gateway["authorization"])
     operation = observe(operation_url, gateway["authorization"])
     bindings = observe(bindings_url, gateway["authorization"])
-    upstream = observe(native["url"] + "?tree=fullName%2Cname%2C_class", native["authorization"])
+    native_read_url = native["url"] + "?tree=fullName%2Cname%2C_class" if provider == "jenkins" else native["url"]
+    upstream = observe(native_read_url, native["authorization"])
     if (not isinstance(evidence, dict) or evidence.get("schema_version") != "profile-discovery-execution/1" or
             any(evidence.get(key) != gateway[key] for key in keys[:-1]) or
             not isinstance(evidence.get("pages"), list) or len(evidence["pages"]) != 1 or
@@ -574,9 +611,13 @@ def collect_execution(config, manifest, read=None, image_inspect=None):
             operation.get("coverage") != "complete" or operation.get("cursor") or
             not isinstance(bindings, dict) or bindings.get("next_cursor") is not None or
             not isinstance(bindings.get("items"), list) or len(bindings["items"]) > 100 or
-            not isinstance(upstream, dict) or upstream.get("fullName") != name or
-            upstream.get("name") != name.rsplit("/", 1)[-1] or upstream.get("_class") not in
-            ("hudson.model.FreeStyleProject", "org.jenkinsci.plugins.workflow.job.WorkflowJob")):
+            not isinstance(upstream, dict) or
+            (provider == "jenkins" and (upstream.get("fullName") != name or
+             upstream.get("name") != name.rsplit("/", 1)[-1] or upstream.get("_class") not in
+             ("hudson.model.FreeStyleProject", "org.jenkinsci.plugins.workflow.job.WorkflowJob"))) or
+            (provider == "argocd" and (upstream.get("metadata", {}).get("name") != name or
+             upstream.get("metadata", {}).get("namespace") != namespace.split("/")[1] or
+             upstream.get("spec", {}).get("project") != namespace.split("/")[0]))):
         raise ValueError("execution source readback differs from pinned operation or native job")
     if _instant(evidence.get("expires_at")) <= datetime.now(timezone.utc):
         raise ValueError("execution source readback has expired")
@@ -589,34 +630,47 @@ def collect_execution(config, manifest, read=None, image_inspect=None):
     request, work = runtime.get("request"), broker.get("work")
     selection = binding.get("selection")
     if (not isinstance(request, dict) or not isinstance(work, dict) or not isinstance(selection, dict) or
-            any(request.get(key) != gateway[key] for key in keys) or request.get("provider") != "jenkins" or
+            any(request.get(key) != gateway[key] for key in keys) or request.get("provider") != provider or
             not request.get("attempt_id") or request.get("cursor") != "" or request.get("limit") != 100 or
             any(work.get(key) != value for key, value in request.items()) or
             binding.get("status") != "healthy" or binding.get("project_id") != gateway["project_id"] or
             binding.get("generation") != work.get("binding_generation") or
-            selection.get("provider") != "jenkins" or selection.get("kind") != "ci_job" or
+            selection.get("provider") != provider or selection.get("kind") != DESTINATIONS[provider][2] or
             selection.get("namespace") != namespace or selection.get("native_id") != name or
             selection.get("connection_ref") != {"kind": "credential", "id": work.get("connection_id")} or
-            work.get("installation") is not False or work.get("namespace") != namespace or
-            runtime.get("provider_function") != "github.com/apache/devlake/plugins/jenkins/api.ADPListRemoteScopes" or
+            work.get("installation") is not False or
+            work.get("namespace") != namespace or
+            runtime.get("provider_function") !=
+            f"github.com/apache/devlake/plugins/{provider}/api.ADPListRemoteScopes" or
             any(runtime.get(key) != inspected.get(key) for key in
                 ("customization_commit", "source_manifest_sha256", "executable_sha256")) or
-            broker.get("action") != "jenkins.job.read"):
+            broker.get("action") != ("jenkins.job.read" if provider == "jenkins" else "argocd.application.read")):
         raise ValueError("execution source authority, selected image or executed function differs")
     def canonical(value):
         return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
-    native_data = {key: upstream[key] for key in ("fullName", "name", "_class")}
-    if broker.get("response_sha256") != hashlib.sha256(canonical({"jobs": [native_data]})).hexdigest():
+    native_data = ({key: upstream[key] for key in ("fullName", "name", "_class")}
+                   if provider == "jenkins" else upstream)
+    envelope = {"jobs": [native_data]} if provider == "jenkins" else {"items": [native_data]}
+    if broker.get("response_sha256") != hashlib.sha256(canonical(envelope)).hexdigest():
         raise ValueError("execution broker result differs from independent native readback")
     items = output.get("items")
     resources = operation.get("resources")
-    expected = {"kind": "ci_job", "namespace": namespace, "native_id": name,
-                "name": upstream["name"], "full_name": name, "provenance": "observation_only",
-                "source_revision": "observation-sha256:" + hashlib.sha256(
-                    "\0".join(("ci_job", namespace, name, upstream["name"], name)).encode()).hexdigest()}
+    display = upstream["name"] if provider == "jenkins" else name
+    kind = DESTINATIONS[provider][2]
+    fields = [kind, namespace, name, display]
+    if provider == "jenkins":
+        fields.append(name)
+    expected = {"kind": kind, "namespace": namespace, "native_id": name,
+                "name": display, "provenance": "observation_only",
+                "source_revision": "observation-sha256:" + hashlib.sha256("\0".join(fields).encode()).hexdigest()}
+    if provider == "jenkins":
+        expected["full_name"] = name
     if (output.get("contract_version") != 1 or output.get("coverage") != "complete" or output.get("next_cursor") != "" or
             not isinstance(items, list) or len(items) != 1 or
             not isinstance(resources, list) or len(resources) != 1 or
+            not isinstance(items[0], dict) or not isinstance(resources[0], dict) or
+            set(items[0]) - (set(expected) | {"observed_at", "upstream_revision"}) or
+            set(resources[0]) - (set(expected) | {"observed_at", "binding_id"}) or
             any(items[0].get(key) != value or resources[0].get(key) != value for key, value in expected.items()) or
             resources[0].get("binding_id") != gateway["binding_id"]):
         raise ValueError("actual Go page and admitted result differ from independent native job")
@@ -624,12 +678,17 @@ def collect_execution(config, manifest, read=None, image_inspect=None):
         confirmation, confirmed_sha = read(url, authorization, hosts)
         if confirmation != original or confirmed_sha != sha:
             raise ValueError("execution readback changed during collection")
-    return {**pins, "scope": "partial-jenkins-execution-measurement", "image": inspected,
-            "provider_function": runtime["provider_function"],
-            "execution_sha256": hashlib.sha256(canonical(evidence)).hexdigest(),
-            "operation_sha256": hashlib.sha256(canonical(operation)).hexdigest(),
-            "native_sha256": hashlib.sha256(canonical(native_data)).hexdigest(),
-            "bindings_sha256": hashlib.sha256(canonical(bindings)).hexdigest()}
+    measured = {**pins, "scope": "partial-jenkins-execution-measurement" if provider == "jenkins"
+                else "partial-argocd-execution-measurement", "image": inspected,
+                "provider_function": runtime["provider_function"],
+                "execution_sha256": hashlib.sha256(canonical(evidence)).hexdigest(),
+                "operation_sha256": hashlib.sha256(canonical(operation)).hexdigest(),
+                "native_sha256": hashlib.sha256(canonical(native_data)).hexdigest(),
+                "bindings_sha256": hashlib.sha256(canonical(bindings)).hexdigest()}
+    identity = {"scope": tuple(gateway[key] for key in keys[:3]),
+                "operation_id": gateway["operation_id"], "binding_id": gateway["binding_id"],
+                "connection_id": work["connection_id"]}
+    return measured, identity
 
 
 def main(argv=None):
