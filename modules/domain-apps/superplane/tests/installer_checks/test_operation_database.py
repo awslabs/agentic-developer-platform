@@ -86,9 +86,73 @@ def test_missing_or_unreviewed_paid_image_refuses(inputs, tmp_path):
         preparation_plan(installer, "superplane_operations")
 
 
+@pytest.mark.parametrize("generation", ["", "../old", "a/b", "UPPER", "a" * 64, 1])
+def test_secret_generation_cannot_escape_app_namespace(inputs, tmp_path, generation):
+    installer = OperationInstaller(*inputs, tmp_path, control_plane_only=True)
+    with pytest.raises(Refusal, match="Secret generation"):
+        preparation_plan(
+            installer, "superplane_operations", secret_generation=generation
+        )
+
+
+def test_fresh_secret_family_preserves_database_authority(inputs, tmp_path):
+    installer = OperationInstaller(*inputs, tmp_path, control_plane_only=True)
+    original = preparation_plan(installer, "superplane_operations")
+    fresh = preparation_plan(
+        installer, "superplane_operations", secret_generation="rebuilt-20261108"
+    )
+    prefix = f"adp/{inputs[0]['environment']}/superplane"
+    for kind, original_name in original["secrets"].items():
+        assert original_name == f"{prefix}/{kind}-database"
+        assert fresh["secrets"][kind] == (f"{prefix}/rebuilt-20261108/{kind}-database")
+    assert digest(original) != digest(fresh)
+    assert original["marker"] != fresh["marker"]
+    assert fresh == preparation_plan(
+        installer, "superplane_operations", secret_generation="rebuilt-20261108"
+    )
+    assert (
+        fresh["marker"]
+        != preparation_plan(
+            installer, "superplane_operations", secret_generation="another-rebuild"
+        )["marker"]
+    )
+    assert {k: v for k, v in original.items() if k not in {"secrets", "marker"}} == {
+        k: v for k, v in fresh.items() if k not in {"secrets", "marker"}
+    }
+
+
+def test_resume_cannot_change_secret_generation(inputs, tmp_path, capsys):
+    environment, release = inputs
+    env_path, lock_path = tmp_path / "environment.yaml", tmp_path / "release.yaml"
+    env_path.write_text(yaml.safe_dump(environment))
+    lock_path.write_text(yaml.safe_dump(release))
+    output = tmp_path / "plan"
+    args = [
+        "--environment",
+        str(env_path),
+        "--release-lock",
+        str(lock_path),
+        "--output",
+        str(output),
+        "--schema",
+        "superplane_operations",
+    ]
+    selection = ["--secret-generation", "rebuilt-20261108"]
+    assert main([*args, *selection]) == 0
+    capsys.readouterr()
+    before = (output / "receipt.json").read_bytes()
+    assert main([*args, "--resume"]) == 2
+    assert json.loads(capsys.readouterr().out)["status"] == "refused"
+    assert (output / "receipt.json").read_bytes() == before
+    assert main([*args, "--resume", "--secret-generation", "different"]) == 2
+    assert (output / "receipt.json").read_bytes() == before
+    assert main([*args, *selection, "--resume"]) == 0
+
+
 def test_runtime_secret_projection_replay_and_conflict(inputs, tmp_path, monkeypatch):
     import base64
     from types import SimpleNamespace
+
     from installation.config import LABEL
     from installation.operation_database import project_runtime_secrets
 
