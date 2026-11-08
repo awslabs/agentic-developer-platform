@@ -118,6 +118,10 @@ def test_von_is_disabled_and_served_only_on_the_gpu_port():
     assert container["resources"]["limits"] == {"nvidia.com/gpu": 1}
     assert container["resources"]["requests"] == {"nvidia.com/gpu": 1}
     assert container["ports"] == [{"containerPort": 8000}]
+    # #9707: readiness is the serving port, so the reconciler's "ready 1/1" means von answers.
+    assert container["readinessProbe"]["tcpSocket"] == {"port": 8000}
+    assert container["startupProbe"]["tcpSocket"] == {"port": 8000}
+    assert container["startupProbe"]["failureThreshold"] * container["startupProbe"]["periodSeconds"] >= 600
     assert service["metadata"]["name"] == "von"
     assert service["metadata"]["namespace"] == namespace["metadata"]["name"]
     assert service["spec"]["type"] == "ClusterIP"
