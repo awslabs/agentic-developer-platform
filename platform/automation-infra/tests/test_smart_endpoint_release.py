@@ -101,7 +101,11 @@ def test_classifier_network_policy_is_admitted_only_in_its_shipped_shape():
     policy = yaml.safe_load((ROOT / "modules/smart-gateway/endpoint/k8s/von-networkpolicy.yaml").read_text())
 
     def admitted(candidate):
-        return bool(program.evaluate({"request": celpy.json_to_cel(request), "object": celpy.json_to_cel(candidate)}))
+        # failurePolicy: Fail — an evaluation error denies the request, exactly like a false result.
+        try:
+            return bool(program.evaluate({"request": celpy.json_to_cel(request), "object": celpy.json_to_cel(candidate)}))
+        except celpy.CELEvalError:
+            return False
 
     assert admitted(policy)
     for verb in ("get", "create", "patch"):

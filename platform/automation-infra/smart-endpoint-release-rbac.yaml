@@ -58,8 +58,9 @@ spec:
       message: Publication cannot mount secrets, use host access or start privileged containers.
     - expression: >-
         request.resource.resource != 'networkpolicies' ||
-        (object.spec.podSelector.matchLabels == {'app': 'von'} &&
-         object.spec.policyTypes == ['Ingress'] && !has(object.spec.egress) &&
+        (has(object.spec.podSelector.matchLabels) && object.spec.podSelector.matchLabels == {'app': 'von'} &&
+         has(object.spec.policyTypes) && object.spec.policyTypes == ['Ingress'] && !has(object.spec.egress) &&
+         has(object.spec.ingress) &&
          size(object.spec.ingress) == 1 && object.spec.ingress.all(rule,
            !has(rule.from) && rule.ports == [{'protocol': 'TCP', 'port': 8000}]))
       message: The classifier network policy may only admit TCP 8000 to von.
