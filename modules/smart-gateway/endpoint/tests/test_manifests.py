@@ -123,9 +123,26 @@ def test_von_is_disabled_and_served_only_on_the_gpu_port():
     assert container["resources"]["limits"] == {"nvidia.com/gpu": 1}
     assert container["resources"]["requests"] == {"nvidia.com/gpu": 1}
     assert container["ports"] == [{"containerPort": 8000}]
-    # #9707: readiness is the serving port, so the reconciler's "ready 1/1" means von answers.
-    assert container["readinessProbe"]["tcpSocket"] == {"port": 8000}
-    assert container["startupProbe"]["tcpSocket"] == {"port": 8000}
+    # #9707, #9718-readiness: "ready 1/1" must mean the classifier answers, not
+    # just that uvicorn is bound to the port -- von's own GET /health returns
+    # "ok" before the model is ever loaded, since VonEngine.get_instance() is
+    # lazy. Both probes must run a real POST /v1/systemone classification
+    # request, not a bare TCP/health check.
+    for probe_name in ("startupProbe", "readinessProbe"):
+        probe = container[probe_name]
+        command = probe["exec"]["command"]
+        assert command[0] == "python3" and command[1] == "-c"
+        script = command[2]
+        assert "/v1/systemone" in script
+        assert "POST" in script
+        assert "sys.exit(0 if resp.status == 200" in script
+        assert probe["timeoutSeconds"] >= 10
+    # The two probes share the same exec check (startupProbe carries the shared
+    # YAML anchor); only the failure budget differs, since startup legitimately
+    # tolerates the multi-minute cold weight load this same request also triggers.
+    assert container["startupProbe"]["exec"] == container["readinessProbe"]["exec"]
+    assert container["startupProbe"]["periodSeconds"] == container["readinessProbe"]["periodSeconds"]
+    assert container["startupProbe"]["failureThreshold"] > container["readinessProbe"]["failureThreshold"]
     assert container["startupProbe"]["failureThreshold"] * container["startupProbe"]["periodSeconds"] >= 600
     assert service["metadata"]["name"] == "von"
     assert service["metadata"]["namespace"] == namespace["metadata"]["name"]
