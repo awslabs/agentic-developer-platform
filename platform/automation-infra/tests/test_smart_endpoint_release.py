@@ -32,7 +32,8 @@ def test_workflow_can_apply_each_manifest_and_read_its_inputs():
     manifests = ROOT / "modules/smart-gateway/endpoint/k8s"
     resources = {"Deployment": ("apps", "deployments"), "ServiceAccount": ("", "serviceaccounts"),
                  "Service": ("", "services"), "Role": ("rbac.authorization.k8s.io", "roles"),
-                 "RoleBinding": ("rbac.authorization.k8s.io", "rolebindings"), "Namespace": ("", "namespaces")}
+                 "RoleBinding": ("rbac.authorization.k8s.io", "rolebindings"), "Namespace": ("", "namespaces"),
+                 "NetworkPolicy": ("networking.k8s.io", "networkpolicies")}
     for manifest in manifests.glob("*.yaml"):
         for document in yaml.safe_load_all(manifest.read_text()):
             group, resource = resources[document["kind"]]
@@ -82,3 +83,37 @@ def test_workflow_selects_the_dedicated_profile_and_a_session_covering_build_tim
     identity = next(step for step in deploy["steps"] if step.get("uses") == "./.github/actions/trusted-deployment")
     assert identity["with"]["duration_seconds"] == "10800"
     assert deploy["timeout-minutes"] * 60 <= int(identity["with"]["duration_seconds"])
+
+
+def test_classifier_network_policy_is_admitted_only_in_its_shipped_shape():
+    """#9709: the publisher may create the von ingress policy, but only TCP 8000 to von with no egress."""
+    import copy
+
+    import celpy
+
+    names = next(document for document in DOCUMENTS if document["kind"] == "ValidatingAdmissionPolicy"
+                 and document["metadata"]["name"] == "smart-endpoint-release-names")
+    expression = next(item["expression"] for item in names["spec"]["validations"] if "networkpolicies" in item["expression"])
+    environment = celpy.Environment()
+    program = environment.program(environment.compile(expression))
+    request = {"resource": {"resource": "networkpolicies", "group": "networking.k8s.io"}, "namespace": "smart-gateway",
+               "userInfo": {"groups": ["adp:smart-endpoint-release"]}}
+    policy = yaml.safe_load((ROOT / "modules/smart-gateway/endpoint/k8s/von-networkpolicy.yaml").read_text())
+
+    def admitted(candidate):
+        return bool(program.evaluate({"request": celpy.json_to_cel(request), "object": celpy.json_to_cel(candidate)}))
+
+    assert admitted(policy)
+    for verb in ("get", "create", "patch"):
+        assert allows("smart-gateway", verb, "networking.k8s.io", "networkpolicies", policy["metadata"]["name"])
+    extra_port = copy.deepcopy(policy)
+    extra_port["spec"]["ingress"][0]["ports"].append({"protocol": "TCP", "port": 22})
+    with_egress = copy.deepcopy(policy)
+    with_egress["spec"]["policyTypes"] = ["Ingress", "Egress"]
+    with_egress["spec"]["egress"] = [{}]
+    other_pods = copy.deepcopy(policy)
+    other_pods["spec"]["podSelector"] = {}
+    from_anywhere_named = copy.deepcopy(policy)
+    from_anywhere_named["spec"]["ingress"][0]["from"] = [{"namespaceSelector": {}}]
+    for candidate in (extra_port, with_egress, other_pods, from_anywhere_named):
+        assert not admitted(candidate)
