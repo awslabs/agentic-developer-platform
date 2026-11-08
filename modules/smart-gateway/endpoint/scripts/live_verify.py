@@ -15,7 +15,10 @@ MODULE = Path(__file__).resolve().parents[1]
 CLI = MODULE.parents[1] / "gateway/cli/adp"
 VON_URL = "http://von.smart-gateway.svc.cluster.local:8000/v1/systemone"
 STAGES = ("enable", "healthcheck", "routing", "accuracy", "disable")
-REQUESTED_MODEL = "claude-3.5-sonnet"
+# A current, cheap model that is not what the classifier picks for the routing query.
+# (claude-3.5-sonnet reached end of life on Bedrock and failed every opted-out call, #9707.)
+REQUESTED_MODEL = "claude-haiku-4-5"
+REQUESTED_FAMILY = "haiku"
 ROUTING_QUERY = "Plan a multi-release rewrite of authorization while keeping old and new policy decisions consistent."
 CHOICE = json.loads((MODULE / "eval/choice_schema.json").read_text())
 
@@ -108,17 +111,18 @@ def verify_routing(gateway_url, test_token):
         if preference.get("enabled") is not True:
             raise ValueError("test principal did not opt in")
         enabled = request_json(gateway_url + path, payload, test_token)["model"]
-        aliases = {"opus": "opus5", "sonnet": "sonnet5", "haiku": "haiku45"}
-        if (enabled == REQUESTED_MODEL or "claude-3-5-sonnet" in enabled
-                or enabled != aliases[expected_tier] and expected_tier not in enabled.lower()):
-            raise ValueError("enabled request did not invoke the classified model")
+        # The gateway echoes the invoked model's own id; the tier name is in it for every alias.
+        if expected_tier == REQUESTED_FAMILY:
+            raise ValueError("routing query classified as the requested family; routing is not observable")
+        if REQUESTED_FAMILY in enabled.lower() or expected_tier not in enabled.lower():
+            raise ValueError(f"enabled request did not invoke the classified model (got {enabled})")
     finally:
         preference = request_json(preference_url, {"persona_key": "claude-code", "enabled": False}, test_token, method="PUT")
         if preference.get("enabled") is not False:
             raise ValueError("test principal did not opt out")
     disabled = request_json(gateway_url + path, payload, test_token)["model"]
-    if disabled != REQUESTED_MODEL and "claude-3-5-sonnet" not in disabled:
-        raise ValueError("opted-out request did not invoke the requested model")
+    if REQUESTED_FAMILY not in disabled.lower():
+        raise ValueError(f"opted-out request did not invoke the requested model (got {disabled})")
     return {"classified_tier": expected_tier, "enabled_model": enabled, "opted_out_model": disabled}
 
 
