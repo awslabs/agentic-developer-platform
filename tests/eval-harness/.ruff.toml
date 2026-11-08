@@ -1,0 +1,14 @@
+# Lint scope for the software development evaluation harness (#9710).
+#
+# target-version = "py312" matches this repo's CI python-version (adp-ci.yml) and the
+# harness's own use of ExceptionGroup (stdlib since 3.11) in RoutedArm.cleanup() --
+# without it ruff's default target-version flags ExceptionGroup as an undefined name
+# (F821), which it is not at the Python version this code actually runs on.
+target-version = "py312"
+
+# eval_datasets/exercism_python_vendor/** is vendored verbatim from the upstream
+# Exercism Python track at a pinned commit (see eval_datasets/exercism_python.py's
+# module docstring and manifest.json). Reformatting it would diverge from that pinned
+# commit for no behavioral reason and make the vendoring harder to audit against
+# upstream. Its own harness tests (test_exercism_python.py) are what gates it, not lint.
+extend-exclude = ["eval_datasets/exercism_python_vendor"]
