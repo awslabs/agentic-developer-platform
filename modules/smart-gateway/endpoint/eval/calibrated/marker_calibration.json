@@ -17,7 +17,7 @@
     "order_invariance": "each option's logit is a function of (state, that option) only: cross-option attention blocked, per-option position ids reset to prefix length, sliding window computed from those ids; 0/111 flips on JevBench hard x 4 orderings"
   },
   "calibration_map": {
-    "bias": 1.7825,
+    "bias": 1.1016,
     "entropy": 0.0,
     "log_tokens": 0.0,
     "n_options": 0.0,
@@ -30,25 +30,25 @@
     "n": 27,
     "folds": 3,
     "cv_nll": {
-      "scalar": 0.7533,
-      "map": 1.8091
+      "scalar": 0.5594,
+      "map": 0.8386
     },
     "in_sample_nll": {
-      "raw_T1": 0.7668,
-      "scalar": 0.6687,
-      "map": 0.6448,
-      "shipped": 0.7287
+      "raw_T1": 0.5401,
+      "scalar": 0.5377,
+      "map": 0.4666,
+      "shipped": 0.7313
     },
     "ece": {
-      "raw_T1": 0.1566,
-      "scalar": 0.0692,
-      "map": 0.0832,
-      "shipped": 0.1132
+      "raw_T1": 0.1544,
+      "scalar": 0.1768,
+      "map": 0.1189,
+      "shipped": 0.1592
     },
-    "scalar_temperature": 1.7825,
+    "scalar_temperature": 1.1016,
     "winner": "scalar"
   },
-  "calibration_timestamp": 1793970165.7273617,
+  "calibration_timestamp": 1794177402.7192428,
   "calibrated_with_engine": "von-sdk 1.3.7",
   "weights_id": "von-1.2.0"
 }
