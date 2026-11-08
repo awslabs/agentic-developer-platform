@@ -201,7 +201,11 @@
       "modules/insights/poc/devlake/verify_campaign.py",
       "modules/insights/poc/devlake/source_reader.py",
       "modules/gateway/src/orchestration/devlake_completion.py",
-      "modules/gateway/src/orchestration/devlake_completion_routes.py"
+      "modules/gateway/src/orchestration/devlake_completion_routes.py",
+      "modules/gateway/src/orchestration/proposal.py",
+      "modules/gateway/tests/orchestration/test_devlake_completion.py",
+      "modules/gateway/tests/orchestration/test_devlake_completion_routes.py",
+      "modules/gateway/tests/orchestration/test_repository_evaluation.py"
     ],
     "provider_supplements": [
       "S14-AC-04"
