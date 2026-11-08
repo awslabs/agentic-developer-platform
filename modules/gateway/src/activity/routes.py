@@ -44,6 +44,7 @@ from src.activity.schemas import (
 from src.activity.service import ActivityService
 from src.activity.stats_schemas import Spend, StatsResponse
 from src.activity.stats_service import StatsService
+from src.activity.tool_routes import router as tool_activity_router
 from src.admin.access_control import AccessControl
 from src.admin.config import Permission
 from src.auth.dependencies import get_current_user
@@ -57,6 +58,7 @@ router = APIRouter(tags=["activity"])
 router.include_router(project_activity_router)
 router.include_router(exit_recovery_router)
 router.include_router(campaign_recovery_router)
+router.include_router(tool_activity_router)
 
 
 def get_activity_service() -> ActivityService:

@@ -68,6 +68,7 @@ resource "aws_iam_role_policy" "facade" {
       # refused before the gateway sees it.
       { Sid = "InvokeGatewayToolsAuthorize", Effect = "Allow", Action = "execute-api:Invoke", Resource = [
         "${var.gateway_internal_api_execution_arn}/POST/internal/v1/tools/authorize",
+        "${var.gateway_internal_api_execution_arn}/POST/internal/v1/tools/outcome",
         "${var.gateway_internal_api_execution_arn}/POST/internal/v1/tools/native-dispatch",
         "${var.gateway_internal_api_execution_arn}/POST/internal/v1/tools/l5-list",
         "${var.gateway_internal_api_execution_arn}/POST/internal/v1/tools/l5-call",

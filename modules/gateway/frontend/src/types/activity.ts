@@ -23,6 +23,7 @@ export type InvocationStatus =
   // not 'failed' — the run was stopped on purpose by a limit that was working.
   | 'budget_stopped'
   | 'tool_authorized'
+  | 'tool_denied'
   // Issue #3964: an operator stopped the run on purpose and the worker confirmed
   // the abort finalized. Terminal, and deliberately not 'failed' for the same
   // reason `budget_stopped` is not: nothing went wrong.

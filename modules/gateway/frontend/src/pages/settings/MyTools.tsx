@@ -1,11 +1,13 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
 import { useFeatures } from '@/hooks/useFeatures';
 import { getMyToolAccess } from '@/services/toolEntitlements';
 import { getToolsConsent, setToolsConsent, setToolsConsentDefault, type ToolsConsent } from '@/services/credentials';
 import { presentTool, toolStatus, type ToolStatus } from './toolPresentation';
+import MyToolsViews from './MyToolsViews';
+import ToolActivity from './ToolActivity';
 import './myTools.css';
 
 async function loadTools() {
@@ -30,8 +32,10 @@ const filters: { id: 'all' | ToolStatus; label: string }[] = [
 
 export default function MyTools() {
   const { user } = useAuth();
+  const [params] = useSearchParams();
   // A workspace/account change discards local filters, notices and pending UI state.
-  return <ToolsWorkspace key={`${user?.id}:${user?.orgId}:${user?.teamId}`} />;
+  const key = `${user?.id}:${user?.orgId}:${user?.teamId}`;
+  return params.get('tab') === 'activity' ? <ToolActivity key={key} /> : <ToolsWorkspace key={key} />;
 }
 
 function ToolsWorkspace() {
@@ -105,6 +109,7 @@ function ToolsWorkspace() {
         {query.isFetching ? 'Checking access…' : 'Refresh access'}
       </button>
     </header>
+    <MyToolsViews active="tools" />
 
     {query.isPending && <p role="status" className="my-tools-empty">Checking your tools and permissions…</p>}
     {query.isError && <div role="alert" className="my-tools-error">
@@ -163,6 +168,7 @@ function ToolsWorkspace() {
               <details className="my-tool-details"><summary>Tool details</summary><code>{tool.name}</code>
                 {tool.status.kind === 'available' && <p>{tool.status.explanation}</p>}
               </details>
+              <Link className="my-tool-activity-link" to={`/settings/tools?tab=activity&tool=${encodeURIComponent(tool.name)}`}>View activity</Link>
             </li>;
           })}
         </ul>
