@@ -221,5 +221,4 @@ def test_von_network_policy_admits_only_the_classifier_port():
 
 def test_gpu_node_class_is_default_allow():
     """#9709: DefaultDeny blocked kubelet probes and the gateway; the NetworkPolicy scopes von instead."""
-    text = (MODULE / "infra/node-pool.tf").read_text()
-    assert 'networkPolicy              = "DefaultAllow"' in text and "DefaultDeny\"" not in text
+    assert terraform_manifest("von_node_class")["spec"]["networkPolicy"] == "DefaultAllow"
