@@ -30,6 +30,8 @@ Reuse existing protected finalizer, ownership ledger, retention/cost observers a
 
 **Native completion compatibility:** The accepted v8 closure evaluation predates the S14/EC-11 supplements. Its `devlake_completion.read_machine_verdict` also hardcodes 25 native predicates. Support the coordinator's refreshed accepted pilot/closure contract with the existing five S14 criteria and EC-11, while preserving the original 44 and all provenance/authority checks. Do not leave a magic 25-predicate count that rejects the amended contract after a passing live campaign. Validate the exact accepted predicate inventory and required evidence, and exercise the refreshed contract through native readback/completion with controlled transports. The coordinator applies the runtime amendment only after code settles.
 
+**Accepted release successor compatibility:** The existing release node has prior execution history, so the coordinator must give its amended runtime contract a successor address. `LoopProposal._completion_targets` and `devlake_completion_routes.accepted_completion_targets` currently insist on the literal `w02-pilot/release-and-qualify` address. Resolve the two completion targets from the current accepted plan and its release/pilot relationships so the reviewed successor can replace that address. Preserve exact issue/repository/body revision, node kind, closure authority and same-flow dependency checks; an arbitrary target or stale/superseded target must still fail. Exercise both accepted legacy and accepted successor plans through proposal validation and native completion, plus a wrong target/revision denial. This is a bounded compatibility change in the existing service, not a new recovery mechanism. The coordinator owns graph/source amendment and preserves retired execution history.
+
 **Existing provider supplement integration:** This slice also owns `S14-AC-04` from the already accepted S14 scope. The combined foundation currently refuses S14 pass outcomes; restoring its producer/oracle/consumer integration belongs here. Connect the existing disposable-tool and GitLab/SaaS qualification/ownership lifecycle to full cleanup evidence, including interrupted creation, owned absence, approved retention and unrelated-resource preservation. Unavailable sources stay explicit. Reuse merged #9449/#9605; do not reimplement providers or reset that passed node. This is code integration followed by the existing live qualification obligation.
 
 **Owned files / existing entry points** (related fixes allowed when needed for the stated behavior):
@@ -40,6 +42,10 @@ Reuse existing protected finalizer, ownership ledger, retention/cost observers a
 - `modules/insights/poc/devlake/complete_campaign.py`
 - `modules/gateway/src/orchestration/devlake_completion.py`
 - `modules/gateway/src/orchestration/devlake_completion_routes.py`
+- `modules/gateway/src/orchestration/proposal.py`
+- `modules/gateway/tests/orchestration/test_devlake_completion.py`
+- `modules/gateway/tests/orchestration/test_devlake_completion_routes.py`
+- `modules/gateway/tests/orchestration/test_repository_evaluation.py`
 - `.github/workflows/insights-poc-finalize.yml`
 - `modules/insights/tests/devlake_poc/test_closure_campaign.py`
 - `modules/insights/tests/devlake_poc/test_s08.py`
@@ -59,7 +65,7 @@ No deployment in this story. Merge does not prove deployed behavior. Retain opti
 
 | ID | Action | Expected result | Evidence / phase / owner |
 |---|---|---|---|
-| AC-01 | Run the actual cleanup/closure entry points against controlled provider transports, restore interrupted state, independently read absence/approved retention and consume a complete 44-criterion fixture. | Every listed predicate has an executable path with its actual assertion and valid result | Existing affected scenario/source/consumer tests, current revision; pre-merge developer/reviewer |
+| AC-01 | Run the actual cleanup/closure entry points against controlled provider transports, restore interrupted state, independently read absence/approved retention and consume all 44 original and five S14 criteria through the refreshed accepted native contract and release-successor target binding. | Every listed predicate has an executable path with its actual assertion and valid result | Existing affected scenario/source/consumer tests, current revision; pre-merge developer/reviewer |
 | AC-02 | A leftover resource, unapproved retention, unaccounted copy/cost, foreign ownership or missing recommendation leaves closure incomplete; failed pilot still reaches its owned cleanup. | The plausible wrong result is refused through the same entry point and consumers | Negative/regression tests, current revision; pre-merge developer/reviewer |
 | AC-03 | Reconcile coverage and handoff against the original mapping | Merged closure integration. Final POC closure still requires the actual timed campaign, recommendations, cleanup and #9112 acceptance. No unrelated missing producer is claimed implemented or silently removed | Criterion inventory, AC-to-evidence PR table and required CI; coordinator/reviewer |
 
