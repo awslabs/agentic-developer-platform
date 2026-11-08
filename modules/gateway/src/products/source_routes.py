@@ -1182,6 +1182,63 @@ async def unlink_binding(
     return binding_view(binding, False)
 
 
+@router.get("/operations/{operation_id}/execution", operation_id="getDiscoveryExecution")
+async def get_discovery_execution(
+    product_id: str,
+    project_id: str,
+    operation_id: str,
+    response: Response,
+    attempt_id: str | None = Query(default=None, min_length=1, max_length=64),
+    db: AsyncSession = Depends(get_db),
+    actor: TokenContext = Depends(get_current_user),
+):
+    from src.product_onboarding.discovery import configured_devlake
+
+    # Reuse the protected operation readback and all current source checks.
+    visible = await get_operation(product_id, project_id, operation_id, response, db, actor)
+    operation = await db.get(ProductOperation, (actor.org_id, operation_id), populate_existing=True)
+    config = configured_devlake()
+    receipt = operation.receipt or {}
+    pages = receipt.get("execution_pages")
+    if (
+        operation.operation != "discoverSources"
+        or operation.request.get("adapter") != "devlake"
+        or config is None
+        or config[1] != operation.request.get("consumer")
+        or visible.get("coverage") not in ("complete", "partial")
+        or _aware(operation.expires_at) <= utcnow()
+        or receipt.get("execution_status") != "recorded"
+        or not isinstance(pages, list)
+        or not pages
+        or any(
+            any(
+                page["runtime"]["request"].get(key) != value or page["broker"]["work"].get(key) != value
+                for key, value in {
+                    "tenant_id": actor.org_id,
+                    "product_id": product_id,
+                    "project_id": project_id,
+                    "operation_id": operation_id,
+                }.items()
+            )
+            for page in pages
+        )
+        or attempt_id is not None
+        and any(page["runtime"]["request"]["attempt_id"] != attempt_id for page in pages)
+    ):
+        raise HTTPException(404, detail={"code": "discovery_execution_unavailable"})
+    response.headers["Cache-Control"] = "no-store"
+    return {
+        "schema_version": "profile-discovery-execution/1",
+        "tenant_id": actor.org_id,
+        "product_id": product_id,
+        "project_id": project_id,
+        "operation_id": operation_id,
+        "consumer": operation.request["consumer"],
+        "expires_at": _aware(operation.expires_at),
+        "pages": pages,
+    }
+
+
 @router.get("/operations/{operation_id}", operation_id="getOperation")
 async def get_operation(
     product_id: str,

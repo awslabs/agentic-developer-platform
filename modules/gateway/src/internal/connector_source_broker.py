@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.auth.atlassian_system_routes import adapter_read, current_system
 from src.auth.vault_routes import get_secrets_manager
 from src.internal.auth_deps import verify_internal_or_irsa
 from src.internal.connector_context_routes import read_context
@@ -78,7 +79,7 @@ async def jira_boards(credential, secrets, *, page=1, limit=100, board_id=None, 
         resources = []
         for row in rows:
             native_id = str(row.get("id"))
-            if not NATIVE_ID.fullmatch(native_id) or not isinstance(row.get("name"), str):
+            if not NATIVE_ID.fullmatch(native_id) or not isinstance(row.get("name"), str) or not row["name"].strip():
                 raise ValueError()
             resources.append(
                 {
@@ -95,6 +96,130 @@ async def jira_boards(credential, secrets, *, page=1, limit=100, board_id=None, 
     finally:
         if own_client:
             await client.aclose()
+
+
+async def shared_jira_page(db, binding, credential, product_id, page, kind, limit, page_token):
+    desired = binding.desired if isinstance(binding.desired, dict) else {}
+    board_id = desired.get("board_id")
+    board_type = desired.get("board_type")
+    project_id = desired.get("jira_project_id")
+    project_key = desired.get("jira_project_key")
+    if (
+        db is None
+        or not product_id
+        or kind not in ("board", "issue")
+        or kind == "board"
+        and page != 1
+        or kind == "issue"
+        and (page == 1 and page_token is not None or page > 1 and not page_token)
+        or binding.provider != "atlassian-mcp"
+        or binding.kind != "tracker"
+        or type(board_id) is not int
+        or not 0 < board_id <= (1 << 63) - 1
+        or not isinstance(board_type, str)
+        or not board_type
+        or not isinstance(project_id, str)
+        or not NATIVE_ID.fullmatch(project_id)
+        or not isinstance(project_key, str)
+        or not re.fullmatch(r"[A-Z][A-Z0-9_]*", project_key)
+        or binding.native_id != f"{project_id}:{board_id}"
+        or desired.get("share_with_product") is not True
+        or desired.get("product_id") != product_id
+        or credential is None
+        or credential.id != binding.credential_id
+        or credential.org_id != binding.tenant_id
+    ):
+        raise HTTPException(409, detail={"code": "source_read_unavailable"})
+    try:
+        _, system = await current_system(db, credential.id, binding.tenant_id, product_id, lock=True)
+        revision = system.revision
+        site_id = system.site_id
+        method = system.connection_method or "service_account"
+        capability = {
+            "service_account": {"board": "getJiraBoardConfig", "issue": "getJiraBoardIssueData"},
+            "forge_app": {"board": "jira:board", "issue": "jira:issues"},
+        }.get(method, {}).get(kind)
+        if capability is None or site_id != binding.namespace or capability not in (system.schemas or {}):
+            raise ValueError()
+        if kind == "board":
+            result = await adapter_read(system, "board", {"boardId": board_id}, timeout=20)
+            data = result.get("data") if isinstance(result, dict) else None
+            location = data.get("location") if isinstance(data, dict) else None
+            if (
+                not isinstance(result, dict)
+                or result.get("upstream_tool") != capability
+                or not isinstance(data, dict)
+                or str(data.get("id")) != str(board_id)
+                or data.get("type") != board_type
+                or not isinstance(data.get("name"), str)
+                or not data["name"].strip()
+                or not isinstance(location, dict)
+                or type(location.get("projectId")) not in (int, str)
+                or str(location["projectId"]) != project_id
+                or location.get("projectKey") != project_key
+            ):
+                raise ValueError()
+            next_token = None
+        else:
+            arguments = {
+                "jql": f"project IN ({project_id}) ORDER BY Rank ASC",
+                "boardId": board_id,
+                "dataset": "all",
+                "maxResults": limit,
+                "searchResultMode": "issues",
+                "view": "evidence",
+                "fields": ["summary", "status", "created", "updated", "security", "project"],
+            }
+            if page_token is not None:
+                arguments["nextPageToken"] = page_token
+            result = await adapter_read(system, "issues", arguments, timeout=20)
+            data = result.get("data") if isinstance(result, dict) else None
+            issues = data.get("issues") if isinstance(data, dict) else None
+            next_token = data.get("nextPageToken") if isinstance(data, dict) else None
+            if (
+                not isinstance(result, dict)
+                or result.get("upstream_tool") != capability
+                or not isinstance(issues, list)
+                or len(issues) > limit
+                or next_token is not None
+                and not issues
+                or "isLast" in data
+                and type(data["isLast"]) is not bool
+                or any(
+                    not isinstance(issue, dict)
+                    or not NATIVE_ID.fullmatch(str(issue.get("id")))
+                    or not isinstance(issue.get("fields"), dict)
+                    or not isinstance(issue["fields"].get("project"), dict)
+                    or str(issue["fields"]["project"].get("id")) != project_id
+                    for issue in issues
+                )
+                or next_token is not None
+                and (not isinstance(next_token, str) or not next_token or len(next_token) > 2048 or next_token == page_token)
+                or next_token is None
+                and data.get("isLast") is not True
+                or data.get("isLast") is True
+                and next_token is not None
+            ):
+                raise ValueError()
+            data = {"issues": issues}
+        payload = json.dumps(data, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+        if len(payload) > MAX_RESPONSE:
+            raise ValueError()
+        db.expire_all()
+        _, current = await current_system(db, credential.id, binding.tenant_id, product_id, lock=True)
+        if (
+            current.revision != revision
+            or current.site_id != site_id
+            or (current.connection_method or "service_account") != method
+            or capability not in (current.schemas or {})
+        ):
+            raise ValueError()
+    except (HTTPException, ValueError, TypeError):
+        raise HTTPException(409, detail={"code": "source_read_unavailable"}) from None
+    page_result = {"payload": base64.b64encode(payload).decode(), "complete": next_token is None, "private": False}
+    if kind == "issue":
+        page_result.update(next_token=next_token, connection_revision=revision)
+    return page_result
 
 
 async def sonar_collection_page(binding, credential, secrets, kind, page, limit, *, client=None):
@@ -606,7 +731,13 @@ async def linear_collection_page(binding, credential, secrets, kind, page, limit
             await client.aclose()
 
 
-async def provider_page(binding, connection, secrets, kind, page, limit, *, client=None, github_client=None):
+async def provider_page(
+    binding, connection, secrets, kind, page, limit, *, client=None, github_client=None, db=None, product_id=None, page_token=None
+):
+    if binding.provider == "atlassian-mcp":
+        if not 1 <= limit <= 100:
+            raise HTTPException(409, detail={"code": "source_read_unavailable"})
+        return await shared_jira_page(db, binding, connection, product_id, page, kind, limit, page_token)
     own_client = client is None
     client = client or httpx.AsyncClient(timeout=30, follow_redirects=False, trust_env=False)
     close_github = False
@@ -728,16 +859,26 @@ async def read_page(
         .execution_options(populate_existing=True)
     )
     job = await db.get(ProductOperation, (before["tenant_id"], operation.request.get("job_id")), populate_existing=True) if operation else None
+    binding = await db.get(ProductSourceBinding, (before["tenant_id"], before["binding_id"]), populate_existing=True)
     if (
         job is None
+        or binding is None
         or job.state != "running"
-        or limit != (min(job.request["page_size"], 10) if before["provider"] == "gitlab" and kind == "pipeline_detail" else job.request["page_size"])
+        or limit != (min(job.request["page_size"], 10) if binding.provider == "gitlab" and kind == "pipeline_detail" else job.request["page_size"])
         or operation.request.get("read_count", 0) >= job.request["page_limit"]
     ):
         raise HTTPException(409, detail={"code": "collection_page_bound"})
-    operation.request = {**operation.request, "read_count": operation.request.get("read_count", 0) + 1}
-    await db.commit()
-    binding = await db.get(ProductSourceBinding, (before["tenant_id"], before["binding_id"]), populate_existing=True)
+    shared_issues = binding.provider == "atlassian-mcp" and kind == "issue"
+    stored_request = dict(operation.request)
+    product_id = operation.product_id
+    page_token = None
+    if shared_issues:
+        if page != operation.request.get("jira_issue_page", 1) or page > 1 and not operation.request.get("jira_next_token"):
+            raise HTTPException(409, detail={"code": "collection_page_bound"})
+        page_token = operation.request.get("jira_next_token")
+    else:
+        operation.request = {**operation.request, "read_count": operation.request.get("read_count", 0) + 1}
+        await db.commit()
     connection = await db.get(
         ChannelTenantMap if binding.installation_id else UserCredential, binding.installation_id or binding.credential_id, populate_existing=True
     )
@@ -754,7 +895,7 @@ async def read_page(
         personal_instance = base.removesuffix("/api/v4")
         if not await gitlab_personal_identity(db, before["tenant_id"], operation_id, personal_scope, personal_instance):
             raise HTTPException(409, detail={"code": "source_read_unavailable"})
-    result = await provider_page(binding, connection, secrets, kind, page, limit)
+    result = await provider_page(binding, connection, secrets, kind, page, limit, db=db, product_id=product_id, page_token=page_token)
     db.expire_all()
     after = await read_context(handle, request, response, db, authorizer)
     if (
@@ -764,4 +905,21 @@ async def read_page(
     ):
         raise HTTPException(409, detail={"code": "stale_connector_context"})
     response.headers["Cache-Control"] = "no-store"
+    if shared_issues:
+        if page > 1 and (
+            result["connection_revision"] != stored_request.get("jira_connection_revision")
+            or result["next_token"] is not None
+            and result["next_token"] in stored_request.get("jira_seen_tokens", [])
+        ):
+            raise HTTPException(409, detail={"code": "source_read_unavailable"})
+        next_token = result.pop("next_token")
+        operation.request = {
+            **stored_request,
+            "read_count": stored_request.get("read_count", 0) + 1,
+            "jira_issue_page": page + 1,
+            "jira_next_token": next_token,
+            "jira_connection_revision": result.pop("connection_revision"),
+            "jira_seen_tokens": stored_request.get("jira_seen_tokens", []) + ([next_token] if next_token else []),
+        }
+        await db.commit()
     return result

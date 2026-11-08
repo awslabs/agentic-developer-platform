@@ -36,6 +36,9 @@ def main():
         if actual.strip() != sql[sql.index('-- BEGIN PINNED'):sql.index('-- END PINNED') + len('-- END PINNED DEVLAKE MODELS')].strip():
             raise ValueError('migration columns differ from the pinned upstream models')
         subprocess.run(['go', 'test', '-mod=readonly', './cmd/adp-collector-worker/internal/...', '-count=1'], cwd=backend, env=environment, check=True)
+        subprocess.run(['go', 'test', '-mod=readonly', './cmd/adp-collector-worker', '-count=1',
+                        '-run=^Test(EntryPointDisabledBeforeDependencies|SealedWorkerConfigEntryPoint)$'],
+                       cwd=backend, env=environment, check=True)
         binary = root / 'collection.test'
         subprocess.run(['go', 'test', '-mod=readonly', '-c', '-o', str(binary), './cmd/adp-collector-worker/internal/collection'], cwd=backend, env=environment, check=True)
         environment['DEVLAKE_S03_COLLECTION_TEST_BINARY'] = str(binary)

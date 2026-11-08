@@ -93,7 +93,7 @@ def admitted(root, campaign_id, revision, now, allow_expired=False):
     return directory, frozen, limits, start
 
 
-def campaign_from_manifest(root, manifest_path, revision, clock=_clock):
+def campaign_from_manifest(root, manifest_path, revision, clock=_clock, allow_expired=False):
     """Bind an authored manifest to one private, already-admitted campaign."""
     root = Path(root)
     manifest_path = Path(manifest_path)
@@ -113,7 +113,7 @@ def campaign_from_manifest(root, manifest_path, revision, clock=_clock):
     if (not isinstance(manifest, dict) or manifest.get("campaign_id") != campaign_id or
             manifest.get("source_revision") != revision):
         raise ValueError("launch manifest campaign or source revision differs")
-    admitted(root, campaign_id, revision, clock())
+    admitted(root, campaign_id, revision, clock(), allow_expired=allow_expired)
     return campaign_id
 
 

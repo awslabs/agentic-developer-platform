@@ -6,6 +6,10 @@ on:
         description: Path to approved private campaign manifest on the protected runner
         type: string
         required: true
+      source_revision:
+        description: Approved source revision pinned in the private campaign manifest
+        type: string
+        required: true
 permissions:
   contents: read
 jobs:
@@ -18,6 +22,7 @@ jobs:
       ADP_DEVLAKE_PROBE_CONFIG: ${{ secrets.ADP_DEVLAKE_PROBE_CONFIG }}
       ADP_DEVLAKE_PROVIDER_SELECTION: ${{ secrets.ADP_DEVLAKE_PROVIDER_SELECTION }}
       LAUNCH_MANIFEST: ${{ inputs.launch_manifest }}
+      SOURCE_REVISION: ${{ inputs.source_revision }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -28,7 +33,7 @@ jobs:
       - run: |
           python3 modules/insights/poc/devlake/provider_profile_source.py \
             --config "$ADP_DEVLAKE_PROBE_CONFIG" --manifest "$LAUNCH_MANIFEST" \
-            --revision "$GITHUB_SHA" --require-providers --output "$RUNNER_TEMP/observation.json"
+            --revision "$SOURCE_REVISION" --require-providers --output "$RUNNER_TEMP/observation.json"
       - uses: ./.github/actions/upload-ci-evidence-s3
         with:
           name: devlake-provider-profile-${{ github.run_id }}-${{ github.run_attempt }}

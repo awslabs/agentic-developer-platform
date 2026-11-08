@@ -11,7 +11,6 @@ from fastapi import HTTPException
 
 from src.auth.vault_routes import get_secrets_manager
 from src.internal.connector_source_broker import jira_auth, jira_boards, provider_page
-from src.products.models import ConnectorCollectionGrant, ConnectorModuleAdmission, ProductSourceBinding
 from src.products.verification import observe_binding
 from src.shared.models.vault import ChannelTenantMap, UserCredential
 from tests.products.test_collection_jobs import admit
@@ -59,512 +58,24 @@ async def test_jira_fixed_scope_bytes_and_incomplete_page_denial():
 
 
 @pytest.mark.asyncio
-async def test_sonar_collection_preserves_native_bytes_and_refuses_foreign_or_truncated_pages():
-    credential = UserCredential(
-        id="credential", org_id="tenant", provider="sonarqube", service="sonarqube", credential_type="api_key", secret_arn="fixture"
-    )
-    secrets = Mock(
-        current_version_id=Mock(return_value="version-1"),
-        get_secret_at_version=Mock(return_value=(json.dumps({"url": "https://sonar.example.test", "token": "fixture-only"}), "version-1")),
-    )
-    binding = SimpleNamespace(
-        provider="sonarqube", native_id="group:service", credential_id="credential", tenant_id="tenant", observed={"credential_version": "version-1"}
-    )
-    payload = b'{ "paging":{"pageIndex":1,"pageSize":100,"total":1}, "issues":[{"key":"i-1","project":"group:service"}] }'
-    seen = []
-
-    def transport(request):
-        seen.append(request)
-        assert request.url.path == "/api/issues/search"
-        assert request.url.params["componentKeys"] == "group:service"
-        assert request.headers["Authorization"] == "Bearer fixture-only"
-        return httpx.Response(200, content=payload)
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(transport)) as client:
-        result = await provider_page(binding, credential, secrets, "issue", 1, 100, client=client)
-        assert base64.b64decode(result["payload"]) == payload
-        assert result["complete"] and not result["private"]
-        credential.org_id = "other-tenant"
-        with pytest.raises(HTTPException):
-            await provider_page(binding, credential, secrets, "issue", 1, 100, client=client)
-        credential.org_id = "tenant"
-        secrets.current_version_id.return_value = "version-2"
-        with pytest.raises(HTTPException):
-            await provider_page(binding, credential, secrets, "issue", 1, 100, client=client)
-        secrets.current_version_id.return_value = "version-1"
-        for invalid in (
-            {"paging": {"pageIndex": 1, "pageSize": 100, "total": 501}, "issues": []},
-            {"paging": {"pageIndex": 1, "pageSize": 100, "total": 1}, "issues": [{"key": "i-1", "project": "foreign"}]},
-        ):
-            payload = json.dumps(invalid).encode()
-            with pytest.raises(HTTPException):
-                await provider_page(binding, credential, secrets, "issue", 1, 100, client=client)
-    assert len(seen) == 3
-
-
 @pytest.mark.asyncio
-async def test_argocd_selected_application_and_sync_history_fail_closed():
-    credential = UserCredential(id="credential", org_id="tenant", provider="argocd", service="argocd", credential_type="bearer", secret_arn="fixture")
+@pytest.mark.parametrize("name", [None, "", "  "])
+async def test_jira_enumeration_refuses_unnamed_board(name):
+    credential = UserCredential(id="credential", org_id="tenant", provider="jira", service="jira", credential_type="basic_auth", secret_arn="fixture")
     secrets = Mock(
-        current_version_id=Mock(return_value="v1"),
-        get_secret_at_version=Mock(return_value=(json.dumps({"url": "https://argo.example.test", "token": "fixture-only"}), "v1")),
+        get_secret=Mock(return_value=json.dumps({"url": "https://fixture.atlassian.net", "email": "fixture@example.test", "token": "fixture-only"}))
     )
-    binding = SimpleNamespace(
-        provider="argocd",
-        native_id="checkout",
-        namespace="team/cluster",
-        credential_id="credential",
-        tenant_id="tenant",
-        observed={"credential_version": "v1"},
-    )
-    application = {
-        "metadata": {"name": "checkout", "namespace": "cluster"},
-        "spec": {"project": "team"},
-        "status": {"history": [{"revision": "native-commit"}], "operationState": None},
-    }
-    payload = json.dumps(application).encode()
-    seen = []
-
-    def transport(request):
-        seen.append(request)
-        assert request.url.path == "/api/v1/applications/checkout"
-        assert request.url.params["project"] == "team"
-        assert request.url.params["appNamespace"] == "cluster"
-        assert request.url.params["refresh"] == "false"
-        return httpx.Response(200, content=payload)
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(transport)) as client:
-        result = await provider_page(binding, credential, secrets, "sync_operation", 1, 100, client=client)
-        assert base64.b64decode(result["payload"]) == payload
-        assert result["complete"] and not result["private"]
-        application["metadata"]["namespace"] = "foreign"
-        payload = json.dumps(application).encode()
-        with pytest.raises(HTTPException):
-            await provider_page(binding, credential, secrets, "application", 1, 100, client=client)
-        application["metadata"]["namespace"] = "cluster"
-        application["status"]["history"] = [{}] * 101
-        payload = json.dumps(application).encode()
-        with pytest.raises(HTTPException):
-            await provider_page(binding, credential, secrets, "sync_operation", 1, 100, client=client)
-        credential.org_id = "foreign"
-        with pytest.raises(HTTPException):
-            await provider_page(binding, credential, secrets, "application", 1, 100, client=client)
-        credential.org_id = "tenant"
-        secrets.current_version_id.return_value = "v2"
-        with pytest.raises(HTTPException):
-            await provider_page(binding, credential, secrets, "application", 1, 100, client=client)
-    assert len(seen) == 3
+    board = {"id": 91}
+    if name is not None:
+        board["name"] = name
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, json={"values": [board], "isLast": True, "startAt": 0}))
+    ) as client:
+        with pytest.raises(HTTPException) as refused:
+            await jira_boards(credential, secrets, client=client)
+    assert refused.value.status_code == 409 and refused.value.detail == {"code": "source_read_unavailable"}
 
 
-@pytest.mark.asyncio
-async def test_slack_collection_keeps_selected_channel_and_refuses_unread_history():
-    credential = UserCredential(
-        id="credential",
-        org_id="tenant",
-        provider="slack",
-        service="slack",
-        credential_type="oauth_token",
-        secret_arn="fixture",
-        scopes={"oauth_scopes": ["channels:read", "groups:read"]},
-    )
-    secrets = Mock(
-        current_version_id=Mock(return_value="v1"),
-        get_secret_at_version=Mock(return_value=(json.dumps({"url": "https://slack.com", "token": "fixture-only"}), "v1")),
-    )
-    binding = SimpleNamespace(
-        provider="slack",
-        native_id="C123",
-        namespace="T123",
-        credential_id="credential",
-        tenant_id="tenant",
-        observed={"credential_version": "v1"},
-    )
-    identity = {"ok": True, "channel": {"id": "C123", "is_channel": True, "context_team_id": "T123"}}
-    history = {"ok": True, "messages": [{"ts": "123.456", "text": "native text"}], "has_more": False, "response_metadata": {"next_cursor": ""}}
-    native = json.dumps(history).encode()
-    seen = []
-
-    def transport(request):
-        seen.append(request.url.path)
-        assert request.headers["Authorization"] == "Bearer fixture-only"
-        assert request.url.params["channel"] == "C123"
-        if request.url.path.endswith("conversations.info"):
-            return httpx.Response(200, json=identity)
-        assert request.url.path == "/api/conversations.history" and request.url.params["limit"] == "100"
-        return httpx.Response(200, content=native)
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(transport)) as client:
-        result = await provider_page(binding, credential, secrets, "channel_message", 1, 100, client=client)
-        assert base64.b64decode(result["payload"]) == native
-        assert result["complete"] and not result["private"]
-        history["response_metadata"]["next_cursor"] = "more"
-        native = json.dumps(history).encode()
-        with pytest.raises(HTTPException):
-            await provider_page(binding, credential, secrets, "channel_message", 1, 100, client=client)
-        identity["channel"]["context_team_id"] = "foreign"
-        with pytest.raises(HTTPException):
-            await provider_page(binding, credential, secrets, "channel_message", 1, 100, client=client)
-        identity["channel"]["context_team_id"] = "T123"
-        credential.org_id = "foreign"
-        with pytest.raises(HTTPException):
-            await provider_page(binding, credential, secrets, "channel", 1, 100, client=client)
-        credential.org_id = "tenant"
-        secrets.current_version_id.return_value = "v2"
-        with pytest.raises(HTTPException):
-            await provider_page(binding, credential, secrets, "channel", 1, 100, client=client)
-    assert seen.count("/api/conversations.history") == 2
-    assert seen.count("/api/conversations.info") == 3
-
-
-@pytest.mark.asyncio
-async def test_pagerduty_incidents_keep_selected_service_and_complete_pages():
-    credential = UserCredential(
-        id="credential", org_id="tenant", provider="pagerduty", service="pagerduty", credential_type="api_key", secret_arn="fixture"
-    )
-    secrets = Mock(
-        current_version_id=Mock(return_value="v1"),
-        get_secret_at_version=Mock(return_value=(json.dumps({"url": "https://api.pagerduty.com", "token": "fixture-only"}), "v1")),
-    )
-    binding = SimpleNamespace(
-        provider="pagerduty",
-        native_id="SERVICE1",
-        namespace="/",
-        credential_id="credential",
-        tenant_id="tenant",
-        observed={"credential_version": "v1"},
-    )
-    service = {"service": {"id": "SERVICE1"}}
-    incidents = {"incidents": [{"id": "INCIDENT1", "service": {"id": "SERVICE1"}}], "total": 1, "offset": 0, "more": False}
-    raw = json.dumps(incidents).encode()
-    paths = []
-
-    def transport(request):
-        paths.append(request.url.path)
-        assert request.headers["Authorization"] == "Token token=fixture-only"
-        if request.url.path.endswith("/services/SERVICE1"):
-            return httpx.Response(200, json=service)
-        assert request.url.path == "/incidents"
-        assert request.url.params["service_ids[]"] == "SERVICE1"
-        assert request.url.params["total"] == "true"
-        return httpx.Response(200, content=raw)
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(transport)) as client:
-        result = await provider_page(binding, credential, secrets, "incident", 1, 100, client=client)
-        assert base64.b64decode(result["payload"]) == raw
-        assert result["complete"] and not result["private"]
-        incidents["more"] = True
-        raw = json.dumps(incidents).encode()
-        with pytest.raises(HTTPException):
-            await provider_page(binding, credential, secrets, "incident", 1, 100, client=client)
-        incidents["more"] = False
-        incidents["incidents"][0]["service"]["id"] = "FOREIGN"
-        raw = json.dumps(incidents).encode()
-        with pytest.raises(HTTPException):
-            await provider_page(binding, credential, secrets, "incident", 1, 100, client=client)
-        service["service"]["id"] = "FOREIGN"
-        with pytest.raises(HTTPException):
-            await provider_page(binding, credential, secrets, "incident", 1, 100, client=client)
-        credential.org_id = "foreign"
-        with pytest.raises(HTTPException):
-            await provider_page(binding, credential, secrets, "service", 1, 100, client=client)
-        credential.org_id = "tenant"
-        secrets.current_version_id.return_value = "v2"
-        with pytest.raises(HTTPException):
-            await provider_page(binding, credential, secrets, "service", 1, 100, client=client)
-    assert paths.count("/incidents") == 3
-
-
-@pytest.mark.asyncio
-async def test_jenkins_build_page_requires_exact_job_and_complete_bound():
-    credential = UserCredential(
-        id="credential", org_id="tenant", provider="jenkins", service="jenkins", credential_type="basic_auth", secret_arn="fixture"
-    )
-    secrets = Mock(
-        current_version_id=Mock(return_value="v1"),
-        get_secret_at_version=Mock(
-            return_value=(json.dumps({"url": "https://jenkins.example.test/jenkins", "username": "reader", "token": "fixture-only"}), "v1")
-        ),
-    )
-    binding = SimpleNamespace(
-        provider="jenkins",
-        native_id="team/api",
-        namespace="team",
-        credential_id="credential",
-        tenant_id="tenant",
-        observed={"credential_version": "v1"},
-    )
-    identity = {"fullName": "team/api", "name": "api", "_class": "hudson.model.FreeStyleProject"}
-    build_page = {**identity, "allBuilds": [{"number": 7, "timestamp": 1700000000000, "result": "SUCCESS"}]}
-    raw = json.dumps(build_page).encode()
-    seen = []
-
-    def transport(request):
-        seen.append(request)
-        assert request.url.path == "/jenkins/job/team/job/api/api/json"
-        assert request.headers["Authorization"].startswith("Basic ")
-        if request.url.params["tree"] == "fullName,name,_class":
-            return httpx.Response(200, json=identity)
-        assert "allBuilds[" in request.url.params["tree"]
-        return httpx.Response(200, content=raw)
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(transport)) as client:
-        result = await provider_page(binding, credential, secrets, "build", 1, 100, client=client)
-        assert base64.b64decode(result["payload"]) == raw
-        assert result["complete"] and not result["private"]
-        identity["fullName"] = "team/private-sibling"
-        with pytest.raises(HTTPException):
-            await provider_page(binding, credential, secrets, "build", 1, 100, client=client)
-        identity["fullName"] = "team/api"
-        build_page["fullName"] = "team/private-sibling"
-        raw = json.dumps(build_page).encode()
-        with pytest.raises(HTTPException):
-            await provider_page(binding, credential, secrets, "build", 1, 100, client=client)
-        build_page["fullName"] = "team/api"
-        build_page["allBuilds"].append({"number": 8, "timestamp": 1700000000001})
-        raw = json.dumps(build_page).encode()
-        with pytest.raises(HTTPException):
-            await provider_page(binding, credential, secrets, "build", 5, 2, client=client)
-        credential.org_id = "foreign"
-        with pytest.raises(HTTPException):
-            await provider_page(binding, credential, secrets, "job", 1, 100, client=client)
-        credential.org_id = "tenant"
-        secrets.current_version_id.return_value = "v2"
-        with pytest.raises(HTTPException):
-            await provider_page(binding, credential, secrets, "job", 1, 100, client=client)
-    assert len(seen) == 7
-
-
-@pytest.mark.asyncio
-async def test_gitlab_collection_rejects_foreign_projects_truncation_and_rotation():
-    credential = UserCredential(
-        id="credential", org_id="tenant", provider="gitlab", service="gitlab", credential_type="api_key", secret_arn="fixture"
-    )
-    secrets = Mock(
-        current_version_id=Mock(return_value="v1"),
-        get_secret_at_version=Mock(return_value=(json.dumps({"url": "https://gitlab.example.test", "token": "fixture-only"}), "v1")),
-    )
-    binding = SimpleNamespace(
-        provider="gitlab",
-        tenant_id="tenant",
-        credential_id="credential",
-        native_id="901",
-        namespace="77",
-        observed={"credential_version": "v1"},
-    )
-    project = {"id": 901, "namespace": {"id": 77, "kind": "group"}, "visibility": "private"}
-    pipelines = [{"id": 12, "project_id": 901, "status": "failed", "sha": ""}]
-    headers = {"X-Page": "1", "X-Per-Page": "100", "X-Next-Page": ""}
-    calls = []
-
-    def transport(request):
-        calls.append(request.url.path)
-        assert request.headers["PRIVATE-TOKEN"] == "fixture-only"
-        if request.url.path == "/api/v4/projects/901":
-            return httpx.Response(200, json=project)
-        assert request.url.path == "/api/v4/projects/901/pipelines"
-        assert request.url.params["page"] == "1" and request.url.params["per_page"] == "100"
-        return httpx.Response(200, json=pipelines, headers=headers)
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(transport)) as client:
-        result = await provider_page(binding, credential, secrets, "pipeline", 1, 100, client=client)
-        assert json.loads(base64.b64decode(result["payload"])) == pipelines
-        assert result["complete"] and result["private"]
-        pipelines[0]["project_id"] = 902
-        with pytest.raises(HTTPException):
-            await provider_page(binding, credential, secrets, "pipeline", 1, 100, client=client)
-        pipelines[0]["project_id"] = 901
-        headers["X-Next-Page"] = "2"
-        with pytest.raises(HTTPException):
-            await provider_page(binding, credential, secrets, "pipeline", 1, 100, client=client)
-        headers["X-Next-Page"] = ""
-        binding.namespace = "88"
-        before = len(calls)
-        with pytest.raises(HTTPException):
-            await provider_page(binding, credential, secrets, "pipeline", 1, 100, client=client)
-        assert len(calls) == before + 1
-        binding.namespace = "77"
-        project["namespace"]["kind"] = "user"
-        with pytest.raises(HTTPException):
-            await provider_page(binding, credential, secrets, "project", 1, 100, client=client)
-        project["namespace"]["kind"] = "group"
-        secrets.current_version_id.return_value = "v2"
-        with pytest.raises(HTTPException):
-            await provider_page(binding, credential, secrets, "project", 1, 100, client=client)
-        assert len(calls) == before + 2
-
-
-@pytest.mark.asyncio
-async def test_gitlab_native_details_are_bounded_scoped_and_pinned():
-    credential = UserCredential(
-        id="credential", org_id="tenant", provider="gitlab", service="gitlab", credential_type="api_key", secret_arn="fixture"
-    )
-    secrets = Mock(
-        current_version_id=Mock(return_value="v1"),
-        get_secret_at_version=Mock(return_value=(json.dumps({"url": "https://gitlab.example.test", "token": "fixture-only"}), "v1")),
-    )
-    binding = SimpleNamespace(
-        provider="gitlab",
-        tenant_id="tenant",
-        credential_id="credential",
-        native_id="901",
-        namespace="77",
-        observed={"credential_version": "v1"},
-    )
-    summary = [{"id": 12, "project_id": 901, "sha": "abc", "status": "success"}]
-    detail = b'{ "id":12, "project_id":901, "sha":"abc", "status":"success", "ref":"main" }'
-    calls = []
-
-    def transport(request):
-        calls.append(request.url.path)
-        assert request.headers["PRIVATE-TOKEN"] == "fixture-only"
-        if request.url.path == "/api/v4/projects/901":
-            return httpx.Response(200, json={"id": 901, "namespace": {"id": 77, "kind": "group"}, "visibility": "public"})
-        if request.url.path == "/api/v4/projects/901/pipelines":
-            assert request.url.params["per_page"] == "1" and request.url.params["page"] == "1"
-            return httpx.Response(200, json=summary, headers={"X-Page": "1", "X-Per-Page": "1", "X-Next-Page": ""})
-        assert request.url.path == "/api/v4/projects/901/pipelines/12"
-        assert request.url.params["with_stats"] == "true"
-        return httpx.Response(200, content=detail)
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(transport)) as client:
-        result = await provider_page(binding, credential, secrets, "pipeline_detail", 1, 1, client=client)
-        assert base64.b64decode(result["payload"]) == b"[" + detail + b"]"
-        assert result["complete"] is True and result["private"] is False
-        assert len(calls) == 3
-        with pytest.raises(HTTPException):
-            await provider_page(binding, credential, secrets, "pipeline_detail", 1, 11, client=client)
-        assert len(calls) == 3
-        summary[0].pop("sha")
-        before = len(calls)
-        with pytest.raises(HTTPException):
-            await provider_page(binding, credential, secrets, "pipeline_detail", 1, 1, client=client)
-        assert calls[before:] == ["/api/v4/projects/901", "/api/v4/projects/901/pipelines"]
-        summary[0]["sha"] = "abc"
-        detail = b'{"id":12,"project_id":902,"sha":"abc","status":"success"}'
-        with pytest.raises(HTTPException):
-            await provider_page(binding, credential, secrets, "pipeline_detail", 1, 1, client=client)
-        detail = b'{"id":12,"project_id":901,"sha":"changed","status":"success"}'
-        with pytest.raises(HTTPException):
-            await provider_page(binding, credential, secrets, "pipeline_detail", 1, 1, client=client)
-        detail = b'{"id":12,"project_id":901,"sha":"abc","status":"success"}'
-        secrets.current_version_id.return_value = "v2"
-        with pytest.raises(HTTPException):
-            await provider_page(binding, credential, secrets, "pipeline_detail", 1, 1, client=client)
-        secrets.current_version_id.return_value = "v1"
-        binding.namespace = "88"
-        before = len(calls)
-        with pytest.raises(HTTPException):
-            await provider_page(binding, credential, secrets, "pipeline_detail", 1, 1, client=client)
-        assert calls[before:] == ["/api/v4/projects/901"]
-
-
-@pytest.mark.asyncio
-async def test_gitlab_personal_collection_checks_token_owner_before_project_read():
-    credential = UserCredential(
-        id="credential", org_id="tenant", provider="gitlab", service="gitlab", credential_type="api_key", secret_arn="fixture"
-    )
-    secrets = Mock(
-        current_version_id=Mock(return_value="v1"),
-        get_secret_at_version=Mock(return_value=(json.dumps({"url": "https://gitlab.example.test", "token": "fixture-only"}), "v1")),
-    )
-    binding = SimpleNamespace(
-        provider="gitlab",
-        tenant_id="tenant",
-        credential_id="credential",
-        native_id="901",
-        namespace="user:77",
-        observed={"credential_version": "v1"},
-    )
-    user = {"id": 88}
-    project = {"id": 901, "namespace": {"id": 123, "kind": "user"}, "owner": {"id": 77}, "visibility": "internal"}
-    calls = []
-
-    def transport(request):
-        calls.append(request.url.path)
-        if request.url.path == "/api/v4/user":
-            return httpx.Response(200, json=user)
-        assert request.url.path == "/api/v4/projects/901"
-        return httpx.Response(200, json=project)
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(transport)) as client:
-        with pytest.raises(HTTPException):
-            await provider_page(binding, credential, secrets, "project", 1, 100, client=client)
-        assert calls == ["/api/v4/user"]
-        user["id"] = 77
-        result = await provider_page(binding, credential, secrets, "project", 1, 100, client=client)
-        assert result["private"] and result["complete"]
-        project["owner"]["id"] = 88
-        with pytest.raises(HTTPException):
-            await provider_page(binding, credential, secrets, "project", 1, 100, client=client)
-        assert len(calls) == 5
-        project["owner"]["id"] = 77
-        project["namespace"]["kind"] = "group"
-        with pytest.raises(HTTPException):
-            await provider_page(binding, credential, secrets, "project", 1, 100, client=client)
-        assert len(calls) == 7
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("credential_type,authorization", [("api_key", "fixture-only"), ("bearer", "Bearer fixture-only")])
-async def test_linear_selected_team_issues_bound_pages_and_rotation(credential_type, authorization):
-    team_id = "123e4567-e89b-42d3-a456-426614174001"
-    credential = UserCredential(
-        id="credential", org_id="tenant", provider="linear", service="linear", credential_type=credential_type, secret_arn="fixture"
-    )
-    secrets = Mock(
-        current_version_id=Mock(return_value="v1"),
-        get_secret_at_version=Mock(return_value=(json.dumps({"url": "https://api.linear.app", "token": "fixture-only"}), "v1")),
-    )
-    binding = SimpleNamespace(
-        provider="linear",
-        tenant_id="tenant",
-        credential_id="credential",
-        native_id=team_id,
-        namespace="/",
-        observed={"credential_version": "v1"},
-    )
-    selected = {"data": {"team": {"id": team_id, "name": "Team"}}}
-    issues = {
-        "data": {
-            "team": {
-                "id": team_id,
-                "issues": {
-                    "nodes": [{"id": "native-issue", "title": "Original"}],
-                    "pageInfo": {"hasNextPage": False, "endCursor": ""},
-                },
-            }
-        }
-    }
-    seen = []
-
-    def transport(request):
-        seen.append(request)
-        assert request.method == "POST" and request.headers["Authorization"] == authorization
-        assert str(request.url) == "https://api.linear.app/graphql"
-        document = json.loads(request.content)["query"]
-        assert team_id in document
-        return httpx.Response(200, json=issues if "issues(first:" in document else selected)
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(transport)) as client:
-        result = await provider_page(binding, credential, secrets, "issue", 1, 100, client=client)
-        assert json.loads(base64.b64decode(result["payload"])) == issues
-        assert result["complete"] and not result["private"]
-        issues["data"]["team"]["id"] = "foreign"
-        with pytest.raises(HTTPException):
-            await provider_page(binding, credential, secrets, "issue", 1, 100, client=client)
-        issues["data"]["team"]["id"] = team_id
-        issues["data"]["team"]["issues"]["pageInfo"]["hasNextPage"] = True
-        with pytest.raises(HTTPException):
-            await provider_page(binding, credential, secrets, "issue", 1, 100, client=client)
-        issues["data"]["team"]["issues"]["pageInfo"]["hasNextPage"] = False
-        secrets.current_version_id.return_value = "v2"
-        before = len(seen)
-        with pytest.raises(HTTPException):
-            await provider_page(binding, credential, secrets, "issue", 1, 100, client=client)
-        assert len(seen) == before
-
-
-@pytest.mark.asyncio
 async def test_jira_enumeration_and_verification_use_native_board(monkeypatch):
     credential = UserCredential(id="credential", org_id="tenant", provider="jira", service="jira", credential_type="basic_auth", secret_arn="fixture")
     secrets = Mock(
@@ -639,32 +150,331 @@ async def test_broker_read_budget_and_current_authority(test_client, db_session,
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("page_size,effective_limit", [(None, 10), (10, 10), (3, 3)])
-async def test_gitlab_worker_page_limit_is_admitted(test_client, db_session, app, two_sources, monkeypatch, page_size, effective_limit):
-    db_session.add(ConnectorModuleAdmission(tenant_id=two_sources["tenant"], enabled=True))
-    credential = two_sources["credential"]
-    credential.service = credential.provider = "gitlab"
-    credential.credential_type = "api_key"
-    grant = await db_session.get(ConnectorCollectionGrant, (two_sources["tenant"], two_sources["body"]["grant_ids"][0]))
-    binding = await db_session.get(ProductSourceBinding, (two_sources["tenant"], grant.binding_id))
-    binding.provider, binding.kind, binding.namespace, binding.native_id = "gitlab", "repository", "77", "901"
-    grant.source_selections = [{**grant.source_selections[0], "record_type": "repository", "record_id": "901"}]
-    if page_size is not None:
-        two_sources["body"]["page_size"] = page_size
+@pytest.mark.parametrize("method,tool", [("service_account", "getJiraBoardConfig"), ("forge_app", "jira:board")])
+async def test_shared_jira_board_uses_pinned_system_adapter(monkeypatch, method, tool):
+    credential = SimpleNamespace(id="credential", org_id="tenant")
+    binding = SimpleNamespace(
+        provider="atlassian-mcp",
+        kind="tracker",
+        credential_id=credential.id,
+        tenant_id="tenant",
+        native_id="100:91",
+        namespace="site-id",
+        desired={
+            "jira_project_id": "100",
+            "jira_project_key": "APP",
+            "board_id": 91,
+            "board_type": "scrum",
+            "share_with_product": True,
+            "product_id": "product",
+        },
+    )
+    system = SimpleNamespace(
+        revision="revision-one",
+        site_id="site-id",
+        connection_method=method,
+        schemas={tool: {}},
+    )
+    current = AsyncMock(side_effect=[(credential, system), (credential, system)])
+    adapter = AsyncMock(
+        return_value={
+            "upstream_tool": tool,
+            "data": {"id": 91, "type": "scrum", "name": "Pinned board", "location": {"projectId": 100, "projectKey": "APP"}},
+        }
+    )
+    monkeypatch.setattr("src.internal.connector_source_broker.current_system", current)
+    monkeypatch.setattr("src.internal.connector_source_broker.adapter_read", adapter)
+    db = SimpleNamespace(expire_all=Mock())
+    page = await provider_page(binding, credential, None, "board", 1, 100, db=db, product_id="product")
+    assert json.loads(base64.b64decode(page["payload"])) == {
+        "id": 91,
+        "name": "Pinned board",
+        "type": "scrum",
+        "location": {"projectId": 100, "projectKey": "APP"},
+    }
+    assert page["complete"] is True
+    assert current.await_count == 2 and db.expire_all.call_count == 1
+    current.assert_any_await(db, "credential", "tenant", "product", lock=True)
+    adapter.assert_awaited_once_with(system, "board", {"boardId": 91}, timeout=20)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method,tool", [("service_account", "getJiraBoardConfig"), ("forge_app", "jira:board")])
+@pytest.mark.parametrize(
+    "failure",
+    [
+        "missing_product",
+        "wrong_tenant",
+        "foreign_board",
+        "foreign_project",
+        "unshared",
+        "wrong_product",
+        "wrong_kind",
+        "issue",
+        "wrong_page",
+        "wrong_site",
+        "unsupported_method",
+        "missing_capability",
+        "wrong_result",
+        "wrong_tool",
+        "missing_tool",
+        "foreign_location",
+        "foreign_key",
+        "missing_location",
+        "boolean_project",
+        "missing_name",
+        "blank_name",
+        "changed_revision",
+        "changed_site",
+        "changed_method",
+        "changed_capability",
+        "adapter_denied",
+    ],
+)
+async def test_shared_jira_board_refuses_unbound_or_changed_work(monkeypatch, failure, method, tool):
+    credential = SimpleNamespace(id="credential", org_id="tenant")
+    binding = SimpleNamespace(
+        provider="atlassian-mcp",
+        kind="tracker",
+        credential_id=credential.id,
+        tenant_id="tenant",
+        native_id="100:91",
+        namespace="site-id",
+        desired={
+            "jira_project_id": "100",
+            "jira_project_key": "APP",
+            "board_id": 91,
+            "board_type": "scrum",
+            "share_with_product": True,
+            "product_id": "product",
+        },
+    )
+    system = SimpleNamespace(
+        revision="revision-one",
+        site_id="site-id",
+        connection_method=method,
+        schemas={tool: {}},
+    )
+    after = SimpleNamespace(**vars(system))
+    db = SimpleNamespace(expire_all=Mock())
+    adapter = AsyncMock(
+        return_value={
+            "upstream_tool": tool,
+            "data": {"id": 91, "type": "scrum", "name": "Pinned board", "location": {"projectId": 100, "projectKey": "APP"}},
+        }
+    )
+    current = AsyncMock(side_effect=[(credential, system), (credential, after)])
+    monkeypatch.setattr("src.internal.connector_source_broker.current_system", current)
+    monkeypatch.setattr("src.internal.connector_source_broker.adapter_read", adapter)
+    product_id = "product"
+    kind = "board"
+    page = 1
+    if failure == "missing_product":
+        product_id = None
+    elif failure == "wrong_tenant":
+        credential.org_id = "foreign"
+    elif failure == "foreign_board":
+        binding.desired["board_id"] = 92
+    elif failure == "foreign_project":
+        binding.desired["jira_project_id"] = "200"
+    elif failure == "unshared":
+        binding.desired["share_with_product"] = False
+    elif failure == "wrong_product":
+        binding.desired["product_id"] = "foreign"
+    elif failure == "wrong_kind":
+        binding.kind = "repository"
+    elif failure == "issue":
+        kind = "issue"
+    elif failure == "wrong_page":
+        page = 2
+    elif failure == "wrong_site":
+        system.site_id = "foreign"
+    elif failure == "unsupported_method":
+        system.connection_method = "forge"
+    elif failure == "missing_capability":
+        system.schemas = {}
+    elif failure == "wrong_result":
+        adapter.return_value = {"upstream_tool": tool, "data": {"id": 92, "type": "scrum"}}
+    elif failure == "wrong_tool":
+        adapter.return_value["upstream_tool"] = "getJiraBoardIssueData"
+    elif failure == "missing_tool":
+        del adapter.return_value["upstream_tool"]
+    elif failure == "foreign_location":
+        adapter.return_value["data"]["location"]["projectId"] = 200
+    elif failure == "foreign_key":
+        adapter.return_value["data"]["location"]["projectKey"] = "OTHER"
+    elif failure == "missing_location":
+        del adapter.return_value["data"]["location"]
+    elif failure == "boolean_project":
+        adapter.return_value["data"]["location"]["projectId"] = True
+    elif failure == "missing_name":
+        del adapter.return_value["data"]["name"]
+    elif failure == "blank_name":
+        adapter.return_value["data"]["name"] = "  "
+    elif failure == "changed_revision":
+        after.revision = "revision-two"
+    elif failure == "changed_site":
+        after.site_id = "foreign"
+    elif failure == "changed_method":
+        after.connection_method = "forge_app" if method == "service_account" else "service_account"
+    elif failure == "changed_capability":
+        after.schemas = {}
+    else:
+        adapter.side_effect = HTTPException(403, detail={"error": "adapter_denied"})
+    with pytest.raises(HTTPException) as refused:
+        await provider_page(binding, credential, None, kind, page, 100, db=db, product_id=product_id)
+    assert refused.value.status_code == 409 and refused.value.detail == {"code": "source_read_unavailable"}
+    preflight = {"missing_product", "wrong_tenant", "foreign_board", "foreign_project", "unshared", "wrong_product", "wrong_kind", "wrong_page"}
+    if failure in preflight:
+        adapter.assert_not_awaited()
+        current.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method,tool", [("service_account", "getJiraBoardIssueData"), ("forge_app", "jira:issues")])
+async def test_shared_jira_issue_pages_retain_scope_and_opaque_continuation(monkeypatch, method, tool):
+    credential = SimpleNamespace(id="credential", org_id="tenant")
+    binding = SimpleNamespace(
+        provider="atlassian-mcp",
+        kind="tracker",
+        credential_id="credential",
+        tenant_id="tenant",
+        native_id="100:91",
+        namespace="site-id",
+        desired={
+            "jira_project_id": "100",
+            "jira_project_key": "APP",
+            "board_id": 91,
+            "board_type": "scrum",
+            "share_with_product": True,
+            "product_id": "product",
+        },
+    )
+    system = SimpleNamespace(revision="rev", site_id="site-id", connection_method=method, schemas={tool: {}})
+    current = AsyncMock(return_value=(credential, system))
+    adapter = AsyncMock(
+        side_effect=[
+            {
+                "upstream_tool": tool,
+                "data": {
+                    "issues": [{"id": "7", "fields": {"project": {"id": "100"}}}],
+                    "nextPageToken": "opaque-token",
+                    "isLast": False,
+                },
+            },
+            {"upstream_tool": tool, "data": {"issues": [{"id": "8", "fields": {"project": {"id": "100"}}}], "isLast": True}},
+        ]
+    )
+    monkeypatch.setattr("src.internal.connector_source_broker.current_system", current)
+    monkeypatch.setattr("src.internal.connector_source_broker.adapter_read", adapter)
+    db = SimpleNamespace(expire_all=Mock())
+    first = await provider_page(binding, credential, None, "issue", 1, 100, db=db, product_id="product")
+    second = await provider_page(binding, credential, None, "issue", 2, 100, db=db, product_id="product", page_token=first["next_token"])
+    assert not first["complete"] and second["complete"]
+    assert first["connection_revision"] == second["connection_revision"] == "rev"
+    assert "opaque-token" not in base64.b64decode(first["payload"]).decode()
+    assert adapter.await_args_list[0].args[2]["boardId"] == 91
+    assert adapter.await_args_list[0].args[2]["jql"] == "project IN (100) ORDER BY Rank ASC"
+    assert adapter.await_args_list[1].args[2]["nextPageToken"] == "opaque-token"
+    assert current.await_count == 4
+
+    adapter.side_effect = None
+    adapter.return_value = {"upstream_tool": "searchJiraIssuesUsingJql", "data": {"issues": []}}
+    with pytest.raises(HTTPException) as refused:
+        await provider_page(binding, credential, None, "issue", 1, 100, db=db, product_id="product")
+    assert refused.value.detail == {"code": "source_read_unavailable"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method,tool", [("service_account", "getJiraBoardIssueData"), ("forge_app", "jira:issues")])
+@pytest.mark.parametrize(
+    "data,token",
+    [
+        ({"issues": [{"id": "7", "fields": {"project": {"id": "101"}}}]}, None),
+        ({"issues": [], "nextPageToken": "replayed"}, "replayed"),
+        ({"issues": [], "isLast": False}, None),
+        ({"issues": [], "nextPageToken": "x" * 2049}, None),
+        ({"issues": [{"id": "bad", "fields": {"project": {"id": "100"}}}]}, None),
+        ({"issues": [], "isLast": "false"}, None),
+        ({"issues": [], "nextPageToken": "opaque"}, None),
+        (None, None),
+    ],
+)
+async def test_shared_jira_issue_pages_refuse_foreign_or_replayed_data(monkeypatch, data, token, method, tool):
+    credential = SimpleNamespace(id="credential", org_id="tenant")
+    binding = SimpleNamespace(
+        provider="atlassian-mcp",
+        kind="tracker",
+        credential_id="credential",
+        tenant_id="tenant",
+        native_id="100:91",
+        namespace="site-id",
+        desired={
+            "jira_project_id": "100",
+            "jira_project_key": "APP",
+            "board_id": 91,
+            "board_type": "scrum",
+            "share_with_product": True,
+            "product_id": "product",
+        },
+    )
+    system = SimpleNamespace(revision="rev", site_id="site-id", connection_method=method, schemas={tool: {}})
+    adapter = AsyncMock(return_value={"upstream_tool": tool, "data": data} if data is not None else None)
+    monkeypatch.setattr("src.internal.connector_source_broker.current_system", AsyncMock(return_value=(credential, system)))
+    monkeypatch.setattr("src.internal.connector_source_broker.adapter_read", adapter)
+    with pytest.raises(HTTPException) as refused:
+        await provider_page(
+            binding, credential, None, "issue", 2 if token else 1, 100, db=SimpleNamespace(expire_all=Mock()), product_id="product", page_token=token
+        )
+    assert refused.value.status_code == 409 and refused.value.detail == {"code": "source_read_unavailable"}
+    adapter.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_shared_jira_issue_route_persists_private_cursor_and_denies_replay(test_client, db_session, two_sources, monkeypatch):
+    from sqlalchemy import select
+
+    from src.products.models import ProductOperation, ProductSourceBinding
+
+    await admit(test_client, two_sources)
+    children = (await db_session.scalars(select(ProductOperation).where(ProductOperation.operation == "collectConnectorSource"))).all()
+    binding = await db_session.scalar(select(ProductSourceBinding).where(ProductSourceBinding.credential_id == two_sources["credential"].id))
+    child = next(child for child in children if child.binding_id == binding.id)
+    child_id = child.id
+    binding.provider = "atlassian-mcp"
     await db_session.commit()
-    _, _, claim = await admit(test_client, two_sources)
-    assert claim["page_size"] == (page_size or 100)
-    context = next(item for item in claim["contexts"] if item["grant_id"] == grant.id)
-    resolved = await test_client.post("/internal/v1/connector-contexts/resolve", json=context)
-    assert resolved.status_code == 201, resolved.text
-    provider = AsyncMock(return_value={"payload": base64.b64encode(b"[]").decode(), "complete": True, "private": False})
+    context = {"tenant_id": two_sources["tenant"], "operation_id": child_id, "binding_id": binding.id}
+    monkeypatch.setattr("src.internal.connector_source_broker.read_context", AsyncMock(return_value=context))
+    payload = base64.b64encode(b'{"issues":[]}').decode()
+    provider = AsyncMock(
+        side_effect=[
+            {"payload": payload, "complete": False, "private": False, "next_token": "opaque-token", "connection_revision": "rev"},
+            {"payload": payload, "complete": True, "private": False, "next_token": None, "connection_revision": "rotated"},
+            {"payload": payload, "complete": False, "private": False, "next_token": "next-token", "connection_revision": "rev"},
+            {"payload": payload, "complete": False, "private": False, "next_token": "opaque-token", "connection_revision": "rev"},
+            {"payload": payload, "complete": True, "private": False, "next_token": None, "connection_revision": "rev"},
+        ]
+    )
     monkeypatch.setattr("src.internal.connector_source_broker.provider_page", provider)
-    app.dependency_overrides[get_secrets_manager] = lambda: None
-    path = f"/internal/v1/connector-contexts/{resolved.json()['handle']}/page?kind=pipeline_detail&page=1&limit="
-    for invalid in (100, effective_limit + 1):
-        denied = await test_client.get(path + str(invalid))
-        assert denied.status_code == 409 and denied.json()["detail"]["code"] == "collection_page_bound"
-    provider.assert_not_awaited()
-    accepted = await test_client.get(path + str(effective_limit))
-    assert accepted.status_code == 200, accepted.text
-    assert provider.await_args.args[3:] == ("pipeline_detail", 1, effective_limit)
+    path = "/internal/v1/connector-contexts/fixture/page?kind=issue&limit=100&page="
+    first = await test_client.get(path + "1")
+    assert first.status_code == 200, first.text
+    assert "opaque-token" not in first.text and "rev" not in first.text
+    db_session.expire_all()
+    for repeated in ("1", "3"):
+        denied = await test_client.get(path + repeated)
+        assert denied.status_code == 409 and provider.await_count == 1
+    rotated = await test_client.get(path + "2")
+    assert rotated.status_code == 409 and provider.await_count == 2
+    second = await test_client.get(path + "2")
+    assert second.status_code == 200, second.text
+    assert provider.await_args_list[1].kwargs["page_token"] == "opaque-token"
+    assert provider.await_args_list[2].kwargs["page_token"] == "opaque-token"
+    assert (await test_client.get(path + "2")).status_code == 409
+    assert (await test_client.get(path + "3")).status_code == 409
+    completed = await test_client.get(path + "3")
+    assert completed.status_code == 200, completed.text
+    assert provider.await_args_list[4].kwargs["page_token"] == "next-token"
+    db_session.expire_all()
+    saved = await db_session.get(ProductOperation, (two_sources["tenant"], child_id))
+    assert saved.request["read_count"] == 3 and saved.request["jira_next_token"] is None

@@ -11,8 +11,10 @@ from unittest.mock import AsyncMock
 import pytest
 from fastapi import Request
 from sqlalchemy import select
+from sqlalchemy.orm.attributes import flag_modified
 
 from src.internal.auth_deps import verify_internal_or_irsa
+from src.internal.connector_context_routes import _aware
 from src.products.models import ConnectorCollectionGrant, ConnectorModuleAdmission, ProductOperation, ProductSourceBinding
 from src.shared.models.vault import ChannelTenantMap, CredentialServiceDelegation, UserCredential
 from tests.products.test_connector_grants import make_registered_selection
@@ -117,7 +119,7 @@ async def test_native_grant_is_admitted_with_current_scope(test_client, db_sessi
     reference = {**grant.source_selections[0], "record_type": kind, "record_id": native_id}
     grant.source_selections = [reference]
     await db_session.commit()
-    _, _, claim = await admit(test_client, two_sources)
+    created, worker_path, claim = await admit(test_client, two_sources)
     assert len(claim["contexts"]) == 2
     resolved = []
     for request in claim["contexts"]:
@@ -126,6 +128,22 @@ async def test_native_grant_is_admitted_with_current_scope(test_client, db_sessi
         read = await test_client.get("/internal/v1/connector-contexts/" + response.json()["handle"])
         resolved.append(read.json())
     assert any(context["provider"] == provider and context["source_selections"] == [reference] for context in resolved)
+    receipt = {"content_digest": "b" * 64, "batch_id": "12345678-1234-1234-1234-123456789abc", "items": 2}
+    lease = {key: claim[key] for key in ("attempt_id", "lease_fence")}
+    finished = await test_client.post(worker_path + "/finish", json={**lease, "state": "succeeded", **receipt})
+    assert finished.status_code == 200, finished.text
+    observed = await test_client.get(two_sources["path"] + "/" + created["job_id"])
+    assert observed.status_code == 200, observed.text
+    assert observed.json()["receipt"] == receipt
+    assert {source["tool"] for source in observed.json()["selected_sources"]} == {"github", provider}
+    assert next(source for source in observed.json()["selected_sources"] if source["tool"] == provider) == {
+        "tool": provider,
+        "connection_id": credential.id,
+        "scope": native_id,
+        "binding_id": binding.id,
+        "generation": binding.generation,
+        "revision": binding.revision,
+    }
 
 
 @pytest.mark.asyncio
@@ -188,11 +206,17 @@ async def test_two_native_grants_share_only_their_current_cell(test_client, db_s
         {**second.source_selections[0], "source_connection_id": second_credential.id, "record_type": "tracker_team", "record_id": "team"}
     ]
     await db_session.commit()
-    _, _, claim = await admit(test_client, two_sources)
+    created, worker_path, claim = await admit(test_client, two_sources)
     assert len(claim["contexts"]) == 2
     for request in claim["contexts"]:
         response = await test_client.post("/internal/v1/connector-contexts/resolve", json=request)
         assert response.status_code == 201, response.text
+    lease = {key: claim[key] for key in ("attempt_id", "lease_fence")}
+    finished = await test_client.post(worker_path + "/finish", json={**lease, "state": "succeeded", "content_digest": "b" * 64})
+    assert finished.status_code == 200, finished.text
+    observed = await test_client.get(two_sources["path"] + "/" + created["job_id"])
+    assert observed.status_code == 200, observed.text
+    assert {source["tool"] for source in observed.json()["selected_sources"]} == {"gitlab", "linear"}
 
 
 @pytest.mark.asyncio
@@ -204,6 +228,8 @@ async def test_trusted_job_claim_context_renew_and_finish(test_client, db_sessio
         )
     ).all()
     assert len(jobs) == 3 and all(job.state == "running" for job in jobs)
+    retry = await test_client.post(path + "/claim", json={"claim_key": "fixture_worker_claim_1234"})
+    assert retry.status_code == 200 and retry.json()["attempt_started_at"] == claim["attempt_started_at"]
     delegates = (await db_session.scalars(select(CredentialServiceDelegation))).all()
     assert {(grant.credential_id, grant.installation_id) for grant in delegates} == {
         (two_sources["credential"].id, None),
@@ -255,8 +281,21 @@ async def test_expired_lease_reclaims_with_new_fence(test_client, db_session, tw
     assert second.status_code == 200, second.text
     assert second.json()["lease_fence"] == first["lease_fence"] + 1
     assert second.json()["attempt_id"] != first["attempt_id"]
+    assert datetime.fromisoformat(second.json()["attempt_started_at"]) > datetime.fromisoformat(first["attempt_started_at"])
     stale = await test_client.post(path + "/finish", json={"attempt_id": first["attempt_id"], "lease_fence": first["lease_fence"], "state": "failed"})
     assert stale.status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_historic_active_claim_cannot_invent_attempt_start(test_client, db_session, two_sources):
+    created, path, first = await admit(test_client, two_sources)
+    job = await db_session.get(ProductOperation, (two_sources["tenant"], created["job_id"]))
+    job.request = {key: value for key, value in job.request.items() if key != "attempt_started_at"}
+    await db_session.commit()
+    replay = await test_client.post(path + "/claim", json={"claim_key": "fixture_worker_claim_1234"})
+    assert replay.status_code == 409 and replay.json()["detail"]["code"] == "collection_attempt_start_unavailable"
+    await db_session.refresh(job)
+    assert job.attempt_count == first["lease_fence"] and "attempt_started_at" not in job.request
 
 
 @pytest.mark.asyncio
@@ -455,3 +494,219 @@ async def test_go_worker_recovers_lost_committed_finish_response(test_client, db
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)
+
+
+@pytest.mark.asyncio
+async def test_human_collection_observer_reads_terminal_receipt_without_worker_claim(test_client, db_session, two_sources):
+    created, worker_path, claim = await admit(test_client, two_sources)
+    observer_path = two_sources["path"] + "/" + created["job_id"]
+    running = await test_client.get(observer_path)
+    assert running.status_code == 200, running.text
+    assert running.headers["Cache-Control"] == "no-store"
+    created_at = datetime.fromisoformat(running.json()["created_at"])
+    assert created_at.tzinfo is not None
+    assert running.json() == {
+        "job_id": created["job_id"],
+        "tenant_id": two_sources["tenant"],
+        "product_id": observer_path.split("/")[3],
+        "project_id": observer_path.split("/")[5],
+        "created_at": created_at.isoformat(),
+        "state": "running",
+        "receipt": None,
+        "cell_id": "cell-one",
+        "attempt_id": claim["attempt_id"],
+        "lease_fence": claim["lease_fence"],
+        "attempt_started_at": claim["attempt_started_at"],
+    }
+    assert "claim_key" not in running.text and "children" not in running.text
+    receipt = {"content_digest": "a" * 64, "batch_id": "12345678-1234-1234-1234-123456789abc", "items": 5}
+    lease = {"attempt_id": claim["attempt_id"], "lease_fence": claim["lease_fence"]}
+    finished = await test_client.post(worker_path + "/finish", json={**lease, "state": "succeeded", **receipt})
+    assert finished.status_code == 200, finished.text
+    observed = await test_client.get(observer_path)
+    assert observed.status_code == 200, observed.text
+    job = await db_session.get(ProductOperation, (two_sources["tenant"], created["job_id"]))
+    expected_sources = []
+    for grant_id in job.request["grant_ids"]:
+        grant = await db_session.get(ConnectorCollectionGrant, (two_sources["tenant"], grant_id))
+        binding = await db_session.get(ProductSourceBinding, (two_sources["tenant"], grant.binding_id))
+        expected_sources.append(
+            {
+                "tool": binding.provider,
+                "connection_id": binding.installation_id or binding.credential_id,
+                "scope": binding.native_id,
+                "binding_id": binding.id,
+                "generation": binding.generation,
+                "revision": binding.revision,
+            }
+        )
+    assert observed.json() == {
+        **running.json(),
+        **lease,
+        "attempt_started_at": claim["attempt_started_at"],
+        "completed_at": _aware(job.completed_at).isoformat(),
+        "state": "succeeded",
+        "receipt": receipt,
+        "selected_sources": sorted(expected_sources, key=lambda source: source["tool"]),
+    }
+    assert "claim_key" not in observed.text and "children" not in observed.text
+    assert created_at == _aware(job.created_at)
+    assert datetime.fromisoformat(claim["attempt_started_at"]) <= _aware(job.completed_at)
+    assert datetime.fromisoformat(observed.json()["completed_at"]) >= _aware(job.created_at)
+    assert job.completed_at == job.updated_at
+    repeated = await test_client.post(worker_path + "/finish", json={**lease, "state": "succeeded", **receipt})
+    assert repeated.status_code == 200
+    assert (await test_client.get(observer_path)).json()["completed_at"] == observed.json()["completed_at"]
+
+
+@pytest.mark.asyncio
+async def test_legacy_collection_receipt_remains_readable_without_source_pins(test_client, db_session, two_sources):
+    created, worker_path, claim = await admit(test_client, two_sources)
+    receipt = {"content_digest": "b" * 64, "batch_id": "12345678-1234-1234-1234-123456789abc", "items": 2}
+    finished = await test_client.post(
+        worker_path + "/finish",
+        json={
+            "attempt_id": claim["attempt_id"],
+            "lease_fence": claim["lease_fence"],
+            "state": "succeeded",
+            **receipt,
+        },
+    )
+    assert finished.status_code == 200, finished.text
+    job = await db_session.get(ProductOperation, (two_sources["tenant"], created["job_id"]))
+    job.request = {key: value for key, value in job.request.items() if key != "source_pins_version"}
+    for child_id in job.request["children"]:
+        child = await db_session.get(ProductOperation, (two_sources["tenant"], child_id))
+        child.request = {key: value for key, value in child.request.items() if key != "binding_revision"}
+    await db_session.commit()
+    path = two_sources["path"] + "/" + created["job_id"]
+    observed = await test_client.get(path)
+    assert observed.status_code == 200, observed.text
+    assert observed.json()["receipt"] == receipt
+    assert "selected_sources" not in observed.json()
+    job.completed_at = None
+    await db_session.commit()
+    historical = await test_client.get(path)
+    assert historical.status_code == 200
+    assert "completed_at" not in historical.json()
+    child = await db_session.get(ProductOperation, (two_sources["tenant"], job.request["children"][0]))
+    original_request = child.request
+    duplicate_type = "tracker" if original_request["source_ref"]["record_type"] == "repository" else "repository"
+    child.request = {**original_request, "source_ref": {**original_request["source_ref"], "record_type": duplicate_type}}
+    await db_session.commit()
+    assert (await test_client.get(path)).status_code == 404
+    child.request = original_request
+    await db_session.commit()
+    job.request = {**job.request, "source_pins_version": 1}
+    await db_session.commit()
+    assert (await test_client.get(path)).status_code == 404
+    job.request = {**job.request, "source_pins_version": True}
+    flag_modified(job, "request")
+    await db_session.commit()
+    assert (await test_client.get(path)).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_human_collection_observer_refuses_foreign_or_worker_scope(test_client, two_sources, app):
+    from src.auth.dependencies import get_current_user
+
+    created, _, claim = await admit(test_client, two_sources)
+    observer_path = two_sources["path"] + "/" + created["job_id"]
+    assert (await test_client.get(observer_path + "-other")).status_code == 404
+    assert (await test_client.get(observer_path.replace("/projects/", "/projects/other-", 1))).status_code == 404
+    assert (await test_client.get(observer_path.replace("/products/", "/products/other-", 1))).status_code == 404
+    child_path = two_sources["path"] + "/" + claim["contexts"][0]["operation_id"]
+    assert (await test_client.get(child_path)).status_code == 404
+    app.dependency_overrides[get_current_user] = lambda: two_sources["service"]
+    assert (await test_client.get(observer_path)).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_collection_receipt_is_visible_to_separate_current_team_observer(test_client, db_session, two_sources, source_member, app):
+    from src.auth.dependencies import get_current_user
+    from src.shared.models.organization import User
+    from tests.products.membership import add_team_member
+
+    created, worker_path, claim = await admit(test_client, two_sources)
+    receipt = {"content_digest": "b" * 64, "batch_id": "12345678-1234-1234-1234-123456789abc", "items": 3}
+    finished = await test_client.post(
+        worker_path + "/finish",
+        json={
+            "attempt_id": claim["attempt_id"],
+            "lease_fence": claim["lease_fence"],
+            "state": "succeeded",
+            **receipt,
+        },
+    )
+    assert finished.status_code == 200, finished.text
+    observer = source_member.model_copy(update={"user_id": "separate-human-observer"})
+    db_session.add(User(id=observer.user_id, org_id=observer.org_id, team_id=observer.team_id, email="observer@example.test", user_kind="human"))
+    membership = await add_team_member(db_session, observer)
+    await db_session.commit()
+    app.dependency_overrides[get_current_user] = lambda: observer
+    observer_path = two_sources["path"] + "/" + created["job_id"]
+    observed = await test_client.get(observer_path)
+    assert observed.status_code == 200, observed.text
+    assert observed.json()["receipt"] == receipt
+    assert observed.json()["attempt_id"] == claim["attempt_id"]
+    assert {source["tool"] for source in observed.json()["selected_sources"]} == {"github", "jira"}
+    assert "grant_ids" not in observed.text and "delegation_id" not in observed.text
+    await db_session.delete(membership)
+    await db_session.commit()
+    assert (await test_client.get(observer_path)).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_collection_observer_refuses_job_without_selected_cell(test_client, db_session, two_sources):
+    created, _, _ = await admit(test_client, two_sources)
+    job = await db_session.get(ProductOperation, (two_sources["tenant"], created["job_id"]))
+    job.request = {**job.request, "cell_id": None}
+    await db_session.commit()
+    observer_path = two_sources["path"] + "/" + created["job_id"]
+    assert (await test_client.get(observer_path)).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_collection_observer_refuses_incomplete_or_reassigned_job_sources(test_client, db_session, two_sources):
+    created, worker_path, claim = await admit(test_client, two_sources)
+    receipt = {"content_digest": "b" * 64, "batch_id": "12345678-1234-1234-1234-123456789abc", "items": 2}
+    finished = await test_client.post(
+        worker_path + "/finish",
+        json={
+            "attempt_id": claim["attempt_id"],
+            "lease_fence": claim["lease_fence"],
+            "state": "succeeded",
+            **receipt,
+        },
+    )
+    assert finished.status_code == 200, finished.text
+    path = two_sources["path"] + "/" + created["job_id"]
+    assert (await test_client.get(path)).status_code == 200
+    job = await db_session.get(ProductOperation, (two_sources["tenant"], created["job_id"]))
+    child = await db_session.get(ProductOperation, (two_sources["tenant"], job.request["children"][0]))
+    original_job = dict(job.request)
+    original_child = dict(child.request)
+    for change in ("duplicate_children", "duplicate_grant", "other_job", "missing_source", "missing_revision", "false_revision"):
+        if change == "duplicate_children":
+            job.request = {**original_job, "children": [original_job["children"][0]] * 2}
+        elif change == "duplicate_grant":
+            job.request = {**original_job, "grant_ids": [original_job["grant_ids"][0]] * 2}
+        elif change == "other_job":
+            child.request = {**original_child, "job_id": "unrelated-job"}
+        elif change == "missing_source":
+            child.request = {**original_child, "source_ref": None}
+        elif change == "missing_revision":
+            child.request = {key: value for key, value in original_child.items() if key != "binding_revision"}
+        else:
+            child.request = {**original_child, "binding_revision": True}
+            flag_modified(child, "request")
+        await db_session.commit()
+        assert (await test_client.get(path)).status_code == 404, change
+        job.request, child.request = dict(original_job), dict(original_child)
+        await db_session.commit()
+    for field in ("record_type", "source_connection_id", "record_id", "tenant_id", "project_id"):
+        child.request = {**original_child, "source_ref": {**original_child["source_ref"], field: "unrelated"}}
+        await db_session.commit()
+        assert (await test_client.get(path)).status_code == 404, field
+        child.request = dict(original_child)
+        await db_session.commit()

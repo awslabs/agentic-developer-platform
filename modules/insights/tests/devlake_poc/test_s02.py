@@ -674,3 +674,90 @@ class CellRolePolicyTest(unittest.TestCase):
                        {"reader_db_username": None}):
             with self.subTest(change=change), self.assertRaisesRegex(ValueError, "three distinct roles"):
                 self.grants.checked_roles({**self.config, **change}, self.manifest, "a" * 64)
+
+
+SCENARIO_CASES = {
+    "install": (
+        (ImageAdmissionTest, "test_checked_images_require_ledger_and_independent_readback"),
+        (ImageAdmissionTest, "test_missing_or_changed_receipt_fails_before_registry_access"),
+        (ImageAdmissionTest, "test_finalizer_or_wrong_operator_rejects_install"),
+        (OrderedAdmissionTest, "test_migration_readback_precedes_image_and_finalizer_access"),
+        (SchemaMigrationTest, "test_pinned_schema_migrates_atomically_then_reads_back_receipt"),
+        (InstallerEntrypointTest, "test_ready_schema_gate_precedes_image_and_plan"),
+    ),
+    "isolation": (
+        (MigrationReceiptTest, "test_current_unprovisioned_schema_rejects_before_database_access"),
+        (MigrationReceiptTest, "test_applied_manifest_requires_exact_database_digest"),
+        (MigrationReceiptTest, "test_wrong_target_or_role_fails_before_sql"),
+        (MigrationReceiptTest, "test_verified_tls_rejects_foreign_ca_and_wrong_hostname_without_retry"),
+        (CellRolePolicyTest, "test_only_registered_cell_tables_receive_scoped_dml_and_read_grants"),
+        (CellRolePolicyTest, "test_wrong_target_and_role_aliases_fail_before_sql"),
+    ),
+    "restart": (
+        (SchemaMigrationTest, "test_v1_manifest_refuses_before_any_published_image_or_sql"),
+        (SchemaMigrationTest, "test_incomplete_inventory_cannot_produce_receipt"),
+        (SchemaMigrationTest, "test_changed_sql_or_target_fails_before_database_mutation"),
+        (MigrationFailureTest, "test_wrong_migration_role_refuses_before_transaction"),
+        (MigrationFailureTest, "test_failed_sql_has_no_successful_receipt"),
+    ),
+    "iam_renewal": (
+        (MigrationReceiptTest, "test_fresh_iam_and_full_tls_are_used_for_each_physical_readback"),
+        (MigrationReceiptTest, "test_new_database_connections_renew_tokens_after_fifteen_minutes"),
+        (MigrationReceiptTest, "test_verified_tls_rejects_foreign_ca_and_wrong_hostname_without_retry"),
+        (SchemaMigrationTest, "test_migration_transaction_and_receipt_use_separate_fresh_tokens"),
+    ),
+    "optional_deployment_modes": (
+        (ImageAdmissionTest, "test_connector_only_admission_reads_only_api_artifact"),
+        (OptionalInstallerTest, "test_missing_or_false_selection_skips_before_credentials"),
+        (OptionalInstallerTest, "test_install_checks_role_and_migration_before_resolving_images"),
+        (OptionalInstallerTest, "test_reviewed_plan_is_bound_to_exact_variables_and_state"),
+        (InstallerEntrypointTest, "test_selected_install_rejects_unprovisioned_manifest_before_terraform"),
+    ),
+}
+
+
+def _offline_scenario(name):
+    cases = SCENARIO_CASES[name]
+    suite = unittest.TestSuite(case(method) for case, method in cases)
+    result = unittest.TestResult()
+    suite.run(result)
+    if (result.testsRun != len(cases) or result.failures or result.errors or result.skipped or
+            result.expectedFailures or result.unexpectedSuccesses):
+        raise AssertionError("S02 offline scenario did not pass every required assertion")
+
+
+def test_install():
+    _offline_scenario("install")
+
+
+def test_isolation():
+    _offline_scenario("isolation")
+
+
+def test_restart():
+    _offline_scenario("restart")
+
+
+def test_iam_renewal():
+    _offline_scenario("iam_renewal")
+
+
+def test_optional_deployment_modes():
+    _offline_scenario("optional_deployment_modes")
+
+
+class S02SelectorContractTest(unittest.TestCase):
+    def test_mapped_selectors_execute_distinct_offline_oracles(self):
+        for selector in (test_install, test_isolation, test_restart, test_iam_renewal,
+                         test_optional_deployment_modes):
+            with self.subTest(selector=selector.__name__):
+                selector()
+
+    def test_failed_or_skipped_oracle_refuses_selector(self):
+        for replacement in (lambda self: self.fail("changed oracle"),
+                            lambda self: self.skipTest("not executed")):
+            with (self.subTest(replacement=replacement),
+                  mock.patch.object(MigrationReceiptTest,
+                                    "test_new_database_connections_renew_tokens_after_fifteen_minutes", replacement),
+                  self.assertRaisesRegex(AssertionError, "did not pass every required assertion")):
+                test_iam_renewal()

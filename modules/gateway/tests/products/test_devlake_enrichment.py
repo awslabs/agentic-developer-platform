@@ -567,6 +567,84 @@ async def test_apply_refuses_missing_or_changed_verified_revision(test_client, d
 
 
 @pytest.mark.asyncio
+async def test_cursor_child_keeps_execution_pages_bound_to_its_own_operation(test_client, db_session, source_member, monkeypatch):
+    from src.product_onboarding.discovery_evidence import record_broker
+    from src.products.models import ProductOperation
+    from tests.products.test_i08_api import mutation
+
+    root, session_id, parent_id, item = await setup_enrichment(test_client, db_session, source_member, monkeypatch)
+    monkeypatch.setenv("CONNECTOR_PROFILE_DISCOVERY_URL", "http://connector-api.fixture.svc.cluster.local:8080/v1/profile-discovery")
+    monkeypatch.setenv("CONNECTOR_PROFILE_DISCOVERY_CONSUMER", "registered-connector-api")
+    parent = await db_session.get(ProductOperation, (source_member.org_id, parent_id))
+    parent.request = {**parent.request, "consumer": "registered-connector-api"}
+    parent_work = {
+        "tenant_id": source_member.org_id,
+        "product_id": parent.product_id,
+        "project_id": parent.project_id,
+        "operation_id": parent_id,
+        "attempt_id": "parent-attempt",
+    }
+    parent_pages = [{"runtime": {"request": parent_work}, "broker": {"work": parent_work}, "page": {"items": [item]}}]
+    parent.receipt = {
+        **parent.receipt,
+        "coverage": "partial",
+        "cursor": True,
+        "index": 0,
+        "execution_pages": parent_pages,
+        "execution_status": "recorded",
+        "seen": [],
+        "seen_cursors": [],
+        "page": {
+            "contract_version": 1,
+            "cursor": "v1:github:100:2",
+            "binding_id": parent.request["binding_ids"][0],
+            "generation": parent.request["generations"][0],
+            "namespace": item["namespace"],
+        },
+    }
+    await db_session.commit()
+    child_attempt = None
+
+    async def child_page(db, actor, binding, connection, page, limit, operation):
+        nonlocal child_attempt
+        child_attempt = operation.lease_owner
+        request = {
+            "tenant_id": operation.tenant_id,
+            "product_id": operation.product_id,
+            "project_id": operation.project_id,
+            "operation_id": operation.id,
+            "attempt_id": child_attempt,
+            "binding_id": binding.id,
+            "cursor": page["cursor"],
+            "limit": limit,
+            "provider": "github",
+        }
+        operation._devlake_page_evidence = {"runtime": {"request": request}, "page": {"items": [item]}}
+        await record_broker(db, request, [item])
+        return [item], None, "complete"
+
+    monkeypatch.setattr("src.product_onboarding.discovery.discover_devlake_page", child_page)
+    resumed = await test_client.post(
+        root + f"/onboarding-sessions/{session_id}/discoveries",
+        json={"adapter": "devlake", "binding_ids": parent.request["binding_ids"], "cursor": parent_id},
+        headers=mutation(2, "execution_cursor_child_123456"),
+    )
+    assert resumed.status_code == 202, resumed.text
+    child_id = resumed.json()["id"]
+    assert child_id != parent_id and child_attempt != "parent-attempt"
+    child = await db_session.get(ProductOperation, (source_member.org_id, child_id), populate_existing=True)
+    assert len(child.receipt["execution_pages"]) == 1
+    assert child.receipt["execution_pages"][0]["runtime"]["request"]["operation_id"] == child_id
+    child_url = root + f"/operations/{child_id}/execution"
+    result = await test_client.get(child_url, params={"attempt_id": child_attempt})
+    assert result.status_code == 200, result.text
+    assert parent_id not in result.text and "parent-attempt" not in result.text
+    assert (await test_client.get(child_url, params={"attempt_id": "parent-attempt"})).status_code == 404
+    retained = await test_client.get(root + f"/operations/{parent_id}/execution", params={"attempt_id": "parent-attempt"})
+    assert retained.status_code == 200 and retained.json()["pages"] == parent_pages
+
+
+@pytest.mark.asyncio
 async def test_resumed_partial_discovery_is_scoped_and_not_complete(test_client, db_session, source_member, monkeypatch):
     from sqlalchemy import func, select
 

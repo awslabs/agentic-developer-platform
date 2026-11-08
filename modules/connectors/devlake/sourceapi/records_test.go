@@ -44,3 +44,24 @@ func TestNativeDecoderRejectsDuplicateAndWrongScope(test *testing.T) {
 		test.Fatal("private repository classification lost")
 	}
 }
+
+func TestSelectedSharedBoardScopePreservesNativeIdentity(test *testing.T) {
+	if SelectedBoardID("100:91") != "91" {
+		test.Fatal("selected Product board did not map to its provider board")
+	}
+	board := []byte(`{"id":91,"name":"Selected board"}`)
+	records, err := DecodePage("jira", "board", "100:91", board, 100, false)
+	if err != nil || len(records) != 1 || records[0].ID != "91" || !bytes.Equal(records[0].Raw, board) {
+		test.Fatal("the selected board must retain its native payload", err)
+	}
+	for _, scope := range []string{"", "100:92", "200:091", "0:91", "100:0", "0100:91", "100:91:1", "100:+91", "99999999999999999999:91"} {
+		if _, err := DecodePage("jira", "board", scope, board, 100, false); err == nil {
+			test.Fatalf("foreign or invalid board admitted: %s", scope)
+		}
+	}
+	for _, scope := range []string{"", "100", "200:091", "0:91", "100:0", "0100:91", "100:91:1", "100:+91", "99999999999999999999:91"} {
+		if SelectedBoardID(scope) != "" {
+			test.Fatalf("invalid selection admitted: %s", scope)
+		}
+	}
+}

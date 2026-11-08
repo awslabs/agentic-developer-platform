@@ -28,6 +28,7 @@ from src.orchestration.handoff import commit_handoff
 from src.orchestration.models import (
     OrchestrationAcceptedPlan,
     OrchestrationAction,
+    OrchestrationCompletionIntent,
     OrchestrationDecision,
     OrchestrationExecution,
     OrchestrationFlow,
@@ -62,6 +63,7 @@ async def cycle(pg_url, store, monkeypatch, request):  # noqa: F811
         OrchestrationWorkClaim,
         OrchestrationExecution,
         OrchestrationAction,
+        OrchestrationCompletionIntent,
         OrchestrationPullRequestBinding,
         OrchestrationRunReport,
     ]

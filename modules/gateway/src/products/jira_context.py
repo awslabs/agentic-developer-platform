@@ -266,7 +266,15 @@ async def product_connections(product_id: str, project_id: str, actor=Depends(ge
             credential, connection = await current_system(db, row.credential_id, actor.org_id, product_id)
         except HTTPException:
             continue
-        result.append({"id": credential.id, "label": credential.label, "site_id": connection.site_id})
+        result.append(
+            {
+                "id": credential.id,
+                "label": credential.label,
+                "site_id": connection.site_id,
+                "revision": connection.revision,
+                "connection_method": connection.connection_method or "service_account",
+            }
+        )
     return {"connections": result}
 
 
@@ -285,10 +293,30 @@ async def discover_resources(
     _, connection = await current_system(db, connection_id, actor.org_id, product_id, lock=True)
     if kind not in {"projects", "boards"} or not 0 <= start_at <= 100000 or len(query) > 100:
         raise HTTPException(422, detail={"error": "invalid_discovery"})
+    method = connection.connection_method or "service_account"
+    tool = {
+        "service_account": {"projects": "listJiraProjects", "boards": "listJiraBoards"},
+        "forge_app": {"projects": "jira:projects", "boards": "jira:boards"},
+    }.get(method, {}).get(kind)
+    if tool is None or tool not in (connection.schemas or {}):
+        raise HTTPException(409, detail={"error": "jira_discovery_unavailable"})
+    revision, site_id, schemas = connection.revision, connection.site_id, canonical(connection.schemas)
     args = {"maxResults": 50, "startAt": start_at}
     if query:
         args["query" if kind == "projects" else "projectKeyOrId"] = query
-    return await adapter_read(connection, kind, args)
+    result = await adapter_read(connection, kind, args)
+    db.expire_all()
+    _, current = await current_system(db, connection_id, actor.org_id, product_id, lock=True)
+    if (
+        current.revision != revision
+        or current.site_id != site_id
+        or (current.connection_method or "service_account") != method
+        or canonical(current.schemas) != schemas
+    ):
+        raise HTTPException(409, detail={"error": "jira_connection_changed"})
+    if not isinstance(result, dict) or result.get("upstream_tool") != tool:
+        raise HTTPException(409, detail={"error": "jira_discovery_unavailable"})
+    return result
 
 
 @router.post("/sources")

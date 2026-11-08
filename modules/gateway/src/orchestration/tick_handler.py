@@ -656,6 +656,15 @@ async def _run_locked(factory) -> TickReport:
         # publish, so this must remain after the engine transaction above.
         retirement_report = await run_retirement_alert_pass(factory)
 
+        from .devlake_completion_pass import run_completion_pass
+
+        try:
+            completion_report = await run_completion_pass(factory)
+        except Exception:
+            logger.exception("post-verdict completion: pass failed; engine decisions are committed")
+            completion_report = {"completed": 0, "errors": 1}
+        setattr(report, "completion_report", completion_report)
+
         setattr(report, _STALL_REPORT_ATTR, stall_report)
         setattr(report, _DISPATCH_REPORT_ATTR, dispatch_report)
         setattr(report, _ENGINE_COMMAND_REPORT_ATTR, engine_command_report)
@@ -703,6 +712,7 @@ def handler(event: dict | None = None, context: object | None = None) -> dict:
     projection_report = _attached_projection_report(report)
     execution_runner_report = _attached_execution_runner_report(report)
     retirement_report = _attached_retirement_report(report)
+    completion_report = getattr(report, "completion_report", None)
 
     summary = {
         # A failed detection, dispatch or engine-command pass makes the whole
@@ -727,6 +737,7 @@ def handler(event: dict | None = None, context: object | None = None) -> dict:
         and (projection_report is None or projection_report.success)
         and (execution_runner_report is None or execution_runner_report.success)
         and (retirement_report is None or retirement_report.success)
+        and (completion_report is None or completion_report["errors"] == 0)
         else "error",
         "nodes_examined": report.nodes_examined,
         "transitions_effected": report.transitions_effected,
@@ -847,6 +858,9 @@ def handler(event: dict | None = None, context: object | None = None) -> dict:
                 "retirement_alert_errors": retirement_report.errors,
             }
         )
+
+    if completion_report is not None:
+        summary.update(completion_issues=completion_report["completed"], completion_errors=completion_report["errors"])
 
     result_report = getattr(report, "result_report", None)
     if result_report is not None:

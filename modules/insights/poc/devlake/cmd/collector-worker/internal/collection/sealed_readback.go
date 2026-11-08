@@ -22,12 +22,14 @@ func ReadSealedBatch(ctx context.Context, reader *sql.DB, batch PreparedBatch) e
 	}
 	defer transaction.Rollback()
 	var storedManifest, storedDigest []byte
+	var generation, itemCount int64
 	if err := transaction.QueryRowContext(ctx,
-		"SELECT manifest_payload, content_digest FROM devlake_meta.collection_batch_manifests WHERE cell_id = $1 AND batch_id = $2",
-		batch.CellID, batch.BatchID).Scan(&storedManifest, &storedDigest); err != nil {
+		"SELECT manifest_payload, content_digest, generation, item_count FROM devlake_meta.collection_batch_manifests WHERE cell_id = $1 AND batch_id = $2",
+		batch.CellID, batch.BatchID).Scan(&storedManifest, &storedDigest, &generation, &itemCount); err != nil {
 		return ErrBatch
 	}
-	if !bytes.Equal(storedManifest, batch.ManifestPayload) || hex.EncodeToString(storedDigest) != batch.ContentSHA256 {
+	if !bytes.Equal(storedManifest, batch.ManifestPayload) || hex.EncodeToString(storedDigest) != batch.ContentSHA256 ||
+		generation != batch.Generation || itemCount != int64(len(batch.Items)) {
 		return ErrBatch
 	}
 	rows, err := transaction.QueryContext(ctx,
@@ -80,7 +82,8 @@ func LoadSealedBatch(ctx context.Context, reader *sql.DB, cellID, batchID string
 	}
 	defer transaction.Rollback()
 	var manifest, digest []byte
-	if err := transaction.QueryRowContext(ctx, "SELECT manifest_payload, content_digest FROM devlake_meta.collection_batch_manifests WHERE cell_id = $1 AND batch_id = $2", cellID, batchID).Scan(&manifest, &digest); err != nil {
+	var generation, itemCount int64
+	if err := transaction.QueryRowContext(ctx, "SELECT manifest_payload, content_digest, generation, item_count FROM devlake_meta.collection_batch_manifests WHERE cell_id = $1 AND batch_id = $2", cellID, batchID).Scan(&manifest, &digest, &generation, &itemCount); err != nil {
 		return PreparedBatch{}, ErrBatch
 	}
 	var identity struct {
@@ -90,7 +93,8 @@ func LoadSealedBatch(ctx context.Context, reader *sql.DB, cellID, batchID string
 		SourceKeys      []string
 		SourceBindings  map[string]ObservationBinding
 	}
-	if len(manifest) > 104857600 || json.Unmarshal(manifest, &identity) != nil || identity.BatchID != batchID || identity.CellID != cellID {
+	if len(manifest) > 104857600 || json.Unmarshal(manifest, &identity) != nil || identity.BatchID != batchID ||
+		identity.CellID != cellID || generation != identity.Generation || itemCount != int64(len(identity.ItemDigests)) {
 		return PreparedBatch{}, ErrBatch
 	}
 	rows, err := transaction.QueryContext(ctx, `SELECT item_payload, payload_digest FROM devlake_meta.collection_batch_items AS item

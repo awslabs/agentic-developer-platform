@@ -113,6 +113,8 @@ def stage(lock, destination, customization, component):
         "notice_sha256": hashlib.sha256((destination / "NOTICE").read_bytes()).hexdigest(),
     }
     (assets / "source-manifest.json").write_text(json.dumps(manifest, sort_keys=True, indent=2) + "\n")
+    if component == "api":
+        shutil.copyfile(assets / "source-manifest.json", target / "source-manifest.json")
     return manifest
 
 

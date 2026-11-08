@@ -71,7 +71,7 @@ OWNED_CASE = "evidence"
 
 
 @contextmanager
-def owned_source_run(request, *, builder=build_source_ports, report="sources"):
+def owned_source_run(request, *, builder=build_source_ports, report="sources", case=OWNED_CASE):
     """Open the run-owned deployed Product fixture and wire its published ports."""
     from tests.e2e.new_ui.product_release import check_served_assets, private_capture_directory
     from tests.e2e.new_ui.test_product_resume import checked_fixture
@@ -82,7 +82,7 @@ def owned_source_run(request, *, builder=build_source_ports, report="sources"):
     record = CaseEvidence()
     record.cli_events = []
     directory = Path(private_capture_directory(os.environ["E2E_SCREENSHOT_DIR"]))
-    with provider.fixture(OWNED_CASE, record) as fixture:
+    with provider.fixture(case, record) as fixture:
         fixture["evidence_record"] = record
         checked_fixture(fixture, os.environ["PRODUCT_EXPECTED_REVISION"])
         check_served_assets(provider.request, provider.base_url, fixture["frontend_release"],

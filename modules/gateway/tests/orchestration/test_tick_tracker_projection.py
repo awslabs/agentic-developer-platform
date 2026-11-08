@@ -36,6 +36,7 @@ from src.orchestration.models import (
     NodeKind,
     NodeState,
     OrchestrationAcceptedPlan,
+    OrchestrationCompletionCursor,
     OrchestrationDecision,
     OrchestrationFlow,
     OrchestrationNode,
@@ -73,6 +74,7 @@ async def session_factory(monkeypatch):
 
     async with eng.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        await conn.execute(OrchestrationCompletionCursor.__table__.insert().values(id=1))
 
     factory = async_sessionmaker(eng, class_=AsyncSession, expire_on_commit=False)
     monkeypatch.setattr("src.orchestration.tick_handler.get_session_factory", lambda: factory)
@@ -840,3 +842,26 @@ async def test_the_tick_never_projects_an_unapproved_flow(session_factory, provi
     # A refusal is not a failure: an unapproved flow is an ordinary state, and
     # reddening it would page someone for every draft in the system.
     assert projection.success is True
+
+
+async def test_completion_service_runs_only_after_commit_and_cannot_undo_engine_state(session_factory, provider, monkeypatch):
+    from src.orchestration import devlake_completion_pass
+
+    ids = await _seed(session_factory, states=[NodeState.RUNNING.value])
+    committed = []
+    original_commit = AsyncSession.commit
+
+    async def record_commit(session):
+        await original_commit(session)
+        committed.append(True)
+
+    async def failed_completion(factory):
+        assert factory is session_factory
+        assert committed
+        raise RuntimeError("post-verdict transport unavailable")
+
+    monkeypatch.setattr(AsyncSession, "commit", record_commit)
+    monkeypatch.setattr(devlake_completion_pass, "run_completion_pass", failed_completion)
+    report = await tick_handler_module._run()
+    assert report.completion_report == {"completed": 0, "errors": 1}
+    assert set(ids) == set((await _states(session_factory)).keys())

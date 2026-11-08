@@ -18,7 +18,7 @@ from src.product_onboarding.routes import fingerprint, preconditions
 from src.product_onboarding.source_discovery import connector_credential
 from src.products.models import ConnectorCell, ConnectorCollectionGrant, ConnectorOperationContext, ProductOperation, ProductSourceBinding
 from src.products.routes import scoped_product
-from src.products.source_routes import binding_view, connection_access
+from src.products.source_routes import binding_view, collection_connection_access
 from src.shared.database import get_db
 from src.shared.models.base import new_uuid, utcnow
 from src.shared.models.vault import CredentialServiceDelegation
@@ -129,7 +129,7 @@ async def create_job(
             or binding_view(binding, True)["status"] != "healthy"
         ):
             raise HTTPException(409, detail={"code": "stale_source"})
-        connection = await connection_access(db, actor, binding, lock=True)
+        connection = await collection_connection_access(db, actor, binding, product_id, lock=True)
         if connection is None:
             raise HTTPException(409, detail={"code": "stale_source"})
         if binding.kind != COLLECTION_KINDS.get(binding.provider) or not (
@@ -242,12 +242,13 @@ async def create_job(
                 "grant_id": grant.id,
                 "delegation_id": delegation.id,
                 "delegation_revision": 1,
+                "binding_revision": binding.revision,
                 "source_ref": reference,
             },
         )
         db.add_all([delegation, child])
         children.append(child_id)
-    job.request = {**body.model_dump(mode="json"), "cell_id": cell.id, "consumer": first.consumer, "children": children}
+    job.request = {**body.model_dump(mode="json"), "cell_id": cell.id, "consumer": first.consumer, "children": children, "source_pins_version": 1}
     db.add(job)
     try:
         await db.commit()
@@ -256,6 +257,122 @@ async def create_job(
         raise HTTPException(409, detail={"code": "collection_conflict"}) from None
     response.headers["Cache-Control"] = "no-store"
     return {"job_id": job.id, "tenant_id": actor.org_id, "state": job.state}
+
+
+@router.get("/v1/products/{product_id}/projects/{project_id}/collection-jobs/{job_id}")
+async def observe_job(
+    product_id: str,
+    project_id: str,
+    job_id: str,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+    actor: TokenContext = Depends(get_current_user),
+):
+    if actor.account_type != "human":
+        raise HTTPException(404, detail={"code": "not_found"})
+    await scoped_product(db, actor, product_id, project_id)
+    job = await db.get(ProductOperation, (actor.org_id, job_id))
+    if (
+        job is None
+        or job.product_id != product_id
+        or job.project_id != project_id
+        or job.operation != "collectConnectorSources"
+        or not isinstance(job.request, dict)
+        or not isinstance(job.request.get("cell_id"), str)
+        or not job.request["cell_id"]
+    ):
+        raise HTTPException(404, detail={"code": "not_found"})
+    response.headers["Cache-Control"] = "no-store"
+    result = {
+        "job_id": job.id,
+        "tenant_id": job.tenant_id,
+        "product_id": product_id,
+        "cell_id": job.request["cell_id"],
+        "project_id": project_id,
+        "created_at": _aware(job.created_at).isoformat(),
+        "state": job.state,
+        "receipt": None,
+    }
+    if job.state == "running" and job.lease_owner and job.attempt_count > 0:
+        result.update(attempt_id=job.lease_owner, lease_fence=job.attempt_count)
+        if isinstance(job.request.get("attempt_started_at"), str):
+            result["attempt_started_at"] = job.request["attempt_started_at"]
+    if job.state == "succeeded":
+        pins_version = job.request.get("source_pins_version")
+        if pins_version is not None and (type(pins_version) is not int or pins_version != 1):
+            raise HTTPException(404, detail={"code": "not_found"})
+        children = job.request.get("children")
+        grant_ids = job.request.get("grant_ids")
+        if (
+            not isinstance(children, list)
+            or len(children) != 2
+            or any(not isinstance(child_id, str) or not child_id for child_id in children)
+            or len(set(children)) != 2
+            or not isinstance(grant_ids, list)
+            or len(grant_ids) != 2
+            or any(not isinstance(grant_id, str) or not grant_id for grant_id in grant_ids)
+            or len(set(grant_ids)) != 2
+        ):
+            raise HTTPException(404, detail={"code": "not_found"})
+        sources = []
+        selected_grants = set()
+        for child_id in children:
+            child = await db.get(ProductOperation, (actor.org_id, child_id))
+            selection = child.request.get("source_ref") if child is not None and isinstance(child.request, dict) else None
+            if (
+                child is None
+                or child.operation != "collectConnectorSource"
+                or child.product_id != product_id
+                or child.project_id != project_id
+                or child.request.get("job_id") != job.id
+                or child.request.get("cell_id") != job.request["cell_id"]
+                or child.request.get("grant_id") not in grant_ids
+                or not isinstance(child.binding_id, str)
+                or not child.binding_id
+                or type(child.binding_generation) is not int
+                or child.binding_generation < 1
+                or (pins_version == 1 and (type(child.request.get("binding_revision")) is not int or child.request["binding_revision"] < 1))
+                or not isinstance(selection, dict)
+                or selection.get("tenant_id") != actor.org_id
+                or selection.get("project_id") != project_id
+                or not isinstance(selection.get("source_connection_id"), str)
+                or not selection["source_connection_id"]
+                or not isinstance(selection.get("record_id"), str)
+                or not selection["record_id"]
+            ):
+                raise HTTPException(404, detail={"code": "not_found"})
+            binding = await db.get(ProductSourceBinding, (actor.org_id, child.binding_id))
+            if (
+                binding is None
+                or binding.project_id != project_id
+                or binding.provider not in COLLECTION_KINDS
+                or binding.kind != COLLECTION_KINDS[binding.provider]
+                or selection.get("record_type") != binding.kind
+                or selection["source_connection_id"] != (binding.installation_id or binding.credential_id)
+                or selection["record_id"] != binding.native_id
+            ):
+                raise HTTPException(404, detail={"code": "not_found"})
+            source = {
+                "tool": binding.provider,
+                "connection_id": selection["source_connection_id"],
+                "scope": selection["record_id"],
+                "binding_id": child.binding_id,
+                "generation": child.binding_generation,
+            }
+            if pins_version == 1:
+                source["revision"] = child.request["binding_revision"]
+            sources.append(source)
+            selected_grants.add(child.request["grant_id"])
+        if len(selected_grants) != 2 or len({source["tool"] for source in sources}) != 2 or len({source["binding_id"] for source in sources}) != 2:
+            raise HTTPException(404, detail={"code": "not_found"})
+        result.update(attempt_id=job.lease_owner, lease_fence=job.attempt_count, receipt=job.receipt)
+        if isinstance(job.request.get("attempt_started_at"), str):
+            result["attempt_started_at"] = job.request["attempt_started_at"]
+        if job.completed_at is not None:
+            result["completed_at"] = _aware(job.completed_at).isoformat()
+        if pins_version == 1:
+            result["selected_sources"] = sorted(sources, key=lambda source: source["tool"])
+    return result
 
 
 async def owned_operation(db, request, tenant, job_id):
@@ -308,7 +425,7 @@ async def read_receipt(tenant: str, job_id: str, body: ClaimInput, request: Requ
 
 async def retire_job(db, job, children, state, digest):
     now = utcnow()
-    job.state, job.receipt = state, {"content_digest": digest}
+    job.state, job.receipt, job.updated_at, job.completed_at = state, {"content_digest": digest}, now, now
     for child, delegation in children:
         child.state, child.receipt = state, job.receipt
         if delegation is not None:
@@ -349,6 +466,8 @@ async def claim_job(tenant: str, job_id: str, body: ClaimInput, request: Request
     if job.state == "running" and _aware(job.lease_until) > now:
         if job.request.get("claim_key") != key:
             raise HTTPException(409, detail={"code": "collection_leased"})
+        if not isinstance(job.request.get("attempt_started_at"), str):
+            raise HTTPException(409, detail={"code": "collection_attempt_start_unavailable"})
     else:
         if job.attempt_count >= 10:
             await retire_job(db, job, children, "failed", None)
@@ -356,7 +475,7 @@ async def claim_job(tenant: str, job_id: str, body: ClaimInput, request: Request
             raise HTTPException(409, detail={"code": "collection_attempts_exhausted"})
         job.lease_owner, job.lease_until = new_uuid(), min(now + LEASE, _aware(job.expires_at))
         job.attempt_count += 1
-        job.state, job.request = "running", {**job.request, "claim_key": key}
+        job.state, job.request = "running", {**job.request, "claim_key": key, "attempt_started_at": now.isoformat()}
         for child, delegation in children:
             if delegation is None:
                 raise HTTPException(409, detail={"code": "stale_collection_work"})
@@ -375,6 +494,7 @@ async def claim_job(tenant: str, job_id: str, body: ClaimInput, request: Request
         "job_id": job.id,
         "tenant_id": tenant,
         "attempt_id": job.lease_owner,
+        "attempt_started_at": job.request["attempt_started_at"],
         "lease_fence": job.attempt_count,
         "expires_at": _aware(job.lease_until).isoformat(),
         "cutoff": job.request["cutoff"],

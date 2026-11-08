@@ -17,6 +17,7 @@ from src.internal.auth_deps import verify_internal_or_irsa
 from src.internal.l5_product_routes import service_actor
 from src.internal.service_authorization import service_tenant
 from src.product_onboarding.discovery import PAGE_LIMIT, connection_fence, connector_enabled, safe_candidate, valid_page
+from src.product_onboarding.discovery_evidence import record_broker
 from src.product_onboarding.routes import scoped_session
 from src.product_onboarding.source_discovery import DEVLAKE_CREDENTIAL_TYPES, connector_credential, github_resources
 from src.products.jira_context_contract import jira_board_in_project
@@ -267,6 +268,7 @@ async def read_profile_jenkins_page(body: ResolveProfileWork, request: Request, 
         _refuse()
     # Preserve the native job object in the envelope expected by the upstream
     # discovery helper. No parent inventory or sibling reads are authorized.
+    await record_broker(db, work, {"jobs": [data]})
     return {"contract_version": 1, "work": work, "data": {"jobs": [data]}}
 
 
@@ -315,6 +317,7 @@ async def read_profile_github_page(
     binding = await db.get(ProductSourceBinding, (body.tenant_id, body.binding_id), populate_existing=True)
     if binding is None or selection_pin(binding) != pinned_selection:
         _refuse()
+    await record_broker(db, work, candidates)
     return {
         "contract_version": 1,
         "work": work,
@@ -491,6 +494,7 @@ async def read_profile_jira_boards_page(
     if continuation is not None:
         encoded = base64.urlsafe_b64encode(continuation.encode()).decode().rstrip("=")
         next_cursor = f"v1:jira:{PAGE_LIMIT}:t{end}.{encoded}"
+    await record_broker(db, work, items)
     return {
         "contract_version": 1,
         "items": items,

@@ -255,7 +255,20 @@ HASH_EXCLUDED_FIELDS = frozenset({"description", "design_history", "wave_metadat
 # reconstruct "what the older code hashed" from this list instead of hardcoding one
 # key — a hardcoded key is how such a test starts failing the moment a second
 # omitted field is added, reporting a regression where the property still holds.
-HASH_OMITTED_WHEN_ABSENT = frozenset({"execution_policy", "proposed_execution_policy", "product_id", "project_id", "origin_ref", "tracker_refs"})
+HASH_OMITTED_WHEN_ABSENT = frozenset(
+    {
+        "execution_policy",
+        "proposed_execution_policy",
+        "product_id",
+        "project_id",
+        "origin_ref",
+        "tracker_refs",
+        "post_verdict_completion",
+        "acceptance_mapping",
+        "devlake_measurement_plan",
+        "devlake_evaluation_contract",
+    }
+)
 
 
 def plan_hash(proposal: LoopProposal) -> str:

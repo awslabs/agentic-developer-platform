@@ -278,6 +278,7 @@ class ProposedNode(BaseModel):
     # The GitHub issue this node materialises as. Optional: eval and gate nodes
     # frequently have no issue of their own.
     issue_ref: str | None = None
+    requirement_revision: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     lineage: NodeLineage | None = None
     labels: dict[str, str] = Field(default_factory=dict)
     file_groups: NodeFileGroups = Field(default_factory=list)
@@ -338,6 +339,8 @@ class ProposedNode(BaseModel):
             document.pop("operational_release_binding", None)
         if self.repository_connection is None:
             document.pop("repository_connection", None)
+        if self.requirement_revision is None:
+            document.pop("requirement_revision", None)
         return document
 
 
@@ -489,6 +492,40 @@ class WaveMetadata(WaveDisplay):
     wave_ref: str = Field(min_length=1, max_length=128)
 
 
+class PostVerdictIssueTarget(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    address: str = Field(pattern=ADDRESS_PATTERN)
+    repository: str = Field(pattern=r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+    provider_repository_id: int = Field(gt=0)
+    issue_number: int = Field(gt=0)
+    requirement_revision: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
+class PostVerdictCompletion(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    kind: Literal["devlake_post_verdict_issue_completion"]
+    closure_address: str = Field(pattern=ADDRESS_PATTERN)
+    targets: list[PostVerdictIssueTarget] = Field(min_length=2, max_length=2)
+
+
+class AcceptedMappingBinding(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    source_revision: str = Field(pattern=r"^[a-f0-9]{40}$")
+    mapping_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
+class DevLakeMeasurementPlanBinding(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    campaign_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,80}$")
+    source_revision: str = Field(pattern=r"^[a-f0-9]{40}$")
+    document_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    requirement_revision: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
 class LoopProposal(BaseModel):
     """A complete plan an authoring agent proposes for approval.
 
@@ -518,6 +555,10 @@ class LoopProposal(BaseModel):
     intent_ref: str | None = None
     nodes: list[ProposedNode] = Field(default_factory=list)
     edges: list[ProposedEdge] = Field(default_factory=list)
+    post_verdict_completion: PostVerdictCompletion | None = None
+    acceptance_mapping: AcceptedMappingBinding | None = None
+    devlake_measurement_plan: DevLakeMeasurementPlanBinding | None = None
+    devlake_evaluation_contract: DevLakeMeasurementPlanBinding | None = None
     # Presentation only: refs, nodes and edges remain the execution identities.
     # Omitted metadata preserves legacy labels and execution hashes.
     wave_metadata: list[WaveMetadata] = Field(default_factory=list)
@@ -609,7 +650,71 @@ class LoopProposal(BaseModel):
             document.pop("origin_ref", None)
         if self.tracker_refs is None:
             document.pop("tracker_refs", None)
+        if self.post_verdict_completion is None:
+            document.pop("post_verdict_completion", None)
+        if self.acceptance_mapping is None:
+            document.pop("acceptance_mapping", None)
+        if self.devlake_measurement_plan is None:
+            document.pop("devlake_measurement_plan", None)
+        if self.devlake_evaluation_contract is None:
+            document.pop("devlake_evaluation_contract", None)
         return document
+
+    @model_validator(mode="after")
+    def _measurement_plan_requirement(self):
+        for binding in (self.devlake_measurement_plan, self.devlake_evaluation_contract):
+            if binding is None:
+                continue
+            requirements = [node for node in self.nodes if node.issue_ref == "8888"]
+            if (
+                self.intent_ref != "8887"
+                or not requirements
+                or any(node.repository_identity != "aws-e/adp" or node.requirement_revision != binding.requirement_revision for node in requirements)
+            ):
+                raise ValueError("measurement plan differs from the accepted S01 requirement")
+        return self
+
+    @model_validator(mode="after")
+    def _completion_targets(self):
+        completion = self.post_verdict_completion
+        if completion is None:
+            return self
+        suffix = "/w03-closure/closure-evidence"
+        if not completion.closure_address.endswith(suffix):
+            raise ValueError("post-verdict operation must name the closure evaluation")
+        nodes = {node.address: node for node in self.nodes}
+        closure = nodes.get(completion.closure_address)
+        evaluation = closure.evaluation if closure is not None else None
+        runner = evaluation.get("runner") if isinstance(evaluation, dict) else None
+        if (
+            closure is None
+            or closure.kind != "eval"
+            or not isinstance(evaluation, dict)
+            or evaluation.get("acceptance_mode") != "machine"
+            or evaluation.get("evidence_schema") != "repository-evaluation/v1"
+            or not isinstance(runner, dict)
+            or runner.get("repository") != closure.repository_identity
+            or runner.get("repository_id") != closure.provider_repository_id
+        ):
+            raise ValueError("post-verdict operation needs the accepted machine closure evaluation")
+        prefix = completion.closure_address[: -len(suffix)]
+        expected = {prefix + "/w02-pilot/release-and-qualify": "story", prefix + "/w02-pilot/pilot-evidence": "eval"}
+        if {target.address for target in completion.targets} != set(expected):
+            raise ValueError("post-verdict operation must bind the two accepted issues")
+        for target in completion.targets:
+            node = nodes.get(target.address)
+            if (
+                node is None
+                or node.kind != expected[target.address]
+                or node.issue_ref != str(target.issue_number)
+                or node.repository_identity != target.repository
+                or node.provider_repository_id != target.provider_repository_id
+                or node.requirement_revision != target.requirement_revision
+                or target.repository != runner["repository"]
+                or target.provider_repository_id != runner["repository_id"]
+            ):
+                raise ValueError("post-verdict target differs from accepted issue and body revision")
+        return self
 
     @model_validator(mode="after")
     def _tracker_addresses(self):

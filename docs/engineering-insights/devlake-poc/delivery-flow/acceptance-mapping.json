@@ -776,6 +776,10 @@
     {
       "id": "EC-10",
       "acceptance_node": "devlake-poc-8887/epic-8887/w03-closure/closure-evidence"
+    },
+    {
+      "id": "EC-11",
+      "acceptance_node": "devlake-poc-8887/epic-8887/w03-closure/closure-evidence"
     }
   ]
 }

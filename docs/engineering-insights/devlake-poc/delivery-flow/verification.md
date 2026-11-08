@@ -56,6 +56,15 @@ predicate. Its `live_attestation=false` describes the engine boundary: product
 workflows provide live observations; the engine verifies their bound evidence.
 No custom live adapter or human evaluation is assumed.
 
+Closure distinguishes a measured failure from missing proof. A completed
+evaluation with a failed criterion writes a private `status: fail` receipt and
+exits 3; missing proof without a failed criterion writes `status: incomplete`
+and exits 2. Input or readback errors exit 1 without a receipt. The finalizer
+seals and independently reads both non-qualified results, then fails its
+verification job; neither result can enter the qualified artifact path. These
+negative-result contracts do not establish that qualified closure is implemented
+or that any live criterion passed.
+
 For live API/UI contracts S11 records every required field from the implemented
 TypeScript interfaces in `profile-contract-fields.json`, with backend schema and
 fixture provenance. S11/S07 automatically publish and consume that pinned inventory; the accepted
@@ -132,16 +141,52 @@ The protected `adp-devlake-campaign` environment must provide the existing
 private campaign root and a separately approved
 `ADP_DEVLAKE_SOURCE_BINDINGS` JSON secret. This is a map for every required AC
 plus `native`; each entry names a reviewed, distinct live-probe workflow
-(`workflow`), its successful job (`job`) and an artifact-name template ending
-in `-{run_id}-{run_attempt}` (`artifact`). The qualifier uses its job-scoped
-GitHub token with read-only Actions permission to retrieve each source run,
-job, archive and observation, check the selected source revision and immutable
-component/run pins, and reject missing or mismatched material. The source
+(`workflow`), its successful job (`job`), an artifact-name template ending
+in `-{run_id}-{run_attempt}` (`artifact`), and a protected 40-character
+`dispatch_revision` for that source workflow's actual checked-out run SHA.
+The accepted `source_revision` in the campaign manifest may differ from this
+workflow revision and from the pilot dispatch SHA. Provider/Profile and
+infrastructure workflows take that accepted revision as an explicit dispatch
+input and check it against both the protected probe config and the manifest;
+the native readback separately checks its own observer revision in protected
+config. The qualifier uses its job-scoped GitHub token with read-only Actions
+permission to retrieve each source run, attempt-specific job, archive and
+observation; it matches run and archive SHAs to the protected binding, and
+measurements to the accepted source and immutable component/run pins. An
+unbound, altered or older attempt is rejected. The source
 workflows must actually check provider, IAM, DB, Profile API, fault and cleanup
 behavior; an offline fixture workflow or a hand-written pass flag is **not**
 a valid binding. The required producer workflows and their private approvals
 have not been verified or supplied here. Without the complete approved binding,
 the qualification job fails before uploading `summary.json`.
+
+Before timed pilot windows, the protected fixture job requires a private 0600
+`ADP_DEVLAKE_FIXTURE_CONFIG` file. Its `fixture_id`, `consent_ref`, numeric
+`repository_id`, `campaign_run_id`, accepted `source_revision` and
+`definition_revision` must match the launch manifest. The `fixtures` map names
+separate `worker` and `workflow` entries, each with the exact `run_id`,
+`run_attempt`, `dispatch_revision`, non-pilot `workflow` path and `job` name.
+Both GitHub runs must belong to that repository, be in progress, have the
+protected title `DevLake fixture {fixture_id}` and match their job and SHA
+before any cancellation. For a native release interruption, the `workflow`
+entry instead carries the exact `display_title` of the selected
+`ADP deployment {invocation_id}` run. Before cancellation, the native preflight
+must match that entry's run ID, original attempt, dispatch SHA, workflow path,
+job and title to its separately protected native operation config. Independent
+readback then checks the cancelled historical attempt and the successful next
+attempt and job separately; the latest run alone cannot prove interruption. The native
+observer also requests a scoped control-renewal readback from the gateway. It
+requires an epoch greater than one in the protected, attempt-bound registration
+ledger, a recorded rotation and the exact terminated worker report; the endpoint
+returns only the epoch and digests, not credentials or the workload identity.
+Missing or foreign renewal remains unavailable, not a passing recovery claim. This job uses its protected Actions-write token to
+cancel only those runs, checks independently that both jobs were cancelled,
+then reruns and verifies a later successful attempt within a fixed polling
+budget. Its private output is interruption/restart measurement only: a rerun
+is not checkpoint continuity, verified repair or a fixture successor. Those
+remain unavailable until separately correlated gateway, CI and provider
+observations are wired into the native proof. No pilot run or shared worker is
+an eligible target.
 
 The separate native readback job measures the selected Actions run/attempt and
 its twelve successful window jobs, an accepted gateway plan and decision, a

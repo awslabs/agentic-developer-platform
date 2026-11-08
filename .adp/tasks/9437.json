@@ -1,0 +1,2194 @@
+{
+  "version": 2,
+  "issue": 9437,
+  "updated_at": "2026-11-04T09:09:17.561135Z",
+  "node_address": "devlake-poc-8887/epic-8887/w02-pilot/pilot-evidence-integration",
+  "flow_id": "77273271-7f72-4388-a118-366d2c154cc5",
+  "plan": [
+    {
+      "id": "review-repairs",
+      "title": "Retained completed repairs and aggregate acceptance findings",
+      "status": "in_progress",
+      "taskIds": [
+        "R1",
+        "R2",
+        "R1-bounds-failures",
+        "R1-bounds-failures-test",
+        "R1-memory-peak",
+        "R1-memory-peak-test",
+        "R2-shared-authorization",
+        "R2-shared-authorization-test",
+        "R2-artifact-deletion-recovery",
+        "R2-artifact-deletion-recovery-test",
+        "R2-finalizer-execution",
+        "R2-finalizer-execution-test",
+        "R3-scenario-pins",
+        "R4-service-intent-fixture",
+        "R5-completion-cursor-fixture",
+        "R6-migration-plan-expectations",
+        "R2-optional-removal-recovery",
+        "R2-optional-removal-recovery-test",
+        "R1-operating-criterion",
+        "R1-operating-criterion-test",
+        "R2-registry-preservation",
+        "R2-registry-preservation-test",
+        "R3-registry-ledger-size",
+        "R3-registry-ledger-size-test",
+        "R2-shared-definitions",
+        "R2-shared-definitions-test",
+        "R1-source-readiness",
+        "R1-source-readiness-test",
+        "R1-cpu-capacity",
+        "R1-cpu-capacity-test",
+        "R3-cpu-node-name",
+        "R3-cpu-node-name-test",
+        "R1-cumulative-billing-consumer",
+        "R1-cumulative-billing-consumer-test",
+        "R1-query-distribution",
+        "R1-query-distribution-test",
+        "R2-optional-execution",
+        "R2-optional-execution-test",
+        "R2-shared-sequences",
+        "R2-shared-sequences-test",
+        "R3-sequence-reset",
+        "R3-sequence-reset-test",
+        "R2-shared-catalog",
+        "R2-shared-catalog-test",
+        "R1-calculated-estimate",
+        "R1-calculated-estimate-test",
+        "R2-shared-programs",
+        "R2-shared-programs-test"
+      ],
+      "completed": 46,
+      "total": 48
+    },
+    {
+      "id": "campaign-profile",
+      "title": "Complete baseline discovery and Profile criterion integrations",
+      "status": "open",
+      "taskIds": [
+        "R1-S01-AC-02-integration",
+        "R1-S10-AC-01-integration",
+        "R1-S10-AC-02-integration",
+        "R1-S10-AC-03-integration",
+        "R1-S10-AC-04-integration",
+        "R1-S11-AC-01-integration",
+        "R1-S11-AC-02-integration",
+        "R1-S11-AC-03-integration",
+        "R1-S11-AC-04-integration"
+      ],
+      "completed": 0,
+      "total": 9
+    },
+    {
+      "id": "campaign-collection",
+      "title": "Complete cell, IAM and collection criterion integrations",
+      "status": "open",
+      "taskIds": [
+        "R1-S02-AC-01-integration",
+        "R1-S02-AC-02-integration",
+        "R1-S02-AC-03-integration",
+        "R1-S02-AC-04-integration",
+        "R1-S02-AC-05-integration",
+        "R1-S03-AC-01-integration",
+        "R1-S03-AC-02-integration",
+        "R1-S03-AC-03-integration"
+      ],
+      "completed": 0,
+      "total": 8
+    },
+    {
+      "id": "campaign-evidence",
+      "title": "Complete ingestion, lineage, results and current-policy criterion integrations",
+      "status": "open",
+      "taskIds": [
+        "R1-S04-AC-01-integration",
+        "R1-S04-AC-02-integration",
+        "R1-S04-AC-03-integration",
+        "R1-S05-AC-01-integration",
+        "R1-S05-AC-02-integration",
+        "R1-S05-AC-03-integration",
+        "R1-S06-AC-01-integration",
+        "R1-S06-AC-02-integration",
+        "R1-S06-AC-03-integration",
+        "R1-S13-AC-01-integration",
+        "R1-S13-AC-02-integration",
+        "R1-S13-AC-03-integration"
+      ],
+      "completed": 0,
+      "total": 12
+    },
+    {
+      "id": "campaign-recovery",
+      "title": "Complete runtime failure, rebase, tenant and negative-build criterion integrations",
+      "status": "open",
+      "taskIds": [
+        "R1-S07-AC-02-integration",
+        "R1-S07-AC-03-integration",
+        "R1-S07-AC-04-integration",
+        "R1-S09-AC-03-integration"
+      ],
+      "completed": 0,
+      "total": 4
+    },
+    {
+      "id": "campaign-authority",
+      "title": "Complete controlled authority criterion integrations",
+      "status": "done",
+      "taskIds": [
+        "R1-S12-AC-01-integration",
+        "R1-S12-AC-03-integration",
+        "R1-S12-AC-02-integration"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "campaign-closure",
+      "title": "Complete recommendation and full cleanup criterion integrations",
+      "status": "open",
+      "taskIds": [
+        "R2-S08-AC-01-integration",
+        "R2-S08-AC-02-integration",
+        "R2-S08-AC-03-integration"
+      ],
+      "completed": 0,
+      "total": 3
+    }
+  ],
+  "tasks": [
+    {
+      "id": "R1",
+      "kind": "code",
+      "criterion": "R1",
+      "title": "Implement a reachable qualified campaign path",
+      "status": "in_progress",
+      "covers": [
+        "R1"
+      ],
+      "files": [
+        "modules/insights/poc/devlake/verify_campaign.py"
+      ],
+      "note": "33 pilot criterion integrations remain after all three S12 controlled authority integrations. Execute bounded criterion tasks in the six plan groups; this aggregate closes only when all original pilot producers and consumers are implemented.",
+      "planStep": {
+        "id": "review-repairs",
+        "title": "Repair the assigned campaign, closure and attribution defects"
+      },
+      "started_at": "2026-11-04T05:07:14.371Z",
+      "finished_at": null,
+      "run_id": "4727f5d9-be15-5b70-9bfb-dee9272fef96",
+      "attempt": 1,
+      "checkpoint_note": "Aggregate finding; missing integrations are explicit tasks. S12-AC-01/02/03 controlled code proof passed; live pilot remains unaccepted."
+    },
+    {
+      "id": "R2",
+      "kind": "code",
+      "criterion": "R2",
+      "title": "Connect qualified closure output to the native consumer contract",
+      "status": "in_progress",
+      "covers": [
+        "R2"
+      ],
+      "files": [
+        "modules/insights/poc/devlake/shared_state_source.py",
+        "modules/insights/poc/devlake/verify_campaign.py"
+      ],
+      "note": "Three S08 integrations remain. Full cleanup needs complete owned inventory, copies, retention/hold costs and independent finalizer evidence. Execute the closure group; preserve early-failure cleanup independently of pilot success.",
+      "planStep": {
+        "id": "review-repairs",
+        "title": "Repair the assigned campaign, closure and attribution defects"
+      },
+      "started_at": "2026-11-04T05:07:14.371Z",
+      "finished_at": null,
+      "run_id": "4727f5d9-be15-5b70-9bfb-dee9272fef96",
+      "attempt": 1,
+      "checkpoint_note": "Aggregate finding; full positive closure remains unfinished. Refusal-only checks do not close the criterion."
+    },
+    {
+      "id": "R1-bounds-failures",
+      "kind": "code",
+      "criterion": "R1",
+      "title": "Preserve known operating-limit failures when other measurements are missing",
+      "status": "done",
+      "covers": [
+        "R1"
+      ],
+      "files": [],
+      "note": "Prior repair retained unchanged.",
+      "planStep": {
+        "id": "review-repairs",
+        "title": "Repair the assigned campaign, closure and attribution defects"
+      },
+      "started_at": "2026-11-04T05:07:14.371Z",
+      "finished_at": "2026-11-04T05:07:14.371Z",
+      "run_id": "4727f5d9-be15-5b70-9bfb-dee9272fef96",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair retained unchanged."
+    },
+    {
+      "id": "R1-bounds-failures-test",
+      "kind": "test",
+      "criterion": "R1",
+      "title": "Verify partial operating failures survive persistence and restart",
+      "status": "done",
+      "covers": [
+        "R1-bounds-failures"
+      ],
+      "files": [],
+      "note": "Prior completion retained; S07 and operating-criterion suites pass. Dedicated operating-batch suite was not rerun.",
+      "planStep": {
+        "id": "review-repairs",
+        "title": "Repair the assigned campaign, closure and attribution defects"
+      },
+      "started_at": "2026-11-04T05:07:14.371Z",
+      "finished_at": "2026-11-04T05:07:14.371Z",
+      "run_id": "4727f5d9-be15-5b70-9bfb-dee9272fef96",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; S07 and operating-criterion suites pass. Dedicated operating-batch suite was not rerun."
+    },
+    {
+      "id": "R1-memory-peak",
+      "kind": "code",
+      "criterion": "R1",
+      "title": "Connect independently verified lifetime memory peaks to operating bounds",
+      "status": "done",
+      "covers": [
+        "R1"
+      ],
+      "files": [],
+      "note": "Prior repair retained unchanged.",
+      "planStep": {
+        "id": "review-repairs",
+        "title": "Repair the assigned campaign, closure and attribution defects"
+      },
+      "started_at": "2026-11-04T05:07:14.371Z",
+      "finished_at": "2026-11-04T05:07:14.371Z",
+      "run_id": "4727f5d9-be15-5b70-9bfb-dee9272fef96",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair retained unchanged."
+    },
+    {
+      "id": "R1-memory-peak-test",
+      "kind": "test",
+      "criterion": "R1",
+      "title": "Verify memory-peak publication, restart and refusal of invented CPU evidence",
+      "status": "done",
+      "covers": [
+        "R1-memory-peak"
+      ],
+      "files": [],
+      "note": "Prior completion retained; dedicated worker-resource suite was not rerun.",
+      "planStep": {
+        "id": "review-repairs",
+        "title": "Repair the assigned campaign, closure and attribution defects"
+      },
+      "started_at": "2026-11-04T05:07:14.371Z",
+      "finished_at": "2026-11-04T05:07:14.371Z",
+      "run_id": "4727f5d9-be15-5b70-9bfb-dee9272fef96",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; dedicated worker-resource suite was not rerun."
+    },
+    {
+      "id": "R2-shared-authorization",
+      "kind": "code",
+      "criterion": "R2",
+      "title": "Compare shared database authorization before and after cleanup",
+      "status": "done",
+      "covers": [
+        "R2"
+      ],
+      "files": [],
+      "note": "Prior authorization comparison retained.",
+      "planStep": {
+        "id": "review-repairs",
+        "title": "Repair the assigned campaign, closure and attribution defects"
+      },
+      "started_at": "2026-11-04T05:07:14.371Z",
+      "finished_at": "2026-11-04T05:07:14.371Z",
+      "run_id": "4727f5d9-be15-5b70-9bfb-dee9272fef96",
+      "attempt": 1,
+      "checkpoint_note": "Prior authorization comparison retained."
+    },
+    {
+      "id": "R2-shared-authorization-test",
+      "kind": "test",
+      "criterion": "R2",
+      "title": "Verify authorization changes survive cleanup restart and closure persistence",
+      "status": "done",
+      "covers": [
+        "R2-shared-authorization"
+      ],
+      "files": [],
+      "note": "Shared-state native PostgreSQL and closure suites pass.",
+      "planStep": {
+        "id": "review-repairs",
+        "title": "Repair the assigned campaign, closure and attribution defects"
+      },
+      "started_at": "2026-11-04T05:07:14.371Z",
+      "finished_at": "2026-11-04T05:07:14.371Z",
+      "run_id": "4727f5d9-be15-5b70-9bfb-dee9272fef96",
+      "attempt": 1,
+      "checkpoint_note": "Shared-state native PostgreSQL and closure suites pass."
+    },
+    {
+      "id": "R2-artifact-deletion-recovery",
+      "kind": "code",
+      "criterion": "R2",
+      "title": "Preserve native artifact deletion failures and verify recovery",
+      "status": "done",
+      "covers": [
+        "R2"
+      ],
+      "files": [],
+      "note": "Prior repair retained unchanged.",
+      "planStep": {
+        "id": "review-repairs",
+        "title": "Repair the assigned campaign, closure and attribution defects"
+      },
+      "started_at": "2026-11-04T05:07:14.371Z",
+      "finished_at": "2026-11-04T05:07:14.371Z",
+      "run_id": "4727f5d9-be15-5b70-9bfb-dee9272fef96",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair retained unchanged."
+    },
+    {
+      "id": "R2-artifact-deletion-recovery-test",
+      "kind": "test",
+      "criterion": "R2",
+      "title": "Verify rejection recovery across restart and closure persistence",
+      "status": "done",
+      "covers": [
+        "R2-artifact-deletion-recovery"
+      ],
+      "files": [],
+      "note": "Prior completion retained; campaign-cleanup and closure regressions pass. No separate artifact-recovery suite is claimed.",
+      "planStep": {
+        "id": "review-repairs",
+        "title": "Repair the assigned campaign, closure and attribution defects"
+      },
+      "started_at": "2026-11-04T05:07:14.371Z",
+      "finished_at": "2026-11-04T05:07:14.371Z",
+      "run_id": "4727f5d9-be15-5b70-9bfb-dee9272fef96",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; campaign-cleanup and closure regressions pass. No separate artifact-recovery suite is claimed."
+    },
+    {
+      "id": "R2-finalizer-execution",
+      "kind": "code",
+      "criterion": "R2",
+      "title": "Preserve and independently verify finalizer execution provenance",
+      "status": "done",
+      "covers": [
+        "R2"
+      ],
+      "files": [],
+      "note": "Prior repair retained; execution provenance remains distinct from full S08 qualification.",
+      "planStep": {
+        "id": "review-repairs",
+        "title": "Repair the assigned campaign, closure and attribution defects"
+      },
+      "started_at": "2026-11-04T05:07:14.371Z",
+      "finished_at": "2026-11-04T05:07:14.371Z",
+      "run_id": "4727f5d9-be15-5b70-9bfb-dee9272fef96",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair retained; execution provenance remains distinct from full S08 qualification."
+    },
+    {
+      "id": "R2-finalizer-execution-test",
+      "kind": "test",
+      "criterion": "R2",
+      "title": "Verify execution provenance through restart and pinned closure consumption",
+      "status": "done",
+      "covers": [
+        "R2-finalizer-execution"
+      ],
+      "files": [],
+      "note": "Finalizer-execution and closure suites pass.",
+      "planStep": {
+        "id": "review-repairs",
+        "title": "Repair the assigned campaign, closure and attribution defects"
+      },
+      "started_at": "2026-11-04T05:07:14.371Z",
+      "finished_at": "2026-11-04T05:07:14.371Z",
+      "run_id": "4727f5d9-be15-5b70-9bfb-dee9272fef96",
+      "attempt": 1,
+      "checkpoint_note": "Finalizer-execution and closure suites pass."
+    },
+    {
+      "id": "R3-scenario-pins",
+      "kind": "test",
+      "criterion": "R3",
+      "title": "Refresh exact pins in executable scenario fixtures",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; criterion-execution suite passes. Separate scenario CLIs were not rerun.",
+      "planStep": {
+        "id": "review-repairs",
+        "title": "Repair the assigned campaign, closure and attribution defects"
+      },
+      "started_at": "2026-11-04T05:07:14.371Z",
+      "finished_at": "2026-11-04T05:07:14.371Z",
+      "run_id": "4727f5d9-be15-5b70-9bfb-dee9272fef96",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; criterion-execution suite passes. Separate scenario CLIs were not rerun."
+    },
+    {
+      "id": "R4-service-intent-fixture",
+      "kind": "test",
+      "criterion": "R4",
+      "title": "Verify attributable service-intent completion and safe replay",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; Gateway tests were not rerun.",
+      "planStep": {
+        "id": "review-repairs",
+        "title": "Repair the assigned campaign, closure and attribution defects"
+      },
+      "started_at": "2026-11-04T05:07:14.371Z",
+      "finished_at": "2026-11-04T05:07:14.371Z",
+      "run_id": "4727f5d9-be15-5b70-9bfb-dee9272fef96",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; Gateway tests were not rerun."
+    },
+    {
+      "id": "R5-completion-cursor-fixture",
+      "kind": "test",
+      "criterion": "R5",
+      "title": "Initialize tick fixtures with the migrated completion cursor",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; not rerun.",
+      "planStep": {
+        "id": "review-repairs",
+        "title": "Repair the assigned campaign, closure and attribution defects"
+      },
+      "started_at": "2026-11-04T05:07:14.371Z",
+      "finished_at": "2026-11-04T05:07:14.371Z",
+      "run_id": "4727f5d9-be15-5b70-9bfb-dee9272fef96",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; not rerun."
+    },
+    {
+      "id": "R6-migration-plan-expectations",
+      "kind": "test",
+      "criterion": "R6",
+      "title": "Verify exact upgrade plans through the current migration head",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; not rerun.",
+      "planStep": {
+        "id": "review-repairs",
+        "title": "Repair the assigned campaign, closure and attribution defects"
+      },
+      "started_at": "2026-11-04T05:07:14.371Z",
+      "finished_at": "2026-11-04T05:07:14.371Z",
+      "run_id": "4727f5d9-be15-5b70-9bfb-dee9272fef96",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; not rerun."
+    },
+    {
+      "id": "R2-optional-removal-recovery",
+      "kind": "code",
+      "criterion": "R2",
+      "title": "Preserve optional-resource removal observations and verify recovery",
+      "status": "done",
+      "covers": [
+        "R2"
+      ],
+      "files": [],
+      "note": "Prior repair retained unchanged.",
+      "planStep": {
+        "id": "review-repairs",
+        "title": "Repair the assigned campaign, closure and attribution defects"
+      },
+      "started_at": "2026-11-04T05:07:14.371Z",
+      "finished_at": "2026-11-04T05:07:14.371Z",
+      "run_id": "4727f5d9-be15-5b70-9bfb-dee9272fef96",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair retained unchanged."
+    },
+    {
+      "id": "R2-optional-removal-recovery-test",
+      "kind": "test",
+      "criterion": "R2",
+      "title": "Verify optional-resource recovery across process restart and closure persistence",
+      "status": "done",
+      "covers": [
+        "R2-optional-removal-recovery"
+      ],
+      "files": [],
+      "note": "Optional-resource, retention and closure suites pass.",
+      "planStep": {
+        "id": "review-repairs",
+        "title": "Repair the assigned campaign, closure and attribution defects"
+      },
+      "started_at": "2026-11-04T05:07:14.371Z",
+      "finished_at": "2026-11-04T05:07:14.371Z",
+      "run_id": "4727f5d9-be15-5b70-9bfb-dee9272fef96",
+      "attempt": 1,
+      "checkpoint_note": "Optional-resource, retention and closure suites pass."
+    },
+    {
+      "id": "R1-operating-criterion",
+      "kind": "code",
+      "criterion": "R1",
+      "title": "Connect sealed operating observations to pinned criterion consumption",
+      "status": "done",
+      "covers": [
+        "R1"
+      ],
+      "files": [],
+      "note": "Prior integration retained, including the accepted calculated-estimate path. Aggregate qualification remains unresolved.",
+      "planStep": {
+        "id": "review-repairs",
+        "title": "Repair the assigned campaign, closure and attribution defects"
+      },
+      "started_at": "2026-11-04T05:07:14.371Z",
+      "finished_at": "2026-11-04T05:07:14.371Z",
+      "run_id": "4727f5d9-be15-5b70-9bfb-dee9272fef96",
+      "attempt": 1,
+      "checkpoint_note": "Prior integration retained, including the accepted calculated-estimate path. Aggregate qualification remains unresolved."
+    },
+    {
+      "id": "R1-operating-criterion-test",
+      "kind": "test",
+      "criterion": "R1",
+      "title": "Verify operating receipts through restart, protected readback and criterion evaluation",
+      "status": "done",
+      "covers": [
+        "R1-operating-criterion"
+      ],
+      "files": [],
+      "note": "Operating-criterion and calculated-estimate suites pass.",
+      "planStep": {
+        "id": "review-repairs",
+        "title": "Repair the assigned campaign, closure and attribution defects"
+      },
+      "started_at": "2026-11-04T05:07:14.371Z",
+      "finished_at": "2026-11-04T05:07:14.371Z",
+      "run_id": "4727f5d9-be15-5b70-9bfb-dee9272fef96",
+      "attempt": 1,
+      "checkpoint_note": "Operating-criterion and calculated-estimate suites pass."
+    },
+    {
+      "id": "R2-registry-preservation",
+      "kind": "code",
+      "criterion": "R2",
+      "title": "Preserve unrelated registry tags and report destructive cleanup changes",
+      "status": "done",
+      "covers": [
+        "R2"
+      ],
+      "files": [],
+      "note": "Prior repair retained unchanged.",
+      "planStep": {
+        "id": "review-repairs",
+        "title": "Repair the assigned campaign, closure and attribution defects"
+      },
+      "started_at": "2026-11-04T05:07:14.371Z",
+      "finished_at": "2026-11-04T05:07:14.371Z",
+      "run_id": "4727f5d9-be15-5b70-9bfb-dee9272fef96",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair retained unchanged."
+    },
+    {
+      "id": "R2-registry-preservation-test",
+      "kind": "test",
+      "criterion": "R2",
+      "title": "Verify registry preservation through restart and pinned closure consumption",
+      "status": "done",
+      "covers": [
+        "R2-registry-preservation"
+      ],
+      "files": [],
+      "note": "Registry-preservation and closure suites pass.",
+      "planStep": {
+        "id": "review-repairs",
+        "title": "Repair the assigned campaign, closure and attribution defects"
+      },
+      "started_at": "2026-11-04T05:07:14.371Z",
+      "finished_at": "2026-11-04T05:07:14.371Z",
+      "run_id": "4727f5d9-be15-5b70-9bfb-dee9272fef96",
+      "attempt": 1,
+      "checkpoint_note": "Registry-preservation and closure suites pass."
+    },
+    {
+      "id": "R3-registry-ledger-size",
+      "kind": "code",
+      "criterion": "R3",
+      "title": "Keep large registry baselines writable through conditional ledger updates",
+      "status": "done",
+      "covers": [
+        "R3-registry-ledger-size"
+      ],
+      "files": [],
+      "note": "Prior repair retained unchanged.",
+      "planStep": {
+        "id": "review-repairs",
+        "title": "Repair the assigned campaign, closure and attribution defects"
+      },
+      "started_at": "2026-11-04T05:07:14.371Z",
+      "finished_at": "2026-11-04T05:07:14.371Z",
+      "run_id": "4727f5d9-be15-5b70-9bfb-dee9272fef96",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair retained unchanged."
+    },
+    {
+      "id": "R3-registry-ledger-size-test",
+      "kind": "test",
+      "criterion": "R3",
+      "title": "Verify maximum-size ledger updates, cleanup retry and private-file handling",
+      "status": "done",
+      "covers": [
+        "R3-registry-ledger-size"
+      ],
+      "files": [],
+      "note": "Prior completion retained; dedicated ledger-transport suite was not rerun.",
+      "planStep": {
+        "id": "review-repairs",
+        "title": "Repair the assigned campaign, closure and attribution defects"
+      },
+      "started_at": "2026-11-04T05:07:14.371Z",
+      "finished_at": "2026-11-04T05:07:14.371Z",
+      "run_id": "4727f5d9-be15-5b70-9bfb-dee9272fef96",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; dedicated ledger-transport suite was not rerun."
+    },
+    {
+      "id": "R2-shared-definitions",
+      "kind": "code",
+      "criterion": "R2",
+      "title": "Detect shared-table definition changes during cleanup",
+      "status": "done",
+      "covers": [
+        "R2"
+      ],
+      "files": [],
+      "note": "Prior table-definition comparison retained; standalone programs are covered by the newly appended repair.",
+      "planStep": {
+        "id": "review-repairs",
+        "title": "Repair the assigned campaign, closure and attribution defects"
+      },
+      "started_at": "2026-11-04T05:07:14.371Z",
+      "finished_at": "2026-11-04T05:07:14.371Z",
+      "run_id": "4727f5d9-be15-5b70-9bfb-dee9272fef96",
+      "attempt": 1,
+      "checkpoint_note": "Prior table-definition comparison retained; standalone programs are covered by the newly appended repair."
+    },
+    {
+      "id": "R2-shared-definitions-test",
+      "kind": "test",
+      "criterion": "R2",
+      "title": "Verify definition changes through PostgreSQL, restart and closure consumption",
+      "status": "done",
+      "covers": [
+        "R2-shared-definitions"
+      ],
+      "files": [],
+      "note": "Native PostgreSQL shared-state and closure suites pass.",
+      "planStep": {
+        "id": "review-repairs",
+        "title": "Repair the assigned campaign, closure and attribution defects"
+      },
+      "started_at": "2026-11-04T05:07:14.371Z",
+      "finished_at": "2026-11-04T05:07:14.371Z",
+      "run_id": "4727f5d9-be15-5b70-9bfb-dee9272fef96",
+      "attempt": 1,
+      "checkpoint_note": "Native PostgreSQL shared-state and closure suites pass."
+    },
+    {
+      "id": "R1-source-readiness",
+      "kind": "code",
+      "criterion": "R1",
+      "title": "Replace unconditional startup refusal with pinned source readiness",
+      "status": "done",
+      "covers": [
+        "R1"
+      ],
+      "files": [],
+      "note": "Prior repair retained. Missing integrations still refuse admission; exact-revision safeguards remain intact.",
+      "planStep": {
+        "id": "review-repairs",
+        "title": "Repair the assigned campaign, closure and attribution defects"
+      },
+      "started_at": "2026-11-04T05:07:14.371Z",
+      "finished_at": "2026-11-04T05:07:14.371Z",
+      "run_id": "4727f5d9-be15-5b70-9bfb-dee9272fef96",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair retained. Missing integrations still refuse admission; exact-revision safeguards remain intact."
+    },
+    {
+      "id": "R1-source-readiness-test",
+      "kind": "test",
+      "criterion": "R1",
+      "title": "Verify standalone readiness and refusal before effects",
+      "status": "done",
+      "covers": [
+        "R1-source-readiness"
+      ],
+      "files": [],
+      "note": "Prior completion retained; S07 passes. Exact-head inventory tests reject local unpublished cleanup changes and require controller rerun after publication.",
+      "planStep": {
+        "id": "review-repairs",
+        "title": "Repair the assigned campaign, closure and attribution defects"
+      },
+      "started_at": "2026-11-04T05:07:14.371Z",
+      "finished_at": "2026-11-04T05:07:14.371Z",
+      "run_id": "4727f5d9-be15-5b70-9bfb-dee9272fef96",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; S07 passes. Exact-head inventory tests reject local unpublished cleanup changes and require controller rerun after publication."
+    },
+    {
+      "id": "R1-cpu-capacity",
+      "kind": "code",
+      "criterion": "R1",
+      "title": "Connect independently verified hardware CPU bounds to operating qualification",
+      "status": "done",
+      "covers": [
+        "R1"
+      ],
+      "files": [],
+      "note": "Prior repair retained; hardware capacity remains distinct from measured CPU peak.",
+      "planStep": {
+        "id": "review-repairs",
+        "title": "Repair the assigned campaign, closure and attribution defects"
+      },
+      "started_at": "2026-11-04T05:07:14.371Z",
+      "finished_at": "2026-11-04T05:07:14.371Z",
+      "run_id": "4727f5d9-be15-5b70-9bfb-dee9272fef96",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair retained; hardware capacity remains distinct from measured CPU peak."
+    },
+    {
+      "id": "R1-cpu-capacity-test",
+      "kind": "test",
+      "criterion": "R1",
+      "title": "Verify CPU bounds through native readback, restart and pinned consumption",
+      "status": "done",
+      "covers": [
+        "R1-cpu-capacity"
+      ],
+      "files": [],
+      "note": "Prior completion retained; operating-criterion and estimate suites pass. Dedicated CPU/resource suites were not rerun.",
+      "planStep": {
+        "id": "review-repairs",
+        "title": "Repair the assigned campaign, closure and attribution defects"
+      },
+      "started_at": "2026-11-04T05:07:14.371Z",
+      "finished_at": "2026-11-04T05:07:14.371Z",
+      "run_id": "4727f5d9-be15-5b70-9bfb-dee9272fef96",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; operating-criterion and estimate suites pass. Dedicated CPU/resource suites were not rerun."
+    },
+    {
+      "id": "R3-cpu-node-name",
+      "kind": "code",
+      "criterion": "R3",
+      "title": "Accept valid Kubernetes Node DNS-subdomain names",
+      "status": "done",
+      "covers": [
+        "R3-cpu-node-name"
+      ],
+      "files": [],
+      "note": "Prior repair retained unchanged.",
+      "planStep": {
+        "id": "review-repairs",
+        "title": "Repair the assigned campaign, closure and attribution defects"
+      },
+      "started_at": "2026-11-04T05:07:14.371Z",
+      "finished_at": "2026-11-04T05:07:14.371Z",
+      "run_id": "4727f5d9-be15-5b70-9bfb-dee9272fef96",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair retained unchanged."
+    },
+    {
+      "id": "R3-cpu-node-name-test",
+      "kind": "test",
+      "criterion": "R3",
+      "title": "Verify dotted Node names and retain injection refusals",
+      "status": "done",
+      "covers": [
+        "R3-cpu-node-name"
+      ],
+      "files": [],
+      "note": "Prior completion retained; dedicated Node-name tests were not rerun.",
+      "planStep": {
+        "id": "review-repairs",
+        "title": "Repair the assigned campaign, closure and attribution defects"
+      },
+      "started_at": "2026-11-04T05:07:14.371Z",
+      "finished_at": "2026-11-04T05:07:14.371Z",
+      "run_id": "4727f5d9-be15-5b70-9bfb-dee9272fef96",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; dedicated Node-name tests were not rerun."
+    },
+    {
+      "id": "R1-cumulative-billing-consumer",
+      "kind": "code",
+      "criterion": "R1",
+      "title": "Carry independently observed cumulative billing into pinned operating evaluation",
+      "status": "done",
+      "covers": [
+        "R1"
+      ],
+      "files": [],
+      "note": "Prior repair retained unchanged; attributed charges are not promoted to a complete bill.",
+      "planStep": {
+        "id": "review-repairs",
+        "title": "Repair the assigned campaign, closure and attribution defects"
+      },
+      "started_at": "2026-11-04T05:07:14.371Z",
+      "finished_at": "2026-11-04T05:07:14.371Z",
+      "run_id": "4727f5d9-be15-5b70-9bfb-dee9272fef96",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair retained unchanged; attributed charges are not promoted to a complete bill."
+    },
+    {
+      "id": "R1-cumulative-billing-consumer-test",
+      "kind": "test",
+      "criterion": "R1",
+      "title": "Verify billing precision, attribution boundaries, replay and pinned consumption",
+      "status": "done",
+      "covers": [
+        "R1-cumulative-billing-consumer"
+      ],
+      "files": [],
+      "note": "Prior completion retained; estimate and operating-criterion suites pass. Dedicated billing-source suites were not rerun.",
+      "planStep": {
+        "id": "review-repairs",
+        "title": "Repair the assigned campaign, closure and attribution defects"
+      },
+      "started_at": "2026-11-04T05:07:14.371Z",
+      "finished_at": "2026-11-04T05:07:14.371Z",
+      "run_id": "4727f5d9-be15-5b70-9bfb-dee9272fef96",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; estimate and operating-criterion suites pass. Dedicated billing-source suites were not rerun."
+    },
+    {
+      "id": "R1-query-distribution",
+      "kind": "code",
+      "criterion": "R1",
+      "title": "Preserve measured query distributions when operating evidence is incomplete",
+      "status": "done",
+      "covers": [
+        "R1"
+      ],
+      "files": [],
+      "note": "Prior repair retained unchanged.",
+      "planStep": {
+        "id": "review-repairs",
+        "title": "Repair the assigned campaign, closure and attribution defects"
+      },
+      "started_at": "2026-11-04T05:07:14.371Z",
+      "finished_at": "2026-11-04T05:07:14.371Z",
+      "run_id": "4727f5d9-be15-5b70-9bfb-dee9272fef96",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair retained unchanged."
+    },
+    {
+      "id": "R1-query-distribution-test",
+      "kind": "test",
+      "criterion": "R1",
+      "title": "Verify query statistics through partial outcomes, restart and pinned consumption",
+      "status": "done",
+      "covers": [
+        "R1-query-distribution"
+      ],
+      "files": [],
+      "note": "Prior completion retained; S07 and operating-criterion suites pass.",
+      "planStep": {
+        "id": "review-repairs",
+        "title": "Repair the assigned campaign, closure and attribution defects"
+      },
+      "started_at": "2026-11-04T05:07:14.371Z",
+      "finished_at": "2026-11-04T05:07:14.371Z",
+      "run_id": "4727f5d9-be15-5b70-9bfb-dee9272fef96",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; S07 and operating-criterion suites pass."
+    },
+    {
+      "id": "R2-optional-execution",
+      "kind": "code",
+      "criterion": "R2",
+      "title": "Preserve and independently verify optional-resource deletion job provenance",
+      "status": "done",
+      "covers": [
+        "R2"
+      ],
+      "files": [],
+      "note": "Prior repair retained; execution provenance remains distinct from full cleanup qualification.",
+      "planStep": {
+        "id": "review-repairs",
+        "title": "Repair the assigned campaign, closure and attribution defects"
+      },
+      "started_at": "2026-11-04T05:07:14.371Z",
+      "finished_at": "2026-11-04T05:07:14.371Z",
+      "run_id": "4727f5d9-be15-5b70-9bfb-dee9272fef96",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair retained; execution provenance remains distinct from full cleanup qualification."
+    },
+    {
+      "id": "R2-optional-execution-test",
+      "kind": "test",
+      "criterion": "R2",
+      "title": "Verify optional deletion provenance through restart and pinned closure consumption",
+      "status": "done",
+      "covers": [
+        "R2-optional-execution"
+      ],
+      "files": [],
+      "note": "Optional-removal-execution and closure suites pass.",
+      "planStep": {
+        "id": "review-repairs",
+        "title": "Repair the assigned campaign, closure and attribution defects"
+      },
+      "started_at": "2026-11-04T05:07:14.371Z",
+      "finished_at": "2026-11-04T05:07:14.371Z",
+      "run_id": "4727f5d9-be15-5b70-9bfb-dee9272fef96",
+      "attempt": 1,
+      "checkpoint_note": "Optional-removal-execution and closure suites pass."
+    },
+    {
+      "id": "R2-shared-sequences",
+      "kind": "code",
+      "criterion": "R2",
+      "title": "Detect shared sequence changes during cleanup",
+      "status": "done",
+      "covers": [
+        "R2"
+      ],
+      "files": [],
+      "note": "Prior sequence comparison retained; legacy incomplete snapshots remain incomplete.",
+      "planStep": {
+        "id": "review-repairs",
+        "title": "Repair the assigned campaign, closure and attribution defects"
+      },
+      "started_at": "2026-11-04T05:07:14.371Z",
+      "finished_at": "2026-11-04T05:07:14.371Z",
+      "run_id": "4727f5d9-be15-5b70-9bfb-dee9272fef96",
+      "attempt": 1,
+      "checkpoint_note": "Prior sequence comparison retained; legacy incomplete snapshots remain incomplete."
+    },
+    {
+      "id": "R2-shared-sequences-test",
+      "kind": "test",
+      "criterion": "R2",
+      "title": "Verify sequence preservation through native PostgreSQL, restart and closure",
+      "status": "done",
+      "covers": [
+        "R2-shared-sequences"
+      ],
+      "files": [],
+      "note": "Native shared-state and closure suites pass.",
+      "planStep": {
+        "id": "review-repairs",
+        "title": "Repair the assigned campaign, closure and attribution defects"
+      },
+      "started_at": "2026-11-04T05:07:14.371Z",
+      "finished_at": "2026-11-04T05:07:14.371Z",
+      "run_id": "4727f5d9-be15-5b70-9bfb-dee9272fef96",
+      "attempt": 1,
+      "checkpoint_note": "Native shared-state and closure suites pass."
+    },
+    {
+      "id": "R3-sequence-reset",
+      "kind": "code",
+      "criterion": "R3",
+      "title": "Hash actual sequence values and called state without mutation",
+      "status": "done",
+      "covers": [
+        "R3-sequence-reset"
+      ],
+      "files": [],
+      "note": "Prior repair retained unchanged.",
+      "planStep": {
+        "id": "review-repairs",
+        "title": "Repair the assigned campaign, closure and attribution defects"
+      },
+      "started_at": "2026-11-04T05:07:14.371Z",
+      "finished_at": "2026-11-04T05:07:14.371Z",
+      "run_id": "4727f5d9-be15-5b70-9bfb-dee9272fef96",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair retained unchanged."
+    },
+    {
+      "id": "R3-sequence-reset-test",
+      "kind": "test",
+      "criterion": "R3",
+      "title": "Verify uncalled sequence resets through native readback, restart and closure",
+      "status": "done",
+      "covers": [
+        "R3-sequence-reset"
+      ],
+      "files": [],
+      "note": "Native sequence-reset and closure regressions pass.",
+      "planStep": {
+        "id": "review-repairs",
+        "title": "Repair the assigned campaign, closure and attribution defects"
+      },
+      "started_at": "2026-11-04T05:07:14.371Z",
+      "finished_at": "2026-11-04T05:07:14.371Z",
+      "run_id": "4727f5d9-be15-5b70-9bfb-dee9272fef96",
+      "attempt": 1,
+      "checkpoint_note": "Native sequence-reset and closure regressions pass."
+    },
+    {
+      "id": "R2-shared-catalog",
+      "kind": "code",
+      "criterion": "R2",
+      "title": "Detect shared relation inventory changes without claiming unobserved table coverage",
+      "status": "done",
+      "covers": [
+        "R2"
+      ],
+      "files": [],
+      "note": "Prior catalog comparison retained. Added program definitions do not establish complete shared-service preservation.",
+      "planStep": {
+        "id": "review-repairs",
+        "title": "Repair the assigned campaign, closure and attribution defects"
+      },
+      "started_at": "2026-11-04T05:07:14.371Z",
+      "finished_at": "2026-11-04T05:07:14.371Z",
+      "run_id": "4727f5d9-be15-5b70-9bfb-dee9272fef96",
+      "attempt": 1,
+      "checkpoint_note": "Prior catalog comparison retained. Added program definitions do not establish complete shared-service preservation."
+    },
+    {
+      "id": "R2-shared-catalog-test",
+      "kind": "test",
+      "criterion": "R2",
+      "title": "Verify catalog changes through PostgreSQL, restart and protected closure consumption",
+      "status": "done",
+      "covers": [
+        "R2-shared-catalog"
+      ],
+      "files": [],
+      "note": "Native catalog, restart and closure regressions pass.",
+      "planStep": {
+        "id": "review-repairs",
+        "title": "Repair the assigned campaign, closure and attribution defects"
+      },
+      "started_at": "2026-11-04T05:07:14.371Z",
+      "finished_at": "2026-11-04T05:07:14.371Z",
+      "run_id": "4727f5d9-be15-5b70-9bfb-dee9272fef96",
+      "attempt": 1,
+      "checkpoint_note": "Native catalog, restart and closure regressions pass."
+    },
+    {
+      "id": "R1-calculated-estimate",
+      "kind": "code",
+      "criterion": "R1",
+      "title": "Qualify operating evidence using an explicitly accepted itemized estimate",
+      "status": "done",
+      "covers": [
+        "R1"
+      ],
+      "files": [],
+      "note": "Published repair retained unchanged. Actual billing is not required for the accepted estimate-qualified route.",
+      "planStep": {
+        "id": "review-repairs",
+        "title": "Repair the assigned campaign, closure and attribution defects"
+      },
+      "started_at": "2026-11-04T05:07:14.371Z",
+      "finished_at": "2026-11-04T05:07:14.371Z",
+      "run_id": "4727f5d9-be15-5b70-9bfb-dee9272fef96",
+      "attempt": 1,
+      "checkpoint_note": "Published repair retained unchanged. Actual billing is not required for the accepted estimate-qualified route."
+    },
+    {
+      "id": "R1-calculated-estimate-test",
+      "kind": "test",
+      "criterion": "R1",
+      "title": "Verify calculated estimates through sealed restart and protected criterion consumption",
+      "status": "done",
+      "covers": [
+        "R1-calculated-estimate"
+      ],
+      "files": [],
+      "note": "Calculated-estimate and operating-criterion suites pass in the final 588-test run. No live billing or campaign acceptance is claimed.",
+      "planStep": {
+        "id": "review-repairs",
+        "title": "Repair the assigned campaign, closure and attribution defects"
+      },
+      "started_at": "2026-11-04T05:07:14.371Z",
+      "finished_at": "2026-11-04T05:07:14.371Z",
+      "run_id": "4727f5d9-be15-5b70-9bfb-dee9272fef96",
+      "attempt": 1,
+      "checkpoint_note": "Calculated-estimate and operating-criterion suites pass in the final 588-test run. No live billing or campaign acceptance is claimed."
+    },
+    {
+      "id": "R2-shared-programs",
+      "kind": "code",
+      "criterion": "R2",
+      "title": "Detect shared view and routine definition changes during cleanup",
+      "status": "done",
+      "covers": [
+        "R2"
+      ],
+      "files": [
+        "modules/insights/poc/devlake/shared_state_source.py",
+        "docs/engineering-insights/devlake-poc/verification.md"
+      ],
+      "note": "Adds bounded read-only catalog hashing and protected programs_status comparison. Changes fail cleanup evaluation; legacy or unavailable coverage remains incomplete. Local and uncommitted; does not resolve full R2.",
+      "planStep": {
+        "id": "review-repairs",
+        "title": "Repair the assigned campaign, closure and attribution defects"
+      },
+      "started_at": "2026-11-04T05:07:14.371Z",
+      "finished_at": "2026-11-04T05:07:14.371Z",
+      "run_id": "4727f5d9-be15-5b70-9bfb-dee9272fef96",
+      "attempt": 1,
+      "checkpoint_note": "Adds bounded read-only catalog hashing and protected programs_status comparison. Changes fail cleanup evaluation; legacy or unavailable coverage remains incomplete. Local and uncommitted; does not resolve full R2."
+    },
+    {
+      "id": "R2-shared-programs-test",
+      "kind": "test",
+      "criterion": "R2",
+      "title": "Verify shared programs through PostgreSQL, fresh-process restore and closure consumption",
+      "status": "done",
+      "covers": [
+        "R2-shared-programs"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_shared_state_source.py",
+        "modules/insights/tests/devlake_poc/test_closure_campaign.py"
+      ],
+      "note": "Reproduced both missed mutations before repair. Added 16 tests covering native definitions and permissions, non-execution and sanitization, bounds, malformed and legacy observations, interrupted cleanup, fresh-interpreter restore without writes, and protected closure refusal of altered outcomes. Final 588-test behavioral run passes.",
+      "planStep": {
+        "id": "review-repairs",
+        "title": "Repair the assigned campaign, closure and attribution defects"
+      },
+      "started_at": "2026-11-04T05:07:14.371Z",
+      "finished_at": "2026-11-04T05:07:14.371Z",
+      "run_id": "4727f5d9-be15-5b70-9bfb-dee9272fef96",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced both missed mutations before repair. Added 16 tests covering native definitions and permissions, non-execution and sanitization, bounds, malformed and legacy observations, interrupted cleanup, fresh-interpreter restore without writes, and protected closure refusal of altered outcomes. Final 588-test behavioral run passes."
+    },
+    {
+      "id": "R1-S01-AC-02-integration",
+      "kind": "code",
+      "criterion": "S01-AC-02",
+      "title": "S01-AC-02: candidate tools and permitted scopes; When: inspect native objects and connector fields.",
+      "status": "open",
+      "covers": [
+        "R1"
+      ],
+      "files": [
+        "modules/insights/poc/devlake/provider_profile_source.py",
+        "modules/insights/poc/devlake/provider_fixture_source.py",
+        "tests/e2e/product_onboarding/test_devlake_connectors.py",
+        "modules/insights/poc/devlake/verify_campaign.py"
+      ],
+      "note": "Required behavior: Two tools, including a newly supported provider, have verified capabilities/auth paths and native fixtures; shared concepts support normalization. No invented identities/access. Implement production source -> independent oracle -> artifact -> pilot and closure consumers; include a plausible wrong-result negative. Preserve the accepted controlled/live classification. Prerequisite: Reviewed shared Gateway/Go GitHub/Jira service contract; never depend on #9449 expansion supplement",
+      "planStep": {
+        "id": "campaign-profile",
+        "title": "Complete baseline discovery and Profile criterion integrations"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": ""
+    },
+    {
+      "id": "R1-S10-AC-01-integration",
+      "kind": "code",
+      "criterion": "S10-AC-01",
+      "title": "S10-AC-01: two authorized ADP connections, including one newly supported provider; When: validate and discover through the gateway adapter.",
+      "status": "open",
+      "covers": [
+        "R1"
+      ],
+      "files": [
+        "modules/insights/poc/devlake/provider_profile_source.py",
+        "modules/insights/poc/devlake/provider_fixture_source.py",
+        "tests/e2e/product_onboarding/test_devlake_connectors.py",
+        "modules/insights/poc/devlake/verify_campaign.py",
+        "modules/gateway/src/product_onboarding/discovery.py",
+        "modules/gateway/src/internal/profile_discovery_authority.py",
+        "modules/connectors/devlake/cmd/connector-api/main.go",
+        "modules/gateway/src/product_onboarding/discovery_evidence.py",
+        "modules/gateway/src/products/source_routes.py",
+        "modules/connectors/devlake/cmd/connector-api/execution_attribution.go"
+      ],
+      "note": "Required behavior: Gateway -> Go -> broker -> real provider executes extracted code without DevLake DSN/store; native results reconcile; GitHub installation/namespace behavior survives. Implement production source -> independent oracle -> artifact -> pilot and closure consumers; include a plausible wrong-result negative. Preserve the accepted controlled/live classification. Prerequisite: reviewed shared Gateway/Go contract. The bounded Jenkins execution-readback prerequisite is implemented; never depend on the #9449 expansion supplement or reconstruct independent pages from Gateway results. Remaining two-provider extracted execution and workflow integration are developer-owned code, not a new operator gate.",
+      "planStep": {
+        "id": "campaign-profile",
+        "title": "Complete baseline discovery and Profile criterion integrations"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Partial implementation 2f93b6741: scoped Go pages and broker response digests retained in the existing operation; independent OCI/source attribution; protected source-to-artifact-to-both-consumer Jenkins proof. Ten real-process and 275 combined campaign checks pass. Cursor child proof cannot inherit parent evidence. S10 remains not-run: GitHub/Jira extracted execution, two-provider oracle and existing workflow selection remain, followed by protected/live qualification."
+    },
+    {
+      "id": "R1-S10-AC-02-integration",
+      "kind": "code",
+      "criterion": "S10-AC-02",
+      "title": "S10-AC-02: concurrent Projects, invalid workload/operation authority, rotated/revoked credentials; When: discover, retry and admit pages.",
+      "status": "open",
+      "covers": [
+        "R1"
+      ],
+      "files": [
+        "modules/insights/poc/devlake/provider_profile_source.py",
+        "modules/insights/poc/devlake/provider_fixture_source.py",
+        "tests/e2e/product_onboarding/test_devlake_connectors.py",
+        "modules/insights/poc/devlake/verify_campaign.py"
+      ],
+      "note": "Required behavior: Current ADP credentials only; wrong workload/handle/namespace denied, no cross-request leakage. Stale generations or revoked late results cannot admit; no duplicate secret store. Implement production source -> independent oracle -> artifact -> pilot and closure consumers; include a plausible wrong-result negative. Preserve the accepted controlled/live classification. Prerequisite: Reviewed shared Gateway/Go GitHub/Jira service contract; never depend on #9449 expansion supplement",
+      "planStep": {
+        "id": "campaign-profile",
+        "title": "Complete baseline discovery and Profile criterion integrations"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": ""
+    },
+    {
+      "id": "R1-S10-AC-03-integration",
+      "kind": "code",
+      "criterion": "S10-AC-03",
+      "title": "S10-AC-03: pagination, throttling, unsupported capability and process loss; When: discover then resume.",
+      "status": "open",
+      "covers": [
+        "R1"
+      ],
+      "files": [
+        "modules/insights/poc/devlake/provider_profile_source.py",
+        "modules/insights/poc/devlake/provider_fixture_source.py",
+        "tests/e2e/product_onboarding/test_devlake_connectors.py",
+        "modules/insights/poc/devlake/verify_campaign.py"
+      ],
+      "note": "Required behavior: Bounds enforced; durable cursor resumes without duplicate/missing pages; partial/unavailable stays explicit; unsupported providers never report healthy. Implement production source -> independent oracle -> artifact -> pilot and closure consumers; include a plausible wrong-result negative. Preserve the accepted controlled/live classification. Prerequisite: Reviewed shared Gateway/Go GitHub/Jira service contract; never depend on #9449 expansion supplement",
+      "planStep": {
+        "id": "campaign-profile",
+        "title": "Complete baseline discovery and Profile criterion integrations"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": ""
+    },
+    {
+      "id": "R1-S10-AC-04-integration",
+      "kind": "code",
+      "criterion": "S10-AC-04",
+      "title": "S10-AC-04: disabled module and a pending page; When: call gateway/direct Go/broker and complete disable.",
+      "status": "open",
+      "covers": [
+        "R1"
+      ],
+      "files": [
+        "modules/insights/poc/devlake/provider_profile_source.py",
+        "modules/insights/poc/devlake/provider_fixture_source.py",
+        "tests/e2e/product_onboarding/test_devlake_connectors.py",
+        "modules/insights/poc/devlake/verify_campaign.py"
+      ],
+      "note": "Required behavior: Authorized calls return feature_disabled; no provider request, new job or imported mutation; late pages rejected. Flags grant no access; native integrations unchanged. Implement production source -> independent oracle -> artifact -> pilot and closure consumers; include a plausible wrong-result negative. Preserve the accepted controlled/live classification. Prerequisite: Reviewed shared Gateway/Go GitHub/Jira service contract; never depend on #9449 expansion supplement",
+      "planStep": {
+        "id": "campaign-profile",
+        "title": "Complete baseline discovery and Profile criterion integrations"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": ""
+    },
+    {
+      "id": "R1-S11-AC-01-integration",
+      "kind": "code",
+      "criterion": "S11-AC-01",
+      "title": "S11-AC-01: authorized user and two S10 providers; When: select/connect tools, discover and save chosen resources in served Profile UI.",
+      "status": "open",
+      "covers": [
+        "R1"
+      ],
+      "files": [
+        "modules/insights/poc/devlake/provider_profile_source.py",
+        "modules/insights/poc/devlake/provider_fixture_source.py",
+        "tests/e2e/product_onboarding/test_devlake_connectors.py",
+        "modules/insights/poc/devlake/verify_campaign.py"
+      ],
+      "note": "Required behavior: Native bindings and mapped source facts persist with provenance; setup completes through ADP; no second DevLake connection or credential entry. Implement production source -> independent oracle -> artifact -> pilot and closure consumers; include a plausible wrong-result negative. Preserve the accepted controlled/live classification. Prerequisite: Reviewed shared Gateway/Go GitHub/Jira service contract; never depend on #9449 expansion supplement",
+      "planStep": {
+        "id": "campaign-profile",
+        "title": "Complete baseline discovery and Profile criterion integrations"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": ""
+    },
+    {
+      "id": "R1-S11-AC-02-integration",
+      "kind": "code",
+      "criterion": "S11-AC-02",
+      "title": "S11-AC-02: empty and manually confirmed fields plus a concurrent Profile edit; When: enrich, refresh and apply selected changes.",
+      "status": "open",
+      "covers": [
+        "R1"
+      ],
+      "files": [
+        "modules/insights/poc/devlake/provider_profile_source.py",
+        "modules/insights/poc/devlake/provider_fixture_source.py",
+        "tests/e2e/product_onboarding/test_devlake_connectors.py",
+        "modules/insights/poc/devlake/verify_campaign.py"
+      ],
+      "note": "Required behavior: Only permitted empty fields auto-fill; inferences remain suggestions; confirmed values survive; changed evidence produces conflicts and stale revision is rejected. Implement production source -> independent oracle -> artifact -> pilot and closure consumers; include a plausible wrong-result negative. Preserve the accepted controlled/live classification. Prerequisite: Reviewed shared Gateway/Go GitHub/Jira service contract; never depend on #9449 expansion supplement",
+      "planStep": {
+        "id": "campaign-profile",
+        "title": "Complete baseline discovery and Profile criterion integrations"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": ""
+    },
+    {
+      "id": "R1-S11-AC-03-integration",
+      "kind": "code",
+      "criterion": "S11-AC-03",
+      "title": "S11-AC-03: revoked grant, partial discovery and unavailable Insights; When: read/resume through UI and installed CLI, retry and unlink.",
+      "status": "open",
+      "covers": [
+        "R1"
+      ],
+      "files": [
+        "modules/insights/poc/devlake/provider_profile_source.py",
+        "modules/insights/poc/devlake/provider_fixture_source.py",
+        "tests/e2e/product_onboarding/test_devlake_connectors.py",
+        "modules/insights/poc/devlake/verify_campaign.py"
+      ],
+      "note": "Required behavior: Clients agree on scoped state; revoked data redacted, partial coverage explicit; Profile save remains usable; no duplicate binding or stale completion; shared source retained. Implement production source -> independent oracle -> artifact -> pilot and closure consumers; include a plausible wrong-result negative. Preserve the accepted controlled/live classification. Prerequisite: Reviewed shared Gateway/Go GitHub/Jira service contract; never depend on #9449 expansion supplement",
+      "planStep": {
+        "id": "campaign-profile",
+        "title": "Complete baseline discovery and Profile criterion integrations"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": ""
+    },
+    {
+      "id": "R1-S11-AC-04-integration",
+      "kind": "code",
+      "criterion": "S11-AC-04",
+      "title": "S11-AC-04: off/missing feature discovery and saved Profile; When: use UI/CLI, then enable connectors with collection absent.",
+      "status": "open",
+      "covers": [
+        "R1"
+      ],
+      "files": [
+        "modules/insights/poc/devlake/provider_profile_source.py",
+        "modules/insights/poc/devlake/provider_fixture_source.py",
+        "tests/e2e/product_onboarding/test_devlake_connectors.py",
+        "modules/insights/poc/devlake/verify_campaign.py"
+      ],
+      "note": "Required behavior: Optional actions stay unavailable while off; native tools/Profile edits and saved decisions survive. Enabled connector-only discovery/enrichment works without Insights/DB; capability readiness and permissions remain distinct. Implement production source -> independent oracle -> artifact -> pilot and closure consumers; include a plausible wrong-result negative. Preserve the accepted controlled/live classification. Prerequisite: Reviewed shared Gateway/Go GitHub/Jira service contract; never depend on #9449 expansion supplement",
+      "planStep": {
+        "id": "campaign-profile",
+        "title": "Complete baseline discovery and Profile criterion integrations"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": ""
+    },
+    {
+      "id": "R1-S02-AC-01-integration",
+      "kind": "code",
+      "criterion": "S02-AC-01",
+      "title": "S02-AC-01: S01 target/limits and reviewed plan; When: install through POC entry point.",
+      "status": "open",
+      "covers": [
+        "R1"
+      ],
+      "files": [
+        "modules/insights/poc/devlake/infrastructure_source.py",
+        "modules/insights/poc/devlake/collection_result_source.py",
+        "modules/insights/poc/devlake/cmd/collector-worker",
+        "modules/insights/poc/devlake/verify_campaign.py"
+      ],
+      "note": "Required behavior: S09 digests match separate workloads; API uses verified TLS/workload auth without DSN; existing instance/cell DB retained, no MySQL; ADP within bounds. Migrator applies pinned schema; finalizer authority/ledger verified before creation. Implement production source -> independent oracle -> artifact -> pilot and closure consumers; include a plausible wrong-result negative. Preserve the accepted controlled/live classification. Prerequisite: Existing cell/grant/worker contracts; real environment needed only for later execution",
+      "planStep": {
+        "id": "campaign-collection",
+        "title": "Complete cell, IAM and collection criterion integrations"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": ""
+    },
+    {
+      "id": "R1-S02-AC-02-integration",
+      "kind": "code",
+      "criterion": "S02-AC-02",
+      "title": "S02-AC-02: migrated/missing schemas and writer/reader/denied identities; When: exercise SQL/schema and wrong-CA/hostname probes.",
+      "status": "open",
+      "covers": [
+        "R1"
+      ],
+      "files": [
+        "modules/insights/poc/devlake/infrastructure_source.py",
+        "modules/insights/poc/devlake/collection_result_source.py",
+        "modules/insights/poc/devlake/cmd/collector-worker",
+        "modules/insights/poc/devlake/verify_campaign.py"
+      ],
+      "note": "Required behavior: Writer permits scoped DML, denies CREATE/ALTER/DROP and foreign roles/protected SQL/S3/owned-cell CONNECT; reader cannot write. Missing/incompatible schema returns migration_required before provider work/mutation. Bad TLS fails; legacy CONNECT is not data access. Implement production source -> independent oracle -> artifact -> pilot and closure consumers; include a plausible wrong-result negative. Preserve the accepted controlled/live classification. Prerequisite: Existing cell/grant/worker contracts; real environment needed only for later execution",
+      "planStep": {
+        "id": "campaign-collection",
+        "title": "Complete cell, IAM and collection criterion integrations"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": ""
+    },
+    {
+      "id": "R1-S02-AC-03-integration",
+      "kind": "code",
+      "criterion": "S02-AC-03",
+      "title": "S02-AC-03: POC DB/key, ledger and partial installation; When: resume/restart, then trigger terminal failure/abort/expiry and interrupt cleanup.",
+      "status": "open",
+      "covers": [
+        "R1"
+      ],
+      "files": [
+        "modules/insights/poc/devlake/infrastructure_source.py",
+        "modules/insights/poc/devlake/collection_result_source.py",
+        "modules/insights/poc/devlake/cmd/collector-worker",
+        "modules/insights/poc/devlake/verify_campaign.py"
+      ],
+      "note": "Required behavior: Resume preserves data and fresh IAM without duplicates; finalizer runs before S07 and resumes deletion failures. Shared DB/data/grants and holds remain intact; failed/not-run outcomes remain; cleanup gaps explicit. Implement production source -> independent oracle -> artifact -> pilot and closure consumers; include a plausible wrong-result negative. Preserve the accepted controlled/live classification. Prerequisite: Existing cell/grant/worker contracts; real environment needed only for later execution",
+      "planStep": {
+        "id": "campaign-collection",
+        "title": "Complete cell, IAM and collection criterion integrations"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": ""
+    },
+    {
+      "id": "R1-S02-AC-04-integration",
+      "kind": "code",
+      "criterion": "S02-AC-04",
+      "title": "S02-AC-04: declared deployed DB-client inventory; When: after >15 minutes force new physical connections in every client, then rotate workload credentials and reconnect.",
+      "status": "open",
+      "covers": [
+        "R1"
+      ],
+      "files": [
+        "modules/insights/poc/devlake/infrastructure_source.py",
+        "modules/insights/poc/devlake/collection_result_source.py",
+        "modules/insights/poc/devlake/cmd/collector-worker",
+        "modules/insights/poc/devlake/verify_campaign.py"
+      ],
+      "note": "Required behavior: Every client, including optional Grafana if deployed, refreshes without restart/password fallback; expired token fails a new connection. Existing sessions need not expire at 15 minutes. Implement production source -> independent oracle -> artifact -> pilot and closure consumers; include a plausible wrong-result negative. Preserve the accepted controlled/live classification. Prerequisite: Existing cell/grant/worker contracts; real environment needed only for later execution",
+      "planStep": {
+        "id": "campaign-collection",
+        "title": "Complete cell, IAM and collection criterion integrations"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": ""
+    },
+    {
+      "id": "R1-S02-AC-05-integration",
+      "kind": "code",
+      "criterion": "S02-AC-05",
+      "title": "S02-AC-05: absent/off, connector-only and full configurations; When: deploy/upgrade, disable/re-enable and explicitly remove optional modules.",
+      "status": "open",
+      "covers": [
+        "R1"
+      ],
+      "files": [
+        "modules/insights/poc/devlake/infrastructure_source.py",
+        "modules/insights/poc/devlake/collection_result_source.py",
+        "modules/insights/poc/devlake/cmd/collector-worker",
+        "modules/insights/poc/devlake/verify_campaign.py"
+      ],
+      "note": "Required behavior: Default off creates no add-on resources/dependencies; connector-only runtime starts without Insights/DB. Roots/state stay separate; invalid flags fail closed; disable drains/fences without deletion, removal preserves shared state/holds. Implement production source -> independent oracle -> artifact -> pilot and closure consumers; include a plausible wrong-result negative. Preserve the accepted controlled/live classification. Prerequisite: Existing cell/grant/worker contracts; real environment needed only for later execution",
+      "planStep": {
+        "id": "campaign-collection",
+        "title": "Complete cell, IAM and collection criterion integrations"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": ""
+    },
+    {
+      "id": "R1-S03-AC-01-integration",
+      "kind": "code",
+      "criterion": "S03-AC-01",
+      "title": "S03-AC-01: S11 bindings, grants, native fixtures and S02 migration receipt; When: backfill both tools with DML-only workers.",
+      "status": "open",
+      "covers": [
+        "R1"
+      ],
+      "files": [
+        "modules/insights/poc/devlake/infrastructure_source.py",
+        "modules/insights/poc/devlake/collection_result_source.py",
+        "modules/insights/poc/devlake/cmd/collector-worker",
+        "modules/insights/poc/devlake/verify_campaign.py"
+      ],
+      "note": "Required behavior: Profile/cell identities retained; every permitted fixture appears once or has an exclusion; native values reconcile with no shared private/out-of-scope payload. First/new-scope runs succeed after migration; only atomically sealed bytes are exportable. Implement production source -> independent oracle -> artifact -> pilot and closure consumers; include a plausible wrong-result negative. Preserve the accepted controlled/live classification. Prerequisite: Existing cell/grant/worker contracts; real environment needed only for later execution",
+      "planStep": {
+        "id": "campaign-collection",
+        "title": "Complete cell, IAM and collection criterion integrations"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": ""
+    },
+    {
+      "id": "R1-S03-AC-02-integration",
+      "kind": "code",
+      "criterion": "S03-AC-02",
+      "title": "S03-AC-02: identical conceptual records across tools; When: query normalized entities and baseline metrics.",
+      "status": "open",
+      "covers": [
+        "R1"
+      ],
+      "files": [
+        "modules/insights/poc/devlake/infrastructure_source.py",
+        "modules/insights/poc/devlake/collection_result_source.py",
+        "modules/insights/poc/devlake/cmd/collector-worker",
+        "modules/insights/poc/devlake/verify_campaign.py"
+      ],
+      "note": "Required behavior: Shared query returns both populations with retained native values; independently computed PR counts/durations match exact defined rounding. Implement production source -> independent oracle -> artifact -> pilot and closure consumers; include a plausible wrong-result negative. Preserve the accepted controlled/live classification. Prerequisite: Existing cell/grant/worker contracts; real environment needed only for later execution",
+      "planStep": {
+        "id": "campaign-collection",
+        "title": "Complete cell, IAM and collection criterion integrations"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": ""
+    },
+    {
+      "id": "R1-S03-AC-03-integration",
+      "kind": "code",
+      "criterion": "S03-AC-03",
+      "title": "S03-AC-03: edits, collisions, throttle/revocation, sealed B1 and flag transitions; When: B2 changes/deletes workspace, crash/replay and disable collection.",
+      "status": "open",
+      "covers": [
+        "R1"
+      ],
+      "files": [
+        "modules/insights/poc/devlake/infrastructure_source.py",
+        "modules/insights/poc/devlake/collection_result_source.py",
+        "modules/insights/poc/devlake/cmd/collector-worker",
+        "modules/insights/poc/devlake/verify_campaign.py"
+      ],
+      "note": "Required behavior: B1 bytes/links exact; B2 distinct; stale generations cannot write. Off creates no jobs; disable fences pending work. No duplicates/revoked collection; tool IDs distinct; gaps visible, no invented production/incident links. Implement production source -> independent oracle -> artifact -> pilot and closure consumers; include a plausible wrong-result negative. Preserve the accepted controlled/live classification. Prerequisite: Existing cell/grant/worker contracts; real environment needed only for later execution",
+      "planStep": {
+        "id": "campaign-collection",
+        "title": "Complete cell, IAM and collection criterion integrations"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": ""
+    },
+    {
+      "id": "R1-S04-AC-01-integration",
+      "kind": "code",
+      "criterion": "S04-AC-01",
+      "title": "S04-AC-01: sealed source batch and pinned export mapper/schema; When: export and ingest through deployed services.",
+      "status": "open",
+      "covers": [
+        "R1"
+      ],
+      "files": [
+        "modules/insights/poc/devlake/native_source.py",
+        "modules/insights/poc/devlake/served_result_source.py",
+        "modules/insights/poc/devlake/verify_campaign.py"
+      ],
+      "note": "Required behavior: Readback preserves qualified identity, binding, digest/revisions/derivation and policy closure; caller paths cannot select storage. Unsealed/partial batches stay incomplete; private evidence cannot enter shared scope. Implement production source -> independent oracle -> artifact -> pilot and closure consumers; include a plausible wrong-result negative. Preserve the accepted controlled/live classification. Prerequisite: Sealed source batches and current authoritative policies; no seven-provider supplement dependency",
+      "planStep": {
+        "id": "campaign-evidence",
+        "title": "Complete ingestion, lineage, results and current-policy criterion integrations"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": ""
+    },
+    {
+      "id": "R1-S04-AC-02-integration",
+      "kind": "code",
+      "criterion": "S04-AC-02",
+      "title": "S04-AC-02: wrong Project, revoked grant, same local ID in two tools and an unlinked PR; When: ingest/read.",
+      "status": "open",
+      "covers": [
+        "R1"
+      ],
+      "files": [
+        "modules/insights/poc/devlake/native_source.py",
+        "modules/insights/poc/devlake/served_result_source.py",
+        "modules/insights/poc/devlake/verify_campaign.py"
+      ],
+      "note": "Required behavior: Foreign cell/policy effects denied; native identities stay distinct, unlinked work has no invented Story; quarantine stays restricted. Shared labels cannot broaden private inputs. Implement production source -> independent oracle -> artifact -> pilot and closure consumers; include a plausible wrong-result negative. Preserve the accepted controlled/live classification. Prerequisite: Sealed source batches and current authoritative policies; no seven-provider supplement dependency",
+      "planStep": {
+        "id": "campaign-evidence",
+        "title": "Complete ingestion, lineage, results and current-policy criterion integrations"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": ""
+    },
+    {
+      "id": "R1-S04-AC-03-integration",
+      "kind": "code",
+      "criterion": "S04-AC-03",
+      "title": "S04-AC-03: sealed B1, B2 workspace edits/deletes and failed acknowledgement; When: crash during paginated export, restart, replay equal/conflicting bytes.",
+      "status": "open",
+      "covers": [
+        "R1"
+      ],
+      "files": [
+        "modules/insights/poc/devlake/native_source.py",
+        "modules/insights/poc/devlake/served_result_source.py",
+        "modules/insights/poc/devlake/verify_campaign.py"
+      ],
+      "note": "Required behavior: B1 original bytes/links survive with pinned mapper; one immutable fact, conflicts quarantined. Retry survives restart, checkpoint skips no work; retirement requires manifest-matched acknowledgement and retention disposition. Implement production source -> independent oracle -> artifact -> pilot and closure consumers; include a plausible wrong-result negative. Preserve the accepted controlled/live classification. Prerequisite: Sealed source batches and current authoritative policies; no seven-provider supplement dependency",
+      "planStep": {
+        "id": "campaign-evidence",
+        "title": "Complete ingestion, lineage, results and current-policy criterion integrations"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": ""
+    },
+    {
+      "id": "R1-S05-AC-01-integration",
+      "kind": "code",
+      "criterion": "S05-AC-01",
+      "title": "S05-AC-01: controlled Story and exact test/code/artifact receipts; When: inspect the published chain after dev deployment.",
+      "status": "open",
+      "covers": [
+        "R1"
+      ],
+      "files": [
+        "modules/insights/poc/devlake/native_source.py",
+        "modules/insights/poc/devlake/served_result_source.py",
+        "modules/insights/poc/devlake/verify_campaign.py"
+      ],
+      "note": "Required behavior: Each edge resolves to exact authorized evidence and policy; deployed digest matches tested artifact. Wrong digest or private-to-shared lineage admission fails. Implement production source -> independent oracle -> artifact -> pilot and closure consumers; include a plausible wrong-result negative. Preserve the accepted controlled/live classification. Prerequisite: Sealed source batches and current authoritative policies; no seven-provider supplement dependency",
+      "planStep": {
+        "id": "campaign-evidence",
+        "title": "Complete ingestion, lineage, results and current-policy criterion integrations"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": ""
+    },
+    {
+      "id": "R1-S05-AC-02-integration",
+      "kind": "code",
+      "criterion": "S05-AC-02",
+      "title": "S05-AC-02: accepted criterion revision one; When: capture revision two without a new supporting test result.",
+      "status": "open",
+      "covers": [
+        "R1"
+      ],
+      "files": [
+        "modules/insights/poc/devlake/native_source.py",
+        "modules/insights/poc/devlake/served_result_source.py",
+        "modules/insights/poc/devlake/verify_campaign.py"
+      ],
+      "note": "Required behavior: Old bytes/verdict remain reproducible; revision two is unassessed, never accepted by inherited pass. Implement production source -> independent oracle -> artifact -> pilot and closure consumers; include a plausible wrong-result negative. Preserve the accepted controlled/live classification. Prerequisite: Sealed source batches and current authoritative policies; no seven-provider supplement dependency",
+      "planStep": {
+        "id": "campaign-evidence",
+        "title": "Complete ingestion, lineage, results and current-policy criterion integrations"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": ""
+    },
+    {
+      "id": "R1-S05-AC-03-integration",
+      "kind": "code",
+      "criterion": "S05-AC-03",
+      "title": "S05-AC-03: fail-then-pass attempts and one planned instance with no result; When: render test coverage and assessment.",
+      "status": "open",
+      "covers": [
+        "R1"
+      ],
+      "files": [
+        "modules/insights/poc/devlake/native_source.py",
+        "modules/insights/poc/devlake/served_result_source.py",
+        "modules/insights/poc/devlake/verify_campaign.py"
+      ],
+      "note": "Required behavior: Both attempts visible; missing instance explicit; completeness cannot be 100 percent; assessment states evidence/policy and cannot infer acceptance from green CI. Implement production source -> independent oracle -> artifact -> pilot and closure consumers; include a plausible wrong-result negative. Preserve the accepted controlled/live classification. Prerequisite: Sealed source batches and current authoritative policies; no seven-provider supplement dependency",
+      "planStep": {
+        "id": "campaign-evidence",
+        "title": "Complete ingestion, lineage, results and current-policy criterion integrations"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": ""
+    },
+    {
+      "id": "R1-S06-AC-01-integration",
+      "kind": "code",
+      "criterion": "S06-AC-01",
+      "title": "S06-AC-01: independently totaled real work/cost sample and dated mapping; When: publish then read via API and installed CLI.",
+      "status": "open",
+      "covers": [
+        "R1"
+      ],
+      "files": [
+        "modules/insights/poc/devlake/native_source.py",
+        "modules/insights/poc/devlake/served_result_source.py",
+        "modules/insights/poc/devlake/verify_campaign.py"
+      ],
+      "note": "Required behavior: API/CLI agree on qualified scope, totals/currency and dataset; work attribution and cost basis inspectable. Private inputs cannot alter shared totals, coverage or publication status. Implement production source -> independent oracle -> artifact -> pilot and closure consumers; include a plausible wrong-result negative. Preserve the accepted controlled/live classification. Prerequisite: Sealed source batches and current authoritative policies; no seven-provider supplement dependency",
+      "planStep": {
+        "id": "campaign-evidence",
+        "title": "Complete ingestion, lineage, results and current-policy criterion integrations"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": ""
+    },
+    {
+      "id": "R1-S06-AC-02-integration",
+      "kind": "code",
+      "criterion": "S06-AC-02",
+      "title": "S06-AC-02: multiple work revisions and a corrected charge; When: republish and replay unchanged inputs.",
+      "status": "open",
+      "covers": [
+        "R1"
+      ],
+      "files": [
+        "modules/insights/poc/devlake/native_source.py",
+        "modules/insights/poc/devlake/served_result_source.py",
+        "modules/insights/poc/devlake/verify_campaign.py"
+      ],
+      "note": "Required behavior: One intended logical work record/charge counted by stated selection policy; replay does not inflate totals; old dataset remains reproducible. Implement production source -> independent oracle -> artifact -> pilot and closure consumers; include a plausible wrong-result negative. Preserve the accepted controlled/live classification. Prerequisite: Sealed source batches and current authoritative policies; no seven-provider supplement dependency",
+      "planStep": {
+        "id": "campaign-evidence",
+        "title": "Complete ingestion, lineage, results and current-policy criterion integrations"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": ""
+    },
+    {
+      "id": "R1-S06-AC-03-integration",
+      "kind": "code",
+      "criterion": "S06-AC-03",
+      "title": "S06-AC-03: wrong/revoked Project grant, oversized dataset and interrupted publish; When: read/publish then restart.",
+      "status": "open",
+      "covers": [
+        "R1"
+      ],
+      "files": [
+        "modules/insights/poc/devlake/native_source.py",
+        "modules/insights/poc/devlake/served_result_source.py",
+        "modules/insights/poc/devlake/verify_campaign.py"
+      ],
+      "note": "Required behavior: No unauthorized disclosure; oversize/partial or private-to-shared publication cannot replace valid shared snapshot. S13 rechecks current policies; authorized recovery publishes once. Implement production source -> independent oracle -> artifact -> pilot and closure consumers; include a plausible wrong-result negative. Preserve the accepted controlled/live classification. Prerequisite: Sealed source batches and current authoritative policies; no seven-provider supplement dependency",
+      "planStep": {
+        "id": "campaign-evidence",
+        "title": "Complete ingestion, lineage, results and current-policy criterion integrations"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": ""
+    },
+    {
+      "id": "R1-S13-AC-01-integration",
+      "kind": "code",
+      "criterion": "S13-AC-01",
+      "title": "S13-AC-01: Project-visible viewer and qualified shared/restricted source/run fixtures; When: read via authenticated API and installed CLI.",
+      "status": "open",
+      "covers": [
+        "R1"
+      ],
+      "files": [
+        "modules/insights/poc/devlake/native_source.py",
+        "modules/insights/poc/devlake/served_result_source.py",
+        "modules/insights/poc/devlake/verify_campaign.py"
+      ],
+      "note": "Required behavior: Authorized shared dataset agrees with oracle; restricted dependency denies the affected report. Private evidence cannot change shared totals/coverage/status; no hidden identifiers or counts. Implement production source -> independent oracle -> artifact -> pilot and closure consumers; include a plausible wrong-result negative. Preserve the accepted controlled/live classification. Prerequisite: Sealed source batches and current authoritative policies; no seven-provider supplement dependency",
+      "planStep": {
+        "id": "campaign-evidence",
+        "title": "Complete ingestion, lineage, results and current-policy criterion integrations"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": ""
+    },
+    {
+      "id": "R1-S13-AC-02-integration",
+      "kind": "code",
+      "criterion": "S13-AC-02",
+      "title": "S13-AC-02: completed dataset and a paused snapshot/query load; When: revoke Project/source/evidence grant before release, then retry old version/page/cache.",
+      "status": "open",
+      "covers": [
+        "R1"
+      ],
+      "files": [
+        "modules/insights/poc/devlake/native_source.py",
+        "modules/insights/poc/devlake/served_result_source.py",
+        "modules/insights/poc/devlake/verify_campaign.py"
+      ],
+      "note": "Required behavior: Fresh authority withholds response; cached Project set cannot pass. Later historical/page/cache reads denied; current authorized reads still work. Implement production source -> independent oracle -> artifact -> pilot and closure consumers; include a plausible wrong-result negative. Preserve the accepted controlled/live classification. Prerequisite: Sealed source batches and current authoritative policies; no seven-provider supplement dependency",
+      "planStep": {
+        "id": "campaign-evidence",
+        "title": "Complete ingestion, lineage, results and current-policy criterion integrations"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": ""
+    },
+    {
+      "id": "R1-S13-AC-03-integration",
+      "kind": "code",
+      "criterion": "S13-AC-03",
+      "title": "S13-AC-03: foreign tenant/Project/realm, stale policy epoch, missing descriptor or caller-supplied path; When: read/replay and induce authority outage.",
+      "status": "open",
+      "covers": [
+        "R1"
+      ],
+      "files": [
+        "modules/insights/poc/devlake/native_source.py",
+        "modules/insights/poc/devlake/served_result_source.py",
+        "modules/insights/poc/devlake/verify_campaign.py"
+      ],
+      "note": "Required behavior: No foreign access or fallback; malformed/unqualified inputs rejected; retained bytes do not confer permission. Declared bound enforced. Implement production source -> independent oracle -> artifact -> pilot and closure consumers; include a plausible wrong-result negative. Preserve the accepted controlled/live classification. Prerequisite: Sealed source batches and current authoritative policies; no seven-provider supplement dependency",
+      "planStep": {
+        "id": "campaign-evidence",
+        "title": "Complete ingestion, lineage, results and current-policy criterion integrations"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": ""
+    },
+    {
+      "id": "R1-S07-AC-02-integration",
+      "kind": "code",
+      "criterion": "S07-AC-02",
+      "title": "S07-AC-02: revoked/offline sources, B1/B2, aged IAM and optional modes; When: recover/reconnect after >15m, rotate credentials, disable/re-enable and fail/abort/expire.",
+      "status": "open",
+      "covers": [
+        "R1"
+      ],
+      "files": [
+        "modules/insights/poc/devlake/s09_build_source.py",
+        "modules/insights/poc/devlake/operating_batch_source.py",
+        "modules/insights/poc/devlake/finalize_artifacts.py",
+        "modules/insights/poc/devlake/verify_campaign.py"
+      ],
+      "note": "Required behavior: No loss/duplicates/leaks; B1 exact across B2; late/denied work fenced; Profile edits survive. All DB clients renew without passwords. Off/connector-only/full modes obey \u00a72.1; finalizer runs while off, preserving holds/shared state and failed/not-run outcomes. Implement production source -> independent oracle -> artifact -> pilot and closure consumers; include a plausible wrong-result negative. Preserve the accepted controlled/live classification. Prerequisite: Existing operating/resource/billing, finalizer and source families; one shared live campaign",
+      "planStep": {
+        "id": "campaign-recovery",
+        "title": "Complete runtime failure, rebase, tenant and negative-build criterion integrations"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": ""
+    },
+    {
+      "id": "R1-S07-AC-03-integration",
+      "kind": "code",
+      "criterion": "S07-AC-03",
+      "title": "S07-AC-03: frozen connector/enrichment fixtures, exports and S09 patches; When: try another pinned upstream revision, then restore prior images.",
+      "status": "open",
+      "covers": [
+        "R1"
+      ],
+      "files": [
+        "modules/insights/poc/devlake/s09_build_source.py",
+        "modules/insights/poc/devlake/operating_batch_source.py",
+        "modules/insights/poc/devlake/finalize_artifacts.py",
+        "modules/insights/poc/devlake/verify_campaign.py"
+      ],
+      "note": "Required behavior: Report reuse/patch conflicts/effort; reject incompatible connector/schema changes with migration_required before provider work. Migrated first/new-scope DML works; worker DDL denied. Restored images support Profile and retained evidence; shared ADP unchanged. Implement production source -> independent oracle -> artifact -> pilot and closure consumers; include a plausible wrong-result negative. Preserve the accepted controlled/live classification. Prerequisite: Existing operating/resource/billing, finalizer and source families; one shared live campaign",
+      "planStep": {
+        "id": "campaign-recovery",
+        "title": "Complete runtime failure, rebase, tenant and negative-build criterion integrations"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": ""
+    },
+    {
+      "id": "R1-S07-AC-04-integration",
+      "kind": "code",
+      "criterion": "S07-AC-04",
+      "title": "S07-AC-04: two tenants, two same-tenant Projects, colliding IDs and shared/private evidence; When: collect/publish/read concurrently, forge routing, revoke during load and probe DB/S3.",
+      "status": "open",
+      "covers": [
+        "R1"
+      ],
+      "files": [
+        "modules/insights/poc/devlake/s09_build_source.py",
+        "modules/insights/poc/devlake/operating_batch_source.py",
+        "modules/insights/poc/devlake/finalize_artifacts.py",
+        "modules/insights/poc/devlake/verify_campaign.py"
+      ],
+      "note": "Required behavior: No foreign data, credential, private influence or stale-policy read; scope enforced before raw writes and final response. Prior valid shared view survives rejected private publication. Implement production source -> independent oracle -> artifact -> pilot and closure consumers; include a plausible wrong-result negative. Preserve the accepted controlled/live classification. Prerequisite: Existing operating/resource/billing, finalizer and source families; one shared live campaign",
+      "planStep": {
+        "id": "campaign-recovery",
+        "title": "Complete runtime failure, rebase, tenant and negative-build criterion integrations"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": ""
+    },
+    {
+      "id": "R1-S09-AC-03-integration",
+      "kind": "code",
+      "criterion": "S09-AC-03",
+      "title": "S09-AC-03: moving ref, patch conflict, failed required check or interrupted upload; When: build/publish then retry with corrected pinned input.",
+      "status": "open",
+      "covers": [
+        "R1"
+      ],
+      "files": [
+        "modules/insights/poc/devlake/s09_build_source.py",
+        "modules/insights/poc/devlake/operating_batch_source.py",
+        "modules/insights/poc/devlake/finalize_artifacts.py",
+        "modules/insights/poc/devlake/verify_campaign.py"
+      ],
+      "note": "Required behavior: Invalid runs have no deployable receipt; prior accepted artifact remains; corrected retry skips no patches/checks. Terminal failure/abort/expiry triggers ledger-owned artifact cleanup, preserving approved holds. Implement production source -> independent oracle -> artifact -> pilot and closure consumers; include a plausible wrong-result negative. Preserve the accepted controlled/live classification. Prerequisite: Existing operating/resource/billing, finalizer and source families; one shared live campaign",
+      "planStep": {
+        "id": "campaign-recovery",
+        "title": "Complete runtime failure, rebase, tenant and negative-build criterion integrations"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Partial implementation b4c733bcc: four actual invalid-input API/worker build probes reject before output, followed by two clean builds with identical component digests; actual receipts reach both consumers. Runtime packaging now validates three named API symbols. AC-03 stays open: patch-application/check/publication failures, preservation of the accepted registry artifact and ledger cleanup/holds remain. This local controlled proof does not establish a protected workflow or live acceptance."
+    },
+    {
+      "id": "R1-S12-AC-01-integration",
+      "kind": "code",
+      "criterion": "S12-AC-01",
+      "title": "S12-AC-01: two tenants, two same-tenant Projects and registered workloads; When: resolve contexts through the real gateway auth/authority path using valid and forged scope/destination inputs.",
+      "status": "done",
+      "covers": [
+        "R1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_connector_scope.py",
+        "modules/insights/poc/devlake/policy_realm_source.py",
+        "modules/insights/poc/devlake/policy_realm_oracle.py",
+        "modules/insights/poc/devlake/verify_campaign.py"
+      ],
+      "note": "Actual mounted Gateway provenance/IAM-role/registry conversion and authority routes; controlled external registry boundary plus independent SQL readback. Twenty-five valid/denied/stale/foreign responses and exactly three persisted authorized contexts. Source -> oracle -> artifact -> pilot and closure consumers implemented; 11 source/consumer tests, 17 committed-inventory tests and 295 S07/closure regressions passed. No live provider, deployed edge, AWS or storage acceptance claim.",
+      "planStep": {
+        "id": "campaign-authority",
+        "title": "Complete controlled authority criterion integrations"
+      },
+      "started_at": null,
+      "finished_at": "2026-11-04T08:40:32.694347Z",
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Completed at c39ced05cfe18b80509dd0784e6fd8f88678a786. Exact-commit local source CLI produced mode0600 controlled-authority-route-measurement receipt at /tmp/adp-devlake-s12-ac01-c39ced05c/observation.json (sha256:c2e25c45dc85f490b70b4580526c75d0cea35b13b6ef4a29a7bea44a64025666). Original criterion boundary and IDs preserved.",
+      "commits": [
+        "c39ced05cfe18b80509dd0784e6fd8f88678a786"
+      ]
+    },
+    {
+      "id": "R1-S12-AC-03-integration",
+      "kind": "code",
+      "criterion": "S12-AC-03",
+      "title": "S12-AC-03: revoked membership/source, retired cell, reused key and disabled module; When: resolve/resume/replay, disable and re-enable.",
+      "status": "done",
+      "covers": [
+        "R1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_connector_scope.py",
+        "modules/insights/poc/devlake/policy_realm_source.py",
+        "modules/insights/poc/devlake/policy_realm_oracle.py",
+        "modules/insights/poc/devlake/verify_campaign.py",
+        "modules/insights/poc/devlake/source_reader.py",
+        "modules/insights/poc/devlake/criterion_inventory.py",
+        "modules/insights/tests/devlake_poc/test_policy_realm_source.py",
+        "modules/insights/tests/devlake_poc/test_criterion_inventory.py",
+        ".github/workflows/devlake-poc-policy-realm-source.yml"
+      ],
+      "note": "Four controlled membership/source/cell/module transitions through actual context, unlink and module routes; 63 route responses plus independent registry before/after snapshots. Exact reused-key isolation, preserved context identity/audit, expiry, cancelled work and revoked contexts/grants remain fenced across disable/re-enable. Actual disposable PostgreSQL 158 -> 160 migration columns and cell replay constraint independently read back. Existing source/oracle/artifact and both consumers integrated. Seventeen S12 source/consumer tests, 17 committed-inventory tests, 295 S07/closure regressions and design/delivery validators passed. No live provider, deployed IAM, worker/storage or full POC acceptance claim.",
+      "planStep": {
+        "id": "campaign-authority",
+        "title": "Complete controlled authority criterion integrations"
+      },
+      "started_at": null,
+      "finished_at": "2026-11-04T08:54:04.873040Z",
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Completed at 66510f32ebe0cff5d4cca41bef30670a4f4aabf8. Exact-commit local source CLI produced mode0600 controlled-authority-route-measurement receipt at /tmp/adp-devlake-s12-ac03-66510f32e/observation.json (sha256:c60f581719346a73a0bba6d9dda2498a707fe567ff170ad876dc00c844b0165b). Original criterion IDs and controlled boundary preserved.",
+      "commits": [
+        "66510f32ebe0cff5d4cca41bef30670a4f4aabf8"
+      ]
+    },
+    {
+      "id": "R2-S08-AC-01-integration",
+      "kind": "code",
+      "criterion": "S08-AC-01",
+      "title": "S08-AC-01: frozen rubric and all child reports; When: review the decision artifact.",
+      "status": "open",
+      "covers": [
+        "R2"
+      ],
+      "files": [
+        "modules/insights/poc/devlake/shared_state_source.py",
+        "modules/insights/poc/devlake/infrastructure_source.py",
+        "modules/insights/poc/devlake/verify_campaign.py",
+        "modules/insights/poc/devlake/closure_native_source.py"
+      ],
+      "note": "Required behavior: Every EC maps to child AC/run/evidence. Separate Profile connector-code, full-runtime and normalized-model recommendations follow the launch-accepted rubric and observed benefits/costs/gaps; independent review is delegated at launch, with no business-adoption authorization. Implement production source -> independent oracle -> artifact -> pilot and closure consumers; include a plausible wrong-result negative. Preserve the accepted controlled/live classification. Prerequisite: Original accepted rubric, all required source evidence, complete owned inventory/hold-cost records and independent finalizer; retain early-failure cleanup independent of pilot success",
+      "planStep": {
+        "id": "campaign-closure",
+        "title": "Complete recommendation and full cleanup criterion integrations"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": ""
+    },
+    {
+      "id": "R2-S08-AC-02-integration",
+      "kind": "code",
+      "criterion": "S08-AC-02",
+      "title": "S08-AC-02: documented gaps and measured work; When: publish the follow-up plan.",
+      "status": "open",
+      "covers": [
+        "R2"
+      ],
+      "files": [
+        "modules/insights/poc/devlake/shared_state_source.py",
+        "modules/insights/poc/devlake/infrastructure_source.py",
+        "modules/insights/poc/devlake/verify_campaign.py",
+        "modules/insights/poc/devlake/closure_native_source.py"
+      ],
+      "note": "Required behavior: Every gap/patch has destination/owner, measured effort and upstream strategy; build/customization costs have evidence; no failed/not-run criterion silently accepted. Implement production source -> independent oracle -> artifact -> pilot and closure consumers; include a plausible wrong-result negative. Preserve the accepted controlled/live classification. Prerequisite: Original accepted rubric, all required source evidence, complete owned inventory/hold-cost records and independent finalizer; retain early-failure cleanup independent of pilot success",
+      "planStep": {
+        "id": "campaign-closure",
+        "title": "Complete recommendation and full cleanup criterion integrations"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": ""
+    },
+    {
+      "id": "R2-S08-AC-03-integration",
+      "kind": "code",
+      "criterion": "S08-AC-03",
+      "title": "S08-AC-03: retained evidence/ledger after success or partial failure/abort/expiry; When: disable, explicitly remove owned modules and resume a deletion failure.",
+      "status": "open",
+      "covers": [
+        "R2"
+      ],
+      "files": [
+        "modules/insights/poc/devlake/shared_state_source.py",
+        "modules/insights/poc/devlake/infrastructure_source.py",
+        "modules/insights/poc/devlake/verify_campaign.py",
+        "modules/insights/poc/devlake/closure_native_source.py"
+      ],
+      "note": "Required behavior: Disable preserves Profile/connections/evidence; finalizer runs while off without S07 success. Copies/resources absent or held with expiry/cost; shared PostgreSQL/ADP/Insights/tenants unchanged. Retained reads use current policy; gaps and failed/not-run outcomes visible. Implement production source -> independent oracle -> artifact -> pilot and closure consumers; include a plausible wrong-result negative. Preserve the accepted controlled/live classification. Prerequisite: Original accepted rubric, all required source evidence, complete owned inventory/hold-cost records and independent finalizer; retain early-failure cleanup independent of pilot success",
+      "planStep": {
+        "id": "campaign-closure",
+        "title": "Complete recommendation and full cleanup criterion integrations"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": ""
+    },
+    {
+      "id": "R1-S12-AC-02-integration",
+      "kind": "code",
+      "criterion": "S12-AC-02",
+      "title": "Verify policy realms through mounted authority routes and both campaign consumers",
+      "status": "done",
+      "covers": [
+        "R1"
+      ],
+      "files": [
+        "modules/insights/poc/devlake/policy_realm_source.py",
+        "modules/insights/poc/devlake/policy_realm_oracle.py",
+        "modules/insights/poc/devlake/verify_campaign.py",
+        "tests/e2e/product_onboarding/test_connector_scope.py"
+      ],
+      "note": "Actual controlled route observations, separate-session registry readback and independent destination/policy/identity oracle. Exact-commit source CLI and six authority scenarios passed; 22 final source/inventory tests passed. No live provider/storage or epic acceptance claim.",
+      "planStep": {
+        "id": "campaign-authority",
+        "title": "Complete controlled authority criterion integrations"
+      },
+      "commits": [
+        "f3f3ad831dcc8ab5766fe263fd97422b7b84d106"
+      ],
+      "started_at": null,
+      "finished_at": "2026-11-04T08:18:02.134130Z",
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Completed locally at f3f3ad831dcc8ab5766fe263fd97422b7b84d106; controlled S12 boundary only."
+    }
+  ]
+}

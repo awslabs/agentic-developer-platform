@@ -95,7 +95,7 @@ func TestCollectReadsOnlyCurrentSelectedNativePages(t *testing.T) {
 			writer := sql.OpenDB(nativeReadConnector{})
 			defer writer.Close()
 			gateway := &Gateway{URL: server.URL, Client: server.Client(), Sign: func(*http.Request, []byte) error { return nil },
-				JobPath: "/internal/v1/collection-jobs/tenant/job", Claim: Claim{AttemptID: "attempt", Fence: 1},
+				JobPath: "/internal/v1/collection-jobs/tenant/job", Claim: Claim{AttemptID: "attempt", Fence: 1, PageSize: 100},
 				Contexts: map[collection.Source]SourceContext{source: current}}
 			job := collection.Job{Sources: []collection.Source{source}, PageSize: 100, PageLimit: 5,
 				Cutoff: time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)}

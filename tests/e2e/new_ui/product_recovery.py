@@ -7,6 +7,9 @@ import time
 from urllib.parse import quote
 
 
+S10_CASES = ("s10_provider_reuse", "s10_credential_lifecycle", "s10_bounded_discovery", "s10_deployment_gate")
+
+
 class ProductRun:
     def __init__(self, store, protected_retire, *, run_id, tenant_id, actor_id, source_revision, owner_token, request_body, name_suffix=""):
         if not all(callable(getattr(store, method, None)) for method in ("load", "save")) or not callable(protected_retire):
@@ -21,7 +24,8 @@ class ProductRun:
             raise ValueError("Product run requires all three fields before mutation")
         if (name_suffix not in ("", "-resume_ui", "-resume_cli", "-progress", "-recovery",
                                 "-guidance_idea", "-guidance_existing_assets", "-guidance_running_product",
-                                "-v11_idea", "-v11_existing_assets", "-v11_running_product", "-v11_resume", "-v11_release")
+                                "-v11_idea", "-v11_existing_assets", "-v11_running_product", "-v11_resume", "-v11_release",
+                                *("-" + case for case in S10_CASES))
                 or set(request_body) != {"name", "purpose", "intended_users", "starting_point", "project"}
                 or request_body["name"] != f"eval-product-{run_id}{name_suffix}"):
             raise ValueError("Product create name differs from the protected V01 run")

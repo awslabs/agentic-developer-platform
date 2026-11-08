@@ -1,10 +1,13 @@
 import argparse
+import finalizer_execution
 import datetime
+import hashlib
 import json
 import os
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import publish
@@ -13,6 +16,8 @@ import intent_ledger
 
 PILOT = re.compile(r"[a-z0-9][a-z0-9-]{0,62}\Z")
 TABLE = re.compile(r"[A-Za-z0-9_.-]{3,255}\Z")
+MAX_LEDGER_ITEM_BYTES = 400 * 1024
+MAX_LEDGER_UPDATE_BYTES = 2 * 1024 * 1024
 
 
 def settings():
@@ -41,14 +46,15 @@ def authenticate(account, role, label):
         raise ValueError("selected account and exact finalizer or publisher role are required")
 
 
-def protected_table(table, account, region, label):
-    details = aws(label, "dynamodb", "describe-table", "--region", region, "--table-name", table)["Table"]
+def protected_table(table, account, region, label, read=None):
+    read = read or aws
+    details = read(label, "dynamodb", "describe-table", "--region", region, "--table-name", table)["Table"]
     if (details["TableArn"] != f"arn:aws:dynamodb:{region}:{account}:table/{table}" or
             details["TableStatus"] != "ACTIVE" or
             details["KeySchema"] != [{"AttributeName": "pilot_id", "KeyType": "HASH"}] or
             details.get("SSEDescription", {}).get("Status") != "ENABLED"):
         raise ValueError("protected ledger table identity, key or encryption differs")
-    backups = aws(label, "dynamodb", "describe-continuous-backups", "--region", region,
+    backups = read(label, "dynamodb", "describe-continuous-backups", "--region", region,
                   "--table-name", table)["ContinuousBackupsDescription"]
     if backups["PointInTimeRecoveryDescription"]["PointInTimeRecoveryStatus"] != "ENABLED":
         raise ValueError("protected ledger requires point-in-time recovery")
@@ -65,8 +71,9 @@ def revision():
     return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=publish.ROOT, text=True).strip()
 
 
-def load(pilot, table, region, label):
-    result = aws(label, "dynamodb", "get-item", "--region", region, "--table-name", table,
+def load(pilot, table, region, label, read=None):
+    read = read or aws
+    result = read(label, "dynamodb", "get-item", "--region", region, "--table-name", table,
                  "--consistent-read", "--key", json.dumps({"pilot_id": {"S": pilot}}))
     item = result.get("Item", {})
     if set(item) != {"pilot_id", "record"} or item["pilot_id"] != {"S": pilot}:
@@ -83,10 +90,46 @@ def validate(record, pilot, account, region, now, allow_expired=False):
              now + datetime.timedelta(seconds=record["deadline_seconds"])) or
             set(record["artifacts"]) - {"api", "worker"} or not record["artifacts"]):
         raise ValueError("registered pilot, finalizer revision or bounded expiry differs")
+    campaign = record.get("campaign")
+    if "campaign" in record and (
+            not isinstance(campaign, dict) or
+            set(campaign) != {"campaign_id", "source_revision", "launch_sha256"} or
+            not isinstance(campaign["campaign_id"], str) or
+            not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", campaign["campaign_id"]) or
+            not isinstance(campaign["source_revision"], str) or
+            not re.fullmatch(r"[a-f0-9]{40}", campaign["source_revision"]) or
+            not isinstance(campaign["launch_sha256"], str) or
+            not re.fullmatch(r"[a-f0-9]{64}", campaign["launch_sha256"])):
+        raise ValueError("protected campaign cleanup binding is invalid")
     request = record.get("finalization_requested")
-    if request and (request["reason"] not in ("abort", "failure", "expiry") or
+    if "shared_state_baseline_sha256" in record and (
+            not request or not isinstance(record["shared_state_baseline_sha256"], str) or
+            not re.fullmatch(r"[0-9a-f]{64}", record["shared_state_baseline_sha256"])):
+        raise ValueError("shared state baseline requires a terminal cleanup and exact digest")
+    if "retained_reads_baseline_sha256" in record and (
+            not request or not isinstance(record["retained_reads_baseline_sha256"], str) or
+            not re.fullmatch(r"[0-9a-f]{64}", record["retained_reads_baseline_sha256"])):
+        raise ValueError("retained read baseline requires a terminal cleanup and exact digest")
+    if "disabled_mode_baseline_sha256" in record and (
+            not request or not isinstance(record["disabled_mode_baseline_sha256"], str) or
+            not re.fullmatch(r"[0-9a-f]{64}", record["disabled_mode_baseline_sha256"])):
+        raise ValueError("disabled-mode baseline requires a terminal cleanup and exact digest")
+    if request and (request["reason"] not in ("abort", "failure", "expiry", "normal_completion") or
                     timestamp(request["at"]) > now):
         raise ValueError("terminal request differs from protected ledger")
+    if request and request["reason"] == "normal_completion":
+        proof = request.get("pilot")
+        if (campaign is None or not isinstance(proof, dict) or
+                set(proof) != {"source_revision", "definition_revision", "dispatch_revision", "run_id",
+                               "run_attempt", "artifact_id", "sha256", "manifest_sha256"} or
+                proof["source_revision"] != campaign["source_revision"] or
+                any(not isinstance(proof[field], str) or not re.fullmatch(r"[a-f0-9]{40}", proof[field])
+                    for field in ("source_revision", "definition_revision", "dispatch_revision")) or
+                any(not isinstance(proof[field], str) or not re.fullmatch(r"[1-9][0-9]{0,19}", proof[field])
+                    for field in ("run_id", "run_attempt", "artifact_id")) or
+                any(not isinstance(proof[field], str) or not re.fullmatch(r"[a-f0-9]{64}", proof[field])
+                    for field in ("sha256", "manifest_sha256"))):
+            raise ValueError("normal completion lacks verified bound pilot evidence")
     for component, artifact in record["artifacts"].items():
         publish.verify_target(artifact["repository_uri"], account, region, "devlake-poc/" + component)
         if (not publish.DIGEST.fullmatch(artifact["digest"]) or
@@ -112,8 +155,20 @@ def validate(record, pilot, account, region, now, allow_expired=False):
         cleanup = artifact.get("cleanup", {"attempts": 0})
         if not isinstance(cleanup["attempts"], int) or not 0 <= cleanup["attempts"] <= 3:
             raise ValueError("artifact cleanup attempt bound differs")
+        if "deletion_failures" in cleanup:
+            import finalize_artifacts
+            finalize_artifacts.validate_deletion_failures(pilot, component, artifact, request, now)
     if "optional_resources" in record:
         intent_ledger.validate(record["optional_resources"], account, region, record["artifacts"])
+    if "optional_cleanup" in record:
+        import optional_resource_cleanup
+        if not request:
+            raise ValueError("optional cleanup receipt precedes terminal request")
+        optional_resource_cleanup.validate_receipts(record["optional_cleanup"], record.get("optional_resources", {}), campaign, now)
+    finalizer_execution.observations(record, now)
+    if "foreign_registry_baseline" in record:
+        import registry_preservation_source
+        registry_preservation_source.validate(record, now)
     if "tool_sources" in record:
         import tool_sources
         tool_sources.validate(record["tool_sources"], record)
@@ -138,8 +193,9 @@ def register(path):
     authenticate(account, finalizer_role, label)
     protected_table(table, account, region, label)
     record = json.loads(path.read_text())
-    if set(record) != {"pilot_id", "account", "region", "operator", "finalizer_revision",
-                       "expires_at", "poll_seconds", "deadline_seconds", "artifacts", "probes"}:
+    fields = {"pilot_id", "account", "region", "operator", "finalizer_revision",
+              "expires_at", "poll_seconds", "deadline_seconds", "artifacts", "probes"}
+    if set(record) not in (fields, fields | {"campaign"}):
         raise ValueError("registration requires exact protected ledger fields")
     if record["probes"] or any(set(artifact) != {"repository_uri", "digest", "tag", "state"} or
                                artifact["state"] != "registered" for artifact in record["artifacts"].values()):
@@ -168,13 +224,22 @@ def register(path):
 
 def save(scope, previous, record):
     pilot, table, _, region, _, _, label = scope
-    aws(label, "dynamodb", "update-item", "--region", region, "--table-name", table,
-        "--key", json.dumps({"pilot_id": {"S": pilot}}),
-        "--condition-expression", "#record = :previous",
-        "--update-expression", "SET #record = :next",
-        "--expression-attribute-names", json.dumps({"#record": "record"}),
-        "--expression-attribute-values", json.dumps({":previous": {"S": previous},
-                                                    ":next": {"S": json.dumps(record, sort_keys=True)}}))
+    following = json.dumps(record, sort_keys=True)
+    overhead = len("pilot_idrecord") + len(pilot.encode("utf-8"))
+    if any(len(value.encode("utf-8")) + overhead > MAX_LEDGER_ITEM_BYTES for value in (previous, following)):
+        raise ValueError("protected ledger item exceeds the storage bound")
+    values = json.dumps({":previous": {"S": previous}, ":next": {"S": following}}).encode("utf-8")
+    if len(values) > MAX_LEDGER_UPDATE_BYTES:
+        raise ValueError("protected ledger update exceeds the transport bound")
+    with tempfile.NamedTemporaryFile(prefix="devlake-ledger-", suffix=".json") as payload:
+        payload.write(values)
+        payload.flush()
+        aws(label, "dynamodb", "update-item", "--region", region, "--table-name", table,
+            "--key", json.dumps({"pilot_id": {"S": pilot}}),
+            "--condition-expression", "#record = :previous",
+            "--update-expression", "SET #record = :next",
+            "--expression-attribute-names", json.dumps({"#record": "record"}),
+            "--expression-attribute-values", "file://" + str(Path(payload.name).resolve()))
 
 
 def event_gate(mode):
@@ -190,6 +255,7 @@ def event_gate(mode):
 def probe(mode):
     event_gate(mode)
     scope, previous, record = get_registered("finalizer")
+    execution = finalizer_execution.capture(record["finalizer_revision"], mode)
     if record.get("finalization_requested"):
         raise ValueError("terminal pilot cannot receive a publication probe")
     _, _, account, region, finalizer_role, _, label = scope
@@ -216,14 +282,15 @@ def probe(mode):
             raise ValueError("finalizer artifact cleanup authority not verified")
     record["probes"][mode] = {"revision": revision(), "role": finalizer_role,
                                "at": datetime.datetime.now(datetime.timezone.utc).isoformat()}
+    if execution is not None:
+        record["probes"][mode]["execution"] = execution
     save(scope, previous, record)
 
 
-def preflight(repository_uri, digest, component):
-    scope, _, record = get_registered("publisher")
+def publication_preflight(record, scope, repository_uri, digest, component, now, actor):
     if record.get("finalization_requested"):
         raise ValueError("terminal pilot cannot authorize publication")
-    if os.environ.get("GITHUB_ACTOR") != record["operator"]:
+    if actor != record["operator"]:
         raise ValueError("publication requires the registered operator")
     _, _, _, _, finalizer_role, _, _ = scope
     if component not in record["artifacts"]:
@@ -232,7 +299,6 @@ def preflight(repository_uri, digest, component):
     if (artifact["repository_uri"] != repository_uri or artifact["digest"] != digest or
             artifact["state"] not in ("registered", "pending", "accepted")):
         raise ValueError("artifact destination, digest or active intent differs from protected ledger")
-    now = datetime.datetime.now(datetime.timezone.utc)
     for mode in ("scheduled", "manual"):
         evidence = record["probes"].get(mode, {})
         if (evidence.get("revision") != record["finalizer_revision"] or
@@ -240,6 +306,15 @@ def preflight(repository_uri, digest, component):
                 not 0 <= (now - timestamp(evidence["at"])).total_seconds() <=
                 2 * record["poll_seconds"]):
             raise ValueError("recent scheduled and manual finalizer probes are required")
+
+
+def preflight(repository_uri, digest, component):
+    scope, previous, record = get_registered("publisher")
+    now = datetime.datetime.now(datetime.timezone.utc)
+    publication_preflight(record, scope, repository_uri, digest, component, now, os.environ.get("GITHUB_ACTOR"))
+    return {"pilot_id": scope[0], "ledger_table": scope[1],
+            "ledger_sha256": hashlib.sha256(previous.encode()).hexdigest(),
+            "checked_at": now.isoformat(), "operator": record["operator"]}
 
 
 def main():

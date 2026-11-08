@@ -322,5 +322,67 @@ class RecoveryScenarioTest(unittest.TestCase):
             fixture.doCleanups()
 
 
+SCENARIO_CASES = {
+    "source_build": (
+        (SourceLockTest, "test_audited_source_and_base_images_are_pinned"),
+        (SourceLockTest, "test_component_recipes_are_independent_and_default_off"),
+        (CleanWorkspaceBuildTest, "test_patch_conflict_aborts_before_image_and_recovers_with_clean_source"),
+        (CleanWorkspaceBuildTest, "test_source_build"),
+    ),
+    "publication": (
+        (SourceLockTest, "test_audited_source_and_base_images_are_pinned"),
+        (PublicationScenarioTest, "test_publication"),
+    ),
+    "failed_build_retry": (
+        (SourceLockTest, "test_reject_moving_ref_and_mutable_image"),
+        (SourceLockTest, "test_reject_missing_or_changed_patch"),
+        (RecoveryScenarioTest, "test_failed_build_retry"),
+    ),
+}
+
+
+def _scenario(name):
+    if name == "source_build" and (os.environ.get("DEVLAKE_SOURCE_INTEGRATION") != "1" or not shutil.which("go")):
+        raise unittest.SkipTest("S09 clean source build requires Go 1.26 and explicit integration opt-in")
+    cases = SCENARIO_CASES[name]
+    suite = unittest.TestSuite(case(method) for case, method in cases)
+    result = unittest.TestResult()
+    suite.run(result)
+    if (result.testsRun != len(cases) or result.failures or result.errors or result.skipped or
+            result.expectedFailures or result.unexpectedSuccesses):
+        raise AssertionError("S09 scenario did not pass every required assertion")
+
+
+def test_source_build():
+    _scenario("source_build")
+
+
+def test_publication():
+    _scenario("publication")
+
+
+def test_failed_build_retry():
+    _scenario("failed_build_retry")
+
+
+class S09SelectorContractTest(unittest.TestCase):
+    def test_local_publication_and_failure_retry_selectors_run_without_build_tools(self):
+        test_publication()
+        test_failed_build_retry()
+
+    def test_clean_source_build_is_not_silently_passed_without_prerequisites(self):
+        with mock.patch.dict(os.environ, {"DEVLAKE_SOURCE_INTEGRATION": ""}), \
+                self.assertRaisesRegex(unittest.SkipTest, "Go 1.26"):
+            test_source_build()
+
+    def test_missing_or_skipped_named_assertion_refuses_publication(self):
+        for replacement in (lambda self: self.fail("changed oracle"),
+                            lambda self: self.skipTest("not executed")):
+            with (self.subTest(replacement=replacement),
+                  mock.patch.object(PublicationScenarioTest, "test_publication", replacement),
+                  self.assertRaisesRegex(AssertionError, "did not pass every required assertion")):
+                test_publication()
+
+
 if __name__ == "__main__":
     unittest.main()

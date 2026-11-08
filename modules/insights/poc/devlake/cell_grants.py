@@ -109,7 +109,8 @@ $cell_sequences$;
 GRANT USAGE ON SCHEMA devlake_meta TO "{reader}";
 REVOKE ALL ON ALL TABLES IN SCHEMA devlake_meta FROM PUBLIC, "{writer}", "{reader}";
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA devlake_meta FROM PUBLIC, "{writer}", "{reader}";
-GRANT SELECT ON devlake_meta.collection_batch_manifests, devlake_meta.collection_batch_items TO "{reader}";
+GRANT SELECT ON devlake_meta.collection_batch_manifests, devlake_meta.collection_batch_items,
+    devlake_meta.schema_receipts TO "{reader}";
 GRANT USAGE ON SCHEMA devlake_meta TO "{writer}";
 GRANT SELECT ON devlake_meta.schema_receipts, devlake_meta.collection_generations,
     devlake_meta.collection_checkpoints TO "{writer}";

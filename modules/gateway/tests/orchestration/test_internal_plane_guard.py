@@ -579,6 +579,8 @@ class TestOrchestrationRouterIsOperatorPlane:
             # sibling guard exists to stop.
             ("/orchestration/flows/{flow_id}", "GET"): "Permission.USAGE_READ",
             ("/orchestration/flows/{flow_id}/activity", "GET"): "Permission.USAGE_READ",
+            ("/orchestration/flows/{flow_id}/human-decisions", "GET"): "Permission.USAGE_READ",
+            ("/orchestration/flows/{flow_id}/nodes/{node_id}/operations-fixture-evidence", "GET"): "Permission.USAGE_READ",
             # Story elapsed time, dispatch counts and state transitions only;
             # no approval identities, reason text or plan content are exposed.
             ("/orchestration/flows/{flow_id}/timeline", "GET"): "Permission.USAGE_READ",
@@ -615,6 +617,8 @@ class TestOrchestrationRouterIsOperatorPlane:
             # explicit plan approval and an authenticated human session.
             ("/orchestration/flows/{flow_id}/build-completion/preview", "POST"): "Permission.PLAN_APPROVE",
             ("/orchestration/flows/{flow_id}/build-completion/accept", "POST"): "Permission.PLAN_APPROVE",
+            ("/orchestration/flows/{flow_id}/devlake-completion/preview", "POST"): "Permission.PLAN_APPROVE",
+            ("/orchestration/flows/{flow_id}/devlake-completion/close", "POST"): "Permission.PLAN_APPROVE",
             # External completion requires plan authority and a live human
             # session, preserving worker failure and recording attributed evidence.
             ("/orchestration/flows/{flow_id}/external-completion/preview", "POST"): "Permission.PLAN_APPROVE",

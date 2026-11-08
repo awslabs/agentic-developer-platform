@@ -183,8 +183,9 @@ async def test_campaign_accepts_actual_gateway_verification_and_profile_revision
         ] + configuration[section][field]
         profile["provenance"] = [proof for proof in profile["provenance"] if proof["binding_id"] != binding.id] + proofs
         bindings[:] = [entry for entry in bindings if entry["id"] != binding.id] + [binding_view(binding, True, utcnow())]
+        bindings.sort(key=lambda entry: entry["id"])
         current["record_revision"] = fact["value"]["record_revision"]
-        assert bindings[-1]["source_revision"] != current["record_revision"]
+        assert next(entry for entry in bindings if entry["id"] == binding.id)["source_revision"] != current["record_revision"]
     measurement = fixture.module.collect(fixture.config, "a" * 40, fixture.read, selection)
     evidence = from_measurement(json.dumps(measurement), "123", selection, "a" * 40, "123", "2")
     assert set(evidence) == set(selection["providers"])

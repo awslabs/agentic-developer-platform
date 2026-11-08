@@ -13,7 +13,12 @@
         "update_id": {"$ref": "#/$defs/text"},
         "provider": {"$ref": "#/$defs/text"},
         "revision": {"$ref": "#/$defs/text"},
-        "source_at": {"$ref": "#/$defs/instant"}
+        "source_at": {"$ref": "#/$defs/instant"},
+        "result_ref": {"type": "object", "required": ["tenant_id", "project_id", "source_connection_id",
+          "record_type", "record_id", "record_revision"], "properties": {
+          "tenant_id": {"$ref": "#/$defs/text"}, "project_id": {"$ref": "#/$defs/text"},
+          "source_connection_id": {"$ref": "#/$defs/text"}, "record_type": {"$ref": "#/$defs/text"},
+          "record_id": {"$ref": "#/$defs/text"}, "record_revision": {"$ref": "#/$defs/text"}}}
       }
     },
     "read": {
@@ -43,7 +48,9 @@
       "properties": {
         "query_seconds": {"type": "array", "items": {"type": "number", "minimum": 0}},
         "jobs": {"type": "array", "items": {"type": "object", "required": ["vcpu", "memory_mib"], "properties": {
-          "vcpu": {"type": "number", "minimum": 0}, "memory_mib": {"type": "number", "minimum": 0}}}},
+          "vcpu": {"type": ["number", "null"], "minimum": 0}, "vcpu_lower_bound": {"type": "number", "minimum": 0},
+          "cpu_capacity": {"type": "object"},
+          "memory_mib": {"type": "number", "minimum": 0}}}},
         "storage_gib_per_cell": {"type": "array", "items": {"type": "number", "minimum": 0}},
         "cost_usd": {"oneOf": [{"type": "null"}, {"type": "object", "properties": {
           "estimate": {"type": ["number", "null"], "minimum": 0},
@@ -134,6 +141,153 @@
         "continuation": {"type": "object", "additionalProperties": {"$ref": "#/$defs/receipt"}}
       }
     },
+    "closure_receipt": {
+      "type": "object",
+      "required": ["scope", "phase", "status", "independent_verification", "criteria",
+                   "required_passed", "required_failed", "required_skipped", "required_not_run",
+                   "source_revision", "definition_revision", "run_id", "run_attempt",
+                   "component_digests", "pilot", "s08", "cleanup_scope", "missing_live_proof"],
+      "properties": {
+        "scope": {"const": "offline-evidence-evaluation"},
+        "phase": {"const": "closure"},
+        "status": {"enum": ["incomplete", "fail"]},
+        "independent_verification": {"const": "offline-only"},
+        "criteria": {"type": "object", "minProperties": 49, "maxProperties": 49},
+        "required_passed": {"type": "integer", "minimum": 0},
+        "required_failed": {"type": "integer", "minimum": 0},
+        "required_skipped": {"type": "integer", "minimum": 0},
+        "required_not_run": {"type": "integer", "minimum": 0},
+        "source_revision": {"$ref": "#/$defs/text"},
+        "definition_revision": {"$ref": "#/$defs/text"},
+        "run_id": {"$ref": "#/$defs/text"},
+        "run_attempt": {"$ref": "#/$defs/text"},
+        "component_digests": {"type": "object"},
+        "pilot": {"type": "object"},
+        "s08": {"type": "object"},
+        "cleanup_scope": {"const": "registered-artifacts-only"},
+        "pilot_receipt_sha256": {"$ref": "#/$defs/digest"},
+        "closure_native": {"$ref": "#/$defs/closure_native_snapshot"},
+        "native_evaluation": {"$ref": "#/$defs/closure_native_evaluation"},
+        "closure_authority": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["scope", "workflow", "artifact_id", "receipt_sha256", "source_revision",
+                       "definition_revision", "dispatch_revision", "run_id", "run_attempt"],
+          "properties": {
+            "scope": {"const": "independent-authority-readback"},
+            "workflow": {"const": "insights-poc-finalize.yml"},
+            "artifact_id": {"type": "string", "pattern": "^[1-9][0-9]*$"},
+            "receipt_sha256": {"$ref": "#/$defs/digest"},
+            "source_revision": {"type": "string", "pattern": "^[a-f0-9]{40}$"},
+            "definition_revision": {"type": "string", "pattern": "^[a-f0-9]{40}$"},
+            "dispatch_revision": {"type": "string", "pattern": "^[a-f0-9]{40}$"},
+            "run_id": {"type": "string", "pattern": "^[1-9][0-9]*$"},
+            "run_attempt": {"type": "string", "pattern": "^[1-9][0-9]*$"}
+          }
+        },
+        "missing_live_proof": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/text"}}
+      }
+    },
+    "closure_native_evaluation": {
+      "type": "object", "additionalProperties": false,
+      "required": ["scope", "status", "predicates", "snapshot_sha256"],
+      "properties": {
+        "scope": {"const": "closure-native-predicate-evaluation"},
+        "status": {"enum": ["pass", "fail", "incomplete"]},
+        "snapshot_sha256": {"$ref": "#/$defs/digest"},
+        "predicates": {
+          "type": "object", "additionalProperties": false,
+          "required": ["requirements_snapshot_matches", "human_interventions", "current_job_authority", "operation_readback"],
+          "properties": {
+            "requirements_snapshot_matches": {"const": "pass"},
+            "human_interventions": {"enum": ["pass", "fail"]},
+            "current_job_authority": {"enum": ["pass", "incomplete"]},
+            "operation_readback": {"enum": ["pass", "incomplete"]}
+          }
+        }
+      }
+    },
+    "closure_native_snapshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["scope", "source_revision", "definition_revision", "dispatch_revision", "run_id", "run_attempt",
+                   "window_started_at", "observed_at", "pilot_workflow_sha256", "plans_sha256", "accepted_plan_hash",
+                   "accepted_plan_version", "accepted_decision_sha256", "dispatch_action_sha256", "execution_sha256",
+                   "accepted_requirements_sha256", "requirements", "acceptance_mapping", "human_decisions"],
+      "properties": {
+        "scope": {"const": "independent-closure-native-snapshot"},
+        "source_revision": {"type": "string", "pattern": "^[a-f0-9]{40}$"},
+        "definition_revision": {"type": "string", "pattern": "^[a-f0-9]{40}$"},
+        "dispatch_revision": {"type": "string", "pattern": "^[a-f0-9]{40}$"},
+        "run_id": {"type": "string", "pattern": "^[1-9][0-9]*$"},
+        "run_attempt": {"type": "string", "pattern": "^[1-9][0-9]*$"},
+        "window_started_at": {"$ref": "#/$defs/text"},
+        "observed_at": {"$ref": "#/$defs/text"},
+        "pilot_workflow_sha256": {"$ref": "#/$defs/digest"},
+        "plans_sha256": {"$ref": "#/$defs/digest"},
+        "accepted_plan_hash": {"$ref": "#/$defs/digest"},
+        "accepted_plan_version": {"type": "integer", "minimum": 1},
+        "accepted_decision_sha256": {"$ref": "#/$defs/digest"},
+        "dispatch_action_sha256": {"$ref": "#/$defs/digest"},
+        "execution_sha256": {"$ref": "#/$defs/digest"},
+        "accepted_requirements_sha256": {"$ref": "#/$defs/digest"},
+        "operations": {
+          "type": "object", "additionalProperties": false,
+          "required": ["scope", "observed_action_count", "current_dispatch_sha256", "unresolved_count",
+                       "unverified_success_count", "failed_count", "actions_sha256"],
+          "properties": {
+            "scope": {"const": "native-closure-operation-inventory"},
+            "observed_action_count": {"type": "integer", "minimum": 1, "maximum": 20000},
+            "current_dispatch_sha256": {"$ref": "#/$defs/digest"},
+            "unresolved_count": {"type": "integer", "minimum": 0, "maximum": 19999},
+            "unverified_success_count": {"type": "integer", "minimum": 0, "maximum": 19999},
+            "verified_dispatch_count": {"type": "integer", "minimum": 0, "maximum": 19999},
+            "failed_workflow_count": {"type": "integer", "minimum": 0, "maximum": 19999},
+            "provider_runs_sha256": {"$ref": "#/$defs/digest"},
+            "failed_count": {"type": "integer", "minimum": 0, "maximum": 19999},
+            "actions_sha256": {"$ref": "#/$defs/digest"}
+          },
+          "dependentRequired": {
+            "verified_dispatch_count": ["failed_workflow_count", "provider_runs_sha256"],
+            "failed_workflow_count": ["verified_dispatch_count", "provider_runs_sha256"],
+            "provider_runs_sha256": ["verified_dispatch_count", "failed_workflow_count"]
+          }
+        },
+        "requirements": {
+          "type": "object", "additionalProperties": false,
+          "required": ["scope", "issue_count", "snapshot_sha256"],
+          "properties": {
+            "scope": {"const": "pinned-requirements-readback"},
+            "issue_count": {"const": 14},
+            "snapshot_sha256": {"$ref": "#/$defs/digest"}
+          }
+        },
+        "acceptance_mapping": {
+          "type": "object", "additionalProperties": false,
+          "required": ["scope", "source_revision", "mapping_sha256", "criterion_count", "pilot_criterion_count",
+                       "plan_binding_sha256", "selector_count", "selectors_sha256"],
+          "properties": {
+            "scope": {"const": "pinned-acceptance-mapping-readback"},
+            "source_revision": {"type": "string", "pattern": "^[a-f0-9]{40}$"},
+            "mapping_sha256": {"$ref": "#/$defs/digest"},
+            "criterion_count": {"const": 49},
+            "pilot_criterion_count": {"const": 46},
+            "plan_binding_sha256": {"$ref": "#/$defs/digest"},
+            "selector_count": {"const": 39},
+            "selectors_sha256": {"$ref": "#/$defs/digest"}
+          }
+        },
+        "human_decisions": {
+          "type": "object", "additionalProperties": false,
+          "required": ["scope", "decision_count", "ledger_sha256"],
+          "properties": {
+            "scope": {"const": "bounded-human-decision-measurement"},
+            "decision_count": {"type": "integer", "minimum": 0, "maximum": 500},
+            "ledger_sha256": {"$ref": "#/$defs/digest"}
+          }
+        }
+      }
+    },
     "pilot_summary": {
       "type": "object",
       "required": ["scope", "phase", "status", "independent_verification", "criteria",
@@ -164,13 +318,14 @@
     "pilot_artifact": {
       "allOf": [
         {"$ref": "#/$defs/pilot_summary"},
-        {"type": "object", "required": ["gateway_revision", "provider_evidence_verified", "provider_revisions_digest", "unresolved_operations",
+        {"type": "object", "required": ["dispatch_revision", "gateway_revision", "provider_evidence_verified", "provider_revisions_digest", "unresolved_operations",
             "authority_snapshot_valid", "requirements_snapshot_matches", "human_interventions",
-            "live_profile_contract_verified", "unattended"], "properties": {
+            "live_profile_contract_verified", "unattended", "recovery_scenario"], "properties": {
           "scope": {"const": "live-evidence-evaluation"},
           "status": {"const": "pass"},
           "independent_verification": {"const": "confirmed"},
           "gateway_revision": {"$ref": "#/$defs/text"},
+          "dispatch_revision": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
           "provider_evidence_verified": {"const": true},
           "provider_revisions_digest": {"$ref": "#/$defs/digest"},
           "unresolved_operations": {"type": "array"},
@@ -178,6 +333,8 @@
           "requirements_snapshot_matches": {"type": "boolean"},
           "human_interventions": {"type": "integer", "minimum": 0},
           "live_profile_contract_verified": {"type": "boolean"},
+          "recovery_scenario": {"type": "object", "required": ["scenario_id", "outcome"],
+            "properties": {"scenario_id": {"const": "SCN-02"}, "outcome": {"const": "pass"}}},
           "unattended": {"type": "object", "required": ["resume_qualified", "repair_qualified"],
             "properties": {"resume_qualified": {"type": "boolean"},
                            "repair_qualified": {"type": "boolean"}}}

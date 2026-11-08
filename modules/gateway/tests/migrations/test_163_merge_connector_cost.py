@@ -78,8 +78,13 @@ def test_upgrade_plan_applies_only_missing_branch_revisions(previous_heads, pend
         "169_atlassian_system",
         "181_atlassian_forge",
         "182_product_delivery_home",
+        "182_devlake_completion_intents",
+        "183_devlake_completion_cursor",
+        "184_devlake_job_completed_at",
         "183_product_profile_config",
         "184_smart_endpoint_operations",
+        "185_smart_endpoint_preference",
+        "185_merge_devlake_delivery_home",
         GATEWAY_HEAD,
     }
     revisions = list(scripts.iterate_revisions("head", previous_heads, implicit_base=True))

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -43,6 +44,20 @@ func instant(value json.RawMessage) (*time.Time, error) {
 		}
 	}
 	return nil, ErrSource
+}
+
+func SelectedBoardID(scope string) string {
+	project, board, ok := strings.Cut(scope, ":")
+	if !ok {
+		return ""
+	}
+	for _, value := range []string{project, board} {
+		parsed, err := strconv.ParseUint(value, 10, 63)
+		if err != nil || parsed == 0 || strconv.FormatUint(parsed, 10) != value {
+			return ""
+		}
+	}
+	return board
 }
 
 func DecodePage(tool, kind, scope string, payload []byte, limit int, private bool) ([]Record, error) {
@@ -110,7 +125,11 @@ func DecodePage(tool, kind, scope string, payload []byte, limit int, private boo
 			return nil, ErrSource
 		}
 		seen[record.ID] = true
-		if (kind == "repository" || kind == "board") && record.ID != scope {
+		expectedScope := scope
+		if tool == "jira" && kind == "board" && strings.Contains(scope, ":") {
+			expectedScope = SelectedBoardID(scope)
+		}
+		if (kind == "repository" || kind == "board") && record.ID != expectedScope {
 			return nil, ErrSource
 		}
 		data := fields

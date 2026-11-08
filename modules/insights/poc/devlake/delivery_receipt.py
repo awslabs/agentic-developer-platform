@@ -17,23 +17,16 @@ CHECKS = ("preflight", "all-required-criteria", "independent-readback",
           "unattended-resume", "scope-and-identity")
 
 
-def receipt(summary, manifest, plan, cleanup_raw, target, environment):
-    """Bind the generic verifier to a qualified pilot and a different finalizer job."""
-    pins = _pilot_pins(manifest)
-    selected = {field: pins[field] for field in ("source_revision", "definition_revision",
-                                                  "run_id", "run_attempt")}
-    selected["provider_selection"] = json.loads(environment.get("ADP_DEVLAKE_PROVIDER_SELECTION", ""))
-    native_pilot_artifact(summary, selected,
-                          f"devlake-pilot-{pins['run_id']}-{pins['run_attempt']}", plan)
-    if any(summary.get(field) != value for field, value in pins.items()):
-        raise ValueError("pilot and launch manifest pins differ")
+def _delivery_observation(manifest, cleanup_raw, target, environment, pins, selected):
+    """Check transport and finalized readback without issuing a pilot verdict."""
     expected = {"adp_source_revision": pins["source_revision"],
                 "adp_definition_revision": pins["definition_revision"],
-                "GITHUB_SHA": pins["source_revision"],
-                "ADP_DEVLAKE_WORKFLOW_SHA": pins["definition_revision"],
+                "ADP_DEVLAKE_WORKFLOW_SHA": selected["dispatch_revision"],
                 "GITHUB_RUN_ID": pins["run_id"], "GITHUB_RUN_ATTEMPT": pins["run_attempt"],
                 "GITHUB_REPOSITORY": "aws-e/adp"}
-    if any(environment.get(field) != value for field, value in expected.items()):
+    if (not isinstance(selected["dispatch_revision"], str) or
+            not re.fullmatch(r"[0-9a-f]{40}", selected["dispatch_revision"]) or
+            any(environment.get(field) != value for field, value in expected.items())):
         raise ValueError("delivery workflow transport and pilot pins differ")
     digest = environment.get("adp_contract_digest", "")
     correlation = environment.get("adp_correlation", "")
@@ -82,13 +75,29 @@ def receipt(summary, manifest, plan, cleanup_raw, target, environment):
         raise ValueError("independent cleanup timestamp needs a timezone")
     if not re.fullmatch(r"[0-9]{12}", target["account_id"]):
         raise ValueError("approved delivery account is invalid")
+    return reference, digest, correlation, repository_id
+
+
+def receipt(summary, manifest, plan, cleanup_raw, target, environment):
+    """Bind the generic verifier to a qualified pilot and a different finalizer job."""
+    pins = _pilot_pins(manifest)
+    selected = {field: pins[field] for field in ("source_revision", "definition_revision",
+                                                  "run_id", "run_attempt")}
+    selected["dispatch_revision"] = environment.get("GITHUB_SHA")
+    selected["provider_selection"] = json.loads(environment.get("ADP_DEVLAKE_PROVIDER_SELECTION", ""))
+    native_pilot_artifact(summary, selected,
+                          f"devlake-pilot-{pins['run_id']}-{pins['run_attempt']}", plan)
+    if any(summary.get(field) != value for field, value in pins.items()):
+        raise ValueError("pilot and launch manifest pins differ")
+    reference, digest, correlation, repository_id = _delivery_observation(
+        manifest, cleanup_raw, target, environment, pins, selected)
     summary_ref = f"github/actions/runs/{pins['run_id']}/attempts/{pins['run_attempt']}/devlake-pilot"
     cleanup_ref = f"github/actions/artifacts/{reference['ref']}"
     return {"schema_version": 2, "contract_digest": digest, "correlation": correlation,
             "repository_id": int(repository_id), "run_id": int(pins["run_id"]),
             "run_attempt": int(pins["run_attempt"]),
             "workflow_path": ".github/workflows/devlake-poc-qualify.yml",
-            "workflow_revision": pins["definition_revision"],
+            "workflow_revision": selected["dispatch_revision"],
             "source_revision": pins["source_revision"], "actual_revision": pins["source_revision"],
             "account_id": target["account_id"], "region": target["region"],
             "resource_kind": target["resource_kind"], "resource_id": target["resource_id"],

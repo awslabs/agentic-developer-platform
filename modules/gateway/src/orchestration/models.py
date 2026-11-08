@@ -92,6 +92,8 @@ __all__ = [
     "OrchestrationAcceptedPlan",
     "OrchestrationTrackerPublication",
     "OrchestrationAction",
+    "OrchestrationCompletionCursor",
+    "OrchestrationCompletionIntent",
     "OrchestrationDecision",
     "OrchestrationEdge",
     "OrchestrationEnvironmentLease",
@@ -1079,6 +1081,36 @@ class OrchestrationAction(Base, TenantMixin):
     # record that nobody managed to look.
     observed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, onupdate=utcnow)
+
+
+class OrchestrationCompletionIntent(Base, TenantMixin):
+    __tablename__ = "orchestration_completion_intents"
+    __table_args__ = (Index("ix_orchestration_completion_intents_flow", "org_id", "flow_id", "node_id"),)
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    flow_id: Mapped[str] = mapped_column(String(36), ForeignKey("orchestration_flows.id", ondelete="CASCADE"), nullable=False)
+    node_id: Mapped[str] = mapped_column(String(36), ForeignKey("orchestration_nodes.id", ondelete="CASCADE"), nullable=False)
+    decision_id: Mapped[str] = mapped_column(String(36), ForeignKey("orchestration_decisions.id", ondelete="CASCADE"), nullable=False)
+    accepted_plan_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    accepted_plan_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    cycle: Mapped[int] = mapped_column(Integer, nullable=False)
+    repository: Mapped[str] = mapped_column(String(255), nullable=False)
+    provider_repository_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    issue_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    requirement_revision: Mapped[str] = mapped_column(String(64), nullable=False)
+    issue_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    receipt_ref: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    observed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class OrchestrationCompletionCursor(Base):
+    __tablename__ = "orchestration_completion_cursor"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    plan_created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    plan_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
 
 
 class OrchestrationEnvironmentLease(Base):

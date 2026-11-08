@@ -74,6 +74,12 @@ A board URL or successful interactive read does not create that grant.
    under the same operation; rotation, revocation, changed selection or module
    disable rejects stale pages. Use the smaller provider/adapter/POC bound.
 
+The shared Jira Profile board reader now accepts a bounded, printable provider
+continuation token and records an encoded cursor with its actual page offset in
+the existing binding/generation-scoped operation checkpoint. It refuses replayed
+tokens, changed source selection and an offset downgrade. This is a Profile
+discovery transport contract, not a completed Go collection bridge or live proof.
+
 Existing personal tool admission and shared Product context do not yet provide
 scheduled collection. The new read-purpose integration is developer-owned work;
 it cannot be replaced with a raw user token or deferred to operator configuration.
@@ -85,7 +91,7 @@ integration under AC-03 and capability/configuration preflight under AC-04.
 Original S03, S10, S11 and S12 owners retain live acceptance. Preserve every
 AC/SCN ID and all 41 pilot/44 closure criteria. The subsequent [provider amendment](provider-expansion.md), expanded to seven
 providers on Nov 4, adds EC-11 and supersedes the original primary pair. GitHub/Jira
-compatibility work must not make a new Jira setup the expansion blocker.
+compatibility work must not make a new Jira setup the expansion blocker. Jira is new to the optional DevLake-backed path, not new to ADP.
 
 | Planned files / existing areas | Purpose |
 |---|---|

@@ -89,6 +89,8 @@ from src.orchestration.cost import (
     get_flow_cost,
 )
 from src.orchestration.cost_cache import SNAPSHOT_STARTED, DisplayCostRefreshUnavailable, get_display_costs, get_display_flow_cost
+from src.orchestration.decision_inventory import human_decision_inventory
+from src.orchestration.devlake_completion_routes import router as devlake_completion_router
 from src.orchestration.dispatch_pass import (
     RoutingBlocker,
     issue_number_for_dispatch,
@@ -2434,6 +2436,7 @@ class ExecutionActionResponse(BaseModel):
     receipt_ref: str | None
     created_at: str | None
     observed_at: str | None
+    dispatch_correlation_sha256: str | None = None
 
 
 class ExecutionSummaryResponse(BaseModel):
@@ -2520,6 +2523,67 @@ class FlowExecutionResponse(BaseModel):
 def _iso(moment: datetime | None) -> str | None:
     """Serialize an instant, or None. Always with an offset — see `_as_aware`."""
     return moment.isoformat() if moment is not None else None
+
+
+@router.get("/flows/{flow_id}/human-decisions")
+async def get_human_decisions(
+    flow_id: Annotated[str, Path(min_length=1, max_length=36)],
+    started_at: Annotated[datetime, Query()],
+    ended_at: Annotated[datetime, Query()],
+    current_user: Annotated[TokenContext, Depends(get_current_user)],
+    access: Annotated[AccessControl, Depends(get_access_control)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> dict:
+    await access.check_permission(current_user, Permission.USAGE_READ, target_org_id=current_user.org_id)
+    flow = await OrchestrationRepository(db).get_flow(org_id=current_user.org_id, flow_id=flow_id)
+    if flow is None:
+        raise HTTPException(status_code=404, detail="orchestration flow not found")
+    try:
+        return await human_decision_inventory(
+            db,
+            org_id=current_user.org_id,
+            flow_id=flow.id,
+            started_at=started_at,
+            ended_at=ended_at,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+@router.get("/flows/{flow_id}/nodes/{node_id}/operations-fixture-evidence")
+async def get_operations_fixture_evidence(
+    flow_id: Annotated[str, Path(min_length=1, max_length=36)],
+    node_id: Annotated[str, Path(min_length=1, max_length=36)],
+    cycle: Annotated[int, Query(ge=1, le=1000)],
+    current_user: Annotated[TokenContext, Depends(get_current_user)],
+    access: Annotated[AccessControl, Depends(get_access_control)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    successor_node_id: Annotated[str | None, Query(min_length=1, max_length=36)] = None,
+    control_renewal: bool = False,
+    worker_operation_id: Annotated[str | None, Query(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")] = None,
+) -> dict:
+    from .operations_fixture_evidence import read_fixture_evidence
+
+    await access.check_permission(current_user, Permission.USAGE_READ, target_org_id=current_user.org_id)
+    flow = await OrchestrationRepository(db).get_flow(org_id=current_user.org_id, flow_id=flow_id)
+    if flow is None:
+        raise HTTPException(404, detail=f"no orchestration flow {flow_id!r} in this tenant")
+    read_authority = None
+    if control_renewal or worker_operation_id is not None:
+        from src.agentauth.routes import get_agent_runtime
+
+        read_authority = get_agent_runtime().store._read
+    return await read_fixture_evidence(
+        db,
+        org_id=current_user.org_id,
+        flow_id=flow.id,
+        node_id=node_id,
+        cycle=cycle,
+        successor_node_id=successor_node_id,
+        control_renewal=control_renewal,
+        worker_operation_id=worker_operation_id,
+        read_authority=read_authority,
+    )
 
 
 @router.get("/flows/{flow_id}/execution", response_model=FlowExecutionResponse)
@@ -2637,6 +2701,7 @@ async def get_flow_execution(
                         receipt_ref=action.receipt_ref,
                         created_at=_iso(action.created_at),
                         observed_at=_iso(action.observed_at),
+                        dispatch_correlation_sha256=action.dispatch_correlation_sha256,
                     )
                     for action in execution.actions
                 ],
@@ -2657,6 +2722,7 @@ router.include_router(shared_retry_router)
 router.include_router(shared_window_router)
 router.include_router(evaluation_acceptance_router)
 router.include_router(build_completion_router)
+router.include_router(devlake_completion_router)
 router.include_router(external_completion_router)
 router.include_router(maintenance_adoption_router)
 router.include_router(l5_observation_router)
