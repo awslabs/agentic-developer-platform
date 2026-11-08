@@ -771,6 +771,7 @@ def test_verified_run_receives_only_server_resolved_principal(decision_api):
     policy_read.assert_called_once_with(tenant_id="tenant-one", owner_id=HUMAN)
     assert budget.await_count == 1 and db.scalar.await_count == 1
     client.app.state.tool_activity_recorder.assert_called_once_with(
+        origin="adp_agent",
         receipt_id=reply.json()["receipt_id"],
         user_id=HUMAN,
         tenant_id="tenant-one",

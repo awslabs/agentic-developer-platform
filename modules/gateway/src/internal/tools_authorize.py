@@ -445,8 +445,10 @@ async def tools_authorize(
     if bearer:
         context, user, team_id = await authenticate_human(request, db)
         tenant_id, human_id = context.org_id, user.id
+        origin = "user_client"
     elif crew:
         context = await authenticate_crew(request)
+        origin = "adp_agent"
         launch, identity = context
         tenant_id, human_id = launch.tenant_id, launch.user_id
         run_id, workload_id, run_expires_at = identity.run_id, launch.sandbox_uid, launch.expires_at
@@ -459,6 +461,7 @@ async def tools_authorize(
         # model token; the assertion carries that proof to this plane, and the live target is
         # resolved again here so tools end with the lease, like model calls do.
         context = await authenticate_crew_host(request)
+        origin = "dev_box"
         tenant_id, human_id = context.tenant_id, context.user_id
         run_id, workload_id, run_expires_at = context.run_id, context.instance_id, context.expires_at
         host_generation = context.generation
@@ -468,6 +471,7 @@ async def tools_authorize(
         team_id = user.team_id
     else:
         context = await authenticate_workload(request, runtime)
+        origin = "adp_agent"
         caller, grant = context[1], context[3]
         execution = context[2]
         run_id, workload_id, run_expires_at = caller.invocation_id, context[0].uid, int(grant.expires_at.timestamp())
@@ -484,6 +488,7 @@ async def tools_authorize(
 
     if body.action == "call":
         request.state.tool_audit_owner = {
+            "origin": origin,
             "tenant_id": tenant_id,
             "user_id": human_id,
             "team_id": team_id,
@@ -1014,6 +1019,7 @@ async def tools_authorize(
         try:
             await run_in_threadpool(
                 ActivityService(table_name=table_name).record_tool_call,
+                origin=origin,
                 receipt_id=receipt_id,
                 user_id=human_id,
                 tenant_id=tenant_id,

@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from unittest.mock import AsyncMock, Mock
 
@@ -88,6 +88,36 @@ def test_private_history_projects_safe_fields_and_distinguishes_outcomes(service
     assert all(row.tool == "websearch.answer" for row in rows.values())
     assert rows["future-status"].estimated_cost_usd is None
     assert len(query(service, user_id=None).items) == 8
+
+
+def test_missing_and_unrecognized_sources_are_not_guessed_from_run_ids(service):
+    for origin in ["user_client", "dev_box", "adp_agent"]:
+        insert(service, origin, origin=origin)
+    insert(service, "legacy", run_id="looks-like-a-dev-box-run")
+    insert(service, "unexpected", origin={"private": "unrecognized metadata"})
+    rows = {row.id: row for row in query(service).items}
+    assert {name: row.origin for name, row in rows.items()} == {
+        "user_client": "user_client", "dev_box": "dev_box", "adp_agent": "adp_agent", "legacy": None, "unexpected": None,
+    }
+    assert "unrecognized metadata" not in query(service).model_dump_json()
+
+
+def test_original_source_survives_outcome_recovery_and_denial_storage(service):
+    today = datetime.now(UTC).date()
+    service.record_tool_call(
+        receipt_id="source-receipt", tenant_id="org", user_id="owner", team_id="team", run_id=None,
+        tool="websearch___answer", request_id="source-request", estimated_cost_usd=Decimal(".01"), origin="dev_box",
+    )
+    service.record_tool_outcome(
+        receipt_id="source-receipt", tenant_id="org", user_id="owner", team_id="team", run_id=None,
+        tool="websearch___answer", request_id="source-request", execution_id="execution-one", result_status="confirmed",
+    )
+    service.record_tool_denial(
+        tenant_id="org", user_id="owner", team_id="team", run_id=None,
+        tool="websearch___answer", request_id="denied-request", denial_code="personal_preference", origin="user_client",
+    )
+    rows = query(service, since=today, until=today).items
+    assert {(row.outcome, row.origin) for row in rows} == {("succeeded", "dev_box"), ("denied", "user_client")}
 
 
 @pytest.mark.parametrize("outcome", ["authorized", "succeeded", "failed", "unknown", "denied"])

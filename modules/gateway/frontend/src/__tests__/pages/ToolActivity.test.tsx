@@ -77,6 +77,21 @@ it('applies filters on the server and continues an empty page with a cursor', as
   await waitFor(() => expect(getToolActivity).toHaveBeenLastCalledWith('mine', expect.objectContaining({ outcome: 'failed', run_id: 'run-two' }), undefined));
 });
 
+it('shows verified sources and leaves legacy records unattributed', async () => {
+  vi.mocked(getToolActivity).mockResolvedValue(page([
+    row('client', 'succeeded', { origin: 'user_client' }),
+    row('host', 'succeeded', { origin: 'dev_box' }),
+    row('agent', 'denied', { origin: 'adp_agent' }),
+    row('legacy', 'authorized', { run_id: 'looks-like-a-dev-box-run' }),
+  ]));
+  show();
+  const table = await screen.findByRole('table', { name: 'Recorded tool calls' });
+  expect(within(table).getByRole('columnheader', { name: 'Source' })).toBeVisible();
+  for (const source of ['User client', 'Dev Box', 'ADP agent', 'Not recorded']) {
+    expect(within(table).getByRole('cell', { name: source, exact: true })).toBeVisible();
+  }
+});
+
 it('hides stale rows on refresh failure and recovers without a write', async () => {
   vi.mocked(getToolActivity).mockResolvedValueOnce(page([row('one', 'succeeded')])).mockRejectedValueOnce(new Error('offline'));
   const user = userEvent.setup(); show();
