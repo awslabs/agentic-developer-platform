@@ -4,10 +4,10 @@ metadata:
   name: von-classifier-ingress
   namespace: smart-gateway
 spec:
-  # The GPU NodeClass runs in DefaultDeny network-policy mode. Without this
-  # policy neither the kubelet's probes nor the gateway can reach von, so the
-  # classifier is "unavailable" and every request silently keeps its requested
-  # model. von only serves the classification port; egress stays denied.
+  # The GPU NodeClass runs in DefaultAllow mode (DefaultDeny left von unreachable
+  # for the kubelet's probes and the gateway, #9709). This policy is the scope:
+  # ingress to von is limited to its classification port. It sets no egress
+  # rule, so von's egress follows the node class default.
   podSelector:
     matchLabels:
       app: von
