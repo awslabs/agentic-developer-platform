@@ -62,3 +62,21 @@ The fixture backend cannot own or extend that association. After fixture
 cleanup, set the variable back to `null` in the original backend and verify
 that only the product namespace access remains. These bindings do not activate
 managers or authorize full Terraform teardown.
+
+The manual `gitlab-runners-namespace-check.yml` verifies the existing deployment
+role through the same `adp-gitlab-deploy-dev` OIDC environment used by activation.
+Its protected `GITLAB_QUALIFICATION_NAMESPACE_PROBE_JSON` contains
+`schema_version: 1`, `account_id`, `region`, `cluster_name`, `role_arn`, `run_id`,
+`parent_group_id`, `product_group_ids`, and `fixture_group_ids`. Group IDs are
+numeric strings; the two fixture groups must be separate from the product and
+parent. Dispatch from the exact reviewed main commit, binding the account, run
+UUID and SHA-256 of sorted-key compact JSON configuration.
+
+After the association is reconciled, this job reads each approved namespace's
+runner service account and pod list, validates its IRSA role, then requires an
+explicit Kubernetes Forbidden response for listing pods in `kube-system`.
+Transport failures and expired authentication cannot pass that negative check.
+It changes no Kubernetes resources or Terraform state, reads no token secrets,
+and prints only redacted observations with identity/configuration hashes. Keep
+the workflow ID and its completed source/identity/read results with the private
+coordinator verification receipt before manager activation.
