@@ -367,7 +367,14 @@ def test_missing_original_create_identity_requires_native_reconciliation(
 
 @pytest.mark.parametrize("acquisition", [(24, "revoke_intent")], indirect=True)
 @pytest.mark.parametrize(
-    "fault", ["unattempted-object", "changed-uid", "residual", "batch-authority"]
+    "fault",
+    [
+        "unattempted-object",
+        "changed-uid",
+        "residual",
+        "batch-authority",
+        "late-namespace",
+    ],
 )
 def test_initial_cleanup_never_releases_claim_with_unproven_objects(
     closed_acquisition, fault
@@ -383,6 +390,14 @@ def test_initial_cleanup_never_releases_claim_with_unproven_objects(
         resources[qualified["acquisition_prefix"][-1]["key"]]["uid"] = "replacement"
     elif fault == "residual":
         backend.residual = True
+    elif fault == "late-namespace":
+        original_delete = backend.delete
+
+        def delete(spec, identity):
+            original_delete(spec, identity)
+            resources["workspace-namespace"]["uid"] = "changed-after-cleanup-start"
+
+        backend.delete = delete
     else:
 
         @contextmanager

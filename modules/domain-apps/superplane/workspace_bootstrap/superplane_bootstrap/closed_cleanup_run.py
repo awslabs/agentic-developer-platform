@@ -126,6 +126,11 @@ def run_closed_cleanup(
 
                 def acquisition_absence(plan):
                     require(plan == qualification["retained_plan"])
+                    namespace = qualification["retained_namespace"]
+                    require(
+                        kube.observe(namespace["grant"])
+                        == namespace["progress"]["identity"]
+                    )
                     for spec in plan["grants"]:
                         if spec["key"] not in qualification["retained_progress"]:
                             require(
