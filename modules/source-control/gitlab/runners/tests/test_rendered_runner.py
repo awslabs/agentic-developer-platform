@@ -10,6 +10,7 @@ import ssl
 import subprocess
 import tempfile
 import threading
+import tomllib
 import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -149,6 +150,8 @@ class RenderedRunnerTests(unittest.TestCase):
                     result = subprocess.run(["sh", "-c", script], env=environment, cwd=directory,
                                             capture_output=True, text=True, timeout=30, check=False)
                     self.assertEqual(result.returncode, 0, "Pinned Runner registration failed")
+                    registered = tomllib.loads((directory / "config.toml").read_text())
+                    self.assertEqual(registered["runners"][0]["environment"], ["HOME=/tmp"])
                     self.assertNotIn(token, result.stdout + result.stderr)
                     self.assertEqual(requests[-1][0], "/gitlab/api/v4/runners/verify")
                     self.assertEqual(requests[-1][1]["token"], token)

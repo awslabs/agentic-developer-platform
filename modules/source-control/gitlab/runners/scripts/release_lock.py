@@ -46,10 +46,11 @@ def check_executor_policy(root):
     require(set(config) == {"runners"} and len(config["runners"]) == 1)
     runner = config["runners"][0]
     require(set(runner) == {"name", "clone_url", "tls-ca-file", "executor", "limit", "request_concurrency", "debug_trace_disabled",
-                            "docker", "cache", "autoscaler"})
+                            "environment", "docker", "cache", "autoscaler"})
     require(runner["clone_url"] == "https://${gitlab_host}/gitlab")
     require(runner["tls-ca-file"] == "/secrets/ca.pem")
     require(runner["executor"] == "docker-autoscaler" and runner["debug_trace_disabled"] is True)
+    require(runner["environment"] == ["HOME=/tmp"])
     docker = runner["docker"]
     expected = {
         "image": "${image}", "allowed_images": ["${image}"],

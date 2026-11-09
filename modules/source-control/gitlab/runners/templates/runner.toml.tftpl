@@ -6,6 +6,7 @@
   limit = 2
   request_concurrency = 1
   debug_trace_disabled = true
+  environment = ["HOME=/tmp"]
   [runners.docker]
     image = "${image}"
     allowed_images = ["${image}"]
