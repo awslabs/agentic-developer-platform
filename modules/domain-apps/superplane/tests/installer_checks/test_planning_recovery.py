@@ -79,6 +79,7 @@ def provenance():
 
     def event(verb, response, number):
         return {
+            "timestamp": int((acquired + timedelta(seconds=number)).timestamp() * 1000),
             "logStreamName": "kube-apiserver-audit-original",
             "eventId": str(number),
             "message": json.dumps(
@@ -134,6 +135,10 @@ def historical_provenance(provenance):
             args["acquired_at"] - timedelta(seconds=10)
         ).isoformat()
         event["message"] = json.dumps(value)
+        event["timestamp"] = int(
+            (args["acquired_at"] + timedelta(seconds=int(event["eventId"]))).timestamp()
+            * 1000
+        )
     groups = [{"logGroupName": "/aws/eks/cluster/cluster", "creationTime": 0}]
     queries = []
 
@@ -143,7 +148,15 @@ def historical_provenance(provenance):
             return [
                 {"logGroups": groups}
                 if operation == "describe_log_groups"
-                else {"events": events}
+                else {
+                    "events": [
+                        event
+                        for event in events
+                        if kwargs["startTime"]
+                        <= event["timestamp"]
+                        <= kwargs["endTime"]
+                    ]
+                }
             ]
 
         return SimpleNamespace(paginate=paginate)
@@ -169,21 +182,26 @@ def test_historical_bootstrap_reads_original_window_through_actual_now(
         < args["acquired_at"]
     )
     assert proof["creation_event_id"] == "1" and proof["terminal_event_ids"] == ["2"]
-    assert queries == [
-        ("describe_log_groups", {"logGroupNamePrefix": "/aws/eks/cluster/cluster"}),
-        (
-            "filter_log_events",
-            {
-                "logGroupName": "/aws/eks/cluster/cluster",
-                "logStreamNamePrefix": "kube-apiserver-audit-",
-                "startTime": int(
-                    (args["acquired_at"] - timedelta(minutes=5)).timestamp() * 1000
-                ),
-                "endTime": int(args["now"].timestamp() * 1000),
-                "filterPattern": '"worker-original"',
-            },
-        ),
-    ]
+    assert queries[0] == (
+        "describe_log_groups",
+        {"logGroupNamePrefix": "/aws/eks/cluster/cluster"},
+    )
+    windows = sorted(queries[1:], key=lambda item: item[1]["startTime"])
+    assert len(windows) == 13
+    assert windows[0][1]["startTime"] == int(
+        (args["acquired_at"] - timedelta(minutes=5)).timestamp() * 1000
+    )
+    assert windows[-1][1]["endTime"] == int(args["now"].timestamp() * 1000)
+    assert all(
+        a[1]["endTime"] + 1 == b[1]["startTime"] for a, b in zip(windows, windows[1:])
+    )
+    assert all(
+        operation == "filter_log_events"
+        and query["logGroupName"] == "/aws/eks/cluster/cluster"
+        and query["logStreamNamePrefix"] == "kube-apiserver-audit-"
+        and query["filterPattern"] == '"worker-original"'
+        for operation, query in windows
+    )
 
 
 @pytest.mark.parametrize(
