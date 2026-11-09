@@ -6,6 +6,8 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("qualification_dispatch", ROOT / "dispatch.py")
@@ -142,6 +144,86 @@ class DispatchTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(dispatch.DispatchError, "private_operator_file_required"):
             await self.operation.dispatch()
         self.assertNotIn(("POST", "projects/17/pipeline"), self.admin.calls)
+
+    async def test_child_project_uses_verified_parent_path_and_checks_inherited_variables(self):
+        self.config["qualification_parent"] = {
+            "group_id": 8, "tenant_id": "gitlab-runner-qualification/22222222-2222-4222-8222-222222222222/a",
+            "run_id": self.config["run_id"],
+        }
+        self.config["tenant_id"] = f"gitlab-runner-qualification/{self.config['run_id']}/a"
+        parent_key = hashlib.sha256(self.config["qualification_parent"]["tenant_id"].encode()).hexdigest()[:24]
+        parent = {"id": 8, "path": "tenant-" + parent_key, "full_path": "tenant-" + parent_key,
+                  "description": "ADP tenant " + parent_key, "parent_id": None}
+        self.admin = Admin(self.config, self.lock)
+        self.admin.group.update(parent_id=8, full_path=parent["full_path"] + "/" + self.admin.group["path"])
+        original_request, original_pages = self.admin.request, self.admin.pages
+
+        async def request(method, path, **kwargs):
+            return parent if path == "groups/8" else await original_request(method, path, **kwargs)
+
+        async def pages(path, **kwargs):
+            if path == "groups/8/variables":
+                return [{"key": "ADP_QUALIFICATION_JOB_IMAGE", "value": "unsafe-inherited-override"}]
+            return await original_pages(path, **kwargs)
+
+        self.admin.request, self.admin.pages = request, pages
+        self.operation = dispatch.Qualification(self.config, self.lock, self.admin, self.journal)
+        dispatch.validate_config(self.config)
+        await self.operation.prepare()
+        expected_path = "projects/" + dispatch.quote(self.admin.group["full_path"] + "/" + self.operation.slug, safe="")
+        self.assertIn(("GET", expected_path), self.admin.calls)
+        with self.assertRaisesRegex(dispatch.DispatchError, "parent_variable_override_present"):
+            await self.operation.dispatch()
+        self.assertNotIn(("POST", "projects/17/pipeline"), self.admin.calls)
+        self.admin.pages = original_pages
+        self.assertEqual((await self.operation.dispatch())["pipeline_id"], 37)
+        self.config["run_id"] = "33333333-3333-4333-8333-333333333333"
+        with self.assertRaisesRegex(dispatch.DispatchError, "qualification_parent_run_wrong"):
+            dispatch.validate_config(self.config)
+
+    async def test_execute_reads_hash_pinned_private_lock_and_binds_its_bytes_to_journal(self):
+        config_path = Path(self.temp.name) / "config.json"
+        config_path.write_text(json.dumps(self.config))
+        config_path.chmod(0o600)
+        lock_path = Path(self.temp.name) / "release-lock.json"
+        lock_path.write_text(json.dumps(self.lock))
+        lock_path.chmod(0o600)
+        args = SimpleNamespace(config=config_path, journal=self.path, aws_profile="test",
+                               release_lock_file=lock_path,
+                               release_lock_sha256=hashlib.sha256(lock_path.read_bytes()).hexdigest())
+        session = Mock()
+        session.client.return_value.get_caller_identity.return_value = {
+            "Account": self.config["account_id"],
+            "Arn": "arn:aws:sts::123456789012:assumed-role/operator/test",
+        }
+        session.client.return_value.get_parameter.return_value = {"Parameter": {"Value": self.config["gitlab_url"]}}
+        original_loader = dispatch.module_file
+        release = original_loader("test_private_release", dispatch.MODULE / "runners/scripts/release_lock.py")
+        release.check = Mock(return_value={"owner_id": self.config["account_id"]})
+        release.verify_ami = Mock()
+
+        def loader(name, path):
+            return release if name == "qualification_release" else original_loader(name, path)
+
+        with patch("boto3.Session", return_value=session), patch.object(dispatch, "module_file", side_effect=loader), \
+                patch.object(dispatch.subprocess, "run", side_effect=lambda cmd, **kw: SimpleNamespace(
+                    stdout=self.config["source_revision"].encode() if cmd[1] == "rev-parse" else b"")), \
+                patch.object(dispatch, "Journal", side_effect=RuntimeError("stop before credential access")) as journal:
+            scopes = []
+            for whitespace in ("", "\n"):
+                lock_path.write_text(json.dumps(self.lock) + whitespace)
+                args.release_lock_sha256 = hashlib.sha256(lock_path.read_bytes()).hexdigest()
+                with self.assertRaisesRegex(RuntimeError, "stop before credential access"):
+                    await dispatch.execute(args)
+                release.check.assert_called_with(self.lock, self.config["region"], self.config["ami_id"], self.lock["job_image"])
+                scopes.append(journal.call_args.args[1])
+            self.assertNotEqual(*scopes)
+            before = journal.call_count
+            lock_path.write_text(json.dumps({**self.lock, "job_image": "substituted"}))
+            with self.assertRaises(release.ReleaseError):
+                await dispatch.execute(args)
+            self.assertEqual(journal.call_count, before)
+            session.client.return_value.get_secret_value.assert_not_called()
 
     async def test_metadata_target_substitutions_refused_before_pipeline_creation(self):
         original = self.targets.read_text()

@@ -484,11 +484,29 @@ the `run_id`/`targets` JSON documented below, not the JSON itself.
 The journal belongs in an operator-owned mode-0700 directory. Preserve the
 same config, journal and UUID after any failure.
 
+For an independent fixture child, both registrar and dispatch configs also
+contain `qualification_parent` with the approved parent's `group_id`, its
+canonical qualification `tenant_id`, and the new child's `run_id`. The child
+tenant is exactly `gitlab-runner-qualification/<run UUID>/a` or `/b`. Both
+parent and child must have the canonical paths/descriptions and only the
+service owner in direct and inherited membership. The parent remains a
+top-level qualification group; ordinary product tenants cannot be used as
+fixture parents. Registration records retain this binding through retries,
+activation and revocation. Product registration still requires a top-level
+tenant and does not accept this option together with product scope.
+
+Pass the same private release lock and approved checksum used for the runner
+deployment. The dispatcher checks its bytes before any GitLab mutation and
+binds the checksum into the journal; changing the lock requires a new reviewed
+scope. The incomplete checked-in release lock is not a dispatch input.
+
 After the existing live gate and trusted host collector are ready:
 
 ```bash
 python3 modules/source-control/gitlab/tests/acceptance/dispatch.py \
   --config "$DISPATCH_CONFIG" --journal "$DISPATCH_JOURNAL" \
+  --release-lock-file "$PRIVATE_RELEASE_LOCK_FILE" \
+  --release-lock-sha256 "$APPROVED_RELEASE_LOCK_SHA256" \
   --aws-profile "$OPERATOR_PROFILE" --prepare
 ```
 
@@ -501,6 +519,8 @@ changes the reviewed SHA. Push events cannot launch this API-only suite. Then:
 ```bash
 python3 modules/source-control/gitlab/tests/acceptance/dispatch.py \
   --config "$DISPATCH_CONFIG" --journal "$DISPATCH_JOURNAL" \
+  --release-lock-file "$PRIVATE_RELEASE_LOCK_FILE" \
+  --release-lock-sha256 "$APPROVED_RELEASE_LOCK_SHA256" \
   --aws-profile "$OPERATOR_PROFILE" --dispatch
 ```
 
@@ -985,7 +1005,8 @@ Its cache bucket, cache endpoint security group and reconciler role receive a
 run suffix. Group-specific managers, roles and ASGs use the new GitLab group
 IDs. The normal product input omits this option and keeps its resource names.
 Never enable it on the product backend, import product resources into the
-fixture backend, or use product group 37 or parent 106 as fixture groups.
+fixture backend, or use an existing product group or the approved parent as
+a fixture group.
 Keep `deployment_role_arn=null` so this stack cannot own the existing EKS
 access entry. Any namespace access must be reviewed in its existing owner.
 

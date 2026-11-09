@@ -101,6 +101,138 @@ def test_missing_group_association_rejected():
         create(admin)
 
 
+QUALIFICATION = {
+    "group_id": 80,
+    "tenant_id": "gitlab-runner-qualification/00000000-0000-4000-8000-000000000080/a",
+    "run_id": "00000000-0000-4000-8000-000000000090",
+}
+CHILD_TENANT = f"gitlab-runner-qualification/{QUALIFICATION['run_id']}/a"
+
+
+def qualification_admin():
+    """Route real registrar calls through independently mutable parent/child data."""
+    admin = AsyncMock()
+    admin.owner_id = 7
+    groups = {}
+    for group_id, tenant in ((80, QUALIFICATION["tenant_id"]), (GROUP_ID, CHILD_TENANT)):
+        key = hashlib.sha256(tenant.encode()).hexdigest()[:24]
+        groups[group_id] = {"id": group_id, "path": f"tenant-{key}", "full_path": f"tenant-{key}",
+                            "description": f"ADP tenant {key}", "parent_id": None}
+    groups[GROUP_ID].update(parent_id=80, full_path=groups[80]["path"] + "/" + groups[GROUP_ID]["path"])
+    detail = {"id": 9, "runner_type": "group_type", "run_untagged": False, "locked": True,
+              "paused": True, "tag_list": [TAG], "access_level": "ref_protected",
+              "description": f"ADP runner {OPERATION}"}
+
+    async def request(method, path, **kwargs):
+        if path.startswith("groups/"):
+            return groups[int(path.split("/")[1])]
+        if method == "POST" and path == "user/runners":
+            return {"id": 9, "token": "glrt-synthetic-runner-token"}
+        if method == "GET" and path == "runners/9":
+            return detail
+        raise AssertionError((method, path))
+
+    async def pages(path, **kwargs):
+        if path.endswith(("/members", "/members/all")):
+            return [{"id": 7, "access_level": 50}]
+        return [{"id": 9}] if path.endswith("/runners") else []
+
+    admin.request.side_effect, admin.pages.side_effect = request, pages
+    return admin, groups
+
+
+def create_child(admin, parent=QUALIFICATION):
+    return asyncio.run(register_runner.create_paused_runner(
+        admin, CHILD_TENANT, GROUP_ID, [TAG], "ref_protected", OPERATION, qualification_parent=parent))
+
+
+def test_qualification_child_checks_parent_and_child_before_creating():
+    admin, _ = qualification_admin()
+    assert create_child(admin)["id"] == 9
+    assert [call.args for call in admin.request.call_args_list[:3]] == [
+        ("GET", "groups/80"), ("GET", "groups/42"), ("POST", "user/runners")]
+    assert [call.args for call in admin.pages.call_args_list[:4]] == [
+        ("groups/80/members",), ("groups/80/members/all",),
+        ("groups/42/members",), ("groups/42/members/all",)]
+
+
+@pytest.mark.parametrize("change", [
+    {"group_id": GROUP_ID}, {"group_id": True}, {"tenant_id": TENANT},
+    {"tenant_id": CHILD_TENANT}, {"run_id": OPERATION}, {"run_id": None}, {"extra": "unsafe"},
+])
+def test_product_parent_wrong_run_and_invalid_binding_refused_before_api(change):
+    admin, _ = qualification_admin()
+    with pytest.raises(register_runner.RegistrationError):
+        create_child(admin, {**QUALIFICATION, **change})
+    admin.request.assert_not_awaited()
+
+
+@pytest.mark.parametrize("group_id,change", [
+    (80, {"parent_id": 81}), (80, {"description": "ordinary product"}),
+    (80, {"shared_with_groups": [{"group_id": 81}]}),
+    (GROUP_ID, {"parent_id": 81}), (GROUP_ID, {"full_path": "unrelated/child"}),
+])
+def test_live_qualification_hierarchy_mismatch_never_mutates(group_id, change):
+    admin, groups = qualification_admin()
+    groups[group_id].update(change)
+    with pytest.raises(register_runner.RegistrationError):
+        create_child(admin)
+    assert all(call.args[0] == "GET" for call in admin.request.call_args_list)
+
+
+@pytest.mark.parametrize("endpoint", ["groups/80/members", "groups/80/members/all", "groups/42/members/all"])
+def test_parent_or_child_extra_member_never_creates(endpoint):
+    admin, _ = qualification_admin()
+    original = admin.pages.side_effect
+
+    async def pages(path, **kwargs):
+        if path == endpoint:
+            return [{"id": 7, "access_level": 50}, {"id": 8, "access_level": 30}]
+        return await original(path, **kwargs)
+
+    admin.pages.side_effect = pages
+    with pytest.raises(register_runner.RegistrationError, match="members_not_verified"):
+        create_child(admin)
+    assert all(call.args[0] == "GET" for call in admin.request.call_args_list)
+
+
+@pytest.mark.parametrize("action", ["reconcile", "qualify", "revoke"])
+def test_fixture_retries_cannot_drop_binding_or_mutate_a_reparented_child(action):
+    from types import SimpleNamespace
+
+    admin, groups = qualification_admin()
+    store = FakeStore()
+    store.record = {"operation_id": OPERATION, "group_id": GROUP_ID, "phase": "staged",
+                    "qualification_parent": QUALIFICATION, "new_runner_id": 9, "old_runner_id": None}
+    args = (OPERATION, SimpleNamespace()) if action == "qualify" else (OPERATION,)
+    for binding in (None, QUALIFICATION):
+        groups[GROUP_ID]["parent_id"] = 81
+        manager = register_runner.RunnerLifecycle(admin, store, CHILD_TENANT, GROUP_ID, [TAG],
+                                                  "ref_protected", qualification_parent=binding)
+        with pytest.raises(register_runner.RegistrationError):
+            asyncio.run(getattr(manager, action)(*args))
+    assert all(call.args[0] == "GET" for call in admin.request.call_args_list)
+
+
+def test_real_cli_persists_fixture_binding_and_stages_without_credential_output(tmp_path, capsys):
+    import json
+
+    args, sdk, _, secrets, ssm, _ = cli_fixture(tmp_path)
+    path = Path(args[args.index("--config") + 1])
+    config = json.loads(path.read_text())
+    config.update(tenant_id=CHILD_TENANT, qualification_parent=QUALIFICATION)
+    path.write_text(json.dumps(config))
+    admin, _ = qualification_admin()
+    admin.__aenter__.return_value = admin
+    assert register_runner.main(args, sdk=sdk, admin_factory=lambda *a, **kw: admin) == 0
+    record = json.loads(ssm.value)
+    assert record["qualification_parent"] == QUALIFICATION and record["phase"] == "staged"
+    assert json.loads(secrets.versions[OPERATION])["tenant_id"] == CHILD_TENANT
+    captured = capsys.readouterr()
+    assert json.loads(captured.out)["phase"] == "staged"
+    assert "glrt-" not in captured.out + captured.err + ssm.value
+
+
 class FakeStore:
     def __init__(self, current=None):
         self.record = None
