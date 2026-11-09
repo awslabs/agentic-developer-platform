@@ -60,7 +60,7 @@ export const developerOutcomeSchema = {
     summary: { type: "string", description: "Human GitHub update. On the first planning turn, explain the requested behavior, the current problem, the implementation approach and how it will be verified. On intermediate turns, explain the meaningful change and next action. On complete or blocked, provide a self-contained outcome: how the solution works, what was implemented, reproducible verification and results, unresolved work and next owner/action. Distinguish PR publication, merge, deployment and live acceptance. Task IDs or counts alone are not an explanation." },
     tasks: taskListSchema,
     remainingWork: { type: "array", items: { type: "string" } },
-    pullRequestUrl: { type: "string" },
+    pullRequestUrl: { type: "string", description: 'Required for every outcome. Use an empty string when no PR exists, including an incomplete checkpoint; then close the JSON object without padding.' },
   },
   required: ["outcome", "summary", "tasks", "remainingWork", "pullRequestUrl"],
 };

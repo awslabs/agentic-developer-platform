@@ -64,6 +64,15 @@ export async function runDeveloperStream(
       const streamReporter = scopedProgress(reporter);
       for await (const event of events) {
         if (structured && 'item' in event && event.item.type === 'agent_message') {
+          // An incomplete schema response can fill its output budget with whitespace
+          // and retry inside the CLI without ending the turn. Stop that loop while
+          // the event iterator still owns (and closes) the SDK process. Never repair
+          // the JSON locally or turn an arbitrary last message into completion.
+          const text = event.item.text;
+          if (/^\s*\{/.test(text) && text.length - text.trimEnd().length > 16_384) {
+            reporter.activity('Structured checkpoint stalled in excessive whitespace; stopping this SDK turn. Committed work and task history remain available for engine recovery.');
+            throw new Error('Codex structured checkpoint exceeded the trailing-whitespace bound; no completed outcome was accepted. Preserve the branch and recover through the existing engine policy.');
+          }
           // Buffer structured-turn messages until complete so fragments of the
           // final JSON never leak, while ordinary human explanations stay visible.
           if (event.type === 'item.completed' && !/^\s*(?:[\[{]|```)/.test(event.item.text)) publishDeveloperEvent(event, streamReporter);
