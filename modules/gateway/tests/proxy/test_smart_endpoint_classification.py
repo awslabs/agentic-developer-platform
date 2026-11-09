@@ -14,7 +14,12 @@ from jsonschema import validate
 
 from src.auth.agent_registry import agent_entry_to_token_context
 from src.proxy.model_resolver import DEFAULT_MODEL_ALIASES
-from src.proxy.service import ADAPTIVE_THINKING_MODEL_IDS, ProxyService, drop_incompatible_legacy_thinking
+from src.proxy.service import (
+    ADAPTIVE_THINKING_MODEL_IDS,
+    ProxyService,
+    drop_incompatible_legacy_thinking,
+    strip_system_reminders,
+)
 from src.proxy.smart_endpoint_choice import CHOICE_SCHEMA, TIER_ALIASES
 from src.shared.config import get_settings
 from src.shared.models.persona_models import ServicePrincipal, ServicePrincipalAlias
@@ -395,3 +400,107 @@ async def test_no_swap_keeps_legacy_thinking_block(monkeypatch, enabled_classifi
     bedrock_request, bedrock_model_id = proxy._invoke_bedrock_response.await_args.args[:2]
     assert bedrock_model_id == HAIKU_BEDROCK_ID
     assert bedrock_request.model_extra["thinking"] == LEGACY_THINKING_BODY["thinking"]
+
+
+# A real logged request from this gateway's own chat-logging bucket
+# (eval-regression-integration, 2026-11-09): Claude Code's single user turn is
+# 9 text blocks -- 8 `<system-reminder>` blocks (environment, model name,
+# deferred-tool and skills catalogues, token budget, date, attribution rules)
+# totaling 10,930 characters, then the caller's actual 296-character task
+# last. Trimmed to one representative reminder per real category (the real
+# skills-catalogue block alone was 6,561 characters) to keep this fixture
+# readable while preserving the exact shape that broke classification: well
+# over the 4000-char truncation budget before the real task ever appears.
+REAL_SHAPE_REMINDER_BLOCKS = [
+    "<system-reminder>\n# Environment\nYou have been invoked in the following environment:\n"
+    " - Primary working directory: /tmp\n - Is a git repository: false\n - Platform: linux\n</system-reminder>",
+    "<system-reminder>\nYou are powered by the model named Haiku 4.5. The exact model ID is "
+    "us.anthropic.claude-haiku-4-5. Assistant knowledge cutoff is February 2025.\n</system-reminder>",
+    "<system-reminder>\nThe following deferred tools are now available via ToolSearch. "
+    + ("Their schemas are NOT loaded. " * 40)
+    + "\n</system-reminder>",
+    "<system-reminder>\nAvailable agent types for the Agent tool:\n"
+    + ("- claude: Catch-all for any task that doesn't fit a more specific agent. " * 20)
+    + "\n</system-reminder>",
+    "<system-reminder>\nThe following skills are available for use with the Skill tool:\n"
+    + ("- a-skill: Does a thing. " * 250)
+    + "\n</system-reminder>",
+    "<system-reminder>\n<total_tokens>15000000 tokens left</total_tokens>\n</system-reminder>",
+    "<system-reminder>\nToday's date is 2026-11-09.\n</system-reminder>",
+    "<system-reminder>\nAttribution for git commits and pull requests you create from here on "
+    + ("(see rules) " * 40)
+    + "\n</system-reminder>",
+]
+REAL_TASK_TEXT = (
+    "Design and implement a thread-safe LRU cache with per-key locking that supports concurrent "
+    "get/put from multiple threads without a global lock, correctly handling eviction races and "
+    "avoiding deadlocks across two other modules that both read and write it during a distributed "
+    "transaction rollback."
+)
+REAL_SHAPE_CLI_BODY = {
+    **BODY,
+    "messages": [
+        {
+            "role": "user",
+            "content": [{"type": "text", "text": block} for block in REAL_SHAPE_REMINDER_BLOCKS]
+            + [{"type": "text", "text": REAL_TASK_TEXT}],
+        }
+    ],
+}
+
+
+class TestStripSystemReminders:
+    """Unit coverage for the pure helper, independent of the classification wiring above."""
+
+    def test_strips_a_single_reminder_block(self):
+        assert strip_system_reminders("<system-reminder>noise</system-reminder>\nreal task") == "real task"
+
+    def test_strips_multiple_non_adjacent_reminder_blocks(self):
+        text = "<system-reminder>a</system-reminder>\nmiddle\n<system-reminder>b</system-reminder>\ntail"
+        assert strip_system_reminders(text) == "middle\n\ntail"
+
+    def test_no_reminders_is_unchanged_besides_trimming(self):
+        assert strip_system_reminders("  just the caller's own text  ") == "just the caller's own text"
+
+    def test_reminder_only_text_becomes_empty(self):
+        assert strip_system_reminders("<system-reminder>only noise</system-reminder>") == ""
+
+    def test_reminder_embedded_inside_a_larger_string_is_removed_in_place(self):
+        text = "before <system-reminder>noise</system-reminder> after"
+        assert strip_system_reminders(text) == "before  after"
+
+    def test_real_shaped_cli_turn_leaves_only_the_actual_task(self):
+        joined = "\n".join(block["text"] for block in REAL_SHAPE_CLI_BODY["messages"][0]["content"])
+        assert len(joined) > 4000  # the bug: truncating raw joined text never reaches the task
+        assert strip_system_reminders(joined) == REAL_TASK_TEXT
+
+
+async def test_real_shaped_cli_turn_classifies_on_the_task_not_the_wrapper(
+    monkeypatch, enabled_classification, mock_pool_service, token_context
+):
+    """#9710-latency: a real logged Claude Code request from this gateway had
+    the caller's actual task as the last of 9 text blocks, after 10,930
+    characters of `<system-reminder>` boilerplate -- well past the classifier's
+    4000-character budget, so every real session was classified on Claude
+    Code's own housekeeping text, not the caller's task (confirmed live: a
+    trivial one-line rename and a genuinely hard concurrency task both
+    classified identically through the real CLI, while the identical task
+    text sent raw, with no wrapper, classified correctly on each side).
+    """
+    service_module = enabled_classification
+    seen_state = {}
+
+    def respond(request):
+        payload = json.loads(request.content)
+        seen_state["state"] = payload["state"]
+        return httpx.Response(200, json=von_response("opus"))
+
+    async_client = httpx.AsyncClient
+    monkeypatch.setattr(service_module.httpx, "AsyncClient", lambda **kwargs: async_client(transport=httpx.MockTransport(respond), **kwargs))
+    proxy = ProxyService(pool_service=mock_pool_service)
+    proxy._invoke_bedrock_response = AsyncMock(return_value={"content": []})
+
+    await proxy.invoke_model("claude-haiku-4-5", REAL_SHAPE_CLI_BODY, token_context)
+
+    assert seen_state["state"] == REAL_TASK_TEXT
+    assert proxy._invoke_bedrock_response.await_args.args[1] == DEFAULT_MODEL_ALIASES["opus5"]

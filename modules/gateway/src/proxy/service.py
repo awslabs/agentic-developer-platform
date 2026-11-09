@@ -6,6 +6,7 @@ Handles all proxy requests across OpenAI, Anthropic, and Bedrock API formats.
 import asyncio
 import contextvars
 import json
+import re
 import threading
 import time
 import uuid
@@ -62,6 +63,27 @@ from src.usage.service import UsageService
 
 logger = get_logger(__name__)
 
+# Claude Code wraps per-turn housekeeping -- environment info, the deferred-tool
+# and skills catalogues, today's date, attribution rules -- in these tags on
+# (observed live, #9710-latency) every single turn, ahead of the caller's own
+# text. A real logged request from this exact gateway had 8 of these blocks
+# totaling 10,930 characters before the 296-character task the caller actually
+# typed. Classification only ever looks at the first 4000 characters of the
+# joined user text, so a caller's real task was never reaching the classifier
+# at all -- it was scoring Claude Code's own boilerplate on every call, which
+# is why every real session landed on the same tier regardless of task
+# difficulty while hand-built requests with no wrapper classified correctly.
+# Stripping these before truncating fixes that without guessing at a better
+# truncation length; `<system-reminder>` content is never a caller's own
+# words to begin with (see the project's own operating rule that recalled
+# memories arriving in these blocks are background context, not instructions).
+_SYSTEM_REMINDER_RE = re.compile(r"<system-reminder>.*?</system-reminder>", re.DOTALL)
+
+
+def strip_system_reminders(text: str) -> str:
+    """Remove `<system-reminder>...</system-reminder>` spans, trimming what's left."""
+    return _SYSTEM_REMINDER_RE.sub("", text).strip()
+
 
 async def resolve_model_family_from_classification(context: TokenContext, model_id: str, *, body: dict[str, Any] | None = None) -> str:
     """Classify only an admitted caller; keep the requested model on any failure."""
@@ -92,7 +114,7 @@ async def resolve_model_family_from_classification(context: TokenContext, model_
                 user_text.append(content)
             elif isinstance(content, list):
                 user_text.extend(part["text"] for part in content if isinstance(part, dict) and isinstance(part.get("text"), str))
-        state_text = "\n".join(user_text)[:4000]
+        state_text = strip_system_reminders("\n".join(user_text))[:4000]
         if not state_text:
             return model_id
 
