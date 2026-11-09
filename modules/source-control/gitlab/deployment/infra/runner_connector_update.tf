@@ -28,10 +28,11 @@ variable "runner_connector_update" {
   }
 }
 
-resource "aws_iam_role_policy" "runner_connector_update" {
+# Keep connector maintenance out of the deployment role's cumulative inline
+# policy quota; the permission document and explicit endpoint bindings are unchanged.
+resource "aws_iam_policy" "runner_connector_update" {
   count = var.runner_connector_update == null ? 0 : 1
   name  = "adp-${var.environment}-gitlab-runner-connector-update"
-  role  = aws_iam_role.deployment.name
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
@@ -52,4 +53,10 @@ resource "aws_iam_role_policy" "runner_connector_update" {
       Condition = { StringEquals = { "aws:RequestedRegion" = var.aws_region } }
     }]
   })
+}
+
+resource "aws_iam_role_policy_attachment" "runner_connector_update" {
+  count      = var.runner_connector_update == null ? 0 : 1
+  role       = aws_iam_role.deployment.name
+  policy_arn = aws_iam_policy.runner_connector_update[0].arn
 }
