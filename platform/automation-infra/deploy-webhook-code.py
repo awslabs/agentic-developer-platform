@@ -155,6 +155,30 @@ def select_targets(manifest, target):
     return {**manifest, "targets": selected}
 
 
+def inspect_configuration(manifest, source_sha, run_id, s3, lambdas, receipt_path):
+    """Read through the protected identity without claiming a deployment journal."""
+    validate_manifest(manifest)
+    if not re.fullmatch(r"[a-f0-9]{40}", source_sha) or not re.fullmatch(r"[0-9]+", run_id):
+        raise AssertionError("Invalid inspection identity")
+    journal = Receipt(s3, "adp-terraform-state-" + manifest["account_id"],
+                      f"{manifest['archive_prefix']}/diagnostics/{source_sha}/{run_id}.json", receipt_path)
+    results = []
+    for target in manifest["targets"]:
+        configuration = lambdas.get_function_configuration(FunctionName=target["function_arn"])
+        if configuration["Role"] != target["execution_role"]:
+            raise AssertionError("Execution role drift during inspection")
+        error = configuration.get("Environment", {}).get("Error")
+        # AWS authorization diagnostics are private evidence, never console
+        # output. No environment variables, code download URL or credentials.
+        results.append({"function": target["function_arn"],
+                        "configuration_fields": configuration_evidence(configuration),
+                        "environment_readable": not bool(error), "environment_error": error})
+    journal.data = {"source_sha": source_sha, "run_id": run_id,
+                    "inspection_only": True, "results": results}
+    journal.save()
+    return journal.data
+
+
 def deploy(
     manifest, artifacts, source_sha, run_id, s3, lambdas, receipt_path, sleep=time.sleep
 ):
@@ -301,6 +325,7 @@ def main():
     parser.add_argument("--artifacts", required=True)
     parser.add_argument("--receipt", required=True)
     parser.add_argument("--target", choices=("all", "github", "gitlab"), default="all")
+    parser.add_argument("--inspect", action="store_true", help="Read configuration; do not deploy or claim its source journal")
     args = parser.parse_args()
     validate_execution_context(os.environ)
     manifest = select_targets(json.loads(Path(args.manifest).read_text()), args.target)
@@ -319,6 +344,12 @@ def main():
         )
     ):
         raise AssertionError()
+    if args.inspect:
+        inspect_configuration(
+            manifest, os.environ["GITHUB_SHA"], os.environ["GITHUB_RUN_ID"],
+            session.client("s3", config=config), session.client("lambda", config=config), args.receipt,
+        )
+        return
     deploy(
         manifest,
         args.artifacts,

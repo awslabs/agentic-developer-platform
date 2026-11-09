@@ -45,7 +45,7 @@ class S3:
             assert kwargs["IfMatch"] == self.objects[key]["etag"]
         body = kwargs["Body"]
         is_receipt = "/receipts/" in key
-        if is_receipt and json.loads(body)["complete"] and self.fail_terminal:
+        if is_receipt and json.loads(body).get("complete") and self.fail_terminal:
             raise TimeoutError("Unknown terminal write result")
         etag = hashlib.sha256(body).hexdigest()
         self.objects[key] = {"body": body, "etag": etag}
@@ -362,3 +362,37 @@ def test_target_selection_cannot_replay_a_source_journal(setup):
     with pytest.raises(AssertionError, match="Already claimed"):
         run(driver.select_targets(MANIFEST, "all"))
     assert len(lambdas.calls) == 1
+
+
+def test_protected_inspection_captures_denial_without_deployment_claim(setup):
+    path, s3, lambdas, run = setup
+    original = lambdas.get_function_configuration
+    error = {"ErrorCode": "AccessDeniedException", "Message": "Caller denied kms:Decrypt on reviewed key"}
+
+    def unreadable(**kwargs):
+        return {**original(**kwargs), "Environment": {"Error": error}}
+
+    lambdas.get_function_configuration = unreadable
+    result = driver.inspect_configuration(MANIFEST, SHA, "101", s3, lambdas, path / "inspection.json")
+    assert result["inspection_only"] and result["results"][0]["environment_error"] == error
+    assert not result["results"][0]["environment_readable"]
+    assert not lambdas.calls
+    assert all("/diagnostics/" in key for key in s3.objects)
+    lambdas.get_function_configuration = original
+    assert run()["complete"]  # Inspection did not consume or bypass the source claim.
+    with pytest.raises(AssertionError, match="Already claimed"):
+        run()
+
+
+def test_protected_inspection_never_saves_environment_values(setup):
+    path, s3, lambdas, _ = setup
+    original = lambdas.get_function_configuration
+
+    def readable(**kwargs):
+        return {**original(**kwargs), "Environment": {"Variables": {"TOKEN": "credential-value"}}}
+
+    lambdas.get_function_configuration = readable
+    result = driver.inspect_configuration(MANIFEST, SHA, "102", s3, lambdas, path / "inspection.json")
+    assert result["results"][0]["environment_readable"]
+    assert "credential-value" not in (path / "inspection.json").read_text()
+    assert not lambdas.calls
