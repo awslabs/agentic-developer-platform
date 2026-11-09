@@ -9,6 +9,29 @@ source/provenance requirements remain in force.
 
 This is a source capability, not evidence of a deployed or recovered workspace.
 
+## Interrupted initial acquisition
+
+For an original bootstrap that stopped before recording components, use
+`installation.closed_cleanup.prepare(acquisition=True)`. It reuses the maintained
+`recover_acquisition` engine after a single native unknown/retain settlement.
+Qualification binds the original plan, attempted prefix, stored identities,
+closed lease and expired source authority. All three original EKS entries must
+have been recorded. Every attempted create must have its immutable identity;
+a missing create acknowledgement needs separate native reconciliation first.
+
+The permit includes named reads of the full original roster but allows deletion
+only of attempted grants. The unattempted tail must be absent before cleanup and
+again during independent completion verification. The namespace and actual prefix
+journal remain intact; no component records are synthesized. A lost completion
+receipt reads committed SQL and verifies absence without repeating deletions.
+
+The same service-held access, source, ownership and teardown gates below apply.
+After temporary IAM removal, exact permit revocation and every recorded session's
+expiry, pass `cleanup_permit` to `collect_revoked(acquisition=True)` for independent
+teardown verification before owner proof publication. The collector also refuses
+a surviving provider verifier mapping. This path does not release the retained
+budget or admit another paid attempt.
+
 ## Authority and scope
 
 `installation.closed_cleanup.prepare` reuses `qualify_cleanup` with the existing
