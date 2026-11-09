@@ -152,6 +152,7 @@ async def dispatch(binding, body, store, *, authorize=None):
                 generation,
                 allow_retry=body.mode == "recovery" or lease is None or lease["holder"] is None,
                 must_exist=body.mode == "execution" and lease is not None and lease["holder"] is not None,
+                allow_observer=body.mode == "recovery" and version is not None and fence is not None,
             )
             if body.mode == "execution" and lease is not None and lease["holder"] is not None:
                 if pending["envelope"]["message_id"] + "#1" != lease["holder"]:
@@ -181,8 +182,14 @@ async def dispatch(binding, body, store, *, authorize=None):
     }
 
 
-def provision(store, binding, identity, operation, generation, *, allow_retry=False, retry=0, must_exist=False):
+def provision(store, binding, identity, operation, generation, *, allow_retry=False, retry=0, must_exist=False, allow_observer=False):
     """Persist original-ID mapping before creating pending grant/queue envelope."""
+    if (
+        type(retry) is not int or not 0 <= retry <= 5
+        or retry == 5 and not allow_observer
+        or allow_observer and (identity["mode"] != "recovery" or not allow_retry or must_exist)
+    ):
+        raise BootstrapRefusedError("bounded observation dispatch refused")
     digest = hashlib.sha256(canonical({**identity, "generation": generation, "bootstrap_retry": retry}).encode()).hexdigest()
     key = _key("TENANT#" + binding.adp_org_id, "DOMAIN_OPERATION#" + digest)
     if must_exist and store._read(key["pk"]["S"], key["sk"]["S"]) is None:
@@ -250,12 +257,22 @@ def provision(store, binding, identity, operation, generation, *, allow_retry=Fa
         invocation = envelope["message_id"]
         expires = datetime.fromisoformat(value["not_after"].replace("Z", "+00:00"))
     if expires <= now:
-        if retry < 4:
+        if retry < 4 or allow_observer and retry == 4:
             # Retain each expired bootstrap mapping and select at most four
-            # successors. Recovery can do this only while the shared claim is
+            # ordinary successors. Recovery requires that the shared claim is
             # expired; an active recovery holder was refused before this function.
             # Execution with a held lease cannot create a replacement mapping.
-            return provision(store, binding, identity, operation, generation, allow_retry=allow_retry, retry=retry + 1, must_exist=not allow_retry)
+            # One additional fixed slot belongs only to an explicitly guarded
+            # observation of this exact expired version/fence. A paused launcher
+            # may have consumed all five ordinary delivery windows without ever
+            # observing the claim. Preserve those mappings; neither a scheduler
+            # retry nor an execution request can allocate the observer slot.
+            # Its own expiry is final for this fence, not an unbounded renewal.
+            return provision(
+                store, binding, identity, operation, generation,
+                allow_retry=allow_retry, retry=retry + 1, must_exist=not allow_retry,
+                allow_observer=allow_observer,
+            )
         raise BootstrapRefusedError("domain dispatch expired")
     reference = "paid-domain:" + digest
     authority = {
