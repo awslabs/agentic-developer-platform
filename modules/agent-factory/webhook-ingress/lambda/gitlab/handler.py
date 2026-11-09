@@ -186,7 +186,10 @@ def _build_sqs_message(parsed_event, *, instance="", payload=None) -> dict[str, 
         event_id = attrs.get("id")
         if type(event_id) is not int or event_id < 1 or not attrs.get("created_at"):
             raise ValueError("GitLab event identity and creation time required")
-        now = datetime.fromisoformat(attrs["created_at"].replace("Z", "+00:00")).astimezone(UTC).isoformat()
+        created = datetime.fromisoformat(attrs["created_at"].replace(" UTC", "+00:00").replace("Z", "+00:00"))
+        if created.tzinfo is None:
+            raise ValueError("GitLab event timestamp needs a timezone")
+        now = created.astimezone(UTC).isoformat()
         webhook_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{instance}#{parsed_event.project_id}:{payload['object_kind']}:{event_id}"))
 
     return {

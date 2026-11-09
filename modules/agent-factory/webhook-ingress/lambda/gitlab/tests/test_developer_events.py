@@ -36,3 +36,10 @@ def test_issue_open_mentions_work_and_edits_bots_and_partial_names_do_not():
     assert parse_event(payload).is_actionable
     payload["object_attributes"]["action"] = "update"
     assert not parse_event(payload).is_actionable
+
+
+def test_gitlab_native_utc_timestamp_spelling_is_supported():
+    payload = event()
+    payload["object_attributes"]["created_at"] = "2026-11-09 21:00:00 UTC"
+    value = _build_sqs_message(parse_event(payload), instance="https://adp.example/gitlab", payload=payload)
+    assert value["arrived_at"] == "2026-11-09T21:00:00+00:00"
