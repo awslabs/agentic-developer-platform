@@ -1,0 +1,76 @@
+name: GitLab Fixture Runner Registration
+run-name: GitLab fixture registration ${{ inputs.qualification_run_id }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_revision:
+        description: 'Exact reviewed main commit'
+        required: true
+        type: string
+      account_id:
+        description: 'Exact target account'
+        required: true
+        type: string
+      qualification_run_id:
+        description: 'Retained fixture run UUID'
+        required: true
+        type: string
+      config_sha256:
+        description: 'Reviewed protected registration configuration digest'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gitlab-runners-${{ inputs.account_id }}-dev
+  cancel-in-progress: false
+
+jobs:
+  stage:
+    if: github.ref == 'refs/heads/main'
+    timeout-minutes: 10
+    runs-on: arc-runner-org
+    environment: adp-gitlab-deploy-dev
+    permissions:
+      id-token: write
+      contents: read
+    env:
+      ACCOUNT_ID: ${{ inputs.account_id }}
+      AWS_REGION: ${{ vars.ADP_DEPLOY_REGION }}
+      EXPECTED_ROLE: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
+      SOURCE_REVISION: ${{ inputs.source_revision }}
+      QUALIFICATION_RUN_ID: ${{ inputs.qualification_run_id }}
+      FIXTURE_CONFIG_SHA256: ${{ inputs.config_sha256 }}
+      FIXTURE_REGISTRATION_CONFIG: ${{ vars.GITLAB_QUALIFICATION_REGISTRATION_JSON }}
+    steps:
+      - name: Bind reviewed main source before authentication
+        env:
+          DISPATCH_REVISION: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_REVISION" =~ ^[0-9a-f]{40}$ ]]
+          test "$DISPATCH_REVISION" = "$SOURCE_REVISION"
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Validate exact protected fixture inputs
+        run: python3 modules/source-control/gitlab/scripts/registration_fixtures.py validate
+      - uses: ./.github/actions/trusted-deployment
+        with:
+          role_arn: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
+          region: ${{ vars.ADP_DEPLOY_REGION }}
+          duration_seconds: '900'
+      - name: Install registration dependencies
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/gitlab-fixture-venv"
+          "$RUNNER_TEMP/gitlab-fixture-venv/bin/pip" install --quiet ./modules/gateway boto3
+          echo "$RUNNER_TEMP/gitlab-fixture-venv/bin" >> "$GITHUB_PATH"
+      - name: Stage both owned runners with admissions paused
+        run: python3 modules/source-control/gitlab/scripts/registration_fixtures.py stage
+      - name: Remove temporary dependencies
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/gitlab-fixture-venv"
