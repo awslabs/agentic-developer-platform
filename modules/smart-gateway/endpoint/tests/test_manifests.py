@@ -41,6 +41,35 @@ def test_image_bakes_weights_and_starts_cuda_serve():
     assert 'CMD ["--host", "0.0.0.0", "--port", "8000"]' in image
 
 
+def test_image_patches_cuda_forward_to_fp16_autocast():
+    """Von's _get_model keeps weights in fp32; this wraps the loaded model's
+    forward in fp16 autocast on CUDA, cutting GPU latency roughly 3x with no
+    change to the predicted choice (measured against the real weights -- see
+    README.md). Patched at build time, not via a runtime sitecustomize.py,
+    because the OTel Python auto-instrumentation this pod's mutating webhook
+    injects also claims a PYTHONPATH entry ahead of site-packages.
+    """
+    image = (MODULE / "Dockerfile.gpu").read_text()
+    assert "COPY patch_fp16_autocast.py /tmp/patch_fp16_autocast.py" in image
+    # Must run after the install (needs the installed package on disk) and
+    # before anything that uses the model (there is nothing else here yet,
+    # but order still matters for future edits).
+    install_idx = image.index("uv pip install --system --requirement /tmp/requirements.gpu.txt")
+    patch_idx = image.index("python3 /tmp/patch_fp16_autocast.py")
+    assert install_idx < patch_idx
+
+    patch = (MODULE / "patch_fp16_autocast.py").read_text()
+    assert "von/backends/option_marker_backend.py" in patch
+    assert 'ANCHOR = "                model = model.to(self.device).eval()\\n"' in patch
+    assert "torch.autocast" in patch
+    assert "torch.float16" in patch
+    assert "self.device" in patch and "== " in patch and "cuda" in patch
+    # Fails the build loudly rather than silently shipping an unpatched image
+    # if a future von-sdk upgrade changes this anchor line.
+    assert "occurrences != 1" in patch
+    assert "raise SystemExit" in patch
+
+
 def test_image_dependencies_resolve_for_python312_linux_amd64(tmp_path):
     result = subprocess.run(
         [
