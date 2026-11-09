@@ -47,7 +47,7 @@ def parse_event(payload: dict[str, Any]) -> ParsedGitLabEvent:
     if kind not in {"note", "issue"}:
         reason = f"unsupported object_kind: {kind}"
     elif kind == "note" and attrs.get("noteable_type") != "Issue":
-        reason = f"note on {attrs.get("noteable_type")}, not Issue"
+        reason = f"note on {attrs.get('noteable_type')}, not Issue"
     elif kind == "note" and attrs.get("action", "create") != "create":
         reason = "not a new note"
     elif kind == "issue" and attrs.get("action") != "open":
