@@ -363,7 +363,9 @@ class TestDropIncompatibleLegacyThinking:
         assert drop_incompatible_legacy_thinking(BODY, SONNET5_BEDROCK_ID) is BODY
 
 
-async def test_tier_swap_to_adaptive_thinking_model_drops_legacy_thinking_block(monkeypatch, enabled_classification, mock_pool_service, token_context):
+async def test_tier_swap_to_adaptive_thinking_model_drops_legacy_thinking_block(
+    monkeypatch, enabled_classification, mock_pool_service, token_context
+):
     """#9710-latency: a caller explicitly addressing claude-haiku-4-5 with a
     legacy thinking block built for haiku gets classified up to sonnet5 for a
     hard task; Bedrock rejects thinking.type=="enabled" for that model
@@ -372,9 +374,8 @@ async def test_tier_swap_to_adaptive_thinking_model_drops_legacy_thinking_block(
     """
     service_module = enabled_classification
     async_client = httpx.AsyncClient
-    monkeypatch.setattr(
-        service_module.httpx, "AsyncClient", lambda **kwargs: async_client(transport=httpx.MockTransport(lambda request: httpx.Response(200, json=von_response("sonnet"))), **kwargs)
-    )
+    sonnet_transport = httpx.MockTransport(lambda request: httpx.Response(200, json=von_response("sonnet")))
+    monkeypatch.setattr(service_module.httpx, "AsyncClient", lambda **kwargs: async_client(transport=sonnet_transport, **kwargs))
     proxy = ProxyService(pool_service=mock_pool_service)
     proxy._invoke_bedrock_response = AsyncMock(return_value={"content": []})
 
@@ -427,9 +428,7 @@ REAL_SHAPE_REMINDER_BLOCKS = [
     + "\n</system-reminder>",
     "<system-reminder>\n<total_tokens>15000000 tokens left</total_tokens>\n</system-reminder>",
     "<system-reminder>\nToday's date is 2026-11-09.\n</system-reminder>",
-    "<system-reminder>\nAttribution for git commits and pull requests you create from here on "
-    + ("(see rules) " * 40)
-    + "\n</system-reminder>",
+    "<system-reminder>\nAttribution for git commits and pull requests you create from here on " + ("(see rules) " * 40) + "\n</system-reminder>",
 ]
 REAL_TASK_TEXT = (
     "Design and implement a thread-safe LRU cache with per-key locking that supports concurrent "
@@ -442,8 +441,7 @@ REAL_SHAPE_CLI_BODY = {
     "messages": [
         {
             "role": "user",
-            "content": [{"type": "text", "text": block} for block in REAL_SHAPE_REMINDER_BLOCKS]
-            + [{"type": "text", "text": REAL_TASK_TEXT}],
+            "content": [{"type": "text", "text": block} for block in REAL_SHAPE_REMINDER_BLOCKS] + [{"type": "text", "text": REAL_TASK_TEXT}],
         }
     ],
 }
@@ -475,9 +473,7 @@ class TestStripSystemReminders:
         assert strip_system_reminders(joined) == REAL_TASK_TEXT
 
 
-async def test_real_shaped_cli_turn_classifies_on_the_task_not_the_wrapper(
-    monkeypatch, enabled_classification, mock_pool_service, token_context
-):
+async def test_real_shaped_cli_turn_classifies_on_the_task_not_the_wrapper(monkeypatch, enabled_classification, mock_pool_service, token_context):
     """#9710-latency: a real logged Claude Code request from this gateway had
     the caller's actual task as the last of 9 text blocks, after 10,930
     characters of `<system-reminder>` boilerplate -- well past the classifier's
