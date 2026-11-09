@@ -271,6 +271,11 @@ ARG CODEX_VERSION=0.157.0
 RUN npm install -g "@openai/codex@${CODEX_VERSION}" && \
     codex --version
 
+# Shell-only tool sessions still require the standard patch command. Delegate
+# to the same pinned Codex engine instead of maintaining a second diff parser.
+COPY modules/agent-factory/agent-worker-image/apply-patch-wrapper /usr/local/bin/apply_patch
+RUN chmod 0755 /usr/local/bin/apply_patch
+
 # Retain the reviewed GitHub CLI release, rebuilt with the patched Go toolchain.
 COPY --from=go-security /bin/gh /usr/local/bin/gh
 COPY --from=go-security /licenses/gh/ /usr/local/share/licenses/gh/
@@ -467,6 +472,10 @@ ENV PYTHONPATH="/app:${PYTHONPATH}"
 # Bind-mounted tests and temporary compiled probes stay out of the image.
 RUN --mount=type=bind,source=modules/agent-factory/agent-worker-image/tests,target=/app/tests,readonly \
     python3 -B -m unittest discover -s /app/tests -p test_task_network_exec.py -v
+
+RUN --network=none \
+    --mount=type=bind,source=modules/agent-factory/agent-worker-image/tests/container/apply-patch-runtime.sh,target=/tmp/apply-patch-runtime.sh,readonly \
+    sh /tmp/apply-patch-runtime.sh
 
 # Codex v2 gateway cutover (#2713): the custom `adp-gateway` provider in
 # codex-config.toml declares env_key=ADP_GATEWAY_PLACEHOLDER_KEY. Codex 0.142.5
