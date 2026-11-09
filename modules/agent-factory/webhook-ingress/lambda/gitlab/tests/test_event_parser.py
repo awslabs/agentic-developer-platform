@@ -195,22 +195,7 @@ class TestNoteEventWithoutMention:
 
         result = parse_event(payload)
 
-        # @agentsmith matches MENTION_PATTERN as @agent with suffix "smith"
-        # This is by design - the regex matches @agent followed by optional -suffix
-        # @agentsmith has no hyphen separator so it won't match the pattern
-        # Actually let's verify: pattern is @agent(?:-([a-zA-Z0-9_-]+))?
-        # @agentsmith - "agent" is followed by "smith" without hyphen
-        # The regex matches "@agent" as a word boundary isn't enforced...
-        # But the pattern requires either end or "-" after "agent"
-        # "@agentsmith" - after "@agent" the next char is "s" not "-" or end
-        # So the optional group doesn't match, but "@agent" still matches
-        # We need a word boundary. Let's check what actually happens:
-        # re.search(r"@agent(?:-([a-zA-Z0-9_-]+))?", "@agentsmith")
-        # This WILL match "@agent" (the optional group is... optional)
-        # So @agentsmith WILL trigger. This is documented behavior per the issue.
-        # The issue says "check for @agent mention pattern" - partial match is fine.
-        assert result.is_actionable is True
-        assert result.mention_target == "agent"
+        assert result.is_actionable is False
 
 
 class TestNonNoteEvents:
@@ -262,7 +247,7 @@ class TestNonNoteEvents:
         result = parse_event(payload)
 
         assert result.is_actionable is False
-        assert "unsupported object_kind: issue" in result.reason
+        assert "not a newly opened issue" in result.reason
 
     def test_pipeline_event_ignored(self):
         """Pipeline events are not actionable."""

@@ -134,6 +134,13 @@ class AgentRuntime:
 
             await validate_paid_execution(record, grant, store=self.store)
             return None
+        if grant.authority.kind == "gitlab_event":
+            from src.agentauth.gitlab_execution import validate_execution
+            from src.shared.database import get_session_factory
+            execution = await run_in_threadpool(self.store._read, f"TENANT#{record.tenant_id}", f"EXEC#{record.invocation_id}")
+            async with get_session_factory()() as session:
+                await validate_execution(session, execution or {}, grant)
+            return None
         if grant.authority.kind in {AUTHORITY_GITHUB_EVENT, AUTHORITY_SERVICE_POLICY}:
             return None
         if grant.authority.kind not in {AUTHORITY_GATE_DECISION, AUTHORITY_REPLAN_REQUEST}:

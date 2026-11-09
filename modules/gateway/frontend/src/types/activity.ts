@@ -56,7 +56,7 @@ export type InvocationStatus =
 export type LivenessVerdict = 'live' | 'unverifiable' | 'exited';
 
 /** Channel through which the invocation was triggered. */
-export type InvocationChannel = 'github' | 'slack' | 'api' | 'manual' | 'tool';
+export type InvocationChannel = 'github' | 'gitlab' | 'slack' | 'api' | 'manual' | 'tool';
 
 /** How the invocation was triggered (Phase 6 lineage). */
 export type TriggerKind = 'human' | 'agent' | 'bot';
@@ -79,6 +79,8 @@ export interface InvocationItem {
   topic: string | null;
   summary: string | null;
   source_url: string | null;
+  product_id?: string | null;
+  project_id?: string | null;
   repo: string | null;
   issue_number: number | null;
   invoked_at: string;

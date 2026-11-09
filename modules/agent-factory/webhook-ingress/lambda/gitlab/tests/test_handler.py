@@ -1,5 +1,6 @@
 """Tests for GitLab webhook handler."""
 
+from datetime import UTC, datetime
 import json
 import os
 import sys
@@ -55,6 +56,7 @@ def _sample_note_payload(
         "issue": {"iid": issue_iid},
         "object_attributes": {
             "id": note_id,
+            "created_at": datetime.now(UTC).isoformat(),
             "note": note,
             "noteable_type": "Issue",
         },

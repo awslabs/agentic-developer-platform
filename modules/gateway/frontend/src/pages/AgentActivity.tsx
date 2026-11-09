@@ -372,6 +372,7 @@ const STATUS_OPTIONS = [
 const CHANNEL_OPTIONS = [
   { value: '', label: 'All sources' },
   { value: 'github', label: 'GitHub' },
+  { value: 'gitlab', label: 'GitLab' },
   { value: 'slack', label: 'Slack' },
   { value: 'api', label: 'API' },
   { value: 'manual', label: 'Manual' },

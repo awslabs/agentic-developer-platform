@@ -177,12 +177,21 @@ class GitlabAdmin:
         if verified != desired:
             raise ProvisioningError("membership_not_verified")
 
-    async def project_boundaries(self, group_id):
+    async def project_boundaries(self, group_id, managed_bots=None):
         # Product members inherit access from the subgroup. Remove unmanaged direct
         # project grants and group shares, which would otherwise survive offboarding.
         for project in await self.pages(f"groups/{group_id}/projects", include_subgroups="true", with_shared="false"):
             await self.request("PUT", f"projects/{project['id']}", json={"visibility": "private"})
-            await self.memberships("projects", project["id"], {})
+            desired = {}
+            bot = (managed_bots or {}).get(project["id"])
+            if bot:
+                if project.get("path_with_namespace") != bot["repo"]:
+                    raise ProvisioningError("developer_project_identity_changed")
+                user = await self.request("GET", f"users/{bot['user_id']}")
+                if user.get("is_admin") or not (user.get("bot") is True or user.get("user_type") == "project_bot"):
+                    raise ProvisioningError("developer_bot_identity_not_verified")
+                desired[bot["user_id"]] = 30
+            await self.memberships("projects", project["id"], desired)
             # The group project listing can omit details under API optimizations.
             details = await self.request("GET", f"projects/{project['id']}")
             for share in details.get("shared_with_groups", []):

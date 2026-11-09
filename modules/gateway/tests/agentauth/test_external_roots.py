@@ -121,7 +121,7 @@ async def post(client, document, token=None):
     )
 
 
-@pytest.mark.parametrize("source", ["chat", "gitlab"])
+@pytest.mark.parametrize("source", ["chat"])
 async def test_root_is_canonical_protected_and_immutable_before_publication(root_client, store, db_session, source):
     document = body(source)
     response = await post(root_client, document)
@@ -338,7 +338,7 @@ async def test_chat_root_refuses_an_ambiguous_subject_even_when_both_are_members
     assert store._read("INVOCATION#root-a", "DISPATCH") is None
 
 
-async def test_gitlab_root_still_requires_an_org_local_verified_identity(root_client, store, db_session):
+async def test_gitlab_identity_alone_cannot_authorize_a_product_developer(root_client, store, db_session):
     # Tenant membership alone never admits a GitLab subject; the verified
     # identity link must belong to a human of the bound tenant.
     db_session.add_all(
@@ -361,8 +361,8 @@ async def test_gitlab_root_still_requires_an_org_local_verified_identity(root_cl
     assert (await post(root_client, body("gitlab", subject="77"))).status_code == 403
     assert store._read("INVOCATION#root-a", "DISPATCH") is None
     accepted = await post(root_client, body("gitlab"))
-    assert accepted.status_code == 200, accepted.text
-    assert accepted.json()["envelope"]["correlation"]["root_human_id"] == "human"
+    assert accepted.status_code == 403
+    assert store._read("INVOCATION#root-a", "DISPATCH") is None
 
 
 @pytest.mark.parametrize("subject", ["other-sub", "bot-sub", "unknown"])
@@ -404,7 +404,7 @@ async def test_producer_proof_is_not_replayable_with_a_changed_request(root_clie
     assert store._read("INVOCATION#root-a", "DISPATCH") is None
 
 
-@pytest.mark.parametrize("source", ["chat", "gitlab"])
+@pytest.mark.parametrize("source", ["chat"])
 async def test_external_root_freezes_persona_mapping_before_publication(root_client, store, db_session, source):
     from src.agentauth.model_policy import parse_snapshot, resolve_decision
     from src.shared.models.persona_models import PersonaModelPolicySetting, PersonaModelPreference

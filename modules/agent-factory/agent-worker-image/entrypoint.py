@@ -1114,6 +1114,87 @@ def _upload_transcript_to_s3(
 # ---------------------------------------------------------------------------
 
 
+def _run_gitlab_developer(envelope, queue_url, region, receipt_handle, task_heartbeat=None):
+    """Native SDK execution, using the same authority/control/activity as GitHub."""
+    import tempfile
+    from lib.run_identity import bootstrap_run_identity
+    from lib.status_gateway_client import post_self
+    from lib.gitlab_checkout import prepare
+    from lib.agent_process import run_agent
+    from adp_trigger.transport_identity import preserve_worker_identity
+
+    if not _protected_worker() or envelope.get("persona") != "agent-codex-developer":
+        raise RuntimeError("GitLab development requires protected Codex developer dispatch")
+    message_id, arrived_at = envelope["message_id"], envelope["arrived_at"]
+    tenant = envelope["tenant_id"]
+    identity = bootstrap_run_identity(envelope)
+    if identity is None:
+        raise RuntimeError("GitLab run authority unavailable")
+    os.environ.update(ADP_MESSAGE_ID=message_id, ADP_TENANT_ID=tenant, TENANT_ID=tenant,
+                      ADP_CORRELATION_ID=message_id, ADP_ROOT_HUMAN_ID=envelope["correlation"]["root_human_id"],
+                      ADP_IS_HUMAN_ROOTED="true", ADP_CHAIN_DEPTH="0")
+    proxy, registered = None, False
+    heartbeat = task_heartbeat or VisibilityHeartbeat(queue_url, region, receipt_handle)
+    if task_heartbeat is None:
+        heartbeat.start()
+    status, summary, rc = "failed", "GitLab developer did not complete", 1
+    try:
+        with tempfile.TemporaryDirectory(prefix="adp-gitlab-") as directory:
+            session = post_self("/gitlab/session", {})
+            env = prepare(session, envelope, WORK_DIR, directory)
+            session.pop("token", None)
+            preserve_worker_identity(env)
+            # The run has no AWS deployment assignment. Retain only the dedicated
+            # transport identity used by proxy/status, not AWS shell credentials.
+            for key in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_ROLE_ARN",
+                        "AWS_WEB_IDENTITY_TOKEN_FILE", "AWS_PROFILE", "AWS_CONFIG_FILE", "AWS_SHARED_CREDENTIALS_FILE"):
+                env.pop(key, None)
+            _stage_personas_and_skills()
+            if not update_invocation_status(message_id, arrived_at, "in_progress", run_id=os.environ.get("JOB_NAME", os.environ.get("HOSTNAME", ""))):
+                raise RuntimeError("GitLab Activity start was not recorded")
+            registered = _setup_agent_control(env, message_id, arrived_at)
+            proxy = _start_sigv4_proxy(env, tenant)
+            if proxy is None:
+                raise RuntimeError("Model gateway proxy unavailable")
+            env["ADP_REQUIRE_IMPLEMENTATION_PROGRESS"] = "true"
+            # Root authority is two hours; reserve time for publication and cleanup.
+            env["CODEX_DEVELOPER_TURN_TIMEOUT_MS"] = str(100 * 60 * 1000)
+            result = run_agent(worker_command("agent-codex-developer"), cwd=WORK_DIR, env=env, timeout=110 * 60)
+            _record_session_id(message_id, arrived_at)
+            meta = _read_result_metadata() or {}
+            _, transcript = _read_run_reports()
+            key = _upload_transcript_to_s3(_with_worker_exit_observation(transcript, result.returncode),
+                                          envelope["source_ref"]["repo"], envelope["source_ref"]["issue"],
+                                          message_id, arrived_at, envelope["persona"])
+            if key:
+                update_invocation_status(message_id, arrived_at, "in_progress", transcript_key=key)
+            complete = result.returncode == 0 and meta.get("completion") == "complete" and bool(meta.get("pr_url"))
+            if complete:
+                status, summary, rc = "complete", f"Implementation and tests completed. Merge request: {meta['pr_url']}", 0
+            else:
+                summary = "GitLab developer stopped before a verified complete merge request; see transcript and issue update."
+    except Exception as error:
+        # Keep HTTP/provider bodies and credential values out of worker logs.
+        from lib.run_identity import RunIdentityError
+        from lib.status_gateway_client import StatusGatewayError
+        detail = str(error) if isinstance(error, (RuntimeError, RunIdentityError, StatusGatewayError)) else type(error).__name__
+        logger.error("GitLab developer failed: %s", detail)
+        summary = f"GitLab developer failed: {detail}"
+    finally:
+        if proxy is not None:
+            _stop_sigv4_proxy(proxy)
+        _teardown_agent_control(message_id, arrived_at, registered)
+        heartbeat.stop()
+    aborted = _resolve_abort_outcome(message_id, registered)
+    if aborted is not None:
+        status, summary, rc = "aborted", "GitLab developer aborted by its operator", 0
+    recorded = update_invocation_status(message_id, arrived_at, status, summary=summary)
+    if recorded:
+        _delete_message(queue_url, region, receipt_handle)
+    identity.close()
+    return rc if recorded else 1
+
+
 def _handle_gitlab_mention(
     envelope: dict,
     queue_url: str,
@@ -1715,6 +1796,8 @@ def _main(*, task_heartbeat: VisibilityHeartbeat | None = None) -> int:
             1, "parse_envelope", tenant_id=tenant_id, persona=persona, repo=repo, issue=issue
         )
         bootstrap_log.close()
+        if envelope.get("product_id"):
+            return _run_gitlab_developer(envelope, queue_url, region, receipt_handle, task_heartbeat)
         return _handle_gitlab_mention(envelope, queue_url, region, receipt_handle)
 
     # Issue #2336: Defense-in-depth — if installation_id is 0/None/"0", the
