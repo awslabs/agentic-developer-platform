@@ -307,3 +307,58 @@ def test_revision_must_remain_stable_after_success(setup):
     lambdas.get_function_configuration = changed
     with pytest.raises(AssertionError, match="Concurrent revision change after completion"):
         run()
+
+
+def test_configuration_failure_records_fields_without_values(setup):
+    path, _, lambdas, run = setup
+    original = lambdas.get_function_configuration
+
+    def changed(**kwargs):
+        result = original(**kwargs)
+        result["Environment"] = {"Variables": {"SECRET": "after-secret" if lambdas.calls else "before-secret"}}
+        return result
+
+    lambdas.get_function_configuration = changed
+    with pytest.raises(AssertionError, match="Configuration drift"):
+        run()
+    raw = (path / "receipt.json").read_text()
+    operation = json.loads(raw)["receipt"]["operations"][0]
+    assert operation["changed_configuration_fields"] == ["Environment"]
+    assert "before-secret" not in raw and "after-secret" not in raw
+    assert len(lambdas.calls) == 1
+
+
+def test_unreadable_environment_stops_before_lambda_write(setup):
+    path, _, lambdas, run = setup
+    original = lambdas.get_function_configuration
+
+    def unreadable(**kwargs):
+        return {**original(**kwargs), "Environment": {"Error": {"ErrorCode": "AccessDeniedException", "Message": "private diagnostic"}}}
+
+    lambdas.get_function_configuration = unreadable
+    with pytest.raises(AssertionError, match="environment is unreadable"):
+        run()
+    assert not lambdas.calls
+    raw = (path / "receipt.json").read_text()
+    assert "AccessDeniedException" in raw and "private diagnostic" not in raw
+
+
+def test_selection_preserves_exact_committed_target():
+    gitlab = {**MANIFEST["targets"][0], "artifact": "gitlab.zip", "function_arn": FUNCTION + "-gitlab"}
+    manifest = {**MANIFEST, "targets": [*MANIFEST["targets"], gitlab]}
+    selected = driver.select_targets(manifest, "gitlab")
+    assert selected["targets"] == [gitlab]
+    assert len(manifest["targets"]) == 2
+    assert driver.select_targets(manifest, "all") == manifest
+    with pytest.raises(AssertionError, match="Unadmitted"):
+        driver.select_targets(manifest, "other")
+    with pytest.raises(AssertionError, match="one committed"):
+        driver.select_targets(MANIFEST, "gitlab")
+
+
+def test_target_selection_cannot_replay_a_source_journal(setup):
+    _, _, lambdas, run = setup
+    run(driver.select_targets(MANIFEST, "github"))
+    with pytest.raises(AssertionError, match="Already claimed"):
+        run(driver.select_targets(MANIFEST, "all"))
+    assert len(lambdas.calls) == 1

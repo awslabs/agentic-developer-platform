@@ -1,7 +1,17 @@
 name: Webhook Code Deploy
 on:
   workflow_dispatch:
+    inputs:
+      target:
+        description: Committed webhook target to deploy
+        type: choice
+        options: [all, github, gitlab]
+        default: all
   workflow_call:
+    inputs:
+      target:
+        type: string
+        default: all
 permissions:
   contents: read
   id-token: write
@@ -55,11 +65,14 @@ jobs:
           region: us-east-1
       - name: Deploy exact admitted archives once
         shell: bash
+        env:
+          WEBHOOK_TARGET: ${{ inputs.target || 'all' }}
         run: |
           python3 "$CLEAN_SOURCE/platform/automation-infra/deploy-webhook-code.py" \
             --manifest "$CLEAN_SOURCE/platform/automation-infra/webhook-code-manifest.json" \
             --artifacts "$CLEAN_SOURCE/modules/agent-factory/webhook-ingress/dist" \
-            --receipt "$RECEIPT"
+            --receipt "$RECEIPT" \
+            --target "$WEBHOOK_TARGET"
       - name: Preserve local intent and evidence
         if: always()
         uses: ./.github/actions/upload-ci-evidence-s3

@@ -117,7 +117,7 @@ def archive(path):
     return body, base64.b64encode(hashlib.sha256(body).digest()).decode()
 
 
-def configuration_digest(configuration):
+def stable_configuration(configuration):
     # Lambda changes RevisionId as an asynchronous code update settles. Compare
     # the actual configuration instead of treating its transient revision as a
     # permanent lock. RuntimeVersionConfig is AWS-selected for code updates.
@@ -127,7 +127,32 @@ def configuration_digest(configuration):
         "State", "StateReason", "StateReasonCode", "RuntimeVersionConfig",
         "ResponseMetadata",  # SDK request IDs/headers are transport metadata.
     }
-    return hashlib.sha256(encode({k: v for k, v in configuration.items() if k not in volatile})).hexdigest()
+    return {k: v for k, v in configuration.items() if k not in volatile}
+
+
+def configuration_digest(configuration):
+    return hashlib.sha256(encode(stable_configuration(configuration))).hexdigest()
+
+
+def configuration_evidence(configuration):
+    # Hash whole fields, including Environment: never persist credential values
+    # or individual low-entropy environment values in the deployment journal.
+    return {
+        key: hashlib.sha256(encode(value)).hexdigest()
+        for key, value in stable_configuration(configuration).items()
+    }
+
+
+def select_targets(manifest, target):
+    validate_manifest(manifest)
+    if target == "all":
+        return manifest
+    if target not in {"github", "gitlab"}:
+        raise AssertionError("Unadmitted webhook target")
+    selected = [item for item in manifest["targets"] if item["artifact"] == target + ".zip"]
+    if len(selected) != 1:
+        raise AssertionError("Target must select one committed manifest entry")
+    return {**manifest, "targets": selected}
 
 
 def deploy(
@@ -186,6 +211,11 @@ def deploy(
         }
         expected_configuration = configuration_digest(current)
         operation["configuration_sha256"] = expected_configuration
+        operation["configuration_fields"] = configuration_evidence(current)
+        if current.get("Environment", {}).get("Error"):
+            operation["environment_error_code"] = current["Environment"]["Error"].get("ErrorCode")
+            journal.save()
+            raise AssertionError("Lambda environment is unreadable; reconcile access before update")
         operation["update_intent"] = True
         journal.save()
         # No Publish, alias change, role/configuration update, retry or fallback.
@@ -219,6 +249,13 @@ def deploy(
             ):
                 raise AssertionError("Code or role drift")
             if configuration_digest(final) != expected_configuration:
+                operation["observed_configuration_fields"] = configuration_evidence(final)
+                operation["changed_configuration_fields"] = sorted(
+                    key for key in operation["configuration_fields"].keys() | operation["observed_configuration_fields"].keys()
+                    if operation["configuration_fields"].get(key) != operation["observed_configuration_fields"].get(key)
+                )
+                operation["environment_error_code"] = final.get("Environment", {}).get("Error", {}).get("ErrorCode")
+                journal.save()
                 raise AssertionError("Configuration drift during code update")
             if not final.get("RevisionId"):
                 raise AssertionError("Missing settled revision")
@@ -263,9 +300,10 @@ def main():
     parser.add_argument("--manifest", required=True)
     parser.add_argument("--artifacts", required=True)
     parser.add_argument("--receipt", required=True)
+    parser.add_argument("--target", choices=("all", "github", "gitlab"), default="all")
     args = parser.parse_args()
     validate_execution_context(os.environ)
-    manifest = json.loads(Path(args.manifest).read_text())
+    manifest = select_targets(json.loads(Path(args.manifest).read_text()), args.target)
     validate_manifest(manifest)
     session = boto3.Session(region_name=manifest["region"])
     config = Config(
