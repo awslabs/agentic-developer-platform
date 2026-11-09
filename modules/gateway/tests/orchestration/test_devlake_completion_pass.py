@@ -15,7 +15,7 @@ from sqlalchemy import create_engine, select, text
 
 from src.orchestration import devlake_completion as completion
 from src.orchestration import devlake_completion_pass as service
-from src.orchestration import devlake_completion_routes as routes
+from src.orchestration import devlake_completion_service as routes
 from src.orchestration.compile import plan_hash as accepted_plan_hash
 from src.orchestration.proposal import LoopProposal
 from src.orchestration.repository_evaluation_diagnostics import ACTOR

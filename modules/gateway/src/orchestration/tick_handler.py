@@ -656,9 +656,9 @@ async def _run_locked(factory) -> TickReport:
         # publish, so this must remain after the engine transaction above.
         retirement_report = await run_retirement_alert_pass(factory)
 
-        from .devlake_completion_pass import run_completion_pass
-
         try:
+            from .devlake_completion_pass import run_completion_pass
+
             completion_report = await run_completion_pass(factory)
         except Exception:
             logger.exception("post-verdict completion: pass failed; engine decisions are committed")

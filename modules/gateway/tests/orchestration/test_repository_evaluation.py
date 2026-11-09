@@ -409,7 +409,7 @@ async def test_native_evaluation_uses_service_intent_without_execution(repositor
     import json
     from unittest.mock import AsyncMock
 
-    from src.orchestration import devlake_completion_routes as completion_routes
+    from src.orchestration import devlake_completion_service as completion_routes
     from src.orchestration.models import OrchestrationCompletionIntent, OrchestrationExecution
 
     ctx = repository_evaluation

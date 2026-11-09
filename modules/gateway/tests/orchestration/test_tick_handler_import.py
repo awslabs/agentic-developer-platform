@@ -44,6 +44,18 @@ def test_tick_handler_imports_without_token_secret():
     assert result.returncode == 0, f"tick_handler failed to import without BG_TOKEN_SECRET_KEY — the admin import cascade is back:\n{result.stderr}"
 
 
+def test_completion_pass_imports_without_web_auth():
+    """The tick's post-commit completion pass also runs without a web session."""
+    result = _import_in_scrubbed_subprocess("""
+import sys
+from src.orchestration.devlake_completion_pass import run_completion_pass
+assert callable(run_completion_pass)
+assert 'src.auth.middleware' not in sys.modules
+assert 'src.orchestration.devlake_completion_routes' not in sys.modules
+""")
+    assert result.returncode == 0, f"Post-verdict completion imported web authentication:\n{result.stderr}"
+
+
 def test_admin_submodule_imports_without_token_secret():
     """Importing one admin submodule must not drag in the auth stack."""
     result = _import_in_scrubbed_subprocess("from src.admin.access_control import AccessControl")

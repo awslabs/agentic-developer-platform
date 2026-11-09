@@ -19,7 +19,8 @@ from sqlalchemy.pool import NullPool
 
 from src.auth.dependencies import get_current_user
 from src.orchestration import devlake_completion as completion
-from src.orchestration import devlake_completion_routes as routes
+from src.orchestration import devlake_completion_routes as http_routes
+from src.orchestration import devlake_completion_service as routes
 from src.orchestration.compile import plan_hash as accepted_plan_hash
 from src.orchestration.models import OrchestrationAcceptedPlan, OrchestrationFlow, OrchestrationNode
 from src.orchestration.proposal import LoopProposal
@@ -731,10 +732,10 @@ async def test_protected_preview_checks_native_ledger_and_original_44_with_scope
         monkeypatch.setattr(provider, "token", AsyncMock(return_value="controlled-test-token"))
         monkeypatch.setattr(routes, "RepositoryEvidenceProvider", lambda: provider)
         monkeypatch.setattr(routes, "resolve_installation_id", AsyncMock(return_value=101))
-        monkeypatch.setattr(routes.AccessControl, "check_permission", AsyncMock(return_value=None))
+        monkeypatch.setattr(http_routes.AccessControl, "check_permission", AsyncMock(return_value=None))
         user = SimpleNamespace(org_id="tenant")
         app = FastAPI()
-        app.include_router(routes.router, prefix="/orchestration")
+        app.include_router(http_routes.router, prefix="/orchestration")
         app.dependency_overrides[get_current_user] = lambda: user
         app.dependency_overrides[get_db] = lambda: session
         body = {"node_id": "node", "decision_id": "decision", "plan_hash": plan.plan_hash, "selected": selected}

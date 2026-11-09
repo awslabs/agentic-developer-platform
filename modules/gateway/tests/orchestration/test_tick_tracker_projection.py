@@ -844,7 +844,10 @@ async def test_the_tick_never_projects_an_unapproved_flow(session_factory, provi
     assert projection.success is True
 
 
-async def test_completion_service_runs_only_after_commit_and_cannot_undo_engine_state(session_factory, provider, monkeypatch):
+@pytest.mark.parametrize("failure_phase", ["import", "run"])
+async def test_completion_service_runs_only_after_commit_and_cannot_undo_engine_state(session_factory, provider, monkeypatch, failure_phase):
+    import builtins
+
     from src.orchestration import devlake_completion_pass
 
     ids = await _seed(session_factory, states=[NodeState.RUNNING.value])
@@ -861,7 +864,18 @@ async def test_completion_service_runs_only_after_commit_and_cannot_undo_engine_
         raise RuntimeError("post-verdict transport unavailable")
 
     monkeypatch.setattr(AsyncSession, "commit", record_commit)
-    monkeypatch.setattr(devlake_completion_pass, "run_completion_pass", failed_completion)
+    if failure_phase == "import":
+        original_import = builtins.__import__
+
+        def failed_import(name, *args, **kwargs):
+            if name == "devlake_completion_pass":
+                assert committed
+                raise ImportError("post-verdict module unavailable")
+            return original_import(name, *args, **kwargs)
+
+        monkeypatch.setattr(builtins, "__import__", failed_import)
+    else:
+        monkeypatch.setattr(devlake_completion_pass, "run_completion_pass", failed_completion)
     report = await tick_handler_module._run()
     assert report.completion_report == {"completed": 0, "errors": 1}
     assert set(ids) == set((await _states(session_factory)).keys())
