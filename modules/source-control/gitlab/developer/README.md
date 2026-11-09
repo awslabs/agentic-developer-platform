@@ -40,6 +40,13 @@ registration or retiring the Product removes its direct project membership.
    gateway's existing SSM-derived `ADP_MODEL_ROOT_BINDINGS` configuration.
    Enable `gitlab_project_registry_enabled` in the complete webhook stack inputs
    and deploy its configuration; preserve the existing legacy registry token.
+   For an existing installation whose whole webhook infrastructure rollout is
+   held, separately authorized scoped GitLab maintenance can use
+   `configure-ingress.py --config CONFIG --plan PLAN`, inspect the exact plan,
+   then repeat with `--apply` from clean merged source. It changes only the three
+   GitLab admission variables with a revision precondition and verifies all other
+   Lambda configuration and code remain intact. Reconcile the original Terraform
+   backend afterward; the whole-module hold remains in force.
 5. Run the same setup command with `--activate` to configure only the selected
    project's issue/note webhook. Allow up to 60 seconds for ingress secret cache
    refresh. The receipt contains identity/expiry information but no credentials.
