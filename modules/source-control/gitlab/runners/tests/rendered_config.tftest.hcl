@@ -130,6 +130,21 @@ run "render_production_manager" {
   }
 }
 
+run "qualification_managers_use_their_own_cache_bucket" {
+  command = plan
+  variables {
+    qualification_run_id = "4ed14edc-f4c3-4e42-b0e7-bc61466ab27f"
+  }
+  assert {
+    condition = alltrue([
+      for group_id in ["42", "43"] :
+      strcontains(yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/configmap.yaml"])).data["config.template.toml"], "BucketName = \"adp-test-gitlab-runners-123456789012-q-4ed14edcf4c34e42\"") &&
+      !strcontains(yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/configmap.yaml"])).data["config.template.toml"], "BucketName = \"adp-test-gitlab-runners-123456789012\"")
+    ])
+    error_message = "Qualification managers must address the separate run-owned cache bucket authorized by their policies."
+  }
+}
+
 override_data {
   target = data.aws_network_interface.endpoint["42/gitlab"]
   values = { private_ip = "10.0.0.10", subnet_id = "subnet-0123456789abcdef0", description = "ELB app/adp-test-gitlab-alb/0123456789abcdef", security_groups = ["sg-0123456789abcdef1"] }

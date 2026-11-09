@@ -169,7 +169,7 @@ locals {
           group_id     = group_id
           aws_region   = var.aws_region
           asg_name     = "adp-${var.environment}-gitlab-job-${group_id}"
-          cache_bucket = "adp-${var.environment}-gitlab-runners-${data.aws_caller_identity.current.account_id}"
+          cache_bucket = aws_s3_bucket.cache.bucket
           image        = var.job_image_digest
           helper_image = try(local.release_lock.helper_image, "")
           gitlab_host  = local.private_gitlab_hostname
