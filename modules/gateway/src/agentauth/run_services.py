@@ -137,3 +137,24 @@ async def own_marker(body: OwnRunRequest, request: Request, runtime: AgentRuntim
     if not isinstance(key, str) or not key or len(key.encode("utf-8")) > 8192:
         raise HTTPException(503, "marker signing unavailable")
     return JSONResponse(identity.signed_fields(key), headers={"Cache-Control": "no-store"})
+
+
+@router.post("/gitlab/session")
+async def own_gitlab_session(body: OwnRunRequest, request: Request, runtime: AgentRuntime = Depends(get_agent_runtime)) -> JSONResponse:
+    from src.agentauth.gitlab_execution import project_credential, validate_execution
+    from src.shared.database import get_session_factory
+
+    initial = await live_context(request, runtime)
+    record, grant = initial[2:]
+    if grant.authority.kind != "gitlab_event":
+        raise HTTPException(404, "not found")
+    execution = await run_in_threadpool(runtime.store._read, f"TENANT#{record.tenant_id}", f"EXEC#{record.invocation_id}")
+    try:
+        async with get_session_factory()() as db:
+            context = await validate_execution(db, execution or {}, grant)
+        credential = await run_in_threadpool(project_credential, context)
+        if (await live_context(request, runtime))[1:] != initial[1:]:
+            raise HTTPException(404, "not found")
+        return JSONResponse(credential, headers={"Cache-Control": "no-store"})
+    except BootstrapRefusedError:
+        raise HTTPException(403, "GitLab Product session refused") from None

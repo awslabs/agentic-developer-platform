@@ -223,7 +223,15 @@ def test_gitlab_registered_root_is_published_exactly_once_after_admission(
         "arrived_at": "2026-09-19T00:00:00Z",
         "source_ref": {"repo": "group/repo", "issue": 7},
     }
-    final = dict(envelope, tenant_id="canonical-tenant", persona="developer")
+    final = dict(
+        envelope,
+        tenant_id="canonical-tenant",
+        persona="agent-codex-developer",
+        payload={
+            "provider": "gitlab",
+            "source": {"instance": "https://gitlab.example", "project_id": 7},
+        },
+    )
     raw = json.dumps(final, sort_keys=True, separators=(",", ":"))
 
     def admit(received, **identity):

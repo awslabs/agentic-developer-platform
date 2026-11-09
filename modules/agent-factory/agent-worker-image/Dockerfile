@@ -410,6 +410,9 @@ COPY --chown=agent:agent modules/agent-factory/agent-worker-image/lib/ /app/lib/
 RUN printf '#!/bin/sh\nexec python3 -m lib.validation "$@"\n' > /usr/local/bin/adp-validate && \
     chmod +x /usr/local/bin/adp-validate
 
+# Bound GitLab repository operations for the shared native Codex developer.
+RUN printf '#!/bin/sh\nexec node /app/codex-reviewer/dist/gitlab-cli.js "$@"\n' > /usr/local/bin/adp-gitlab && chmod +x /usr/local/bin/adp-gitlab
+
 # Install adp-cred CLI (vault credential access for skills, #137).
 # /usr/local/bin/adp-cred is a small shell wrapper that execs the Python
 # package at /app/adp_cred/. No symlink; the package doesn't ship a

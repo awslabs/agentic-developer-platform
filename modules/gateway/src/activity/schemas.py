@@ -78,6 +78,8 @@ class InvocationItem(BaseModel):
     persona: str | None = None
     summary: str | None = None
     source_url: str | None = None
+    product_id: str | None = None
+    project_id: str | None = None
     repo: str | None = None
     issue_number: int | None = None
     correlation_id: str | None = None

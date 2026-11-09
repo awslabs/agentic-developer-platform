@@ -24,7 +24,7 @@ def _get_client():
     return _client
 
 
-def get_secret(secret_arn: str) -> str:
+def get_secret(secret_arn: str, *, refresh: bool = False) -> str:
     """Fetch a secret value from Secrets Manager, with in-memory caching.
 
     Args:
@@ -39,7 +39,7 @@ def get_secret(secret_arn: str) -> str:
     if not secret_arn:
         raise RuntimeError("secret_arn is empty — cannot fetch secret")
 
-    if secret_arn in _secrets_cache:
+    if not refresh and secret_arn in _secrets_cache:
         return _secrets_cache[secret_arn]
 
     try:

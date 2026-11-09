@@ -1,0 +1,152 @@
+"""Product-owned GitLab developer admission and live authorization.
+
+The deployment binds immutable provider/project IDs and a project Developer
+credential. Webhooks cannot select a tenant, Product, ADP Project or credential.
+Current Product/team membership is rechecked at bootstrap and every model call.
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+
+from sqlalchemy import select
+
+from src.agentauth.bootstrap import BootstrapRefusedError
+from src.agentauth.chat_authority import tenant_member_principal
+from src.gitlab.home_models import ProductGitlabHome
+from src.gitlab.homes import desired_members, home_view
+from src.products.models import Product, ProductProjectBinding, Project, ProjectRun
+
+
+async def resolve_product(db, binding, subject: str):
+    if not binding.product_id or not binding.adp_project_id or not binding.credential_secret_arn or binding.agent_user_id < 1:
+        raise BootstrapRefusedError("GitLab Product binding required")
+    product = await db.scalar(select(Product).where(Product.tenant_id == binding.tenant_id, Product.id == binding.product_id).with_for_update())
+    project = await db.get(Project, (binding.tenant_id, binding.adp_project_id), populate_existing=True)
+    relation = await db.scalar(
+        select(ProductProjectBinding).where(
+            ProductProjectBinding.tenant_id == binding.tenant_id,
+            ProductProjectBinding.product_id == binding.product_id,
+            ProductProjectBinding.project_id == binding.adp_project_id,
+            ProductProjectBinding.valid_to.is_(None),
+        )
+    )
+    if product is None or project is None or project.archived_at or relation is None:
+        raise BootstrapRefusedError("GitLab Product project unavailable")
+    view = await home_view(db, product, binding.instance)
+    home = await db.get(ProductGitlabHome, (binding.tenant_id, binding.product_id), populate_existing=True)
+    if view["status"] != "ready" or home is None or not binding.repo.startswith(home.full_path + "/"):
+        raise BootstrapRefusedError("GitLab Product home unavailable")
+    members = await desired_members(db, product)
+    matches = [
+        members[login]
+        for login, native in home.members.items()
+        if str(native) == subject and login in members and members[login]["access_level"] >= 30
+    ]
+    if len(matches) != 1:
+        raise BootstrapRefusedError("Current GitLab Product developer membership required")
+    human = await tenant_member_principal(db, binding.tenant_id, matches[0]["subject"])
+    return product, relation, human
+
+
+async def admit_product(db, binding, subject: str, envelope: dict) -> tuple[str, dict]:
+    product, relation, human = await resolve_product(db, binding, subject)
+    if envelope.get("persona") != "agent-codex-developer":
+        raise BootstrapRefusedError("GitLab Product requires the Codex developer persona")
+    source = envelope.get("source_ref", {})
+    issue = source.get("issue")
+    if source.get("repo") != binding.repo or type(issue) is not int or issue < 1:
+        raise BootstrapRefusedError("GitLab repository or issue binding mismatch")
+    invocation = envelope["message_id"]
+    attribution = dict(
+        product_id=product.id, project_id=relation.project_id, owner_user_id=human.id, relationship_revision=relation.relationship_revision
+    )
+    existing = await db.get(ProjectRun, (binding.tenant_id, invocation))
+    if existing is None:
+        db.add(ProjectRun(tenant_id=binding.tenant_id, run_id=invocation, **attribution))
+    elif any(getattr(existing, key) != value for key, value in attribution.items()):
+        raise BootstrapRefusedError("GitLab run attribution conflict")
+    # Commit attribution before publishing authority/queue. A failed dispatch
+    # can leave an inert attribution; no executable run can lack attribution.
+    context = {
+        **binding.model_dump(mode="json"),
+        "subject": subject,
+        "human_id": human.id,
+        "relationship_revision": relation.relationship_revision,
+        "issue": issue,
+    }
+    envelope["product_id"], envelope["project_id"] = product.id, relation.project_id
+    context["personas"] = sorted(context["personas"])
+    await db.commit()
+    return human.id, context
+
+
+async def validate_execution(db, execution: dict, grant) -> dict:
+    from src.agentauth.root_bindings import RootBinding, root_bindings
+
+    try:
+        context = json.loads(execution["gitlab_binding"]["S"])
+        raw = {key: context[key] for key in RootBinding.model_fields}
+        binding = RootBinding.model_validate(raw)
+        if binding not in root_bindings() or grant.authority.kind != "gitlab_event" or grant.authority.human_id != context["human_id"]:
+            raise ValueError()
+        if grant.tenant_id != binding.tenant_id or grant.repo_scope != frozenset({binding.repo}):
+            raise ValueError()
+        _, relation, human = await resolve_product(db, binding, context["subject"])
+        if human.id != context["human_id"] or relation.relationship_revision != context["relationship_revision"]:
+            raise ValueError()
+        run = await db.get(ProjectRun, (binding.tenant_id, execution["invocation_id"]["S"]))
+        if run is None or (run.product_id, run.project_id, run.owner_user_id, run.relationship_revision) != (
+            binding.product_id,
+            binding.adp_project_id,
+            human.id,
+            relation.relationship_revision,
+        ):
+            raise ValueError()
+        return context
+    except (KeyError, ValueError, TypeError):
+        raise BootstrapRefusedError("GitLab Product authority refused") from None
+
+
+def project_credential(context: dict) -> dict:
+    """Only a deployment-owned project bot secret, never the instance admin key."""
+    import boto3
+    import httpx
+
+    secret = boto3.client("secretsmanager").get_secret_value(SecretId=context["credential_secret_arn"])
+    value = json.loads(secret["SecretString"])
+    if (
+        value.get("instance") != context["instance"]
+        or value.get("project_id") != context["project_id"]
+        or value.get("access_level") != 30
+        or not value.get("token")
+        or datetime.fromisoformat(value["expires_at"].replace("Z", "+00:00")) <= datetime.now(UTC)
+    ):
+        raise BootstrapRefusedError("GitLab project credential unavailable")
+    with httpx.Client(timeout=15, follow_redirects=False, trust_env=False) as client:
+        user_response = client.get(f"{context['instance']}/api/v4/user", headers={"PRIVATE-TOKEN": value["token"]})
+        if user_response.status_code != 200 or user_response.json().get("id") != context["agent_user_id"] or user_response.json().get("is_admin"):
+            raise BootstrapRefusedError("GitLab project bot identity refused")
+        response = client.get(f"{context['instance']}/api/v4/projects/{context['project_id']}", headers={"PRIVATE-TOKEN": value["token"]})
+    if response.status_code != 200:
+        raise BootstrapRefusedError("GitLab project credential refused")
+    project = response.json()
+    if (
+        project.get("id") != context["project_id"]
+        or project.get("path_with_namespace") != context["repo"]
+        or project.get("archived")
+        or not project.get("default_branch")
+    ):
+        raise BootstrapRefusedError("GitLab project identity changed")
+    return {
+        "instance": context["instance"],
+        "project_id": context["project_id"],
+        "repository": context["repo"],
+        "issue": context["issue"],
+        "default_branch": project["default_branch"],
+        "product_id": context["product_id"],
+        "adp_project_id": context["adp_project_id"],
+        "token": value["token"],
+        "expires_at": value["expires_at"],
+    }

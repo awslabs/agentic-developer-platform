@@ -181,12 +181,23 @@ def publish_envelope(envelope: dict, *, model_root: dict | None = None) -> str |
         repo = source_ref.get("repo", "")
         issue = source_ref.get("issue", "")
         send_kwargs["MessageGroupId"] = f"{tenant_id}#{repo}#{issue}"[:128]
+        if registered_body is not None and envelope.get("channel") == "gitlab":
+            import hashlib
+            source = envelope["payload"]["source"]
+            identity = json.dumps(
+                ["gitlab", tenant_id, source["instance"], source["project_id"], issue],
+                separators=(",", ":"),
+            )
+            send_kwargs["MessageGroupId"] = (
+                "gitlab-" + hashlib.sha256(identity.encode()).hexdigest()
+            )
 
         # Dedup by arrived_at + source to prevent double-processing
         dedup_key = f"{envelope.get('arrived_at', '')}_{repo}_{issue}"
         send_kwargs["MessageDeduplicationId"] = (
             envelope["message_id"]
-            if os.environ.get("AGENT_AUTHORITY_ENABLED", "false").lower() == "true"
+            if registered_body is not None
+            or os.environ.get("AGENT_AUTHORITY_ENABLED", "false").lower() == "true"
             else dedup_key[:128]
         )
 

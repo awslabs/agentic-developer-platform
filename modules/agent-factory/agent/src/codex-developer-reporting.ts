@@ -1,4 +1,5 @@
 /** Native Codex events feed the same user-facing sinks as agent-worker.ts. */
+import { gitlabCommentTransport } from './gitlab-comments';
 import type { ProgressDetail } from './explanation-events';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { LiveStatusComment, createWorkerStages } from './github-comments';
@@ -10,7 +11,7 @@ import { writeFailureReport } from './failure-report';
 import { createWorkerActivityLog } from './worker-activity-log';
 import { renderClosureReport, type ClosureReport } from './run-record';
 
-export interface DeveloperReportingContext { repository: string; issue: number; model: string; persona?: string }
+export interface DeveloperReportingContext { provider?: "github" | "gitlab"; repository: string; issue: number; model: string; persona?: string }
 export interface DeveloperReporter {
   control?: { signal: AbortSignal; socket: string; operation<T>(work: () => Promise<T>): Promise<T> };
   observeEvent?(event: { type: string; item?: { id: string; type: string } }): void;
@@ -25,6 +26,12 @@ export interface DeveloperReporter {
 }
 
 export function publicDeveloperText(text: string): string {
+  if (process.env.ADP_GITLAB_TOKEN_FILE) {
+    try {
+      const token = readFileSync(process.env.ADP_GITLAB_TOKEN_FILE, 'utf8').trim();
+      if (token) text = text.split(token).join('[redacted]');
+    } catch { /* No credential was delivered yet. */ }
+  }
   for (const [key, value] of Object.entries(process.env)) {
     if (/TOKEN|SECRET|PASSWORD|PRIVATE_KEY|ACCESS_KEY|API_KEY/.test(key) && value && value.length >= 8) {
       text = text.split(value).join('[redacted]');
@@ -56,9 +63,10 @@ export async function createCodexDeveloperReporter(context: DeveloperReportingCo
   const [owner, repo] = context.repository.split('/');
   const live = new LiveStatusComment(createWorkerStages(reviewer ? 'reviewer' : architect ? 'architect' : 'developer'), {
     owner, repo, issueNumber: context.issue, token: token(), log,
+    ...(context.provider === "gitlab" ? { transport: gitlabCommentTransport(context.repository, context.issue), publicationLabel: "Merge Request" } : {}),
   });
   const check = new CheckRunStreamer({
-    checkRunId: Number(process.env.CHECK_RUN_ID || 0), repo: context.repository,
+    checkRunId: context.provider === "gitlab" ? 0 : Number(process.env.CHECK_RUN_ID || 0), repo: context.repository,
     tokenProvider: token, persona, issueNumber: context.issue,
     model: context.model, costLabel: 'See Agent Activity for metered usage', log: message => log('WARN', message),
   });
@@ -144,8 +152,8 @@ export async function createCodexDeveloperReporter(context: DeveloperReportingCo
         const summary = closure ? renderClosureReport(closure) : result.summary;
         check.runRecord.closeReport(result.summary);
         explanation(summary);
-        metadata({ session_completed: true, usage: result.usage, num_turns: sequence, pr_url: result.prUrl });
-        live.transition(1, 'complete', reviewer ? 'Review completed' : result.prUrl ? 'Pull request published' : 'Branch checkpoint published');
+        metadata({ session_completed: true, usage: result.usage, num_turns: sequence, pr_url: result.prUrl, completion: (result as { completion?: string }).completion });
+        live.transition(1, 'complete', reviewer ? 'Review completed' : result.prUrl ? (context.provider === 'gitlab' ? 'Merge request published' : 'Pull request published') : 'Branch checkpoint published');
         await live.finalizeSuccess({ details: publicDeveloperText(summary), prUrl: result.prUrl,
           artifacts: Number(process.env.CHECK_RUN_ID) > 0
             ? [`[Full activity stream](https://github.com/${context.repository}/runs/${process.env.CHECK_RUN_ID})`] : [],

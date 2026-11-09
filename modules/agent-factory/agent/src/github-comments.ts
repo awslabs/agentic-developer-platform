@@ -28,7 +28,15 @@ export interface StageDefinition {
   completedAt?: number;
 }
 
+export interface CommentTransport {
+  post(body: string): Promise<number>;
+  update(id: number, body: string): Promise<void>;
+  url(id: number): string;
+}
+
 export interface LiveStatusCommentOptions {
+  transport?: CommentTransport;
+  publicationLabel?: string;
   /** GitHub API base URL (default: https://api.github.com) */
   apiBaseUrl?: string;
   /** Repository owner */
@@ -133,11 +141,11 @@ export class LiveStatusComment {
     if (this.options.apiBaseUrl !== 'https://api.github.com') {
       throw new Error('Live status comments require the GitHub API origin');
     }
-    if (!/^[a-z\d](?:[a-z\d-]*[a-z\d])?$/i.test(this.options.owner) ||
+    if (!this.options.transport && (!/^[a-z\d](?:[a-z\d-]*[a-z\d])?$/i.test(this.options.owner) ||
         this.options.owner.length > 39 ||
         !/^[a-z\d_.-]+$/i.test(this.options.repo) ||
         this.options.repo === '.' || this.options.repo === '..' ||
-        !Number.isSafeInteger(this.options.issueNumber) || this.options.issueNumber < 1) {
+        !Number.isSafeInteger(this.options.issueNumber) || this.options.issueNumber < 1)) {
       throw new Error('Live status comments require a valid GitHub repository and issue');
     }
     this.runStartTime = Date.now();
@@ -153,6 +161,7 @@ export class LiveStatusComment {
   }
 
   getCommentUrl(): string | null {
+    if (this.commentId && this.options.transport) return this.options.transport.url(this.commentId);
     return this.commentId
       ? `https://github.com/${this.options.owner}/${this.options.repo}/issues/${this.options.issueNumber}#issuecomment-${this.commentId}`
       : null;
@@ -173,6 +182,11 @@ export class LiveStatusComment {
    */
   async post(): Promise<number> {
     const body = this.renderBody();
+    if (this.options.transport) {
+      this.commentId = await this.options.transport.post(body);
+      this.lastUpdateTime = Date.now();
+      return this.commentId;
+    }
     const resp = await this.apiRequest('POST', this.commentsUrl(), { body });
     if (!resp.ok) {
       const text = await resp.text();
@@ -289,7 +303,7 @@ export class LiveStatusComment {
     ];
     lines.push(...this.checklistLines(), ...this.planLines(true));
     if (summary.prUrl) {
-      lines.push(`**PR**: ${summary.prUrl}`);
+      lines.push(`**${this.options.publicationLabel ?? "PR"}**: ${summary.prUrl}`);
     }
     if (!summary.details) lines.push(...this.explanationLines());
     if (summary.artifacts && summary.artifacts.length > 0) {
@@ -466,6 +480,7 @@ export class LiveStatusComment {
 
   private async updateComment(body: string): Promise<void> {
     if (!this.commentId) return;
+    if (this.options.transport) return this.options.transport.update(this.commentId, body);
     const url = `${this.options.apiBaseUrl}/repos/${this.options.owner}/${this.options.repo}/issues/comments/${this.commentId}`;
     const resp = await this.apiRequest('PATCH', url, { body });
     if (!resp.ok) {

@@ -63,6 +63,8 @@ class GitlabFixture:
             uid = len(self.users) + 10
             result = {**body, "id": uid, "is_admin": False, "state": "active", body["provider"]: body["extern_uid"]}
             self.users[uid] = result
+        elif path.startswith("users/") and method == "GET":
+            result = self.users[int(path.split("/")[1])]
         elif path.startswith("users/") and method == "PUT":
             result = self.users[int(path.split("/")[1])]
             result.update(body)
@@ -292,3 +294,32 @@ async def test_worker_keeps_binding_on_failure_then_recovers(home_setup, db_sess
     await db_session.refresh(home)
     assert home.status == "ready" and home.group_id == group_id
     assert len(fixture.groups) == 2 and fixture.acl[group_id][10] == 30
+
+
+async def test_only_registered_project_bot_survives_home_reconciliation(home_setup, db_session):
+    from src.agentauth.root_bindings import RootBinding
+
+    product, fixture, admin = home_setup
+    home = await reconcile_product(db_session, admin, product, URL)
+    repo = home.full_path + "/repo"
+    fixture.projects[900] = {"id": 900, "path_with_namespace": repo, "namespace": {"id": home.group_id}, "shared_with_groups": []}
+    fixture.users[98] = {"id": 98, "bot": True, "is_admin": False}
+    fixture.acl[900] = {98: 30, 99: 40}
+    binding = RootBinding(
+        source="gitlab",
+        producer_role="arn:aws:iam::123456789012:role/ingress",
+        tenant_id=product.tenant_id,
+        product_id=product.id,
+        adp_project_id="project",
+        instance=URL,
+        project_id=900,
+        repo=repo,
+        agent_user_id=98,
+        personas=["agent-codex-developer"],
+    )
+    await reconcile_product(db_session, admin, product, URL, [binding])
+    assert fixture.acl[900] == {98: 30}
+    product.lifecycle_status = "retired"
+    await db_session.commit()
+    await reconcile_product(db_session, admin, product, URL, [binding])
+    assert fixture.acl[900] == {}

@@ -1,0 +1,139 @@
+"""Real DB/DynamoDB admission, attribution and revocation for GitLab developers."""
+
+import json
+from datetime import UTC, datetime
+
+import boto3
+import pytest
+from sqlalchemy import delete
+
+from src.agentauth.bootstrap import BootstrapRefusedError
+from src.agentauth.gitlab_execution import validate_execution
+from src.gitlab.home_models import ProductGitlabHome
+from src.gitlab.homes import desired_members, membership_digest
+from src.products.models import Product, ProductProjectBinding, Project, ProjectRun
+from src.shared.models.organization import Team, TeamMembership
+from tests.agentauth.test_external_roots import body, post
+from tests.agentauth.test_external_roots import root_client as root_client_fixture
+from tests.agentauth.test_external_roots import store as store_fixture
+from tests.agentauth.test_external_roots import sts as sts_fixture
+
+root_client = root_client_fixture
+store = store_fixture
+sts = sts_fixture
+
+
+@pytest.fixture
+async def product_root(root_client, db_session, monkeypatch):
+    monkeypatch.setenv("FEATURE_GITLAB_ENABLED", "true")
+    db_session.add(Team(id="team", org_id="tenant", department_id="department", name="Development"))
+    db_session.add(TeamMembership(user_id="human", org_id="tenant", team_id="team", role="member", is_primary=True))
+    product = Product(
+        id="product",
+        tenant_id="tenant",
+        name="Product",
+        purpose="Build software",
+        intended_users=[],
+        owner_user_id="human",
+        team_id="team",
+        starting_point="new",
+        created_by="human",
+    )
+    db_session.add(product)
+    db_session.add(Project(id="project", tenant_id="tenant", name="Project", owner_user_id="human"))
+    db_session.add(ProductProjectBinding(tenant_id="tenant", product_id="product", project_id="project", is_base=True, provenance={}))
+    await db_session.commit()
+    members = await desired_members(db_session, product)
+    assert set(members) == {"human"}
+    db_session.add(
+        ProductGitlabHome(
+            tenant_id="tenant",
+            product_id="product",
+            instance_url="https://gitlab.example",
+            group_id=4,
+            full_path="group",
+            status="ready",
+            members={"human": 42},
+            membership_digest=membership_digest(members),
+            checked_at=datetime.now(UTC),
+        )
+    )
+    await db_session.commit()
+    bindings = json.loads(__import__("os").environ["ADP_MODEL_ROOT_BINDINGS"])
+    bindings[1].update(
+        product_id="product",
+        adp_project_id="project",
+        agent_user_id=99,
+        personas=["agent-codex-developer"],
+        credential_secret_arn="arn:aws:secretsmanager:us-east-1:123456789012:secret:gitlab-project-7-AbCdEf",
+    )
+    monkeypatch.setenv("ADP_MODEL_ROOT_BINDINGS", json.dumps(bindings))
+    table = boto3.resource("dynamodb", region_name="us-east-1").create_table(
+        TableName="gitlab-events",
+        BillingMode="PAY_PER_REQUEST",
+        KeySchema=[{"AttributeName": "event_id", "KeyType": "HASH"}, {"AttributeName": "arrived_at", "KeyType": "RANGE"}],
+        AttributeDefinitions=[{"AttributeName": "event_id", "AttributeType": "S"}, {"AttributeName": "arrived_at", "AttributeType": "S"}],
+    )
+    monkeypatch.setenv("WEBHOOK_EVENTS_TABLE", table.name)
+    document = body("gitlab")
+    document["envelope"].update(persona="agent-codex-developer", source_ref={"repo": "group/repo", "issue": 12})
+    return document, table
+
+
+async def test_admission_is_product_attributed_idempotent_and_revocable(product_root, root_client, store, db_session):
+    document, table = product_root
+    response = await post(root_client, document)
+    assert response.status_code == 200, response.text
+    envelope = response.json()["envelope"]
+    assert (envelope["tenant_id"], envelope["product_id"], envelope["project_id"]) == ("tenant", "product", "project")
+    attribution = await db_session.get(ProjectRun, ("tenant", "root-a"))
+    assert (attribution.product_id, attribution.project_id, attribution.owner_user_id) == ("product", "project", "human")
+    rows = table.scan()["Items"]
+    assert len(rows) == 1
+    assert rows[0]["source_url"] == "https://gitlab.example/group/repo/-/issues/12"
+    assert rows[0]["channel"] == "gitlab" and rows[0]["user_id"] == "human"
+    assert (await post(root_client, document)).json()["envelope"] == envelope
+    assert len(table.scan()["Items"]) == 1
+    execution = store._read("TENANT#tenant", "EXEC#root-a")
+    grant = store.live_grant(invocation_id="root-a", tenant_id="tenant", attempt=1, now=datetime.now(UTC))
+    assert (await validate_execution(db_session, execution, grant))["product_id"] == "product"
+    await db_session.execute(delete(TeamMembership).where(TeamMembership.user_id == "human"))
+    await db_session.commit()
+    with pytest.raises(BootstrapRefusedError):
+        await validate_execution(db_session, execution, grant)
+
+
+@pytest.mark.parametrize("change", ["foreign_repo", "foreign_human", "viewer", "archived", "unbound"])
+async def test_unauthorized_product_event_never_creates_authority(product_root, root_client, store, db_session, change):
+    document, table = product_root
+    if change == "foreign_repo":
+        document["envelope"]["source_ref"]["repo"] = "other/repo"
+    elif change == "foreign_human":
+        document["subject"] = "77"
+    elif change == "viewer":
+        from sqlalchemy import update
+
+        await db_session.execute(update(TeamMembership).values(role="viewer"))
+    elif change == "archived":
+        (await db_session.get(Product, ("tenant", "product"))).archived_at = datetime.now(UTC)
+    elif change == "unbound":
+        await db_session.execute(delete(ProductProjectBinding))
+    await db_session.commit()
+    assert (await post(root_client, document)).status_code == 403
+    assert store._read("INVOCATION#root-a", "DISPATCH") is None
+    assert table.scan()["Items"] == []
+
+
+async def test_gitlab_lifecycle_does_not_alias_github_claim_keys(product_root, root_client, store, monkeypatch):
+    from src.orchestration.work_admission import worker_checkpoint
+
+    document, _ = product_root
+    assert (await post(root_client, document)).status_code == 200
+    monkeypatch.setenv("ADP_WORK_CLAIMS_ENABLED", "true")
+
+    def no_github_claim_session():
+        raise AssertionError("GitLab numeric project IDs must not address GitHub claims")
+
+    monkeypatch.setattr("src.shared.database.get_session_factory", no_github_claim_session)
+    await worker_checkpoint(org_id="tenant", invocation_id="root-a", store=store)
+    await worker_checkpoint(org_id="tenant", invocation_id="root-a", terminal=True, store=store)

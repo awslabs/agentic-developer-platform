@@ -375,6 +375,15 @@ async def worker_checkpoint(
         return
     if store is not None:
         raw = await run_in_threadpool(store._read, f"TENANT#{org_id}", f"EXEC#{invocation_id}")
+        if raw and raw.get("gitlab_binding"):
+            # GitLab issue work is serialized by its tenant/repository/issue FIFO
+            # group and pod-bound TaskDelivery lease. The older SQL claim key is
+            # a GitHub numeric repository ID: inserting GitLab IDs there would
+            # collide across providers. Product authority is revalidated by the
+            # authenticated caller before this lifecycle checkpoint.
+            grant = await run_in_threadpool(store._read, f"TENANT#{org_id}", f"GRANT#{invocation_id}#1")
+            if grant and grant.get("authority_kind") == {"S": "gitlab_event"}:
+                return
         if raw and raw.get("issue_number") == {"N": "0"}:
             grant = await run_in_threadpool(store._read, f"TENANT#{org_id}", f"GRANT#{invocation_id}#1")
             if grant and grant.get("authority_kind") == {"S": "service_policy"}:

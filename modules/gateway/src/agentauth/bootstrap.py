@@ -139,6 +139,7 @@ class BootstrapStore:
         execution_metadata = execution_metadata or {}
         grant_metadata = grant_metadata or {}
         if set(execution_metadata) - {
+            "gitlab_binding",
             "chat_user_turn",
             "chat_delivery",
             "issue_number",

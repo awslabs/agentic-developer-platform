@@ -735,6 +735,8 @@ class ActivityService:
             invocation_id=item.get("invocation_id") or item.get("pk") or item.get("event_id", ""),
             invoked_at=arrived_at,
             channel=item.get("channel"),
+            product_id=item.get("product_id"),
+            project_id=item.get("project_id"),
             status=status,
             tool_name=item.get("tool_name") if item.get("channel") == "tool" else None,
             receipt_id=item.get("receipt_id") if item.get("channel") == "tool" else None,
