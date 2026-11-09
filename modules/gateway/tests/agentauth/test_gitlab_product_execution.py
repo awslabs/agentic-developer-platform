@@ -17,10 +17,13 @@ from tests.agentauth.test_external_roots import body, post
 from tests.agentauth.test_external_roots import root_client as root_client_fixture
 from tests.agentauth.test_external_roots import store as store_fixture
 from tests.agentauth.test_external_roots import sts as sts_fixture
+from tests.agentauth.test_model_identity import PROOF, call
+from tests.agentauth.test_model_identity import context as model_context_fixture
 
 root_client = root_client_fixture
 store = store_fixture
 sts = sts_fixture
+model_context = model_context_fixture
 
 
 @pytest.fixture
@@ -137,3 +140,43 @@ async def test_gitlab_lifecycle_does_not_alias_github_claim_keys(product_root, r
     monkeypatch.setattr("src.shared.database.get_session_factory", no_github_claim_session)
     await worker_checkpoint(org_id="tenant", invocation_id="root-a", store=store)
     await worker_checkpoint(org_id="tenant", invocation_id="root-a", terminal=True, store=store)
+
+
+async def test_product_root_reaches_model_with_human_budget_and_revocation(product_root, root_client, store, db_session, monkeypatch, model_context):
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+
+    from src.agentauth.routes import AgentRuntime
+
+    document, _ = product_root
+    assert (await post(root_client, document)).status_code == 200
+    grant = store.live_grant(invocation_id="root-a", tenant_id="tenant", attempt=1, now=datetime.now(UTC))
+    caller = SimpleNamespace(tenant_id="tenant", invocation_id="root-a")
+    runtime = AgentRuntime(store=store, workloads=None)
+
+    def authenticate(credential, workload):
+        if (credential, workload) != ("credential", "pod"):
+            raise BootstrapRefusedError("invalid worker")
+        return None, caller, caller, grant
+
+    @asynccontextmanager
+    async def session():
+        yield db_session
+
+    monkeypatch.setattr(runtime, "authenticate", authenticate)
+    monkeypatch.setattr("src.agentauth.routes.get_agent_runtime", lambda: runtime)
+    monkeypatch.setattr("src.shared.database.get_session_factory", lambda: session)
+    sent, consumed = await call(model_context, PROOF, path="/openai/v1/responses")
+    assert sent[0]["status"] == 200
+    assert len(consumed) == 2
+    binding = model_context._protected_run_binding
+    assert (binding.run_id, binding.tenant_id, binding.root_human_id, binding.is_human_rooted) == ("root-a", "tenant", "human", True)
+    assert binding.flow_id is None
+
+    await db_session.execute(delete(TeamMembership).where(TeamMembership.user_id == "human"))
+    await db_session.commit()
+    model_context._protected_run_binding = None
+    sent, consumed = await call(model_context, PROOF, path="/openai/v1/responses")
+    assert sent[0]["status"] == 403
+    assert consumed == []
+    assert model_context._protected_run_binding is None

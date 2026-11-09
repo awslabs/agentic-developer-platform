@@ -29,6 +29,7 @@ from src.agentauth.execution import ExecutionStateError, evaluate_execution_stat
 from src.agentauth.grants import (
     AUTHORITY_GATE_DECISION,
     AUTHORITY_GITHUB_EVENT,
+    AUTHORITY_GITLAB_EVENT,
     AUTHORITY_REPLAN_REQUEST,
     AUTHORITY_SERVICE_POLICY,
     LIVE_CONTROL_ACTIONS,
@@ -134,7 +135,7 @@ class AgentRuntime:
 
             await validate_paid_execution(record, grant, store=self.store)
             return None
-        if grant.authority.kind == "gitlab_event":
+        if grant.authority.kind == AUTHORITY_GITLAB_EVENT:
             from src.agentauth.gitlab_execution import validate_execution
             from src.shared.database import get_session_factory
 

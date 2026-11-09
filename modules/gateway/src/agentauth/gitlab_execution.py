@@ -14,6 +14,7 @@ from sqlalchemy import select
 
 from src.agentauth.bootstrap import BootstrapRefusedError
 from src.agentauth.chat_authority import tenant_member_principal
+from src.agentauth.grants import AUTHORITY_GITLAB_EVENT
 from src.gitlab.home_models import ProductGitlabHome
 from src.gitlab.homes import desired_members, home_view
 from src.products.models import Product, ProductProjectBinding, Project, ProjectRun
@@ -89,7 +90,7 @@ async def validate_execution(db, execution: dict, grant) -> dict:
         context = json.loads(execution["gitlab_binding"]["S"])
         raw = {key: context[key] for key in RootBinding.model_fields}
         binding = RootBinding.model_validate(raw)
-        if binding not in root_bindings() or grant.authority.kind != "gitlab_event" or grant.authority.human_id != context["human_id"]:
+        if binding not in root_bindings() or grant.authority.kind != AUTHORITY_GITLAB_EVENT or grant.authority.human_id != context["human_id"]:
             raise ValueError()
         if grant.tenant_id != binding.tenant_id or grant.repo_scope != frozenset({binding.repo}):
             raise ValueError()
