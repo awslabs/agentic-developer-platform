@@ -71,6 +71,19 @@ def validate(config, env):
     return config
 
 
+def initial_current_matches(store, item, record):
+    """AWS also labels the first AWSPENDING version AWSCURRENT automatically."""
+    current = store.current()
+    if current is None:
+        return True
+    return bool(record and record.get("old_runner_id") is None and record.get("generation") == 1
+                and record.get("operation_id") == item["operation_id"]
+                and current.get("operation_id") == current.get("version_id") == item["operation_id"]
+                and current.get("runner_id") == record.get("new_runner_id")
+                and current.get("group_id") == item["group_id"] and current.get("tenant_id") == item["tenant_id"]
+                and current.get("generation") == 1)
+
+
 async def stage_pair(config, admin, stores, *, registrar=None):
     registrar = registrar or registrar_module()
     require(admin.owner_id == config["admin_user_id"], "admin_identity_mismatch")
@@ -94,7 +107,7 @@ async def stage_pair(config, admin, stores, *, registrar=None):
                 and record.get("group_id") == item["group_id"] and record.get("qualification_parent") == config["parent"]
                 and record.get("phase") in {"intent", "candidate", "staged"} and record.get("old_runner_id") is None),
                 "operation_conflict")
-        require(stores[label].current() is None, "current_token_already_present")
+        require(initial_current_matches(stores[label], item, record), "current_token_already_present")
         existing = await admin.pages(f"groups/{item['group_id']}/runners")
         require(isinstance(existing, list) and all(row.get("id") in inherited or row.get("description") == f"ADP runner {item['operation_id']}"
                 for row in existing), "unowned_runner_present")
@@ -109,7 +122,7 @@ async def stage_pair(config, admin, stores, *, registrar=None):
         pending = stores[label].pending(item["operation_id"])
         require(pending and pending["runner_id"] == staged["runner_id"] and pending["group_id"] == item["group_id"]
                 and pending["tenant_id"] == item["tenant_id"] and pending["version_id"] == item["operation_id"]
-                and stores[label].current() is None, "pending_token_unverified")
+                and initial_current_matches(stores[label], item, stores[label].read_record()), "pending_token_unverified")
         result[label] = {"group_id": item["group_id"], "runner_id": staged["runner_id"],
                          "operation_id": item["operation_id"], "phase": "staged", "paused": True}
     return result

@@ -115,6 +115,45 @@ def test_partial_registration_resumes_only_retained_operation_and_never_activate
     assert "token" not in json.dumps(result)
 
 
+def test_first_pending_version_can_also_be_current_and_resume_without_duplicate_create():
+    config, admin, stores, lifecycles, registrar = pair()
+    for label, item in config["groups"].items():
+        store = stores[label]
+        record = {"operation_id": item["operation_id"], "group_id": item["group_id"], "generation": 1,
+            "qualification_parent": deepcopy(config["parent"]), "phase": "staged", "old_runner_id": None,
+            "new_runner_id": item["group_id"] + 100}
+        current = {**store.pending.return_value, "operation_id": item["operation_id"], "generation": 1}
+        def write_first_version(operation, *, store=store, record=record, current=current):
+            # Model AWS's actual first-version labels, including after a lost
+            # client response. No UpdateSecretVersionStage call is required.
+            store.read_record.return_value = record
+            store.current.return_value = current
+            return {"phase": "staged", "runner_id": record["new_runner_id"]}
+        lifecycles[item["group_id"]].begin.side_effect = write_first_version
+    result = asyncio.run(workflow.stage_pair(config, admin, stores, registrar=registrar))
+    assert all(row["paused"] and row["phase"] == "staged" for row in result.values())
+    assert asyncio.run(workflow.stage_pair(config, admin, stores, registrar=registrar)) == result
+    for lifecycle in lifecycles.values():
+        lifecycle.begin.assert_awaited_once()
+        lifecycle.reconcile.assert_awaited_once()
+
+
+@pytest.mark.parametrize("changed", [
+    {"version_id": "other"}, {"operation_id": "other"}, {"runner_id": 999},
+    {"group_id": 999}, {"tenant_id": "other"}, {"generation": 2},
+])
+def test_initial_current_version_must_match_every_retained_identity(changed):
+    config, admin, stores, lifecycles, registrar = pair()
+    item = config["groups"]["a"]
+    store = stores["a"]
+    store.read_record.return_value = {"operation_id": item["operation_id"], "group_id": item["group_id"], "generation": 1,
+        "qualification_parent": deepcopy(config["parent"]), "phase": "staged", "old_runner_id": None, "new_runner_id": 161}
+    store.current.return_value = {**store.pending.return_value, "operation_id": item["operation_id"], "generation": 1, **changed}
+    with pytest.raises(ValueError, match="current_token_already_present"):
+        asyncio.run(workflow.stage_pair(config, admin, stores, registrar=registrar))
+    registrar.RunnerLifecycle.assert_not_called()
+
+
 @pytest.mark.parametrize("paused", [True, False])
 def test_inherited_parent_runner_is_preserved_only_when_isolated(paused):
     config, admin, stores, lifecycles, registrar = pair()
