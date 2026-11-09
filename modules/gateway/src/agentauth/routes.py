@@ -137,6 +137,7 @@ class AgentRuntime:
         if grant.authority.kind == "gitlab_event":
             from src.agentauth.gitlab_execution import validate_execution
             from src.shared.database import get_session_factory
+
             execution = await run_in_threadpool(self.store._read, f"TENANT#{record.tenant_id}", f"EXEC#{record.invocation_id}")
             async with get_session_factory()() as session:
                 await validate_execution(session, execution or {}, grant)
