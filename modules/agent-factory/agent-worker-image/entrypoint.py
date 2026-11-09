@@ -4814,6 +4814,25 @@ def _handle_success(
             summary = f"Agent `{persona}` run ended. {git_outcome}" + _outcome_report_link(
                 meta, repo, issue
             )
+            if not self_pr and pr_handoff_pending():
+                # Nothing was delivered for review. A reporting-only retry has
+                # no PR candidate to replay and must not retain a review claim.
+                # Fail normally so terminal reporting and bounded engine retry
+                # can continue development from the already-pushed branch.
+                summary += (
+                    f"\n\nRequired story PR is missing. Continue unfinished development "
+                    f"from `{branch}` under the existing delivery limits."
+                )
+                _post_comment(
+                    repo, issue, message_id, "failed",
+                    _join_notes(summary, draft_note, amendment_note, binding_note, review_note),
+                    check_run_url,
+                )
+                update_invocation_status(
+                    message_id, arrived_at, "failed",
+                    summary=f"{persona} — required story PR missing; checkpoint retained on {branch}",
+                )
+                return 1
             # #5144: reported on BOTH terminal-success paths, for the same reason the
             # binding note is — this is the common path for a persona that pushes its
             # own work, and wiring the handoff only on the PR-creating path below would
