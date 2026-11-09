@@ -122,7 +122,12 @@ async def execute(permit_id, *, teardown_only=False):
                     for row in await domain.fetch("SELECT * FROM workspace_bootstrap_authority WHERE workspace_id::text=$1", op["workspace_id"])
                 ]
                 closure = permit["qualification"]["settled_bootstrap"]
-                current = stores.harness("settled_bootstrap_repeat").journals_bound(closure, rows)
+                if permit["qualification"]["evidence_kind"] == "bootstrap-acquisition-revoked-v1":
+                    from superplane_bootstrap.closed_cleanup_acquisition import journal_bound
+
+                    current = journal_bound(permit["qualification"], rows)
+                else:
+                    current = stores.harness("settled_bootstrap_repeat").journals_bound(closure, rows)
                 count = await domain.fetchval("SELECT count(*) FROM workspace_bootstrap_reservations WHERE workspace_id::text=$1", op["workspace_id"])
                 require(count in ({0, 1} if current["revoked"] else {1}))
                 return {"journals": rows}

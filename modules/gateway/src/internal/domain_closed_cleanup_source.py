@@ -53,11 +53,12 @@ def selfcheck():
     native_paths()
     from harness_jobs import settled_bootstrap_repeat
     from superplane_bootstrap.closed_cleanup_access import VerifierAccess
+    from superplane_bootstrap.closed_cleanup_acquisition import validate_qualification
     from superplane_bootstrap.closed_cleanup_kube import ScopedKubernetes
     from superplane_bootstrap.closed_cleanup_run import run_closed_cleanup
     from superplane_contracts.provisioning import OperationBinding
 
-    assert all((run_closed_cleanup, VerifierAccess, ScopedKubernetes, OperationBinding, settled_bootstrap_repeat.validate))
+    assert all((run_closed_cleanup, VerifierAccess, ScopedKubernetes, OperationBinding, settled_bootstrap_repeat.validate, validate_qualification))
     return source_digest()
 
 
