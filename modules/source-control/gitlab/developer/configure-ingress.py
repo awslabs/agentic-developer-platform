@@ -16,6 +16,8 @@ import boto3
 
 
 def desired_variables(current, endpoint):
+    if current.get("ADP_GITLAB_MODEL_POLICY_ENABLED", "false").lower() != "false":
+        raise ValueError("Do not downgrade existing global protected admission")
     if not endpoint.startswith("https://") or not endpoint.endswith("/internal/v1/agent"):
         raise ValueError("Expected protected gateway endpoint")
     return {

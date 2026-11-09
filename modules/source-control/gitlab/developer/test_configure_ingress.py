@@ -68,3 +68,11 @@ def test_plan_refuses_intervening_configuration_change(clients, tmp_path):
     with pytest.raises(RuntimeError, match="stale"):
         ingress.run(config, plan, True)
     assert not writes
+
+
+def test_mixed_registry_cannot_downgrade_global_protected_mode():
+    with pytest.raises(ValueError, match="downgrade"):
+        ingress.desired_variables(
+            {"ADP_GITLAB_MODEL_POLICY_ENABLED": "true"},
+            "https://gateway.example/dev/internal/v1/agent",
+        )
