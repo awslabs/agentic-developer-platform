@@ -164,7 +164,11 @@ export async function runAdmittedSession(input: AdmittedSession, host: SessionHo
       config: { ...plan.sdkConfig, developer_instructions: instructions,
         ...(plan.persona.sharedRules ? { model_instructions_file: baseInstructions } : {}),
         ...(tools && broker ? { mcp_servers: { adp: { url: tools.url, bearer_token_env_var: "ADP_TOOL_SESSION_TOKEN",
-          required: true, enabled_tools: broker.definitions.map(tool => tool.name), startup_timeout_sec: 10,
+          required: true, enabled_tools: broker.definitions.map(tool => tool.name),
+          // Initialization and tools/list each recheck live gateway authority.
+          // The SDK's short startup default can expire before an allowed read
+          // returns. Keep startup within the same admitted bound as tool calls.
+          startup_timeout_sec: Math.min(120, Math.ceil(plan.limits.maxDurationMs / 1000)),
           // Gateway admission and per-effect checks own approval for these exact
           // host tools. Do not falsely mark write tools as read-only to run headlessly.
           tools: Object.fromEntries(broker.definitions.map(tool => [tool.name, { approval_mode: "approve" }])),
@@ -222,6 +226,15 @@ export async function runAdmittedSession(input: AdmittedSession, host: SessionHo
         + "Keep the original report schema and cite the confirmed tool artifacts.";
     }
   } catch (error) {
+    if (!proxy?.failure && error instanceof Error
+      && error.message.startsWith("Codex Exec exited with ")
+      && error.message.includes("required MCP servers failed to initialize: adp:")) {
+      // SDK stderr begins with incidental warnings and can contain private
+      // content. Surface a fixed diagnosis instead of truncating that prefix.
+      throw new Error(error.message.includes("timed out")
+        ? "ADP tool startup timed out while checking live authority; SDK session did not start"
+        : "Required ADP tool server failed to initialize; SDK session did not start");
+    }
     throw proxy?.failure ?? error;
   } finally {
     try { await proxy?.close(); }
