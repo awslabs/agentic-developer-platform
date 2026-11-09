@@ -35,3 +35,30 @@ nominal bound is 13.5 minutes plus dispatch/API overhead. The workflow's
 420-second timeout covers API overhead, but real schedule latency, AWS
 termination and detached-tag behavior require #9291 live qualification;
 this repository does not claim a live fifteen-minute measurement.
+
+## Isolated qualification fixtures
+
+The same schedule has a separate, optional job for one retained qualification
+run. Set `GITLAB_RUNNERS_QUALIFICATION_RECONCILE_JSON` only in the protected
+`adp-deploy-dev` environment after its two role policies and live ASG bindings
+have been reconciled. The JSON contains `run_id`, `account_id`, `region`,
+`role_arn`, `parent_group_id`, `group_ids` (two numeric strings), and `asg_arns`
+(each group ID mapped to its exact current ASG ARN). Use the suffixed reconciler
+role created by the independent qualification backend. Retain the complete UUID;
+the shortened role suffix alone is not an ASG ownership binding.
+
+An absent configuration skips the fixture job before AWS authentication. The
+guard rejects the product groups and qualification parent, assumes only the
+derived fixture role, and verifies both live ASG ARNs and ownership tags before
+calling the existing bounded reconciler. The product job retains its original
+role and group list. Clear the fixture configuration after verified teardown,
+before removing the fixture role.
+
+Protected manager access belongs to the original product backend's existing
+EKS access association. Its optional `qualification_deployment_access` variable
+contains the retained `run_id`, `parent_group_id`, and two `group_ids`. It adds
+only the two manager namespaces while preserving the product namespaces.
+The fixture backend cannot own or extend that association. After fixture
+cleanup, set the variable back to `null` in the original backend and verify
+that only the product namespace access remains. These bindings do not activate
+managers or authorize full Terraform teardown.
