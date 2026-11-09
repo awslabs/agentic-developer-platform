@@ -144,20 +144,16 @@ def source_pod(
                 + ' || $.objectRef.subresource = "attach"'
                 + ' || $.objectRef.subresource = "ephemeralcontainers") }'
             )
-    events = []
-    for page in client.get_paginator("filter_log_events").paginate(
-        logGroupName=group,
-        logStreamNamePrefix="kube-apiserver-audit-",
-        startTime=int(start.timestamp() * 1000),
-        endTime=int(now.timestamp() * 1000),
-        filterPattern=pattern,
-    ):
-        for event in page.get("events", []):
-            if event["logStreamName"].startswith("kube-apiserver-audit-"):
-                value = json.loads(event["message"])
-                if value.get("objectRef", {}).get("namespace") == namespace:
-                    events.append((event, value))
-        require(len(events) <= 10000)
+    from .source_audit import read
+
+    events = read(
+        client,
+        group=group,
+        namespace=namespace,
+        pattern=pattern,
+        start=int(start.timestamp() * 1000),
+        end=int(now.timestamp() * 1000),
+    )
     creates, terminals = [], []
     for event, value in events:
         ref = value.get("objectRef", {})

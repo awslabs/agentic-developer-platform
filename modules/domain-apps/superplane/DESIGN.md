@@ -1,5 +1,14 @@
 # Superplane authoritative design
 
+Original worker audit qualification reads the complete protected history through
+the current qualification time in disjoint one-day windows, with at most four
+concurrent paginated reads. Inclusive millisecond boundaries have no gaps or
+overlap. The existing namespace/filter, retention, source-age and diagnostic
+checks remain; the event ceiling applies across all windows. Every started read
+joins on failure, and an AWS refusal cannot become partial proof or be hidden by
+cancellation. This owner-side optimization grants no authority and caches no proof
+for a later operation.
+
 Retained reader cleanup follows up to four immutable predecessor receipts within
 the original attempt ceiling. Each settlement and journal must still match its
 recorded bytes. A separately qualified stopped source may have re-observed only
