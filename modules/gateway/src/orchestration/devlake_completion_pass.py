@@ -6,7 +6,7 @@ import time
 
 from sqlalchemy import and_, case, or_, select
 
-from .devlake_completion_routes import ClosureWrite, close_one, preview
+from .devlake_completion_service import ClosureWrite, close_one, preview
 from .evaluation_issue_provider import EvaluationIssueProvider
 from .models import OrchestrationAcceptedPlan, OrchestrationCompletionCursor, OrchestrationDecision, OrchestrationFlow, OrchestrationNode
 from .repository_evaluation import _ProviderBudget
