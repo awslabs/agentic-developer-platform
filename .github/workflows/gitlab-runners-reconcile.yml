@@ -67,3 +67,50 @@ jobs:
             echo '::error::Scoped orphan reconciliation failed; no unqualified replacement action was attempted'
             exit 1
           fi
+
+  qualification-orphan-cleanup:
+    if: github.ref == 'refs/heads/main'
+    timeout-minutes: 8
+    runs-on: arc-runner-org
+    environment: adp-deploy-dev
+    permissions:
+      id-token: write
+      contents: read
+    env:
+      EXPECTED_ACCOUNT: ${{ vars.GITLAB_RUNNERS_ACCOUNT_ID }}
+      CONFIRM_ACCOUNT: ${{ inputs.account_id }}
+      PRODUCT_GROUP_IDS: ${{ vars.GITLAB_RUNNERS_GROUP_IDS }}
+      QUALIFICATION_CONFIG: ${{ vars.GITLAB_RUNNERS_QUALIFICATION_RECONCILE_JSON }}
+      AWS_REGION: ${{ vars.ADP_DEPLOY_REGION || 'us-east-1' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Bind optional fixture cleanup before authentication
+        id: scope
+        run: python3 modules/source-control/gitlab/runners/scripts/qualification_scope.py bind
+      - uses: aws-actions/configure-aws-credentials@v6
+        if: steps.scope.outputs.enabled == 'true'
+        with:
+          role-to-assume: ${{ steps.scope.outputs.role_arn }}
+          aws-region: ${{ vars.ADP_DEPLOY_REGION || 'us-east-1' }}
+          role-session-name: qualification-reconcile-${{ github.run_id }}-${{ github.run_attempt }}
+          unset-current-credentials: true
+          force-skip-oidc: false
+          role-chaining: false
+          mask-aws-account-id: true
+      - name: Verify the fixture identity and both live run-owned groups
+        if: steps.scope.outputs.enabled == 'true'
+        run: python3 modules/source-control/gitlab/runners/scripts/qualification_scope.py verify
+      - name: Reconcile only fixture-owned EC2 instances
+        if: steps.scope.outputs.enabled == 'true'
+        working-directory: modules/source-control/gitlab/runners
+        env:
+          GROUP_IDS: ${{ steps.scope.outputs.group_ids }}
+        run: |
+          set -euo pipefail
+          trap 'rm -f "$RUNNER_TEMP/qualification-reconciliation.log"' EXIT
+          if ! timeout 420s python3 scripts/reconcile_instances.py --environment dev --region "$AWS_REGION" --group-ids "$GROUP_IDS" > "$RUNNER_TEMP/qualification-reconciliation.log" 2>&1; then
+            echo '::error::Owned qualification cleanup failed; retain the exact scope for reconciliation'
+            exit 1
+          fi

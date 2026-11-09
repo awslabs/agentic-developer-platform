@@ -594,6 +594,61 @@ run "reject_foreign_deployment_principal" {
   expect_failures = [aws_eks_access_entry.deployment]
 }
 
+run "fixture_namespace_access_preserves_product_and_stays_in_original_owner" {
+  command = plan
+  variables {
+    manager_activation_enabled   = false
+    runtime_iam_policies_enabled = false
+    deployment_role_arn          = "arn:aws:iam::123456789012:role/adp-test-gitlab-trusted-deployment"
+    qualification_deployment_access = {
+      run_id          = "4ed14edc-f4c3-4e42-b0e7-bc61466ab27f"
+      parent_group_id = "41"
+      group_ids       = ["43", "44"]
+    }
+  }
+  assert {
+    condition = (
+      length(aws_eks_access_entry.deployment) == 1 &&
+      aws_eks_access_policy_association.deployment[0].access_scope[0].type == "namespace" &&
+      aws_eks_access_policy_association.deployment[0].access_scope[0].namespaces == toset(["gitlab-runner-42", "gitlab-runner-43", "gitlab-runner-44"]) &&
+      length(helm_release.manager) == 0
+    )
+    error_message = "Fixture access must add only its two namespaces to the existing product association without activation."
+  }
+}
+
+run "fixture_access_cannot_include_owned_product" {
+  command = plan
+  variables {
+    deployment_role_arn = "arn:aws:iam::123456789012:role/adp-test-gitlab-trusted-deployment"
+    qualification_deployment_access = {
+      run_id = "4ed14edc-f4c3-4e42-b0e7-bc61466ab27f", parent_group_id = "41", group_ids = ["42", "43"]
+    }
+  }
+  expect_failures = [terraform_data.qualification_deployment_access]
+}
+
+run "fixture_access_cannot_include_parent_or_wildcard" {
+  command = plan
+  variables {
+    qualification_deployment_access = {
+      run_id = "4ed14edc-f4c3-4e42-b0e7-bc61466ab27f", parent_group_id = "41", group_ids = ["41", "*"]
+    }
+  }
+  expect_failures = [var.qualification_deployment_access]
+}
+
+run "fixture_backend_cannot_extend_product_access" {
+  command = plan
+  variables {
+    qualification_run_id = "4ed14edc-f4c3-4e42-b0e7-bc61466ab27f"
+    qualification_deployment_access = {
+      run_id = "4ed14edc-f4c3-4e42-b0e7-bc61466ab27f", parent_group_id = "41", group_ids = ["43", "44"]
+    }
+  }
+  expect_failures = [terraform_data.qualification_deployment_access]
+}
+
 run "qualification_has_independent_shared_resources" {
   command = plan
   variables {
