@@ -412,8 +412,14 @@ async def test_settled_observer_delivery_uses_only_recorded_closed_claims(settle
         generation = closure["lease"]["fence_token"] + 1
     # Isolated historical task fixture using the real protected map/grant writer.
     pending = provision(
-        paid.store, binding, identity, operation, generation,
-        retry=5 if observer_slot else 0, allow_retry=observer_slot, allow_observer=observer_slot,
+        paid.store,
+        binding,
+        identity,
+        operation,
+        generation,
+        retry=5 if observer_slot else 0,
+        allow_retry=observer_slot,
+        allow_observer=observer_slot,
     )
     envelope = pending["envelope"]
     invocation = envelope["message_id"]

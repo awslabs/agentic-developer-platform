@@ -185,9 +185,12 @@ async def dispatch(binding, body, store, *, authorize=None):
 def provision(store, binding, identity, operation, generation, *, allow_retry=False, retry=0, must_exist=False, allow_observer=False):
     """Persist original-ID mapping before creating pending grant/queue envelope."""
     if (
-        type(retry) is not int or not 0 <= retry <= 5
-        or retry == 5 and not allow_observer
-        or allow_observer and (identity["mode"] != "recovery" or not allow_retry or must_exist)
+        type(retry) is not int
+        or not 0 <= retry <= 5
+        or retry == 5
+        and not allow_observer
+        or allow_observer
+        and (identity["mode"] != "recovery" or not allow_retry or must_exist)
     ):
         raise BootstrapRefusedError("bounded observation dispatch refused")
     digest = hashlib.sha256(canonical({**identity, "generation": generation, "bootstrap_retry": retry}).encode()).hexdigest()
@@ -269,8 +272,14 @@ def provision(store, binding, identity, operation, generation, *, allow_retry=Fa
             # retry nor an execution request can allocate the observer slot.
             # Its own expiry is final for this fence, not an unbounded renewal.
             return provision(
-                store, binding, identity, operation, generation,
-                allow_retry=allow_retry, retry=retry + 1, must_exist=not allow_retry,
+                store,
+                binding,
+                identity,
+                operation,
+                generation,
+                allow_retry=allow_retry,
+                retry=retry + 1,
+                must_exist=not allow_retry,
                 allow_observer=allow_observer,
             )
         raise BootstrapRefusedError("domain dispatch expired")
