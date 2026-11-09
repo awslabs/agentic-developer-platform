@@ -94,3 +94,26 @@ After the operation is verified, set this input back to null and have the IAM
 coordinator remove only this temporary inline policy, then reconcile state.
 Retain the reviewed pre-change metadata and service-restoration handoff until
 the instance is running and its HTTPS health checks pass.
+
+
+## Runner connector maintenance
+
+`runner_connector_update` binds the existing manager SSH/cache rules and optional
+GitLab HTTPS egress rule. It creates a dedicated managed policy and an attachment
+to this module's deployment role, avoiding the role's cumulative inline-policy
+size limit. The default null value creates neither resource. The policy retains
+its exact resource bindings and region restriction.
+
+For an existing inline connector policy, review a fresh plan containing only the
+managed policy, its role attachment and removal of the old inline copy. The IAM
+coordinator should create and verify the managed policy, attach it to the exact
+deployment role, then remove only the superseded inline policy. Keep deployment
+held until the resulting permissions and ordinary Terraform replan are verified.
+
+After an external apply, import the managed policy ARN at
+`aws_iam_policy.runner_connector_update[0]` and its
+`<deployment-role-name>/<policy-arn>` attachment at
+`aws_iam_role_policy_attachment.runner_connector_update[0]` into the original
+backend. An ordinary refresh detects the removed inline policy. Do not move state
+between these different resource types or replay the pre-migration creation plan.
+Preserve every unrelated policy and the role's trust document.
