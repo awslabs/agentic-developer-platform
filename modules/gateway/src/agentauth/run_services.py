@@ -22,7 +22,7 @@ from starlette.responses import JSONResponse
 from src.agentauth.adapter import CREDENTIAL_HEADER
 from src.agentauth.bootstrap import BootstrapRefusedError
 from src.agentauth.execution import ExecutionStateError
-from src.agentauth.grants import AUTHORITY_SERVICE_POLICY
+from src.agentauth.grants import AUTHORITY_GITLAB_EVENT, AUTHORITY_SERVICE_POLICY
 from src.agentauth.routes import AgentRuntime, get_agent_runtime, require_agent_transport
 from src.agentauth.run_credential import CredentialError
 from src.agentauth.store import AuthorityStoreError
@@ -146,7 +146,7 @@ async def own_gitlab_session(body: OwnRunRequest, request: Request, runtime: Age
 
     initial = await live_context(request, runtime)
     record, grant = initial[2:]
-    if grant.authority.kind != "gitlab_event":
+    if grant.authority.kind != AUTHORITY_GITLAB_EVENT:
         raise HTTPException(404, "not found")
     execution = await run_in_threadpool(runtime.store._read, f"TENANT#{record.tenant_id}", f"EXEC#{record.invocation_id}")
     try:

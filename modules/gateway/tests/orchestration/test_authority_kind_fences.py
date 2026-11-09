@@ -66,6 +66,7 @@ from src.agentauth.bootstrap import BootstrapRefusedError
 from src.agentauth.grants import (
     AUTHORITY_GATE_DECISION,
     AUTHORITY_GITHUB_EVENT,
+    AUTHORITY_GITLAB_EVENT,
     AUTHORITY_PAID_DOMAIN_OPERATION,
     AUTHORITY_REPLAN_REQUEST,
     AUTHORITY_SERVICE_POLICY,
@@ -200,6 +201,7 @@ class TestRecognizedVocabulary:
         assert RECOGNIZED_AUTHORITY_KINDS == {
             AUTHORITY_GATE_DECISION,
             AUTHORITY_GITHUB_EVENT,
+            AUTHORITY_GITLAB_EVENT,
             AUTHORITY_SERVICE_POLICY,
             AUTHORITY_REPLAN_REQUEST,
             AUTHORITY_PAID_DOMAIN_OPERATION,
@@ -253,7 +255,7 @@ class TestCredentialFence:
         assert decision.permitted
         assert decision.reason is None
 
-    @pytest.mark.parametrize("kind", [AUTHORITY_REPLAN_REQUEST, AUTHORITY_PAID_DOMAIN_OPERATION, UNKNOWN_KIND])
+    @pytest.mark.parametrize("kind", [AUTHORITY_REPLAN_REQUEST, AUTHORITY_PAID_DOMAIN_OPERATION, AUTHORITY_GITLAB_EVENT, UNKNOWN_KIND])
     async def test_unrecognized_kind_is_denied_a_worker_credential(self, session, assignment, kind):
         """THE fence. Reverting the deny in `runtime_policy` fails exactly this test.
 
@@ -351,7 +353,7 @@ class TestDispatchFence:
         messages = child_dispatch.sqs.receive_message(QueueUrl=child_dispatch.queue, MaxNumberOfMessages=10)["Messages"]
         assert len(messages) == 1
 
-    @pytest.mark.parametrize("kind", [AUTHORITY_REPLAN_REQUEST, AUTHORITY_PAID_DOMAIN_OPERATION, UNKNOWN_KIND])
+    @pytest.mark.parametrize("kind", [AUTHORITY_REPLAN_REQUEST, AUTHORITY_PAID_DOMAIN_OPERATION, AUTHORITY_GITLAB_EVENT, UNKNOWN_KIND])
     def test_unrecognized_kind_cannot_dispatch_and_publishes_nothing(self, store, child_dispatch, kind):
         """THE fence. Reverting the deny in `dispatch.prepare` fails exactly this test.
 
