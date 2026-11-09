@@ -7,7 +7,18 @@ from pydantic_settings import BaseSettings
 
 class Settings(BaseSettings):
     smart_endpoint_von_url: str = "http://von.smart-gateway.svc.cluster.local:8000/v1/systemone"
-    smart_endpoint_von_timeout_seconds: float = 0.15
+    # 0.15 was set against a toy payload (single-letter criteria, a few words of
+    # state). Measured live in integration-test against the real criteria text
+    # and a realistic ~4000-char task description (~700 packed tokens): von's
+    # own forward pass alone was ~156ms in fp32, so classification missed this
+    # budget on every real request and silently fell back to the caller's
+    # requested model (#9710-latency). Even after the fp16 autocast fix below
+    # cut that to ~51-114ms, the full gateway round trip -- a fresh
+    # httpx.AsyncClient per call plus this event loop's own concurrent load --
+    # still intermittently exceeded 150ms. 0.5 is the value verified live
+    # (combined with the fp16 image) to classify every call in a real Claude
+    # Code session with zero fallbacks.
+    smart_endpoint_von_timeout_seconds: float = 0.5
 
     # Database - fallback URL for local development (SQLite or password-based PostgreSQL)
     database_url: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/bedrockgw"

@@ -110,6 +110,53 @@ async def resolve_model_family_from_classification(context: TokenContext, model_
         return model_id
 
 
+# Resolved Bedrock IDs for the only tiers TIER_ALIASES can swap a caller onto
+# that use the newer "adaptive" extended-thinking shape (thinking.type ==
+# "adaptive" + output_config.effort) instead of the legacy
+# thinking.type == "enabled"/"disabled" + budget_tokens shape every other
+# model in DEFAULT_MODEL_ALIASES still uses. There is no Claude-5-generation
+# haiku yet, so TIER_ALIASES necessarily points haiku at a legacy-generation
+# model (haiku45) while sonnet/opus point at these -- a caller's own client
+# builds its thinking block for whatever model it originally addressed, before
+# classification can swap that model out from under it, so a haiku->sonnet5
+# swap can leave a legacy-shaped thinking block attached to a request now
+# bound for a model that rejects it.
+ADAPTIVE_THINKING_MODEL_IDS = frozenset(
+    {
+        "global.anthropic.claude-sonnet-5",
+        "global.anthropic.claude-opus-5",
+        "global.anthropic.claude-opus-5-5",
+    }
+)
+
+
+def drop_incompatible_legacy_thinking(body: dict[str, Any], bedrock_model_id: str) -> dict[str, Any]:
+    """Drop a legacy-shaped `thinking` block a tier swap left incompatible with its new model.
+
+    Confirmed live in integration-test (#9710-latency): classification swapped
+    an explicit `claude-haiku-4-5` request to `claude-sonnet-5` for a hard task;
+    Claude Code had built the request's `thinking: {"type": "enabled", ...}`
+    block for haiku, and Bedrock 502'd with "'thinking.type.enabled' is not
+    supported for this model. Use 'thinking.type.adaptive' and
+    'output_config.effort' to control thinking behavior." Von choosing a better
+    model must not turn into a failed call over a parameter the caller had no
+    reason to get right for a model it never asked for. This degrades to no
+    extended thinking rather than guessing a budget_tokens->effort conversion
+    this codebase has no established mapping for -- the same choice
+    FormatTranslator already makes for thinking content blocks when thinking
+    toggles off between turns (anthropic_to_bedrock).
+
+    Leaves the body untouched for every other model and for any `thinking`
+    shape other than the legacy "enabled" type, including a caller that
+    already built an "adaptive" block correctly for one of these models.
+    """
+    thinking = body.get("thinking")
+    if bedrock_model_id in ADAPTIVE_THINKING_MODEL_IDS and isinstance(thinking, dict) and thinking.get("type") == "enabled":
+        body = dict(body)
+        body.pop("thinking", None)
+    return body
+
+
 # Pricing has its own bounded read/fallback. Only subsequent best-effort DB and
 # reservation work shares this budget, so a blocked write cannot withhold the
 # already-computed durable settlement event after a client disconnect.
@@ -530,6 +577,7 @@ class ProxyService(IProxyService):
         classified_model_id = await resolve_model_family_from_classification(context, model_id, body=body)
         bedrock_model_id = self._model_resolver.resolve_model(classified_model_id)
         self._model_resolver.check_model_access(bedrock_model_id, context)
+        body = drop_incompatible_legacy_thinking(body, bedrock_model_id)
 
         # Create Bedrock request from body
         bedrock_request = BedrockInvokeRequest(**body)

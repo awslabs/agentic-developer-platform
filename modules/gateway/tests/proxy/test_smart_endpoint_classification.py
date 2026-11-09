@@ -14,7 +14,7 @@ from jsonschema import validate
 
 from src.auth.agent_registry import agent_entry_to_token_context
 from src.proxy.model_resolver import DEFAULT_MODEL_ALIASES
-from src.proxy.service import ProxyService
+from src.proxy.service import ADAPTIVE_THINKING_MODEL_IDS, ProxyService, drop_incompatible_legacy_thinking
 from src.proxy.smart_endpoint_choice import CHOICE_SCHEMA, TIER_ALIASES
 from src.shared.config import get_settings
 from src.shared.models.persona_models import ServicePrincipal, ServicePrincipalAlias
@@ -101,6 +101,10 @@ def enabled_classification(monkeypatch, db_session_factory, token_context):
 
 async def test_slow_von_keeps_requested_model_within_total_timeout(monkeypatch, enabled_classification, mock_pool_service, token_context):
     service_module = enabled_classification
+    # Decoupled from the production default (0.5, tuned for real traffic
+    # latency -- see test_von_timeout_budget_covers_measured_real_traffic_latency)
+    # so this test's own margin stays meaningful regardless of future tuning.
+    monkeypatch.setenv("BG_SMART_ENDPOINT_VON_TIMEOUT_SECONDS", "0.1")
 
     async def slow_response(request):
         await asyncio.sleep(1)
@@ -305,3 +309,89 @@ async def test_registered_iam_invocation_uses_canonical_preference(
     proxy._model_resolver.resolve_model.assert_called_once_with(expected_alias)
     assert proxy._invoke_bedrock_response.await_args.args[1] == DEFAULT_MODEL_ALIASES[expected_alias]
     assert context.canonical_service_principal_id == context.canonical_alias_source == ""
+
+
+def test_von_timeout_budget_covers_measured_real_traffic_latency():
+    """#9710-latency: 0.15 was set against a toy payload and missed on every
+    real request (von's own fp32 forward pass alone measured ~156ms against
+    the real criteria text and a realistic task description). 0.5 is the
+    value verified live, alongside the fp16 autocast fix, to classify every
+    call in a real Claude Code session with zero fallbacks.
+    """
+    assert get_settings().smart_endpoint_von_timeout_seconds == 0.5
+
+
+HAIKU_BEDROCK_ID = DEFAULT_MODEL_ALIASES["claude-haiku-4-5"]
+SONNET5_BEDROCK_ID = DEFAULT_MODEL_ALIASES["sonnet5"]
+LEGACY_THINKING_BODY = {
+    **BODY,
+    "thinking": {"type": "enabled", "budget_tokens": 1024},
+}
+
+
+class TestDropIncompatibleLegacyThinking:
+    """Unit coverage for the pure helper, independent of the classification wiring above."""
+
+    def test_adaptive_model_drops_legacy_enabled_thinking(self):
+        patched = drop_incompatible_legacy_thinking(LEGACY_THINKING_BODY, SONNET5_BEDROCK_ID)
+        assert "thinking" not in patched
+        # Original body is untouched -- callers elsewhere must not see it mutated.
+        assert LEGACY_THINKING_BODY["thinking"]["type"] == "enabled"
+
+    @pytest.mark.parametrize("model_id", sorted(ADAPTIVE_THINKING_MODEL_IDS))
+    def test_drops_for_every_adaptive_thinking_model(self, model_id):
+        assert "thinking" not in drop_incompatible_legacy_thinking(LEGACY_THINKING_BODY, model_id)
+
+    def test_legacy_model_keeps_legacy_thinking(self):
+        patched = drop_incompatible_legacy_thinking(LEGACY_THINKING_BODY, HAIKU_BEDROCK_ID)
+        assert patched["thinking"] == LEGACY_THINKING_BODY["thinking"]
+        assert patched is LEGACY_THINKING_BODY
+
+    def test_already_adaptive_thinking_is_left_alone(self):
+        body = {**BODY, "thinking": {"type": "adaptive"}, "output_config": {"effort": "high"}}
+        patched = drop_incompatible_legacy_thinking(body, SONNET5_BEDROCK_ID)
+        assert patched is body
+        assert patched["thinking"] == {"type": "adaptive"}
+        assert patched["output_config"] == {"effort": "high"}
+
+    def test_no_thinking_field_is_a_no_op(self):
+        assert drop_incompatible_legacy_thinking(BODY, SONNET5_BEDROCK_ID) is BODY
+
+
+async def test_tier_swap_to_adaptive_thinking_model_drops_legacy_thinking_block(monkeypatch, enabled_classification, mock_pool_service, token_context):
+    """#9710-latency: a caller explicitly addressing claude-haiku-4-5 with a
+    legacy thinking block built for haiku gets classified up to sonnet5 for a
+    hard task; Bedrock rejects thinking.type=="enabled" for that model
+    (confirmed live: ValidationException "'thinking.type.enabled' is not
+    supported for this model"). The swap must not turn into a failed call.
+    """
+    service_module = enabled_classification
+    async_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        service_module.httpx, "AsyncClient", lambda **kwargs: async_client(transport=httpx.MockTransport(lambda request: httpx.Response(200, json=von_response("sonnet"))), **kwargs)
+    )
+    proxy = ProxyService(pool_service=mock_pool_service)
+    proxy._invoke_bedrock_response = AsyncMock(return_value={"content": []})
+
+    await proxy.invoke_model("claude-haiku-4-5", LEGACY_THINKING_BODY, token_context)
+
+    bedrock_request, bedrock_model_id = proxy._invoke_bedrock_response.await_args.args[:2]
+    assert bedrock_model_id == SONNET5_BEDROCK_ID
+    assert "thinking" not in bedrock_request.model_extra
+
+
+async def test_no_swap_keeps_legacy_thinking_block(monkeypatch, enabled_classification, mock_pool_service, token_context):
+    """The same legacy thinking block is untouched when classification keeps
+    the caller on a legacy-generation model (no tier swap happened here: von
+    unavailable keeps the originally requested haiku, which is not in
+    ADAPTIVE_THINKING_MODEL_IDS)."""
+    service_module = enabled_classification
+    monkeypatch.setattr(service_module.httpx, "AsyncClient", Mock(side_effect=httpx.ConnectError("von unreachable")))
+    proxy = ProxyService(pool_service=mock_pool_service)
+    proxy._invoke_bedrock_response = AsyncMock(return_value={"content": []})
+
+    await proxy.invoke_model("claude-haiku-4-5", LEGACY_THINKING_BODY, token_context)
+
+    bedrock_request, bedrock_model_id = proxy._invoke_bedrock_response.await_args.args[:2]
+    assert bedrock_model_id == HAIKU_BEDROCK_ID
+    assert bedrock_request.model_extra["thinking"] == LEGACY_THINKING_BODY["thinking"]
