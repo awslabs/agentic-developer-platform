@@ -5,6 +5,7 @@ ARG TORCH_BACKEND=default
 
 COPY --from=ghcr.io/astral-sh/uv:0.12.17 /uv /uvx /bin/
 COPY requirements.gpu.txt /tmp/requirements.gpu.txt
+COPY patch_fp16_autocast.py /tmp/patch_fp16_autocast.py
 
 ENV HF_HOME=/data/huggingface \
     VON_CHECKPOINT_DIR=/data/huggingface \
@@ -12,6 +13,7 @@ ENV HF_HOME=/data/huggingface \
 
 RUN test "${TORCH_BACKEND}" = default \
  && uv pip install --system --requirement /tmp/requirements.gpu.txt \
+ && python3 /tmp/patch_fp16_autocast.py \
  && mkdir -p "${HF_HOME}" \
  && hf download wfzyx/von --local-dir /data/huggingface \
  && groupadd --gid 1001 von \
