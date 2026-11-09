@@ -374,6 +374,7 @@ run "render_private_clone_and_transfer_routes" {
       data.aws_ssm_parameter.runner_url.value == "https://gitlab.example.test/gitlab" &&
       alltrue([for group_id in ["42", "43"] :
         yamldecode(helm_release.manager[group_id].values[0]).gitlabUrl == data.aws_ssm_parameter.runner_url.value &&
+        strcontains(yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/configmap.yaml"])).data["config.template.toml"], "environment = [\"HOME=/tmp\"]") &&
         strcontains(yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/configmap.yaml"])).data["config.template.toml"], "clone_url = \"https://gitlab.example.test/gitlab\"") &&
         strcontains(yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/configmap.yaml"])).data["config.template.toml"], "tls-ca-file = \"/secrets/ca.pem\"") &&
         strcontains(yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/configmap.yaml"])).data["config.template.toml"], "extra_hosts = [\"gitlab.example.test:10.0.0.10\", \"s3.us-east-1.amazonaws.com:10.0.0.14\"]") &&

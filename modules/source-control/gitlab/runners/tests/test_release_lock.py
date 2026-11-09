@@ -152,6 +152,8 @@ class ReleaseLockTests(unittest.TestCase):
         template = self.root / "templates" / "runner.toml.tftpl"
         original = template.read_text()
         alterations = (
+            ('environment = ["HOME=/tmp"]', 'environment = ["HOME=/"]'),
+            ('environment = ["HOME=/tmp"]', ''),
             ('ServerAddress = "s3.${aws_region}.amazonaws.com"', 'ServerAddress = "s3.amazonaws.com"'),
             ('PathStyle = true', 'PathStyle = false'),
             ('s3.${aws_region}.amazonaws.com:${cache_ip}', 's3.amazonaws.com:8.8.8.8'),
