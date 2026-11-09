@@ -394,7 +394,8 @@ async def test_settled_boundary_is_approved_and_dispatched_for_three_hours(settl
 
 
 @pytest.mark.parametrize("fault", [None, "live-grant", "successor-fence"])
-async def test_settled_observer_delivery_uses_only_recorded_closed_claims(settled_bootstrap, fault):
+@pytest.mark.parametrize("observer_slot", [False, True])
+async def test_settled_observer_delivery_uses_only_recorded_closed_claims(settled_bootstrap, fault, observer_slot):
     from src.internal import domain_provider_recovery as owner
     from src.internal.domain_operation_dispatch import paid_operation, provision
     from src.internal.domain_operation_runtime import tasks
@@ -410,7 +411,16 @@ async def test_settled_observer_delivery_uses_only_recorded_closed_claims(settle
     if fault == "successor-fence":
         generation = closure["lease"]["fence_token"] + 1
     # Isolated historical task fixture using the real protected map/grant writer.
-    pending = provision(paid.store, binding, identity, operation, generation)
+    pending = provision(
+        paid.store,
+        binding,
+        identity,
+        operation,
+        generation,
+        retry=5 if observer_slot else 0,
+        allow_retry=observer_slot,
+        allow_observer=observer_slot,
+    )
     envelope = pending["envelope"]
     invocation = envelope["message_id"]
     expired = (datetime.now(UTC) - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")

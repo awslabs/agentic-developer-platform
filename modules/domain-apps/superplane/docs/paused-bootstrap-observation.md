@@ -24,6 +24,13 @@ not an installed-image qualification.
    domain registration and retained budget; Gateway rechecks the original humans
    and fence under its existing operation lock. This is an observation request,
    not a new paid decision. Dispatch remains disabled.
+   If all five ordinary recovery delivery windows expired while the launcher was
+   paused, this guarded request may use one additional deterministic observer
+   slot for the same source fence. It retains every expired mapping and cannot
+   increase paid attempts, renew an active recovery claim or reset accounting.
+   Repeated requests return that same invocation. An expired observer slot
+   refuses; it is not an automatic renewal loop. Unguarded scheduler requests and
+   execution requests cannot allocate it.
 2. Retain the exact native response privately. A lost response requires inspection
    of the original deterministic dispatch mapping; do not publish a different
    task. This does not acknowledge or remove any queue message.

@@ -338,7 +338,10 @@ async def _recovered_receipt_delivery(binding, envelope, store, expected, receip
             generations.extend(claim["fence_token"] for claim in closure["claims"])
         matches = []
         for generation in generations:
-            for retry in range(5):
+            # Five ordinary deliveries plus the single version/fence-guarded
+            # observer slot. The same expired grant and superseded native claim
+            # proof is required for every exact delivery; execution stays at five.
+            for retry in range(6):
                 digest = hashlib.sha256(canonical({**expected, "generation": generation, "bootstrap_retry": retry}).encode()).hexdigest()
                 raw = await run_in_threadpool(store._read, "TENANT#" + binding.adp_org_id, "DOMAIN_OPERATION#" + digest)
                 if raw is not None:
