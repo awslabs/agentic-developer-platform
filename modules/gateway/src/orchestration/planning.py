@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from src.orchestration.execution_policy import Action, ExecutionPolicy, PolicyLimits
+from src.orchestration.executor_assignment import ExecutorAssignment
 from src.orchestration.proposal import (
     EpicDisplay,
     EpicMetadata,
@@ -406,6 +407,9 @@ def plan_from_draft(inputs: PlanningInputs) -> LoopProposal:
                 repository_identity=target.full_name if target else None,
                 provider_repository_id=target.repository_id if target else None,
                 repository_connection=target.connection if target else None,
+                executor=ExecutorAssignment(kind="agent", role="develop", persona="agent-codex-developer")
+                if target and target.provider == "gitlab"
+                else None,
             )
         )
 

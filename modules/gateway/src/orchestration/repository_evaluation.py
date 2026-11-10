@@ -35,6 +35,7 @@ from .models import (
     OrchestrationNode,
 )
 from .pr_bindings import active_binding_for_node, binding_scope_matches
+from .repository_connection import artifact_fields, artifact_scope, connection_matches
 from .repository_evaluation_contract import (
     Contract,
     DeploymentSourceReceipt,
@@ -338,6 +339,11 @@ async def sources_for(session, node, plan, spec, *, lock=False, preview_gate_id=
                 binding.repo == spec.runner.repository and binding.provider_repository_id == spec.runner.repository_id,
                 "predecessor_repository_changed",
             )
+            connection = getattr(spec.runner, "repository_connection", None)
+            require(
+                connection_matches(connection, binding) if connection is not None else artifact_scope(binding)[0] == "github",
+                "predecessor_provider_changed",
+            )
         if getattr(expected, "accepted_merge_decision_id", None) is not None:
             from .accepted_merge_evidence import accepted_merge_source
 
@@ -409,6 +415,7 @@ async def sources_for(session, node, plan, spec, *, lock=False, preview_gate_id=
         receipt = matches[0]
         require(
             receipt.repo == binding.repo
+            and artifact_scope(receipt) == artifact_scope(binding)
             and receipt.provider_repository_id == binding.provider_repository_id
             and receipt.pr_number == binding.pr_number
             and receipt.provider_pr_node_id == binding.provider_pr_node_id
@@ -417,6 +424,7 @@ async def sources_for(session, node, plan, spec, *, lock=False, preview_gate_id=
         )
         sources.append(
             dict(
+                **artifact_fields(binding),
                 **(
                     {"issue_number": int(parent.issue_ref)}
                     if getattr(spec, "qualification", None) is not None and str(parent.issue_ref).isdigit()
@@ -979,7 +987,14 @@ async def _observe_repository_evaluation(session, node, *, provider=None):
 
 async def _observe_within_budget(session, node, accepted, *, provider=None):
     plan, spec, _ = accepted
-    provider = provider or RepositoryEvidenceProvider()
+    connection = getattr(getattr(spec, "runner", None), "repository_connection", None)
+    gitlab = connection is not None and connection.provider == "gitlab"
+    if gitlab:
+        from .gitlab_repository_evidence import GitlabRepositoryEvidence
+
+        provider = provider or GitlabRepositoryEvidence()
+    else:
+        provider = provider or RepositoryEvidenceProvider()
     settlement = None
     expected_plan = plan.id, plan.version, plan.plan_hash
     expected_attempt = node.attempts
@@ -1006,10 +1021,14 @@ async def _observe_within_budget(session, node, accepted, *, provider=None):
         require(native_harness_compatible(spec, collector_digest), "harness_changed")
         from .dispatch_pass import resolve_installation_id
 
-        installation = await resolve_installation_id(session, org_id=node.org_id)
-        require(installation is not None, "installation_missing")
+        installation = None if gitlab else await resolve_installation_id(session, org_id=node.org_id)
+        require(gitlab or installation is not None, "installation_missing")
         binding = SimpleNamespace(
-            org_id=node.org_id, installation_id=installation, repo=spec.runner.repository, provider_repository_id=spec.runner.repository_id
+            org_id=node.org_id,
+            installation_id=installation,
+            repo=spec.runner.repository,
+            provider_repository_id=spec.runner.repository_id,
+            **({"provider": "gitlab", "provider_instance": connection.instance, "flow_id": node.flow_id} if gitlab else {}),
         )
         authority = await authorize(session, node, plan, spec, binding, provider)
         sources = await sources_for(session, node, plan, spec)

@@ -240,6 +240,17 @@ describe('story delivery stage', () => {
     expect(journeyStep('fixes')).not.toHaveAttribute('data-progress', 'complete');
   });
 
+  it('links GitLab delivery and its review to the same Activity chain', () => {
+    render(card({ ...withRuns(development, finishedReview), state: 'passed',
+      repository_connection: { provider: 'gitlab', instance: 'https://gitlab.example.test', project_id: 5 },
+      bound_pull_request: { provider: 'gitlab', provider_instance: 'https://gitlab.example.test',
+        repo: 'acme/product/service', pr_number: 12, url: 'https://gitlab.example.test/acme/product/service/-/merge_requests/12',
+        head_sha: 'reviewed-head', role: 'implementation', state: 'active' },
+    }));
+    expect(screen.getByRole('link', { name: 'Merge request !12' })).toHaveAttribute('href', 'https://gitlab.example.test/acme/product/service/-/merge_requests/12');
+    expect(screen.getByRole('link', { name: 'View review run' })).toHaveAttribute('href', '/activity?chain=developer-1&highlight=review%3A1');
+  });
+
   it('recognizes an active Codex review without calling it complete', () => {
     render(card(withRuns(development, { ...finishedReview, persona: 'agent-codex-reviewer', status: 'in_progress', liveness: 'live' })));
     expect(screen.getByText('Review in progress')).toBeVisible();

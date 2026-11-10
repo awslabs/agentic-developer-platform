@@ -23,6 +23,7 @@ import type {
   AmendmentDraft,
   AmendmentImpact,
   AmendmentProposalResult,
+  RepositoryConnection,
 } from '@/types/orchestration';
 
 export interface IntakeAcceptance {
@@ -43,6 +44,7 @@ export interface IntakeSession {
   issue_ref: string;
   last_response: string;
   repository: string;
+  repository_connection?: RepositoryConnection | null;
   requested_issue: string;
   product_id: string;
   project_id?: string | null;
@@ -59,10 +61,20 @@ export interface IntakeStartRequest {
   product_id: string;
   project_id?: string | null;
   repository: string;
+  repository_connection?: RepositoryConnection | null;
   issue: string;
   message: string;
   retry_token: string;
 }
+
+export interface GitlabPlanningRepository {
+  repository: string;
+  project_id: string;
+  repository_connection: Extract<RepositoryConnection, { provider: 'gitlab' }>;
+}
+
+export const listGitlabPlanningRepositories = (productId: string, projectId?: string) =>
+  apiClient.get<GitlabPlanningRepository[]>(`/orchestration/intake/gitlab-repositories?product_id=${encodeURIComponent(productId)}${projectId ? `&project_id=${encodeURIComponent(projectId)}` : ''}`);
 
 export const startFlowIntake = (input: IntakeStartRequest) =>
   apiClient.post<IntakeAcceptance>('/orchestration/intake/sessions', input);

@@ -592,6 +592,11 @@ async def compile_proposal(
         if os.environ.get("ADP_GITLAB_FLOW_ENABLED", "false").lower() != "true":
             violation = Violation(rule="gitlab_flow_unavailable", message="GitLab delivery execution is not enabled on this deployment", where="flow")
             raise ProposalRejectedError(str(violation), violations=[violation])
+        from .gitlab_flow import acceptance_violations
+
+        violations = acceptance_violations(proposal)
+        if violations:
+            raise ProposalRejectedError("; ".join(str(item) for item in violations), violations=violations)
 
     # --- Gate 2a: stamp the execution policy, if the document carries one -----
     # Runs BEFORE the hash and the document dump below, deliberately: the stamp is

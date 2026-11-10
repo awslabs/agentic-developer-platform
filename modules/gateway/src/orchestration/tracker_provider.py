@@ -268,8 +268,13 @@ class GitlabTrackerProvider:
         try:
             api = self.client or await GitlabFlowClient.for_binding(self.binding)
             bound = api.binding
-            if (installation_id is not None or bound.org_id != org_id or bound.repo != repo
-                    or repository_id is not None and repository_id != bound.provider_repository_id):
+            if (
+                installation_id is not None
+                or bound.org_id != org_id
+                or bound.repo != repo
+                or repository_id is not None
+                and repository_id != bound.provider_repository_id
+            ):
                 raise ValueError()
             return api
         except Exception:
@@ -280,10 +285,14 @@ class GitlabTrackerProvider:
         if type(number) is not int or number < 1:
             raise TrackerProviderError("GitLab tracker issue is invalid.")
         value = await api.get(f"/issues/{number}")
-        if (not isinstance(value, dict) or value.get("iid") != number
-                or value.get("project_id") != api.binding.provider_repository_id
-                or type(value.get("id")) is not int or value["id"] < 1
-                or value.get("web_url") != f"{api.binding.provider_instance}/{api.binding.repo}/-/issues/{number}"):
+        if (
+            not isinstance(value, dict)
+            or value.get("iid") != number
+            or value.get("project_id") != api.binding.provider_repository_id
+            or type(value.get("id")) is not int
+            or value["id"] < 1
+            or value.get("web_url") != f"{api.binding.provider_instance}/{api.binding.repo}/-/issues/{number}"
+        ):
             raise TrackerProviderError("GitLab tracker issue identity changed.")
         return value
 

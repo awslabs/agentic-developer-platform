@@ -689,8 +689,13 @@ async def recover_story_binding(
 
     provider, instance = node_provider_scope(node)
     provider_binding = SimpleNamespace(
-        org_id=current_user.org_id, flow_id=flow.id, repo=body.repo, pr_number=body.pr_number,
-        provider=provider, provider_instance=instance, provider_repository_id=node.provider_repository_id,
+        org_id=current_user.org_id,
+        flow_id=flow.id,
+        repo=body.repo,
+        pr_number=body.pr_number,
+        provider=provider,
+        provider_instance=instance,
+        provider_repository_id=node.provider_repository_id,
         installation_id=None,
     )
     installation_id = None if provider == "gitlab" else await resolve_installation_id(db, org_id=current_user.org_id)
@@ -705,7 +710,10 @@ async def recover_story_binding(
 
     try:
         identity = await resolve_pr_identity(
-            org_id=current_user.org_id, installation_id=installation_id, repo=body.repo, pr_number=body.pr_number,
+            org_id=current_user.org_id,
+            installation_id=installation_id,
+            repo=body.repo,
+            pr_number=body.pr_number,
             **provider_options(provider_binding),
         )
     except PrIdentityError as exc:
@@ -2197,8 +2205,11 @@ async def _flow_graph_core(
         provider_name, instance = (connection.provider, connection.provider_instance) if connection else ("github", "https://github.com")
         pattern = r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+" if provider_name == "gitlab" else r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"
         repository_verified = (
-            node.kind == "story" and bool(accepted_repository and re.fullmatch(pattern, accepted_repository))
-            and type(node.provider_repository_id) is int and node.provider_repository_id > 0 and connection is not None
+            node.kind == "story"
+            and bool(accepted_repository and re.fullmatch(pattern, accepted_repository))
+            and type(node.provider_repository_id) is int
+            and node.provider_repository_id > 0
+            and connection is not None
             and (provider_name == "github" or connection.project_id == node.provider_repository_id)
         )
         accepted_node = accepted_nodes.get(address)
@@ -2243,8 +2254,12 @@ async def _flow_graph_core(
         issue_segment = "/-/issues/" if provider_name == "gitlab" else "/issues/"
         issue_url = (
             f"{instance}/{source_repo}{issue_segment}{source_issue}"
-            if (artifact_scope(dispatch) == (provider_name, instance) and re.fullmatch(pattern, source_repo)
-                and isinstance(source_issue, int) and source_issue > 0)
+            if (
+                artifact_scope(dispatch) == (provider_name, instance)
+                and re.fullmatch(pattern, source_repo)
+                and isinstance(source_issue, int)
+                and source_issue > 0
+            )
             else f"{instance}/{accepted_repository}{issue_segment}{accepted_issue}"
             if repository_status == "verified" and publication_status not in {"issue_pending", "unconfirmed"} and accepted_issue
             else None

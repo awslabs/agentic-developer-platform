@@ -889,10 +889,25 @@ async def test_gitlab_outbox_preserves_identical_numbers_on_different_instances(
     await _seed(session_factory, states=[NodeState.PASSED.value])
     async with session_factory() as session:
         flow = (await session.scalars(select(OrchestrationFlow))).one()
-        report = TrackerProjectionReport(pending=[PendingTrackerProjection(
-            org_id=ORG, flow_id=flow.id, repo="tenant/product/repo", repository_id=5, epic_ref="epic", installation_id=None,
-            issue_number=9, body_region="progress", version=1, watermark=1, provider="gitlab", provider_instance=instance,
-        ) for instance in ("https://first.example.test", "https://second.example.test")])
+        report = TrackerProjectionReport(
+            pending=[
+                PendingTrackerProjection(
+                    org_id=ORG,
+                    flow_id=flow.id,
+                    repo="tenant/product/repo",
+                    repository_id=5,
+                    epic_ref="epic",
+                    installation_id=None,
+                    issue_number=9,
+                    body_region="progress",
+                    version=1,
+                    watermark=1,
+                    provider="gitlab",
+                    provider_instance=instance,
+                )
+                for instance in ("https://first.example.test", "https://second.example.test")
+            ]
+        )
         await stage_tracker_publications(session, report)
         rows = (await session.scalars(select(OrchestrationTrackerPublication))).all()
         assert len(rows) == 2 and len({row.id for row in rows}) == 2

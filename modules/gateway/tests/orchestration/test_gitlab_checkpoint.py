@@ -1,4 +1,5 @@
 """GitLab recovery preserves the dispatched branch and reconciles lost replies."""
+
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -13,12 +14,24 @@ HEAD = "a" * 40
 
 @pytest.fixture
 def checkpoint(monkeypatch):
-    target = SimpleNamespace(org_id="org", installation_id=None, repo="tenant/product/repo", issue=3, run_id="run-id-current",
-                             provider="gitlab", provider_instance="https://gitlab.example.test", provider_repository_id=5)
+    target = SimpleNamespace(
+        org_id="org",
+        installation_id=None,
+        repo="tenant/product/repo",
+        issue=3,
+        run_id="run-id-current",
+        provider="gitlab",
+        provider_instance="https://gitlab.example.test",
+        provider_repository_id=5,
+    )
     branch = "agent/codex-issue-3-run-id-c"
     mr = dict(iid=9, sha=HEAD, source_branch=branch, target_branch="main", state="opened")
-    api = SimpleNamespace(get=AsyncMock(return_value={"id": 5, "default_branch": "main"}), pages=AsyncMock(return_value=[]),
-                          request=AsyncMock(return_value=({"iid": 9}, {})), merge_request=AsyncMock(return_value=mr))
+    api = SimpleNamespace(
+        get=AsyncMock(return_value={"id": 5, "default_branch": "main"}),
+        pages=AsyncMock(return_value=[]),
+        request=AsyncMock(return_value=({"iid": 9}, {})),
+        merge_request=AsyncMock(return_value=mr),
+    )
     monkeypatch.setattr(GitlabFlowClient, "for_binding", AsyncMock(return_value=api))
     return target, api, dict(branch=branch, head_sha=HEAD, provider_repository_id=5)
 

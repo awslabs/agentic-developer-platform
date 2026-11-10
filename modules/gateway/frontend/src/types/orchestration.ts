@@ -356,6 +356,8 @@ export interface GraphNode {
   issue_url?: string | null;
   result_summary?: string | null;
   bound_pull_request?: {
+    provider?: 'github' | 'gitlab';
+    provider_instance?: string;
     repo: string;
     pr_number: number;
     url: string;

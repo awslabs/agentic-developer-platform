@@ -6,6 +6,7 @@ signing credentials merely to preserve an explicitly registered project bot.
 
 import json
 import os
+import time
 from typing import Literal
 
 from fastapi import HTTPException
@@ -41,9 +42,34 @@ class RootBinding(BaseModel):
         return self
 
 
+_parameter_cache: tuple[str, float, str] | None = None
+
+
+def _registered_document():
+    global _parameter_cache
+    name = os.environ.get("ADP_MODEL_ROOT_BINDINGS_PARAMETER")
+    if not name:
+        return os.environ.get("ADP_MODEL_ROOT_BINDINGS", "[]")
+    if _parameter_cache and _parameter_cache[0] == name and time.monotonic() < _parameter_cache[1]:
+        return _parameter_cache[2]
+    import boto3
+    from botocore.config import Config
+
+    try:
+        value = boto3.client("ssm", config=Config(connect_timeout=3, read_timeout=5, retries={"max_attempts": 1})).get_parameter(Name=name)[
+            "Parameter"
+        ]["Value"]
+        if not isinstance(value, str) or len(value) > 65536:
+            raise ValueError()
+    except Exception:
+        raise HTTPException(503, "model root registration unavailable") from None
+    _parameter_cache = name, time.monotonic() + 30, value
+    return value
+
+
 def root_bindings(document: str | None = None) -> list[RootBinding]:
     try:
-        raw = document if document is not None else os.environ.get("ADP_MODEL_ROOT_BINDINGS", "[]")
+        raw = document if document is not None else _registered_document()
         if len(raw) > 65536:
             raise ValueError()
         value = json.loads(raw)

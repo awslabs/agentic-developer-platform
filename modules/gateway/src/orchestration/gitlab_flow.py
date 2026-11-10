@@ -11,6 +11,58 @@ from src.products.models import ProjectRun
 from .gitlab_repository import resolve_registration
 
 
+def acceptance_violations(proposal):
+    """Refuse execution adapters that are not installed before accepting a flow.
+
+    Drafts may describe future capabilities. Acceptance must never leave a story
+    queued for a GitHub deployment adapter or an unsupported default persona.
+    """
+    from .proposal import Violation
+
+    gitlab = {
+        node.address: node for node in proposal.nodes if node.repository_connection is not None and node.repository_connection.provider == "gitlab"
+    }
+    violations = []
+    policy = proposal.execution_policy or proposal.proposed_execution_policy
+    deployment = policy is not None and (policy.environment_connection_ids or "deploy" in set(policy.allowed_actions).union(policy.human_gates))
+    for node in gitlab.values():
+        if node.kind != "story":
+            continue
+        assignment = node.executor
+        if assignment is None or assignment.role != "develop" or assignment.persona != "agent-codex-developer":
+            violations.append(
+                Violation("gitlab_executor_unavailable", "GitLab delivery stories require the agent-codex-developer develop executor", node.address)
+            )
+        if node.operational_release_binding is not None or (deployment and node.delivery_mode != "code_only"):
+            violations.append(
+                Violation(
+                    "gitlab_deployment_unavailable",
+                    "GitLab CI deployment is not available; accept code_only delivery with verified-merge evidence or retain this plan as a draft",
+                    node.address,
+                )
+            )
+    for node in proposal.nodes:
+        parents = [gitlab[edge.from_address] for edge in proposal.edges if edge.to_address == node.address and edge.from_address in gitlab]
+        if node.kind != "eval" or not node.evaluation or not (parents or node.address in gitlab):
+            continue
+        runner = node.evaluation.get("runner", {})
+        connection = runner.get("repository_connection")
+        if (
+            node.evaluation.get("evidence_schema") != "repository-evaluation/v1"
+            or not isinstance(connection, dict)
+            or connection.get("provider") != "gitlab"
+            or any(parent.repository_connection.model_dump(mode="json") != connection for parent in parents)
+        ):
+            violations.append(
+                Violation(
+                    "gitlab_evaluation_unavailable",
+                    "GitLab machine evaluation requires repository-evaluation/v1 bound to the same registered project as its predecessors",
+                    node.address,
+                )
+            )
+    return violations
+
+
 async def prepare_context(session, *, node, contract, user_id, authority_human_id, envelope):
     connection = contract.node.repository_connection
     registration = await resolve_registration(

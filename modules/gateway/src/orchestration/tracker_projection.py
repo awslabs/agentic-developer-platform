@@ -1112,8 +1112,7 @@ async def _projection_write_lock(
     local/test path deterministic while production's PostgreSQL path provides the
     cross-invocation guarantee.
     """
-    resource = (pending.repo.lower() if pending.provider == "github"
-                else f"gitlab:{pending.provider_instance}:{pending.repository_id}")
+    resource = pending.repo.lower() if pending.provider == "github" else f"gitlab:{pending.provider_instance}:{pending.repository_id}"
     target = (resource, pending.issue_number)
     if session_factory is None or _factory_dialect_name(session_factory) != "postgresql":
         lock = _LOCAL_WRITE_LOCKS.setdefault(target, asyncio.Lock())
@@ -1212,10 +1211,17 @@ async def _write_one(
 
         from .tracker_provider import GitlabTrackerProvider
 
-        provider = GitlabTrackerProvider(SimpleNamespace(
-            org_id=pending.org_id, flow_id=pending.flow_id, repo=pending.repo, installation_id=None,
-            provider="gitlab", provider_instance=pending.provider_instance, provider_repository_id=pending.repository_id,
-        ))
+        provider = GitlabTrackerProvider(
+            SimpleNamespace(
+                org_id=pending.org_id,
+                flow_id=pending.flow_id,
+                repo=pending.repo,
+                installation_id=None,
+                provider="gitlab",
+                provider_instance=pending.provider_instance,
+                provider_repository_id=pending.repository_id,
+            )
+        )
     else:
         provider = GitHubTrackerProvider()
 

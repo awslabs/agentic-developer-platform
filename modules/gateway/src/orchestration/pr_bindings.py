@@ -1259,8 +1259,11 @@ def binding_summary(binding: OrchestrationPullRequestBinding) -> dict[str, objec
     return {
         "repo": binding.repo,
         "pr_number": binding.pr_number,
-        "url": (f"{binding.provider_instance}/{binding.repo}/-/merge_requests/{binding.pr_number}"
-                if artifact_scope(binding)[0] == "gitlab" else f"https://github.com/{binding.repo}/pull/{binding.pr_number}"),
+        "url": (
+            f"{binding.provider_instance}/{binding.repo}/-/merge_requests/{binding.pr_number}"
+            if artifact_scope(binding)[0] == "gitlab"
+            else f"https://github.com/{binding.repo}/pull/{binding.pr_number}"
+        ),
         **artifact_fields(binding),
         "head_sha": binding.head_sha,
         "role": binding.role,

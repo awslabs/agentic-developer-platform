@@ -629,6 +629,72 @@ def test_explicit_project_selection_is_sent_to_intake(server):
     assert (started[0]["product_id"], started[0]["project_id"]) == ("product-1", "project-2")
 
 
+def test_gitlab_start_resolves_registered_repository_and_resume_retains_connection(server):
+    connection = {"provider": "gitlab", "instance": "https://gitlab.example.test", "project_id": 5}
+    route(
+        server,
+        "GET",
+        "/api/orchestration/intake/gitlab-repositories",
+        [
+            {"repository": "acme/product/service", "project_id": "project-base", "repository_connection": connection},
+        ],
+    )
+    _intake_started(server)
+    session = _session(
+        updated_at=200,
+        repository="acme/product/service",
+        requested_issue="12",
+        product_id="product-1",
+        project_id="project-base",
+        repository_connection=connection,
+    )
+    route(server, "GET", f"/api/orchestration/intake/sessions/{SESSION_ID}", session)
+    code, _ = run_cli(
+        ["start", "Deliver feature", "--provider", "gitlab", "--product", "product-1", "--repo", "acme/product/service", "--issue", "12", "--json"]
+    )
+    assert code == 0
+    started = [body for method, path, body in server.received if method == "POST" and path.endswith("/intake/sessions")]
+    assert len(started) == 1
+    assert started[0]["repository_connection"] == connection
+    assert started[0]["project_id"] == "project-base"
+    engine_on(server)
+    _planned(server, repository="acme/product/service", prerequisites=["Review bounded plan"])
+    code, _ = run_cli(["start", "--resume", SESSION_ID, "--plan", "--json"])
+    assert code == 4
+    plan = next(body for method, path, body in server.received if method == "POST" and path.endswith("/plan"))
+    assert plan["repository_connection"] == connection
+    assert plan["repository"] == "acme/product/service"
+    before = len(server.received)
+    code, result = run_cli(["start", "--resume", SESSION_ID, "--provider", "github", "--json"])
+    assert code == 1
+    assert result["error"]["code"] == "repository_changed"
+    assert all(method == "GET" for method, _, _ in server.received[before:])
+
+
+def test_gitlab_ambiguous_instance_does_not_open_conversation(server):
+    route(
+        server,
+        "GET",
+        "/api/orchestration/intake/gitlab-repositories",
+        [
+            {
+                "repository": "acme/product/service",
+                "project_id": "project-base",
+                "repository_connection": {
+                    "provider": "gitlab",
+                    "instance": instance,
+                    "project_id": 5,
+                },
+            }
+            for instance in ("https://one.example.test", "https://two.example.test")
+        ],
+    )
+    code, result = run_cli(["start", "Deliver feature", "--provider", "gitlab", "--product", "product-1", "--repo", "acme/product/service", "--json"])
+    assert code == 1
+    assert result["error"]["code"] == "repository_connection_ambiguous"
+    assert all(method == "GET" for method, _, _ in server.received)
+
+
 def test_an_open_question_is_reported_not_answered_without_a_terminal(server):
     """The story's non-interactive requirement, and the failure it rules out.
 

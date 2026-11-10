@@ -1919,6 +1919,7 @@ def start_flow(args, api):
         if unavailable:
             return unavailable
     resuming = args.resume is not None
+    connection = None
     detail = {"session_id": None, "resumed": resuming, "repo": args.repo, "issue": args.issue, "product_id": args.product, "planned": bool(args.plan)}
 
     if resuming:
@@ -1934,6 +1935,12 @@ def start_flow(args, api):
                 1,
             )
         session_id = state["session_id"]
+        connection = state.get("repository_connection")
+        saved_provider = (connection or {}).get("provider", "github")
+        if args.provider and args.provider != saved_provider:
+            raise CliError("This session belongs to another source-control provider.", "repository_changed", 1)
+        if args.instance and args.instance != (connection or {}).get("instance"):
+            raise CliError("This session belongs to another GitLab instance.", "repository_changed", 1)
         if state.get("repository"):
             if args.repo and args.repo.casefold() != state["repository"].casefold():
                 raise CliError("This session belongs to another repository. Resume without changing --repo.", "repository_changed", 1)
@@ -1962,6 +1969,24 @@ def start_flow(args, api):
         if state.get("draft"):
             progress("\nThe plan so far:\n" + render_draft(state["draft"]))
     else:
+        if args.provider == "gitlab":
+            if not args.product or not args.repo:
+                raise CliError("GitLab planning requires --product and --repo.", "usage_error", 1)
+            query = urllib.parse.urlencode({"product_id": args.product, **({"project_id": args.project} if args.project else {})})
+            repositories = api.request("GET", f"/orchestration/intake/gitlab-repositories?{query}")
+            candidates = [
+                item
+                for item in repositories
+                if item["repository"] == args.repo and (not args.instance or item["repository_connection"]["instance"] == args.instance)
+            ]
+            if len(candidates) != 1:
+                raise CliError(
+                    "Choose a registered GitLab repository for this Product and Project; use --instance if its path exists on multiple instances.",
+                    "repository_unavailable" if not candidates else "repository_connection_ambiguous",
+                    1,
+                )
+            connection = candidates[0]["repository_connection"]
+            args.project = candidates[0]["project_id"]
         outcome = args.outcome or ""
         if not outcome.strip() and interactive:
             progress("What outcome would you like this flow to deliver?")
@@ -1998,6 +2023,7 @@ def start_flow(args, api):
             {
                 "message": opening,
                 "repository": args.repo,
+                **({"repository_connection": connection} if connection else {}),
                 "issue": str(args.issue) if args.issue else None,
                 "product_id": args.product,
                 **({"project_id": args.project} if args.project else {}),
@@ -2059,7 +2085,13 @@ def start_flow(args, api):
         # agent to interpret. A repository name decides where autonomous work
         # lands, so it is checked, and an unconnected one is refused here rather
         # than at dispatch on a plan a human already approved.
-        {"repository": args.repo or None, "issue": str(args.issue) if args.issue else None, "product_id": args.product, "flow_slug": None},
+        {
+            "repository": args.repo or None,
+            "issue": str(args.issue) if args.issue else None,
+            "product_id": args.product,
+            "flow_slug": None,
+            **({"repository_connection": connection} if connection else {}),
+        },
     )
     document = derived.get("proposal") or {}
     if derived.get("prerequisites"):
@@ -3214,6 +3246,8 @@ def parser():
         help='What you want, in your own words: "Add per-tenant rate limiting to the public API"',
     )
     start.add_argument("--repo", metavar="OWNER/NAME", help="Repository containing --issue; story targets are verified separately for an epic")
+    start.add_argument("--provider", choices=("github", "gitlab"), help="Source control provider (defaults to GitHub for new sessions)")
+    start.add_argument("--instance", metavar="HTTPS_URL", help="Registered GitLab instance, when the repository path is ambiguous")
     start.add_argument("--issue", type=int, metavar="NUMBER", help="Use an existing issue in that repository as context")
     start.add_argument("--project", metavar="PROJECT_ID", help="Use this Project instead of the Product base")
     start.add_argument("--product", metavar="PRODUCT_ID", help="Select an accessible Product for this planning session")
@@ -3479,9 +3513,17 @@ def main(argv=None):
         if getattr(args, "answer", None) and args.resume is None:
             raise CliError("Use --answer with --resume SESSION_ID.", "usage_error", 1)
         if getattr(args, "repo", None) and (
-            not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", args.repo) or any(part in {".", ".."} for part in args.repo.split("/"))
+            not re.fullmatch(
+                r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+"
+                if getattr(args, "provider", None) == "gitlab" or getattr(args, "resume", None) is not None
+                else r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+",
+                args.repo,
+            )
+            or any(part in {".", ".."} for part in args.repo.split("/"))
         ):
-            raise CliError("Use --repo OWNER/NAME.", "usage_error", 1)
+            raise CliError("Use --repo OWNER/NAME (GitLab also accepts nested namespaces).", "usage_error", 1)
+        if getattr(args, "instance", None) and getattr(args, "provider", None) != "gitlab" and getattr(args, "resume", None) is None:
+            raise CliError("Use --instance with --provider gitlab.", "usage_error", 1)
         if getattr(args, "issue", None) is not None and args.issue < 1:
             raise CliError("Use a positive --issue number.", "usage_error", 1)
         if getattr(args, "request_id", None) is not None and not 1 <= len(args.request_id.strip()) <= 128:

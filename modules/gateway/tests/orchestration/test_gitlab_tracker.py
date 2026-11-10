@@ -1,4 +1,5 @@
 """GitLab issue output and parent discovery preserve exact Product identity."""
+
 import json
 from types import SimpleNamespace
 
@@ -12,9 +13,18 @@ from src.orchestration.tracker_provider import GitlabTrackerProvider, TrackerPro
 @pytest.fixture
 async def tracker():
     bound = SimpleNamespace(org_id="tenant", provider_repository_id=5, provider_instance="https://gitlab.example.test", repo="tenant/product/repo")
-    issues = {n: dict(id=n + 50, iid=n, project_id=5, description="User text" if n == 1 else "ADP parent: 1\nTask",
-                      web_url=f"https://gitlab.example.test/tenant/product/repo/-/issues/{n}") for n in (1, 2)}
+    issues = {
+        n: dict(
+            id=n + 50,
+            iid=n,
+            project_id=5,
+            description="User text" if n == 1 else "ADP parent: 1\nTask",
+            web_url=f"https://gitlab.example.test/tenant/product/repo/-/issues/{n}",
+        )
+        for n in (1, 2)
+    }
     state = SimpleNamespace(issues=issues, links=[issues[2]], writes=[])
+
     def respond(request):
         path = request.url.path.removeprefix("/api/v4/projects/5")
         if path == "/issues/1/links":
@@ -24,6 +34,7 @@ async def tracker():
             state.writes.append(request)
             issues[number].update(json.loads(request.content))
         return httpx.Response(200, json=issues[number])
+
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
         state.provider = GitlabTrackerProvider(client=GitlabFlowClient(bound, {"token": "fixture"}, client=client))
         state.args = dict(org_id="tenant", installation_id=None, repo=bound.repo, issue_number=1, repository_id=5)

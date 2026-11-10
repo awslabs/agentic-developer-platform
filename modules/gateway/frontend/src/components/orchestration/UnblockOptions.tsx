@@ -92,16 +92,16 @@ function ReviewRecoveryForm({ node, flowId }: { node: GraphNode; flowId: string 
   return (
     <form
       className="mt-2 space-y-2 rounded border border-blue-200 p-2 dark:border-blue-800"
-      aria-label="Re-review the current pull request head"
+      aria-label={`Re-review the current ${node.repository_connection?.provider === 'gitlab' ? 'merge' : 'pull'} request head`}
       onSubmit={event => { event.preventDefault(); previewMutation.mutate(); }}
     >
       <Input
         id={`unblock-head-${node.id}`}
-        label="Current pull request head SHA"
+        label={`Current ${node.repository_connection?.provider === 'gitlab' ? 'merge' : 'pull'} request head SHA`}
         value={head}
         onChange={event => { setHead(event.target.value); invalidate(); }}
         disabled={previewMutation.isPending || acceptMutation.isPending}
-        placeholder="40 hexadecimal characters, from the pull request"
+        placeholder="40 hexadecimal characters, from the current commit"
       />
       <Textarea
         id={`unblock-reason-${node.id}`}

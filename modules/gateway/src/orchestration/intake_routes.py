@@ -93,6 +93,7 @@ from src.orchestration.planning import (
     slugify,
 )
 from src.orchestration.proposal import EpicDisplay, LoopProposal, PlanningIssueReference, WaveDisplay
+from src.orchestration.repository_connection import RepositoryConnection, connection_for, resolution_options
 from src.products.models import Product
 from src.shared.database import get_db
 from src.shared.identity.product_scope import product_member, product_visibility_scope
@@ -165,6 +166,7 @@ class IntakeSessionResponse(BaseModel):
     last_response: str = ""
     last_response_task_id: str = ""
     repository: str = ""
+    repository_connection: RepositoryConnection | None = None
     requested_issue: str = ""
     product_id: str = ""
     project_id: str | None = None
@@ -179,10 +181,58 @@ class StartSessionRequest(BaseModel):
     # which is what `--resume` does after a reconnect.
     message: str = ""
     repository: str | None = None
+    repository_connection: RepositoryConnection | None = None
     issue: str | None = None
     product_id: str | None = Field(default=None, min_length=1, max_length=36)
     project_id: str | None = Field(default=None, min_length=1, max_length=255)
     retry_token: str | None = Field(default=None, min_length=1, max_length=128, pattern=r"\S")
+
+
+class GitlabPlanningRepository(BaseModel):
+    repository: str
+    project_id: str
+    repository_connection: RepositoryConnection
+
+
+@router.get("/intake/gitlab-repositories", response_model=list[GitlabPlanningRepository])
+async def gitlab_planning_repositories(
+    product_id: str,
+    current_user: Annotated[TokenContext, Depends(get_current_user)],
+    access: Annotated[AccessControl, Depends(get_access_control)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    project_id: str | None = None,
+):
+    from src.agentauth.bootstrap import BootstrapRefusedError
+    from src.agentauth.gitlab_execution import resolve_project
+    from src.agentauth.root_bindings import root_bindings
+
+    await access.check_permission(current_user, Permission.PLAN_DRAFT, target_org_id=current_user.org_id)
+    try:
+        await _check_product(db, current_user, product_id)
+    except PlanningError as error:
+        raise _planning_refusal(error) from None
+    repositories = {}
+    for binding in root_bindings():
+        if (
+            binding.source != "gitlab"
+            or binding.tenant_id != current_user.org_id
+            or binding.product_id != product_id
+            or (project_id and binding.adp_project_id != project_id)
+        ):
+            continue
+        try:
+            _, relation, _ = await resolve_project(db, binding, lock=False)
+        except BootstrapRefusedError:
+            continue
+        if not project_id and not relation.is_base:
+            continue
+        connection = RepositoryConnection(provider="gitlab", instance=binding.instance, project_id=binding.project_id)
+        repositories[(binding.instance, binding.project_id)] = GitlabPlanningRepository(
+            repository=binding.repo,
+            project_id=binding.adp_project_id,
+            repository_connection=connection,
+        )
+    return sorted(repositories.values(), key=lambda item: (item.repository, item.repository_connection.instance))
 
 
 class SendTurnRequest(BaseModel):
@@ -236,6 +286,7 @@ def _to_response(session: IntakeSession) -> IntakeSessionResponse:
         last_response=session.last_response,
         last_response_task_id=session.last_response_task_id,
         repository=session.repository,
+        repository_connection=getattr(session, "repository_connection", None),
         requested_issue=session.requested_issue,
         product_id=session.product_id,
     )
@@ -320,12 +371,33 @@ async def start_intake_session(
     await access.check_permission(current_user, Permission.PLAN_DRAFT, target_org_id=current_user.org_id)
 
     try:
-        repository = resolve_repository(body.repository, await _available_repositories(current_user, db)) if body.repository else None
         issue = resolve_issue_ref(body.issue)
-        if issue and repository is None:
-            raise PlanningError("repository_required", "Choose --repo OWNER/NAME before using an issue number.")
         if body.product_id:
             await _check_product(db, current_user, body.product_id)
+        if body.repository_connection and body.repository_connection.provider == "gitlab":
+            from .gitlab_planning import repository as gitlab_repository
+
+            repository = await gitlab_repository(
+                db,
+                tenant_id=current_user.org_id,
+                name=body.repository,
+                issue=issue,
+                connection=body.repository_connection,
+                product_id=body.product_id,
+                project_id=body.project_id,
+            )
+        else:
+            repository = (
+                resolve_repository(
+                    body.repository,
+                    await _available_repositories(current_user, db),
+                    installation_id=body.repository_connection.installation_id if body.repository_connection else None,
+                )
+                if body.repository
+                else None
+            )
+        if issue and repository is None:
+            raise PlanningError("repository_required", "Choose a repository before using an issue number.")
     except PlanningError as exc:
         raise _planning_refusal(exc) from exc
     session_id = new_session_id()
@@ -347,11 +419,21 @@ async def start_intake_session(
         except ProjectScopeError as exc:
             raise HTTPException(409, detail={"error": "project_unavailable", "message": str(exc)}) from exc
     message = body.message
+    if repository and repository.provider == "gitlab":
+        message += f"\n\nPlanning repository: GitLab {repository.provider_instance}/{repository.full_name}."
     if repository and issue:
         from src.orchestration.tracker_provider import GitHubTrackerProvider, TrackerProviderError
 
         try:
-            context = await GitHubTrackerProvider().read_issue_body(
+            if repository.provider == "gitlab":
+                from .gitlab_planning import tracker as gitlab_tracker
+
+                provider = await gitlab_tracker(
+                    db, tenant_id=current_user.org_id, connection=repository.connection, product_id=body.product_id, project_id=body.project_id
+                )
+            else:
+                provider = GitHubTrackerProvider()
+            context = await provider.read_issue_body(
                 org_id=current_user.org_id,
                 installation_id=repository.installation_id,
                 repo=repository.full_name,
@@ -379,6 +461,7 @@ async def start_intake_session(
             repository=repository.full_name if repository else "",
             issue=issue or "",
             product_id=body.product_id or "",
+            **({"repository_connection": repository.connection.model_dump()} if repository and repository.provider == "gitlab" else {}),
         )
     except IntakeBusyError as exc:
         # Reachable even on a start, because the caller may be resuming an id the
@@ -456,6 +539,7 @@ async def send_intake_turn(
             department_id=current_user.department_id or "",
             repository=session.repository,
             issue=session.requested_issue,
+            **({"repository_connection": session.repository_connection} if getattr(session, "repository_connection", None) else {}),
         )
     except IntakeBusyError as exc:
         # The authoritative answer, from the writer that holds the row. Reached when
@@ -583,6 +667,7 @@ class PlanFromSessionRequest(BaseModel):
     # the dispatch target, so accepting this string unchecked would let a caller name
     # its own blast radius and only find out at dispatch, after a human approved it.
     repository: str | None = None
+    repository_connection: RepositoryConnection | None = None
     product_id: str | None = Field(default=None, min_length=1, max_length=36)
     project_id: str | None = Field(default=None, min_length=1, max_length=255)
     epic: bool = False
@@ -810,17 +895,43 @@ async def plan_from_session(
             raise PlanningError("issue_changed", "This session belongs to another issue. Resume it without changing --issue.")
         if request.installation_id is not None and not (session.repository or request.repository):
             raise PlanningError("repository_invalid", "A repository name is required with a connection selector.")
-        available_repositories = await _available_repositories(current_user, db)
-        repository = resolve_repository(
-            session.repository or request.repository,
-            available_repositories,
-            installation_id=request.installation_id,
-        )
-        # The conversation's own issue wins over the request's. The session's
-        # `issue_ref` is what the planning agent actually opened, so preferring a
-        # client-supplied number would let a retry with a different argument re-bind a
-        # plan to an issue the conversation never touched.
+        saved_connection = getattr(session, "repository_connection", None)
+        selected_connection = request.repository_connection
+        if saved_connection:
+            connection = connection_for(saved_connection)
+            if selected_connection and selected_connection != connection:
+                raise PlanningError("repository_changed", "This session belongs to a different repository connection.")
+        else:
+            connection = selected_connection
+            if session.repository and connection and connection.provider != "github":
+                raise PlanningError("repository_changed", "Start a GitLab planning session to select a different provider.")
+        if (
+            request.installation_id is not None
+            and connection
+            and (connection.provider != "github" or connection.installation_id != request.installation_id)
+        ):
+            raise PlanningError("repository_changed", "The installation and repository connection selectors disagree.")
         issue_ref = resolve_issue_ref(session.requested_issue or session.issue_ref or request.issue)
+        if connection and connection.provider == "gitlab":
+            from .gitlab_planning import repository as gitlab_repository
+
+            available_repositories = []
+            repository = await gitlab_repository(
+                db,
+                tenant_id=current_user.org_id,
+                name=session.repository or request.repository,
+                issue=issue_ref,
+                connection=connection,
+                product_id=product_id,
+                project_id=session_scope.project_id if session_scope else None,
+            )
+        else:
+            available_repositories = await _available_repositories(current_user, db)
+            repository = resolve_repository(
+                session.repository or request.repository,
+                available_repositories,
+                installation_id=connection.installation_id if connection else request.installation_id,
+            )
         planning_issue = None
         children = ()
         if repository is not None and issue_ref is not None:
@@ -834,6 +945,9 @@ async def plan_from_session(
                     issue=int(issue_ref),
                     operation="preview",
                     installation_id=repository.installation_id,
+                    **resolution_options(
+                        repository.connection, product_id=product_id, project_id=session_scope.project_id if session_scope else None
+                    ),
                 )
             except RepositoryBindingError as exc:
                 raise PlanningError(exc.code, "The selected repository connection could not be verified for this issue.") from exc
@@ -842,12 +956,26 @@ async def plan_from_session(
                 installation_id=verified.installation_id,
                 verified_live=True,
                 repository_id=verified.repository_id,
+                provider=getattr(verified, "provider", repository.provider),
+                provider_instance=getattr(verified, "provider_instance", repository.provider_instance),
             )
             if product_id:
                 from src.orchestration.tracker_provider import GitHubTrackerProvider, TrackerProviderError
 
                 try:
-                    native_children = await GitHubTrackerProvider().read_sub_issues(
+                    if repository.provider == "gitlab":
+                        from .gitlab_planning import tracker as gitlab_tracker
+
+                        provider = await gitlab_tracker(
+                            db,
+                            tenant_id=current_user.org_id,
+                            connection=repository.connection,
+                            product_id=product_id,
+                            project_id=session_scope.project_id if session_scope else None,
+                        )
+                    else:
+                        provider = GitHubTrackerProvider()
+                    native_children = await provider.read_sub_issues(
                         org_id=current_user.org_id,
                         installation_id=repository.installation_id,
                         repo=repository.full_name,
@@ -871,33 +999,54 @@ async def plan_from_session(
 
                     resolved_children = []
                     for child in native_children:
-                        url = child.get("repository_url", "")
-                        child_repo = url.removeprefix("https://api.github.com/repos/") if isinstance(url, str) else ""
-                        child_number = child.get("number")
-                        if (
-                            not isinstance(url, str)
-                            or not url.startswith("https://api.github.com/repos/")
-                            or type(child_number) is not int
-                            or child_number < 1
-                        ):
-                            raise PlanningError("epic_child_invalid", "Native child identity is incomplete. Verify the epic before planning.")
+                        if repository.provider == "gitlab":
+                            child_repo, child_number = child.get("repository"), child.get("number")
+                            if child_repo != repository.full_name or type(child_number) is not int or child_number < 1:
+                                raise PlanningError("epic_child_invalid", "GitLab child identity is incomplete.")
+                        else:
+                            url = child.get("repository_url", "")
+                            child_repo = url.removeprefix("https://api.github.com/repos/") if isinstance(url, str) else ""
+                            child_number = child.get("number")
+                            if (
+                                not isinstance(url, str)
+                                or not url.startswith("https://api.github.com/repos/")
+                                or type(child_number) is not int
+                                or child_number < 1
+                            ):
+                                raise PlanningError("epic_child_invalid", "Native child identity is incomplete. Verify the epic before planning.")
                         try:
                             bound = await resolve_story_repository(
-                                db, tenant_id=current_user.org_id, name=child_repo, issue=child_number, operation="preview"
+                                db,
+                                tenant_id=current_user.org_id,
+                                name=child_repo,
+                                issue=child_number,
+                                operation="preview",
+                                **resolution_options(
+                                    repository.connection, product_id=product_id, project_id=session_scope.project_id if session_scope else None
+                                ),
                             )
                         except RepositoryBindingError as exc:
                             raise PlanningError(exc.code, "A native child repository or issue could not be verified for this caller.") from exc
                         if bound.issue_id != child.get("id"):
                             raise PlanningError("epic_child_mismatch", "A native child issue changed identity during verification.")
                         resolved_children.append(
-                            ResolvedChild(ResolvedRepository(bound.full_name, bound.installation_id, True, bound.repository_id), child_number)
+                            ResolvedChild(
+                                ResolvedRepository(
+                                    bound.full_name,
+                                    bound.installation_id,
+                                    True,
+                                    bound.repository_id,
+                                    getattr(bound, "provider", repository.provider),
+                                    getattr(bound, "provider_instance", repository.provider_instance),
+                                ),
+                                child_number,
+                            )
                         )
                     children = tuple(resolved_children)
                     planning_issue = PlanningIssueReference(
-                        provider="github",
+                        **repository.connection.model_dump(),
                         repository_id=verified.repository_id,
                         repository=repository.full_name,
-                        installation_id=verified.installation_id,
                         issue_number=int(issue_ref),
                     )
         epic_display = None

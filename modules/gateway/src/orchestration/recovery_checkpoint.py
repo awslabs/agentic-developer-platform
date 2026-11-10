@@ -25,8 +25,14 @@ async def provider_checkpoint(*, org_id, installation_id, repo, issue, binding=N
         sha = (value.get("commit") or {}).get("id", "")
         if value.get("name") != branch or not re.fullmatch(r"[a-f0-9]{40}", sha):
             raise CycleBlockedError("recovery_checkpoint_unverified")
-        return {"repo": repo, "provider_repository_id": binding.provider_repository_id, "installation_id": None,
-                "branch": branch, "head_sha": sha, **artifact_fields(binding)}
+        return {
+            "repo": repo,
+            "provider_repository_id": binding.provider_repository_id,
+            "installation_id": None,
+            "branch": branch,
+            "head_sha": sha,
+            **artifact_fields(binding),
+        }
 
     from src.knowledge.github_app_service import mint_installation_token_with_expiry, resolve_tenant_app_credentials
 
@@ -74,10 +80,15 @@ def checkpoint_target(data, node):
     from .dispatch_pass import attempt_run_id
 
     issue = str(node.issue_ref).lstrip("#")
-    expected_branch = (f"agent/codex-issue-{issue}-{attempt_run_id(node.id, node.attempts)[:8]}"
-                       if node_provider_scope(node)[0] == "gitlab" else f"agent/issue-{issue}")
-    if artifact_scope(checkpoint) != node_provider_scope(node) or checkpoint.get("branch") != expected_branch or not re.fullmatch(
-        r"[a-f0-9]{40}", checkpoint.get("head_sha", "")
+    expected_branch = (
+        f"agent/codex-issue-{issue}-{attempt_run_id(node.id, node.attempts)[:8]}"
+        if node_provider_scope(node)[0] == "gitlab"
+        else f"agent/issue-{issue}"
+    )
+    if (
+        artifact_scope(checkpoint) != node_provider_scope(node)
+        or checkpoint.get("branch") != expected_branch
+        or not re.fullmatch(r"[a-f0-9]{40}", checkpoint.get("head_sha", ""))
     ):
         raise CycleBlockedError("recovery_checkpoint_unverified")
     return SimpleNamespace(
@@ -254,18 +265,27 @@ async def gitlab_checkpoint_pr(target, checkpoint, title, key, authorize):
         raise CycleBlockedError("recovery_pr_ambiguous")
     if not pulls:
         await authorize()
-        value, _ = await api.request("POST", "/merge_requests", body={
-            "title": ("Draft: Recovery: " + title)[:240], "source_branch": checkpoint["branch"],
-            "target_branch": project["default_branch"],
-            "description": f"Part of #{target.issue}. Recovery of committed work after the worker stopped. "
-            "Implementation and acceptance are not yet complete. The assigned reviewer must finish the work and qualify its head."
-            f"\n\nCheckpoint: `{checkpoint['head_sha']}`. Recovery intent: `{key}`.",
-        })
+        value, _ = await api.request(
+            "POST",
+            "/merge_requests",
+            body={
+                "title": ("Draft: Recovery: " + title)[:240],
+                "source_branch": checkpoint["branch"],
+                "target_branch": project["default_branch"],
+                "description": f"Part of #{target.issue}. Recovery of committed work after the worker stopped. "
+                "Implementation and acceptance are not yet complete. The assigned reviewer must finish the work and qualify its head."
+                f"\n\nCheckpoint: `{checkpoint['head_sha']}`. Recovery intent: `{key}`.",
+            },
+        )
         number = value.get("iid")
     else:
         number = pulls[0].get("iid")
     mr = await api.merge_request(number)
-    if (mr["sha"] != checkpoint["head_sha"] or mr["source_branch"] != checkpoint["branch"]
-            or mr["target_branch"] != project["default_branch"] or mr["state"] != "opened"):
+    if (
+        mr["sha"] != checkpoint["head_sha"]
+        or mr["source_branch"] != checkpoint["branch"]
+        or mr["target_branch"] != project["default_branch"]
+        or mr["state"] != "opened"
+    ):
         raise CycleBlockedError("recovery_pr_head_changed")
     return {"number": mr["iid"]}

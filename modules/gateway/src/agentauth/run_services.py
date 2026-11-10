@@ -165,8 +165,12 @@ async def own_gitlab_session(body: OwnRunRequest, request: Request, runtime: Age
                     if binding is None or binding.pr_number != cycle.get("pr_number"):
                         raise BootstrapRefusedError("GitLab scheduled review binding unavailable")
                 if binding is not None:
-                    if (binding.provider != "gitlab" or binding.repo != context["repo"]
-                            or binding.provider_instance != context["instance"] or binding.provider_repository_id != context["project_id"]):
+                    if (
+                        binding.provider != "gitlab"
+                        or binding.repo != context["repo"]
+                        or binding.provider_instance != context["instance"]
+                        or binding.provider_repository_id != context["project_id"]
+                    ):
                         raise BootstrapRefusedError("GitLab scheduled implementation binding unavailable")
                     provider = await GitlabFlowClient.for_binding(binding)
                     mr = await provider.merge_request(binding.pr_number)
@@ -175,8 +179,11 @@ async def own_gitlab_session(body: OwnRunRequest, request: Request, runtime: Age
                     context = {
                         **context,
                         "review" if reviewing else "implementation": {
-                            "number": mr["iid"], "head_ref": mr["source_branch"], "base_ref": mr["target_branch"],
-                            "expected_head_sha": mr["sha"], "html_url": mr["web_url"],
+                            "number": mr["iid"],
+                            "head_ref": mr["source_branch"],
+                            "base_ref": mr["target_branch"],
+                            "expected_head_sha": mr["sha"],
+                            "html_url": mr["web_url"],
                         },
                     }
         credential = await run_in_threadpool(project_credential, context)

@@ -79,6 +79,7 @@ async def test_gitlab_registration_retries_keep_the_same_bound_artifact(session)
     assert binding_snapshot(row)["provider"] == "gitlab"
     assert row.node_id == node.id
     from src.orchestration.pr_bindings import binding_summary
+
     summary = binding_summary(row)
     assert summary["url"] == INSTANCE + "/acme/product/service/-/merge_requests/5"
     assert summary["provider"] == "gitlab" and summary["provider_instance"] == INSTANCE

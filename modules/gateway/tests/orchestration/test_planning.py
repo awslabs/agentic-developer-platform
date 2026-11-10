@@ -537,10 +537,17 @@ def test_gitlab_planner_preserves_product_repository_connection():
 
     repository = ResolvedRepository("tenant/product/repo", None, True, 5, "gitlab", "https://gitlab.example.test")
     from time import time
+
     proposal = plan_from_draft(_inputs(repository=repository, product_id="product-a", last_activity_epoch=int(time())))
     stories = [node for node in proposal.nodes if node.kind == "story"]
     assert stories
     assert all(node.repository_identity == repository.full_name and node.provider_repository_id == 5 for node in stories)
-    assert all(node.repository_connection.model_dump() == {
-        "provider": "gitlab", "instance": "https://gitlab.example.test", "project_id": 5,
-    } for node in stories)
+    assert all(
+        node.repository_connection.model_dump()
+        == {
+            "provider": "gitlab",
+            "instance": "https://gitlab.example.test",
+            "project_id": 5,
+        }
+        for node in stories
+    )
