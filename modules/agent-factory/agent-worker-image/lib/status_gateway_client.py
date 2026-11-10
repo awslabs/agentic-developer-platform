@@ -221,15 +221,16 @@ def record_status(status: str, fields: dict[str, str]) -> None:
     """
     payload = {"status": status}
     payload.update({name: value for name, value in fields.items() if value})
-    # The same self-scoped status write is idempotent. A slow successful write
-    # can outlive the client timeout; reconcile it by repeating these bytes,
-    # with fresh credentials, before abandoning an otherwise valid worker.
-    for attempt in range(3):
+    # In-progress updates are idempotent. Retry a slow response before abandoning
+    # a valid worker. Terminal finalization already owns its bounded retry loop;
+    # keep its transport single-attempt rather than multiplying that bound.
+    attempts = 3 if status == "in_progress" else 1
+    for attempt in range(attempts):
         try:
             _post("/status", payload)
             return
         except StatusGatewayError as exc:
-            if not exc.retryable or attempt == 2:
+            if not exc.retryable or attempt == attempts - 1:
                 raise
             time.sleep(0.5 * (attempt + 1))
 

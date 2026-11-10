@@ -142,6 +142,14 @@ class TestTheRequestCarriesBothProofs:
         assert raised.value is error
         assert post.call_count == expected_calls
 
+    @pytest.mark.parametrize("status", ["aborted", "failed", "complete"])
+    def test_terminal_finalization_retains_its_own_retry_bound(self, monkeypatch, status):
+        post = MagicMock(side_effect=StatusGatewayError("unavailable", retryable=True))
+        monkeypatch.setattr(status_gateway_client, "_post", post)
+        with pytest.raises(StatusGatewayError):
+            status_gateway_client.record_status(status, {})
+        post.assert_called_once_with("/status", {"status": status})
+
     def test_the_run_credential_and_workload_token_are_both_sent(self, enabled, http):
         calls, _ = http
 
