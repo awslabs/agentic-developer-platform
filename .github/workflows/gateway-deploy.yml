@@ -1990,16 +1990,9 @@ jobs:
       contents: read
       id-token: write
     name: Refresh Dev Box controller to the released gateway image
-    # The optional dev-box-controller runs the gateway image and imports gateway code
-    # from it, so it must follow every gateway release (dev 2026-10-18: it ran a
-    # six-hour-old image and code after the gateway had rolled twice). This job is
-    # deliberately OFF the gateway's critical path: it runs after deploy-backend in
-    # parallel with frontend/migrations/smoke, nothing depends on it, it is bounded
-    # to a short rollout wait, and continue-on-error keeps it from ever failing or
-    # delaying a gateway deploy. It is a no-op where Dev Box is not deployed. Code
-    # drift is handled by dev-box-controller-deploy.yml; both call the same script,
-    # and both take controller code from main so a deploy never rolls it back (#8223
-    # cause 54).
+    # The optional controller imports gateway code, so it follows this release's
+    # image. Its separate controller code follows main to prevent rollback (#8223).
+    # This bounded, optional job does not block gateway deployment.
     needs: [changes, deploy-backend]
     if: github.ref == 'refs/heads/main' && needs.deploy-backend.result == 'success'
     runs-on: arc-runner-deploy
@@ -2036,13 +2029,8 @@ jobs:
           region: ${{ vars.ADP_DEPLOY_REGION || 'us-east-1' }}
 
       - name: Refresh the controller to the digest this run released
-        # Controller CODE comes from origin/main, not from this run's checkout: a deploy
-        # started from an older commit (a queued push, a workflow_dispatch ref) must not
-        # replace a controller fix merged since (#8223 cause 54, dev 2026-10-22 07:03: a
-        # 06:20 workflow_dispatch run undid controller code merged at 06:55). The IMAGE is
-        # this run's release, which is the gateway deploy's legitimate job. The script
-        # itself also refuses to roll code back (see refresh-controller.sh), so a stale
-        # origin/main fetch cannot regress the controller either.
+        # refresh-controller.sh also checks source ancestry, protecting against a
+        # stale main fetch while retaining this run's released gateway image.
         env:
           RELEASE_DIGEST: ${{ needs.deploy-backend.outputs.release_digest }}
         run: |
