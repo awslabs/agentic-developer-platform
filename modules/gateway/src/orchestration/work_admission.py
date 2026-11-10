@@ -29,6 +29,7 @@ from src.agentauth.composition import WEBHOOK_EVENTS_TABLE_ENV
 from src.agentauth.grants import AUTHORITY_GATE_DECISION, AUTHORITY_GITHUB_EVENT, AUTHORITY_SERVICE_POLICY
 
 from .models import ClaimState, OrchestrationWorkClaim
+from .repository_connection import GITHUB_INSTANCE, resolution_options
 from .work_claims import (
     ClaimBinding,
     ClaimOwner,
@@ -86,7 +87,7 @@ async def resolve_repository_id(*, org_id: str, installation_id: int, repo: str)
     return repository_id
 
 
-async def resolve_accepted_repository(session, *, node, contract, repo: str) -> tuple[int, int, str]:
+async def resolve_accepted_repository(session, *, node, contract, repo: str) -> tuple[int | None, int, str]:
     """Recheck the accepted story's connection before work can be reserved."""
     from .dispatch_pass import issue_number_for_dispatch, product_binding_hold, resolve_installation_id
     from .evaluation_correction_state import validate_correction
@@ -134,6 +135,9 @@ async def resolve_accepted_repository(session, *, node, contract, repo: str) -> 
                 name=binding.repository_identity,
                 repository_id=binding.provider_repository_id,
                 installation_id=binding.repository_connection.installation_id,
+                **resolution_options(
+                    binding.repository_connection, product_id=getattr(contract, "product_id", None), project_id=getattr(contract, "project_id", None)
+                ),
                 issue=issue,
                 operation="dispatch",
                 permitted_names=tuple(contract.repository_ids) if contract.repository_ids else None,
@@ -157,9 +161,21 @@ async def resolve_accepted_repository(session, *, node, contract, repo: str) -> 
     return installation_id, repository_id, repo
 
 
-async def admit(session, *, org_id: str, repository_id: int, issue: int, owner: ClaimOwner, invocation_id: str) -> dict:
+async def admit(
+    session,
+    *,
+    org_id: str,
+    repository_id: int,
+    issue: int,
+    owner: ClaimOwner,
+    invocation_id: str,
+    provider: str = "github",
+    provider_instance: str = GITHUB_INSTANCE,
+) -> dict:
     """Reserve the lane and expected invocation in the producer's transaction."""
-    receipt = await claim_work(session, binding=ClaimBinding(org_id, repository_id, issue), owner=owner, event_id=invocation_id)
+    receipt = await claim_work(
+        session, binding=ClaimBinding(org_id, repository_id, issue, provider, provider_instance), owner=owner, event_id=invocation_id
+    )
     if receipt.disposition == Disposition.DUPLICATE:
         # An acknowledgement may be lost after a committed admission. Only the
         # SAME held generation and invocation can retry its pending publication.

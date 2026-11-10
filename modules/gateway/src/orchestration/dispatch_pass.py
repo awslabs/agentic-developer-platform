@@ -878,7 +878,9 @@ async def _dispatch_one_unclaimed(
         config = replace(config, repo=observed_name)
     else:
         installation_id = await resolve_installation_id(session, org_id=org_id)
-    if installation_id is None:
+    repository_connection = contract.node.repository_connection if contract is not None else None
+    gitlab = repository_connection is not None and repository_connection.provider == "gitlab"
+    if installation_id is None and not gitlab:
         logger.warning(
             "orchestration dispatch: org %s has no single unambiguous GitHub installation — not dispatching node %s",
             org_id,
@@ -1135,6 +1137,18 @@ async def _dispatch_one_unclaimed(
         cognito_sub=cognito_sub,
     )
     envelope.update(launch_configuration)
+    if gitlab:
+        from .gitlab_flow import prepare_context
+
+        envelope["source_ref"] = {
+            "provider": "gitlab",
+            "instance": repository_connection.instance,
+            "provider_repository_id": repository_id,
+            "repo": config.repo,
+            "issue": issue,
+        }
+        envelope["payload"] = {"provider": "gitlab"}
+        await prepare_context(session, node=node, contract=contract, user_id=user_id, authority_human_id=genesis.root_human_id, envelope=envelope)
     if contract is not None and node.kind == NodeKind.STORY.value and config.persona not in OPERATIONS_PERSONAS:
         # The issue can be an epic or shared by several delivery stages. Carry
         # the accepted node rather than making the worker derive its scope from
@@ -1645,6 +1659,16 @@ class _ExecutionAdmission:
 _NO_POLICY = _ExecutionAdmission(kind=AdmissionKind.NO_POLICY)
 
 
+def _valid_repository_connection(raw) -> bool:
+    from .repository_connection import RepositoryConnection
+
+    try:
+        connection = RepositoryConnection.model_validate(raw)
+    except ValueError:
+        return False
+    return connection.provider == "github" or os.environ.get("ADP_GITLAB_FLOW_ENABLED", "false").lower() == "true"
+
+
 async def product_binding_hold(session: AsyncSession, *, org_id: str, flow_id: str) -> str | None:
     plan_document = await session.scalar(
         select(OrchestrationAcceptedPlan.plan_document).where(
@@ -1699,9 +1723,7 @@ async def product_binding_hold(session: AsyncSession, *, org_id: str, flow_id: s
         or type(node.get("provider_repository_id")) is not int
         or node["provider_repository_id"] <= 0
         or not isinstance(node.get("repository_connection"), dict)
-        or node["repository_connection"].get("provider") != "github"
-        or type(node["repository_connection"].get("installation_id")) is not int
-        or node["repository_connection"]["installation_id"] <= 0
+        or not _valid_repository_connection(node["repository_connection"])
         for node in stories
     ):
         return "repository_verification_pending"
@@ -1909,6 +1931,11 @@ async def _dispatch_one_attempt(session, node, *, config, report, scope) -> None
             issue=issue,
             owner=ClaimOwner(OwnerKind.ENGINE_FLOW, node.flow_id),
             invocation_id=attempt_run_id(node.id, node.attempts + 1),
+            **(
+                {"provider": contract.node.repository_connection.provider, "provider_instance": contract.node.repository_connection.provider_instance}
+                if contract is not None and contract.node.repository_connection is not None
+                else {}
+            ),
         )
         await _dispatch_one_unclaimed(
             session,

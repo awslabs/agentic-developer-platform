@@ -63,6 +63,7 @@ from src.activity.liveness import compute_liveness
 from src.shared.logging import get_logger
 
 from .models import ClaimState, OrchestrationWorkClaim
+from .repository_connection import GITHUB_INSTANCE, validate_provider_scope
 
 logger = get_logger(__name__)
 
@@ -168,8 +169,14 @@ class ClaimBinding:
     org_id: str
     provider_repository_id: int
     issue_number: int
+    provider: str = "github"
+    provider_instance: str = GITHUB_INSTANCE
 
     def __post_init__(self) -> None:
+        try:
+            validate_provider_scope(self.provider, self.provider_instance)
+        except ValueError as exc:
+            raise WorkClaimError("invalid_binding", "A work claim requires its provider and registered instance.") from exc
         if not str(self.org_id).strip():
             raise WorkClaimError("invalid_binding", "A work claim requires a tenant; org_id was empty.")
         # Rejected rather than coerced. A falsy repository id is the shape a
@@ -262,6 +269,8 @@ async def _locked_claim(session: AsyncSession, binding: ClaimBinding) -> Orchest
         select(OrchestrationWorkClaim)
         .where(
             OrchestrationWorkClaim.org_id == binding.org_id,
+            OrchestrationWorkClaim.provider == binding.provider,
+            OrchestrationWorkClaim.provider_instance == binding.provider_instance,
             OrchestrationWorkClaim.provider_repository_id == binding.provider_repository_id,
             OrchestrationWorkClaim.issue_number == binding.issue_number,
         )
@@ -315,6 +324,8 @@ async def claim_work(
         # rather than producing a second owner.
         claim = OrchestrationWorkClaim(
             org_id=binding.org_id,
+            provider=binding.provider,
+            provider_instance=binding.provider_instance,
             provider_repository_id=binding.provider_repository_id,
             issue_number=binding.issue_number,
             owner_kind=owner.kind.value,

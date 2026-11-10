@@ -13,6 +13,8 @@ from src.admin.installations.resolver import OwnerState, resolve_installation_ow
 from src.knowledge.github_app_service import mint_installation_token_with_expiry, resolve_tenant_app_credentials
 from src.shared.models.vault import ChannelTenantMap
 
+from .repository_connection import GITHUB_INSTANCE, RepositoryConnection, connection_for
+
 _NAME = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z")
 _MAX_CONNECTIONS = 32
 
@@ -28,12 +30,19 @@ class VerifiedRepository:
     provider: str
     repository_id: int
     full_name: str
-    installation_id: int
+    installation_id: int | None
     accepted_name: str
     issue_number: int | None
     operation: str
     issue_id: int | None = None
     issue_node_id: str | None = None
+    provider_instance: str = GITHUB_INSTANCE
+
+    @property
+    def connection(self) -> RepositoryConnection:
+        if self.provider == "gitlab":
+            return RepositoryConnection(provider="gitlab", instance=self.provider_instance, project_id=self.repository_id)
+        return RepositoryConnection(provider="github", installation_id=self.installation_id)
 
 
 async def _provider_read(tenant_id: str, installation_id: int, name: str, repository_id: int | None, issue: int | None):
@@ -113,8 +122,36 @@ async def resolve_story_repository(
     repository_id: int | None = None,
     installation_id: int | None = None,
     permitted_names: tuple[str, ...] | None = None,
+    connection=None,
+    product_id: str | None = None,
+    project_id: str | None = None,
 ) -> VerifiedRepository:
     """Resolve registered tenant connections without trusting cached repo lists."""
+    if connection is not None:
+        try:
+            selected = connection_for(connection)
+        except ValueError as exc:
+            raise RepositoryBindingError("repository_invalid") from exc
+        if selected.provider == "gitlab":
+            from .gitlab_repository import resolve_gitlab_repository
+
+            if installation_id is not None:
+                raise RepositoryBindingError("repository_identity_mismatch")
+            return await resolve_gitlab_repository(
+                session,
+                tenant_id=tenant_id,
+                connection=selected,
+                name=name,
+                issue=issue,
+                operation=operation,
+                repository_id=repository_id,
+                permitted_names=permitted_names,
+                product_id=product_id,
+                project_id=project_id,
+            )
+        if installation_id is not None and installation_id != selected.installation_id:
+            raise RepositoryBindingError("repository_identity_mismatch")
+        installation_id = selected.installation_id
     if not isinstance(name, str) or not _NAME.fullmatch(name) or any(part in {".", ".."} for part in name.split("/")):
         raise RepositoryBindingError("repository_invalid")
     if (issue is None and operation != "evaluate") or (issue is not None and (type(issue) is not int or issue <= 0)):
