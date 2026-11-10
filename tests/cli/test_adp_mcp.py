@@ -188,7 +188,11 @@ def client(tmp_path):
     server.server_close()
 
 
-def test_initialize_and_list_via_existing_token(client):
+@pytest.mark.parametrize("helper_mode", [0o700, 0o600])
+def test_initialize_and_list_via_existing_token(client, tmp_path, helper_mode):
+    # Git checkouts need not preserve execute permission on the shell entrypoint.
+    helper = tmp_path / "bin/adp"
+    helper.chmod(helper_mode)
     invoke, _, _ = client
     messages = invoke(packet("initialize", 1), packet("notifications/initialized", None), packet("tools/list", 2))
     assert len(messages) == 2
@@ -197,6 +201,7 @@ def test_initialize_and_list_via_existing_token(client):
     assert [(path, body) for path, _, body in Gateway.requests] == [
         ("/api/v1/l5/mcp/tools/list", {}), ("/api/agent/tools", None)]
     assert all(headers["Authorization"] == "Bearer example-token" for _, headers, _ in Gateway.requests)
+    assert stat.S_IMODE(helper.stat().st_mode) == helper_mode
 
 
 def test_next_mcp_session_sees_added_and_removed_tools_without_cli_update(client):

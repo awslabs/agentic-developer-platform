@@ -88,7 +88,7 @@ def gateway_context():
         if not gateway_url.startswith("https://") and not gateway_url.startswith("http://127.0.0.1:"):
             raise ToolError("Invalid configured gateway URL")
         url = gateway_url + ("" if gateway_url.endswith("/api") else "/api")
-        token_command = [os.path.join(os.path.dirname(__file__), "adp"), "token"]
+        token_command = ["bash", os.path.join(os.path.dirname(__file__), "adp"), "token"]
         try:
             token = subprocess.run(token_command, capture_output=True, text=True, check=True).stdout.strip()
         except (OSError, subprocess.CalledProcessError) as exc:
