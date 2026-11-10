@@ -205,7 +205,7 @@ def test_verify_is_bounded_and_does_not_change_access(monkeypatch):
     monkeypatch.setattr(access, "AWS", lambda region: cloud)
     assert access.main(["--verify", "--wait-seconds", "0"]) == 0
     assert operations(cloud).count("invoke-model") == len(access.runtime_models())
-    assert cloud.body["max_tokens"] == 8
+    assert cloud.body["max_tokens"] == 32
     assert cloud.body["messages"] == [{"role": "user", "content": "Reply OK."}]
     assert not any(op.startswith(("put-", "create-")) for op in operations(cloud))
 
@@ -539,3 +539,12 @@ def test_main_wrapper_stops_when_default_model_cannot_invoke(tmp_path, failure_s
     assert log.read_text().splitlines() == ["deploy", "verify"]
     assert "Deployment Complete" not in result.stdout
     assert "model denied" in result.stderr
+
+
+def test_truncated_readiness_reply_still_fails_with_bounded_diagnostics():
+    cloud = Cloud()
+    cloud.reply = {"type": "message", "stop_reason": "max_tokens", "content": [{"type": "thinking", "thinking": "private model content"}]}
+    with pytest.raises(access.AccessError, match="stop_reason=max_tokens") as error:
+        access.verify_invocations(cloud, [MODEL])
+    assert "private model content" not in str(error.value)
+    assert operations(cloud).count("invoke-model") == 1
