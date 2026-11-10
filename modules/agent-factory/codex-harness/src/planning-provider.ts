@@ -79,13 +79,13 @@ export class PlanningProvider {
       const issue = this.issue(raw); receipts.set(story.key, issue);
       await this.host.effect(`story-link:${story.key}`, { child: issue.id }, () => this.host.write(
         `${this.root}/${this.parent}/${this.provider === 'github' ? 'sub_issues' : 'links'}`,
-        this.provider === 'github' ? { sub_issue_id: issue.id } : { target_issue_iid: issue.issue, link_type: 'relates_to' }));
+        this.provider === 'github' ? { sub_issue_id: issue.id } : { target_project_id: this.repository, target_issue_iid: issue.issue, link_type: 'relates_to' }));
     }
     for (const story of artifact.stories) for (const blocker of story.blocked_by) {
       const child = receipts.get(story.key)!, dependency = receipts.get(blocker)!;
       await this.host.effect(`story-blocker:${story.key}:${blocker}`, { child: child.id, blocker: dependency.id }, () => this.host.write(
         `${this.root}/${child.issue}/${this.provider === 'github' ? 'dependencies/blocked_by' : 'links'}`,
-        this.provider === 'github' ? { issue_id: dependency.id } : { target_issue_iid: dependency.issue, link_type: 'is_blocked_by' }));
+        this.provider === 'github' ? { issue_id: dependency.id } : { target_project_id: this.repository, target_issue_iid: dependency.issue, link_type: 'is_blocked_by' }));
     }
     return [...receipts].map(([key, value]) => ({ key, issue: value.issue }));
   }

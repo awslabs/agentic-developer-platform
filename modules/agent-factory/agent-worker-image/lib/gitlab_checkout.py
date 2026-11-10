@@ -24,6 +24,7 @@ def prepare(session, envelope, workspace, directory):
     if (url.scheme != "https" or url.username or url.password or url.query or url.fragment
             or session["product_id"] != envelope.get("product_id")
             or session["adp_project_id"] != envelope.get("project_id")
+            or session.get("persona", "agent-codex-developer") != envelope.get("persona")
             or repo != envelope["source_ref"]["repo"] or session["issue"] != envelope["source_ref"]["issue"]
             or not re.fullmatch(r"[\w.-]+(?:/[\w.-]+)+", repo)
             or any(p in {".", ".."} for p in repo.split("/"))):
@@ -39,7 +40,7 @@ def prepare(session, envelope, workspace, directory):
     env.update(ADP_REPOSITORY_PROVIDER="gitlab", ADP_GITLAB_INSTANCE=instance,
                ADP_GITLAB_PROJECT_ID=str(session["project_id"]), ADP_GITLAB_TOKEN_FILE=str(token_file),
                ADP_GITLAB_DEFAULT_BRANCH=session["default_branch"], TARGET_REPO=repo,
-               ISSUE_NUMBER=str(session["issue"]), AGENT_TYPE="agent-codex-developer",
+               ISSUE_NUMBER=str(session["issue"]), AGENT_TYPE=envelope["persona"],
                ADP_TOKEN_MODE="gitlab_project", GIT_TERMINAL_PROMPT="0", GIT_ASKPASS="/bin/false")
     helper = f"!python3 {Path(__file__).resolve()}"
     env.update(GIT_CONFIG_COUNT="3", GIT_CONFIG_KEY_0="credential.helper", GIT_CONFIG_VALUE_0="",

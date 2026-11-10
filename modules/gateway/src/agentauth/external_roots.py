@@ -176,6 +176,7 @@ def provision_root(
         from boto3.dynamodb.types import TypeSerializer
 
         metadata["gitlab_binding"] = {"S": canonical_json(gitlab_context).decode()}
+        metadata["provider_repository_id"] = {"N": str(gitlab_context["project_id"])}
         metadata["issue_number"] = {"N": str(gitlab_context["issue"])}
         event_table = os.environ.get("WEBHOOK_EVENTS_TABLE")
         if not event_table:

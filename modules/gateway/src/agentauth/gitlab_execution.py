@@ -19,6 +19,15 @@ from src.gitlab.home_models import ProductGitlabHome
 from src.gitlab.homes import desired_members, home_view
 from src.products.models import Product, ProductProjectBinding, Project, ProjectRun
 
+GITLAB_PERSONAS = frozenset(
+    {
+        "agent-codex-developer",
+        "agent-codex-architect",
+        "agent-codex-product",
+        "agent-codex-intent-refinement",
+    }
+)
+
 
 async def resolve_product(db, binding, subject: str):
     if not binding.product_id or not binding.adp_project_id or not binding.credential_secret_arn or binding.agent_user_id < 1:
@@ -53,8 +62,8 @@ async def resolve_product(db, binding, subject: str):
 
 async def admit_product(db, binding, subject: str, envelope: dict) -> tuple[str, dict]:
     product, relation, human = await resolve_product(db, binding, subject)
-    if envelope.get("persona") != "agent-codex-developer":
-        raise BootstrapRefusedError("GitLab Product requires the Codex developer persona")
+    if envelope.get("persona") not in GITLAB_PERSONAS or envelope["persona"] not in binding.personas:
+        raise BootstrapRefusedError("GitLab Product persona is not enabled")
     source = envelope.get("source_ref", {})
     issue = source.get("issue")
     if source.get("repo") != binding.repo or type(issue) is not int or issue < 1:
@@ -76,6 +85,7 @@ async def admit_product(db, binding, subject: str, envelope: dict) -> tuple[str,
         "human_id": human.id,
         "relationship_revision": relation.relationship_revision,
         "issue": issue,
+        "persona": envelope["persona"],
     }
     envelope["product_id"], envelope["project_id"] = product.id, relation.project_id
     context["personas"] = sorted(context["personas"])
@@ -91,6 +101,9 @@ async def validate_execution(db, execution: dict, grant) -> dict:
         raw = {key: context[key] for key in RootBinding.model_fields}
         binding = RootBinding.model_validate(raw)
         if binding not in root_bindings() or grant.authority.kind != AUTHORITY_GITLAB_EVENT or grant.authority.human_id != context["human_id"]:
+            raise ValueError()
+        persona = execution.get("persona", {}).get("S")
+        if persona not in GITLAB_PERSONAS or persona not in binding.personas or persona != context.get("persona", "agent-codex-developer"):
             raise ValueError()
         if grant.tenant_id != binding.tenant_id or grant.repo_scope != frozenset({binding.repo}):
             raise ValueError()
@@ -145,6 +158,7 @@ def project_credential(context: dict) -> dict:
         "project_id": context["project_id"],
         "repository": context["repo"],
         "issue": context["issue"],
+        "persona": context.get("persona", "agent-codex-developer"),
         "default_branch": project["default_branch"],
         "product_id": context["product_id"],
         "adp_project_id": context["adp_project_id"],

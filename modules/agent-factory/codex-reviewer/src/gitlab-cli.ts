@@ -1,12 +1,17 @@
 /** Small project-bound CLI: no token or arbitrary host arguments. */
 import { readFile } from 'node:fs/promises';
-import { gitlabApi, gitlabIssue, gitlabMergeRequests } from './gitlab.js';
+import { createGitlabStory, gitlabApi, gitlabIssue, gitlabMergeRequests } from './gitlab.js';
 
 async function main() {
   const [resource, operation, ...args] = process.argv.slice(2);
   const value = (key: string) => { const i = args.indexOf(key); return i < 0 ? undefined : args[i + 1]; };
   if (resource === 'issue' && operation === 'view' && /^\d+$/.test(args[0] ?? '')) {
     console.log(JSON.stringify(await gitlabIssue(Number(args[0])))); return;
+  }
+  if (resource === 'issue' && operation === 'create') {
+    const parent = Number(value('--parent')), key = value('--key'), title = value('--title'), file = value('--body-file');
+    if (!key || !title || !file) throw new Error('Provide --parent, --key, --title and --body-file');
+    console.log(JSON.stringify(await createGitlabStory(parent, key, title, await readFile(file, 'utf8')))); return;
   }
   if (resource !== 'mr' || !['create', 'list', 'update'].includes(operation ?? '')) throw new Error('Use adp-gitlab issue view IID or mr create|list|update');
   const branch = value('--source-branch');

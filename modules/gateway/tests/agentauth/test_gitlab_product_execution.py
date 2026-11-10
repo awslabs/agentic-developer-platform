@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import delete
 
 from src.agentauth.bootstrap import BootstrapRefusedError
-from src.agentauth.gitlab_execution import validate_execution
+from src.agentauth.gitlab_execution import GITLAB_PERSONAS, validate_execution
 from src.gitlab.home_models import ProductGitlabHome
 from src.gitlab.homes import desired_members, membership_digest
 from src.products.models import Product, ProductProjectBinding, Project, ProjectRun
@@ -27,7 +27,8 @@ model_context = model_context_fixture
 
 
 @pytest.fixture
-async def product_root(root_client, db_session, monkeypatch):
+async def product_root(root_client, db_session, monkeypatch, request):
+    persona = getattr(request, "param", "agent-codex-developer")
     monkeypatch.setenv("FEATURE_GITLAB_ENABLED", "true")
     db_session.add(Team(id="team", org_id="tenant", department_id="department", name="Development"))
     db_session.add(TeamMembership(user_id="human", org_id="tenant", team_id="team", role="member", is_primary=True))
@@ -67,7 +68,7 @@ async def product_root(root_client, db_session, monkeypatch):
         product_id="product",
         adp_project_id="project",
         agent_user_id=99,
-        personas=["agent-codex-developer"],
+        personas=[persona],
         credential_secret_arn="arn:aws:secretsmanager:us-east-1:123456789012:secret:gitlab-project-7-AbCdEf",
     )
     monkeypatch.setenv("ADP_MODEL_ROOT_BINDINGS", json.dumps(bindings))
@@ -79,10 +80,11 @@ async def product_root(root_client, db_session, monkeypatch):
     )
     monkeypatch.setenv("WEBHOOK_EVENTS_TABLE", table.name)
     document = body("gitlab")
-    document["envelope"].update(persona="agent-codex-developer", source_ref={"repo": "group/repo", "issue": 12})
+    document["envelope"].update(persona=persona, source_ref={"repo": "group/repo", "issue": 12})
     return document, table
 
 
+@pytest.mark.parametrize("product_root", sorted(GITLAB_PERSONAS), indirect=True)
 async def test_admission_is_product_attributed_idempotent_and_revocable(product_root, root_client, store, db_session):
     document, table = product_root
     response = await post(root_client, document)
@@ -142,6 +144,7 @@ async def test_gitlab_lifecycle_does_not_alias_github_claim_keys(product_root, r
     await worker_checkpoint(org_id="tenant", invocation_id="root-a", terminal=True, store=store)
 
 
+@pytest.mark.parametrize("product_root", sorted(GITLAB_PERSONAS), indirect=True)
 async def test_product_root_reaches_model_with_human_budget_and_revocation(product_root, root_client, store, db_session, monkeypatch, model_context):
     from contextlib import asynccontextmanager
     from types import SimpleNamespace

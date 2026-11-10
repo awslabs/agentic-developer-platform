@@ -188,6 +188,27 @@ happens when you type a mention.
   quoted line. Avoid pasting trigger strings into issue bodies you don't want to
   dispatch.
 
+## GitLab Product personas
+
+The shared worker supports these native Codex personas for registered GitLab
+Product repositories. Each persona must be enabled in that project's protected
+registration. A global catalogue entry alone does not enable GitLab execution.
+
+| Mention | Result |
+|---------|--------|
+| `@agent-codex-developer` (or `@agent`) | Implementation, tests and a ready merge request. |
+| `@agent-codex-architect` | Design documents in a ready merge request; explicitly requested stories linked to the originating issue. |
+| `@agent-codex-product` | Requirements and acceptance criteria published on the issue. |
+| `@agent-codex-intent-refinement` | A structured intent draft with assumptions and clarification questions. |
+
+Mention one persona in a newly opened issue description or a new issue comment.
+Edits, bot echoes and merge request events do not trigger this issue workflow.
+All runs retain Product, Project and human attribution in Agent Activity, with
+progress comments, transcripts and a terminal result appropriate to the persona.
+Planning reports complete without creating an implementation merge request.
+Reviewer, PM delegation and Operations require their additional GitLab execution
+adapters before they can be enabled.
+
 ## Label triggers
 
 Two unrelated systems dispatch agents from labels, and **their label names conflict** —

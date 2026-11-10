@@ -65,6 +65,47 @@ def claim(kind="model", **kwargs):
     return OperationRequest(operation_id=uuid4(), request_digest="a" * 64, action="claim", kind=kind, **kwargs)
 
 
+@pytest.mark.parametrize("persona", ["product", "intent-refinement", "architect"])
+def test_gitlab_persona_session_uses_its_provider_identity_and_independent_journal(admitted, persona):
+    store, record, grant, env, file = admitted
+    selected = "agent-codex-" + persona
+    file.write_text(json.dumps({"schemaVersion": 1, "snapshots": [snapshot(persona)]}))
+    grant.authority = SimpleNamespace(kind="gitlab_event")
+    item = store._read("TENANT#tenant-a", "EXEC#github-run")
+    item["persona"] = {"S": selected}
+    item["gitlab_binding"] = {"S": json.dumps({"instance": "https://adp.example/gitlab", "personas": [selected]})}
+    store.client.put_item(TableName=store.table, Item=item)
+    env["ADP_CODEX_GITHUB_PERSONAS"] = ""
+    context = frozen_context(store, record, grant, env, now=NOW)
+    assert context["provider"] == "gitlab"
+    assert context["providerInstance"] == "https://adp.example/gitlab"
+    assert context["persona"] == selected
+    assert store._read("TENANT#tenant-a", "CODEX_GITHUB#github-run") is None
+    request = claim("report")
+    assert operation(store, record, request) == {"status": "admitted"}
+    operation(store, record, request.model_copy(update={"action": "settle", "result": "published"}))
+    with pytest.raises(ClientError):
+        operation(store, record, claim())
+    grant.authority.kind = "github_event"
+    with pytest.raises(ValueError, match="authority"):
+        frozen_context(store, record, grant, env, now=NOW)
+
+
+def test_gitlab_planning_receipts_cannot_alias_another_instance(admitted):
+    store, record, grant, env, _ = admitted
+    grant.authority = SimpleNamespace(kind="gitlab_event")
+    item = store._read("TENANT#tenant-a", "EXEC#github-run")
+    for index, instance in enumerate(["https://first.example/gitlab", "https://second.example/gitlab"]):
+        record.invocation_id = f"gitlab-run-{index}"
+        item["sk"] = {"S": f"EXEC#{record.invocation_id}"}
+        item["gitlab_binding"] = {"S": json.dumps({"instance": instance, "personas": ["agent-codex-architect"]})}
+        store.client.put_item(TableName=store.table, Item=item)
+        frozen_context(store, record, grant, env, now=NOW)
+        request = claim("planning", effect_key="story-create:audit")
+        assert operation(store, record, request) == {"status": "admitted"}
+        operation(store, record, request.model_copy(update={"action": "settle", "result": f"story-{index}"}))
+
+
 def test_effect_is_reserved_before_execution_and_unknown_result_blocks_replay(admitted):
     store, record, grant, env, _ = admitted
     frozen_context(store, record, grant, env, now=NOW)

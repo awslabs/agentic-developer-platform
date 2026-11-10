@@ -4,7 +4,7 @@ import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { developerPrompt, validateTask } from './developer.js';
-import { gitlabIssue, publishedMergeRequest, gitlabApi } from './gitlab.js';
+import { createGitlabStory, gitlabIssue, publishedMergeRequest, gitlabApi } from './gitlab.js';
 
 test('GitLab developer keeps nested product paths and native MR instructions', () => {
   const task = { provider: 'gitlab' as const, repository: 'tenant/product/repo', issue: 5, workspace: '/tmp/work', model: 'openai.gpt-6-sol' };
@@ -14,6 +14,45 @@ test('GitLab developer keeps nested product paths and native MR instructions', (
   const prompt = developerPrompt(task, { body: 'Implement and test' }, 'agent/issue-5', '');
   assert.match(prompt, /adp-gitlab mr create/);
   assert.doesNotMatch(prompt, /gh pr create/);
+});
+
+test('GitLab architect keeps its design role and native story publication', () => {
+  const task = { provider: 'gitlab' as const, persona: 'architect' as const, repository: 'tenant/product/repo', issue: 5, workspace: '/tmp/work', model: 'fixture' };
+  validateTask(task);
+  const prompt = developerPrompt(task, { body: 'Design and create linked stories' }, 'agent/issue-5', '');
+  assert.match(prompt, /adp-gitlab issue create --parent 5/);
+  assert.match(prompt, /adp-gitlab mr create/);
+  assert.match(prompt, /Do not implement the proposed system/);
+  assert.doesNotMatch(prompt, /Use gh pr create/);
+});
+
+test('GitLab story publication reconciles an existing story and link after a lost response', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'gitlab-story-'));
+  const previous = { ...process.env }, originalFetch = globalThis.fetch;
+  t.after(async () => { process.env = previous; globalThis.fetch = originalFetch; await rm(directory, { recursive: true, force: true }); });
+  process.env.ADP_GITLAB_INSTANCE = 'https://adp.example/gitlab';
+  process.env.ADP_GITLAB_PROJECT_ID = '5'; process.env.ISSUE_NUMBER = '12';
+  process.env.ADP_GITLAB_TOKEN_FILE = join(directory, 'token');
+  await writeFile(process.env.ADP_GITLAB_TOKEN_FILE, 'fixture');
+  let story: any, linked = false, creates = 0, links = 0;
+  globalThis.fetch = async (url, init) => {
+    const path = new URL(String(url)).pathname;
+    if (init?.method === 'POST') {
+      const body = JSON.parse(String(init.body));
+      if (path.endsWith('/links')) {
+        assert.equal(body.target_project_id, 5); assert.equal(body.target_issue_iid, 13);
+        linked = true; links++;
+        throw new Error('Lost link response');
+      }
+      creates++; story = { iid: 13, project_id: 5, title: body.title, description: body.description };
+      return Response.json(story);
+    }
+    return Response.json(path.endsWith('/links') ? (linked ? [story] : []) : (story ? [story] : []));
+  };
+  await assert.rejects(createGitlabStory(12, 'storage', 'Storage', 'Implement storage'), /Lost link response/);
+  assert.equal((await createGitlabStory(12, 'storage', 'Storage', 'Implement storage')).iid, 13);
+  assert.equal(creates, 1); assert.equal(links, 1);
+  await assert.rejects(createGitlabStory(99, 'storage', 'Storage', 'Implement storage'), /binding/);
 });
 
 test('GitLab issue and MR verification use only the bound project and reject incomplete publication', async t => {

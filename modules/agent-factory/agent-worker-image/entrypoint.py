@@ -1120,10 +1120,12 @@ def _run_gitlab_developer(envelope, queue_url, region, receipt_handle, task_hear
     from lib.run_identity import bootstrap_run_identity
     from lib.status_gateway_client import post_self
     from lib.gitlab_checkout import prepare
+    from lib.gitlab_result import published_result
     from lib.agent_process import run_agent
     from adp_trigger.transport_identity import preserve_worker_identity
 
-    if not _protected_worker() or envelope.get("persona") != "agent-codex-developer":
+    persona = envelope.get("persona")
+    if not _protected_worker() or persona not in {"agent-codex-developer", "agent-codex-architect", "agent-codex-product", "agent-codex-intent-refinement"}:
         raise RuntimeError("GitLab development requires protected Codex developer dispatch")
     message_id, arrived_at = envelope["message_id"], envelope["arrived_at"]
     tenant = envelope["tenant_id"]
@@ -1156,10 +1158,10 @@ def _run_gitlab_developer(envelope, queue_url, region, receipt_handle, task_hear
             proxy = _start_sigv4_proxy(env, tenant)
             if proxy is None:
                 raise RuntimeError("Model gateway proxy unavailable")
-            env["ADP_REQUIRE_IMPLEMENTATION_PROGRESS"] = "true"
+            env["ADP_REQUIRE_IMPLEMENTATION_PROGRESS"] = "true" if persona == "agent-codex-developer" else "false"
             # Root authority is two hours; reserve time for publication and cleanup.
             env["CODEX_DEVELOPER_TURN_TIMEOUT_MS"] = str(100 * 60 * 1000)
-            result = run_agent(worker_command("agent-codex-developer"), cwd=WORK_DIR, env=env, timeout=110 * 60)
+            result = run_agent(worker_command(persona), cwd=WORK_DIR, env=env, timeout=110 * 60)
             _record_session_id(message_id, arrived_at)
             meta = _read_result_metadata() or {}
             _, transcript = _read_run_reports()
@@ -1168,11 +1170,11 @@ def _run_gitlab_developer(envelope, queue_url, region, receipt_handle, task_hear
                                           message_id, arrived_at, envelope["persona"])
             if key:
                 update_invocation_status(message_id, arrived_at, "in_progress", transcript_key=key)
-            complete = result.returncode == 0 and meta.get("completion") == "complete" and bool(meta.get("pr_url"))
-            if complete:
-                status, summary, rc = "complete", f"Implementation and tests completed. Merge request: {meta['pr_url']}", 0
+            link = published_result(persona, meta, envelope, session["instance"])
+            if result.returncode == 0 and link:
+                status, summary, rc = "complete", f"{persona} completed. Result: {link}", 0
             else:
-                summary = "GitLab developer stopped before a verified complete merge request; see transcript and issue update."
+                summary = "GitLab persona stopped before a verified result; see transcript and issue update."
     except Exception as error:
         # Keep HTTP/provider bodies and credential values out of worker logs.
         from lib.run_identity import RunIdentityError
