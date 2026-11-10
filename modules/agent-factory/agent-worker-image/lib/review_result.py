@@ -454,6 +454,11 @@ def publication_from_adp_review(
     reference = str(raw_reference)[:500] if raw_reference else None
     provider_commit = _provider_commit(result.get("commit_id"))
 
+    if (result.get("provider") == "gitlab" and outcome == "engine-recorded" and recorded
+            and provider_commit == reviewed_head_sha and re.fullmatch(r"gitlab-note:[1-9][0-9]*:[1-9][0-9]*", reference or "")):
+        return {"outcome": "engine-recorded", "published_head_sha": provider_commit, "reference": reference,
+                "detail": "Independent engine verdict recorded; native GitLab approval rules still apply."}
+
     if recorded and outcome in _PUBLISHED_OUTCOMES:
         if provider_commit is None:
             # The verdict may well exist, but nothing here establishes which revision
@@ -581,6 +586,7 @@ def build_review_result(
         pr_number=pr_number,
         provider_pr_node_id=provider_pr_node_id,
         reviewed_head_sha=reviewed_head_sha,
+        provider=review_expect.get("provider", "github"),
     )
 
     expected_head = review_expect.get("expected_head_sha")
@@ -616,7 +622,9 @@ def build_review_result(
             "claim_id": strings["claim_id"],
             "claim_generation": integers["claim_generation"],
         },
-        "repository": {"provider_repository_id": provider_repository_id, "repo": repo},
+        "repository": {"provider_repository_id": provider_repository_id, "repo": repo,
+            **({"provider": "gitlab", "provider_instance": review_expect["provider_instance"]}
+               if review_expect.get("provider") == "gitlab" else {})},
         "subject": {
             "pr_number": pr_number,
             "provider_pr_node_id": provider_pr_node_id,
@@ -645,6 +653,7 @@ def _check_subject(
     pr_number: int,
     provider_pr_node_id: str,
     reviewed_head_sha: str,
+    provider: str = "github",
 ) -> None:
     """Refuse an unusable subject here, where the caller that built it is on the stack.
 
@@ -660,7 +669,7 @@ def _check_subject(
     # divergence when it did not.
     if (
         not isinstance(repo, str)
-        or not _REPO_PATTERN.match(repo or "")
+        or not (re.fullmatch(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+", repo or "") if provider == "gitlab" else _REPO_PATTERN.match(repo or ""))
         or any(part in {".", ".."} for part in repo.split("/"))
     ):
         raise ReviewResultError(
@@ -1300,7 +1309,7 @@ def _local_blockers(document: dict[str, object]) -> list[str]:
             )
 
     publication = document.get("publication") or {}
-    if isinstance(publication, dict) and publication.get("outcome") != "published":
+    if isinstance(publication, dict) and publication.get("outcome") not in {"published", "engine-recorded"}:
         detail = str(publication.get("detail") or "").strip() or "no detail recorded"
         reasons.append(
             f"the formal verdict was not published ({publication.get('outcome')}: {detail}), so "

@@ -211,6 +211,7 @@ class IntakeDispatcher:
         repository: str = "",
         issue: str = "",
         product_id: str = "",
+        repository_connection: dict | None = None,
     ) -> IntakeTurn:
         """Dispatch one turn of an intake conversation.
 
@@ -284,6 +285,7 @@ class IntakeDispatcher:
             "repository": repository,
             "issue": issue,
             "product_id": product_id,
+            **({"repository_connection": repository_connection} if repository_connection else {}),
         }
 
         assert self._lambda is not None  # guarded by is_configured above

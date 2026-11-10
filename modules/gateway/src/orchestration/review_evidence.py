@@ -86,6 +86,7 @@ from .execution_state import (
 )
 from .models import BindingRole, BindingState, OrchestrationPullRequestBinding
 from .pr_bindings import BindingError, BindingRefusal, active_binding_for_node
+from .repository_connection import artifact_scope
 
 __all__ = [
     "REVIEW_CONTRACT_NAME",
@@ -527,7 +528,7 @@ def validate_review_result(
             "The review result was produced under a claim generation that is no longer current, so another run now owns this work.",
         )
 
-    if result.repository.provider_repository_id != binding.provider_repository_id:
+    if artifact_scope(result.repository) != artifact_scope(binding) or result.repository.provider_repository_id != binding.provider_repository_id:
         # Compared on the immutable id, not the name: a rename or transfer
         # re-points `repo`, and the observed failures include findings landing on
         # the wrong repository.

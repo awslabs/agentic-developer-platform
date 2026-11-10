@@ -7,13 +7,14 @@ const authFixture = vi.hoisted(() => ({ userId: 'author' }));
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { id: authFixture.userId, orgId: 'tenant-a' } }) }));
 import StartFlow from '@/pages/StartFlow';
 import { listProducts } from '@/services/products';
-import { deriveIntakePlan, getIntakeSession, sendIntakeTurn, startFlowIntake } from '@/services/orchestration';
+import { deriveIntakePlan, getIntakeSession, listGitlabPlanningRepositories, sendIntakeTurn, startFlowIntake } from '@/services/orchestration';
 
 vi.mock('@/services/products', () => ({ listProducts: vi.fn() }));
-vi.mock('@/services/orchestration', () => ({ startFlowIntake: vi.fn(), getIntakeSession: vi.fn(), sendIntakeTurn: vi.fn(), deriveIntakePlan: vi.fn() }));
+vi.mock('@/services/orchestration', () => ({ startFlowIntake: vi.fn(), getIntakeSession: vi.fn(), sendIntakeTurn: vi.fn(), deriveIntakePlan: vi.fn(), listGitlabPlanningRepositories: vi.fn() }));
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(listGitlabPlanningRepositories).mockResolvedValue([]);
   authFixture.userId = 'author';
   sessionStorage.clear();
   vi.mocked(getIntakeSession).mockResolvedValue({ session_id: 'sess-a', working: true, awaiting_answer: false, open_questions: [], draft: {}, draft_available: true, issue_ref: '', last_response: '', repository: 'planning/epics', requested_issue: '21', product_id: 'product-a' });
@@ -321,6 +322,31 @@ it('provides accessible keyboard access to Product selection and epic input', as
   await user.tab();
   expect(screen.getByRole('combobox', { name: /^Product/ })).toHaveFocus();
   await user.tab();
+  expect(screen.getByRole('combobox', { name: /^Source control/ })).toHaveFocus();
+  await user.tab();
   expect(screen.getByRole('textbox', { name: /^Planning epic repository/ })).toHaveFocus();
   expect(screen.getByRole('link', { name: 'Back to delivery flows' })).toHaveAttribute('href', '/flows');
+});
+
+
+it('plans with a registered GitLab Product repository and preserves its connection on retry', async () => {
+  const user = userEvent.setup();
+  const connection = { provider: 'gitlab' as const, instance: 'https://gitlab.example.test', project_id: 5 };
+  vi.mocked(listGitlabPlanningRepositories).mockResolvedValue([{ repository: 'tenant/product/service', project_id: 'project-a', repository_connection: connection }]);
+  vi.mocked(startFlowIntake).mockRejectedValueOnce(new Error('response lost')).mockResolvedValueOnce({ session_id: 'sess-a', task_id: 'task-a', retry_token: 'same', enqueued_at: 1, thread_id: 'thread-a' });
+  show();
+  await screen.findByRole('option', { name: 'Checkout' });
+  await user.selectOptions(screen.getByRole('combobox', { name: /^Product/ }), 'product-a');
+  await user.selectOptions(screen.getByRole('combobox', { name: /^Source control/ }), 'gitlab');
+  await screen.findByRole('option', { name: 'tenant/product/service' });
+  await user.selectOptions(screen.getByRole('combobox', { name: /^Planning epic repository/ }), 'https://gitlab.example.test:5');
+  await user.type(screen.getByRole('textbox', { name: /^Planning epic issue number/ }), '3');
+  await user.type(screen.getByRole('textbox', { name: /^What should this flow achieve/ }), 'Deliver the feature');
+  await user.click(screen.getByRole('button', { name: 'Start planning' }));
+  await screen.findByRole('button', { name: 'Retry same request' });
+  const initial = vi.mocked(startFlowIntake).mock.calls[0][0];
+  expect(initial).toMatchObject({ product_id: 'product-a', project_id: 'project-a', repository: 'tenant/product/service', repository_connection: connection });
+  await user.click(screen.getByRole('button', { name: 'Retry same request' }));
+  await waitFor(() => expect(startFlowIntake).toHaveBeenCalledTimes(2));
+  expect(vi.mocked(startFlowIntake).mock.calls[1][0]).toEqual(initial);
 });

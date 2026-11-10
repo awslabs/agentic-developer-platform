@@ -8,6 +8,7 @@ This module changes only work claims; it cannot approve or advance a graph.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import re
@@ -26,9 +27,10 @@ from src.agentauth.abort_reconciliation import (
     repair_vanished_terminal_status,
 )
 from src.agentauth.composition import WEBHOOK_EVENTS_TABLE_ENV
-from src.agentauth.grants import AUTHORITY_GATE_DECISION, AUTHORITY_GITHUB_EVENT, AUTHORITY_SERVICE_POLICY
+from src.agentauth.grants import AUTHORITY_GATE_DECISION, AUTHORITY_GITHUB_EVENT, AUTHORITY_GITLAB_EVENT, AUTHORITY_SERVICE_POLICY
 
 from .models import ClaimState, OrchestrationWorkClaim
+from .repository_connection import GITHUB_INSTANCE, resolution_options, validate_provider_scope
 from .work_claims import (
     ClaimBinding,
     ClaimOwner,
@@ -50,6 +52,7 @@ ENABLED_ENV = "ADP_WORK_CLAIMS_ENABLED"
 _CLAIM_OWNER_KINDS: dict[str, OwnerKind] = {
     AUTHORITY_GATE_DECISION: OwnerKind.ENGINE_FLOW,
     AUTHORITY_GITHUB_EVENT: OwnerKind.DIRECT_DISPATCH,
+    AUTHORITY_GITLAB_EVENT: OwnerKind.DIRECT_DISPATCH,
     AUTHORITY_SERVICE_POLICY: OwnerKind.DIRECT_DISPATCH,
 }
 
@@ -86,7 +89,7 @@ async def resolve_repository_id(*, org_id: str, installation_id: int, repo: str)
     return repository_id
 
 
-async def resolve_accepted_repository(session, *, node, contract, repo: str) -> tuple[int, int, str]:
+async def resolve_accepted_repository(session, *, node, contract, repo: str) -> tuple[int | None, int, str]:
     """Recheck the accepted story's connection before work can be reserved."""
     from .dispatch_pass import issue_number_for_dispatch, product_binding_hold, resolve_installation_id
     from .evaluation_correction_state import validate_correction
@@ -134,6 +137,9 @@ async def resolve_accepted_repository(session, *, node, contract, repo: str) -> 
                 name=binding.repository_identity,
                 repository_id=binding.provider_repository_id,
                 installation_id=binding.repository_connection.installation_id,
+                **resolution_options(
+                    binding.repository_connection, product_id=getattr(contract, "product_id", None), project_id=getattr(contract, "project_id", None)
+                ),
                 issue=issue,
                 operation="dispatch",
                 permitted_names=tuple(contract.repository_ids) if contract.repository_ids else None,
@@ -157,9 +163,21 @@ async def resolve_accepted_repository(session, *, node, contract, repo: str) -> 
     return installation_id, repository_id, repo
 
 
-async def admit(session, *, org_id: str, repository_id: int, issue: int, owner: ClaimOwner, invocation_id: str) -> dict:
+async def admit(
+    session,
+    *,
+    org_id: str,
+    repository_id: int,
+    issue: int,
+    owner: ClaimOwner,
+    invocation_id: str,
+    provider: str = "github",
+    provider_instance: str = GITHUB_INSTANCE,
+) -> dict:
     """Reserve the lane and expected invocation in the producer's transaction."""
-    receipt = await claim_work(session, binding=ClaimBinding(org_id, repository_id, issue), owner=owner, event_id=invocation_id)
+    receipt = await claim_work(
+        session, binding=ClaimBinding(org_id, repository_id, issue, provider, provider_instance), owner=owner, event_id=invocation_id
+    )
     if receipt.disposition == Disposition.DUPLICATE:
         # An acknowledgement may be lost after a committed admission. Only the
         # SAME held generation and invocation can retry its pending publication.
@@ -210,6 +228,25 @@ async def admit_pending(store, invocation_id: str, *, session=None, allow_defer:
         raise WorkClaimError("dispatch_binding_missing", "Protected dispatch lacks immutable work identity.") from None
     if not grant.flow_id or repo not in grant.repo_scope or grant.tenant_id != org_id:
         raise WorkClaimError("dispatch_scope_invalid", "Protected work scope is unresolved.")
+    provider, instance = validate_provider_scope(
+        execution.get("provider", {}).get("S", "github"), execution.get("provider_instance", {}).get("S", GITHUB_INSTANCE)
+    )
+    if provider == "gitlab" and repository_id <= 0:
+        raise WorkClaimError("dispatch_binding_missing", "GitLab work requires immutable project identity.")
+    if grant.authority.kind == AUTHORITY_GITLAB_EVENT:
+        from src.agentauth.gitlab_execution import validate_execution
+        from src.shared.database import get_session_factory
+
+        if session is None:
+            async with get_session_factory()() as check_session:
+                gitlab = await validate_execution(check_session, execution, grant)
+        else:
+            gitlab = await validate_execution(session, execution, grant)
+        if (provider, instance, repository_id) != ("gitlab", gitlab["instance"], gitlab["project_id"]):
+            raise WorkClaimError("dispatch_scope_invalid", "GitLab work identity changed.")
+        issue = gitlab.get("work_issue", gitlab["issue"])
+        if issue is None and (gitlab.get("review") or {}).get("review_only"):
+            return {"enforced": False, "reason": "read_only_merge_request"}
     if repository_id <= 0:
         repository_id = await resolve_repository_id(org_id=org_id, installation_id=int(execution["installation_id"]["N"]), repo=repo)
         await run_in_threadpool(
@@ -258,13 +295,24 @@ async def admit_pending(store, invocation_id: str, *, session=None, allow_defer:
 
     async def reserve(active_session):
         try:
-            return await admit(active_session, org_id=org_id, repository_id=repository_id, issue=issue, owner=owner, invocation_id=invocation_id)
+            return await admit(
+                active_session,
+                org_id=org_id,
+                repository_id=repository_id,
+                issue=issue,
+                owner=owner,
+                invocation_id=invocation_id,
+                provider=provider,
+                provider_instance=instance,
+            )
         except WorkClaimError as exc:
             if not allow_defer or exc.code not in {"held_by_other_owner", "held_lease_lapsed"}:
                 raise
             held = await active_session.scalar(
                 select(OrchestrationWorkClaim).where(
                     OrchestrationWorkClaim.org_id == org_id,
+                    OrchestrationWorkClaim.provider == provider,
+                    OrchestrationWorkClaim.provider_instance == instance,
                     OrchestrationWorkClaim.provider_repository_id == repository_id,
                     OrchestrationWorkClaim.issue_number == issue,
                 )
@@ -376,14 +424,13 @@ async def worker_checkpoint(
     if store is not None:
         raw = await run_in_threadpool(store._read, f"TENANT#{org_id}", f"EXEC#{invocation_id}")
         if raw and raw.get("gitlab_binding"):
-            # GitLab issue work is serialized by its tenant/repository/issue FIFO
-            # group and pod-bound TaskDelivery lease. The older SQL claim key is
-            # a GitHub numeric repository ID: inserting GitLab IDs there would
-            # collide across providers. Product authority is revalidated by the
-            # authenticated caller before this lifecycle checkpoint.
             grant = await run_in_threadpool(store._read, f"TENANT#{org_id}", f"GRANT#{invocation_id}#1")
             if grant and grant.get("authority_kind") == {"S": "gitlab_event"}:
-                return
+                context = json.loads(raw["gitlab_binding"]["S"])
+                # Preserve in-flight pre-migration native runs. New mutating
+                # native launches share the provider-qualified SQL claim.
+                if context.get("work_claim_version") != 1 or (context.get("review") or {}).get("review_only"):
+                    return
         if raw and raw.get("issue_number") == {"N": "0"}:
             grant = await run_in_threadpool(store._read, f"TENANT#{org_id}", f"GRANT#{invocation_id}#1")
             if grant and grant.get("authority_kind") == {"S": "service_policy"}:

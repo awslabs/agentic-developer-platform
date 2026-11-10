@@ -174,7 +174,6 @@ export function createReviewServices(runtime: ReviewRuntime & { repository: stri
     github,
     checks: observeReviewerChecks,
     deliver: (result, envelope) => {
-      if (github instanceof GitlabReviewClient) throw new Error("GitLab review requires its native delivery adapter");
       return deliverEngineReview(github, result, envelope);
     },
     review: async prompt => {

@@ -19,6 +19,8 @@ class AcceptedNodeContract:
     node: ProposedNode
     environment_connection_ids: frozenset[str]
     repository_ids: frozenset[str]
+    product_id: str | None = None
+    project_id: str | None = None
 
 
 async def accepted_node_contract(session: AsyncSession, node: OrchestrationNode) -> AcceptedNodeContract | None:
@@ -53,6 +55,8 @@ def contract_from_plan(flow, node, plan) -> AcceptedNodeContract | None:
         node=accepted_node,
         environment_connection_ids=frozenset(policy.environment_connection_ids if policy is not None else []),
         repository_ids=frozenset(policy.repository_ids if policy is not None else []),
+        product_id=document.get("product_id"),
+        project_id=document.get("project_id"),
     )
 
 

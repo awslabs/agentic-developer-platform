@@ -421,7 +421,7 @@ class PendingTrackerProjection:
     flow_id: str
     repo: str
     issue_number: int
-    installation_id: int
+    installation_id: int | None
     body_region: str
     #: Accepted-plan version and engine watermark this region was rendered from.
     #: Compared against the marker already on the issue to refuse going backwards.
@@ -430,6 +430,8 @@ class PendingTrackerProjection:
     repository_id: int | None = None
     epic_ref: str | None = None
     operation_id: str | None = None
+    provider: str = "github"
+    provider_instance: str = "https://github.com"
 
 
 @dataclass
@@ -697,8 +699,12 @@ def render_region(
         issue = _neutralized(node.issue_ref or "").replace("|", "\\|").lstrip("#").strip()
         label = f"#{issue}" if issue else _neutralized(node.node_ref).replace("|", "\\|").strip()
         repository = node.repository_identity or ""
-        if issue.isdigit() and node.provider_repository_id and re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository):
-            label = f"[#{issue}](https://github.com/{repository}/issues/{issue})"
+        if issue.isdigit() and node.provider_repository_id and re.fullmatch(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+", repository):
+            from .repository_connection import node_provider_scope
+
+            provider_name, instance = node_provider_scope(node)
+            segment = "/-/issues/" if provider_name == "gitlab" else "/issues/"
+            label = f"[#{issue}]({instance}/{repository}{segment}{issue})"
         title = _neutralized(node.title or "").replace("|", "\\|").strip()
         if len(title) > 80:
             title = title[:77] + "…"
@@ -722,6 +728,7 @@ async def resolve_parent_reference(session: AsyncSession, *, org_id: str, flow_i
     from .proposal import TrackerReference
     from .repository import OrchestrationRepository
     from .repository_binding import RepositoryBindingError, resolve_story_repository
+    from .repository_connection import resolution_options
 
     flow = await session.scalar(select(OrchestrationFlow).where(OrchestrationFlow.id == flow_id, OrchestrationFlow.org_id == org_id))
     if flow is None:
@@ -747,6 +754,7 @@ async def resolve_parent_reference(session: AsyncSession, *, org_id: str, flow_i
             installation_id=reference.installation_id,
             issue=reference.issue_number,
             operation=operation,
+            **resolution_options(reference, product_id=flow.product_id, project_id=flow.project_id),
         )
     except (RepositoryBindingError, ValueError):
         return None
@@ -975,6 +983,8 @@ async def _project_one(
             epic_ref=next(iter(epics)),
             issue_number=target.issue_number,
             installation_id=target.installation_id,
+            provider=target.provider,
+            provider_instance=target.provider_instance,
             body_region=region,
             version=version,
             watermark=watermark,
@@ -1102,7 +1112,8 @@ async def _projection_write_lock(
     local/test path deterministic while production's PostgreSQL path provides the
     cross-invocation guarantee.
     """
-    target = (pending.repo.lower(), pending.issue_number)
+    resource = pending.repo.lower() if pending.provider == "github" else f"gitlab:{pending.provider_instance}:{pending.repository_id}"
+    target = (resource, pending.issue_number)
     if session_factory is None or _factory_dialect_name(session_factory) != "postgresql":
         lock = _LOCAL_WRITE_LOCKS.setdefault(target, asyncio.Lock())
         async with lock:
@@ -1193,7 +1204,26 @@ async def _write_one(
     from .tracker_outbox import pending_authorized
     from .tracker_provider import GitHubTrackerProvider
 
-    provider = client_factory if client_factory is not None else GitHubTrackerProvider()
+    if client_factory is not None:
+        provider = client_factory
+    elif pending.provider == "gitlab":
+        from types import SimpleNamespace
+
+        from .tracker_provider import GitlabTrackerProvider
+
+        provider = GitlabTrackerProvider(
+            SimpleNamespace(
+                org_id=pending.org_id,
+                flow_id=pending.flow_id,
+                repo=pending.repo,
+                installation_id=None,
+                provider="gitlab",
+                provider_instance=pending.provider_instance,
+                provider_repository_id=pending.repository_id,
+            )
+        )
+    else:
+        provider = GitHubTrackerProvider()
 
     # The lock covers the whole remote read/compare/write sequence. A marker check
     # before this lock is not a compare-and-swap: two ticks can both read the old

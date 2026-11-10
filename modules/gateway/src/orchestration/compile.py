@@ -71,6 +71,7 @@ from .genesis import APPROVAL_DECISION_KINDS
 from .models import DecisionKind, OrchestrationAcceptedPlan, OrchestrationDecision, OrchestrationFlow, OrchestrationNode
 from .proposal import LoopProposal, RepositoryConnection, Violation, split_address, validate_proposal
 from .repository import OrchestrationRepository
+from .repository_connection import resolution_options
 from .state import ActorKind, NodeState
 
 __all__ = [
@@ -379,6 +380,14 @@ def prepare_execution_policy(
     before writing it.
     """
     if decision_kind != DecisionKind.PLAN_DRAFTED:
+        from .gitlab_flow import execution_violations
+
+        violations = execution_violations(proposal)
+        if violations:
+            # Revision-bound draft activation calls this function directly,
+            # without compiling the graph again. It needs the same readiness
+            # boundary as direct plan acceptance and amendments.
+            raise PolicyNotAcceptableError("; ".join(str(item) for item in violations))
         require_evaluation_acceptor(proposal, decision)
         if proposal.proposed_execution_policy is not None:
             raise PolicyNotAcceptableError(
@@ -495,6 +504,7 @@ async def verify_planning_references(session: AsyncSession, *, org_id: str, prop
                 issue=reference.issue_number,
                 operation="accept",
                 installation_id=reference.installation_id,
+                **resolution_options(reference, product_id=proposal.product_id, project_id=proposal.project_id),
             )
         except RepositoryBindingError as exc:
             violation = Violation(rule=exc.code, message="Planning reference could not be verified", where="flow")
@@ -582,6 +592,13 @@ async def compile_proposal(
             "a proposal is never re-homed to the approver's tenant"
         )
 
+    if decision_kind != DecisionKind.PLAN_DRAFTED:
+        from .gitlab_flow import execution_violations
+
+        violations = execution_violations(proposal)
+        if violations:
+            raise ProposalRejectedError("; ".join(str(item) for item in violations), violations=violations)
+
     # --- Gate 2a: stamp the execution policy, if the document carries one -----
     # Runs BEFORE the hash and the document dump below, deliberately: the stamp is
     # part of the plan's executable content, so it must be inside what
@@ -616,6 +633,7 @@ async def compile_proposal(
                     issue=issue_number,
                     operation="accept",
                     installation_id=node.repository_connection.installation_id if node.repository_connection else None,
+                    **resolution_options(node.repository_connection, product_id=proposal.product_id, project_id=proposal.project_id),
                     permitted_names=tuple(proposal.execution_policy.repository_ids) if proposal.execution_policy else None,
                 )
                 if node.repository_connection and verified.installation_id != node.repository_connection.installation_id:

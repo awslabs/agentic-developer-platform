@@ -31,6 +31,7 @@ from .models import (
     OrchestrationWorkClaim,
 )
 from .pr_bindings import active_binding_for_node, binding_scope_matches
+from .repository_connection import artifact_fields, artifact_scope
 from .review_cycle import DISPATCH_KIND, CycleBlockedError, CycleObservation
 from .review_cycle_dispatch import ACTOR, ReviewCycleServices, continuation_run_id, receipt_id
 from .run_store import EngineRunStore
@@ -240,6 +241,7 @@ async def registration_target_for_report(session, row):
         or binding.repo != row.repo
         or binding.provider_repository_id != row.provider_repository_id
         or binding.installation_id != row.installation_id
+        or artifact_scope(binding) != artifact_scope(row)
         or binding.accepted_scope != action.detail.get("accepted_scope")
         or not binding_scope_matches(binding, node)
     ):
@@ -255,6 +257,7 @@ async def registration_target_for_report(session, row):
         installation_id=row.installation_id,
         accepted_scope=binding.accepted_scope,
         provider_repository_id=row.provider_repository_id,
+        **artifact_fields(row),
     )
 
 

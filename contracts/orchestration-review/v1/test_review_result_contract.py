@@ -232,8 +232,8 @@ class TestPublicationOutcomeIsRecorded:
         with pytest.raises(ValidationError, match="reviewed_head_sha"):
             ReviewResult.model_validate(body)
 
-    def test_published_outcome_is_the_only_accepted_one(self):
-        assert PUBLICATION_ACCEPTED == {PublicationOutcome.PUBLISHED}
+    def test_accepted_publication_kinds_are_explicit(self):
+        assert PUBLICATION_ACCEPTED == {PublicationOutcome.PUBLISHED, PublicationOutcome.ENGINE_RECORDED}
 
 
 class TestSelfReview:
@@ -704,3 +704,34 @@ class TestExactIdentityIntegersRejectCoercion:
                         f"{qualified} is a lax `int` on the wire: it will coerce JSON true to 1. "
                         "Type it as WireInt and add it to WIRE_INT_FIELDS."
                     )
+
+
+class TestGitlabReviewScope:
+    def document(self):
+        body = json.loads(json.dumps(APPROVE_DOC))
+        body["repository"].update(provider="gitlab", provider_instance="https://gitlab.example.test", repo="acme/product/service")
+        body["publication"].update(outcome="engine-recorded", reference="gitlab-note:12:34")
+        return body
+
+    def test_engine_verdict_is_explicitly_distinct_from_native_approval(self):
+        result = ReviewResult.model_validate(self.document())
+        assert result.repository.provider == "gitlab"
+        assert result.publication.outcome is PublicationOutcome.ENGINE_RECORDED
+        assert not result.publication_blockers()
+
+    def test_github_cannot_use_gitlab_note_publication(self):
+        body = self.document()
+        body["repository"] = APPROVE_DOC["repository"]
+        with pytest.raises(ValidationError):
+            ReviewResult.model_validate(body)
+
+    def test_instance_and_note_reference_are_required(self):
+        for field, value in [("provider_instance", "https://attacker:credential@gitlab.example.test"), ("repo", "../service")]:
+            body = self.document()
+            body["repository"][field] = value
+            with pytest.raises(ValidationError):
+                ReviewResult.model_validate(body)
+        body = self.document()
+        body["publication"]["reference"] = "unverified-note"
+        with pytest.raises(ValidationError):
+            ReviewResult.model_validate(body)

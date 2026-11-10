@@ -253,6 +253,65 @@ async def run(ctx):
         return node.state, node.attempts, decisions
 
 
+async def test_gitlab_evaluation_settles_the_shared_graph_without_a_github_installation(repository_evaluation, monkeypatch):
+    from src.orchestration.merge_controller import MERGE_KIND
+    from src.orchestration.models import OrchestrationAction, OrchestrationPullRequestBinding
+
+    ctx = repository_evaluation
+    instance = "https://gitlab.example.test"
+    connection = {"provider": "gitlab", "instance": instance, "project_id": ctx.binding.provider_repository_id}
+    async with ctx.factory() as db:
+        parent = await db.get(OrchestrationNode, ctx.node.id)
+        parent.repository_connection = connection
+        parent.repository_identity = ctx.binding.repo
+        parent.provider_repository_id = ctx.binding.provider_repository_id
+        binding = await db.get(OrchestrationPullRequestBinding, ctx.binding.id)
+        binding.provider, binding.provider_instance, binding.installation_id = "gitlab", instance, None
+        actions = list(await db.scalars(select(OrchestrationAction).where(OrchestrationAction.kind == MERGE_KIND)))
+        assert actions
+        for action in actions:
+            detail = deepcopy(action.detail)
+            if detail.get("merge_receipt"):
+                detail["merge_receipt"].update(provider="gitlab", provider_instance=instance)
+                action.detail = detail
+        plan = await db.get(OrchestrationAcceptedPlan, ctx.plan.id)
+        document = deepcopy(plan.plan_document)
+        for declaration in document["nodes"]:
+            if declaration["kind"] == "eval":
+                declaration["evaluation"]["runner"]["repository_connection"] = connection
+                declaration["evaluation"]["predecessors"][0]["required_checks"] = [{"provider": "gitlab", "name": "test"}]
+            elif declaration["kind"] == "story":
+                declaration["repository_connection"] = connection
+        plan.plan_document = document
+        await db.commit()
+
+    async def observe(binding, spec, sources):
+        assert binding.provider == "gitlab" and binding.provider_instance == instance
+        assert binding.installation_id is None and binding.flow_id == ctx.node.flow_id
+        assert spec.runner.repository_connection.model_dump() == connection
+        assert len(sources) == 1 and sources[0]["provider_instance"] == instance
+        return dict(
+            pull_requests=[
+                {
+                    **{key: value for key, value in sources[0].items() if key != "required_checks"},
+                    "merged_at": datetime.now(UTC).isoformat(),
+                    "review_acceptance": "engine",
+                    "checks": [{"provider": "gitlab", "name": "test", "pipeline_id": 12, "job_id": 13, "head_sha": sources[0]["head_sha"]}],
+                }
+            ],
+            workflows=[],
+            mandatory_passed=True,
+        )
+
+    ctx.provider.observe.side_effect = observe
+    github = AsyncMock(side_effect=AssertionError("GitHub installation must not be resolved"))
+    monkeypatch.setattr("src.orchestration.dispatch_pass.resolve_installation_id", github)
+    state, attempts, decisions = await run(ctx)
+    assert state == "passed" and attempts == 1, [decision.reason for decision in decisions]
+    github.assert_not_awaited()
+    ctx.claim_spy.assert_not_awaited()
+
+
 @pytest.mark.parametrize("case", ["complete", "missing-source", "stale-source", "deployed-merge-only", "deployed-no-receipt"])
 async def test_multi_repository_source_lineage_reads_real_merge_ledger(repository_evaluation, monkeypatch, case):
     from src.orchestration import repository_binding

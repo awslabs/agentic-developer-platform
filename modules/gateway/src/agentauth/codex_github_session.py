@@ -121,9 +121,11 @@ def frozen_context(store, record, grant, env, *, now=None):
     provider, provider_context = _provider_context(execution)
     if provider == "gitlab":
         from src.agentauth.gitlab_execution import GITLAB_PERSONAS
-        from src.agentauth.grants import AUTHORITY_GITLAB_EVENT
+        from src.agentauth.grants import AUTHORITY_GATE_DECISION, AUTHORITY_GITLAB_EVENT
 
-        if grant.authority.kind != AUTHORITY_GITLAB_EVENT or persona not in GITLAB_PERSONAS:
+        # Both routes validate_execution before freezing: flow sessions must
+        # prove the live graph assignment as well as current Product membership.
+        if grant.authority.kind not in {AUTHORITY_GITLAB_EVENT, AUTHORITY_GATE_DECISION} or persona not in GITLAB_PERSONAS:
             raise ValueError("GitLab persona authority unavailable")
     gitlab_operations = provider == "gitlab" and persona == OPERATIONS_STORY_PERSONA
     operations_story = (

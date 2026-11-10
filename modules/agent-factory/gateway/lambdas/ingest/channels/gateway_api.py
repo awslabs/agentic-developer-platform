@@ -231,6 +231,7 @@ class GatewayApiAdapter(ChannelAdapter):
                 "intake_repository": str(payload.get("repository", "") or ""),
                 "intake_issue": str(payload.get("issue", "") or ""),
                 "intake_product_id": str(payload.get("product_id", "") or ""),
+                **({"intake_repository_connection": payload["repository_connection"]} if payload.get("repository_connection") else {}),
             },
             **message_kwargs,
         )

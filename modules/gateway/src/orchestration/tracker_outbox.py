@@ -27,6 +27,8 @@ def _publication_pending(row: OrchestrationTrackerPublication) -> PendingTracker
         repository_id=row.repository_id,
         epic_ref=row.epic_ref,
         operation_id=row.id,
+        provider=row.provider,
+        provider_instance=row.provider_instance,
     )
 
 
@@ -72,6 +74,8 @@ async def stage_tracker_publications(session: AsyncSession, report: TrackerProje
             .where(
                 OrchestrationTrackerPublication.org_id == candidate.org_id,
                 OrchestrationTrackerPublication.flow_id == candidate.flow_id,
+                OrchestrationTrackerPublication.provider == candidate.provider,
+                OrchestrationTrackerPublication.provider_instance == candidate.provider_instance,
                 OrchestrationTrackerPublication.repository_id == candidate.repository_id,
                 OrchestrationTrackerPublication.installation_id == candidate.installation_id,
                 OrchestrationTrackerPublication.issue_number == candidate.issue_number,
@@ -96,6 +100,8 @@ async def stage_tracker_publications(session: AsyncSession, report: TrackerProje
             ),
             separators=(",", ":"),
         )
+        if candidate.provider != "github":
+            identity = json.dumps([candidate.provider, candidate.provider_instance, identity], separators=(",", ":"))
         operation_id = sha256(identity.encode("utf-8")).hexdigest()
         if operation_id in present:
             continue
@@ -112,6 +118,8 @@ async def stage_tracker_publications(session: AsyncSession, report: TrackerProje
             .values(
                 id=operation_id,
                 org_id=item.org_id,
+                provider=item.provider,
+                provider_instance=item.provider_instance,
                 flow_id=item.flow_id,
                 epic_ref=item.epic_ref,
                 repository_id=item.repository_id,
@@ -142,11 +150,13 @@ async def pending_authorized(pending: PendingTrackerProjection, session_factory:
             session, org_id=pending.org_id, flow_id=pending.flow_id, epic_ref=pending.epic_ref, operation="tracker_write"
         )
         return target is not None and (
+            target.provider,
+            target.provider_instance,
             target.repository_id,
             target.full_name,
             target.installation_id,
             target.issue_number,
-        ) == (pending.repository_id, pending.repo, pending.installation_id, pending.issue_number)
+        ) == (pending.provider, pending.provider_instance, pending.repository_id, pending.repo, pending.installation_id, pending.issue_number)
 
 
 async def record_publication_attempt(pending: PendingTrackerProjection, session_factory: async_sessionmaker[AsyncSession]) -> None:

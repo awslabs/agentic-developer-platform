@@ -167,6 +167,14 @@ class SyncTests(unittest.TestCase):
             self.sync()
         self.assertFalse(self.updates())
 
+    def test_gitlab_dispatch_requires_matching_rollout(self):
+        self.gateway_env['ADP_GITLAB_FLOW_ENABLED'] = 'true'
+        with self.assertRaisesRegex(ValueError, 'Gateway and engine admission settings differ'):
+            self.sync()
+        self.assertFalse(self.updates())
+        self.engine_env['ADP_GITLAB_FLOW_ENABLED'] = 'true'
+        self.assertEqual(self.sync()['status'], 'verified')
+
     def test_prepared_but_disabled_environment_remains_supported(self):
         self.engine_env = {}
         self.gateway_env = {'AGENT_AUTHORITY_ENABLED': 'false', 'ADP_WORK_CLAIMS_ENABLED': 'false'}

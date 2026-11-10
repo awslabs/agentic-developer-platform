@@ -70,6 +70,22 @@ class ProductDispatchInputsTests(unittest.TestCase):
                     with self.assertRaises(subprocess.CalledProcessError):
                         dispatch.live_setting(account='123456789012', region='us-east-1', environment='dev', tracked=tracked)
 
+    def test_gitlab_retention_uses_owned_tick_and_refuses_malformed_values(self):
+        for live in ('true', 'false'):
+            resource = tick('true')
+            resource['instances'][0]['attributes']['environment'][0]['variables'][dispatch.GITLAB_ENVIRONMENT] = live
+            state = {'outputs': {'release_configuration': {'value': {dispatch.GITLAB_INPUT: live != 'true'}}},
+                     'resources': [resource]}
+            for portable in ('true', 'false'):
+                with self.subTest(live=live, portable=portable), patch.dict(os.environ, ADP_PORTABLE_RELEASE_CONFIG=portable):
+                    self.assertEqual(upgrade.release_settings(state, 'gateway')[dispatch.GITLAB_INPUT], live == 'true')
+        for invalid in (True, 'yes', None):
+            resource['instances'][0]['attributes']['environment'][0]['variables'][dispatch.GITLAB_ENVIRONMENT] = invalid
+            with self.assertRaises(ValueError):
+                dispatch.gitlab_flow_settings({'resources': [resource]})
+        self.assertEqual(dispatch.gitlab_flow_settings({}), {})
+        self.assertEqual(dispatch.gitlab_flow_settings({'resources': [tick()]}), {dispatch.GITLAB_INPUT: False})
+
     def test_workflow_step_reads_live_state_without_leaking_and_overlays_every_plan(self):
         document = {'format_version': '1.0', 'values': {
             'outputs': {'unrelated_secret': {'value': 'must-never-be-printed'}},
@@ -81,6 +97,7 @@ class ProductDispatchInputsTests(unittest.TestCase):
             start = source.index('      - name: Retain Product dispatch input')
             step = source[start:source.index('\n      - name:', start + 1)]
             self.assertIn('${{ vars.ADP_PRODUCT_STORY_DISPATCH_ENABLED }}', step)
+            self.assertIn('${{ vars.ADP_GITLAB_FLOW_ENABLED }}', step)
             script = textwrap.dedent(step.split('        run: |\n', 1)[1])
             # Every saved-plan/convergence invocation puts this file after the
             # repository file, so stale tfvars and TF_VAR cannot reset dispatch.
@@ -91,31 +108,35 @@ class ProductDispatchInputsTests(unittest.TestCase):
                 command = plan
                 self.assertLess(command.index('${{ env.VAR_FILE }}'), command.index('$ADP_DISPATCH_INPUTS'))
                 self.assertLess(command.index('$ADP_NATIVE_INPUTS'), command.index('$ADP_DISPATCH_INPUTS'))
-            for requested, expected in (('', True), ('false', False)):
+            for requested, expected, gitlab_requested, gitlab_live, gitlab_expected in (
+                    ('', True, '', 'true', True), ('false', False, '', 'true', True),
+                    ('', True, 'false', 'true', False), ('', True, 'true', 'false', True),
+                    ('', True, '', 'false', False)):
                 with self.subTest(workflow=workflow, requested=requested), tempfile.TemporaryDirectory() as tmp:
                     directory = Path(tmp)
                     (directory / 'fixture.json').write_text(json.dumps(document))
                     (directory / 'terraform').write_text('#!/bin/sh\ncat "$RUNNER_TEMP/fixture.json"\n')
                     (directory / 'aws').write_text('''#!/usr/bin/env python3
-import json, sys
+import json, os, sys
 if sys.argv[1] == 'sts':
     print('123456789012' if '--query' in sys.argv else json.dumps({'Account': '123456789012'}))
 else:
     print(json.dumps({'FunctionArn': 'arn:aws:lambda:us-east-1:123456789012:function:adp-dev-orchestration-tick',
         'State': 'Active', 'LastUpdateStatus': 'Successful',
-        'Environment': {'Variables': {'ADP_PRODUCT_STORY_DISPATCH_ENABLED': 'true', 'SECRET': 'must-never-be-printed'}}}))
+        'Environment': {'Variables': {'ADP_PRODUCT_STORY_DISPATCH_ENABLED': 'true', 'ADP_GITLAB_FLOW_ENABLED': os.environ['FIXTURE_GITLAB_LIVE'], 'SECRET': 'must-never-be-printed'}}}))
 ''')
                     for executable in ('terraform', 'aws'):
                         (directory / executable).chmod(0o700)
                     env = dict(os.environ, PATH=tmp + os.pathsep + os.environ['PATH'], RUNNER_TEMP=tmp,
                                GITHUB_ENV=str(directory / 'github-env'), AWS_REGION='us-east-1', TF_VAR_environment='dev',
-                               ADP_PRODUCT_STORY_DISPATCH_ENABLED=requested)
+                               ADP_PRODUCT_STORY_DISPATCH_ENABLED=requested,
+                               ADP_GITLAB_FLOW_ENABLED=gitlab_requested, FIXTURE_GITLAB_LIVE=gitlab_live)
                     result = subprocess.run(['bash', '-c', script], cwd=ROOT / 'modules/gateway/infra',
                                             env=env, text=True, capture_output=True)
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertNotIn('must-never-be-printed', result.stdout + result.stderr)
                     retained = directory / 'gateway-dispatch-inputs.tfvars.json'
-                    self.assertEqual(json.loads(retained.read_text()), {dispatch.INPUT: expected})
+                    self.assertEqual(json.loads(retained.read_text()), {dispatch.INPUT: expected, dispatch.GITLAB_INPUT: gitlab_expected})
                     self.assertEqual(retained.stat().st_mode & 0o777, 0o600)
 
 

@@ -67,13 +67,26 @@ class EngineRunStore:
             # Same bound as webhook activity. Older envelopes still identify
             # their issue instead of creating another untitled invocation.
             "topic": ((graph.get("title") or "").strip() or f"{source['repo']}#{source['issue']}")[:120],
-            "installation_id": str(source["installation_id"]),
+            **(
+                {
+                    "provider": "gitlab",
+                    "provider_instance": source["instance"],
+                    "product_id": envelope["product_id"],
+                    "project_id": envelope["project_id"],
+                }
+                if source.get("provider") == "gitlab"
+                else {"installation_id": str(source["installation_id"])}
+            ),
             "persona": envelope["persona"],
             "correlation_id": correlation["correlation_id"],
             "root_human_id": correlation["root_human_id"],
             "is_human_rooted": True,
             "chain_depth": 0,
-            "source_url": f"https://github.com/{source['repo']}/issues/{source['issue']}",
+            "source_url": (
+                f"{source['instance']}/{source['repo']}/-/issues/{source['issue']}"
+                if source.get("provider") == "gitlab"
+                else f"https://github.com/{source['repo']}/issues/{source['issue']}"
+            ),
         }
 
     @staticmethod

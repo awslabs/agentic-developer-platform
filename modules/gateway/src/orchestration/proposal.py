@@ -67,6 +67,7 @@ from .executor_assignment import ExecutorAssignment, validate_executor
 from .models import NodeKind
 from .node_files import NodeFileGroups
 from .product_case_selection import PRODUCT_CASE_BINDINGS, ProductCases
+from .repository_connection import PlanningIssueReference, RepositoryConnection
 from .state import NodeState
 
 __all__ = [
@@ -230,23 +231,6 @@ def parse_node_lineage(value):
         return NodeLineage.model_validate(value)
     except ValidationError as exc:
         raise PydanticCustomError("lineage_invalid", "lineage must contain only typed lineage fields") from exc
-
-
-class RepositoryConnection(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    provider: Literal["github"]
-    installation_id: int = Field(gt=0)
-
-
-class PlanningIssueReference(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    provider: Literal["github"]
-    repository_id: int = Field(gt=0)
-    repository: str = Field(min_length=3, max_length=255)
-    installation_id: int = Field(gt=0)
-    issue_number: int = Field(gt=0)
 
 
 class TrackerReference(BaseModel):

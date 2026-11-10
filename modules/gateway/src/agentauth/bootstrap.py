@@ -140,6 +140,8 @@ class BootstrapStore:
         grant_metadata = grant_metadata or {}
         if set(execution_metadata) - {
             "gitlab_binding",
+            "provider",
+            "provider_instance",
             "chat_user_turn",
             "chat_delivery",
             "issue_number",

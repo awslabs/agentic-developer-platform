@@ -624,6 +624,8 @@ class OrchestrationWorkClaim(Base, TenantMixin):
         Index(
             "uq_orchestration_work_claims_binding",
             "org_id",
+            "provider",
+            "provider_instance",
             "provider_repository_id",
             "issue_number",
             unique=True,
@@ -634,6 +636,9 @@ class OrchestrationWorkClaim(Base, TenantMixin):
         # instead of being admitted a second time.
         Index("ix_orchestration_work_claims_claim_event_id", "org_id", "claim_event_id"),
     )
+
+    provider: Mapped[str] = mapped_column(String(16), nullable=False, default="github", server_default="github")
+    provider_instance: Mapped[str] = mapped_column(String(512), nullable=False, default="https://github.com", server_default="https://github.com")
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
 
@@ -743,6 +748,8 @@ class OrchestrationPullRequestBinding(Base, TenantMixin):
         Index(
             "uq_orchestration_pr_bindings_pr",
             "org_id",
+            "provider",
+            "provider_instance",
             "provider_repository_id",
             "provider_pr_node_id",
             unique=True,
@@ -750,6 +757,9 @@ class OrchestrationPullRequestBinding(Base, TenantMixin):
         # Reconciliation's read path: the active binding for a node.
         Index("ix_orchestration_pr_bindings_node_id", "org_id", "node_id", "state"),
     )
+
+    provider: Mapped[str] = mapped_column(String(16), nullable=False, default="github", server_default="github")
+    provider_instance: Mapped[str] = mapped_column(String(512), nullable=False, default="https://github.com", server_default="https://github.com")
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
 
@@ -770,7 +780,7 @@ class OrchestrationPullRequestBinding(Base, TenantMixin):
     # Mutable display/query names. Nothing authorizes off these.
     repo: Mapped[str] = mapped_column(String(255), nullable=False)
     pr_number: Mapped[int] = mapped_column(Integer, nullable=False)
-    installation_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    installation_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
 
     # The head this binding describes. A change invalidates prior eligibility.
     head_sha: Mapped[str] = mapped_column(String(64), nullable=False)
@@ -1087,6 +1097,9 @@ class OrchestrationCompletionIntent(Base, TenantMixin):
     __tablename__ = "orchestration_completion_intents"
     __table_args__ = (Index("ix_orchestration_completion_intents_flow", "org_id", "flow_id", "node_id"),)
 
+    provider: Mapped[str] = mapped_column(String(16), nullable=False, default="github", server_default="github")
+    provider_instance: Mapped[str] = mapped_column(String(512), nullable=False, default="https://github.com", server_default="https://github.com")
+
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     flow_id: Mapped[str] = mapped_column(String(36), ForeignKey("orchestration_flows.id", ondelete="CASCADE"), nullable=False)
     node_id: Mapped[str] = mapped_column(String(36), ForeignKey("orchestration_nodes.id", ondelete="CASCADE"), nullable=False)
@@ -1281,12 +1294,15 @@ class OrchestrationTrackerPublication(Base, TenantMixin):
     __tablename__ = "orchestration_tracker_publications"
     __table_args__ = (Index("ix_orchestration_tracker_publications_owed", "completed_at", "created_at"),)
 
+    provider: Mapped[str] = mapped_column(String(16), nullable=False, default="github", server_default="github")
+    provider_instance: Mapped[str] = mapped_column(String(512), nullable=False, default="https://github.com", server_default="https://github.com")
+
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     flow_id: Mapped[str] = mapped_column(String(36), ForeignKey("orchestration_flows.id", ondelete="CASCADE"), nullable=False)
     repository_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     epic_ref: Mapped[str] = mapped_column(String(255), nullable=False)
     repo: Mapped[str] = mapped_column(String(255), nullable=False)
-    installation_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    installation_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     issue_number: Mapped[int] = mapped_column(Integer, nullable=False)
     body_region: Mapped[str] = mapped_column(Text, nullable=False)
     version: Mapped[int] = mapped_column(Integer, nullable=False)
@@ -1532,10 +1548,20 @@ class OrchestrationAmendmentIssueBinding(Base, TenantMixin):
 
     __tablename__ = "orchestration_amendment_issue_bindings"
     __table_args__ = (
-        Index("uq_orchestration_amendment_issue_bindings_identity", "org_id", "repository", "proposal_identity", unique=True),
+        Index(
+            "uq_orchestration_amendment_issue_bindings_identity",
+            "org_id",
+            "provider",
+            "provider_instance",
+            "repository",
+            "proposal_identity",
+            unique=True,
+        ),
         Index(
             "uq_orchestration_amendment_issue_bindings_repo_id",
             "org_id",
+            "provider",
+            "provider_instance",
             "provider_repository_id",
             "proposal_identity",
             unique=True,
@@ -1543,6 +1569,9 @@ class OrchestrationAmendmentIssueBinding(Base, TenantMixin):
             sqlite_where=text("provider_repository_id IS NOT NULL"),
         ),
     )
+
+    provider: Mapped[str] = mapped_column(String(16), nullable=False, default="github", server_default="github")
+    provider_instance: Mapped[str] = mapped_column(String(512), nullable=False, default="https://github.com", server_default="https://github.com")
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
     #: Repository full name, lower-cased (`owner/name`). GitHub names are

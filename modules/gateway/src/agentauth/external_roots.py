@@ -180,6 +180,8 @@ def provision_root(
         from boto3.dynamodb.types import TypeSerializer
 
         metadata["gitlab_binding"] = {"S": canonical_json(gitlab_context).decode()}
+        metadata["provider"] = {"S": "gitlab"}
+        metadata["provider_instance"] = {"S": gitlab_context["instance"]}
         metadata["provider_repository_id"] = {"N": str(gitlab_context["project_id"])}
         metadata["issue_number"] = {"N": str(gitlab_context["issue"])}
         event_table = os.environ.get("WEBHOOK_EVENTS_TABLE")
@@ -346,6 +348,15 @@ async def admit_root(
             now=datetime.now(UTC),
             gitlab_context=gitlab_context,
         )
+        if gitlab_context is not None:
+            from src.orchestration.work_admission import admit_pending
+            from src.orchestration.work_claims import WorkClaimError
+
+            try:
+                await admit_pending(store, invocation, session=session)
+                await session.commit()
+            except WorkClaimError as exc:
+                raise HTTPException(409, exc.code) from None
         snapshot = await ensure_snapshot_report_only(session, store=store, invocation_id=invocation)
         if mailbox is not None and selected_mode == "persistent":
             try:

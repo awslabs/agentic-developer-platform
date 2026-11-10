@@ -95,15 +95,20 @@ def finish_engine_review(output: str, *, envelope: dict, delivery, run, cwd) -> 
         key = status_gateway_client.upload_review_result(data)
         return f"Review evidence recorded at `{key}`." + blocked_note
     event = {"approve": "APPROVE", "request-changes": "REQUEST_CHANGES"}.get(report.get("verdict"), "COMMENT")
-    try:
-        token, identity = mint_review_token(repo=cycle["repo"])
-        submission = submit_review(repo=cycle["repo"], pr_number=cycle["pr_number"],
-                                   event=event, body=result["body"], commit_id=head, token=token)
-        submission["identity"] = identity
-    except ReviewError:
-        # Retain the real review and an honest publication failure. Never turn a
-        # default-App comment or a failed submission into a formal approval.
-        submission = {"outcome": "failed", "verdict_recorded": False}
+    if delivery.expectation.get("provider") == "gitlab":
+        from lib.gitlab_flow_review import submit
+
+        submission = submit(delivery.expectation, head=head, verdict=report["verdict"], body=result["body"])
+    else:
+        try:
+            token, identity = mint_review_token(repo=cycle["repo"])
+            submission = submit_review(repo=cycle["repo"], pr_number=cycle["pr_number"],
+                                       event=event, body=result["body"], commit_id=head, token=token)
+            submission["identity"] = identity
+        except ReviewError:
+            # Retain the real review and an honest publication failure. Never turn a
+            # default-App comment or a failed submission into a formal approval.
+            submission = {"outcome": "failed", "verdict_recorded": False}
     report = {**report, "submission": submission}
     delivery.report_path.write_text(json.dumps(report), encoding="utf-8")
     delivery.result_path.unlink(missing_ok=True)

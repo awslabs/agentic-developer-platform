@@ -83,6 +83,8 @@ def handoff_pending() -> bool:
 
 def _verified_receipt(snapshot: dict, candidate: dict) -> dict:
     receipt = snapshot.get("binding_receipt") or {}
+    if candidate.get("provider") == "gitlab" and any(receipt.get(key) != candidate.get(key) for key in ("provider", "provider_instance")):
+        raise run_report.RunReportError("pr_binding_scope_mismatch", retryable=False)
     if receipt.get("bound") is not True or any(receipt.get(key) != candidate.get(key) for key in (
         "repo", "pr_number", "provider_repository_id", "provider_pr_node_id", "head_sha"
     )):
@@ -112,11 +114,16 @@ def resume_handoff() -> bool:
             status_gateway_client.upload_review_result(spool["review_content"].encode())
             document = json.loads(spool["review_content"])
             if document.get("verdict") == "approve":
-                view = subprocess.run(["gh", "pr", "view", str(document["subject"]["pr_number"]),
-                    "-R", document["repository"]["repo"], "--json", "mergedAt,headRefOid"],
-                    check=True, capture_output=True, text=True, timeout=_GH_TIMEOUT_SECONDS)
-                pr = json.loads(view.stdout)
-                if not pr.get("mergedAt") or pr.get("headRefOid") != document["subject"]["reviewed_head_sha"]:
+                if document["repository"].get("provider") == "gitlab":
+                    from lib.gitlab_flow_review import confirm_merged
+                    merged = confirm_merged(document)
+                else:
+                    view = subprocess.run(["gh", "pr", "view", str(document["subject"]["pr_number"]),
+                        "-R", document["repository"]["repo"], "--json", "mergedAt,headRefOid"],
+                        check=True, capture_output=True, text=True, timeout=_GH_TIMEOUT_SECONDS)
+                    pr = json.loads(view.stdout)
+                    merged = bool(pr.get("mergedAt")) and pr.get("headRefOid") == document["subject"]["reviewed_head_sha"]
+                if not merged:
                     # Evidence alone is not delivery and may belong to a worker
                     # still merging. Never launch another model from redelivery.
                     raise run_report.RunReportError("delivery_recovery_required", retryable=False)
@@ -169,6 +176,32 @@ def _pr_identity(repo: str, pr_number: int) -> dict[str, object]:
     The gateway refuses a registration without both (``INCOMPLETE_IDENTITY``)
     rather than binding on a mutable name.
     """
+    if os.environ.get("ADP_REPOSITORY_PROVIDER") == "gitlab":
+        from pathlib import Path
+        from urllib.request import Request
+        from lib.authenticated_http import open_authenticated
+        import re
+
+        project = int(os.environ["ADP_GITLAB_PROJECT_ID"])
+        instance = os.environ["ADP_GITLAB_INSTANCE"]
+        if repo != os.environ.get("TARGET_REPO") or type(pr_number) is not int or pr_number < 1:
+            raise StatusGatewayError("GitLab MR scope mismatch")
+        try:
+            token = Path(os.environ["ADP_GITLAB_TOKEN_FILE"]).read_text().strip()
+            request = Request(f"{instance}/api/v4/projects/{project}/merge_requests/{pr_number}", headers={"PRIVATE-TOKEN": token})
+            with open_authenticated(request, timeout=20) as response:
+                raw = response.read(1024 * 1024 + 1)
+                if len(raw) > 1024 * 1024:
+                    raise ValueError()
+                value = json.loads(raw)
+            if (value.get("iid") != pr_number or type(value.get("id")) is not int or value["id"] < 1
+                    or any(value.get(key) != project for key in ("project_id", "source_project_id", "target_project_id"))
+                    or not re.fullmatch(r"[a-f0-9]{40}", value.get("sha", ""))):
+                raise ValueError()
+            return {"provider": "gitlab", "provider_instance": instance, "provider_repository_id": project,
+                    "provider_pr_node_id": str(value["id"]), "repo": repo, "pr_number": pr_number, "head_sha": value["sha"]}
+        except Exception:
+            raise StatusGatewayError("GitLab MR identity unavailable") from None
     result = subprocess.run(
         [
             "gh",
@@ -255,6 +288,8 @@ def register_pull_request(*, repo: str, pr_number: int, reviewer_artifact: bool 
                     time.sleep(2 ** attempt)
         raise error
     result = post_self("/pull-request", payload)
+    if payload.get("provider") == "gitlab" and any(result.get(key) != payload.get(key) for key in ("provider", "provider_instance")):
+        raise StatusGatewayError("GitLab MR binding scope mismatch")
     if (result.get("bound") is not True or result.get("pr_number") != payload["pr_number"]
             or result.get("head_sha") != payload["head_sha"]):
         raise StatusGatewayError("pull-request binding was not acknowledged for the delivered revision")

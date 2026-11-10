@@ -54,10 +54,17 @@ def prepare(session, envelope, workspace, directory):
         return result.stdout.strip()
     Path(workspace).mkdir(parents=True, exist_ok=True)
     git("clone", "--", f"{instance}/{repo}.git", ".")
-    review = session.get("review")
+    review = session.get("review") or session.get("implementation")
     if review:
-        if envelope["persona"] != "agent-codex-reviewer" or review["number"] != envelope["source_ref"].get("pr"):
-            raise RuntimeError("GitLab review session mismatch")
+        if session.get("review"):
+            matched = envelope["persona"] == "agent-codex-reviewer" and review["number"] == envelope["source_ref"].get("pr")
+        else:
+            retained = envelope.get("bound_pull_request") or {}
+            matched = (envelope["persona"] == "agent-codex-developer" and envelope.get("channel") == "orchestration"
+                       and review["number"] == retained.get("pr_number") and review["expected_head_sha"] == retained.get("head_sha")
+                       and retained.get("provider") == "gitlab" and retained.get("provider_instance") == instance)
+        if not matched:
+            raise RuntimeError("GitLab implementation session mismatch")
         branch = review["head_ref"]
         git("check-ref-format", "--branch", branch)
         git("checkout", "-B", branch, f"origin/{branch}")

@@ -14,7 +14,7 @@ from sqlalchemy import select
 
 from src.agentauth.bootstrap import BootstrapRefusedError
 from src.agentauth.chat_authority import tenant_member_principal
-from src.agentauth.grants import AUTHORITY_GITLAB_EVENT
+from src.agentauth.grants import AUTHORITY_GATE_DECISION, AUTHORITY_GITLAB_EVENT
 from src.gitlab.home_models import ProductGitlabHome
 from src.gitlab.homes import desired_members, home_view
 from src.products.models import Product, ProductProjectBinding, Project, ProjectRun
@@ -32,10 +32,11 @@ GITLAB_PERSONAS = frozenset(
 )
 
 
-async def resolve_product(db, binding, subject: str):
+async def resolve_project(db, binding, *, lock=True):
     if not binding.product_id or not binding.adp_project_id or not binding.credential_secret_arn or binding.agent_user_id < 1:
         raise BootstrapRefusedError("GitLab Product binding required")
-    product = await db.scalar(select(Product).where(Product.tenant_id == binding.tenant_id, Product.id == binding.product_id).with_for_update())
+    query = select(Product).where(Product.tenant_id == binding.tenant_id, Product.id == binding.product_id)
+    product = await db.scalar(query.with_for_update() if lock else query)
     project = await db.get(Project, (binding.tenant_id, binding.adp_project_id), populate_existing=True)
     relation = await db.scalar(
         select(ProductProjectBinding).where(
@@ -51,6 +52,11 @@ async def resolve_product(db, binding, subject: str):
     home = await db.get(ProductGitlabHome, (binding.tenant_id, binding.product_id), populate_existing=True)
     if view["status"] != "ready" or home is None or not binding.repo.startswith(home.full_path + "/"):
         raise BootstrapRefusedError("GitLab Product home unavailable")
+    return product, relation, home
+
+
+async def resolve_product(db, binding, subject: str):
+    product, relation, home = await resolve_project(db, binding)
     members = await desired_members(db, product)
     matches = [
         members[login]
@@ -85,6 +91,8 @@ async def admit_product(db, binding, subject: str, envelope: dict) -> tuple[str,
         raise BootstrapRefusedError("GitLab run attribution conflict")
     # Commit attribution before publishing authority/queue. A failed dispatch
     # can leave an inert attribution; no executable run can lack attribution.
+    from src.orchestration.work_admission import enabled as work_claims_enabled
+
     context = {
         **binding.model_dump(mode="json"),
         "subject": subject,
@@ -92,6 +100,7 @@ async def admit_product(db, binding, subject: str, envelope: dict) -> tuple[str,
         "relationship_revision": relation.relationship_revision,
         "issue": issue,
         "persona": envelope["persona"],
+        **({"work_claim_version": 1} if work_claims_enabled() else {}),
     }
     if source.get("pr") is not None:
         from starlette.concurrency import run_in_threadpool
@@ -101,6 +110,15 @@ async def admit_product(db, binding, subject: str, envelope: dict) -> tuple[str,
         context["review"] = await run_in_threadpool(review_target, context, source["pr"])
         source["sha"] = context["review"]["expected_head_sha"]
         context["target_kind"] = "merge_request"
+        if context["review"].get("review_only"):
+            context["work_issue"] = None
+        else:
+            import re
+
+            owner = re.fullmatch(r"agent/(?:codex-)?issue-([1-9][0-9]*)(?:-[A-Za-z0-9._-]+)?", context["review"]["head_ref"])
+            if owner is None:
+                raise BootstrapRefusedError("GitLab mutable review story identity unavailable")
+            context["work_issue"] = int(owner[1])
     envelope["product_id"], envelope["project_id"] = product.id, relation.project_id
     context["personas"] = sorted(context["personas"])
     await db.commit()
@@ -108,13 +126,30 @@ async def admit_product(db, binding, subject: str, envelope: dict) -> tuple[str,
 
 
 async def validate_execution(db, execution: dict, grant) -> dict:
+    if grant.authority.kind == AUTHORITY_GATE_DECISION:
+        from src.agentauth.engine import validate_engine_authority
+
+        await validate_engine_authority(session=db, execution=execution, grant=grant)
+    return await validate_product_execution(db, execution, grant)
+
+
+async def validate_product_execution(db, execution: dict, grant) -> dict:
+    """Product half of authorization; engine callers also prove the live graph."""
     from src.agentauth.root_bindings import RootBinding, root_bindings
 
     try:
         context = json.loads(execution["gitlab_binding"]["S"])
         raw = {key: context[key] for key in RootBinding.model_fields if key in context}
         binding = RootBinding.model_validate(raw)
-        if binding not in root_bindings() or grant.authority.kind != AUTHORITY_GITLAB_EVENT or grant.authority.human_id != context["human_id"]:
+        rooted = grant.authority.kind == AUTHORITY_GITLAB_EVENT and grant.authority.human_id == context["human_id"]
+        governed = (
+            grant.authority.kind == AUTHORITY_GATE_DECISION
+            and grant.authority.human_id == context.get("authority_human_id")
+            and grant.flow_id == context.get("flow_id")
+            and execution.get("orchestration_node_id") == {"S": context.get("node_id")}
+            and execution.get("orchestration_node_attempt") == {"N": str(context.get("node_attempt"))}
+        )
+        if binding not in root_bindings() or not (rooted or governed):
             raise ValueError()
         persona = execution.get("persona", {}).get("S")
         if persona not in GITLAB_PERSONAS or persona not in binding.personas or persona != context.get("persona", "agent-codex-developer"):
@@ -176,6 +211,7 @@ def project_credential(context: dict) -> dict:
         "target_kind": context.get("target_kind", "issue"),
         **({"operations": context["operations"]} if context.get("operations") and context.get("persona") == "agent-codex-operations" else {}),
         **({"review": context["review"]} if "review" in context else {}),
+        **({"implementation": context["implementation"]} if "implementation" in context else {}),
         "default_branch": project["default_branch"],
         "product_id": context["product_id"],
         "adp_project_id": context["adp_project_id"],

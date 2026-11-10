@@ -22,7 +22,7 @@ from starlette.responses import JSONResponse
 from src.agentauth.adapter import CREDENTIAL_HEADER
 from src.agentauth.bootstrap import BootstrapRefusedError
 from src.agentauth.execution import ExecutionStateError
-from src.agentauth.grants import AUTHORITY_GITLAB_EVENT, AUTHORITY_SERVICE_POLICY
+from src.agentauth.grants import AUTHORITY_GATE_DECISION, AUTHORITY_GITLAB_EVENT, AUTHORITY_SERVICE_POLICY
 from src.agentauth.routes import AgentRuntime, get_agent_runtime, require_agent_transport
 from src.agentauth.run_credential import CredentialError
 from src.agentauth.store import AuthorityStoreError
@@ -146,12 +146,46 @@ async def own_gitlab_session(body: OwnRunRequest, request: Request, runtime: Age
 
     initial = await live_context(request, runtime)
     record, grant = initial[2:]
-    if grant.authority.kind != AUTHORITY_GITLAB_EVENT:
+    if grant.authority.kind not in {AUTHORITY_GITLAB_EVENT, AUTHORITY_GATE_DECISION}:
         raise HTTPException(404, "not found")
     execution = await run_in_threadpool(runtime.store._read, f"TENANT#{record.tenant_id}", f"EXEC#{record.invocation_id}")
     try:
         async with get_session_factory()() as db:
             context = await validate_execution(db, execution or {}, grant)
+            if grant.authority.kind == AUTHORITY_GATE_DECISION and context.get("persona") in {"agent-codex-reviewer", "agent-codex-developer"}:
+                from src.orchestration.gitlab_provider import GitlabFlowClient
+                from src.orchestration.pr_bindings import active_binding_for_node
+                from src.orchestration.review_assignment import review_assignment
+
+                binding = await active_binding_for_node(db, org_id=record.tenant_id, node_id=context["node_id"], attempt=context["node_attempt"])
+                reviewing = context["persona"] == "agent-codex-reviewer"
+                if reviewing:
+                    assignment = await review_assignment(db, org_id=record.tenant_id, node_id=context["node_id"], run_id=record.invocation_id)
+                    cycle = (assignment or {}).get("review_cycle_input") or {}
+                    if binding is None or binding.pr_number != cycle.get("pr_number"):
+                        raise BootstrapRefusedError("GitLab scheduled review binding unavailable")
+                if binding is not None:
+                    if (
+                        binding.provider != "gitlab"
+                        or binding.repo != context["repo"]
+                        or binding.provider_instance != context["instance"]
+                        or binding.provider_repository_id != context["project_id"]
+                    ):
+                        raise BootstrapRefusedError("GitLab scheduled implementation binding unavailable")
+                    provider = await GitlabFlowClient.for_binding(binding)
+                    mr = await provider.merge_request(binding.pr_number)
+                    if str(mr["id"]) != binding.provider_pr_node_id or mr["sha"] != binding.head_sha:
+                        raise BootstrapRefusedError("GitLab scheduled implementation head changed")
+                    context = {
+                        **context,
+                        "review" if reviewing else "implementation": {
+                            "number": mr["iid"],
+                            "head_ref": mr["source_branch"],
+                            "base_ref": mr["target_branch"],
+                            "expected_head_sha": mr["sha"],
+                            "html_url": mr["web_url"],
+                        },
+                    }
         credential = await run_in_threadpool(project_credential, context)
         if (await live_context(request, runtime))[1:] != initial[1:]:
             raise HTTPException(404, "not found")

@@ -879,3 +879,37 @@ async def test_completion_service_runs_only_after_commit_and_cannot_undo_engine_
     report = await tick_handler_module._run()
     assert report.completion_report == {"completed": 0, "errors": 1}
     assert set(ids) == set((await _states(session_factory)).keys())
+
+
+async def test_gitlab_outbox_preserves_identical_numbers_on_different_instances(session_factory):
+    from src.orchestration.models import OrchestrationTrackerPublication
+    from src.orchestration.tracker_outbox import stage_tracker_publications
+    from src.orchestration.tracker_projection import PendingTrackerProjection, TrackerProjectionReport
+
+    await _seed(session_factory, states=[NodeState.PASSED.value])
+    async with session_factory() as session:
+        flow = (await session.scalars(select(OrchestrationFlow))).one()
+        report = TrackerProjectionReport(
+            pending=[
+                PendingTrackerProjection(
+                    org_id=ORG,
+                    flow_id=flow.id,
+                    repo="tenant/product/repo",
+                    repository_id=5,
+                    epic_ref="epic",
+                    installation_id=None,
+                    issue_number=9,
+                    body_region="progress",
+                    version=1,
+                    watermark=1,
+                    provider="gitlab",
+                    provider_instance=instance,
+                )
+                for instance in ("https://first.example.test", "https://second.example.test")
+            ]
+        )
+        await stage_tracker_publications(session, report)
+        rows = (await session.scalars(select(OrchestrationTrackerPublication))).all()
+        assert len(rows) == 2 and len({row.id for row in rows}) == 2
+        assert {row.provider_instance for row in rows} == {"https://first.example.test", "https://second.example.test"}
+        assert all(row.provider == "gitlab" and row.installation_id is None for row in rows)

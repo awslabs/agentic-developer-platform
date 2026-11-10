@@ -20,6 +20,7 @@ from .merge_provider import MergeProvider
 from .merge_review import load_merge_review
 from .models import OrchestrationNode
 from .pr_bindings import active_binding_for_node, binding_scope_matches
+from .repository_connection import artifact_scope
 from .review_cycle import CycleBlockedError
 from .run_reports import RunReportError, authenticate_run_report
 from .shared_cycle import validate_current_report_assignment
@@ -59,6 +60,7 @@ async def observe_reviewer_checks(session, *, credential=None, head_sha, for_mer
             or binding.repo != row.repo
             or binding.provider_repository_id != row.provider_repository_id
             or binding.installation_id != row.installation_id
+            or artifact_scope(binding) != artifact_scope(row)
             or binding.pr_number != expected.get("pr_number")
             or binding.provider_pr_node_id != expected.get("provider_pr_node_id")
         ):
@@ -124,16 +126,24 @@ async def observe_reviewer_checks(session, *, credential=None, head_sha, for_mer
     session.expunge_all()
     await session.rollback()
     provider = provider or MergeProvider()
-    actions_available = True
-    try:
-        token = await provider.token(binding, evidence=True, actions=True)
-    except httpx.HTTPStatusError as error:
-        if error.response.status_code not in {403, 422} or "permission" not in error.response.text.lower():
-            raise
-        token = await provider.token(binding, evidence=True)
-        actions_available = False
+    gitlab = artifact_scope(binding)[0] == "gitlab"
+    if not gitlab:
+        actions_available = True
+        try:
+            token = await provider.token(binding, evidence=True, actions=True)
+        except httpx.HTTPStatusError as error:
+            if error.response.status_code not in {403, 422} or "permission" not in error.response.text.lower():
+                raise
+            token = await provider.token(binding, evidence=True)
+            actions_available = False
     async with httpx.AsyncClient(timeout=10, follow_redirects=False, trust_env=False) as client:
-        observer = GitHubMergeObserver(client, token, lambda: datetime.now(UTC))
+        if gitlab:
+            from .gitlab_merge import GitlabMergeObserver
+            from .gitlab_provider import GitlabFlowClient
+
+            observer = GitlabMergeObserver(await GitlabFlowClient.for_binding(binding, client=client))
+        else:
+            observer = GitHubMergeObserver(client, token, lambda: datetime.now(UTC))
         observation = await observer.observe(binding)
         if observation.head_sha != head_sha:
             raise RunReportError("review_checks_head_changed", retryable=False)
@@ -245,7 +255,9 @@ async def protected_assignment(session, request, runtime):
         attempt=attempt,
         persona=metadata["persona"],
         repo=source["repo"],
-        installation_id=int(source["installation_id"]),
+        installation_id=None if source.get("provider") == "gitlab" else int(source["installation_id"]),
+        provider=source.get("provider", "github"),
+        provider_instance=source.get("instance", "https://github.com"),
         provider_repository_id=source["provider_repository_id"],
         terminal_receipt=None,
         dispatch_metadata=metadata,

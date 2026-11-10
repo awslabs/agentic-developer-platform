@@ -424,6 +424,11 @@ class DispatchService:
         }
         if "gitlab_binding" in command:
             execution["gitlab_binding"] = command["gitlab_binding"]
+            gitlab = json.loads(command["gitlab_binding"]["S"])
+            execution.update(
+                provider={"S": "gitlab"}, provider_instance={"S": gitlab["instance"]}, provider_repository_id={"N": str(gitlab["project_id"])}
+            )
+            execution.pop("installation_id", None)
         child_item = self.store._grant_item(child_grant)
         if grant.authority.kind == AUTHORITY_GATE_DECISION:
             try:
@@ -586,7 +591,7 @@ class DispatchService:
         from src.orchestration.work_admission import enabled as work_claims_enabled
         from src.orchestration.work_claims import WorkClaimError
 
-        github_claims = work_claims_enabled() and "gitlab_binding" not in command
+        github_claims = work_claims_enabled()
         if github_claims:
             from functools import partial
 

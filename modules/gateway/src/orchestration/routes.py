@@ -683,8 +683,23 @@ async def recover_story_binding(
     if dispatch.get("repo") and dispatch["repo"].lower() != body.repo.lower():
         raise HTTPException(status_code=409, detail="pull request repository does not match the story dispatch")
 
-    installation_id = await resolve_installation_id(db, org_id=current_user.org_id)
-    if not installation_id:
+    from types import SimpleNamespace
+
+    from .repository_connection import node_provider_scope, provider_options
+
+    provider, instance = node_provider_scope(node)
+    provider_binding = SimpleNamespace(
+        org_id=current_user.org_id,
+        flow_id=flow.id,
+        repo=body.repo,
+        pr_number=body.pr_number,
+        provider=provider,
+        provider_instance=instance,
+        provider_repository_id=node.provider_repository_id,
+        installation_id=None,
+    )
+    installation_id = None if provider == "gitlab" else await resolve_installation_id(db, org_id=current_user.org_id)
+    if not installation_id and provider == "github":
         # Without an installation the binding could never be verified against the
         # provider, so recording it would produce a permanent hold with a confusing
         # reason. Refused up front with the actual cause.
@@ -694,7 +709,13 @@ async def recover_story_binding(
         )
 
     try:
-        identity = await resolve_pr_identity(org_id=current_user.org_id, installation_id=installation_id, repo=body.repo, pr_number=body.pr_number)
+        identity = await resolve_pr_identity(
+            org_id=current_user.org_id,
+            installation_id=installation_id,
+            repo=body.repo,
+            pr_number=body.pr_number,
+            **provider_options(provider_binding),
+        )
     except PrIdentityError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     if (
@@ -703,7 +724,7 @@ async def recover_story_binding(
         or (body.head_sha is not None and body.head_sha.lower() != identity.head_sha.lower())
         or (dispatch.get("provider_repository_id") is not None and dispatch["provider_repository_id"] != identity.provider_repository_id)
     ):
-        raise HTTPException(status_code=409, detail="pull request identity does not match GitHub or the story dispatch")
+        raise HTTPException(status_code=409, detail="change identity does not match its provider or the story dispatch")
 
     if body.adopt_delivery:
         from .delivery_adoption import adopt_delivery
@@ -715,6 +736,7 @@ async def recover_story_binding(
                 installation_id=installation_id,
                 repo=body.repo,
                 pr_number=body.pr_number,
+                **provider_options(SimpleNamespace(**{**vars(provider_binding), "provider_pr_node_id": identity.provider_pr_node_id})),
             )
             binding = await adopt_delivery(
                 db,
@@ -1974,7 +1996,9 @@ async def _flow_graph_core(
                 ),
             )
         )
-        publications = {(row.provider_repository_id, row.proposal_identity): row for row in rows}
+        from .repository_connection import artifact_scope
+
+        publications = {(*artifact_scope(row), row.provider_repository_id, row.proposal_identity): row for row in rows}
     flow_hold = await product_binding_hold(db, org_id=current_user.org_id, flow_id=flow.id) if flow.product_id else None
 
     nodes = await repo.list_nodes(org_id=current_user.org_id, flow_id=flow.id)
@@ -2172,15 +2196,21 @@ async def _flow_graph_core(
         source_issue = dispatch.get("issue")
         accepted_repository = node.repository_identity
         accepted_issue = issue_number_for_dispatch(node.issue_ref)
+        from .repository_connection import artifact_scope, connection_for
+
+        try:
+            connection = connection_for(node.repository_connection) if node.repository_connection else None
+        except ValueError:
+            connection = None
+        provider_name, instance = (connection.provider, connection.provider_instance) if connection else ("github", "https://github.com")
+        pattern = r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+" if provider_name == "gitlab" else r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"
         repository_verified = (
             node.kind == "story"
-            and bool(accepted_repository and re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", accepted_repository))
+            and bool(accepted_repository and re.fullmatch(pattern, accepted_repository))
             and type(node.provider_repository_id) is int
             and node.provider_repository_id > 0
-            and isinstance(node.repository_connection, dict)
-            and node.repository_connection.get("provider") == "github"
-            and type(node.repository_connection.get("installation_id")) is int
-            and node.repository_connection["installation_id"] > 0
+            and connection is not None
+            and (provider_name == "github" or connection.project_id == node.provider_repository_id)
         )
         accepted_node = accepted_nodes.get(address)
         repository_status = None
@@ -2201,7 +2231,7 @@ async def _flow_graph_core(
 
         publication_status = None
         if node.kind == "story" and accepted_node and accepted_node.get("proposal_identity") and flow.product_id:
-            publication = publications.get((accepted_node.get("provider_repository_id"), accepted_node["proposal_identity"]))
+            publication = publications.get((provider_name, instance, accepted_node.get("provider_repository_id"), accepted_node["proposal_identity"]))
             if publication is None or publication.issue_number is None:
                 publication_status = "issue_pending"
             elif (
@@ -2221,10 +2251,16 @@ async def _flow_graph_core(
             else:
                 publication_status = "unconfirmed"
 
+        issue_segment = "/-/issues/" if provider_name == "gitlab" else "/issues/"
         issue_url = (
-            f"https://github.com/{source_repo}/issues/{source_issue}"
-            if re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", source_repo) and isinstance(source_issue, int) and source_issue > 0
-            else f"https://github.com/{accepted_repository}/issues/{accepted_issue}"
+            f"{instance}/{source_repo}{issue_segment}{source_issue}"
+            if (
+                artifact_scope(dispatch) == (provider_name, instance)
+                and re.fullmatch(pattern, source_repo)
+                and isinstance(source_issue, int)
+                and source_issue > 0
+            )
+            else f"{instance}/{accepted_repository}{issue_segment}{accepted_issue}"
             if repository_status == "verified" and publication_status not in {"issue_pending", "unconfirmed"} and accepted_issue
             else None
         )

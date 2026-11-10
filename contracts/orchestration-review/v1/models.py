@@ -62,6 +62,8 @@ from __future__ import annotations
 import re
 from datetime import datetime
 from enum import StrEnum
+from typing import Literal
+from urllib.parse import urlsplit
 
 from pydantic import (
     BaseModel,
@@ -69,6 +71,7 @@ from pydantic import (
     Field,
     StrictInt,
     field_validator,
+    model_serializer,
     model_validator,
 )
 
@@ -223,6 +226,13 @@ class PublicationOutcome(StrEnum):
     """A formal verdict was recorded against ``reviewed_head_sha``. The only
     approval-capable value."""
 
+    ENGINE_RECORDED = "engine-recorded"
+    """A head-bound GitLab engine verdict, with a verified native note reference.
+
+    This records the independent run's conclusion, not a GitLab user approval.
+    GitLab's effective approval requirements remain independently enforced.
+    """
+
     REFUSED = "refused"
     """The provider declined to record it — for example a reviewer sharing the
     author's identity, which GitHub refuses. A legitimate outcome that must be
@@ -237,7 +247,7 @@ class PublicationOutcome(StrEnum):
 
 
 PUBLICATION_ACCEPTED: frozenset[PublicationOutcome] = frozenset(
-    {PublicationOutcome.PUBLISHED}
+    {PublicationOutcome.PUBLISHED, PublicationOutcome.ENGINE_RECORDED}
 )
 
 #: Outcomes where the producer actually *called* the provider, whatever came back.
@@ -260,6 +270,7 @@ PUBLICATION_ACCEPTED: frozenset[PublicationOutcome] = frozenset(
 PUBLICATION_ATTEMPTED: frozenset[PublicationOutcome] = frozenset(
     {
         PublicationOutcome.PUBLISHED,
+        PublicationOutcome.ENGINE_RECORDED,
         PublicationOutcome.REFUSED,
         PublicationOutcome.FAILED,
     }
@@ -392,18 +403,34 @@ class ReviewRepository(BaseModel):
 
     model_config = ConfigDict(extra="forbid", use_enum_values=False)
 
+    provider: Literal["github", "gitlab"] = "github"
+    provider_instance: str = "https://github.com"
     provider_repository_id: WireInt = Field(
         ge=1, description="Immutable provider repository id."
     )
     repo: str = Field(description="Mutable display path, `owner/name`.")
 
-    @field_validator("repo")
-    @classmethod
-    def _check_repo(cls, value: str) -> str:
-        if not REPO_PATTERN.match(value) or any(
-            part in {".", ".."} for part in value.split("/")
-        ):
-            raise ValueError(f"repo must look like 'owner/name', got {value!r}")
+    @model_validator(mode="after")
+    def repository_scope(self):
+        pattern = REPO_PATTERN if self.provider == "github" else re.compile(r"^[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+$")
+        if not pattern.fullmatch(self.repo) or any(part in {".", ".."} for part in self.repo.split("/")):
+            raise ValueError("invalid repository path")
+        url = urlsplit(self.provider_instance)
+        if (url.scheme != "https" or not url.hostname or url.username is not None or url.password is not None or url.query or url.fragment
+                or re.search(r"[\s\\%]", self.provider_instance) or "//" in url.path
+                or any(part in {".", ".."} for part in url.path.split("/")) or self.provider_instance.endswith("/")
+                or (self.provider == "github") != (self.provider_instance == "https://github.com")):
+            raise ValueError("invalid provider instance")
+        if url.port == 443 or url.hostname != url.hostname.lower():
+            raise ValueError("noncanonical provider instance")
+        return self
+
+    @model_serializer(mode="wrap")
+    def legacy_shape(self, handler):
+        value = handler(self)
+        if self.provider == "github":
+            value.pop("provider", None)
+            value.pop("provider_instance", None)
         return value
 
 
@@ -665,7 +692,7 @@ class ReviewPublication(BaseModel):
 
     @model_validator(mode="after")
     def _consistent(self) -> ReviewPublication:
-        if self.outcome is PublicationOutcome.PUBLISHED:
+        if self.outcome in PUBLICATION_ACCEPTED:
             if not self.published_head_sha:
                 raise ValueError(
                     "a 'published' publication must name the commit the verdict was "
@@ -787,6 +814,13 @@ class ReviewResult(ContractEnvelope):
 
     @model_validator(mode="after")
     def _publication_matches_reviewed_head(self) -> ReviewResult:
+        if self.repository.provider == "gitlab" and self.publication.outcome is PublicationOutcome.PUBLISHED:
+            raise ValueError("GitLab engine review must use an independently verified native note")
+        if self.publication.outcome is PublicationOutcome.ENGINE_RECORDED and (
+            self.repository.provider != "gitlab"
+            or not re.fullmatch(r"gitlab-note:[1-9][0-9]*:[1-9][0-9]*", self.publication.reference or "")
+        ):
+            raise ValueError("engine-recorded verdict requires a GitLab note reference")
         published = self.publication.published_head_sha
         if published is not None and published != self.subject.reviewed_head_sha:
             raise ValueError(

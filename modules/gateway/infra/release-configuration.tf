@@ -28,6 +28,7 @@ output "release_configuration" {
     github_auth_allowlist_mode                   = var.github_auth_allowlist_mode
     orchestration_agent_authority_enabled        = var.orchestration_agent_authority_enabled
     orchestration_product_story_dispatch_enabled = var.orchestration_product_story_dispatch_enabled
+    orchestration_gitlab_flow_enabled            = var.orchestration_gitlab_flow_enabled
     orchestration_engine_enabled                 = var.orchestration_engine_enabled
     persona_model_mapping_enabled                = var.persona_model_mapping_enabled
     persona_model_probe_destination_enabled      = var.persona_model_probe_destination_enabled

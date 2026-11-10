@@ -1582,6 +1582,7 @@ print(json.dumps(v, separators=(",", ":")))')
   AGENT_AUTHORITY_ENABLED=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/agent-authority-enabled" "false")
   ADP_WORK_CLAIMS_ENABLED=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/work-claims-enabled" "false")
   ADP_PRODUCT_STORY_DISPATCH_ENABLED=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/product-story-dispatch-enabled" "false")
+  ADP_GITLAB_FLOW_ENABLED=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/gitlab-flow-enabled" "false")
   ADP_WORK_CLAIM_PRODUCER_ROLES=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/work-claim-producer-roles" "")
   # The table name is published as a SecureString by webhook-ingress; a renderer
   # identity without kms:Decrypt on that key must not blank it (an empty value
@@ -1717,6 +1718,7 @@ print(json.dumps(v, separators=(",", ":")))')
       -e "s|__AGENT_AUTHORITY_ENABLED__|${AGENT_AUTHORITY_ENABLED}|g" \
       -e "s|__ADP_WORK_CLAIMS_ENABLED__|${ADP_WORK_CLAIMS_ENABLED}|g" \
       -e "s|__ADP_PRODUCT_STORY_DISPATCH_ENABLED__|${ADP_PRODUCT_STORY_DISPATCH_ENABLED}|g" \
+      -e "s|__ADP_GITLAB_FLOW_ENABLED__|${ADP_GITLAB_FLOW_ENABLED}|g" \
       -e "s|__ADP_WORK_CLAIM_PRODUCER_ROLES__|${ADP_WORK_CLAIM_PRODUCER_ROLES}|g" \
       -e "s|__AGENT_AUTHORITY_TABLE__|${AGENT_AUTHORITY_TABLE}|g" \
       -e "s|__WEBHOOK_EVENTS_TABLE__|${WEBHOOK_EVENTS_TABLE}|g" \

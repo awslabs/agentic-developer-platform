@@ -226,6 +226,7 @@ class IntakeSession:
     requested_issue: str = ""
     product_id: str = ""
     created_at: int = 0
+    repository_connection: dict | None = None
 
     @property
     def open_questions(self) -> list[str]:
@@ -361,6 +362,7 @@ def _session_from_item(item: dict[str, Any], *, draft: dict[str, Any] | None = N
         last_response=str(item.get("last_response") or ""),
         last_response_task_id=str(item.get("last_response_task_id") or ""),
         repository=str(item.get("intake_repository") or ""),
+        repository_connection=item.get("intake_repository_connection"),
         requested_issue=str(item.get("intake_issue") or ""),
         product_id=str(item.get("intake_product_id") or ""),
         created_at=_coerce_int(item.get("created_at")),
