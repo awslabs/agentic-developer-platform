@@ -50,6 +50,7 @@ on:
       - 'modules/L5-services/scripts/build-package.sh'
       - 'modules/L5-services/scripts/stage-gateway.sh'
       - 'platform/scripts/publish-shared-image.sh'
+      - 'platform/scripts/load-profile-connector-settings.sh'
       # Prose-only changes do not start this workflow; L5 schema JSON does.
       - '!docs/**'
       - '!**/docs/**'
@@ -209,7 +210,7 @@ jobs:
           FRONTEND=false
           MIGRATIONS=false
           BUDGET_LAMBDAS=false
-          if echo "$CHANGED" | grep -qE '^(libs/python/adp-common/|contracts/|modules/L5-services/(src/|pyproject\.toml$|requirements-security\.lock$|scripts/(build-package|stage-gateway)\.sh$)|docs/l5-services/contracts/v1/[^/]+\.(json|tsv)$|modules/gateway/src/|modules/gateway/deployment_evidence/|modules/gateway/cli/|modules/agent-factory/skills/|modules/gateway/scripts/build-skills-archive\.sh$|modules/gateway/Dockerfile|modules/gateway/k8s/|modules/gateway/scripts/(migrate-before-rollout|sync-gateway-engine|sync-gateway-writers|apply-gateway-deployment|batch-ssm)\.py|modules/gateway/scripts/stage-(contracts|l5-wheel|common-wheel)\.sh$|platform/scripts/publish-shared-image\.sh$|modules/insights/(projection|results)\.py$|modules/harness/jobs/harness_jobs/identity\.py$)'; then
+          if echo "$CHANGED" | grep -qE '^(libs/python/adp-common/|contracts/|modules/L5-services/(src/|pyproject\.toml$|requirements-security\.lock$|scripts/(build-package|stage-gateway)\.sh$)|docs/l5-services/contracts/v1/[^/]+\.(json|tsv)$|modules/gateway/src/|modules/gateway/deployment_evidence/|modules/gateway/cli/|modules/agent-factory/skills/|modules/gateway/scripts/build-skills-archive\.sh$|modules/gateway/Dockerfile|modules/gateway/k8s/|modules/gateway/scripts/(migrate-before-rollout|sync-gateway-engine|sync-gateway-writers|apply-gateway-deployment|batch-ssm)\.py|modules/gateway/scripts/stage-(contracts|l5-wheel|common-wheel)\.sh$|platform/scripts/(publish-shared-image|load-profile-connector-settings)\.sh$|modules/insights/(projection|results)\.py$|modules/harness/jobs/harness_jobs/identity\.py$)'; then
             BACKEND=true
           fi
           if echo "$CHANGED" | grep -qE '^modules/gateway/frontend/'; then
@@ -1137,15 +1138,12 @@ jobs:
           L5_CONSUMER_TARGETS=$(printf '%s' "$L5_CONSUMER_TARGETS" | python3 "modules/gateway/src/l5_consumer_config.py")
           L5_FINOPS_ADMISSION_ENABLED=$(get_ssm "/adp/${ENVIRONMENT}/gateway/l5-finops-admission-enabled" "false")
           [[ "$L5_FINOPS_ADMISSION_ENABLED" == "true" ]] || L5_FINOPS_ADMISSION_ENABLED="false"
-          BG_PRODUCT_PROFILE_ENABLED=$(get_ssm "/adp/${ENVIRONMENT}/gateway/product-profile-enabled" "false")
-          BG_PRODUCT_ONBOARDING_ENABLED=$(get_ssm "/adp/${ENVIRONMENT}/gateway/product-onboarding-enabled" "false")
-          [[ "$BG_PRODUCT_PROFILE_ENABLED" == "true" ]] || BG_PRODUCT_PROFILE_ENABLED="false"
-          [[ "$BG_PRODUCT_ONBOARDING_ENABLED" == "true" ]] || BG_PRODUCT_ONBOARDING_ENABLED="false"
+          source platform/scripts/load-profile-connector-settings.sh
+          load_profile_connector_settings get_ssm "$ENVIRONMENT"
           echo "profile_enabled=$BG_PRODUCT_PROFILE_ENABLED" >> "$GITHUB_OUTPUT"
           echo "onboarding_enabled=$BG_PRODUCT_ONBOARDING_ENABLED" >> "$GITHUB_OUTPUT"
 
-          # Basic saved mappings ship enabled. An explicit environment UI
-          # override remains authoritative; protected worker activation is separate.
+          # Saved mappings default on; UI overrides and worker activation stay separate.
           PERSONA_MODEL_MAPPING_ENABLED=$(get_ssm "/adp/${ENVIRONMENT}/gateway/persona-model-mapping-enabled" "true")
           FEATURE_AGENT_MODELS_ENABLED=$(get_ssm "/adp/${ENVIRONMENT}/gateway/feature-agent-models" "$PERSONA_MODEL_MAPPING_ENABLED")
           if [ -z "$FEATURE_AGENT_MODELS_ENABLED" ] || [ "$FEATURE_AGENT_MODELS_ENABLED" = "None" ]; then
@@ -1197,6 +1195,10 @@ jobs:
               -e "s|__BG_PRODUCT_PROFILE_ENABLED__|${BG_PRODUCT_PROFILE_ENABLED}|g" \
               -e "s|__BG_INSIGHTS_RESULTS_BUCKET__|${BG_INSIGHTS_RESULTS_BUCKET}|g" \
               -e "s|__BG_PRODUCT_ONBOARDING_ENABLED__|${BG_PRODUCT_ONBOARDING_ENABLED}|g" \
+              -e "s|__FEATURE_DEVLAKE_CONNECTORS_ENABLED__|${FEATURE_DEVLAKE_CONNECTORS_ENABLED}|g" \
+              -e "s|__DEVLAKE_COLLECTION_ENABLED__|${DEVLAKE_COLLECTION_ENABLED}|g" \
+              -e "s|__CONNECTOR_PROFILE_DISCOVERY_URL__|${CONNECTOR_PROFILE_DISCOVERY_URL}|g" \
+              -e "s|__CONNECTOR_PROFILE_DISCOVERY_CONSUMER__|${CONNECTOR_PROFILE_DISCOVERY_CONSUMER}|g" \
               -e "s|__FEATURE_AGENT_MODELS_ENABLED__|${FEATURE_AGENT_MODELS_ENABLED}|g" \
               -e "s|__FEATURE_CHAT_ENABLED__|${FEATURE_CHAT_ENABLED}|g" \
               -e "s|__FEATURE_ASSISTANT_UI_ENABLED__|${FEATURE_ASSISTANT_UI_ENABLED}|g" \

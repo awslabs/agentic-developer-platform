@@ -654,6 +654,120 @@ def _s09_publication_receipt(observation, row):
         raise ValueError("S09 publication outcome differs from qualified preflight")
 
 
+def s02_evidence(manifest, read_receipt):
+    """Re-evaluate S02 from independently read, campaign-pinned infrastructure receipts."""
+    sources = manifest.get("s02_sources")
+    if (not isinstance(sources, dict) or
+            set(sources) != {"before", "after", "off", "connector-only", "collection"}):
+        raise ValueError("S02 pinned infrastructure receipts are missing")
+    documents = {}
+    references = []
+    for name, reference in sources.items():
+        if (not isinstance(reference, dict) or
+                not isinstance(reference.get("ref"), str) or not reference["ref"].isdecimal() or
+                not isinstance(reference.get("sha256"), str) or
+                not re.fullmatch(r"[a-f0-9]{64}", reference["sha256"])):
+            raise ValueError("S02 pinned infrastructure receipt is invalid")
+        references.append(reference["ref"])
+        try:
+            raw = read_receipt(reference["ref"])
+        except (KeyError, OSError) as error:
+            raise ValueError("S02 independent infrastructure readback is missing") from error
+        if not isinstance(raw, bytes) or hashlib.sha256(raw).hexdigest() != reference["sha256"]:
+            raise ValueError("S02 infrastructure readback digest differs")
+        try:
+            document = json.loads(raw)
+        except (UnicodeError, json.JSONDecodeError) as error:
+            raise ValueError("S02 infrastructure readback is invalid") from error
+        expected_phase = "active" if name in ("before", "after") else "s02-mode"
+        if (not isinstance(document, dict) or document.get("scope") != "live-source-measurement" or
+                document.get("source_revision") != manifest.get("source_revision") or
+                document.get("phase") != expected_phase or
+                not isinstance(document.get("observations"), dict)):
+            raise ValueError("S02 infrastructure source or release differs")
+        documents[name] = document
+    if len(set(references)) != len(references):
+        raise ValueError("S02 requires separately dispatched infrastructure receipts")
+    modes = {name: documents[name]["observations"].get("s02_mode")
+             for name in ("off", "connector-only", "collection")}
+    for name, measured in modes.items():
+        flags = {"off": (False, False), "connector-only": (True, False),
+                 "collection": (True, True)}[name]
+        if (not isinstance(measured, dict) or
+                measured.get("scope") != "selected-gateway-and-optional-mode-readback" or
+                measured.get("mode") != name or
+                not isinstance(measured.get("gateway_flags"), dict) or
+                set(measured["gateway_flags"]) != {
+                    "FEATURE_DEVLAKE_CONNECTORS_ENABLED", "DEVLAKE_COLLECTION_ENABLED"} or
+                tuple(measured["gateway_flags"].get(field) for field in
+                      ("FEATURE_DEVLAKE_CONNECTORS_ENABLED", "DEVLAKE_COLLECTION_ENABLED")) != flags or
+                not isinstance(measured.get("gateway_profile"), dict) or
+                set(measured["gateway_profile"]) != {
+                    "CONNECTOR_PROFILE_DISCOVERY_URL", "CONNECTOR_PROFILE_DISCOVERY_CONSUMER"} or
+                (flags[0] and (not isinstance(measured["gateway_profile"]["CONNECTOR_PROFILE_DISCOVERY_URL"], str) or
+                    not re.fullmatch(r"http://connector-api\.[a-z0-9-]+\.svc\.cluster\.local:8080/v1/profile-discovery",
+                                     measured["gateway_profile"]["CONNECTOR_PROFILE_DISCOVERY_URL"]) or
+                    not isinstance(measured["gateway_profile"]["CONNECTOR_PROFILE_DISCOVERY_CONSUMER"], str) or
+                    not re.fullmatch(r"[A-Za-z0-9_-]{1,128}",
+                                     measured["gateway_profile"]["CONNECTOR_PROFILE_DISCOVERY_CONSUMER"]))) or
+                (not flags[0] and measured["gateway_profile"] != {
+                    "CONNECTOR_PROFILE_DISCOVERY_URL": "", "CONNECTOR_PROFILE_DISCOVERY_CONSUMER": ""}) or
+                not isinstance(measured.get("gateway_readback_sha256"), str) or
+                not re.fullmatch(r"[a-f0-9]{64}", measured["gateway_readback_sha256"]) or
+                measured.get("optional_workloads") != {
+                    "connector": {"namespace_present": flags[0], "deployment_present": flags[0]},
+                    "collection": {"namespace_present": flags[1], "deployment_present": flags[1]}}):
+            raise ValueError("S02 Gateway and optional mode readback differs")
+    if modes["connector-only"]["gateway_profile"] != modes["collection"]["gateway_profile"]:
+        raise ValueError("S02 Gateway connector binding changed between modes")
+    active = documents["after"]["observations"]
+    cells = active.get("s02")
+    sql = cells.get("sql") if isinstance(cells, dict) else None
+    registrations = cells.get("cells") if isinstance(cells, dict) else None
+    sql_cells = sql.get("cells") if isinstance(sql, dict) else None
+    isolation = (isinstance(cells, dict) and
+                 cells.get("scope") == "independent-cell-and-worker-readback" and
+                 cells.get("source_revision") == manifest["source_revision"] and
+                 isinstance(registrations, list) and len(registrations) == 2 and
+                 isinstance(cells.get("pods"), list) and len(cells["pods"]) == 2 and
+                 isinstance(sql, dict) and sql.get("scope") == "independent-cell-sql-and-acl-readback" and
+                 isinstance(sql_cells, list) and len(sql_cells) == 2 and
+                 all(isinstance(registered, dict) and isinstance(registrations[1 - index], dict) and
+                     isinstance(item, dict) and isinstance(sql_cells[1 - index], dict) and
+                     isinstance(item.get("worker_denial"), dict) and
+                     registered.get("tenant_id") == registrations[0].get("tenant_id") and
+                     registered.get("cell_id") != registrations[1 - index].get("cell_id") and
+                     registered.get("project_id") != registrations[1 - index].get("project_id") and
+                     registered.get("consumer") != registrations[1 - index].get("consumer") and
+                     item.get("database") != sql_cells[1 - index].get("database") and
+                     item.get("worker_denial", {}).get("foreign_database") == sql_cells[1 - index].get("database") and
+                     item.get("cross_cell_connect_denied") is True and
+                     isinstance(item.get("connection"), dict) and
+                     item["connection"].get("verified_tls") is True and
+                     item["worker_denial"].get("scope") == "worker-iam-foreign-database-connect-denied" and
+                     isinstance(item["worker_denial"].get("worker_connection"), dict) and
+                     item["worker_denial"]["worker_connection"].get("verified_tls") is True and
+                     item["worker_denial"]["worker_connection"].get("database") == item.get("database") and
+                     item.get("cell_id") == registered.get("cell_id")
+                     for index, (item, registered) in enumerate(zip(sql_cells, registrations))) and
+                 registrations[0].get("tenant_id") and
+                 all(registered.get("project_id") and registered.get("consumer") and
+                     registered.get("cell_id") for registered in registrations))
+    comparison = None
+    restarted_cell_id = manifest.get("s02_restarted_cell_id")
+    if isinstance(restarted_cell_id, str) and restarted_cell_id:
+        import infrastructure_source
+        try:
+            comparison = infrastructure_source.s02_compare_source_snapshots(
+                documents["before"], documents["after"], restarted_cell_id)
+        except (KeyError, TypeError, ValueError):
+            pass
+    return ({f"S02-AC-{index:02}": "not-run" for index in range(1, 6)}, comparison,
+            {"cell_and_sql_denials": bool(isolation), "mode_flags_read_back": True,
+             "gateway_service_identity_read_back": False, "restart_attributed": False,
+             "all_deployed_clients_renewed": False})
+
+
 def _criterion_document(manifest, required, read_receipt, phase, cleanup_measurement=None):
     criteria = manifest.get("criteria")
     if not isinstance(criteria, dict):
@@ -696,6 +810,20 @@ def _criterion_document(manifest, required, read_receipt, phase, cleanup_measure
                 execution.get("status") not in ("pass", "fail", "skipped", "not-run") or
                 observation["outcome"] != ("not-run" if execution["status"] == "pass" else execution["status"])):
             raise ValueError(f"criterion {criterion_id} offline scenario cannot earn a live outcome")
+        if (criterion_id.startswith("S02-AC-") and observation["observer"] != "independent-cell-iam-source" and
+                observation["outcome"] == "pass"):
+            raise ValueError(f"criterion {criterion_id} has no independently checked S02 pass")
+        if criterion_id.startswith("S02-AC-") and observation["observer"] == "independent-cell-iam-source":
+            outcomes, comparison, partial_checks = s02_evidence(manifest, read_receipt)
+            if (not isinstance(manifest.get("acceptance_mapping_sha256"), str) or
+                    not re.fullmatch(r"[a-f0-9]{64}", manifest["acceptance_mapping_sha256"]) or
+                    observation.get("requirement_revision") != manifest["acceptance_mapping_sha256"] or
+                    observation["evidence_ref"] != row["scenario_reference"] or
+                    observation.get("observations") != {
+                        "s02_sources": manifest.get("s02_sources"), "continuity": comparison,
+                        "partial_checks": partial_checks} or
+                    observation["outcome"] != outcomes[criterion_id]):
+                raise ValueError("S02 criterion differs from independently read infrastructure receipts")
         if criterion_id == "S08-AC-03":
             measured = observation.get("observations", {}).get("cleanup_measurement") if isinstance(
                 observation.get("observations"), dict) else None
@@ -750,7 +878,7 @@ def _criterion_document(manifest, required, read_receipt, phase, cleanup_measure
                           observation["observer"] == "independent-operating-criterion-source")
         profile_pass = (criterion_id == "S14-AC-01" and
                         observation["observer"] == "independent-seven-provider-profile-source")
-        if observation["outcome"] == "pass" and not operating_pass and not profile_pass and criterion_id not in ("S01-AC-01", "S01-AC-03", "S09-AC-01", "S09-AC-02", "S12-AC-01", "S12-AC-02", "S12-AC-03"):
+        if observation["outcome"] == "pass" and not operating_pass and not profile_pass and not (criterion_id.startswith("S02-AC-") and observation["observer"] == "independent-cell-iam-source") and criterion_id not in ("S01-AC-01", "S01-AC-03", "S09-AC-01", "S09-AC-02", "S12-AC-01", "S12-AC-02", "S12-AC-03"):
             raise ValueError(f"criterion {criterion_id} has no independent live pass oracle")
         if observation["outcome"] == "pass" and criterion_id == "S09-AC-02" and observation["observer"] != "independent-publication-source":
             raise ValueError("S09 publication criterion has no independent live pass oracle")

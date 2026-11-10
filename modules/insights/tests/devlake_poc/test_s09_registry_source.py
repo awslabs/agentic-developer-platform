@@ -406,7 +406,7 @@ class PublicationRegistrySourceTests(unittest.TestCase):
         workflow = (
             ROOT / ".github/workflows/devlake-poc-infrastructure-source.yml"
         ).read_text()
-        self.assertIn("options: [active, finalized, publication]", workflow)
+        self.assertIn("options: [active, finalized, publication, s02-mode, s02-criterion]", workflow)
         self.assertIn("vars.ADP_DEVLAKE_PUBLICATION_SOURCE_REVISION", workflow)
         self.assertIn(
             'git merge-base --is-ancestor "$SOURCE_REVISION" "$GITHUB_SHA"', workflow

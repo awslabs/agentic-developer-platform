@@ -114,6 +114,12 @@ def verify_target(uri, account, region, repository):
 
 
 def broker(label, *command):
+    adapter = os.environ.get("ADP_DEVLAKE_SOURCE_CREDENTIAL_ADAPTER")
+    if adapter:
+        if adapter != "github-oidc":
+            raise ValueError("unsupported selected source credential adapter")
+        import source_credentials
+        return source_credentials.broker(label, *command)
     try:
         return subprocess.check_output(["adp-cred", "assume", "--service", "aws", "--label", label,
                                         "--exec", *command], stderr=subprocess.DEVNULL, text=True).strip()

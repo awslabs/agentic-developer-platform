@@ -60,7 +60,7 @@ run "connector_only_uses_pinned_image_and_workload_identity" {
       kubernetes_deployment_v1.api[0].spec[0].template[0].spec[0].container[0].env[0].name == "CONNECTOR_API_LISTEN" &&
       length([for entry in kubernetes_deployment_v1.api[0].spec[0].template[0].spec[0].container[0].env : entry if entry.name == "FEATURE_DEVLAKE_CONNECTORS_ENABLED" && entry.value == "true"]) == 1 &&
       aws_iam_role.api[0].permissions_boundary == var.deployment_role_boundaries["arn:aws:iam::000000000000:role/adp-dev-devlake-connectors-api"] &&
-      jsondecode(aws_iam_role_policy.gateway_pages[0].policy).Statement[0].Resource[0] == var.gateway_api_arn &&
+      toset(jsondecode(aws_iam_role_policy.gateway_pages[0].policy).Statement[0].Resource) == toset([for callback in ["github-page", "jira-boards-page", "resolve", "jenkins-page", "provider-page"] : replace(var.gateway_api_arn, "/github-page", "/${callback}")]) &&
       length([for entry in kubernetes_deployment_v1.api[0].spec[0].template[0].spec[0].container[0].env : entry if entry.name == "CONNECTOR_GATEWAY_URL" && entry.value == var.gateway_api_url]) == 1 &&
     output.api_service == "connector-api.adp-devlake-connectors.svc.cluster.local:8080")
     error_message = "Connector-only mode must use a pinned image, bounded role and isolated API service."
@@ -133,4 +133,14 @@ run "reject_cross_account_boundary" {
     }
   }
   expect_failures = [aws_iam_role.api[0]]
+}
+
+run "reject_foreign_gateway" {
+  command = plan
+  variables {
+    gateway_api_url          = "https://gateway.example.invalid/test"
+    gateway_api_arn          = "arn:aws:execute-api:us-east-1:111111111111:example/test/POST/internal/v1/profile-discovery/github-page"
+    gateway_api_egress_cidrs = ["198.51.100.0/24"]
+  }
+  expect_failures = [var.gateway_api_arn]
 }

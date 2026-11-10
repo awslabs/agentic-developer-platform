@@ -80,7 +80,15 @@ class CriterionInventoryTests(unittest.TestCase):
                 self.assertEqual(entry["missing_closure_links"],
                                  [field for field in ("live_producer", "independent_live_oracle", "closure_consumer")
                                   if not entry[field]])
-                if entry["criterion_id"] == "S09-AC-01":
+                if entry["story"] == "S02":
+                    contract = self.module.S02_CELL_CONTRACT
+                    self.assertEqual(entry["live_producer"], contract["source_workflow"])
+                    self.assertIsNone(entry["independent_live_oracle"])
+                    self.assertEqual(entry["missing_pilot_links"], ["independent_live_oracle"])
+                    self.assertEqual(entry["missing_closure_links"], ["independent_live_oracle"])
+                    self.assertEqual(entry["pilot_consumer"], contract["pilot_consumer"])
+                    self.assertEqual(entry["closure_consumer"], contract["closure_consumer"])
+                elif entry["criterion_id"] == "S09-AC-01":
                     self.assertEqual(entry["live_producer"], self.module.S09_BUILD_CONTRACT["source_workflow"])
                     self.assertEqual(entry["independent_live_oracle"], self.module.S09_BUILD_CONTRACT["binary_oracle"])
                     self.assertEqual(entry["pilot_consumer"], self.module.S09_BUILD_CONTRACT["pilot_consumer"])
@@ -116,11 +124,13 @@ class CriterionInventoryTests(unittest.TestCase):
                     self.assertIsNone(entry["pilot_consumer"])
                     self.assertIsNone(entry["closure_consumer"])
                 self.assertEqual(entry["partial_live_contract"],
+                                 self.module.S02_CELL_CONTRACT if entry["story"] == "S02" else
                                  self.module.S01_PARTIAL_PROVIDER_CONTRACT
                                  if entry["criterion_id"] == "S01-AC-02" else None)
                 self.assertEqual(
                     entry["controlled_source_contract"],
-                    (self.module.S01_EVALUATION_CONTRACT if entry["criterion_id"] == "S01-AC-01" else
+                    (self.module.S02_CELL_CONTRACT if entry["story"] == "S02" else
+                     self.module.S01_EVALUATION_CONTRACT if entry["criterion_id"] == "S01-AC-01" else
                      self.module.S01_MEASUREMENT_CONTRACT if entry["criterion_id"] == "S01-AC-03" else
                      self.module.S07_OPERATING_CONTRACT if entry["criterion_id"] == "S07-AC-01" else
                      self.module.S10_EXECUTION_CONTRACT if entry["criterion_id"] == "S10-AC-01" else

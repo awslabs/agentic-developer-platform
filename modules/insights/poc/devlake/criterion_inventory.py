@@ -136,6 +136,15 @@ S08_CLEANUP_CONTRACT = {
     "disabled_mode_observer": "modules/insights/poc/devlake/disabled_mode_source.py",
 }
 
+S02_CELL_CONTRACT = {
+    "source_workflow": ".github/workflows/devlake-poc-infrastructure-source.yml",
+    "credential_adapter": "modules/insights/poc/devlake/source_credentials.py",
+    "source_producer": "modules/insights/poc/devlake/infrastructure_source.py",
+    "artifact_reader": "modules/insights/poc/devlake/source_reader.py",
+    "pilot_consumer": "modules/insights/poc/devlake/verify_campaign.py",
+    "closure_consumer": "modules/insights/poc/devlake/verify_campaign.py",
+}
+
 
 def inventory(mapping, revision, digest):
     rows = mapping.get("criteria") if isinstance(mapping, dict) else None
@@ -177,6 +186,15 @@ def inventory(mapping, revision, digest):
         ):
             raise ValueError("controlled operating source differs from frozen criterion")
         protected_build = row["criterion_id"] == "S09-AC-01"
+        protected_cell = story == "S02"
+        if protected_cell and (row.get("scenario_kind") != "automatic-e2e" or
+                               row.get("issue") != 8889 or reference !=
+                               "modules/insights/tests/devlake_poc/test_s02.py::" + {
+                                   "SCN-01": "test_install", "SCN-02": "test_isolation",
+                                   "SCN-03": "test_restart", "SCN-04": "test_iam_renewal",
+                                   "SCN-05": "test_optional_deployment_modes",
+                               }[row["scenario_id"]]):
+            raise ValueError("S02 source differs from frozen criterion")
         protected_definition = row["criterion_id"] in ("S01-AC-01", "S01-AC-03")
         definition_contract = S01_EVALUATION_CONTRACT if row["criterion_id"] == "S01-AC-01" else S01_MEASUREMENT_CONTRACT
         if protected_definition and (row.get("scenario_kind") != "manual" or row.get("issue") != 8888):
@@ -219,28 +237,36 @@ def inventory(mapping, revision, digest):
                 "offline_consumer": "verify_campaign.pilot_document"
                 if story != "S08"
                 else "verify_campaign.closure_document",
-                "pilot_consumer": (definition_contract["pilot_consumer"] if protected_definition else
+                "pilot_consumer": (S02_CELL_CONTRACT["pilot_consumer"] if protected_cell else
+                                   definition_contract["pilot_consumer"] if protected_definition else
                                    S07_OPERATING_CONTRACT["bounds_consumer"] if protected_operating else
                                    S09_BUILD_CONTRACT["pilot_consumer"] if protected_build else
                                    S09_PUBLICATION_CONTRACT["pilot_consumer"] if protected_publication else
                                    S12_POLICY_CONTRACT["consumer"] if protected_policy else None),
-                "live_producer": (definition_contract["source_workflow"] if protected_definition else
+                "live_producer": (S02_CELL_CONTRACT["source_workflow"] if protected_cell else
+                                  definition_contract["source_workflow"] if protected_definition else
                                   S07_OPERATING_CONTRACT["criterion_workflow"] if protected_operating else
                                   S09_BUILD_CONTRACT["source_workflow"] if protected_build else
                                   S09_PUBLICATION_CONTRACT["source_workflow"] if protected_publication else
                                   S12_POLICY_CONTRACT["source_workflow"] if protected_policy else None),
-                "independent_live_oracle": (definition_contract["definition_oracle"] if protected_definition else
+                # S02 readers supply partial observations; the complete original
+                # criterion oracles are still missing and must block readiness.
+                "independent_live_oracle": (None if protected_cell else
+                                            definition_contract["definition_oracle"] if protected_definition else
                                             S07_OPERATING_CONTRACT["bounds_consumer"] if protected_operating else
                                             S09_BUILD_CONTRACT["binary_oracle"] if protected_build else
                                             S09_PUBLICATION_CONTRACT["image_inspector"] if protected_publication else
                                             S12_POLICY_CONTRACT["policy_oracle"] if protected_policy else None),
-                "closure_consumer": (definition_contract["pilot_consumer"] if protected_definition else
+                "closure_consumer": (S02_CELL_CONTRACT["closure_consumer"] if protected_cell else
+                                     definition_contract["pilot_consumer"] if protected_definition else
                                      S07_OPERATING_CONTRACT["bounds_consumer"] if protected_operating else
                                      S09_BUILD_CONTRACT["pilot_consumer"] if protected_build else
                                      S09_PUBLICATION_CONTRACT["pilot_consumer"] if protected_publication else
                                      S12_POLICY_CONTRACT["consumer"] if protected_policy else None),
-                "partial_live_contract": (S01_PARTIAL_PROVIDER_CONTRACT if row["criterion_id"] == "S01-AC-02" else None),
+                "partial_live_contract": (S02_CELL_CONTRACT if protected_cell else
+                                          S01_PARTIAL_PROVIDER_CONTRACT if row["criterion_id"] == "S01-AC-02" else None),
                 "controlled_source_contract": (
+                    S02_CELL_CONTRACT if protected_cell else
                     definition_contract if protected_definition else
                     S07_OPERATING_CONTRACT if protected_operating else
                     S10_EXECUTION_CONTRACT if row["criterion_id"] == "S10-AC-01" else
@@ -362,7 +388,8 @@ def pinned_inventory(repository=REPOSITORY, run=subprocess.run):
                             ("controlled policy realms", S12_POLICY_CONTRACT),
                             ("controlled publication", S09_PUBLICATION_CONTRACT),
                             ("controlled two-provider execution", S10_EXECUTION_CONTRACT),
-                            ("controlled seven-provider Profile", S14_PROFILE_CONTRACT)):
+                            ("controlled seven-provider Profile", S14_PROFILE_CONTRACT),
+                            ("controlled S02", S02_CELL_CONTRACT)):
         for path in contract.values():
             try:
                 local = (repository / path).read_bytes()

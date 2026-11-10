@@ -64,7 +64,7 @@ variable "gateway_api_arn" {
   type    = string
   default = ""
   validation {
-    condition     = var.gateway_api_arn == "" || can(regex("^arn:aws:execute-api:[a-z0-9-]+:[0-9]{12}:[a-z0-9]+/[a-zA-Z0-9_-]+/POST/internal/v1/profile-discovery/github-page$", var.gateway_api_arn))
+    condition     = var.gateway_api_arn == "" || can(regex("^arn:aws:execute-api:${var.aws_region}:${var.aws_account_id}:[a-z0-9]+/[a-zA-Z0-9_-]+/POST/internal/v1/profile-discovery/github-page$", var.gateway_api_arn))
     error_message = "Supply only an exact gateway Profile discovery page ARN."
   }
 }
@@ -152,7 +152,7 @@ resource "aws_iam_role_policy" "gateway_pages" {
     Statement = [{
       Effect   = "Allow"
       Action   = ["execute-api:Invoke"]
-      Resource = [var.gateway_api_arn, replace(var.gateway_api_arn, "/github-page", "/jira-boards-page")]
+      Resource = [for callback in ["github-page", "jira-boards-page", "resolve", "jenkins-page", "provider-page"] : replace(var.gateway_api_arn, "/github-page", "/${callback}")]
     }]
   })
 }
