@@ -16,6 +16,7 @@ test('planning reads the bound immutable GitLab project and paginates discussion
       seen.push(url); assert.equal(options.redirect, 'error');
       assert.equal((options.headers as Record<string, string>)['PRIVATE-TOKEN'], 'fixture');
       if (url.endsWith('/projects/5')) return Response.json({ id: 5, path_with_namespace: context.repository });
+      if (url.includes('/issues/12/links')) return Response.json([{iid: 13, project_id: 6}]);
       if (url.endsWith('/issues/12')) return Response.json({ iid: 12, project_id: 5, title: 'Plan', description: 'Requirement' });
       return Response.json(url.endsWith('page=1') ? Array.from({ length: 100 }, (_, id) => ({ id, body: 'note', author: { username: 'human' } })) : [{ id: 101, body: 'amendment' }]);
     }) as typeof fetch;
@@ -24,6 +25,7 @@ test('planning reads the bound immutable GitLab project and paginates discussion
     const issue = await host.issue(12, signal);
     assert.equal(issue.comments.length, 101);
     assert.equal(issue.comments[100]?.body, 'amendment');
+    await assert.rejects(host.api('/projects/tenant%2Fproduct%2Frepo/issues/12/links?per_page=100', signal), /outside/);
     const count = seen.length;
     for (const path of ['/projects/6/issues', '/projects/tenant%2Fproduct%2Frepository/issues', '/projects/tenant%2Fproduct%2Frepo/../secrets', 'https://evil.example']) {
       await assert.rejects(host.api(path, signal), /outside/);

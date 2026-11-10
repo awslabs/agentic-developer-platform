@@ -32,7 +32,13 @@ export function gitlabHost(context: GitlabHostContext, env = process.env, reques
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
     if (!response.ok) { await response.body?.cancel(); throw new Error(`GitLab project operation failed (HTTP ${response.status})`); }
-    return response.json();
+    const value = await response.json();
+    // GitLab links can point to another project with the same issue IID.
+    if (/^\/issues/.test(suffix) && !/\/notes(?:\?|$)/.test(suffix)) {
+      const rows = /\/links$/.test(suffix) && body ? [value.source_issue, value.target_issue] : Array.isArray(value) ? value : [value];
+      if (rows.some(row => !row || row.project_id !== Number(context.repositoryId))) throw new Error('GitLab response is outside the admitted project');
+    }
+    return value;
   }
   return {
     api,

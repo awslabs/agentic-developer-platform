@@ -104,11 +104,12 @@ async def test_pm_child_retains_authority_product_and_deduplicates_then_revokes(
         await validate_execution(db_session, child, child_grant)
 
 
-def test_native_scheduler_rechecks_dependencies_changes_and_membership(monkeypatch):
+@pytest.mark.parametrize("free", [False, True])
+def test_native_scheduler_rechecks_dependencies_changes_and_membership(monkeypatch, free):
     from src.agentauth import gitlab_dispatch as module
 
     context = {"project_id": 7, "instance": "https://gitlab.example", "repo": "group/repo", "subject": "42", "issue": 12}
-    state = {"blocked": False, "mr": False, "member": 30, "project": 7}
+    state = {"blocked": False, "mr": False, "member": 30, "project": 7, "missing": False}
 
     def transport(request):
         path = request.url.path
@@ -117,7 +118,7 @@ def test_native_scheduler_rechecks_dependencies_changes_and_membership(monkeypat
         elif path.endswith("/issues/12/links"):
             value = [{"iid": 13, "project_id": 7}]
         elif path.endswith("/issues/13/links"):
-            value = [{"iid": 14, "project_id": state["project"], "link_type": "is_blocked_by"}]
+            value = [] if state["missing"] else [{"iid": 14, "project_id": state["project"], "link_type": "relates_to" if free else "is_blocked_by"}]
         elif path.endswith("/related_merge_requests"):
             value = [{"state": "opened"}] if state["mr"] else []
         else:
@@ -126,7 +127,7 @@ def test_native_scheduler_rechecks_dependencies_changes_and_membership(monkeypat
                 "iid": iid,
                 "project_id": 7,
                 "state": "closed" if iid == 14 and not state["blocked"] else "opened",
-                "description": "ADP parent: 12\nTask",
+                "description": "ADP parent: 12\nTask" + ("\n<!-- adp-blocked-by:14 -->" if free and iid == 13 else ""),
             }
         return httpx.Response(200, json=value)
 
@@ -134,7 +135,7 @@ def test_native_scheduler_rechecks_dependencies_changes_and_membership(monkeypat
     monkeypatch.setattr(module, "project_credential", lambda _: {"token": "fixture"})
     monkeypatch.setattr(httpx, "Client", lambda **kw: client(transport=httpx.MockTransport(transport), **kw))
     eligible_child(context, 13)
-    for key, invalid in [("blocked", True), ("mr", True), ("member", 20), ("project", 8)]:
+    for key, invalid in [("blocked", True), ("mr", True), ("member", 20), ("project", 8)] + ([("missing", True)] if free else []):
         old = state[key]
         state[key] = invalid
         with pytest.raises(BootstrapRefusedError):

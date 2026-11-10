@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import UTC, datetime
 
 import httpx
@@ -51,13 +52,25 @@ def eligible_child(context: dict, issue: int) -> None:
             or not any(link.get("project_id") == project and link.get("iid") == issue for link in links)
         ):
             raise BootstrapRefusedError("GitLab target is not an open linked child")
-        for link in listing(f"/issues/{issue}/links"):
+        dependencies = listing(f"/issues/{issue}/links")
+        blockers = set()
+        for marker in re.findall(r"<!--\s*adp-blocked-by:(.*?)-->", child.get("description") or "", re.DOTALL):
+            marker = marker.strip()
+            if not re.fullmatch(r"[1-9][0-9]*", marker) or len(marker) > 15:
+                raise BootstrapRefusedError("Invalid GitLab dependency marker")
+            blocker_id = int(marker)
+            if not any(link.get("project_id") == project and link.get("iid") == blocker_id for link in dependencies):
+                raise BootstrapRefusedError("GitLab dependency link unavailable")
+            blockers.add(blocker_id)
+        for link in dependencies:
             if link.get("link_type") == "is_blocked_by":
                 if link.get("project_id") != project or type(link.get("iid")) is not int:
                     raise BootstrapRefusedError("GitLab dependency outside project")
-                blocker = read(f"/issues/{link['iid']}")
-                if blocker.get("project_id") != project or blocker.get("iid") != link["iid"] or blocker.get("state") != "closed":
-                    raise BootstrapRefusedError("GitLab child has an unresolved dependency")
+                blockers.add(link["iid"])
+        for blocker_id in blockers:
+            blocker = read(f"/issues/{blocker_id}")
+            if blocker.get("project_id") != project or blocker.get("iid") != blocker_id or blocker.get("state") != "closed":
+                raise BootstrapRefusedError("GitLab child has an unresolved dependency")
         if any(change.get("state") == "opened" for change in listing(f"/issues/{issue}/related_merge_requests")):
             raise BootstrapRefusedError("GitLab child already has an open merge request")
 
