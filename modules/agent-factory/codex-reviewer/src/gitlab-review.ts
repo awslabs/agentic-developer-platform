@@ -105,7 +105,14 @@ export class GitlabReviewClient {
       conclusion: current.status === 'success' ? 'success' : null, details_url: current.web_url });
     return { ready: current.status === 'success' && !failing.length && !pending.length, failing, pending, total: observations.length, observations };
   }
-  async merge(number: number, sha: string): Promise<string> {
+  async queueEntry(_node: string, _sha: string): Promise<string | null> {
+    throw new Error('GitLab merge trains require a separately supported adapter');
+  }
+  async enqueue(_node: string, _sha: string, _operation: string): Promise<void> {
+    throw new Error('GitLab merge trains require a separately supported adapter');
+  }
+  async merge(number: number, sha: string, method?: "squash" | "merge" | "rebase"): Promise<string> {
+    if (method === 'rebase') throw new Error('GitLab merge method unavailable');
     const mr = await this.mr(number);
     if (mr.state === 'merged' && mr.sha === sha && (mr.merge_commit_sha || mr.squash_commit_sha)) return mr.merge_commit_sha || mr.squash_commit_sha;
     // GitLab evaluates current approval rules, discussions, permissions and
@@ -113,7 +120,7 @@ export class GitlabReviewClient {
     if (mr.state !== 'opened' || mr.sha !== sha || mr.draft || mr.work_in_progress || mr.detailed_merge_status !== 'mergeable') {
       throw new Error('GitLab merge requirements are not satisfied');
     }
-    const result = await gitlabApi(`/merge_requests/${number}/merge`, 'PUT', { sha, auto_merge: false });
+    const result = await gitlabApi(`/merge_requests/${number}/merge`, 'PUT', { sha, ...(method ? { squash: method === 'squash' } : {}), auto_merge: false });
     const commit = result.merge_commit_sha || result.squash_commit_sha;
     if (result.state !== 'merged' || result.sha !== sha || !/^[a-f0-9]{40}$/.test(commit ?? '')) throw new Error('GitLab merge outcome requires reconciliation');
     return commit;

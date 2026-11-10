@@ -44,3 +44,29 @@ def test_reviewer_checks_out_only_the_gateway_bound_mr_head(tmp_path, monkeypatc
     with pytest.raises(RuntimeError, match="MR changed"):
         prepare(session, envelope, tmp_path / 'repo', tmp_path)
     assert any(args[-4:] == ['checkout', '-B', 'agent/codex-issue-3-run', 'origin/agent/codex-issue-3-run'] for args in commands)
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_flow_developer_retains_its_existing_mr(tmp_path, monkeypatch, changed):
+    from types import SimpleNamespace
+    import subprocess
+
+    envelope = {"product_id": "product", "project_id": "project", "persona": "agent-codex-developer", "message_id": "run",
+                "channel": "orchestration", "source_ref": {"repo": "tenant/product/repo", "issue": 3},
+                "bound_pull_request": {"pr_number": 12, "head_sha": "a" * 40, "provider": "gitlab", "provider_instance": "https://adp.example/gitlab"}}
+    session = {"instance": "https://adp.example/gitlab", "repository": "tenant/product/repo", "issue": 3,
+               "product_id": "product", "adp_project_id": "project", "project_id": 5, "token": "fixture",
+               "default_branch": "main", "persona": "agent-codex-developer",
+               "implementation": {"number": 12, "head_ref": "agent/codex-issue-3-prior", "expected_head_sha": "a" * 40}}
+    commands = []
+    def run(args, **kwargs):
+        commands.append(args)
+        return SimpleNamespace(returncode=0, stdout=("b" if changed else "a") * 40 if "rev-parse" in args else "", stderr="")
+    monkeypatch.setattr(subprocess, "run", run)
+    if changed:
+        with pytest.raises(RuntimeError, match="MR changed"):
+            prepare(session, envelope, tmp_path / "repo", tmp_path)
+    else:
+        assert prepare(session, envelope, tmp_path / "repo", tmp_path)["ADP_REPOSITORY_PROVIDER"] == "gitlab"
+    assert ["git", "checkout", "-B", "agent/codex-issue-3-prior", "origin/agent/codex-issue-3-prior"] in commands
+    assert not any("-b" in command for command in commands)

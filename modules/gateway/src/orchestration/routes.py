@@ -683,8 +683,18 @@ async def recover_story_binding(
     if dispatch.get("repo") and dispatch["repo"].lower() != body.repo.lower():
         raise HTTPException(status_code=409, detail="pull request repository does not match the story dispatch")
 
-    installation_id = await resolve_installation_id(db, org_id=current_user.org_id)
-    if not installation_id:
+    from types import SimpleNamespace
+
+    from .repository_connection import node_provider_scope, provider_options
+
+    provider, instance = node_provider_scope(node)
+    provider_binding = SimpleNamespace(
+        org_id=current_user.org_id, flow_id=flow.id, repo=body.repo, pr_number=body.pr_number,
+        provider=provider, provider_instance=instance, provider_repository_id=node.provider_repository_id,
+        installation_id=None,
+    )
+    installation_id = None if provider == "gitlab" else await resolve_installation_id(db, org_id=current_user.org_id)
+    if not installation_id and provider == "github":
         # Without an installation the binding could never be verified against the
         # provider, so recording it would produce a permanent hold with a confusing
         # reason. Refused up front with the actual cause.
@@ -694,7 +704,10 @@ async def recover_story_binding(
         )
 
     try:
-        identity = await resolve_pr_identity(org_id=current_user.org_id, installation_id=installation_id, repo=body.repo, pr_number=body.pr_number)
+        identity = await resolve_pr_identity(
+            org_id=current_user.org_id, installation_id=installation_id, repo=body.repo, pr_number=body.pr_number,
+            **provider_options(provider_binding),
+        )
     except PrIdentityError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     if (
@@ -703,7 +716,7 @@ async def recover_story_binding(
         or (body.head_sha is not None and body.head_sha.lower() != identity.head_sha.lower())
         or (dispatch.get("provider_repository_id") is not None and dispatch["provider_repository_id"] != identity.provider_repository_id)
     ):
-        raise HTTPException(status_code=409, detail="pull request identity does not match GitHub or the story dispatch")
+        raise HTTPException(status_code=409, detail="change identity does not match its provider or the story dispatch")
 
     if body.adopt_delivery:
         from .delivery_adoption import adopt_delivery
@@ -715,6 +728,7 @@ async def recover_story_binding(
                 installation_id=installation_id,
                 repo=body.repo,
                 pr_number=body.pr_number,
+                **provider_options(SimpleNamespace(**{**vars(provider_binding), "provider_pr_node_id": identity.provider_pr_node_id})),
             )
             binding = await adopt_delivery(
                 db,

@@ -21,6 +21,7 @@ from src.agentauth.bootstrap import BootstrapRefusedError
 from src.agentauth.engine import get_engine_authority_writer, validate_engine_authority
 from src.agentauth.grants import AgentAction, DelegatedGrant, TargetRelationship
 from src.agentauth.launch_configuration import resolve_launch_configuration
+from src.orchestration.repository_connection import provider_options
 from src.shared.identity.resolver import resolve_root_user_entity_id, resolve_user_entity_id
 
 from .dispatch import graph_address
@@ -33,6 +34,7 @@ from .genesis import resolve_engine_genesis
 from .models import OrchestrationAction, OrchestrationDecision, OrchestrationFlow, OrchestrationNode, OrchestrationWorkClaim
 from .policy_admission import SpendObservation, authorize_node_dispatch, load_in_force_policy, resolve_authorization_context
 from .pr_bindings import active_binding_for_node, binding_scope_matches, continuation_binding_hold
+from .repository_connection import artifact_scope
 from .review_cycle import DISPATCH_KIND, CycleBlockedError, CycleObservation, block
 from .run_store import EngineRunStore
 from .stage_attempts import stage_attempts
@@ -272,7 +274,15 @@ class ReviewCycleServices:
         if (
             not raw
             or raw.get("repo") != {"S": binding.repo}
-            or raw.get("installation_id") != {"N": str(binding.installation_id)}
+            or (artifact_scope(binding)[0] == "github" and raw.get("installation_id") != {"N": str(binding.installation_id)})
+            or (
+                artifact_scope(binding)[0] == "gitlab"
+                and (
+                    raw.get("provider") != {"S": "gitlab"}
+                    or raw.get("provider_instance") != {"S": binding.provider_instance}
+                    or raw.get("installation_id") is not None
+                )
+            )
             or raw.get("provider_repository_id") != {"N": str(binding.provider_repository_id)}
         ):
             raise CycleBlockedError("protected_execution_missing", BlockCode.AUTHORITY_UNVERIFIABLE)
@@ -391,7 +401,11 @@ class ReviewCycleServices:
 
         try:
             pr = await resolve_pr_identity(
-                org_id=binding.org_id, installation_id=binding.installation_id, repo=binding.repo, pr_number=binding.pr_number
+                org_id=binding.org_id,
+                installation_id=binding.installation_id,
+                repo=binding.repo,
+                pr_number=binding.pr_number,
+                **provider_options(binding),
             )
         except PrIdentityError:
             raise CycleBlockedError("pr_head_unavailable", BlockCode.PROVIDER_UNAVAILABLE) from None
@@ -928,6 +942,31 @@ class ReviewCycleServices:
                     "provider_repository_id": binding.provider_repository_id,
                     "provider_pr_node_id": binding.provider_pr_node_id,
                 }
+            gitlab_context = None
+            if artifact_scope(binding)[0] == "gitlab":
+                from .accepted_node import accepted_node_contract
+                from .gitlab_flow import prepare_context
+
+                envelope["source_ref"] = {
+                    "provider": "gitlab",
+                    "instance": binding.provider_instance,
+                    "project_id": binding.provider_repository_id,
+                    "provider_repository_id": binding.provider_repository_id,
+                    "repo": binding.repo,
+                    "issue": int(str(node.issue_ref).lstrip("#")),
+                    "pr": binding.pr_number,
+                }
+                envelope["payload"] = {"provider": "gitlab"}
+                gitlab_context = await prepare_context(
+                    session,
+                    node=node,
+                    contract=await accepted_node_contract(session, node),
+                    user_id=principal,
+                    authority_human_id=parent.authority.human_id,
+                    envelope=envelope,
+                )
+                if allow_review_evidence:
+                    envelope["review_expect"].update(provider="gitlab", provider_instance=binding.provider_instance)
             metadata = {
                 "issue_number": {"N": str(envelope["source_ref"]["issue"])},
                 "installation_id": {"N": str(binding.installation_id)},
@@ -940,6 +979,13 @@ class ReviewCycleServices:
                 "parent_grant_id": {"S": delegation_parent.grant_id},
                 "parent_grant_epoch": {"N": str(delegation_parent.revocation_epoch)},
             }
+            if gitlab_context is not None:
+                metadata.pop("installation_id", None)
+                metadata.update(
+                    provider={"S": "gitlab"},
+                    provider_instance={"S": binding.provider_instance},
+                    gitlab_binding={"S": json.dumps(gitlab_context, sort_keys=True)},
+                )
             if effect.action is Action.REVIEW and allow_story_repairs:
                 # The credential broker reads trusted execution metadata, never
                 # the worker's envelope, when granting branch-write access.

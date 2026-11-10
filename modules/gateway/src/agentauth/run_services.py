@@ -152,6 +152,33 @@ async def own_gitlab_session(body: OwnRunRequest, request: Request, runtime: Age
     try:
         async with get_session_factory()() as db:
             context = await validate_execution(db, execution or {}, grant)
+            if grant.authority.kind == AUTHORITY_GATE_DECISION and context.get("persona") in {"agent-codex-reviewer", "agent-codex-developer"}:
+                from src.orchestration.gitlab_provider import GitlabFlowClient
+                from src.orchestration.pr_bindings import active_binding_for_node
+                from src.orchestration.review_assignment import review_assignment
+
+                binding = await active_binding_for_node(db, org_id=record.tenant_id, node_id=context["node_id"], attempt=context["node_attempt"])
+                reviewing = context["persona"] == "agent-codex-reviewer"
+                if reviewing:
+                    assignment = await review_assignment(db, org_id=record.tenant_id, node_id=context["node_id"], run_id=record.invocation_id)
+                    cycle = (assignment or {}).get("review_cycle_input") or {}
+                    if binding is None or binding.pr_number != cycle.get("pr_number"):
+                        raise BootstrapRefusedError("GitLab scheduled review binding unavailable")
+                if binding is not None:
+                    if (binding.provider != "gitlab" or binding.repo != context["repo"]
+                            or binding.provider_instance != context["instance"] or binding.provider_repository_id != context["project_id"]):
+                        raise BootstrapRefusedError("GitLab scheduled implementation binding unavailable")
+                    provider = await GitlabFlowClient.for_binding(binding)
+                    mr = await provider.merge_request(binding.pr_number)
+                    if str(mr["id"]) != binding.provider_pr_node_id or mr["sha"] != binding.head_sha:
+                        raise BootstrapRefusedError("GitLab scheduled implementation head changed")
+                    context = {
+                        **context,
+                        "review" if reviewing else "implementation": {
+                            "number": mr["iid"], "head_ref": mr["source_branch"], "base_ref": mr["target_branch"],
+                            "expected_head_sha": mr["sha"], "html_url": mr["web_url"],
+                        },
+                    }
         credential = await run_in_threadpool(project_credential, context)
         if (await live_context(request, runtime))[1:] != initial[1:]:
             raise HTTPException(404, "not found")

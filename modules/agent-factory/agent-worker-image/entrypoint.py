@@ -1133,18 +1133,37 @@ def _run_gitlab_developer(envelope, queue_url, region, receipt_handle, task_hear
     if identity is None:
         raise RuntimeError("GitLab run authority unavailable")
     os.environ.update(ADP_MESSAGE_ID=message_id, ADP_TENANT_ID=tenant, TENANT_ID=tenant,
-                      ADP_CORRELATION_ID=message_id, ADP_ROOT_HUMAN_ID=envelope["correlation"]["root_human_id"],
-                      ADP_IS_HUMAN_ROOTED="true", ADP_CHAIN_DEPTH="0")
+                      ADP_CORRELATION_ID=envelope["correlation"].get("correlation_id", message_id), ADP_ROOT_HUMAN_ID=envelope["correlation"]["root_human_id"],
+                      ADP_IS_HUMAN_ROOTED="true", ADP_CHAIN_DEPTH=str(envelope["correlation"].get("chain_depth", 0)))
+    from lib import gitlab_flow_delivery
+    flow_delivery = None
     proxy, registered = None, False
+    defer_delivery, replayed = False, False
+    host_environment = {}
     heartbeat = task_heartbeat or VisibilityHeartbeat(queue_url, region, receipt_handle)
     if task_heartbeat is None:
         heartbeat.start()
     status, summary, rc = "failed", "GitLab developer did not complete", 1
     try:
+        flow_delivery = gitlab_flow_delivery.prepare(envelope)
+        if flow_delivery is not None and run_report.enabled() and resume_pr_handoff():
+            receipt = run_report.request().get("terminal_receipt") or {}
+            if receipt.get("outcome") not in {"complete", "failed"}:
+                raise run_report.RunReportError("terminal_report_unacknowledged")
+            if not update_invocation_status(message_id, arrived_at, receipt["outcome"], summary="Engine delivery report recovered"):
+                raise run_report.RunReportError("activity_report_unacknowledged")
+            _delete_message(queue_url, region, receipt_handle)
+            replayed = True
+            return 0
         with tempfile.TemporaryDirectory(prefix="adp-gitlab-") as directory:
             session = post_self("/gitlab/session", {})
             env = prepare(session, envelope, WORK_DIR, directory)
             session.pop("token", None)
+            if flow_delivery is not None:
+                for name in ("ADP_REPOSITORY_PROVIDER", "ADP_GITLAB_INSTANCE", "ADP_GITLAB_PROJECT_ID", "ADP_GITLAB_TOKEN_FILE", "TARGET_REPO", "ISSUE_NUMBER"):
+                    host_environment[name] = os.environ.get(name)
+                    os.environ[name] = env[name]
+                run_report.begin_delivery()
             preserve_worker_identity(env)
             # The run has no AWS deployment assignment. Retain only the dedicated
             # transport identity used by proxy/status, not AWS shell credentials.
@@ -1162,7 +1181,12 @@ def _run_gitlab_developer(envelope, queue_url, region, receipt_handle, task_hear
             # Root authority is two hours; reserve time for publication and cleanup.
             env["CODEX_DEVELOPER_TURN_TIMEOUT_MS"] = str(100 * 60 * 1000)
             review_input = json.dumps({**envelope, **({"gitlab_review": session["review"]} if "review" in session else {})}).encode() if persona == "agent-codex-reviewer" else None
-            result = run_agent(worker_command(persona, operations_story=persona == "agent-codex-operations"), cwd=WORK_DIR, env=env, timeout=110 * 60, input=review_input)
+            from lib.task_board_reporter import TaskBoardReporter
+            board_file = Path(directory) / "task-board.json"
+            env["ADP_TASK_BOARD_SNAPSHOT_FILE"] = str(board_file)
+            env["ADP_STORY_CHECKPOINT_FILE"] = str(board_file) + ".checkpoint"
+            with TaskBoardReporter(board_file, message_id):
+                result = run_agent(worker_command(persona, operations_story=persona == "agent-codex-operations"), cwd=WORK_DIR, env=env, timeout=110 * 60, input=review_input)
             _record_session_id(message_id, arrived_at)
             meta = _read_result_metadata() or {}
             _, transcript = _read_run_reports()
@@ -1172,10 +1196,26 @@ def _run_gitlab_developer(envelope, queue_url, region, receipt_handle, task_hear
             if key:
                 update_invocation_status(message_id, arrived_at, "in_progress", transcript_key=key)
             link = published_result(persona, meta, envelope, session["instance"])
-            if result.returncode == 0 and link:
+            if result.returncode == 0 and flow_delivery is not None:
+                output = result.stdout.decode() if isinstance(result.stdout, bytes) else result.stdout or ""
+                summary = gitlab_flow_delivery.finish(envelope, flow_delivery, output=output, link=link, run=run_cmd, cwd=WORK_DIR)
+                status, rc = "complete", 0
+            elif result.returncode == 0 and link:
                 status, summary, rc = "complete", f"{persona} completed. Result: {link}", 0
             else:
                 summary = "GitLab persona stopped before a verified result; see transcript and issue update."
+                if flow_delivery is not None and run_report.enabled():
+                    from lib.codex_failure import failure_details
+                    failure = failure_details(result, aborted=_resolve_abort_outcome(message_id, registered) is not None)
+                    run_report.spool_undelivered_failure(failure=failure)
+                    run_report.terminal("failed", failure=failure)
+    except run_report.SupersededDelivery:
+        _delete_message(queue_url, region, receipt_handle)
+        replayed = True
+        return 0
+    except run_report.RunReportError as error:
+        run_report.report_block(error.code)
+        defer_delivery = True
     except Exception as error:
         # Keep HTTP/provider bodies and credential values out of worker logs.
         from lib.run_identity import RunIdentityError
@@ -1183,11 +1223,26 @@ def _run_gitlab_developer(envelope, queue_url, region, receipt_handle, task_hear
         detail = str(error) if isinstance(error, (RuntimeError, RunIdentityError, StatusGatewayError)) else type(error).__name__
         logger.error("GitLab developer failed: %s", detail)
         summary = f"GitLab developer failed: {detail}"
+        if flow_delivery is not None and run_report.enabled():
+            # An unknown publication or binding outcome must be reconciled from
+            # its durable report, without launching another model on redelivery.
+            run_report.report_block("gitlab_delivery_reconciliation_required")
+            defer_delivery = True
     finally:
         if proxy is not None:
             _stop_sigv4_proxy(proxy)
         _teardown_agent_control(message_id, arrived_at, registered)
         heartbeat.stop()
+        if replayed:
+            identity.close()
+        for name, previous in host_environment.items():
+            if previous is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = previous
+    if defer_delivery:
+        identity.close()
+        return AGENT_EXIT_RETRYABLE
     aborted = _resolve_abort_outcome(message_id, registered)
     if aborted is not None:
         status, summary, rc = "aborted", "GitLab developer aborted by its operator", 0

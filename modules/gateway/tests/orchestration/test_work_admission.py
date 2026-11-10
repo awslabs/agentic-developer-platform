@@ -710,3 +710,38 @@ async def test_vanished_pod_releases_a_silent_claim_as_abandoned(session, silent
     if expect_released:
         assert row.release_reason == "abandoned"
         workloads.is_absent.assert_called_once_with(name="worker-v")
+
+
+async def test_native_gitlab_and_engine_cannot_mutate_the_same_story(session):
+    await admit(
+        session,
+        org_id=ORG,
+        repository_id=1234,
+        issue=99,
+        owner=ClaimOwner(OwnerKind.ENGINE_FLOW, "flow-a"),
+        invocation_id="engine-run",
+        provider="gitlab",
+        provider_instance="https://gitlab.example.test",
+    )
+    with pytest.raises(WorkClaimError):
+        await admit(
+            session,
+            org_id=ORG,
+            repository_id=1234,
+            issue=99,
+            owner=ClaimOwner(OwnerKind.DIRECT_DISPATCH, "native-event"),
+            invocation_id="native-run",
+            provider="gitlab",
+            provider_instance="https://gitlab.example.test",
+        )
+    other = await admit(
+        session,
+        org_id=ORG,
+        repository_id=1234,
+        issue=99,
+        owner=ClaimOwner(OwnerKind.DIRECT_DISPATCH, "other-event"),
+        invocation_id="other-run",
+        provider="gitlab",
+        provider_instance="https://other.example.test",
+    )
+    assert other["invocation_id"] == "other-run"

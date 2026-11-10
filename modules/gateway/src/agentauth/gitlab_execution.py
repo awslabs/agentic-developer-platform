@@ -32,10 +32,11 @@ GITLAB_PERSONAS = frozenset(
 )
 
 
-async def resolve_project(db, binding):
+async def resolve_project(db, binding, *, lock=True):
     if not binding.product_id or not binding.adp_project_id or not binding.credential_secret_arn or binding.agent_user_id < 1:
         raise BootstrapRefusedError("GitLab Product binding required")
-    product = await db.scalar(select(Product).where(Product.tenant_id == binding.tenant_id, Product.id == binding.product_id).with_for_update())
+    query = select(Product).where(Product.tenant_id == binding.tenant_id, Product.id == binding.product_id)
+    product = await db.scalar(query.with_for_update() if lock else query)
     project = await db.get(Project, (binding.tenant_id, binding.adp_project_id), populate_existing=True)
     relation = await db.scalar(
         select(ProductProjectBinding).where(
@@ -90,6 +91,8 @@ async def admit_product(db, binding, subject: str, envelope: dict) -> tuple[str,
         raise BootstrapRefusedError("GitLab run attribution conflict")
     # Commit attribution before publishing authority/queue. A failed dispatch
     # can leave an inert attribution; no executable run can lack attribution.
+    from src.orchestration.work_admission import enabled as work_claims_enabled
+
     context = {
         **binding.model_dump(mode="json"),
         "subject": subject,
@@ -97,6 +100,7 @@ async def admit_product(db, binding, subject: str, envelope: dict) -> tuple[str,
         "relationship_revision": relation.relationship_revision,
         "issue": issue,
         "persona": envelope["persona"],
+        **({"work_claim_version": 1} if work_claims_enabled() else {}),
     }
     if source.get("pr") is not None:
         from starlette.concurrency import run_in_threadpool
@@ -106,6 +110,15 @@ async def admit_product(db, binding, subject: str, envelope: dict) -> tuple[str,
         context["review"] = await run_in_threadpool(review_target, context, source["pr"])
         source["sha"] = context["review"]["expected_head_sha"]
         context["target_kind"] = "merge_request"
+        if context["review"].get("review_only"):
+            context["work_issue"] = None
+        else:
+            import re
+
+            owner = re.fullmatch(r"agent/(?:codex-)?issue-([1-9][0-9]*)(?:-[A-Za-z0-9._-]+)?", context["review"]["head_ref"])
+            if owner is None:
+                raise BootstrapRefusedError("GitLab mutable review story identity unavailable")
+            context["work_issue"] = int(owner[1])
     envelope["product_id"], envelope["project_id"] = product.id, relation.project_id
     context["personas"] = sorted(context["personas"])
     await db.commit()
@@ -198,6 +211,7 @@ def project_credential(context: dict) -> dict:
         "target_kind": context.get("target_kind", "issue"),
         **({"operations": context["operations"]} if context.get("operations") and context.get("persona") == "agent-codex-operations" else {}),
         **({"review": context["review"]} if "review" in context else {}),
+        **({"implementation": context["implementation"]} if "implementation" in context else {}),
         "default_branch": project["default_branch"],
         "product_id": context["product_id"],
         "adp_project_id": context["adp_project_id"],

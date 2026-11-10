@@ -167,6 +167,7 @@ from .models import (
     OrchestrationNode,
 )
 from .policy_admission import authorize_node_dispatch
+from .repository_connection import artifact_scope, provider_options
 from .state import ActorKind, NodeState
 
 logger = logging.getLogger("bedrockgateway.orchestration.dispatch_pass")
@@ -1041,6 +1042,11 @@ async def _dispatch_one_unclaimed(
                 prior_binding.repo.lower() != config.repo.lower()
                 or prior_binding.provider_repository_id != repository_id
                 or prior_binding.installation_id != installation_id
+                or artifact_scope(prior_binding)
+                != (
+                    ((node.repository_connection or {}).get("provider", "github")),
+                    ((node.repository_connection or {}).get("instance", "https://github.com")),
+                )
             ):
                 report.record(org_id, "policy_blocked")
                 report.policy_block_reasons["repair_binding_repository_changed"] = 1
@@ -1051,6 +1057,7 @@ async def _dispatch_one_unclaimed(
                     installation_id=installation_id,
                     repo=prior_binding.repo,
                     pr_number=prior_binding.pr_number,
+                    **provider_options(prior_binding),
                 )
                 if (repair_pr.provider_repository_id, repair_pr.provider_pr_node_id) != (
                     prior_binding.provider_repository_id,
@@ -1375,7 +1382,13 @@ async def _dispatch_one_unclaimed(
             OrchestrationAcceptedPlan.superseded_at.is_(None),
         )
     )
+    provider_fields = (
+        {"provider": "gitlab", "provider_instance": (node.repository_connection or {})["instance"]}
+        if (node.repository_connection or {}).get("provider") == "gitlab"
+        else {}
+    )
     assignment = {
+        **provider_fields,
         "tenant_id": org_id,
         "flow_id": node.flow_id,
         "node_id": node.id,
@@ -1405,6 +1418,7 @@ async def _dispatch_one_unclaimed(
             to_state=NodeState.RUNNING.value,
             reason=json.dumps(
                 {
+                    **provider_fields,
                     "run_id": envelope["message_id"],
                     "attempt": node.attempts,
                     "arrived_at": envelope["arrived_at"],

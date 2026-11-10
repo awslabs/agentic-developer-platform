@@ -11,7 +11,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_validator
 from sqlalchemy import select
 
 from src.agentauth.github_provider import ProviderConflictError, ProviderUnavailableError
@@ -48,6 +48,7 @@ from .models import (
     OrchestrationWorkClaim,
 )
 from .pr_bindings import active_binding_for_node, binding_scope_matches
+from .repository_connection import artifact_fields, artifact_scope
 from .review_cycle import CycleBlockedError, block
 from .state import ActorKind, NodeState, transition
 
@@ -135,6 +136,8 @@ class MergeReceipt(BaseModel):
     pr_number: int = Field(gt=0)
     provider_repository_id: int = Field(gt=0)
     provider_pr_node_id: str = Field(min_length=1, max_length=255)
+    provider: Literal["github", "gitlab"] = "github"
+    provider_instance: str = "https://github.com"
     reviewed_head_sha: str = Field(pattern=r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
     reviewed_base_sha: str | None = Field(pattern=r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
     merge_sha: str = Field(pattern=r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
@@ -148,8 +151,19 @@ class MergeReceipt(BaseModel):
     observed_at: datetime
     adopted: bool
 
+    @model_serializer(mode="wrap")
+    def legacy_shape(self, handler):
+        value = handler(self)
+        if self.provider == "github":
+            value.pop("provider", None)
+            value.pop("provider_instance", None)
+        return value
+
     @model_validator(mode="after")
     def chronological(self):
+        from .repository_connection import validate_provider_scope
+
+        validate_provider_scope(self.provider, self.provider_instance)
         if any(moment.tzinfo is None for moment in (self.eligibility_observed_at, self.merged_at, self.observed_at)):
             raise ValueError("merge receipt timestamps must be timezone-aware")
         if self.verification_kind == "post_merge_verification":
@@ -298,15 +312,21 @@ class MergeServices:
         """
         before = (binding.id, binding.revision, binding.head_sha, run_id)
         review = await self.review(session, context, node, binding, run_id, state)
-        token = await self.provider.token(binding, evidence=True)
-        evidence = await GitHubEvidenceSource().bound_pull_request(
-            org_id=node.org_id,
-            installation_id=binding.installation_id,
-            repo=binding.repo,
-            pr_number=binding.pr_number,
-            read_token=token,
-            client=self.provider.client,
-        )
+        gitlab = artifact_scope(binding)[0] == "gitlab"
+        if gitlab:
+            from .gitlab_merge import observe_gitlab
+
+            observation, evidence = await observe_gitlab(binding, client=self.provider.client)
+        else:
+            token = await self.provider.token(binding, evidence=True)
+            evidence = await GitHubEvidenceSource().bound_pull_request(
+                org_id=node.org_id,
+                installation_id=binding.installation_id,
+                repo=binding.repo,
+                pr_number=binding.pr_number,
+                read_token=token,
+                client=self.provider.client,
+            )
         if (
             evidence is None
             or not evidence.merged
@@ -321,9 +341,12 @@ class MergeServices:
         # The reviewer and merge controller use repository requirements to
         # select applicable checks. A merged PR must use that same policy:
         # GitHub's aggregate is null when no checks apply, not SUCCESS.
-        async with AsyncExitStack() as stack:
-            client = self.provider.client or await stack.enter_async_context(httpx.AsyncClient(timeout=10, follow_redirects=False, trust_env=False))
-            observation = await GitHubMergeObserver(client, token, lambda: datetime.now(UTC)).observe(binding)
+        if not gitlab:
+            async with AsyncExitStack() as stack:
+                client = self.provider.client or await stack.enter_async_context(
+                    httpx.AsyncClient(timeout=10, follow_redirects=False, trust_env=False)
+                )
+                observation = await GitHubMergeObserver(client, token, lambda: datetime.now(UTC)).observe(binding)
         if not observation.merged or observation.head_sha != evidence.head_sha or observation.merge_commit_sha != evidence.merge_commit_sha:
             raise CycleBlockedError("merged_pr_identity_changed")
         if len(observation.requirements.checks) > 100 or len(observation.checks) > 200 or len(observation.sources) > 64:
@@ -339,7 +362,8 @@ class MergeServices:
                     "Merged; waiting for the merged head's required checks to finish before recording delivery: " + ", ".join(running)[:500]
                 )
             raise CycleBlockedError("merged_pr_checks_not_successful")
-        if not evidence.review_approved and not app_snapshot_withdrawn(evidence, review):
+        engine_review = gitlab and review.is_complete_review and not review.publication_blockers and review.reviewed_head_sha == evidence.head_sha
+        if not engine_review and not evidence.review_approved and not app_snapshot_withdrawn(evidence, review):
             raise CycleBlockedError("merged_pr_review_not_approved")
         _, current, current_run = await self.state(session, context)
         if before != (current.id, current.revision, current.head_sha, current_run):
@@ -377,6 +401,7 @@ class MergeServices:
             pr_number=binding.pr_number,
             provider_repository_id=binding.provider_repository_id,
             provider_pr_node_id=binding.provider_pr_node_id,
+            **artifact_fields(binding),
             reviewed_head_sha=state.head_sha,
             reviewed_base_sha=None,
             merge_sha=state.merge_sha,
@@ -494,6 +519,7 @@ class MergeServices:
             pr_number=binding.pr_number,
             provider_repository_id=binding.provider_repository_id,
             provider_pr_node_id=binding.provider_pr_node_id,
+            **artifact_fields(binding),
             reviewed_head_sha=state.head_sha,
             reviewed_base_sha=data["base_sha"],
             merge_sha=state.merge_sha,
@@ -575,7 +601,7 @@ class MergeServices:
                 if result.get("merged") is True and result.get("sha"):
                     return EffectResult(
                         EffectOutcome.SUCCEEDED,
-                        receipt_ref=f"github/merge-response/{result['sha']}",
+                        receipt_ref=f"{artifact_scope(binding)[0]}/merge-response/{result['sha']}",
                         detail="Merge response received; verify provider state before code completion.",
                     )
                 return EffectResult(EffectOutcome.UNCERTAIN, detail="Merge response did not establish the result.")

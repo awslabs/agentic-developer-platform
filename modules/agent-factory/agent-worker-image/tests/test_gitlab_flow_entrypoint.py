@@ -1,0 +1,81 @@
+"""Delivery retries preserve completed work and release local worker resources."""
+from contextlib import nullcontext
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
+
+
+@pytest.fixture
+def worker(monkeypatch):
+    import entrypoint as entry
+    from lib import agent_process, gitlab_checkout, gitlab_flow_delivery, gitlab_result, run_identity, status_gateway_client, task_board_reporter
+    envelope = dict(message_id="run-a", arrived_at="now", tenant_id="tenant", persona="agent-codex-developer",
+                    correlation={"root_human_id": "human"}, source_ref={"repo": "tenant/product/repo", "issue": 3})
+    identity, heartbeat = Mock(), Mock()
+    monkeypatch.setattr(entry, "_protected_worker", lambda: True)
+    monkeypatch.setattr(run_identity, "bootstrap_run_identity", lambda _: identity)
+    monkeypatch.setattr(gitlab_flow_delivery, "prepare", Mock(return_value={"cycle": None}))
+    finish = Mock(return_value="MR recorded")
+    monkeypatch.setattr(gitlab_flow_delivery, "finish", finish)
+    session = Mock(return_value={"instance": "https://gitlab.example.test"})
+    monkeypatch.setattr(status_gateway_client, "post_self", session)
+    monkeypatch.setattr(gitlab_checkout, "prepare", lambda *args: {
+        "ADP_REPOSITORY_PROVIDER": "gitlab", "ADP_GITLAB_INSTANCE": "https://gitlab.example.test",
+        "ADP_GITLAB_PROJECT_ID": "5", "ADP_GITLAB_TOKEN_FILE": "/fixture", "TARGET_REPO": "tenant/product/repo", "ISSUE_NUMBER": "3"})
+    for name in ("_stage_personas_and_skills", "_record_session_id", "_stop_sigv4_proxy", "_teardown_agent_control"):
+        monkeypatch.setattr(entry, name, Mock())
+    monkeypatch.setattr(entry, "_setup_agent_control", lambda *a: True)
+    monkeypatch.setattr(entry, "_start_sigv4_proxy", lambda *a: object())
+    monkeypatch.setattr(entry, "_read_result_metadata", lambda: {})
+    monkeypatch.setattr(entry, "_read_run_reports", lambda: ("", ""))
+    monkeypatch.setattr(entry, "_upload_transcript_to_s3", lambda *a: None)
+    monkeypatch.setattr(entry, "_resolve_abort_outcome", lambda *a: None)
+    monkeypatch.setattr(entry, "worker_command", lambda *a, **k: ["fixture-worker"])
+    monkeypatch.setattr(task_board_reporter, "TaskBoardReporter", lambda *a: nullcontext())
+    monkeypatch.setattr(gitlab_result, "published_result", lambda *a: "https://gitlab.example.test/tenant/product/repo/-/merge_requests/9")
+    agent = Mock(return_value=SimpleNamespace(returncode=0, stdout="", stderr=""))
+    monkeypatch.setattr(agent_process, "run_agent", agent)
+    monkeypatch.setattr(entry, "resume_pr_handoff", Mock(return_value=False))
+    monkeypatch.setattr(entry.run_report, "enabled", lambda: True)
+    for name in ("begin_delivery", "report_block", "spool_undelivered_failure", "terminal"):
+        monkeypatch.setattr(entry.run_report, name, Mock())
+    monkeypatch.setattr(entry, "update_invocation_status", Mock(return_value=True))
+    monkeypatch.setattr(entry, "_delete_message", Mock())
+    return SimpleNamespace(entry=entry, envelope=envelope, identity=identity, heartbeat=heartbeat, agent=agent, session=session, finish=finish)
+
+
+def run(worker):
+    return worker.entry._run_gitlab_developer(worker.envelope, "queue", "region", "receipt", worker.heartbeat)
+
+
+def test_completed_report_replay_never_clones_or_launches_agent(worker, monkeypatch):
+    worker.entry.resume_pr_handoff.return_value = True
+    monkeypatch.setattr(worker.entry.run_report, "request", lambda: {"terminal_receipt": {"outcome": "complete"}})
+    assert run(worker) == 0
+    worker.session.assert_not_called()
+    worker.agent.assert_not_called()
+    worker.entry._delete_message.assert_called_once()
+    worker.identity.close.assert_called_once()
+    worker.heartbeat.stop.assert_called_once()
+
+
+def test_unknown_handoff_outcome_preserves_queue_and_durable_work(worker):
+    worker.finish.side_effect = RuntimeError("delivery acknowledgement unavailable")
+    assert run(worker) == worker.entry.AGENT_EXIT_RETRYABLE
+    worker.entry._delete_message.assert_not_called()
+    worker.entry.run_report.terminal.assert_not_called()
+    assert all(call.args[2] == "in_progress" for call in worker.entry.update_invocation_status.call_args_list)
+    worker.identity.close.assert_called_once()
+    worker.heartbeat.stop.assert_called_once()
+    worker.entry._stop_sigv4_proxy.assert_called_once()
+
+
+def test_failed_agent_reports_failure_before_queue_ack(worker):
+    worker.agent.return_value.returncode = 1
+    assert run(worker) == 1
+    worker.finish.assert_not_called()
+    worker.entry.run_report.spool_undelivered_failure.assert_called_once()
+    worker.entry.run_report.terminal.assert_called_once_with("failed", failure={"category": "unknown", "exit_code": 1})
+    worker.entry._delete_message.assert_called_once()
+    worker.identity.close.assert_called_once()

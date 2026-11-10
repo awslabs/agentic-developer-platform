@@ -27,6 +27,7 @@ from .models import (
     OrchestrationWorkClaim,
 )
 from .policy_admission import SpendObservation, load_in_force_policy, resolve_authorization_context
+from .repository_connection import node_provider_scope
 from .stage_attempts import stage_attempts
 
 CODE_ACTIONS = frozenset({Action.DEVELOP, Action.REPAIR, Action.REVIEW, Action.MERGE, Action.OPERATE})
@@ -667,6 +668,8 @@ async def authorize_shared_dispatch(
     claim = await session.scalar(
         select(OrchestrationWorkClaim).where(
             OrchestrationWorkClaim.org_id == node.org_id,
+            OrchestrationWorkClaim.provider == node_provider_scope(node)[0],
+            OrchestrationWorkClaim.provider_instance == node_provider_scope(node)[1],
             OrchestrationWorkClaim.provider_repository_id == provider_repository_id,
             OrchestrationWorkClaim.owner_ref == node.flow_id,
             OrchestrationWorkClaim.owner_kind == "engine_flow",

@@ -96,7 +96,7 @@ class ReviewUploadRefusedError(Exception):
         self.detail = detail
 
 
-def _reviewer_assignment(record: Any, execution: dict) -> tuple[str, int, int]:
+def _reviewer_assignment(record: Any, execution: dict) -> tuple[str, int, int | None]:
     """The story, attempt and installation this reviewer was dispatched for.
 
     Read from the DynamoDB execution item the gateway wrote at reservation time.
@@ -107,9 +107,10 @@ def _reviewer_assignment(record: Any, execution: dict) -> tuple[str, int, int]:
     """
     node_id = execution["orchestration_node_id"]["S"]
     attempt = int(execution["orchestration_node_attempt"]["N"])
-    installation_id = int(execution["installation_id"]["N"])
+    gitlab = execution.get("provider") == {"S": "gitlab"}
+    installation_id = None if gitlab else int(execution["installation_id"]["N"])
     persona = execution["persona"]["S"]
-    if persona not in {"reviewer", "agent-codex-reviewer"} or not node_id or attempt < 1 or installation_id < 1:
+    if persona not in {"reviewer", "agent-codex-reviewer"} or not node_id or attempt < 1 or (not gitlab and installation_id < 1):
         # Only a dispatched reviewer may file review evidence. A developer run
         # uploading this kind would be recording evidence about its own work, which
         # `review_ingest` would refuse as SELF_REVIEW anyway — refused here as well

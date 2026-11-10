@@ -6,6 +6,8 @@ from types import SimpleNamespace
 
 import httpx
 
+from src.orchestration.repository_connection import provider_options
+
 from .review_cycle import CycleBlockedError
 
 
@@ -199,7 +201,9 @@ async def ensure_checkpoint_pr(session, *, node, report, execution, identity):
         or pull["base"]["repo"]["id"] != checkpoint["provider_repository_id"]
     ):
         raise CycleBlockedError("recovery_pr_head_changed")
-    remote = await resolve_pr_identity(org_id=node.org_id, installation_id=target.installation_id, repo=target.repo, pr_number=pull["number"])
+    remote = await resolve_pr_identity(
+        org_id=node.org_id, installation_id=target.installation_id, repo=target.repo, pr_number=pull["number"], **provider_options(target)
+    )
     if remote.head_sha != checkpoint["head_sha"]:
         raise CycleBlockedError("recovery_pr_head_changed")
     binding, _ = await register_binding(

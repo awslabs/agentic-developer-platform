@@ -75,7 +75,7 @@ from __future__ import annotations
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_validator
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse
 
@@ -88,6 +88,7 @@ from src.agentauth.run_credential import CredentialError
 from src.agentauth.store import AuthorityStoreError
 from src.agentauth.workload import WORKLOAD_HEADER, WorkloadRefusedError
 from src.orchestration.developer_personas import DEVELOPER_PERSONAS
+from src.orchestration.repository_connection import artifact_fields, artifact_scope, provider_options
 
 logger = logging.getLogger(__name__)
 
@@ -123,9 +124,11 @@ class BindPullRequestRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    provider_repository_id: int = Field(ge=1)
+    provider: str = "github"
+    provider_instance: str = "https://github.com"
+    provider_repository_id: int = Field(ge=1, strict=True)
     provider_pr_node_id: str = Field(min_length=1, max_length=255)
-    repo: str = Field(min_length=3, max_length=255, pattern=r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$")
+    repo: str = Field(min_length=3, max_length=255, pattern=r"^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)+$")
     pr_number: int = Field(ge=1, le=100_000_000)
     head_sha: str = Field(pattern=_SHA_PATTERN)
     # A caller may declare itself a reviewer artifact, which only ever *reduces*
@@ -134,6 +137,23 @@ class BindPullRequestRequest(BaseModel):
     # that, so the field is a single opt-in flag rather than a role string a caller
     # could spell in a way that reads as an upgrade.
     reviewer_artifact: bool = False
+
+    @model_validator(mode="after")
+    def provider_scope(self):
+        from src.orchestration.repository_connection import validate_provider_scope
+
+        validate_provider_scope(self.provider, self.provider_instance)
+        if any(part in {".", ".."} for part in self.repo.split("/")) or (self.provider == "github" and self.repo.count("/") != 1):
+            raise ValueError("invalid repository path")
+        return self
+
+    @model_serializer(mode="wrap")
+    def legacy_shape(self, handler):
+        value = handler(self)
+        if self.provider == "github":
+            value.pop("provider", None)
+            value.pop("provider_instance", None)
+        return value
 
 
 @router.post("/pull-request")
@@ -176,11 +196,14 @@ async def bind_pull_request(
         # These fields are written by protected dispatch, not the worker. In
         # particular, story dispatch supports reviewers as well as developers.
         repository_id = int(execution["provider_repository_id"]["N"])
-        installation_id = int(execution["installation_id"]["N"])
+        provider = execution.get("provider", {}).get("S", "github")
+        instance = execution.get("provider_instance", {}).get("S", "https://github.com")
+        installation_id = None if provider == "gitlab" else int(execution["installation_id"]["N"])
         persona = execution["persona"]["S"]
         if (
             repository_id < 1
-            or installation_id < 1
+            or provider not in {"github", "gitlab"}
+            or (provider == "github" and installation_id < 1)
             or persona not in DEVELOPER_PERSONAS | _REVIEWER_PERSONAS
             or grant.authority.kind != AUTHORITY_GATE_DECISION
             or not record.repo
@@ -215,15 +238,13 @@ async def bind_pull_request(
                 or target.attempt != int(execution["orchestration_node_attempt"]["N"])
                 or target.repo.lower() != record.repo.lower()
                 or target.installation_id != installation_id
+                or artifact_scope(target) != (provider, instance)
             ):
                 raise HTTPException(404, "not found")
-            if body.repo.lower() != record.repo.lower():
+            if body.repo.lower() != record.repo.lower() or artifact_scope(body) != artifact_scope(target):
                 raise BindingError(BindingRefusal.REPOSITORY_MISMATCH, "Pull request is outside this execution's repository.")
             pr = await resolve_pr_identity(
-                org_id=record.tenant_id,
-                installation_id=installation_id,
-                repo=record.repo,
-                pr_number=body.pr_number,
+                org_id=record.tenant_id, installation_id=installation_id, repo=record.repo, pr_number=body.pr_number, **provider_options(target)
             )
             if pr.provider_repository_id != repository_id or body.provider_repository_id != repository_id:
                 raise BindingError(BindingRefusal.REPOSITORY_MISMATCH, "Pull request does not belong to the dispatched repository.")
@@ -262,6 +283,7 @@ async def bind_pull_request(
 
     return JSONResponse(
         {
+            **artifact_fields(binding),
             "bound": True,
             "created": created,
             "node_id": binding.node_id,

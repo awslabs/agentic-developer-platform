@@ -103,9 +103,11 @@ class PlanningIssueReference(RepositoryConnection):
 
 def connection_for(value) -> RepositoryConnection:
     """Read a persisted connection without copying issue/reference-only fields."""
-    raw = value.model_dump(mode="json") if isinstance(value, BaseModel) else value
+    raw = value.model_dump(mode="json") if hasattr(value, "model_dump") else value
     if not isinstance(raw, dict):
         raise ValueError("repository connection is missing")
+    if set(raw) == {"installation_id"}:
+        raw = {"provider": "github", **raw}
     return RepositoryConnection.model_validate({key: raw[key] for key in RepositoryConnection.model_fields if key in raw})
 
 
@@ -117,3 +119,45 @@ def resolution_options(connection, *, product_id=None, project_id=None) -> dict:
     if selected.provider == "github":
         return {}
     return {"connection": selected, "product_id": product_id, "project_id": project_id}
+
+
+def artifact_scope(value) -> tuple[str, str]:
+    """Read an artifact's scope, retaining defaults for historical GitHub rows."""
+    if isinstance(value, dict):
+        return value.get("provider", "github"), value.get("provider_instance", GITHUB_INSTANCE)
+    return getattr(value, "provider", None) or "github", getattr(value, "provider_instance", None) or GITHUB_INSTANCE
+
+
+def artifact_fields(value) -> dict:
+    """Include provider fields only where needed, preserving legacy receipts."""
+    provider, instance = artifact_scope(value)
+    return {"provider": provider, "provider_instance": instance} if provider != "github" else {}
+
+
+def provider_options(binding) -> dict:
+    return {"binding": binding} if artifact_scope(binding)[0] == "gitlab" else {}
+
+
+def connection_matches(connection, artifact) -> bool:
+    try:
+        # Early accepted GitHub records predate the explicit provider field.
+        if isinstance(connection, dict) and "provider" not in connection and set(connection) == {"installation_id"}:
+            connection = {"provider": "github", **connection}
+        selected = connection_for(connection)
+        scope = artifact_scope(artifact)
+        get = artifact.get if isinstance(artifact, dict) else lambda key: getattr(artifact, key, None)
+        return (
+            scope == (selected.provider, selected.provider_instance)
+            and get("installation_id") == selected.installation_id
+            and (selected.provider == "github" or get("provider_repository_id") == selected.project_id)
+        )
+    except (TypeError, ValueError):
+        return False
+
+
+def node_provider_scope(node) -> tuple[str, str]:
+    connection = getattr(node, "repository_connection", None)
+    if not connection:
+        return "github", GITHUB_INSTANCE
+    selected = connection_for(connection)
+    return selected.provider, selected.provider_instance

@@ -63,7 +63,7 @@ from src.activity.liveness import compute_liveness
 from src.shared.logging import get_logger
 
 from .models import ClaimState, OrchestrationWorkClaim
-from .repository_connection import GITHUB_INSTANCE, validate_provider_scope
+from .repository_connection import GITHUB_INSTANCE, artifact_scope, validate_provider_scope
 
 logger = get_logger(__name__)
 
@@ -621,6 +621,8 @@ async def _unfinished_bound_review(session: AsyncSession, claim: OrchestrationWo
             OrchestrationPullRequestBinding.org_id == claim.org_id,
             OrchestrationPullRequestBinding.flow_id == claim.owner_ref,
             OrchestrationPullRequestBinding.attempt == OrchestrationExecution.cycle,
+            OrchestrationPullRequestBinding.provider == claim.provider,
+            OrchestrationPullRequestBinding.provider_instance == claim.provider_instance,
             OrchestrationPullRequestBinding.provider_repository_id == claim.provider_repository_id,
             OrchestrationPullRequestBinding.role == "implementation",
             OrchestrationPullRequestBinding.state == "active",
@@ -693,7 +695,12 @@ async def _unfinished_committed_reviewer(session: AsyncSession, claim: Orchestra
     )
     for execution, node in rows:
         binding = await active_binding_for_node(session, org_id=claim.org_id, node_id=node.id, attempt=node.attempts)
-        if binding is None or not binding_scope_matches(binding, node) or binding.provider_repository_id != claim.provider_repository_id:
+        if (
+            binding is None
+            or not binding_scope_matches(binding, node)
+            or artifact_scope(binding) != artifact_scope(claim)
+            or binding.provider_repository_id != claim.provider_repository_id
+        ):
             continue
         actions = await session.scalars(
             select(OrchestrationAction)

@@ -29,7 +29,7 @@ async function main(): Promise<void> {
     const runtime = {
       workspace: process.cwd(),
       provider: gitlab ? "gitlab" as const : "github" as const,
-      mergeRequest: envelope.kind === "codex_pr_review" ? envelope.pull_request.number : undefined,
+      mergeRequest: envelope.kind === "codex_pr_review" ? envelope.pull_request.number : envelope.kind === "codex_engine_review" ? envelope.cycle.pr_number : undefined,
       observer,
       githubToken,
       getGitHubToken,

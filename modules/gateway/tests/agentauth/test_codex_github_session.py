@@ -66,11 +66,12 @@ def claim(kind="model", **kwargs):
 
 
 @pytest.mark.parametrize("persona", ["product", "intent-refinement", "architect", "pm"])
-def test_gitlab_persona_session_uses_its_provider_identity_and_independent_journal(admitted, persona):
+@pytest.mark.parametrize("authority", ["gitlab_event", "gate_decision"])
+def test_gitlab_persona_session_uses_its_provider_identity_and_independent_journal(admitted, persona, authority):
     store, record, grant, env, file = admitted
     selected = "agent-codex-" + persona
     file.write_text(json.dumps({"schemaVersion": 1, "snapshots": [snapshot(persona)]}))
-    grant.authority = SimpleNamespace(kind="gitlab_event")
+    grant.authority = SimpleNamespace(kind=authority)
     item = store._read("TENANT#tenant-a", "EXEC#github-run")
     item["persona"] = {"S": selected}
     item["gitlab_binding"] = {"S": json.dumps({"instance": "https://adp.example/gitlab", "personas": [selected]})}

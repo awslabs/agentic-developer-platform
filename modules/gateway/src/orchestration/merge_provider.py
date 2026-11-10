@@ -11,6 +11,7 @@ from src.agentauth.github_provider import BoundMergeAssignment, GitHubProvider, 
 from src.knowledge.github_app_service import mint_installation_token_with_expiry, resolve_tenant_app_credentials
 
 from .merge_evidence import READ_PERMISSIONS, _boolean, _integer, _object, _sha, _text
+from .repository_connection import artifact_scope
 from .review_cycle import CycleBlockedError
 
 
@@ -60,6 +61,10 @@ class MergeProvider:
         return token
 
     async def read(self, binding):
+        if artifact_scope(binding)[0] == "gitlab":
+            from .gitlab_merge import read_gitlab
+
+            return await read_gitlab(binding, client=self.client, clock=self.clock)
         token = await self.token(binding)
         headers = {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
         owned = self.client is None
@@ -144,6 +149,10 @@ class MergeProvider:
             raise CycleBlockedError("merge_provider_identity_changed")
 
     async def perform(self, binding, state, *, method, operation_key, reauthorize):
+        if artifact_scope(binding)[0] == "gitlab":
+            from .gitlab_merge import perform_gitlab
+
+            return await perform_gitlab(binding, state, method=method, reauthorize=reauthorize, client=self.client, clock=self.clock)
         if method == "queue":
             await reauthorize()
         # The merge provider checks live authority immediately before its PUT.

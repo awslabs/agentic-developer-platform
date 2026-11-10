@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from src.agentauth.pr_binding_routes import BindPullRequestRequest
 from src.agentauth.routes import require_agent_transport
+from src.orchestration.repository_connection import artifact_fields, artifact_scope, provider_options
 from src.orchestration.review_cycle import CycleBlockedError
 from src.orchestration.run_reports import (
     CONTRACT_VERSION,
@@ -134,7 +135,7 @@ async def register_pull_request(body: BindPullRequestRequest, request: Request):
             if row.binding_receipt and row.candidate_pr == candidate:
                 return report_snapshot(row)
             raise HTTPException(409, "terminal_report_immutable")
-        if body.repo.lower() != row.repo.lower():
+        if body.repo.lower() != row.repo.lower() or artifact_scope(body) != artifact_scope(row):
             raise HTTPException(409, "repository_mismatch")
         if len(body.head_sha) not in {40, 64}:
             raise HTTPException(422, "full_head_sha_required")
@@ -180,9 +181,12 @@ async def retry_pull_request(request: Request):
                 or target.attempt != row.attempt
                 or target.repo.lower() != row.repo.lower()
                 or target.installation_id != row.installation_id
+                or artifact_scope(target) != artifact_scope(row)
             ):
                 raise RunReportError("report_scope_changed")
-            pr = await resolve_pr_identity(org_id=row.org_id, installation_id=row.installation_id, repo=row.repo, pr_number=candidate["pr_number"])
+            pr = await resolve_pr_identity(
+                org_id=row.org_id, installation_id=row.installation_id, repo=row.repo, pr_number=candidate["pr_number"], **provider_options(target)
+            )
             if pr.provider_repository_id != candidate["provider_repository_id"] or (
                 row.provider_repository_id is not None and pr.provider_repository_id != row.provider_repository_id
             ):
@@ -200,6 +204,7 @@ async def retry_pull_request(request: Request):
                 declared_role=BindingRole.REVIEWER_ARTIFACT if reviewer_artifact_assignment(row) or candidate.get("reviewer_artifact") else None,
             )
             row.binding_receipt = {
+                **artifact_fields(binding),
                 "bound": True,
                 "created": created,
                 "run_id": row.run_id,

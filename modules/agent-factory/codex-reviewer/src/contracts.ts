@@ -116,7 +116,8 @@ export function parseEnvelope(raw: string): CodexReviewEnvelope {
   const payload = value.payload as Record<string, unknown> | undefined;
   const sourceRef = value.source_ref as Record<string, unknown> | undefined;
   const repository = requiredString(sourceRef?.repo, "repository");
-  const gitlab = value.channel === "gitlab" && payload?.provider === "gitlab";
+  const gitlab = payload?.provider === "gitlab" && (value.channel === "gitlab"
+    || value.channel === "orchestration" && sourceRef?.provider === "gitlab");
   if (!(gitlab ? /^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+$/ : REPO_RE).test(repository)
       || repository.split("/").some(part => part === "." || part === "..")) throw new Error("repository is invalid");
   const common = {
@@ -134,8 +135,7 @@ export function parseEnvelope(raw: string): CodexReviewEnvelope {
         ? (value.correlation as CodexReviewEnvelope["correlation"])
         : undefined,
   };
-  if (gitlab) {
-    if (value.review_cycle_input !== undefined) throw new Error("GitLab engine assignment unavailable");
+  if (gitlab && value.review_cycle_input === undefined) {
     const bound = value.gitlab_review as Record<string, unknown> | undefined;
     if (!bound) return { ...common, kind: "codex_issue_review", issue: { number: requiredPositiveInteger(sourceRef?.issue, "issue.number"), triggering_comment: requiredString((payload?.content as Record<string, unknown>)?.body, "review request") } };
     const number = requiredPositiveInteger(bound.number, "merge request");
