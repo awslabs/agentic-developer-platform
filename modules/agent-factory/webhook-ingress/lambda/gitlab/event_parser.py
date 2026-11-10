@@ -33,6 +33,7 @@ class ParsedGitLabEvent:
     body: str
     mention_target: str  # The persona after @agent- (or "agent" if bare @agent)
     reason: str  # Why the event was skipped (empty if actionable)
+    merge_request_iid: int | None = None
 
 
 def parse_event(payload: dict[str, Any]) -> ParsedGitLabEvent:
@@ -41,12 +42,13 @@ def parse_event(payload: dict[str, Any]) -> ParsedGitLabEvent:
     attrs = payload.get("object_attributes") or {}
     user = payload.get("user") or {}
     kind = payload.get("object_kind")
-    issue = attrs if kind == "issue" else payload.get("issue") or {}
+    is_mr_note = kind == "note" and attrs.get("noteable_type") == "MergeRequest"
+    issue = attrs if kind == "issue" else (payload.get("merge_request") if is_mr_note else payload.get("issue")) or {}
     body = (attrs.get("description") if kind == "issue" else attrs.get("note")) or ""
     reason = ""
     if kind not in {"note", "issue"}:
         reason = f"unsupported object_kind: {kind}"
-    elif kind == "note" and attrs.get("noteable_type") != "Issue":
+    elif kind == "note" and attrs.get("noteable_type") not in {"Issue", "MergeRequest"}:
         reason = f"note on {attrs.get('noteable_type')}, not Issue"
     elif kind == "note" and attrs.get("action", "create") != "create":
         reason = "not a new note"
@@ -61,6 +63,8 @@ def parse_event(payload: dict[str, Any]) -> ParsedGitLabEvent:
     match = MENTION_PATTERN.search(body) if isinstance(body, str) else None
     if not reason and not match:
         reason = "no @agent mention found in note body"
+    if not reason and is_mr_note and match and match.group(1) != "codex-reviewer":
+        reason = "MR notes require Codex Reviewer, not Issue personas"
     if not reason and (type(issue.get("iid")) is not int or issue["iid"] < 1):
         reason = "missing issue IID"
     return ParsedGitLabEvent(
@@ -70,4 +74,5 @@ def parse_event(payload: dict[str, Any]) -> ParsedGitLabEvent:
         author_username=user.get("username", ""), author_name=user.get("name", ""),
         body=body if isinstance(body, str) else "",
         mention_target=(match.group(1) or "agent") if match else "", reason=reason,
+        merge_request_iid=issue.get("iid") if is_mr_note else None,
     )

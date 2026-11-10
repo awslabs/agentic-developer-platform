@@ -14,7 +14,7 @@ export function gitlabProject(): GitlabProject {
 export async function gitlabApi<T = any>(path: string, method = 'GET', body?: unknown): Promise<T> {
   const { instance, projectId } = gitlabProject();
   // Callers can address only the admitted project. Redirects must never carry credentials.
-  if (!/^\/(?:issues|merge_requests)(?:[/?]|$)/.test(path) || path.includes('..')) throw new Error('Invalid GitLab operation');
+  if (!/^\/(?:issues|merge_requests|repository\/branches|pipelines)(?:[/?]|$)/.test(path) || path.includes('..')) throw new Error('Invalid GitLab operation');
   const token = (await readFile(process.env.ADP_GITLAB_TOKEN_FILE ?? '', 'utf8')).trim();
   if (!token) throw new Error('GitLab project credential unavailable');
   const response = await fetch(`${instance}/api/v4/projects/${projectId}${path}`, {

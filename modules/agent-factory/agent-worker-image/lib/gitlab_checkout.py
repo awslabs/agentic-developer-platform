@@ -39,7 +39,7 @@ def prepare(session, envelope, workspace, directory):
             env.pop(key)
     env.update(ADP_REPOSITORY_PROVIDER="gitlab", ADP_GITLAB_INSTANCE=instance,
                ADP_GITLAB_PROJECT_ID=str(session["project_id"]), ADP_GITLAB_TOKEN_FILE=str(token_file),
-               ADP_GITLAB_DEFAULT_BRANCH=session["default_branch"], TARGET_REPO=repo,
+               ADP_GITLAB_DEFAULT_BRANCH=session["default_branch"], ADP_GITLAB_TARGET_KIND=session.get("target_kind", "issue"), TARGET_REPO=repo,
                ISSUE_NUMBER=str(session["issue"]), AGENT_TYPE=envelope["persona"],
                ADP_TOKEN_MODE="gitlab_project", GIT_TERMINAL_PROMPT="0", GIT_ASKPASS="/bin/false")
     helper = f"!python3 {Path(__file__).resolve()}"
@@ -54,8 +54,18 @@ def prepare(session, envelope, workspace, directory):
         return result.stdout.strip()
     Path(workspace).mkdir(parents=True, exist_ok=True)
     git("clone", "--", f"{instance}/{repo}.git", ".")
-    branch = f"agent/codex-issue-{session['issue']}-{envelope['message_id'][:8]}"
-    git("checkout", "-b", branch, f"origin/{session['default_branch']}")
+    review = session.get("review")
+    if review:
+        if envelope["persona"] != "agent-codex-reviewer" or review["number"] != envelope["source_ref"].get("pr"):
+            raise RuntimeError("GitLab review session mismatch")
+        branch = review["head_ref"]
+        git("check-ref-format", "--branch", branch)
+        git("checkout", "-B", branch, f"origin/{branch}")
+        if git("rev-parse", "HEAD") != review["expected_head_sha"]:
+            raise RuntimeError("GitLab MR changed before reviewer checkout")
+    else:
+        branch = f"agent/codex-issue-{session['issue']}-{envelope['message_id'][:8]}"
+        git("checkout", "-b", branch, f"origin/{session['default_branch']}")
     git("config", "user.name", "ADP Developer")
     git("config", "user.email", "adp-developer@noreply.invalid")
     return env

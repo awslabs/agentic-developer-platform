@@ -24,3 +24,23 @@ def test_cross_product_session_is_rejected_before_token_file_or_clone(tmp_path):
     with pytest.raises(RuntimeError, match="does not match"):
         prepare(session, envelope, tmp_path / "repo", tmp_path)
     assert list(tmp_path.iterdir()) == []
+
+
+def test_reviewer_checks_out_only_the_gateway_bound_mr_head(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    import subprocess
+
+    envelope = {"product_id": "product", "project_id": "project", "persona": "agent-codex-reviewer", "message_id": "run",
+                "source_ref": {"repo": "tenant/product/repo", "issue": 12, "pr": 12}}
+    session = {"instance": "https://adp.example/gitlab", "repository": "tenant/product/repo", "issue": 12,
+               "product_id": "product", "adp_project_id": "project", "project_id": 5, "token": "fixture",
+               "default_branch": "main", "target_kind": "merge_request", "persona": "agent-codex-reviewer",
+               "review": {"number": 12, "head_ref": "agent/codex-issue-3-run", "expected_head_sha": "a" * 40}}
+    commands = []
+    def run(args, **kwargs):
+        commands.append(args)
+        return SimpleNamespace(returncode=0, stdout="b" * 40 if "rev-parse" in args else "", stderr="")
+    monkeypatch.setattr(subprocess, "run", run)
+    with pytest.raises(RuntimeError, match="MR changed"):
+        prepare(session, envelope, tmp_path / 'repo', tmp_path)
+    assert any(args[-4:] == ['checkout', '-B', 'agent/codex-issue-3-run', 'origin/agent/codex-issue-3-run'] for args in commands)

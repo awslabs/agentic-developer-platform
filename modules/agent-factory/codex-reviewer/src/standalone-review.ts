@@ -1,3 +1,4 @@
+import { GitlabReviewClient } from "./gitlab-review.js";
 import { reviewOperation } from "./review-observer.js";
 /** PR mentions use the same review/fix/test loop as scheduled reviews. */
 import type { CodexPullRequestReviewEnvelope, CodexEngineReviewEnvelope } from './contracts.js';
@@ -18,8 +19,9 @@ export async function runStandaloneReview(
     const { runReadOnlyReview } = await import('./read-only-review.js');
     return runReadOnlyReview(envelope, runtime, supplied);
   }
-  const github = supplied?.github ?? new GitHubClient(envelope.repository,
-    runtime.getGitHubToken ?? (async () => runtime.githubToken));
+  const github = supplied?.github ?? (runtime.provider === "gitlab"
+    ? new GitlabReviewClient(envelope.repository, envelope.pull_request.number)
+    : new GitHubClient(envelope.repository, runtime.getGitHubToken ?? (async () => runtime.githubToken)));
   const expected = envelope.pull_request.expected_head_sha;
   const number = envelope.pull_request.number;
   const initial = await github.getPullRequest(number);
@@ -60,6 +62,7 @@ export async function runStandaloneReview(
       if (base.commit.sha !== review.reviewed_base_sha) return { state: 'repair', reason: 'PR base changed' };
       await github.commentOnce(number, `<!-- codex-review:${envelope.message_id}:${review.sha} -->`, review.body);
       if (!mergeEnabled()) { approved = true; return { state: 'blocked', reason: 'Merge explicitly disabled' }; }
+      if (runtime.provider === 'gitlab' && pr.mergeable !== true) return { state: 'blocked', reason: `GitLab merge requirements: ${pr.mergeable_state ?? 'checking'}` };
       mergeSha = await github.merge(number, review.sha);
       return { state: 'merged' };
     },

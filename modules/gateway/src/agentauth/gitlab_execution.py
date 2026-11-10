@@ -25,6 +25,7 @@ GITLAB_PERSONAS = frozenset(
         "agent-codex-architect",
         "agent-codex-product",
         "agent-codex-intent-refinement",
+        "agent-codex-reviewer",
     }
 )
 
@@ -87,6 +88,14 @@ async def admit_product(db, binding, subject: str, envelope: dict) -> tuple[str,
         "issue": issue,
         "persona": envelope["persona"],
     }
+    if source.get("pr") is not None:
+        from starlette.concurrency import run_in_threadpool
+
+        if envelope["persona"] != "agent-codex-reviewer" or type(source["pr"]) is not int or source["pr"] != issue:
+            raise BootstrapRefusedError("GitLab MR reviewer binding required")
+        context["review"] = await run_in_threadpool(review_target, context, source["pr"])
+        source["sha"] = context["review"]["expected_head_sha"]
+        context["target_kind"] = "merge_request"
     envelope["product_id"], envelope["project_id"] = product.id, relation.project_id
     context["personas"] = sorted(context["personas"])
     await db.commit()
@@ -159,9 +168,60 @@ def project_credential(context: dict) -> dict:
         "repository": context["repo"],
         "issue": context["issue"],
         "persona": context.get("persona", "agent-codex-developer"),
+        "target_kind": context.get("target_kind", "issue"),
+        **({"review": context["review"]} if "review" in context else {}),
         "default_branch": project["default_branch"],
         "product_id": context["product_id"],
         "adp_project_id": context["adp_project_id"],
         "token": value["token"],
         "expires_at": value["expires_at"],
+    }
+
+
+def review_target(context: dict, number: int) -> dict:
+    """Bind a human MR mention; only agent branches permit repair and merge."""
+    import re
+
+    import httpx
+
+    credential = project_credential(context)
+    with httpx.Client(timeout=15, follow_redirects=False, trust_env=False) as client:
+        response = client.get(
+            f"{context['instance']}/api/v4/projects/{context['project_id']}/merge_requests/{number}",
+            headers={"PRIVATE-TOKEN": credential["token"]},
+        )
+    if response.status_code != 200:
+        raise BootstrapRefusedError("GitLab review target unavailable")
+    mr = response.json()
+    if (
+        mr.get("iid") != number
+        or mr.get("state") != "opened"
+        or any(mr.get(key) != context["project_id"] for key in ("project_id", "source_project_id", "target_project_id"))
+        or not isinstance(mr.get("source_branch"), str)
+        or not mr["source_branch"]
+        or not re.fullmatch(r"[a-f0-9]{40}", mr.get("sha", ""))
+        or not mr.get("target_branch")
+    ):
+        raise BootstrapRefusedError("GitLab review requires an open same-project MR")
+    read_only = {}
+    if not re.fullmatch(r"agent/(?:codex-)?issue-[1-9][0-9]*(?:-[A-Za-z0-9._-]+)?", mr["source_branch"]):
+        from urllib.parse import quote
+
+        with httpx.Client(timeout=15, follow_redirects=False, trust_env=False) as client:
+            response = client.get(
+                f"{context['instance']}/api/v4/projects/{context['project_id']}/repository/branches/{quote(mr['target_branch'], safe='')}",
+                headers={"PRIVATE-TOKEN": credential["token"]},
+            )
+        branch = response.json() if response.status_code == 200 else {}
+        sha = branch.get("commit", {}).get("id", "")
+        if branch.get("name") != mr["target_branch"] or not re.fullmatch(r"[a-f0-9]{40}", sha):
+            raise BootstrapRefusedError("GitLab review base unavailable")
+        read_only = {"review_only": {"base_sha": sha, "merged": False, "merge_sha": None}}
+    return {
+        **read_only,
+        "number": number,
+        "head_ref": mr["source_branch"],
+        "base_ref": mr["target_branch"],
+        "expected_head_sha": mr["sha"],
+        "html_url": f"{context['instance']}/{context['repo']}/-/merge_requests/{number}",
     }

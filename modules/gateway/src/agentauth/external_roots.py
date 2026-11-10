@@ -181,6 +181,7 @@ def provision_root(
         event_table = os.environ.get("WEBHOOK_EVENTS_TABLE")
         if not event_table:
             raise BootstrapRefusedError("GitLab Activity storage unavailable")
+        target_kind = "merge_requests" if gitlab_context.get("target_kind") == "merge_request" else "issues"
         event = {
             "event_id": invocation,
             "arrived_at": envelope["arrived_at"],
@@ -194,7 +195,7 @@ def provision_root(
             "repo": repo,
             "issue_number": gitlab_context["issue"],
             "topic": f"{repo}#{gitlab_context['issue']}",
-            "source_url": f"{gitlab_context['instance']}/{repo}/-/issues/{gitlab_context['issue']}",
+            "source_url": f"{gitlab_context['instance']}/{repo}/-/{target_kind}/{gitlab_context['issue']}",
             "correlation_id": invocation,
             "root_human_id": human_id,
             "is_human_rooted": True,

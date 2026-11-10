@@ -141,3 +141,36 @@ test('review-only parser refuses forged human context and preserves the ordinary
   const raw = structuredClone(s.raw); raw.payload.review_only = false;
   assert.throws(() => parseEnvelope(JSON.stringify(raw)), /not an agent issue branch/);
 });
+
+test('GitLab human branch review publishes findings as a note without granting approval or merging', async t => {
+  const s = await fixture(t);
+  const previousEnv = { ...process.env }, previousFetch = globalThis.fetch;
+  t.after(() => { process.env = previousEnv; globalThis.fetch = previousFetch; });
+  Object.assign(process.env, { TARGET_REPO: 'aws-e/adp', ADP_GITLAB_INSTANCE: 'https://adp.example/gitlab',
+    ADP_GITLAB_PROJECT_ID: '5', ADP_GITLAB_TOKEN_FILE: join(s.workspace, 'token') });
+  await writeFile(join(s.workspace, 'token'), 'fixture');
+  const pr = { ...s.pr, state: 'open', merged: false, merge_commit_sha: null };
+  const envelope = { ...s.envelope, pull_request: { ...s.envelope.pull_request,
+    review_only: { base_sha: pr.base.sha, merged: false, merge_sha: null } } };
+  let writes = 0;
+  globalThis.fetch = async (url, init) => {
+    const path = new URL(String(url)).pathname;
+    assert.equal(init?.redirect, 'error');
+    if (init?.method === 'POST') {
+      writes++; assert.ok(path.endsWith('/merge_requests/8172/notes'));
+      const body = JSON.parse(String(init.body)).body;
+      assert.match(body, /does not grant GitLab approval or merge/);
+      return Response.json({ id: 19, body });
+    }
+    assert.equal(init?.method, 'GET');
+    return Response.json({ iid: 8172, project_id: 5, source_project_id: 5, target_project_id: 5,
+      sha: s.head, source_branch: pr.head.ref, target_branch: pr.base.ref, state: 'opened' });
+  };
+  const result = await runReadOnlyReview(envelope, { ...s.runtime, provider: 'gitlab', githubToken: '' }, {
+    github: { getPullRequest: async () => pr }, review: async () => verdict,
+  });
+  assert.equal(result.status, 'read_only_reviewed');
+  if (result.status === 'read_only_reviewed') assert.equal(result.submission.state, 'COMMENTED');
+  assert.equal(writes, 1);
+  assert.equal(await s.git('rev-parse', 'HEAD'), s.head);
+});

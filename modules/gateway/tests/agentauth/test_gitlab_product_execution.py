@@ -183,3 +183,63 @@ async def test_product_root_reaches_model_with_human_budget_and_revocation(produ
     assert sent[0]["status"] == 403
     assert consumed == []
     assert model_context._protected_run_binding is None
+
+
+@pytest.mark.parametrize("product_root", ["agent-codex-reviewer"], indirect=True)
+async def test_mr_admission_binds_protected_revision_and_activity(product_root, root_client, store, monkeypatch):
+    document, table = product_root
+    document["envelope"]["source_ref"]["pr"] = 12
+    bound = {
+        "number": 12,
+        "head_ref": "agent/codex-issue-3-run",
+        "base_ref": "main",
+        "expected_head_sha": "a" * 40,
+        "html_url": "https://gitlab.example/group/repo/-/merge_requests/12",
+    }
+    monkeypatch.setattr("src.agentauth.gitlab_execution.review_target", lambda context, number: bound)
+    response = await post(root_client, document)
+    assert response.status_code == 200, response.text
+    assert response.json()["envelope"]["source_ref"]["sha"] == "a" * 40
+    assert table.scan()["Items"][0]["source_url"] == bound["html_url"]
+    execution = store._read("TENANT#tenant", "EXEC#root-a")
+    assert json.loads(execution["gitlab_binding"]["S"])["review"] == bound
+
+
+def test_live_mr_binding_rejects_foreign_projects_and_selects_read_only_for_human_branches(monkeypatch):
+    import httpx
+
+    from src.agentauth import gitlab_execution as module
+
+    context = {"instance": "https://gitlab.example", "project_id": 7, "repo": "group/repo"}
+    mr = {
+        "iid": 12,
+        "project_id": 7,
+        "source_project_id": 7,
+        "target_project_id": 7,
+        "source_branch": "agent/codex-issue-3-run",
+        "target_branch": "release/one",
+        "sha": "a" * 40,
+        "state": "opened",
+    }
+    calls = []
+
+    def transport(request):
+        calls.append(str(request.url))
+        assert request.headers["PRIVATE-TOKEN"] == "fixture"
+        if "/repository/branches/" in str(request.url):
+            return httpx.Response(200, json={"name": "release/one", "commit": {"id": "b" * 40}})
+        return httpx.Response(200, json=mr)
+
+    client = httpx.Client
+    monkeypatch.setattr(module, "project_credential", lambda c: {"token": "fixture"})
+    monkeypatch.setattr(httpx, "Client", lambda **kwargs: client(transport=httpx.MockTransport(transport), **kwargs))
+    assert module.review_target(context, 12)["expected_head_sha"] == "a" * 40
+    mr["source_project_id"] = 8
+    with pytest.raises(BootstrapRefusedError):
+        module.review_target(context, 12)
+    mr.update(source_project_id=7, source_branch="human/repair")
+    assert module.review_target(context, 12)["review_only"] == {"base_sha": "b" * 40, "merged": False, "merge_sha": None}
+    assert calls[-1].endswith("/repository/branches/release%2Fone")
+    mr["state"] = "closed"
+    with pytest.raises(BootstrapRefusedError):
+        module.review_target(context, 12)

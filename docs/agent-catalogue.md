@@ -81,7 +81,7 @@ not grant permission to deploy, merge, change credentials or act outside the tas
 |---|---|---|
 | Codex Developer | Native Codex workspace; shell, file reads/edits, repository-wide search via shell, Git, `gh`, tests and network access. | Commits/pushes the assigned branch and opens a ready PR. Completion verifies the published PR matches the clean local commit. No automatic merge. |
 | Codex Architect | Same native workspace/tool access as Codex Developer, with architect rules and its own selected model. Can enumerate tracked files, run inventory/search scripts, inspect build/deployment dependencies and write design documents. | Publishes a ready design PR containing a Markdown artifact, plus the requested implementation backlog. The adapter verifies PR/commit/document delivery; exhaustive semantic coverage still requires review. Tool access alone does not authorize implementing or deploying the proposed system. |
-| Codex Reviewer | Native Codex workspace/shell and local file tools. SDK network access and built-in web search are disabled; the host performs authorized GitHub operations. | PR workflow can inspect, repair, test and merge under existing review/merge requirements. Issue-only review remains read-only. |
+| Codex Reviewer | Native Codex workspace/shell and local file tools. SDK network access and built-in web search are disabled; the host performs authorized repository-provider operations. | PR workflow can inspect, repair, test and merge under existing review/merge requirements. Issue-only review remains read-only. |
 | Codex Product, PM, Intent Refinement (GitHub) | Shared report adapter. Model tools are `repository_files` (directory pages) and `repository_file` (file ranges); no native shell, search, editing or general network tools. | Host publishes reports. PM can dispatch eligible work through its host contract. Capabilities are checked by the host; these are not general-purpose workspace agents. |
 | Claude Developer, Architect, Product, PM, Operations, Reviewer, AI-DLC and automatic Intent Refinement | Shared Claude worker: Bash, Read, Write, Edit, Glob, Grep, WebSearch, WebFetch and Skill. Git/`gh` and other installed CLIs are available through Bash. | Persona/task rules define permitted actions. Knowledge tools are conditional on knowledge-layer configuration; the Task tool is conditional on AI-DLC configuration. Credential mode and policy can restrict actual operations. |
 | Malware Analysis, Superplane Operator, Superplane Researcher | Same shared Claude worker tools, plus installed domain skills/CLIs and configured integrations. | Domain capabilities depend on the installation and credentials; a persona name does not guarantee cloud or service access. |
@@ -206,7 +206,9 @@ Edits, bot echoes and merge request events do not trigger this issue workflow.
 All runs retain Product, Project and human attribution in Agent Activity, with
 progress comments, transcripts and a terminal result appropriate to the persona.
 Planning reports complete without creating an implementation merge request.
-Reviewer, PM delegation and Operations require their additional GitLab execution
+Reviewer supports human issue/MR mentions: agent branches use the existing review/fix/test controller and native merge requirements; other same-project branches receive read-only source reviews. Verdicts are published as GitLab notes, not formal GitLab approvals. Cross-project MRs are refused.
+
+PM delegation and Operations require their additional GitLab execution
 adapters before they can be enabled.
 
 ## Label triggers

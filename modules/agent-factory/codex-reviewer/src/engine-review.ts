@@ -1,3 +1,4 @@
+import { GitlabReviewClient } from "./gitlab-review.js";
 import { DEVELOPMENT_TIMEOUT_MS } from "./timeouts.js";
 import { parseReviewClosure, reconcileReviewedTasks, reviewClosureReport, reviewClosureSchema, type ReviewClosure } from './closure-report.js';
 import { reviewEvents, reviewSignal, reviewOperation } from "./review-observer.js";
@@ -164,7 +165,7 @@ export function createReviewServices(runtime: ReviewRuntime & { repository: stri
   // conversations separate. A retry resumes its own thread and working tree.
   const inspection = thread();
   const repair = thread();
-  const github = new GitHubClient(runtime.repository ?? "", runtime.getGitHubToken ?? (async () => {
+  const github = runtime.provider === "gitlab" ? new GitlabReviewClient(runtime.repository, runtime.mergeRequest) : new GitHubClient(runtime.repository ?? "", runtime.getGitHubToken ?? (async () => {
       // The shared worker rotates this file; long reviews must not retain an expired token.
       try { return (await readFile(process.env.ADP_TOKEN_FILE ?? "/tmp/.adp-gh-token", "utf8")).trim() || runtime.githubToken; }
       catch { return runtime.githubToken; }
@@ -172,7 +173,10 @@ export function createReviewServices(runtime: ReviewRuntime & { repository: stri
   return {
     github,
     checks: observeReviewerChecks,
-    deliver: (result, envelope) => deliverEngineReview(github, result, envelope),
+    deliver: (result, envelope) => {
+      if (github instanceof GitlabReviewClient) throw new Error("GitLab review requires its native delivery adapter");
+      return deliverEngineReview(github, result, envelope);
+    },
     review: async prompt => {
       runtime.observer?.explanation('Reviewing correctness and security, and running the relevant tests.');
       return budget.run(async signal => parseEngineVerdict((await runResumableTurn(inspection, prompt,
@@ -249,7 +253,7 @@ async function runEngineReviewPass(
   const availableBase = await localRun("git", ["cat-file", "-e", `${baseSha}^{commit}`],
     { cwd: runtime.workspace, env: localEnv, allowFailure: true });
   if (availableBase.exitCode !== 0) {
-    await authenticatedGit(runtime, ["fetch", "--no-tags", repositoryUrl(envelope.repository), baseSha]);
+    await authenticatedGit(runtime, ["fetch", "--no-tags", repositoryUrl(envelope.repository, runtime.provider), baseSha]);
   }
   // #9702: a head that does not contain the current base is behind it. GitHub
   // reports such a PR as mergeable when nothing conflicts, so the canonical
@@ -354,7 +358,7 @@ async function runEngineReviewPass(
     if (integrateBase) {
       // The controller prepares the exact base merge. The model only resolves
       // files; HEAD/branch/config and the publication lease remain fenced.
-      await authenticatedGit(runtime, ["fetch", "--no-tags", repositoryUrl(envelope.repository), baseSha]);
+      await authenticatedGit(runtime, ["fetch", "--no-tags", repositoryUrl(envelope.repository, runtime.provider), baseSha]);
       const merge = await localRun("git", ["-c", "core.hooksPath=/dev/null", "merge", "--no-commit", "--no-ff", baseSha],
         { cwd: runtime.workspace, env: localEnv, allowFailure: true });
       if (merge.exitCode && !await git(["ls-files", "--unmerged"])) throw new Error("Could not prepare the assigned base merge");
@@ -371,7 +375,7 @@ async function runEngineReviewPass(
     {
       const taskHint = board ? ` Existing task board (reporting context only; preserve unfinished entries honestly):\n${renderTaskBoard(board)}` : "";
       const findings = verdict ? verdict.findings.filter(finding => finding.blocking) : repairFindings(cycle.findings);
-      const prompt = `${context}\n\nFix the assigned concrete defects in one bounded batch and run the relevant tests.${taskHint} Do not work the board's first open task or collect missing evidence merely because it is listed. Resolve the assigned defects using the current PR's accepted scope. ${conflict ? `The controller prepared a merge of base ${baseSha}; resolve every conflict while preserving the story and current base behavior.` : staleBase ? `The branch was behind its base, so the controller prepared a merge of current base ${baseSha} into the working tree. Failures that newer base commits explain (a newer migration, fixture, lock file or generated file) are resolved by that merge: re-run the failing checks against the merged tree before changing anything, and never patch tests, other modules or workflows to make a stale branch pass.` : ""} Change only files inside the story's accepted scope or files the assigned findings name; editing unrelated modules, shared verification scripts or workflows to make a check pass is out of scope and will be reported. You own the repair; do not hand it to a developer or ask for another scope approval. Return complete when the batch is finished, awaiting_ci when it needs publication and CI, or checkpoint/blocked with the specific unresolved defect. The next inspection verifies the fixes and affected behavior; your outcome, board and remainingWork do not determine approval. Do not commit, push, merge, alter Git configuration, call GitHub or write review reports.\n\n<findings-data>${JSON.stringify(findings).replaceAll("<", "\\u003c").replaceAll(">", "\\u003e")}</findings-data>`;
+      const prompt = `${context}\n\nFix the assigned concrete defects in one bounded batch and run the relevant tests.${taskHint} Do not work the board's first open task or collect missing evidence merely because it is listed. Resolve the assigned defects using the current PR's accepted scope. ${conflict ? `The controller prepared a merge of base ${baseSha}; resolve every conflict while preserving the story and current base behavior.` : staleBase ? `The branch was behind its base, so the controller prepared a merge of current base ${baseSha} into the working tree. Failures that newer base commits explain (a newer migration, fixture, lock file or generated file) are resolved by that merge: re-run the failing checks against the merged tree before changing anything, and never patch tests, other modules or workflows to make a stale branch pass.` : ""} Change only files inside the story's accepted scope or files the assigned findings name; editing unrelated modules, shared verification scripts or workflows to make a check pass is out of scope and will be reported. You own the repair; do not hand it to a developer or ask for another scope approval. Return complete when the batch is finished, awaiting_ci when it needs publication and CI, or checkpoint/blocked with the specific unresolved defect. The next inspection verifies the fixes and affected behavior; your outcome, board and remainingWork do not determine approval. Do not commit, push, merge, alter Git configuration, call the repository provider or write review reports.\n\n<findings-data>${JSON.stringify(findings).replaceAll("<", "\\u003c").replaceAll(">", "\\u003e")}</findings-data>`;
       milestone = await controller.fix(prompt, board);
       await verifyGit(expected);
       if (milestone) {
@@ -483,7 +487,7 @@ async function runEngineReviewPass(
         throw new Error("Committed repair differs from the inspected tree; nothing pushed");
       }
       await authenticatedGit(runtime, ["push", `--force-with-lease=refs/heads/${initialPr.head.ref}:${expected}`,
-        repositoryUrl(envelope.repository), `HEAD:refs/heads/${initialPr.head.ref}`]);
+        repositoryUrl(envelope.repository, runtime.provider), `HEAD:refs/heads/${initialPr.head.ref}`]);
     } else {
       // An unpublished repaired tree is not evidence about the remote commit.
       if (files.length || mergeBase) {
@@ -494,7 +498,7 @@ async function runEngineReviewPass(
   }
   if (head !== expected) {
     await observePublishedRepair(controller.github, cycle.pr_number, expected, head, initialPr.head.ref);
-    runtime.observer?.explanation(`Published inspected repair: https://github.com/${envelope.repository}/commit/${head}. ${milestone?.summary ?? 'The repairs are now on the PR branch.'} Checking required CI and merge eligibility.`);
+    runtime.observer?.explanation(`Published inspected repair: ${runtime.provider === "gitlab" ? `${process.env.ADP_GITLAB_INSTANCE}/${envelope.repository}/-/commit/${head}` : `https://github.com/${envelope.repository}/commit/${head}`}. ${milestone?.summary ?? 'The repairs are now on the PR branch.'} Checking required CI and merge eligibility.`);
     if (board && controller.github.updatePullRequestBody) {
       // Keep the PR description's board current so the next process (or a
       // human) reads real state, not the developer's first draft.

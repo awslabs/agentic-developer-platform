@@ -43,3 +43,17 @@ def test_gitlab_native_utc_timestamp_spelling_is_supported():
     payload["object_attributes"]["created_at"] = "2026-11-09 21:00:00 UTC"
     value = _build_sqs_message(parse_event(payload), instance="https://adp.example/gitlab", payload=payload)
     assert value["arrived_at"] == "2026-11-09T21:00:00+00:00"
+
+
+def test_reviewer_mr_note_preserves_the_mr_target_without_enabling_other_personas():
+    payload = event()
+    payload.pop("issue")
+    payload["merge_request"] = {"iid": 8, "state": "opened"}
+    payload["object_attributes"].update(noteable_type="MergeRequest", note="@agent-codex-reviewer review this")
+    parsed = parse_event(payload)
+    assert parsed.is_actionable and parsed.merge_request_iid == 8
+    message = _build_sqs_message(parsed, instance="https://adp.example/gitlab", payload=payload)
+    assert message["source_ref"]["pr"] == 8
+    assert message["source_ref"]["issue"] == 8
+    payload["object_attributes"]["note"] = "@agent-codex-developer implement this"
+    assert not parse_event(payload).is_actionable

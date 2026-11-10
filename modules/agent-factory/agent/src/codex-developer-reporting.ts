@@ -152,7 +152,8 @@ export async function createCodexDeveloperReporter(context: DeveloperReportingCo
         const summary = closure ? renderClosureReport(closure) : result.summary;
         check.runRecord.closeReport(result.summary);
         explanation(summary);
-        metadata({ session_completed: true, usage: result.usage, num_turns: sequence, pr_url: result.prUrl, completion: (result as { completion?: string }).completion });
+        metadata({ session_completed: true, usage: result.usage, num_turns: sequence, pr_url: result.prUrl, completion: (result as { completion?: string }).completion,
+          ...(reviewer && context.provider === "gitlab" ? { review_result: (result as unknown as { review_result: unknown }).review_result, review_invocation: process.env.ADP_MESSAGE_ID } : {}) });
         live.transition(1, 'complete', reviewer ? 'Review completed' : result.prUrl ? (context.provider === 'gitlab' ? 'Merge request published' : 'Pull request published') : 'Branch checkpoint published');
         await live.finalizeSuccess({ details: publicDeveloperText(summary), prUrl: result.prUrl,
           artifacts: Number(process.env.CHECK_RUN_ID) > 0

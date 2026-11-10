@@ -84,6 +84,10 @@ def configure(config, output, activate=False):
         matches = [b for b in bindings if b.get("source") == "gitlab" and b.get("instance") == instance and b.get("project_id") == project_id]
         if len(matches) > 1 or matches and matches[0].get("product_id") != config["product_id"]:
             raise RuntimeError("Conflicting existing model root binding")
+        # Re-running setup preserves the separately reviewed persona registration.
+        # Persona changes use personas.py after the selected source is deployed.
+        if matches:
+            binding["personas"] = matches[0]["personas"]
         desired = [b for b in bindings if b not in matches] + [binding]
         if desired != bindings:
             if ssm.get_parameter(Name=parameter)["Parameter"]["Version"] != current["Version"]:
