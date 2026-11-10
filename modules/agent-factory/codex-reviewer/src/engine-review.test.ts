@@ -70,7 +70,13 @@ test("GitLab MR review repairs, publishes, checks the new pipeline and merges wi
   const tokenFile = join(state.directory, 'gitlab-token');
   await writeFile(tokenFile, 'fixture-project-token');
   Object.assign(process.env, { TARGET_REPO: 'org/repo', ADP_GITLAB_INSTANCE: 'https://gitlab.example',
-    ADP_GITLAB_PROJECT_ID: '5', ADP_GITLAB_TOKEN_FILE: tokenFile });
+    ADP_GITLAB_PROJECT_ID: '5', ADP_GITLAB_TOKEN_FILE: tokenFile,
+    // Match the shared GitLab checkout: the empty first helper clears inherited
+    // credentials before adding the project-scoped helper. Git requires every
+    // configured value to remain present, including the deliberate empty one.
+    GIT_CONFIG_COUNT: '3', GIT_CONFIG_KEY_0: 'credential.helper', GIT_CONFIG_VALUE_0: '',
+    GIT_CONFIG_KEY_1: 'credential.helper', GIT_CONFIG_VALUE_1: '!false',
+    GIT_CONFIG_KEY_2: 'credential.useHttpPath', GIT_CONFIG_VALUE_2: 'true' });
   await state.git('config', `url.${state.remote}.insteadOf`, 'https://gitlab.example/org/repo.git');
   let repairs = 0, inspections = 0, merges = 0, repairedPipelineReads = 0;
   const pipelineHeads: string[] = [];

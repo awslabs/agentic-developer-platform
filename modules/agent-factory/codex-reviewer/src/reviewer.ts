@@ -62,7 +62,7 @@ export async function authenticatedGit(runtime: ReviewRuntime, args: string[]) {
   if (runtime.provider === "gitlab") {
     const env = { ...childEnvironment() };
     for (const key of ["GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0", "GIT_CONFIG_KEY_1", "GIT_CONFIG_VALUE_1", "GIT_CONFIG_KEY_2", "GIT_CONFIG_VALUE_2", "ADP_GITLAB_INSTANCE", "TARGET_REPO", "ADP_GITLAB_TOKEN_FILE"]) {
-      if (process.env[key]) env[key] = process.env[key]!;
+      if (process.env[key] !== undefined) env[key] = process.env[key]!;
     }
     return reviewOperation(runtime.observer, () => run("git", args, { cwd: runtime.workspace, env, signal: runtime.observer?.control?.signal }));
   }
