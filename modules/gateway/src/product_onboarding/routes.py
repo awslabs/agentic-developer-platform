@@ -38,8 +38,8 @@ from src.products.routes import (
     KEY_PATTERN,
     ProductPatch,
     profile,
-    record_basic_source_edits,
     record_financial_edits,
+    record_source_field_edits,
     require_profile_admission,
     scoped_product,
     scoped_snapshots,
@@ -827,9 +827,17 @@ async def update_step(
             section = getattr(request.configuration, step_id).model_dump(mode="json", exclude_none=True)
             values_changed = project.configuration.get(step_id) != section
             project.configuration = {**project.configuration, step_id: section}
-            if step_id == "basic":
+            if step_id in ("basic", "advanced"):
                 values_changed = (
-                    record_basic_source_edits(project, product, previous_configuration, project.configuration, member.id, product.revision + 1)
+                    record_source_field_edits(
+                        project,
+                        product,
+                        previous_configuration,
+                        project.configuration,
+                        member.id,
+                        product.revision + 1,
+                        sections=(step_id,),
+                    )
                     or values_changed
                 )
             if step_id == "financials":

@@ -1,12 +1,12 @@
 ## The problem in plain terms
 
-The POC has working connector code but cannot yet demonstrate the remaining acceptance behavior. One oversized repair has repeatedly stalled.
+The optional connector needs reproducible installation, identity wiring and database isolation before the live POC can use it.
 
-**The fix in one line:** Make the five original S02 criteria executable against independently observed optional cell and database behavior.
+**The fix in one line:** Complete the existing module's installation handoff and independently check the five original S02 behaviors.
 
 ## Description
 
-Native issue: [9726](https://github.com/aws-e/adp/issues/9726). Bounded successor work for #9437 under [POC epic #8887](https://github.com/aws-e/adp/issues/8887). Delivery owner: the flow-assigned developer, with the requesting Codex coordinator owning integration and consolidated review findings. Completion means **merged implementation**. The existing operations owner runs live #8894; #9111/#9112 retain live acceptance.
+Native [#9726](https://github.com/aws-e/adp/issues/9726), successor work for #9437 under [#8887](https://github.com/aws-e/adp/issues/8887). Delivery owner: the flow-assigned developer; the requesting Codex coordinator integrates and reviews. Completion means **merged implementation**. Live deployment and S02 acceptance remain #8894/#9111/#9112.
 
 | Field | Value |
 |---|---|
@@ -16,50 +16,45 @@ Native issue: [9726](https://github.com/aws-e/adp/issues/9726). Bounded successo
 | Module IDs | Inherit existing DevLake POC mappings; coordinator resolves catalog gaps |
 | Feature IDs | Existing POC only; no new product scope |
 
-Original acceptance ownership stays with S01–S13. This slice contributes: S02-AC-01, S02-AC-02, S02-AC-03, S02-AC-04, S02-AC-05. The recovery index maps every outstanding predicate once; no original ID is retired.
+Contributes S02-AC-01/02/03/04/05. Original acceptance ownership and IDs remain unchanged.
+
+**Scope correction, 2026-11-10:** #9725 now supplies bounded Profile onboarding fixes. Its private transport/control service, cleanup migration and `/retire/sources/check` and `/retire/sources/credential` endpoints are excluded. This supersedes the November 9 “Owned Profile fixture transport” and “Protected cleanup route permissions” requirements. Do not implement, install or grant permissions for those discarded components here. Reuse existing fixtures and retirement operations. This change does not claim S02 or other live criteria passed.
 
 ## Impact analysis
 
-Existing connectors, campaign consumers and evidence boundaries change only as needed for this outcome. Missing evidence remains `not-run` or failed. Code tests use isolated transports; no cloud or provider mutation. Use the accepted flow budget; do not reset spend/attempts or request a new run for each small finding. No new framework, service, store, per-criterion workflow or dashboard.
+Preserve default-off installation, connector-only operation, separately optional collection, tenant/project/cell isolation, shared PostgreSQL with IAM-only authentication and verified TLS. Tests use controlled AWS/Kubernetes/database transports without infrastructure effects. Missing observations stay failed or not-run. No new service, database instance, registry, proxy, store or per-criterion workflow.
 
 ## Design
 
-Starting point: [#9439](https://github.com/aws-e/adp/pull/9439) at `70c47b059c1c3d357cfb810c24df7a83292cc67b` is unmerged; [#9605](https://github.com/aws-e/adp/pull/9605) is merged. Paths introduced by #9439 become available only after the foundation merge; do not assume they exist on current main.
-
-Reuse existing infrastructure/workload readers and default-off Terraform roots. Verify intended installation, actual tenant/project/cell isolation, durable restart, IAM token renewal with verified TLS and the disabled/connector-only/collection modes. Shared PostgreSQL is retained; password fallback is not acceptable. Authoritative DB/service readback must establish each result, including denied cross-cell routes. Do not provision new infrastructure for code tests or add another database instance.
-
-**Installation prerequisite found during recovery:** The inspected source creates `ConnectorCell`/`ConnectorPolicyRealm` only in tests; production routes consume existing registrations. Include a runnable, bounded operator setup procedure using the existing registry/schema and module-local deployment entry points, so S02 does not depend on undisclosed manual SQL. It must identify admitted cell/workload destinations and the three distinct IAM-only database users, detect an existing conflicting registration and read back the resulting identity. Reuse existing operator patterns; no new registry service or general provisioning framework. Controlled tests may supply registered rows, but their setup must correspond to this real procedure. The coordinator supplies actual private identities and executes authorized setup during the single live release.
-
-**Owned files / existing entry points** (related fixes allowed when needed for the stated behavior):
-
-The inspected installer also omits Terraform's required `gateway_api_url`, `gateway_api_arn` and `gateway_api_egress_cidrs`. The API role allows only GitHub/Jira pages, while the served providers call `resolve`, `jenkins-page` and `provider-page`. Reconcile private configuration, emitted Terraform variables and exact callback ARNs within this installation slice. Exercise enabled installation with controlled transports; prove the intended broker routes are admitted and unrelated routes refused. Keep both roots default-off and retain saved-plan review. These are existing installation defects, not a new deployment mechanism.
+Start from current main after #9725. Reuse merged foundation #9732, two-provider #9739 and existing module-local installer; #9439 and the discarded #9725 branch are historical. Implement only missing installation/observation behavior in these existing paths:
 
 - `modules/insights/poc/devlake/deploy_connectors.py`
-- `modules/connectors/devlake/infra/main.tf`
-- `modules/connectors/devlake/infra/tests/optional-root.tftest.hcl`
-- `modules/insights/poc/devlake/infrastructure_source.py`
-- `modules/insights/poc/devlake/shared_state_source.py`
-- `modules/insights/poc/devlake/workload_source.py`
-- `modules/insights/tests/devlake_poc/test_s02.py`
+- `modules/connectors/devlake/infra/main.tf` and `infra/tests/optional-root.tftest.hcl`
+- `modules/insights/poc/devlake/infrastructure_source.py`, `shared_state_source.py`, `workload_source.py`
 - `.github/workflows/devlake-poc-infrastructure-source.yml`
-- `modules/insights/poc/devlake/criterion_inventory.py`
-- `modules/insights/poc/devlake/verify_campaign.py`
-- `modules/insights/poc/devlake/source_reader.py`
+- `modules/insights/poc/devlake/criterion_inventory.py`, `verify_campaign.py`, `source_reader.py`
+- `modules/insights/tests/devlake_poc/test_s02.py`
 
-Reuse the existing receipt shape, `_pilot_pins`, scenario references, protected source workflows, artifact reader and `verify_campaign` pilot/closure consumers. Keep source, dispatch, definition and requirement revisions distinct. Fixed clocks/identities and external transport doubles may prove code behavior; they never earn a live result. Write a meaningful positive path before extending its negative matrix. A refused input, inventory row or helper unit test alone is not completed behavior.
+**Installation and identity:** Use the existing registry/schema and operator patterns to register the admitted cell/workload and three distinct IAM database users. Refuse conflicting registrations and independently read back tenant/project/cell/consumer identity. No undisclosed manual SQL. Fixture-created Project IDs must be registered after creation and before collection grants/jobs; use existing owned setup with bounded acknowledgement, refusing stale/foreign acknowledgement and timeout. Preserve durable ownership/cleanup and support delayed setup without per-run human edits or guessed IDs. This does not require the discarded #9725 control service.
 
-Prerequisites: [#9725](https://github.com/aws-e/adp/issues/9725) must merge before implementation; it supplies the preceding shared consumer revision. All acceptance owners and successors are listed in the recovery index. Source/definition bindings, registered target, protected connection and finalizer readiness remain coordinator-owned, unverified prerequisites for **live launch**, not code implementation.
+**Credentials:** POC publisher/installer/finalizer code invokes `adp-cred`, which sampled ARC runners lacked. Reconcile the execution context with existing supported credential adapters: inspect `modules/agent-factory/agent-worker-image/adp_cred/deployment.py`, `.github/workflows/chat-agent-deploy.yml` and `.github/actions/trusted-deployment/action.yml`. Add a bounded preflight for selected identity before effects and prove startup/refresh/wrong-identity refusal. Do not assume ARC inherits worker identity or add ambient-credential fallback. The coordinator supplies registered connection/account/role and grants; #9730 reuses this handoff for independent finalization.
+
+**Gateway and callback wiring:** The installer must pass required `gateway_api_url`, `gateway_api_arn`, `gateway_api_egress_cidrs`; admit only the served providers' required `resolve`, `jenkins-page`, `provider-page` callbacks alongside existing native routes. Configure `CONNECTOR_PROFILE_DISCOVERY_URL` and `CONNECTOR_PROFILE_DISCOVERY_CONSUMER`, master deployment flag, current tenant admission and registered service identity with `connector:profile:read`. Use existing Gateway configuration/rollout and service registration, preserve unrelated settings and read back actual wiring. Disabled/connector-only/collection modes must agree across Gateway and optional workloads. A healthy Go pod alone is insufficient. Restore only owned changes.
+
+**S02 observations:** Reuse existing infrastructure/workload readers to establish installed mode, tenant/project/cell isolation including denied cross-cell access, durable restart, IAM token renewal with TLS and disabled/connector-only/collection behavior. Persist observations using existing receipts and both pilot/closure consumers. Distinguish source, dispatch, definition and requirement revisions. A helper exception or inventory row alone cannot establish these behaviors.
+
+Code work can begin with controlled transports. Actual private identity, target/connection and source/definition/finalizer bindings remain coordinator-owned live prerequisites. #9725 supplies the corrected Gateway behavior, not a new campaign framework. The coordinator checks remaining original evidence gaps before live launch.
 
 ## Deployment
 
-No deployment in this story. Merge does not prove deployed behavior. Retain optional default-off connector infrastructure, separately optional collection, IAM-only PostgreSQL/TLS, tenant/project/cell isolation and existing cleanup/deletion gates. The coordinator serializes edits to shared consumers and hands merged revisions to one release/campaign after all required producers are ready. Existing operators own fixtures, recovery and final cleanup.
+No deployment in this story. Produce one runnable module-local setup/handoff for the existing single release in #8894; do not redeploy the platform or create a deployment per fixture. Keep saved-plan review, credential, IAM and deletion gates. Actual configuration and authority stay private. Existing operators own installation, failure recovery and cleanup. Code tests cannot establish live IAM/TLS or cluster behavior.
 
 ## Validation
 
 | ID | Action | Expected result | Evidence / phase / owner |
 |---|---|---|---|
-| AC-01 | Execute the mapped S02 operations against controlled database/AWS/Kubernetes transports, persist observations and consume them through pilot and closure. | Every listed predicate has an executable path with its actual assertion and valid result | Existing affected scenario/source/consumer tests, current revision; pre-merge developer/reviewer |
-| AC-02 | Extra permissive access, wrong cell identity, password fallback, invalid TLS or a missing restart/renewal observation causes failure or not-run. | The plausible wrong result is refused through the same entry point and consumers | Negative/regression tests, current revision; pre-merge developer/reviewer |
-| AC-03 | Reconcile coverage and handoff against the original mapping | Merged five-criterion source/consumer implementation; actual IAM/TLS and cluster proof are still required during the live campaign. No unrelated missing producer is claimed implemented or silently removed | Criterion inventory, AC-to-evidence PR table and required CI; coordinator/reviewer |
+| AC-01 | Execute the mapped S02 operations with controlled database/AWS/Kubernetes transports; persist observations and consume them through pilot and closure | Each S02 predicate has its actual observable assertion and valid result; setup/wiring uses current entry points | Existing S02/source/consumer tests; pre-merge developer/reviewer |
+| AC-02 | Exercise wrong cell/service identity, extra access, missing/delayed setup, password fallback, invalid TLS and absent restart/renewal observation | Wrong authority is refused; bounded delayed setup succeeds; missing proof stays failed or not-run | Focused negative/regression tests; pre-merge developer/reviewer |
+| AC-03 | Reconcile the five criteria and exact installation handoff | Reviewed merged implementation and bounded operator procedure; no dependency on discarded #9725 service/APIs; live proof remains required | PR AC evidence and handoff; coordinator/reviewer |
 
-Run affected existing tests under `modules/insights/tests/devlake_poc` and the listed scenario suites, plus required `DevLake POC / verify` and provider/Gateway checks when affected. The developer resolves all current-scope findings in the same PR. Handoff reports code pass/fail and live `not-run` separately. Use `Refs #9437`, never auto-close the umbrella or original live issues from a code merge.
+Run affected existing DevLake scenario/source/consumer tests and required Terraform/provider/Gateway checks. Resolve current-scope findings in the same PR; report code and live not-run separately. Use `Refs #9437`; a code merge cannot close original live acceptance.

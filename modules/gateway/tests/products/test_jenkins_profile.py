@@ -107,7 +107,7 @@ async def jenkins_source(test_client, db_session, source_member, monkeypatch):
     assert selected["connection_ref"] == selection["connection_ref"] and selected["capabilities"] == ["ci_job"]
     started = await test_client.post(root + "/onboarding-sessions", json={}, headers=mutation(2, "jenkins_session_123456"))
     assert started.status_code == 201, started.text
-    return {"root": root, "binding_id": binding_id, "session_id": started.json()["id"], "state": state, "credential": credential}
+    return {"root": root, "binding_id": binding_id, "session_id": started.json()["id"], "state": state, "credential": credential, "secrets": secrets}
 
 
 @pytest.fixture
@@ -176,7 +176,10 @@ async def go_profile_process(test_client, db_session, app, source_member, jenkin
             assert self.headers["Authorization"].startswith("AWS4-HMAC-SHA256 Credential=fixture-access/")
             assert self.headers["X-Amz-Security-Token"] == "fixture-session"
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-            assert set(body) == {"tenant_id", "product_id", "project_id", "operation_id", "attempt_id", "binding_id", "cursor", "limit"}
+            fields = {"tenant_id", "product_id", "project_id", "operation_id", "attempt_id", "binding_id", "cursor", "limit"}
+            if self.path.endswith("/provider-page"):
+                fields |= {"method", "path", "query"}
+            assert set(body) == fields
             state["callbacks"].append(self.path)
             result = asyncio.run_coroutine_threadsafe(gateway(self.path, body), loop).result(timeout=15)
             assert "private-sibling" not in result.text
@@ -378,3 +381,222 @@ async def test_jenkins_execution_limit_preserves_discovery_without_partial_proof
     assert operation.receipt["execution_status"] == "limit_exceeded" and operation.receipt["execution_pages"] == []
     response = await test_client.get(jenkins_source["root"] + f"/operations/{discovery['id']}/execution")
     assert response.status_code == 404 and "pages" not in response.text
+
+
+@pytest.mark.asyncio
+async def test_unbound_jenkins_picker_uses_authorized_credential_and_refuses_disabled_context(
+    test_client, db_session, jenkins_source, monkeypatch, app
+):
+    from src.product_onboarding import source_discovery
+    from src.products import source_routes
+
+    root = jenkins_source["root"]
+    binding_id = jenkins_source["binding_id"]
+    credential = jenkins_source["credential"]
+    app.dependency_overrides[source_routes.get_secrets_manager] = lambda: jenkins_source["secrets"]
+    current = await test_client.get(root)
+    assert current.status_code == 200
+    unlinked = await test_client.delete(root + "/bindings/" + binding_id, headers=mutation(current.json()["revision"], "picker_unlink_123456"))
+    assert unlinked.status_code == 200, unlinked.text
+    calls = []
+
+    def provider(request):
+        calls.append(request)
+        assert request.method == "GET" and request.url.path == "/jenkins/api/json"
+        assert request.headers["Authorization"].startswith("Basic ")
+        return httpx.Response(
+            200,
+            json={
+                "jobs": [
+                    {
+                        "name": "platform",
+                        "fullName": "platform",
+                        "_class": "com.cloudbees.hudson.plugins.folder.Folder",
+                        "jobs": [{"name": "build", "fullName": "platform/build", "_class": "hudson.model.FreeStyleProject"}],
+                    }
+                ]
+            },
+        )
+
+    client = httpx.AsyncClient
+    monkeypatch.setattr(source_discovery.httpx, "AsyncClient", lambda **kwargs: client(transport=httpx.MockTransport(provider), **kwargs))
+    selector = root + "/sources?connection_kind=credential&connection_id=" + credential.id
+    result = await test_client.get(selector)
+    assert result.status_code == 200, result.text
+    assert result.json()["items"][0]["coverage"] == "complete"
+    assert result.json()["items"][0]["resources"][0]["native_id"] == "platform/build"
+    assert len(calls) == 1
+    exact_bound = await test_client.get(selector + "&limit=1")
+    assert exact_bound.status_code == 200
+    assert exact_bound.json()["items"][0]["coverage"] == "complete"
+    assert exact_bound.json()["items"][0]["resources"][0]["native_id"] == "platform/build"
+    assert len(calls) == 2
+    from src.products.models import ConnectorModuleAdmission
+
+    admission = await db_session.get(ConnectorModuleAdmission, credential.org_id)
+    admission.enabled = False
+    await db_session.commit()
+    refused = await test_client.get(selector)
+    assert refused.status_code == 404 and len(calls) == 2
+
+
+@pytest.mark.asyncio
+async def test_unbound_argocd_picker_uses_authorized_credential_and_refuses_disabled_context(
+    test_client, db_session, jenkins_source, monkeypatch, app
+):
+    from src.product_onboarding import expanded_provider
+    from src.products import source_routes
+
+    credential = UserCredential(
+        org_id=jenkins_source["credential"].org_id,
+        user_id=jenkins_source["credential"].user_id,
+        service="argocd",
+        credential_type="bearer",
+        label="Controlled Argo CD",
+        secret_arn="argocd-fixture-only",
+    )
+    db_session.add(credential)
+    await db_session.commit()
+    secret = json.dumps({"url": "https://argo.example.test", "token": "fixture-only"})
+    secrets = Mock(current_version_id=Mock(return_value="fixture-version"), get_secret_at_version=Mock(return_value=(secret, "fixture-version")))
+    app.dependency_overrides[source_routes.get_secrets_manager] = lambda: secrets
+    calls = []
+    served = {"complete": True}
+
+    def provider(request):
+        calls.append(request)
+        assert request.method == "GET" and str(request.url) == "https://argo.example.test/api/v1/applications"
+        assert request.headers["Authorization"] == "Bearer fixture-only"
+        payload = {"items": [{"metadata": {"name": "release", "namespace": "default"}, "spec": {"project": "platform"}}]}
+        if served["complete"]:
+            payload["metadata"] = {"remainingItemCount": 0}
+        return httpx.Response(200, json=payload)
+
+    client = httpx.AsyncClient
+    monkeypatch.setattr(expanded_provider.httpx, "AsyncClient", lambda **kwargs: client(transport=httpx.MockTransport(provider), **kwargs))
+    selector = jenkins_source["root"] + "/sources?connection_kind=credential&connection_id=" + credential.id
+    result = await test_client.get(selector)
+    assert result.status_code == 200, result.text
+    assert result.json()["items"][0]["coverage"] == "complete"
+    assert result.json()["items"][0]["resources"][0]["namespace"] == "platform/default"
+    assert len(calls) == 1
+    assert secrets.current_version_id.call_count == 2
+    exact_bound = await test_client.get(selector + "&limit=1")
+    assert exact_bound.status_code == 200
+    assert exact_bound.json()["items"][0]["coverage"] == "complete"
+    assert exact_bound.json()["items"][0]["resources"][0]["native_id"] == "release"
+    assert len(calls) == 2
+    served["complete"] = False
+    incomplete = await test_client.get(selector)
+    assert incomplete.status_code == 200
+    assert incomplete.json()["items"][0]["coverage"] == "unavailable"
+    assert incomplete.json()["items"][0].get("resources") in (None, [])
+    served["complete"] = True
+    admission = await db_session.get(ConnectorModuleAdmission, credential.org_id)
+    admission.enabled = False
+    await db_session.commit()
+    refused = await test_client.get(selector)
+    assert refused.status_code == 404 and len(calls) == 3
+    assert secrets.current_version_id.call_count == 6
+
+
+@pytest.mark.asyncio
+async def test_argocd_picker_to_real_go_discovery_and_saved_profile(
+    test_client,
+    db_session,
+    app,
+    source_member,
+    jenkins_source,
+    go_profile_process,
+    monkeypatch,
+):
+    from src.product_onboarding import expanded_provider
+    from src.products import source_routes
+
+    source = jenkins_source
+    credential = UserCredential(
+        org_id=source_member.org_id,
+        user_id=source_member.user_id,
+        service="argocd",
+        credential_type="bearer",
+        label="Argo CD",
+        secret_arn="argo-fixture",
+    )
+    db_session.add(credential)
+    await db_session.commit()
+    material = json.dumps({"url": "https://argo.example.test", "token": "fixture-only"})
+    secrets = Mock(current_version_id=Mock(return_value="v1"), get_secret_at_version=Mock(return_value=(material, "v1")))
+    app.dependency_overrides[source_routes.get_secrets_manager] = lambda: secrets
+    monkeypatch.setattr("src.auth.vault_routes.get_secrets_manager", lambda: secrets)
+    application = {"metadata": {"name": "checkout", "namespace": "workloads"}, "spec": {"project": "team"}}
+    reads = []
+
+    def native(request):
+        reads.append(request)
+        assert request.headers["Authorization"] == "Bearer fixture-only"
+        if request.url.path == "/api/v1/applications":
+            return httpx.Response(200, json={"metadata": {}, "items": [application]})
+        assert request.url.path == "/api/v1/applications/checkout"
+        assert dict(request.url.params) == {"project": "team", "appNamespace": "workloads"}
+        return httpx.Response(200, json=application)
+
+    monkeypatch.setattr(
+        expanded_provider,
+        "httpx",
+        SimpleNamespace(
+            AsyncClient=lambda **kw: httpx.AsyncClient(transport=httpx.MockTransport(native), **kw),
+            HTTPError=httpx.HTTPError,
+        ),
+    )
+    listed = await test_client.get(
+        source["root"] + "/sources",
+        params={
+            "connection_kind": "credential",
+            "connection_id": credential.id,
+        },
+    )
+    assert listed.status_code == 200, listed.text
+    candidate = listed.json()["items"][0]["resources"][0]
+    assert (candidate["kind"], candidate["namespace"], candidate["native_id"]) == (
+        "deployment_application",
+        "team/workloads",
+        "checkout",
+    )
+    linked = await test_client.post(
+        source["root"] + "/bindings",
+        json={
+            **{key: candidate[key] for key in ("kind", "namespace", "native_id")},
+            "provider": "argocd",
+            "connection_ref": {"kind": "credential", "id": credential.id},
+        },
+        headers=mutation(2, "argocd_selected_bind_123456"),
+    )
+    assert linked.status_code == 201, linked.text
+    binding_id = linked.json()["id"]
+    verified = await test_client.post(source["root"] + f"/bindings/{binding_id}/verify", headers=mutation(3, "argocd_selected_verify_123456"))
+    assert verified.status_code == 202 and verified.json()["status"] == "succeeded", verified.text
+    result = await discover(test_client, {**source, "binding_id": binding_id}, "argocd_selected_discover_123456", revision=3)
+    assert result["coverage"] == "complete" and len(result["resources"]) == 1, result
+    assert result["resources"][0]["source_revision"] == candidate["source_revision"]
+    execution = await test_client.get(source["root"] + f"/operations/{result['id']}/execution")
+    assert execution.status_code == 200, execution.text
+    runtime = execution.json()["pages"][0]["runtime"]
+    assert runtime["provider_function"] == "github.com/apache/devlake/plugins/argocd/api.ADPListRemoteScopes"
+    assert runtime["executable_sha256"] == hashlib.sha256(Path(os.environ["DEVLAKE_CONNECTOR_BINARY"]).read_bytes()).hexdigest()
+    applied = await test_client.post(
+        source["root"] + f"/onboarding-sessions/{source['session_id']}/source-enrichment",
+        json={"operation_id": result["id"]},
+        headers=mutation(3, "argocd_selected_save_123456"),
+    )
+    assert applied.status_code == 200, applied.text
+    saved = await test_client.get(source["root"])
+    reference = saved.json()["configuration"]["advanced"]["deployments"][0]
+    assert reference["record_id"] == "checkout" and reference["record_type"] == "deployment_application"
+    assert reference["source_connection_id"] == credential.id and reference["record_revision"] == candidate["source_revision"]
+    assert len(reads) == 3  # Picker, verification, then the Go-dispatched provider read.
+    assert source["state"]["callbacks"] == [
+        "/internal/v1/profile-discovery/resolve",
+        "/internal/v1/profile-discovery/provider-page",
+        "/internal/v1/profile-discovery/resolve",
+    ]
+    assert not any(value in execution.text for value in ("fixture-only", "fixture-secret", "argo.example.test"))

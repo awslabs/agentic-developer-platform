@@ -4,13 +4,21 @@ The seven-provider implementation is merged in [#9605](https://github.com/aws-e/
 
 This recovery changes delivery units, not the POC's acceptance. Eight existing integrations plus the 36 explicitly assigned outstanding predicates cover all original 44. The requirement mapping remains in `docs/engineering-insights/devlake-poc/delivery-flow/acceptance-mapping.json`; source, definition, dispatch and requirement revisions remain distinct. No prior live result is created by this document or a code merge.
 
+## November 10 scope correction
+
+At the user's request, #9725 now completes three bounded product gaps: Jenkins/Argo source selection, manual advanced-field protection, and revocation during provider reads. Its [revised design](profile-discovery-evidence.md) replaces the eight-predicate campaign-integration contract. The original large branch is preserved; its private response-control service, cleanup APIs/migration and campaign harness are not required and must not be transferred into successor stories.
+
+The original predicate lists below remain lineage, not a claim that #9725 supplies every producer or accepts those criteria. Existing Go/Gateway tests supply code evidence only. Missing campaign integrations and live observations remain explicit under #9437 and the original #8894/#9111/#9112 acceptance owners; the inventory must continue to refuse missing evidence. Before live launch, the coordinator must reconcile the remaining evidence gaps against the original contract rather than treating this story's merge as readiness. No original criterion is retired and no new story is introduced here.
+
+#9726 consumes the normal Gateway and Go service contracts and existing fixture/retirement setup. It must not expect a private control service or the unmerged `/retire/sources/check` and `/retire/sources/credential` endpoints. Its [updated design](cell-iam-evidence.md) retains optional installation, IAM/TLS, service identity and mode wiring. #9729/#9730 continue to use existing recovery and cleanup entry points.
+
 ## Delivery order and ownership
 
 | Order | Native story | Bounded outcome | Original predicates contributed |
 |---|---|---|---|
 | 1 | [#9723](https://github.com/aws-e/adp/issues/9723) | Review and integrate the existing campaign foundation | Retain existing 8; no new criterion pass |
 | 2 | [#9724](https://github.com/aws-e/adp/issues/9724) | Qualify two-provider execution through the Go connector service | S10-AC-01 |
-| 3 | [#9725](https://github.com/aws-e/adp/issues/9725) | Connect Profile and discovery lifecycle observations to acceptance | S01-AC-02, S10-AC-02, S10-AC-03, S10-AC-04, S11-AC-01, S11-AC-02, S11-AC-03, S11-AC-04 |
+| 3 | [#9725](https://github.com/aws-e/adp/issues/9725) | Complete Jenkins/Argo Profile onboarding (code contribution; full evidence remains open) | S01-AC-02, S10-AC-02, S10-AC-03, S10-AC-04, S11-AC-01, S11-AC-02, S11-AC-03, S11-AC-04 |
 | 4 | [#9726](https://github.com/aws-e/adp/issues/9726) | Connect optional cell and IAM database observations to acceptance | S02-AC-01, S02-AC-02, S02-AC-03, S02-AC-04, S02-AC-05 |
 | 5 | [#9727](https://github.com/aws-e/adp/issues/9727) | Connect normalized collection and durable ingestion to acceptance | S03-AC-01, S03-AC-02, S03-AC-03, S04-AC-01, S04-AC-02, S04-AC-03 |
 | 6 | [#9728](https://github.com/aws-e/adp/issues/9728) | Connect lineage, result projections and current source policy to acceptance | S05-AC-01, S05-AC-02, S05-AC-03, S06-AC-01, S06-AC-02, S06-AC-03, S13-AC-01, S13-AC-02, S13-AC-03 |
@@ -22,7 +30,7 @@ The integrated branch also needs the five existing S14 criteria restored through
 | Existing provider supplement | Integration owner |
 |---|---|
 | S14-AC-01: seven-provider served discovery and stopped-Go behavior | #9724 |
-| S14-AC-02: provider authority, revocation and cursor negatives | #9725 |
+| S14-AC-02: provider authority, revocation and cursor negatives | #9725 supplies code regressions; full live evidence remains open |
 | S14-AC-03: normalized collection, original facts and raw lineage | #9727 |
 | S14-AC-04: tool qualification, ownership and cleanup | #9730 |
 | S14-AC-05: complete/current provider evidence through pilot and closure | #9728 |
@@ -31,7 +39,7 @@ The current combined baseline therefore has 8 implemented original integrations,
 
 The foundation story reuses the existing #9439 commits on `agent/issue-9723` in a replacement draft PR. Native PR bindings cannot cross issue identity, so #9439 remains the historical review reference rather than being reassigned. Its merge condition is reviewed reusable implementation with an honest readiness refusal for missing producers. It does not complete the #9437 umbrella. Reviewers retain all correctness findings on included code; only unfinished source integrations are assigned to successor stories. There is no blanket approval of the current 203-file diff.
 
-Each successor delivers source operation -> independent oracle -> protected artifact -> existing pilot and closure consumers, with a valid outcome and a plausible wrong result rejected. Reuse existing readers, runner, receipts and checkpoints. Shared observations can support several assertions. No new framework, service, secret store or workflow per criterion is required.
+The original campaign slices deliver source operation -> independent oracle -> protected artifact -> existing pilot and closure consumers. The November 10 #9725 revision is a bounded product-code exception, with full campaign coverage still open. Reuse existing readers, runner, receipts and checkpoints. Shared observations can support several assertions. No new framework, service, secret store or workflow per criterion is required.
 
 The code lane is sequential because these integrations share `verify_campaign.py`, `source_reader.py` and `criterion_inventory.py`. The coordinator prepares private environment bindings concurrently. Provider work #9449 remains passed. At most two activities run concurrently; independent preparation must not mutate shared campaign files. Each linked story lists actual files at the inspected revision and the merged prerequisite supplying them.
 

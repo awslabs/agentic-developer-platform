@@ -256,6 +256,8 @@ class RetentionTests(unittest.TestCase):
         artifact = campaign.record["artifacts"]["worker"]
         self.resource.setup_resources(collection_intent(artifact["repository_uri"] + "@" + artifact["digest"], campaign.account))
         self.resource.scope = campaign.finalize.get_registered("finalizer", allow_expired=True)[0]
+        # This CLI path uses the real clock; keep its accepted retention in force.
+        self.now = self.native.moment = datetime.datetime.now(datetime.timezone.utc)
         self.configure()
         campaign.campaign_id, campaign.source_revision = self.campaign_id, self.revision
         campaign.launch.update(campaign_id=self.campaign_id, revision=self.revision)

@@ -204,16 +204,23 @@ async def read_profile_provider_page(body: ProviderPageWork, request: Request, d
     credential = await db.get(UserCredential, work["connection_id"], populate_existing=True)
     if credential is None or credential.id != binding.credential_id or not isinstance((binding.observed or {}).get("credential_version"), str):
         _refuse()
-    secrets = get_secrets_manager()
-    personal_instance = None
-    if work["provider"] == "gitlab" and binding.namespace.startswith("user:"):
-        base, _, _ = await material(credential, secrets, expected_version=binding.observed["credential_version"])
-        personal_instance = base.removesuffix("/api/v4")
-        if not await gitlab_personal_identity(db, body.tenant_id, body.operation_id, binding.namespace, personal_instance):
-            _refuse()
-    data, headers, _ = await read(credential, secrets, method, path, query, payload, expected_version=binding.observed["credential_version"])
+    expected_version = binding.observed["credential_version"]
+    namespace = binding.namespace
+    # Revocation must be able to commit while the provider is responding.
+    # Keep only a detached credential until current authority is checked again.
+    db.expunge(credential)
     await db.rollback()
     db.expire_all()
+    secrets = get_secrets_manager()
+    personal_instance = None
+    if work["provider"] == "gitlab" and namespace.startswith("user:"):
+        base, _, _ = await material(credential, secrets, expected_version=expected_version)
+        personal_instance = base.removesuffix("/api/v4")
+        if not await gitlab_personal_identity(db, body.tenant_id, body.operation_id, namespace, personal_instance):
+            _refuse()
+        await db.rollback()
+        db.expire_all()
+    data, headers, _ = await read(credential, secrets, method, path, query, payload, expected_version=expected_version)
     current = await resolve_profile_discovery_work(
         ResolveProfileWork.model_validate(body.model_dump(exclude={"method", "path", "query", "body"})), request, db
     )
@@ -252,17 +259,21 @@ async def read_profile_jenkins_page(body: ResolveProfileWork, request: Request, 
         _refuse()
     pinned_selection = selection_pin(binding)
     credential = await db.get(UserCredential, work["connection_id"], populate_existing=True)
+    name = binding.native_id
+    expected_version = binding.observed["credential_version"]
+    # Do not hold the operation/binding locks across the external read.
+    db.expunge(credential)
+    await db.rollback()
+    db.expire_all()
     try:
         data, _ = await read_jenkins(
             credential,
             get_secrets_manager(),
-            name=binding.native_id,
-            expected_version=binding.observed["credential_version"],
+            name=name,
+            expected_version=expected_version,
         )
     except HTTPException:
         _refuse()
-    await db.rollback()
-    db.expire_all()
     if await resolve_profile_discovery_work(body, request, db) != work:
         _refuse()
     binding = await db.get(ProductSourceBinding, (body.tenant_id, body.binding_id), populate_existing=True)

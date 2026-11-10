@@ -930,14 +930,27 @@ async def validate_financial_targets(db: AsyncSession, financials: Financials | 
             raise HTTPException(422, detail={"code": "validation_error", "field": "financials.allocations.target_ref"})
 
 
-def record_basic_source_edits(project: Project, product: Product, previous: dict, updated: dict, actor_id: str, revision: int) -> bool:
-    old_basic = previous.get("basic") or {}
-    new_basic = updated.get("basic") or {}
+def record_source_field_edits(
+    project: Project,
+    product: Product,
+    previous: dict,
+    updated: dict,
+    actor_id: str,
+    revision: int,
+    *,
+    sections: tuple[str, ...] = ("basic", "advanced"),
+) -> bool:
     protected_paths = manually_confirmed_paths(project.provenance or [])
     changed = {
-        f"/configuration/basic/{field}"
-        for field in ("repositories", "trackers")
-        if old_basic.get(field) != new_basic.get(field) or (field in new_basic and f"/configuration/basic/{field}" not in protected_paths)
+        f"/configuration/{section}/{field}"
+        for section, fields in (
+            ("basic", ("repositories", "trackers")),
+            ("advanced", ("pipelines", "deployments")),
+        )
+        if section in sections
+        for field in fields
+        if (previous.get(section) or {}).get(field) != (updated.get(section) or {}).get(field)
+        or (field in (updated.get(section) or {}) and f"/configuration/{section}/{field}" not in protected_paths)
     }
     if not changed:
         return False
@@ -1796,7 +1809,7 @@ async def update_project(
     changed = {field: value for field, value in fields.items() if getattr(project, field) != value}
     if "configuration" in changed:
         record_financial_edits(project, product, project.configuration, changed["configuration"], member.id, expected_revision + 1)
-    if "configuration" in fields and record_basic_source_edits(
+    if "configuration" in fields and record_source_field_edits(
         project, product, project.configuration, fields["configuration"], member.id, expected_revision + 1
     ):
         changed["provenance"] = project.provenance

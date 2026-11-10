@@ -1,6 +1,7 @@
 """Read-only projections of authorized source connections and repository metadata."""
 
 import asyncio
+import hashlib
 import json
 import re
 from datetime import UTC, datetime
@@ -450,3 +451,98 @@ async def associated_records(db, actor, project, connection_id):
             }
         )
     return records
+
+
+async def connector_picker_resources(credential, secrets, *, limit):
+    """List a bounded native snapshot for one currently authorized credential."""
+    from src.product_onboarding import expanded_provider, jenkins
+
+    provider = credential.provider or credential.service
+    if provider not in ("jenkins", "argocd") or not 1 <= limit <= 100:
+        return [], "unavailable"
+    try:
+        if provider == "jenkins":
+            from src.internal.connector_source_broker import bounded_read
+
+            endpoint, auth, version = await jenkins.jenkins_credential(credential, secrets)
+            tree = "jobs[fullName,name,_class,jobs[fullName,name,_class]]"
+            async with httpx.AsyncClient(timeout=20, follow_redirects=False, trust_env=False) as client:
+                raw, _ = await bounded_read(client, endpoint + "/api/json", auth=auth, params={"tree": tree})
+            if len(raw) > 1024 * 1024:
+                raise ValueError()
+            payload = json.loads(raw)
+            jobs = payload["jobs"]
+            if not isinstance(jobs, list) or len(jobs) > limit:
+                raise ValueError()
+            records = []
+            for job in jobs:
+                if job.get("_class") == "com.cloudbees.hudson.plugins.folder.Folder":
+                    if not jenkins.full_name(job.get("fullName")) or job.get("name") != job["fullName"].rsplit("/", 1)[-1]:
+                        raise ValueError()
+                    nested = job["jobs"]
+                    if not isinstance(nested, list):
+                        raise ValueError()
+                    if any(item.get("fullName", "").rpartition("/")[0] != job["fullName"] for item in nested):
+                        raise ValueError()
+                    records.extend(nested)
+                else:
+                    records.append(job)
+            if len(records) > limit:
+                raise ValueError()
+            selected = []
+            for job in records:
+                name, native_id = job["name"], job["fullName"]
+                if (
+                    job["_class"] not in ("hudson.model.FreeStyleProject", "org.jenkinsci.plugins.workflow.job.WorkflowJob")
+                    or not jenkins.full_name(native_id)
+                    or name != native_id.rsplit("/", 1)[-1]
+                ):
+                    raise ValueError()
+                selected.append(("ci_job", native_id.rpartition("/")[0] or "/", native_id, name, native_id))
+            if await asyncio.to_thread(secrets.current_version_id, credential.secret_arn) != version:
+                raise ValueError()
+        else:
+            payload, _, _ = await expanded_provider.read(credential, secrets, "GET", "applications", {}, None)
+            metadata = payload.get("metadata")
+            if (
+                not isinstance(metadata, dict)
+                or metadata.get("continue") not in (None, "")
+                or metadata.get("remainingItemCount") not in (None, 0)
+                or type(metadata.get("remainingItemCount")) not in (int, type(None))
+            ):
+                raise ValueError()
+            records = payload["items"]
+            if not isinstance(records, list) or len(records) > limit:
+                raise ValueError()
+            selected = []
+            for app in records:
+                metadata, spec = app["metadata"], app["spec"]
+                name, namespace, project = metadata["name"], metadata["namespace"], spec["project"]
+                if not all(safe_native(value) for value in (name, namespace, project)):
+                    raise ValueError()
+                selected.append(("deployment_application", project + "/" + namespace, name, name, None))
+        if len({(kind, namespace, native_id) for kind, namespace, native_id, _, _ in selected}) != len(selected):
+            raise ValueError()
+        observed_at = utcnow().isoformat().replace("+00:00", "Z")
+        resources = []
+        for kind, namespace, native_id, name, full_name in selected:
+            if not all(safe_native(value) for value in (namespace, native_id, name)):
+                raise ValueError()
+            fields = (kind, namespace, native_id, name) + ((full_name,) if full_name else ())
+            resource = {
+                "kind": kind,
+                "namespace": namespace,
+                "native_id": native_id,
+                "name": safe_name(name),
+                "observed_at": observed_at,
+                "source_revision": "observation-sha256:" + hashlib.sha256("\0".join(fields).encode()).hexdigest(),
+                "provenance": "observation_only",
+            }
+            if full_name:
+                resource["full_name"] = full_name
+            if resource["name"] != name:
+                raise ValueError()
+            resources.append(resource)
+        return resources, "complete"
+    except (HTTPException, httpx.HTTPError, KeyError, TypeError, ValueError, AttributeError):
+        return [], "unavailable"

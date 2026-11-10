@@ -903,7 +903,7 @@ async def test_profile_jira_boards_page_never_reads_unadmitted_shared_work(
 
 @pytest.mark.asyncio
 async def test_gitlab_personal_discovery_requires_current_verified_instance_identity(
-    test_client, db_session, profile_discovery_work, source_member, monkeypatch
+    test_client, app, db_session, db_session_factory, profile_discovery_work, source_member, monkeypatch
 ):
     from src.product_onboarding import expanded_provider
 
@@ -932,13 +932,28 @@ async def test_gitlab_personal_discovery_requires_current_verified_instance_iden
     await db_session.commit()
 
     calls = []
+    request_sessions = []
+    revoke_identity = False
+
+    async def tracked_db():
+        async with db_session_factory() as session:
+            request_sessions.append(session)
+            yield session
+
+    app.dependency_overrides[profile_authority.get_db] = tracked_db
 
     async def material(_credential, _secrets, *, expected_version):
         assert expected_version == "fixture-version"
         return "https://gitlab.example.test/api/v4", "fixture-only", "fixture-version"
 
     async def read(*args, **kwargs):
+        assert not request_sessions[-1].in_transaction()
         calls.append(args)
+        if revoke_identity:
+            async with db_session_factory() as other_session:
+                current = await other_session.get(UserIdentity, identity.id)
+                current.verified_at = None
+                await other_session.commit()
         return [], {}, "fixture-version"
 
     monkeypatch.setattr("src.auth.vault_routes.get_secrets_manager", lambda: object())
@@ -977,10 +992,12 @@ async def test_gitlab_personal_discovery_requires_current_verified_instance_iden
     assert allowed.status_code == 200 and allowed.json()["work"]["namespace"] == "user:77", allowed.text
     assert len(calls) == 1
 
-    identity.verified_at = None
-    await db_session.commit()
+    revoke_identity = True
+    late_revoked = await test_client.post(endpoint, json=request)
+    assert late_revoked.status_code == 404 and len(calls) == 2
+    assert "data" not in late_revoked.json()
     revoked = await test_client.post(endpoint, json=request)
-    assert revoked.status_code == 404 and len(calls) == 1
+    assert revoked.status_code == 404 and len(calls) == 2
 
     credential.credential_type = "basic_auth"
     operation.request = {
@@ -991,7 +1008,7 @@ async def test_gitlab_personal_discovery_requires_current_verified_instance_iden
     }
     await db_session.commit()
     ineligible = await test_client.post("/internal/v1/profile-discovery/resolve", json=fixture["body"])
-    assert ineligible.status_code == 404 and len(calls) == 1
+    assert ineligible.status_code == 404 and len(calls) == 2
 
 
 @pytest.mark.asyncio
@@ -1098,3 +1115,103 @@ async def test_revocation_during_provider_read_discards_late_profile_page(test_c
     readback = await test_client.get(f"/v1/products/{operation.product_id}/projects/{operation.project_id}/operations/{operation.id}")
     assert readback.status_code == 200, readback.text
     assert readback.json()["coverage"] == "denied" and not readback.json().get("resources")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("denial", ["late_revoked", "operation", "project", "workload", "binding", "generation", "namespace", "revoked", "disabled"])
+async def test_jenkins_page_rechecks_independent_revocation_after_native_read(
+    test_client,
+    app,
+    db_session,
+    db_session_factory,
+    profile_discovery_work,
+    source_member,
+    monkeypatch,
+    denial,
+):
+    from src.product_onboarding import jenkins
+
+    fixture = profile_discovery_work
+    credential = UserCredential(
+        org_id=source_member.org_id,
+        user_id=source_member.user_id,
+        service="jenkins",
+        credential_type="basic_auth",
+        label="Controlled Jenkins",
+        secret_arn="fixture-only",
+    )
+    db_session.add(credential)
+    await db_session.flush()
+    binding = fixture["binding"]
+    binding.installation_id = None
+    binding.credential_id = credential.id
+    binding.provider = "jenkins"
+    binding.kind = "ci_job"
+    binding.namespace = "team space"
+    binding.native_id = "team space/api"
+    binding.observed = {**binding.observed, "credential_version": "fixture-version"}
+    operation = fixture["operation"]
+    revision = hashlib.sha256(json.dumps([str(value) for value in connection_fence(credential)], separators=(",", ":")).encode()).hexdigest()
+    operation.request = {**operation.request, "connection_fences": [revision]}
+    await db_session.commit()
+    tenant_id, binding_id, operation_id = source_member.org_id, binding.id, operation.id
+
+    request_sessions = []
+    original_db = app.dependency_overrides[profile_authority.get_db]
+
+    async def tracked_db():
+        async with db_session_factory() as session:
+            request_sessions.append(session)
+            yield session
+
+    app.dependency_overrides[profile_authority.get_db] = tracked_db
+    calls = []
+    revoke = False
+
+    async def read_jenkins(*args, **kwargs):
+        assert not request_sessions[-1].in_transaction()
+        assert kwargs == {"name": "team space/api", "expected_version": "fixture-version"}
+        calls.append(kwargs["name"])
+        if revoke:
+            async with db_session_factory() as other_session:
+                current = await other_session.get(ProductSourceBinding, (tenant_id, binding_id))
+                current.status = "revoked"
+                await other_session.commit()
+        return {"fullName": "team space/api", "name": "api"}, "fixture-version"
+
+    monkeypatch.setattr(jenkins, "read_jenkins", read_jenkins)
+    monkeypatch.setattr("src.auth.vault_routes.get_secrets_manager", lambda: object())
+    try:
+        allowed = await test_client.post("/internal/v1/profile-discovery/jenkins-page", json=fixture["body"])
+        assert allowed.status_code == 200, allowed.text
+        assert allowed.json()["data"]["jobs"][0]["fullName"] == "team space/api"
+        body = dict(fixture["body"])
+        if denial == "late_revoked":
+            revoke = True
+        elif denial in ("operation", "project", "binding"):
+            body[{"operation": "operation_id", "project": "project_id", "binding": "binding_id"}[denial]] = "foreign"
+        elif denial == "workload":
+            service = fixture["identity"]["service"]
+            fixture["identity"]["service"] = service.model_copy(update={"agent_registry_id": "foreign-worker"})
+        elif denial == "generation":
+            binding.generation += 1
+        elif denial == "namespace":
+            binding.namespace = "another-folder"
+        elif denial == "revoked":
+            binding.status = "revoked"
+        else:
+            monkeypatch.setenv("FEATURE_DEVLAKE_CONNECTORS_ENABLED", "false")
+        await db_session.commit()
+        refused = await test_client.post("/internal/v1/profile-discovery/jenkins-page", json=body)
+        assert refused.status_code == 404 and len(calls) == (2 if denial == "late_revoked" else 1)
+        assert "team space/api" not in refused.text
+    finally:
+        app.dependency_overrides[profile_authority.get_db] = original_db
+
+    if denial in ("late_revoked", "revoked"):
+        async with db_session_factory() as other_session:
+            current = await other_session.get(ProductSourceBinding, (tenant_id, binding_id))
+            assert current.status == "revoked"
+    if denial in ("late_revoked", "revoked", "generation", "disabled"):
+        readback = await test_client.get(f"/v1/products/{operation.product_id}/projects/{operation.project_id}/operations/{operation_id}")
+        assert readback.status_code == 200 and readback.json()["coverage"] == "denied"

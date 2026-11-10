@@ -872,3 +872,68 @@ async def test_connector_resume_uses_bound_checkpoint_after_restart(test_client,
     assert calls[0] == (page, operation.request["connection_fences"], binding.generation)
     await db_session.refresh(operation)
     assert operation.receipt["consumed"] is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("writer", ["step", "project"])
+@pytest.mark.parametrize("provider,kind,field", [("jenkins", "ci_job", "pipelines"), ("argocd", "deployment_application", "deployments")])
+async def test_manual_advanced_clear_survives_selected_source_refresh(
+    test_client, db_session, source_member, monkeypatch, provider, kind, field, writer
+):
+    from src.product_onboarding.enrichment import source_changes
+    from src.products.models import Project
+    from tests.products.test_i08_api import mutation
+
+    root, session_id, _, _ = await setup_enrichment(test_client, db_session, source_member, monkeypatch)
+    project = await db_session.get(Project, (source_member.org_id, root.split("/")[5]))
+    binding = selection(provider, kind)
+    binding.tenant_id = source_member.org_id
+    binding.project_id = project.id
+    binding.credential_id = "registered-connection"
+    if provider == "jenkins":
+        binding.namespace, binding.native_id = "team", "team/api"
+    else:
+        binding.namespace, binding.native_id = "team/ns", "api"
+    item = observed(kind, binding.namespace, binding.native_id)
+    if provider == "jenkins":
+        item["full_name"] = binding.native_id
+        item["source_revision"] = (
+            "observation-sha256:"
+            + hashlib.sha256("\x00".join((kind, item["namespace"], item["native_id"], item["name"], item["full_name"])).encode()).hexdigest()
+        )
+    monkeypatch.setattr("src.product_onboarding.enrichment.connection_access", AsyncMock(return_value=object()))
+    fact = await selected_source_fact(None, SimpleNamespace(org_id=source_member.org_id), binding, item, "complete")
+    assert fact is not None and fact["field_path"] == f"/configuration/advanced/{field}"
+    baseline, _, _, _ = source_changes({}, [], [fact])
+    assert baseline["advanced"][field] == [fact["value"]]
+
+    # Saving this step must not silently confirm fields in another step.
+    project.configuration = {**project.configuration, "basic": {"repositories": [], "trackers": []}}
+    await db_session.commit()
+
+    configuration = {"advanced": {field: []}}
+    if writer == "step":
+        saved = await test_client.put(
+            root + f"/onboarding-sessions/{session_id}/steps/advanced",
+            json={"action": "save", "configuration": configuration},
+            headers=mutation(2, f"selected_step_manual_{field}_123"),
+        )
+    else:
+        saved = await test_client.patch(
+            root + "/configuration", json={"configuration": configuration}, headers=mutation(2, f"selected_project_manual_{field}_123")
+        )
+    assert saved.status_code == 200, saved.text
+    await db_session.refresh(project)
+    assert project.configuration["advanced"][field] == []
+    proof = next(item for item in project.provenance if fact["field_path"] in item.get("paths", []))
+    assert proof["method"] == "manual" and proof["state"] == "accepted"
+    if writer == "step":
+        assert not any(
+            path.startswith("/configuration/basic/")
+            for proof in project.provenance
+            if proof.get("method") == "manual"
+            for path in proof.get("paths", [])
+        )
+    updated, _, conflicts, suggestions = source_changes(project.configuration, project.provenance, [fact])
+    assert updated == project.configuration and suggestions == []
+    assert conflicts == [{"field_path": fact["field_path"], "reason": "confirmed_or_changed"}]

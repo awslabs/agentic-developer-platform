@@ -55,18 +55,21 @@
       "S11-AC-04"
     ],
     "files": [
-      "modules/insights/poc/devlake/provider_profile_source.py",
-      "modules/insights/poc/devlake/provider_fixture_source.py",
-      "tests/e2e/product_onboarding/test_devlake_connectors.py",
-      "tests/e2e/product_onboarding/test_devlake_enrichment.py",
-      ".github/workflows/devlake-poc-provider-fixture-source.yml",
-      "modules/insights/poc/devlake/criterion_inventory.py",
-      "modules/insights/poc/devlake/verify_campaign.py",
-      "modules/insights/poc/devlake/source_reader.py"
+      "modules/gateway/src/product_onboarding/source_discovery.py",
+      "modules/gateway/src/products/source_routes.py",
+      "modules/gateway/src/products/routes.py",
+      "modules/gateway/src/product_onboarding/routes.py",
+      "modules/gateway/src/internal/profile_discovery_authority.py",
+      "modules/gateway/tests/products/test_jenkins_profile.py",
+      "modules/gateway/tests/products/test_devlake_enrichment.py",
+      "modules/gateway/tests/products/test_expanded_provider_gateway.py",
+      "modules/gateway/tests/products/test_profile_discovery_authority.py"
     ],
     "provider_supplements": [
       "S14-AC-02"
-    ]
+    ],
+    "completion_boundary": "Merged Jenkins/Argo Profile onboarding fixes and existing integration tests; revised 2026-11-10",
+    "criteria_status": "Original criteria retained as lineage only; complete campaign integrations and live acceptance are not delivered by this slice"
   },
   {
     "ordinal": 4,

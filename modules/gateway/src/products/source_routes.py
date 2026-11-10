@@ -503,6 +503,13 @@ async def list_sources(
             source.update(resources=resources, coverage=coverage)
             if continuation:
                 source["resource_cursor"] = continuation
+        elif source["provider"] in ("jenkins", "argocd") and connection_kind == "credential":
+            from src.product_onboarding.source_discovery import connector_picker_resources
+
+            if resource_cursor is not None:
+                raise HTTPException(400, detail={"code": "invalid_cursor"})
+            resources, coverage = await connector_picker_resources(connection, secrets_manager, limit=limit)
+            source.update(resources=resources, coverage=coverage)
         elif source["provider"] == "aws" and connection_kind == "credential":
             if resource_cursor is not None:
                 raise HTTPException(400, detail={"code": "invalid_cursor"})
