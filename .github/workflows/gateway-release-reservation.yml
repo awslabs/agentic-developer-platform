@@ -1,6 +1,14 @@
 name: Gateway Release Reservation
 on:
   workflow_dispatch:
+    inputs:
+      duration_minutes:
+        description: 'Bounded maintenance window; release early when work finishes.'
+        type: choice
+        default: '20'
+        options:
+          - '20'
+          - '45'
 concurrency:
   group: gateway-release-dev
   cancel-in-progress: false
@@ -11,13 +19,19 @@ jobs:
   reserve:
     if: github.ref == 'refs/heads/main'
     runs-on: arc-runner-org
-    timeout-minutes: 21
+    timeout-minutes: 46
     steps:
       - name: Reserve release lane for guarded external maintenance
+        env:
+          RESERVATION_MINUTES: ${{ inputs.duration_minutes || '20' }}
         run: |
+          case "$RESERVATION_MINUTES" in
+            20|45) ;;
+            *) echo 'Unsupported reservation duration' >&2; exit 1 ;;
+          esac
           echo 'Release lane reserved. No cloud identity or deployment commands run here.'
           echo 'Cancel this reservation after the guarded maintenance finishes.'
-          for minute in $(seq 1 20); do
+          for minute in $(seq 1 "$RESERVATION_MINUTES"); do
             sleep 60
-            echo "Release reservation minute $minute of 20"
+            echo "Release reservation minute $minute of $RESERVATION_MINUTES"
           done
