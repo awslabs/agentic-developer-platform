@@ -343,6 +343,10 @@ class SettledBootstrapRecoveryService(UnstartedBootstrapRecoveryService):
 
         from app.models.operation_approval import OperationApproval
         from app.models.operation_budget import OperationBudgetReservation
+        from app.services.settled_bootstrap_budget import (
+            CONFIRMATION_REASON,
+            confirmed_by_expired_decision,
+        )
 
         await super().before_decision(session, row, result)
         if result != "allowed-once":
@@ -385,21 +389,21 @@ class SettledBootstrapRecoveryService(UnstartedBootstrapRecoveryService):
             .with_for_update()
         )
         original = await session.get(OperationApproval, row.original_approval_id)
-        if (
-            budget is None
-            or budget.state != "retained"
-            or any(
-                getattr(budget, k) != getattr(original, k)
-                for k in (
-                    "max_resource_units",
-                    "max_runtime_seconds",
-                    "max_cost_micros",
-                )
+        if budget is None or any(
+            getattr(budget, k) != getattr(original, k)
+            for k in (
+                "max_resource_units",
+                "max_runtime_seconds",
+                "max_cost_micros",
             )
+        ):
+            raise ApprovalDenied("original retained budget differs from this decision")
+        if budget.state != "retained" and not await confirmed_by_expired_decision(
+            session, budget, row, datetime.now(UTC)
         ):
             raise ApprovalDenied("original retained budget differs from this decision")
         # The immutable settlement retains the old reason and unknown accounting.
         # Only the current reservation projection becomes executable again.
         budget.state = "confirmed"
-        budget.reason = "Fresh settled bootstrap decision " + row.reauthorization_id
+        budget.reason = CONFIRMATION_REASON + row.reauthorization_id
         budget.updated_at = datetime.now(UTC)

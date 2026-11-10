@@ -9,8 +9,6 @@ import pytest
 from fastapi import HTTPException
 from harness_jobs.execution import audit, record_intent
 from harness_jobs.execution_plan import admitted_steps, step_key
-from harness_jobs.leases import acquire
-from harness_jobs.store import _record
 from harness_jobs.identity import (
     OperationRefused,
     ResolvedPrincipal,
@@ -18,15 +16,14 @@ from harness_jobs.identity import (
     encode_payload,
     payload_digest,
 )
+from harness_jobs.leases import acquire
 from harness_jobs.recovery import sweep_scoped_expired_leases
+from harness_jobs.store import _record
 
+from app.routers.dispatch_recovery import call
 from app.services.operation_approvals import ApprovalDenied
 from app.services.provider_recovery import SettledBootstrapRecoveryService
-from app.routers.dispatch_recovery import call
 from tests.reauthorization_schema import migration
-from tests.test_provider_reauthorization_postgres import (
-    planning_recovery as planning_recovery,
-)
 from tests.test_dispatch_reauthorization_postgres import recovery as recovery
 from tests.test_lifecycle_api_postgres import (
     installation_postgres_url as installation_postgres_url,
@@ -34,17 +31,13 @@ from tests.test_lifecycle_api_postgres import (
 from tests.test_lifecycle_api_postgres import ledger as ledger
 from tests.test_lifecycle_api_postgres import lifecycle as lifecycle
 from tests.test_lifecycle_api_postgres import pytestmark  # noqa: F401
-
-
-@pytest.mark.parametrize(
-    "fault",
-    [None, "changed-closure", "changed-budget", "changed-assumption", "rejected"],
+from tests.test_provider_reauthorization_postgres import (
+    planning_recovery as planning_recovery,
 )
-@pytest.mark.parametrize("legacy_terms", [False, True])
-@pytest.mark.parametrize("same_cap", [False, True])
-@pytest.mark.parametrize("assumption", [False, True])
-async def test_distinct_approver_restores_only_reviewed_budget(
-    recovery, fault, legacy_terms, same_cap, assumption, monkeypatch
+
+
+async def prepare_settled_bootstrap(
+    recovery, monkeypatch, *, same_cap=False, assumption=False
 ):
     context, _, workspace_id, initial, _ = recovery
     source = _record(initial)
@@ -153,8 +146,7 @@ async def test_distinct_approver_restores_only_reviewed_budget(
         operation = dict(await db.fetchrow("SELECT * FROM harness_operations"))
         budget = dict(await db.fetchrow("SELECT * FROM operation_budget_reservations"))
         if assumption:
-            from harness_jobs import bootstrap_provenance_assumption
-            from harness_jobs import settled_bootstrap
+            from harness_jobs import bootstrap_provenance_assumption, settled_bootstrap
 
             closure = await settled_bootstrap.read(
                 db,
@@ -167,6 +159,28 @@ async def test_distinct_approver_restores_only_reviewed_budget(
                 "CLOSURE_SHA256",
                 settled_bootstrap.digest(closure),
             )
+    return context, workspace_id, operation, original, budget
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [None, "changed-closure", "changed-budget", "changed-assumption", "rejected"],
+)
+@pytest.mark.parametrize("legacy_terms", [False, True])
+@pytest.mark.parametrize("same_cap", [False, True])
+@pytest.mark.parametrize("assumption", [False, True])
+async def test_distinct_approver_restores_only_reviewed_budget(
+    recovery, fault, legacy_terms, same_cap, assumption, monkeypatch
+):
+    (
+        context,
+        workspace_id,
+        operation,
+        original,
+        budget,
+    ) = await prepare_settled_bootstrap(
+        recovery, monkeypatch, same_cap=same_cap, assumption=assumption
+    )
     service = SettledBootstrapRecoveryService(context.sessions, context.composition)
     key = str(uuid.uuid4())
     if legacy_terms:
@@ -282,6 +296,7 @@ async def test_distinct_approver_restores_only_reviewed_budget(
 
 def test_same_cap_terms_cannot_authorize_an_ordinary_unstarted_bootstrap():
     from types import SimpleNamespace
+
     from app.services.provider_recovery import UnstartedBootstrapRecoveryService
 
     terms = {
