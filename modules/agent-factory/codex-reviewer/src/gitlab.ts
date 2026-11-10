@@ -70,7 +70,7 @@ export async function publishedMergeRequest(branch: string, head: string | null,
     if (head !== null && mr.sha !== head || ready && (mr.draft || mr.work_in_progress) || base && mr.target_branch !== base) continue;
     const diffs = await gitlabApi<any[]>(`/merge_requests/${mr.iid}/diffs?per_page=100`);
     if (diffs.some(d => !/(?:^|\/)(?:adp-run-transcript|adp-run-report)\.md$/.test(d.new_path)
-        && !d.new_path.startsWith('.adp/tasks/'))) return { url: mr.web_url as string };
+        && !d.new_path.startsWith('.adp/tasks/'))) return { url: mr.web_url as string, files: diffs.map(d => ({ path: d.new_path as string })) };
   }
   return undefined;
 }

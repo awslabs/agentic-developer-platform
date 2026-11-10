@@ -353,7 +353,7 @@ class TestDispatchFence:
         messages = child_dispatch.sqs.receive_message(QueueUrl=child_dispatch.queue, MaxNumberOfMessages=10)["Messages"]
         assert len(messages) == 1
 
-    @pytest.mark.parametrize("kind", [AUTHORITY_REPLAN_REQUEST, AUTHORITY_PAID_DOMAIN_OPERATION, AUTHORITY_GITLAB_EVENT, UNKNOWN_KIND])
+    @pytest.mark.parametrize("kind", [AUTHORITY_REPLAN_REQUEST, AUTHORITY_PAID_DOMAIN_OPERATION, UNKNOWN_KIND])
     def test_unrecognized_kind_cannot_dispatch_and_publishes_nothing(self, store, child_dispatch, kind):
         """THE fence. Reverting the deny in `dispatch.prepare` fails exactly this test.
 
@@ -369,6 +369,13 @@ class TestDispatchFence:
         """
         _store_kind(store, child_dispatch.invocation, kind)
         with pytest.raises(BootstrapRefusedError, match="authority kind may not dispatch"):
+            human.send_child(child_dispatch)
+        assert not child_dispatch.sqs.receive_message(QueueUrl=child_dispatch.queue).get("Messages")
+
+    def test_gitlab_without_a_verified_product_child_cannot_publish(self, store, child_dispatch):
+        """GitLab is recognized, but generic dispatch cannot authorize its child."""
+        _store_kind(store, child_dispatch.invocation, AUTHORITY_GITLAB_EVENT)
+        with pytest.raises(BootstrapRefusedError, match="GitLab dispatch requires a verified Product child assignment"):
             human.send_child(child_dispatch)
         assert not child_dispatch.sqs.receive_message(QueueUrl=child_dispatch.queue).get("Messages")
 

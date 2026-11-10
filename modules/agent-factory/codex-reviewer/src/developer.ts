@@ -296,10 +296,10 @@ export async function runDeveloper(task: DeveloperTask, prepared = false, report
       signal: AbortSignal.any([AbortSignal.timeout(task.timeoutMs ?? 30 * 60 * 1000), ...control]),
     }, sink, persona.verify);
     const localHead = await verifyBranchState(git, branch);
-    const pr = await publishedPullRequest(workspace, task.repository, branch, localHead);
+    const pr = await publishedPullRequest(workspace, task.repository, branch, localHead, true, task.provider, task.baseBranch);
     if (!pr) throw new Error("No ready PR with substantive changes matches the final local commit");
-    const files = JSON.parse((await run("gh", ["pr", "view", pr.url, "--json", "files"], { cwd: workspace })).stdout);
-    const documents = files.files.filter((file: {path: string}) => /\.md$/i.test(file.path)
+    const files = pr.files ?? JSON.parse((await run("gh", ["pr", "view", pr.url, "--json", "files"], { cwd: workspace })).stdout).files;
+    const documents = files.filter((file: {path: string}) => /\.md$/i.test(file.path)
       && !/(?:^|\/)(?:adp-run-transcript|adp-run-report)\.md$/i.test(file.path));
     let hasDocument = false;
     for (const document of documents) {
@@ -464,7 +464,7 @@ async function branchIsPublished(git: (...args: string[]) => Promise<string>, br
   return (await git("ls-remote", "origin", `refs/heads/${branch}`)).split(/\s+/)[0] === head;
 }
 
-export async function publishedPullRequest(workspace: string, repository: string, branch: string, head: string | null, requireReady = true, provider?: string, base?: string) {
+export async function publishedPullRequest(workspace: string, repository: string, branch: string, head: string | null, requireReady = true, provider?: string, base?: string): Promise<{ url: string; files?: { path: string }[] } | undefined> {
   if (provider === "gitlab") return publishedMergeRequest(branch, head, requireReady, base);
   const prs = JSON.parse((await run("gh", ["pr", "list", "--repo", repository, "--head", branch,
     "--state", "open", "--json", "url,headRefOid,isDraft,baseRefName,changedFiles"], { cwd: workspace })).stdout);

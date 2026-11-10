@@ -484,6 +484,7 @@ class DispatchService:
             "actor_kind": {"S": "service"},
             "actor_user_id": {"S": f"agent:{caller.principal}"},
             "root_human_id": {"S": grant.authority.human_id},
+            "is_human_rooted": {"BOOL": True},
             "parent_invocation_id": {"S": caller.invocation_id},
             "correlation_id": {"S": grant.flow_id},
             # Issue #5365: Activity and live acceptance must observe the same

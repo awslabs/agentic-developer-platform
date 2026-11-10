@@ -20,7 +20,9 @@ from src.agentauth.policy import PolicyError
 from src.agentauth.run_credential import CREDENTIAL_KEY_ENV
 from src.agentauth.workload import VerifiedPod
 from src.products.models import ProjectRun
+from src.proxy.bedrock_principal import resolve_routing_principal
 from src.shared.models.organization import TeamMembership
+from src.shared.schemas.auth import TokenContext
 from tests.agentauth import test_gitlab_product_execution as fixtures
 from tests.agentauth.test_external_roots import post
 
@@ -93,6 +95,23 @@ async def test_pm_child_retains_authority_product_and_deduplicates_then_revokes(
         "human",
         "gitlab",
     )
+    # Model routing reads the persisted Activity row, not the queue envelope.
+    # The child must retain the trusted human-rooted flag at that actual seam.
+    monkeypatch.setattr("src.proxy.bedrock_principal.get_settings", lambda: SimpleNamespace(webhook_events_table=events.name, aws_region="us-east-1"))
+    worker = TokenContext(
+        user_id="child-worker",
+        org_id="__platform__",
+        team_id="__agents__",
+        department_id="",
+        account_type="service",
+        auth_source="iam",
+        scope="internal",
+        attributed_org_id="tenant",
+        expires_at=grant.expires_at,
+    )
+    routed, owner = await resolve_routing_principal(db_session, worker, agent_run_id=child_id)
+    assert (routed.user_id, routed.org_id, owner) == ("human", "tenant", "human")
+    assert worker.user_id == "child-worker" and worker.org_id == "__platform__"
     # Another request ID cannot create a second owner for this same child.
     with pytest.raises(PolicyError, match="reservation refused"):
         await dispatch_gitlab(runtime, body.model_copy(update={"request_id": "duplicate"}), credential, context)
