@@ -119,7 +119,7 @@ class Target:
         env.update(ADP_HOME=str(client_root), ADP_DEPLOYMENT="qualification",
                    ADP_LEGACY_CONFIG_DIR=str(legacy_root))
         cli = Path(self.config["cli"])
-        status, _ = run([str(cli), "deployment", "add", "qualification", "--url", self.base, "--json"], env=env)
+        status, _ = run(["bash", str(cli), "deployment", "add", "qualification", "--url", self.base, "--json"], env=env)
         if status:
             raise Unavailable("cli_deployment_setup")
         code = ("import sys,json;sys.path.insert(0,sys.argv[1]);"
@@ -198,7 +198,7 @@ class Target:
             "query": query, "limit": 20}, actor=actor)
 
     def cli_show(self, name, *, actor="owner"):
-        rc, output = run([self.config["cli"], "knowledge", "show",
+        rc, output = run(["bash", self.config["cli"], "knowledge", "show",
                           self.journal["products"][name]["asset"]["id"], "--json"],
                          env=self.environments[actor])
         return rc, json.loads(output)

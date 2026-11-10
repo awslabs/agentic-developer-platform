@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import shutil
 import sys
 from unittest.mock import patch
 
@@ -61,7 +62,7 @@ def test_real_resolver_keeps_same_gateway_test_login_out_of_operator_store(
     def actual_resolver(command, *, env, **kwargs):
         # Execute the real registry/legacy-adoption logic without a network CLI.
         with patch.dict(os.environ, env, clear=True):
-            if command[1:3] == ["deployment", "add"]:
+            if command[2:4] == ["deployment", "add"]:
                 resolver.add("qualification", target.base)
                 return 0, "{}"
             return 0, json.dumps(resolver.resolve().environment())
@@ -93,7 +94,7 @@ def test_auth_path_escape_is_rejected_before_operator_credentials_are_written(tm
         (client_root / "legacy-auth").symlink_to(operator, target_is_directory=True)
 
     def escaped_resolver(command, *, env, **kwargs):
-        if command[1:3] == ["deployment", "add"]:
+        if command[2:4] == ["deployment", "add"]:
             return 0, "{}"
         return 0, json.dumps({
             "BG_CONFIG_DIR": str(operator if escape == "resolver" else store),
@@ -109,3 +110,20 @@ def test_auth_path_escape_is_rejected_before_operator_credentials_are_written(tm
     assert (operator / "tokens.json").read_text() == "operator-session"
     assert (operator / "config.json").read_text() == "operator-config"
     assert not target.environments
+
+
+def test_checkout_cli_without_execute_permission_initializes_isolated_client(tmp_path):
+    source = HARNESS.parents[2] / "gateway" / "cli"
+    checkout = tmp_path / "checkout-cli"
+    shutil.copytree(source, checkout, ignore=shutil.ignore_patterns("__pycache__"))
+    cli = checkout / "adp"
+    cli.chmod(0o644)
+    target = make_target(tmp_path / "qualification")
+    target.config["cli"] = str(cli)
+
+    target.clients("owner")
+
+    root = Path(target.environments["owner"]["BG_CONFIG_DIR"])
+    assert root.is_relative_to(target.directory / "cli-owner")
+    assert json.loads((root / "tokens.json").read_text()) == target.sessions["owner"]
+    assert cli.stat().st_mode & 0o111 == 0
