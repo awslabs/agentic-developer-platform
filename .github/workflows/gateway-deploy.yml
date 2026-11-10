@@ -486,8 +486,7 @@ jobs:
           fi
 
           # --- Helper: read SSM param with fallback ---
-          # Snapshot exactly this step's configuration with <=10 names per API call.
-          # Missing parameters keep their existing defaults; read failures stop rendering.
+          # Batch SSM reads; missing values retain defaults, errors stop rendering.
           SSM_SNAPSHOT=$(mktemp)
           python3 "$RUNNER_TEMP/adp-gateway-control/batch-ssm.py" "$0" "$ENVIRONMENT" "$SSM_SNAPSHOT"
           source "$SSM_SNAPSHOT"
@@ -1076,8 +1075,7 @@ jobs:
             "${REGISTRY}/adp-gateway:${ADP_INPUT_3965067AD6}")
           echo "digest=${RELEASE_IMAGE##*@}" >> "$GITHUB_OUTPUT"
 
-          # Snapshot exactly this step's configuration with <=10 names per API call.
-          # Missing parameters keep their existing defaults; read failures stop rendering.
+          # Batch SSM reads; missing values retain defaults, errors stop rendering.
           SSM_SNAPSHOT=$(mktemp)
           python3 "$RUNNER_TEMP/adp-gateway-control/batch-ssm.py" "$0" "$ENVIRONMENT" "$SSM_SNAPSHOT" \
             --include-source platform/scripts/load-profile-connector-settings.sh
