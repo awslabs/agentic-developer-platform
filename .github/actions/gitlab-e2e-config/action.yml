@@ -56,6 +56,12 @@ runs:
           --name "/adp/${ENV}/gitlab/test-project-path" \
           --query "Parameter.Value" --output text)
 
+        # Product registration stores a mixed envelope. The existing unregistered
+        # synthetic fixture still uses its retained legacy token, never the JSON
+        # document or a protected Product credential.
+        GITLAB_WEBHOOK_SECRET=$(GITLAB_WEBHOOK_REGISTRY="$GITLAB_WEBHOOK_SECRET" \
+          python3 .github/scripts/gitlab_e2e_secret.py "$GITLAB_PROJECT_ID")
+
         # GitHub webhook endpoint (for regression tests)
         WEBHOOK_ENDPOINT=$(aws ssm get-parameter \
           --name "/adp/${ENV}/webhook-ingress/endpoint" \
