@@ -23,8 +23,8 @@ import sqlalchemy as sa
 
 from alembic import op
 
-revision = "187_sonnet55_pricing"
-down_revision = "186_join_campaign_smart"
+revision = "188_sonnet55_pricing"
+down_revision = "187_gitlab_flow_identity"
 branch_labels = None
 depends_on = None
 SNAPSHOT_VERSION = "2026-11-10.1"

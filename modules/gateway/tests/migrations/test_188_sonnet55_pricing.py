@@ -8,7 +8,7 @@ from pricing_policy import load_snapshot
 from tests.migrations.conftest_postgres import upgrade
 from tests.migrations.test_pricing_publication import adapter
 
-PATH = Path(__file__).parents[2] / "alembic/versions/187_sonnet55_pricing.py"
+PATH = Path(__file__).parents[2] / "alembic/versions/188_sonnet55_pricing.py"
 spec = importlib.util.spec_from_file_location("sonnet55_seed", PATH)
 migration = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(migration)
@@ -48,10 +48,10 @@ def test_seed_prices_the_published_rate_not_the_curated_default():
 def test_upgrade_preserves_existing_prices_and_repeated_seed_is_noop(pg_url, connect):
     import sqlalchemy as sa
 
-    upgrade(pg_url, "186_join_campaign_smart")
+    upgrade(pg_url, "187_gitlab_flow_identity")
     conn = connect()
     before = adapter.read_active(conn)
-    upgrade(pg_url, "187_sonnet55_pricing")
+    upgrade(pg_url, "188_sonnet55_pricing")
     after = adapter.read_active(conn)
     assert len(after.rows) == len(before.rows) + 49
     indexed = {r.variant_key: r for r in after.rows}
