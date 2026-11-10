@@ -3975,6 +3975,80 @@ class TestGitLabProviderDetection:
     still be deleted by the poison guard (regression guard for #2336).
     """
 
+    @pytest.fixture
+    def flow_envelope(self):
+        # dispatch_pass emits no GitHub installation for accepted GitLab work.
+        return {
+            **SAMPLE_GITLAB_ENVELOPE,
+            "channel": "orchestration",
+            "tenant_id": "tenant",
+            "product_id": "product",
+            "project_id": "adp-project",
+            "persona": "agent-codex-developer",
+            "source_ref": {
+                "provider": "gitlab",
+                "instance": "https://gitlab.example.test/gitlab",
+                "provider_repository_id": 5,
+                "repo": "tenant/product/repo",
+                "issue": 16,
+            },
+            "payload": {"provider": "gitlab"},
+            "orchestration": {"flow_id": "flow", "node_id": "node", "graph_address": "flow/story"},
+        }
+
+    @pytest.mark.parametrize("persona", ["agent-codex-developer", "agent-codex-reviewer"])
+    @pytest.mark.parametrize("payload", [{"provider": "gitlab"}, {}])
+    def test_flow_without_github_installation_reaches_gitlab_worker(self, flow_envelope, persona, payload, monkeypatch):
+        import entrypoint
+
+        flow_envelope.update(persona=persona, payload=payload)
+        if persona == "agent-codex-reviewer":
+            flow_envelope["source_ref"]["pr"] = 9
+        monkeypatch.setenv("QUEUE_URL", "https://sqs.us-east-1.amazonaws.com/123/q.fifo")
+        monkeypatch.setattr(entrypoint, "_receive_one_message", lambda *a: (json.dumps(flow_envelope), "receipt"))
+        worker = MagicMock(return_value=0)
+        monkeypatch.setattr(entrypoint, "_run_gitlab_developer", worker)
+        with patch.object(entrypoint, "_delete_message") as delete, patch.object(entrypoint, "mint_installation_token") as mint:
+            assert entrypoint.main() == 0
+        assert worker.call_args.args[0] == flow_envelope
+        delete.assert_not_called()
+        mint.assert_not_called()
+
+    @pytest.mark.parametrize("field", ["provider", "instance", "provider_repository_id", "repo", "issue"])
+    def test_flow_requires_qualified_project_identity(self, flow_envelope, field):
+        from entrypoint import parse_envelope
+
+        del flow_envelope["source_ref"][field]
+        with pytest.raises(ValueError, match=field):
+            parse_envelope(json.dumps(flow_envelope))
+
+    @pytest.mark.parametrize("field,value", [
+        ("instance", ""), ("repo", ""), ("provider_repository_id", 0),
+        ("provider_repository_id", "5"), ("provider_repository_id", True), ("issue", -1),
+    ])
+    def test_flow_rejects_invalid_project_identity(self, flow_envelope, field, value):
+        from entrypoint import parse_envelope
+
+        flow_envelope["source_ref"][field] = value
+        with pytest.raises(ValueError, match=field):
+            parse_envelope(json.dumps(flow_envelope))
+
+    @pytest.mark.parametrize("source,payload", [("gitlab", "github"), ("unknown", "unknown")])
+    def test_conflicting_or_unknown_provider_is_refused(self, flow_envelope, source, payload):
+        from entrypoint import parse_envelope
+
+        flow_envelope["source_ref"]["provider"] = source
+        flow_envelope["payload"]["provider"] = payload
+        with pytest.raises(ValueError, match="provider"):
+            parse_envelope(json.dumps(flow_envelope))
+
+    def test_github_still_requires_installation(self):
+        from entrypoint import parse_envelope
+
+        envelope = {**SAMPLE_ENVELOPE, "source_ref": {"repo": "tenant/repo", "issue": 16}}
+        with pytest.raises(ValueError, match="installation_id"):
+            parse_envelope(json.dumps(envelope))
+
     @patch("entrypoint._handle_gitlab_mention")
     @patch("entrypoint._receive_one_message")
     @patch("entrypoint._delete_message")

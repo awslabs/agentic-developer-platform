@@ -656,6 +656,18 @@ def _resolve_execution_token(
     return PatResolutionResult(token_mode="pat", token=pat_token, github_login=github_login)
 
 
+def envelope_provider(envelope: dict) -> str:
+    """Resolve qualified flow sources and legacy webhook provider markers."""
+    source_provider = envelope["source_ref"].get("provider")
+    payload_provider = (envelope.get("payload") or {}).get("provider")
+    if source_provider and payload_provider and source_provider != payload_provider:
+        raise ValueError("Envelope provider markers disagree")
+    provider = source_provider or payload_provider or "github"
+    if provider not in {"github", "gitlab"}:
+        raise ValueError("Unsupported envelope provider")
+    return provider
+
+
 def parse_envelope(raw: str) -> dict:
     """Step 1: Parse SQS envelope and extract required fields."""
     env = json.loads(raw)
@@ -664,9 +676,24 @@ def parse_envelope(raw: str) -> dict:
         if key not in env:
             raise ValueError(f"Envelope missing required field: {key}")
     src = env["source_ref"]
-    for key in ("installation_id", "repo", "issue"):
+    if not isinstance(src, dict):
+        raise ValueError("source_ref must be an object")
+    provider = envelope_provider(env)
+    required_source = ("repo", "issue") if provider == "gitlab" else ("installation_id", "repo", "issue")
+    for key in required_source:
         if key not in src:
             raise ValueError(f"source_ref missing required field: {key}")
+    if provider == "gitlab" and env.get("channel") == "orchestration":
+        # Engine assignments carry the accepted immutable project identity.
+        # Native legacy mentions still use their deployment-bound session path.
+        if src.get("provider") != "gitlab":
+            raise ValueError("GitLab flow requires a qualified source_ref provider")
+        for key in ("instance", "repo"):
+            if not isinstance(src.get(key), str) or not src[key].strip():
+                raise ValueError(f"GitLab source_ref requires {key}")
+        for key in ("provider_repository_id", "issue"):
+            if type(src.get(key)) is not int or src[key] < 1:
+                raise ValueError(f"GitLab source_ref requires a positive {key}")
     return env
 
 
@@ -1831,21 +1858,19 @@ def _main(*, task_heartbeat: VisibilityHeartbeat | None = None) -> int:
         (envelope.get("payload") or {}).get("pull_request"), dict
     )
     source = envelope["source_ref"]
-    installation_id = source["installation_id"]
     repo = source["repo"]
     issue = source["issue"]
     message_id = envelope.get("message_id", "")
     arrived_at = envelope.get("arrived_at", "")
     actor = envelope.get("actor", {})
 
-    # Issue #3436: Provider detection — route GitLab messages to the lightweight
-    # acknowledge path before the poison guard fires. GitLab envelopes always
-    # have installation_id=0 (no GitHub App) so the guard would delete them.
-    provider = (envelope.get("payload") or {}).get("provider", "")
+    # GitLab flow assignments have an immutable project identity, not a
+    # GitHub installation. Route them before reading GitHub-only fields.
+    provider = envelope_provider(envelope)
     if provider == "gitlab":
         logger.info(
             "GitLab provider detected (message_id=%s, repo=%s, issue=%s). "
-            "Routing to GitLab acknowledge path.",
+            "Routing to GitLab worker path.",
             message_id,
             repo,
             issue,
@@ -1857,6 +1882,8 @@ def _main(*, task_heartbeat: VisibilityHeartbeat | None = None) -> int:
         if envelope.get("product_id"):
             return _run_gitlab_developer(envelope, queue_url, region, receipt_handle, task_heartbeat)
         return _handle_gitlab_mention(envelope, queue_url, region, receipt_handle)
+
+    installation_id = source["installation_id"]
 
     # Issue #2336: Defense-in-depth — if installation_id is 0/None/"0", the
     # token-mint will 404 deterministically. Delete the poison message to
