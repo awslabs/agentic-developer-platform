@@ -772,6 +772,7 @@ def test_shared_release_queue_preserves_pending_deployments_without_overlap():
             assert concurrency.get("cancel-in-progress") is False, path.name
     assert {
         "gateway-deploy.yml",
+        "chat-agent-deploy.yml",
         "agent-worker-image.yml",
         "webhook-ingress-deploy.yml",
         "gateway-infra-apply.yml",
@@ -779,3 +780,36 @@ def test_shared_release_queue_preserves_pending_deployments_without_overlap():
         "gateway-release-reservation.yml",
         "shared-runtime-maintenance.yml",
     } <= found
+
+
+def test_chat_gateway_restart_uses_the_maintenance_reservation_queue():
+    chat, _ = load_workflow("chat-agent-deploy.yml")
+    reservation, _ = load_workflow("gateway-release-reservation.yml")
+    assert chat["concurrency"] == reservation["concurrency"]
+    # This publisher changes a shared Gateway dependency, even when its image
+    # is unchanged. A separate chat-only queue cannot protect a running cleanup.
+    deploy = REPO / "modules/agent-factory/agent/k8s/deploy-chat-scaledjob.sh"
+    assert "kubectl rollout restart deployment/bedrockgateway" in deploy.read_text()
+
+
+@pytest.mark.parametrize("duration,accepted", [("20", True), ("45", True), ("0", False), ("60", False), ("$(exit 0)", False)])
+def test_maintenance_reservation_has_a_bounded_runtime(tmp_path, duration, accepted):
+    config, triggers = load_workflow("gateway-release-reservation.yml")
+    options = triggers["workflow_dispatch"]["inputs"]["duration_minutes"]
+    assert options["default"] == "20" and options["options"] == ["20", "45"]
+    job = config["jobs"]["reserve"]
+    assert job["timeout-minutes"] > max(map(int, options["options"]))
+    assert job["timeout-minutes"] <= 46
+    assert config["permissions"] == {"contents": "read"}
+    sleeper = tmp_path / "sleep"
+    sleeper.write_text('#!/bin/sh\nprintf \'%s\\n\' "$1" >> "$SLEEP_CALLS"\n')
+    sleeper.chmod(0o755)
+    calls = tmp_path / "calls"
+    result = subprocess.run(
+        ["bash", "-e", "-c", job["steps"][0]["run"]],
+        capture_output=True,
+        text=True,
+        env={**os.environ, "PATH": str(tmp_path) + os.pathsep + os.environ["PATH"], "RESERVATION_MINUTES": duration, "SLEEP_CALLS": str(calls)},
+    )
+    assert (result.returncode == 0) is accepted
+    assert (calls.read_text().splitlines() if calls.exists() else []) == (["60"] * int(duration) if accepted else [])
