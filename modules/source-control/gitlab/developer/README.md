@@ -1,4 +1,4 @@
-# Product GitLab developer
+# Product GitLab agents
 
 A new issue or issue comment mentioning `@agent-codex-developer` starts the
 shared native Codex worker. It reads the issue, implements the task, runs the
@@ -59,3 +59,54 @@ Tokens expire after 30 days. Setup refuses to silently rotate an existing token
 within a day of expiry: rotation changes the registered bot identity and must be
 scheduled between active runs, with the same source-managed registration and
 offboarding checks. A revoked or expired credential fails closed.
+
+
+## Select Codex personas
+
+All native Codex personas use the same worker image, protected Product identity,
+model access and global/Product Activity screens. After deploying compatible
+source, select the personas allowed for an existing registration:
+
+```sh
+python3 personas.py --config CONFIG --expected-version VERSION --output EVIDENCE \
+  --personas agent-codex-developer agent-codex-architect agent-codex-product \
+  agent-codex-intent-refinement agent-codex-reviewer agent-codex-pm
+```
+
+`VERSION` is the current version of the existing model-root SSM parameter.
+The selection replaces only this Product repository's persona list, preserving
+credentials, repository identity and unrelated roots. Reconcile the generated
+`gateway-model-root-bindings.json` with the complete original gateway inputs,
+reload the SSM-derived gateway configuration and verify all serving replicas
+before sending mentions. Re-running `configure.py` preserves this selection.
+
+| Mention | GitLab behavior |
+| --- | --- |
+| `@agent-codex-developer` | Implements an issue and publishes a tested, ready MR. |
+| `@agent-codex-architect` | Produces a design MR and can create linked stories when requested. |
+| `@agent-codex-product` | Publishes requirements and acceptance criteria on the issue. |
+| `@agent-codex-intent-refinement` | Refines intent and records unresolved questions on the issue. |
+| `@agent-codex-reviewer` | Accepts human MR-note mentions; human branches receive read-only review, while recognized agent branches use the shared review/fix/test/merge controls. |
+| `@agent-codex-pm` | Delegates eligible linked children to Codex Developer and records invocation receipts. |
+| `@agent-codex-operations` | Repairs and verifies CI within a separately registered, expiring scope. |
+
+Reviewer notes are agent findings, not formal GitLab approvals. Native CI,
+permissions and approval requirements still control merges.
+
+PM rechecks current team membership, parent links, dependencies and existing MRs
+before dispatch. A root can delegate at most four children, with two concurrent
+children and one generation; children cannot delegate further. Delivery-flow
+stories retain their accepted graph assignment. GitLab Free dependencies use a
+native related-issue link plus `<!-- adp-blocked-by:ISSUE_IID -->` in the child
+body. Missing links and open blockers prevent dispatch. Existing native Premium
+blocking relationships are also read.
+
+To enable Operations, add `agent-codex-operations` to the selection and an
+`operations` object to the private config: exact `issue`, target `ref`, approved
+`base_sha`, allowed file `paths`, `retry_job_ids`, required `acceptance_jobs`,
+`allow_merge` and a timezone-qualified `expires_at` within the next 24 hours.
+The deployment owns this scope; issue text cannot grant it. Operations can only
+retry explicitly listed failed jobs and cannot inject deployment variables or
+create arbitrary pipelines. Merging requires both the registered permission and
+native GitLab checks. Completion requires the named jobs to pass on the actual
+target commit; this is CI evidence, not independent cloud-deployment verification.
