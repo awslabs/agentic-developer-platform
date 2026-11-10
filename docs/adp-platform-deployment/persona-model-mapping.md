@@ -51,10 +51,10 @@ so a `/model sonnet55` choice resolves identically on each path. Claude Code's o
 spelling `claude-sonnet-5-5` resolves to the same profile, which is what keeps a
 Dev Box or Kiro Crew model choice from answering 403 `model_not_allowed`.
 
-Bedrock account availability was verified on 10 November 2026 in account
-`608380991969`, `us-east-1`: both `global.anthropic.claude-sonnet-5-5` and
-`us.anthropic.claude-sonnet-5-5` are system-defined inference profiles reporting
-`ACTIVE`. Only the global profile is registered; no alias resolves to the US form,
+Bedrock account availability was verified on 10 November 2026 in the platform's
+integration-test account, `us-east-1`: both `global.anthropic.claude-sonnet-5-5`
+and `us.anthropic.claude-sonnet-5-5` are system-defined inference profiles
+reporting `ACTIVE`. Only the global profile is registered; no alias resolves to the US form,
 matching the convention for the other Sonnet entries.
 
 Registration does not change persona defaults, Smart Endpoint tier targets, prices

@@ -223,8 +223,8 @@ PLATFORM_MODEL_CATALOGUE: tuple[CatalogueModel, ...] = (
     ),
     # --- Sonnet family ---
     # Account availability (global + us. inference profiles, both ACTIVE)
-    # verified 2026-11-10 in account 608380991969, us-east-1; membership is
-    # not invocation proof, same as the opus55 entry above.
+    # verified 2026-11-10 in the integration-test account, us-east-1;
+    # membership is not invocation proof, same as the opus55 entry above.
     CatalogueModel(
         canonical_model_id="global.anthropic.claude-sonnet-5-5",
         model_family="Sonnet",

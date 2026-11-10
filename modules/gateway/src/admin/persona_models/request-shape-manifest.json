@@ -7,12 +7,12 @@
   "models": {
     "us.anthropic.claude-opus-5": "10c23d9adb546d334b4950164a92b9218f8fd26e460dcfb50e0030f70ef8960a",
     "global.anthropic.claude-opus-5-5": "3c48306cf1b63fe250f9ec42b66c6acd204aaac1985dd2903247ffdfa597fd0c",
-    "global.anthropic.claude-sonnet-5-5": "75af25a11e630a6128ed9f2d00d74054e7344f411440b283160c4989ed23c1c6",
     "global.anthropic.claude-opus-5": "4926f699880e688888ff3dc07a4ae58ba0ba493ae897c4cbab3a0d33481163b6",
     "global.anthropic.claude-opus-4-8": "567cd0833823cf08a5203f0629e52058feff5a2835ef6f1085892b7cbbf7f7fa",
     "global.anthropic.claude-opus-4-7": "afc7fa55ee27e2b9bb6605a5497bdde60cf85f462cc265c2d733375e574f9670",
     "global.anthropic.claude-opus-4-6-v1": "d0aa5769a843dcca0beb3c11bbda2b8d33ccd144ccc134ac4ae9810151b93ed9",
     "global.anthropic.claude-opus-4-5-20251101-v1:0": "952e9ba857a6c5d4365e56610b5ab0a6fffbef16eb7d3958d7474bb241a670fc",
+    "global.anthropic.claude-sonnet-5-5": "75af25a11e630a6128ed9f2d00d74054e7344f411440b283160c4989ed23c1c6",
     "global.anthropic.claude-sonnet-5": "0868d9b173bfcf4d968a7f26ee90eef33662bf2ae9ba5e585aaa9727024e03be",
     "global.anthropic.claude-sonnet-4-6": "75a833522daab4e9e870d5d461875a6a404b08ce48cadb127b3ec712ceaaa32f",
     "global.anthropic.claude-sonnet-4-5-20250929-v1:0": "17a6c59ec08cacc57fe513b03ba0d4de82ef17a6c2deb701ca7510c4d6ad9092",
