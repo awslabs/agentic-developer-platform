@@ -101,6 +101,15 @@ locals {
   gateway_role_identity_statements = concat(
     [
       {
+        # Keep the existing role-identity check here to leave growth room for
+        # shared Jira's managed-secret lifecycle in the agents document.
+        Sid       = "ProductEvaluatorRoleIdentity"
+        Effect    = "Allow"
+        Action    = ["iam:GetRole"]
+        Resource  = "arn:aws:iam::${local.gateway_role_policy_account}:role/adp-*-instance"
+        Condition = { StringEquals = { "iam:ResourceTag/adp:managed-by" = "evaluator-setup" } }
+      },
+      {
         # Read: onboarding identity lookup, admin group/user listing.
         # Write (AdminUpdateUserAttributes): onboarding approval syncs the
         # approved user's role/org onto their Cognito custom: attributes so the
@@ -431,15 +440,6 @@ locals {
     # Split the new workload/provider grants across existing data and agents
     # documents so all three policies retain their required growth room.
     local.gateway_jira_system_provider_statements,
-    [
-      {
-        Sid       = "ProductEvaluatorRoleIdentity"
-        Effect    = "Allow"
-        Action    = ["iam:GetRole"]
-        Resource  = "arn:aws:iam::${local.gateway_role_policy_account}:role/adp-*-instance"
-        Condition = { StringEquals = { "iam:ResourceTag/adp:managed-by" = "evaluator-setup" } }
-      },
-    ],
     var.environment == "dev" ? [{
       Sid      = "ProductLegacyEvaluatorRoleIdentity"
       Effect   = "Allow"
