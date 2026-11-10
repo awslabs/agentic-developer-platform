@@ -67,12 +67,13 @@ async def resolve_gitlab_repository(
                     raise RepositoryBindingError("repository_identity_mismatch")
                 response.raise_for_status()
                 metadata = response.json()
+            # Recent GitLab versions return work-item UI links from the issue API.
             if (
                 metadata.get("project_id") != binding.project_id
                 or metadata.get("iid") != issue
                 or type(metadata.get("id")) is not int
                 or metadata["id"] <= 0
-                or metadata.get("web_url") != f"{binding.instance}/{binding.repo}/-/issues/{issue}"
+                or metadata.get("web_url") not in tuple(f"{binding.instance}/{binding.repo}/-/{kind}/{issue}" for kind in ("issues", "work_items"))
             ):
                 raise RepositoryBindingError("repository_identity_mismatch")
     except RepositoryBindingError:

@@ -10,8 +10,9 @@ from src.orchestration.gitlab_provider import GitlabFlowClient
 from src.orchestration.tracker_provider import GitlabTrackerProvider, TrackerProviderError
 
 
-@pytest.fixture
-async def tracker():
+@pytest.fixture(params=["issues", "work_items"])
+async def tracker(request):
+    issue_path = request.param
     bound = SimpleNamespace(org_id="tenant", provider_repository_id=5, provider_instance="https://gitlab.example.test", repo="tenant/product/repo")
     issues = {
         n: dict(
@@ -19,7 +20,7 @@ async def tracker():
             iid=n,
             project_id=5,
             description="User text" if n == 1 else "ADP parent: 1\nTask",
-            web_url=f"https://gitlab.example.test/tenant/product/repo/-/issues/{n}",
+            web_url=f"https://gitlab.example.test/tenant/product/repo/-/{issue_path}/{n}",
         )
         for n in (1, 2)
     }
@@ -67,3 +68,10 @@ async def test_same_number_different_native_identity_is_refused(tracker):
     tracker.links = [{**tracker.issues[2], "id": 333}]
     with pytest.raises(TrackerProviderError, match="completely"):
         await tracker.provider.read_sub_issues(**tracker.args)
+
+
+async def test_tracker_rejects_wrong_native_url_before_writing(tracker):
+    tracker.issues[1]["web_url"] = "https://gitlab.example.test/tenant/other/repo/-/work_items/1"
+    with pytest.raises(TrackerProviderError):
+        await tracker.provider.write_issue_body(**tracker.args, body="ADP progress")
+    assert tracker.writes == []

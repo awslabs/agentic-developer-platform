@@ -103,14 +103,15 @@ async def resolve(**updates):
 
 
 @pytest.mark.asyncio
-async def test_product_scoped_project_and_issue_are_read_from_registered_instance(registered, monkeypatch):
+@pytest.mark.parametrize("issue_path", ["issues", "work_items"])
+async def test_product_scoped_project_and_issue_are_read_from_registered_instance(registered, monkeypatch, issue_path):
     original = httpx.AsyncClient
 
     def read(request):
         assert str(request.url) == "https://gitlab.example.test/gitlab/api/v4/projects/27/issues/9"
         assert request.headers["PRIVATE-TOKEN"] == "fixture-token"
         return httpx.Response(
-            200, json={"id": 108, "iid": 9, "project_id": 27, "web_url": "https://gitlab.example.test/gitlab/acme/product/service/-/issues/9"}
+            200, json={"id": 108, "iid": 9, "project_id": 27, "web_url": f"https://gitlab.example.test/gitlab/acme/product/service/-/{issue_path}/9"}
         )
 
     def client(**kwargs):
@@ -153,3 +154,25 @@ async def test_provider_error_does_not_publish_credential_or_response(registered
         await resolve()
     assert "private-token" not in str(error.value)
     assert error.value.__suppress_context__
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "web_url",
+    [
+        "https://other.example.test/gitlab/acme/product/service/-/work_items/9",
+        "https://gitlab.example.test/gitlab/acme/other/service/-/work_items/9",
+        "https://gitlab.example.test/gitlab/acme/product/service/-/work_items/10",
+        "https://gitlab.example.test/gitlab/acme/product/service/-/work_items/9?other=1",
+        "https://gitlab.example.test/gitlab/acme/product/service/-/merge_requests/9",
+    ],
+)
+async def test_work_item_url_cannot_change_issue_identity(registered, monkeypatch, web_url):
+    original = httpx.AsyncClient
+
+    def read(request):
+        return httpx.Response(200, json={"id": 108, "iid": 9, "project_id": 27, "web_url": web_url})
+
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: original(transport=httpx.MockTransport(read), **kwargs))
+    with pytest.raises(RepositoryBindingError, match="repository_identity_mismatch"):
+        await resolve()
