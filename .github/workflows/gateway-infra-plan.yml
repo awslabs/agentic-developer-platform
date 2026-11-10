@@ -91,12 +91,13 @@ jobs:
         env:
           # Empty retains live intent; explicit true/false is a protected rollout.
           ADP_PRODUCT_STORY_DISPATCH_ENABLED: ${{ vars.ADP_PRODUCT_STORY_DISPATCH_ENABLED }}
+          ADP_GITLAB_FLOW_ENABLED: ${{ vars.ADP_GITLAB_FLOW_ENABLED }}
         run: |
           set -euo pipefail
           umask 077
           DISPATCH_INPUTS="$RUNNER_TEMP/gateway-dispatch-inputs.tfvars.json"
           ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
-          terraform show -json | python3 ../../../platform/scripts/product_dispatch_inputs.py \
+          terraform show -json | python3 ../../../platform/scripts/product_dispatch_inputs.py --include-gitlab \
             --account "$ACCOUNT_ID" --region "$AWS_REGION" --environment "$TF_VAR_environment" > "$DISPATCH_INPUTS"
           echo "ADP_DISPATCH_INPUTS=$DISPATCH_INPUTS" >> "$GITHUB_ENV"
 

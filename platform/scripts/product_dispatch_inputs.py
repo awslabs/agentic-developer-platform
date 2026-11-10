@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Retain the target's Product dispatch choice without exposing runtime state."""
+"""Retain the target's Product and GitLab dispatch choices without exposing runtime state."""
 
 import argparse
 import json
@@ -13,10 +13,12 @@ INPUT = "orchestration_product_story_dispatch_enabled"
 ENVIRONMENT = "ADP_PRODUCT_STORY_DISPATCH_ENABLED"
 MODULE = "module.orchestration_tick[0]"
 ADDRESS = MODULE + ".aws_lambda_function.tick"
+GITLAB_INPUT = "orchestration_gitlab_flow_enabled"
+GITLAB_ENVIRONMENT = "ADP_GITLAB_FLOW_ENABLED"
 
 
-def runtime_setting(variables):
-    value = variables.get(ENVIRONMENT, "false")
+def runtime_setting(variables, *, environment_name=ENVIRONMENT):
+    value = variables.get(environment_name, "false")
     if not isinstance(value, str) or value.lower() not in ("true", "false"):
         raise ValueError("Invalid Product dispatch runtime setting; expected true or false")
     return value.lower() == "true"
@@ -32,9 +34,9 @@ def owned_ticks(state):
     return ticks
 
 
-def product_dispatch_settings(state):
+def product_dispatch_settings(state, *, input_name=INPUT, environment_name=ENVIRONMENT):
     saved = state.get("outputs", {}).get("release_configuration", {}).get("value", {})
-    if not isinstance(saved, dict) or (INPUT in saved and type(saved[INPUT]) is not bool):
+    if not isinstance(saved, dict) or (input_name in saved and type(saved[input_name]) is not bool):
         raise ValueError("Invalid retained Product dispatch configuration")
     ticks = owned_ticks(state)
     if ticks:
@@ -43,8 +45,12 @@ def product_dispatch_settings(state):
             raise ValueError("Cannot recover retained Product dispatch engine environment")
         # A targeted apply can leave the root output stale. Prefer the exact
         # owned resource, then refresh from live AWS in the deployment preflight.
-        return {INPUT: runtime_setting(environment[0]["variables"])}
-    return {INPUT: saved[INPUT]} if INPUT in saved else {}
+        return {input_name: runtime_setting(environment[0]["variables"], environment_name=environment_name)}
+    return {input_name: saved[input_name]} if input_name in saved else {}
+
+
+def gitlab_flow_settings(state):
+    return product_dispatch_settings(state, input_name=GITLAB_INPUT, environment_name=GITLAB_ENVIRONMENT)
 
 
 def from_show(document):
@@ -69,7 +75,7 @@ def from_show(document):
     return {"outputs": values.get("outputs", {}), "resources": resources}
 
 
-def live_setting(*, account, region, environment, tracked):
+def live_setting(*, account, region, environment, tracked, environment_name=ENVIRONMENT):
     def aws(*args):
         return json.loads(subprocess.check_output(["aws", *args, "--region", region, "--output", "json"],
                                                  text=True, stderr=subprocess.PIPE))
@@ -87,33 +93,40 @@ def live_setting(*, account, region, environment, tracked):
         raise ValueError("Product dispatch engine is outside gateway state; review and import before applying")
     if config.get("FunctionArn") != function or config.get("State") != "Active" or config.get("LastUpdateStatus") != "Successful":
         raise ValueError("Product dispatch engine identity or readiness could not be verified")
-    return runtime_setting(config.get("Environment", {}).get("Variables", {}))
+    return runtime_setting(config.get("Environment", {}).get("Variables", {}), environment_name=environment_name)
 
 
-def effective_settings(state, live, requested=""):
-    retained = product_dispatch_settings(state)
+def effective_settings(state, live, requested="", *, input_name=INPUT, environment_name=ENVIRONMENT):
+    retained = product_dispatch_settings(state, input_name=input_name, environment_name=environment_name)
     if requested:
         if requested not in ("true", "false"):
             raise ValueError("Protected Product dispatch setting must be true or false")
-        return {INPUT: requested == "true"}
+        return {input_name: requested == "true"}
     if live is not None:
         if type(live) is not bool:
             raise ValueError("Invalid live Product dispatch setting")
-        return {INPUT: live}
-    return {INPUT: retained.get(INPUT, False)}
+        return {input_name: live}
+    return {input_name: retained.get(input_name, False)}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("account", "region", "environment"):
         parser.add_argument("--" + name, required=True)
+    parser.add_argument("--include-gitlab", action="store_true", help="Retain the independent GitLab flow rollout choice")
     args = vars(parser.parse_args())
+    include_gitlab = args.pop("include_gitlab")
     try:
         state = from_show(json.load(sys.stdin))
         live = live_setting(**args, tracked=bool(owned_ticks(state)))
-        print(json.dumps(effective_settings(state, live, os.environ.get(ENVIRONMENT, ""))))
+        settings = effective_settings(state, live, os.environ.get(ENVIRONMENT, ""))
+        if include_gitlab:
+            gitlab_live = live_setting(**args, tracked=bool(owned_ticks(state)), environment_name=GITLAB_ENVIRONMENT)
+            settings.update(effective_settings(state, gitlab_live, os.environ.get(GITLAB_ENVIRONMENT, ""),
+                                               input_name=GITLAB_INPUT, environment_name=GITLAB_ENVIRONMENT))
+        print(json.dumps(settings))
     except (ValueError, TypeError, KeyError, AttributeError, subprocess.CalledProcessError):
-        raise SystemExit("Cannot retain Product dispatch input; verify the target engine and protected ADP_PRODUCT_STORY_DISPATCH_ENABLED setting") from None
+        raise SystemExit("Cannot retain Product dispatch input; verify the target engine and protected Product/GitLab dispatch settings") from None
 
 
 if __name__ == "__main__":
