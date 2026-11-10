@@ -14,7 +14,7 @@ class OptionalPublicationWorkflowTest(unittest.TestCase):
 
     def test_collection_contracts_installs_schema_validator_in_runner_interpreter(self):
         collection = self.jobs.split("\n  verify:\n", 1)[0]
-        install = "python -m pip install pgserver==0.1.4 'psycopg[binary]==3.3.6' -r modules/insights/schemas/requirements.txt"
+        install = "python -m pip install pgserver==0.1.4 'psycopg[binary]==3.3.6' PyYAML==6.0.3 -r modules/insights/schemas/requirements.txt"
         self.assertIn(install, collection)
         self.assertIn("jsonschema[format]", (ROOT / "modules/insights/schemas/requirements.txt").read_text())
         invocation = "python modules/insights/poc/devlake/scripts/check_collection_contracts.py"

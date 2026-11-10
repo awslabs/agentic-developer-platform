@@ -1,10 +1,21 @@
-"""Selected GitHub OIDC credential adapter for the protected infrastructure source."""
+"""Selected GitHub OIDC roles for protected POC workflows."""
 
 import json
 import os
 import re
 import subprocess
 import sys
+
+
+WORKFLOWS = {
+    "DevLake POC",
+    "DevLake POC / independent infrastructure measurement",
+    "DevLake POC / independent collection source",
+    "DevLake POC / offline qualification",
+    "DevLake POC / bounded window",
+    "DevLake POC / sealed operating source",
+    "Insights POC artifact finalizer",
+}
 
 
 REMOVED = {"AWS_PROFILE", "AWS_DEFAULT_PROFILE", "AWS_CONFIG_FILE", "AWS_SHARED_CREDENTIALS_FILE",
@@ -33,7 +44,10 @@ def selection(environment):
     except (ValueError, TypeError):
         roles = None
     if (environment.get("GITHUB_ACTIONS") != "true" or
-            environment.get("GITHUB_WORKFLOW") != "DevLake POC / independent infrastructure measurement" or
+            environment.get("GITHUB_WORKFLOW") not in WORKFLOWS or
+            environment.get("GITHUB_REPOSITORY") != "aws-e/adp" or
+            environment.get("GITHUB_REF") != "refs/heads/main" or
+            environment.get("GITHUB_EVENT_NAME") not in {"workflow_dispatch", "workflow_call", "schedule"} or
             not re.fullmatch(r"[0-9]{12}", account) or
             not re.fullmatch(rf"arn:aws:iam::{account}:role/[A-Za-z0-9_+=,.@/-]+", base) or
             not isinstance(roles, dict) or not roles or

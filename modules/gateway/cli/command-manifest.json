@@ -2906,11 +2906,13 @@
       "flags": [
         "--answer",
         "--expect-plan-hash",
+        "--instance",
         "--issue",
         "--json",
         "--plan",
         "--product",
         "--project",
+        "--provider",
         "--reason",
         "--refine-only",
         "--repo",

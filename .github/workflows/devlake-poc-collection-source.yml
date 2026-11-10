@@ -24,6 +24,12 @@ on:
           - S14-AC-03
 permissions:
   contents: read
+  id-token: write
+env:
+  ADP_DEVLAKE_SOURCE_CREDENTIAL_ADAPTER: github-oidc
+  ADP_DEVLAKE_SOURCE_BASE_ROLE: ${{ vars.ADP_DEVLAKE_SOURCE_BASE_ROLE }}
+  ADP_DEVLAKE_SOURCE_ROLES: ${{ secrets.ADP_DEVLAKE_SOURCE_ROLES }}
+  ADP_DEVLAKE_ACCOUNT: ${{ vars.ADP_DEVLAKE_ACCOUNT }}
 jobs:
   observe:
     if: github.repository == 'aws-e/adp' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
@@ -51,6 +57,15 @@ jobs:
         with:
           python-version: '3.12'
       - run: python3 -m pip install -r modules/insights/schemas/requirements.txt
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.ADP_DEVLAKE_SOURCE_BASE_ROLE }}
+          aws-region: ${{ vars.ADP_DEVLAKE_REGION }}
+          allowed-account-ids: ${{ vars.ADP_DEVLAKE_ACCOUNT }}
+          unset-current-credentials: true
+          force-skip-oidc: false
+      - name: Verify selected POC source roles
+        run: python3 modules/insights/poc/devlake/source_credentials.py
       - run: |
           umask 077
           test -n "$COLLECTION_CONFIG"

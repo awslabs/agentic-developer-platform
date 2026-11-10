@@ -50,6 +50,11 @@ on:
         required: true
 permissions:
   contents: read
+env:
+  ADP_DEVLAKE_SOURCE_CREDENTIAL_ADAPTER: github-oidc
+  ADP_DEVLAKE_SOURCE_BASE_ROLE: ${{ vars.ADP_DEVLAKE_CHECKPOINT_ROLE }}
+  ADP_DEVLAKE_SOURCE_ROLES: ${{ secrets.ADP_DEVLAKE_SOURCE_ROLES }}
+  ADP_DEVLAKE_ACCOUNT: ${{ vars.ADP_DEVLAKE_ACCOUNT }}
 jobs:
   contracts:
     if: github.event_name == 'pull_request'
@@ -173,6 +178,10 @@ jobs:
           role-to-assume: ${{ vars.ADP_DEVLAKE_CHECKPOINT_ROLE }}
           aws-region: ${{ vars.ADP_DEVLAKE_REGION }}
           allowed-account-ids: ${{ vars.ADP_DEVLAKE_ACCOUNT }}
+          unset-current-credentials: true
+          force-skip-oidc: false
+      - name: Verify selected POC source roles
+        run: python3 modules/insights/poc/devlake/source_credentials.py
       - run: |
           umask 077
           printf '%s' "$ADP_DEVLAKE_STORE_CONFIG" > "$RUNNER_TEMP/store.json"
@@ -198,6 +207,10 @@ jobs:
           role-to-assume: ${{ vars.ADP_DEVLAKE_CHECKPOINT_ROLE }}
           aws-region: ${{ vars.ADP_DEVLAKE_REGION }}
           allowed-account-ids: ${{ vars.ADP_DEVLAKE_ACCOUNT }}
+          unset-current-credentials: true
+          force-skip-oidc: false
+      - name: Verify selected POC source roles
+        run: python3 modules/insights/poc/devlake/source_credentials.py
       - run: |
           umask 077
           python3 modules/insights/poc/devlake/checkpoint_store.py publish-initial \
@@ -372,6 +385,10 @@ jobs:
           role-to-assume: ${{ vars.ADP_DEVLAKE_CHECKPOINT_ROLE }}
           aws-region: ${{ vars.ADP_DEVLAKE_REGION }}
           allowed-account-ids: ${{ vars.ADP_DEVLAKE_ACCOUNT }}
+          unset-current-credentials: true
+          force-skip-oidc: false
+      - name: Verify selected POC source roles
+        run: python3 modules/insights/poc/devlake/source_credentials.py
       - run: python3 -m pip install -r modules/insights/schemas/requirements.txt
       - run: |
           umask 077
@@ -419,6 +436,10 @@ jobs:
           role-to-assume: ${{ vars.ADP_DEVLAKE_CHECKPOINT_ROLE }}
           aws-region: ${{ vars.ADP_DEVLAKE_REGION }}
           allowed-account-ids: ${{ vars.ADP_DEVLAKE_ACCOUNT }}
+          unset-current-credentials: true
+          force-skip-oidc: false
+      - name: Verify selected POC source roles
+        run: python3 modules/insights/poc/devlake/source_credentials.py
       - run: python3 -m pip install -r modules/insights/schemas/requirements.txt
       - run: |
           umask 077

@@ -51,6 +51,11 @@ permissions:
 concurrency:
   group: insights-poc-finalize-${{ inputs.phase == 'closure' && 'closure' || 'artifact' }}
   cancel-in-progress: false
+env:
+  ADP_DEVLAKE_SOURCE_CREDENTIAL_ADAPTER: github-oidc
+  ADP_DEVLAKE_SOURCE_BASE_ROLE: ${{ vars.ADP_DEVLAKE_CHECKPOINT_ROLE }}
+  ADP_DEVLAKE_SOURCE_ROLES: ${{ secrets.ADP_DEVLAKE_SOURCE_ROLES }}
+  ADP_DEVLAKE_ACCOUNT: ${{ vars.ADP_DEVLAKE_ACCOUNT }}
 jobs:
   probe:
     if: inputs.action != 'closure' && inputs.phase != 'closure' && github.repository == 'aws-e/adp' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
@@ -70,12 +75,15 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - if: vars.ADP_DEVLAKE_CAMPAIGN_ID != ''
-        uses: aws-actions/configure-aws-credentials@v6
+      - uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: ${{ vars.ADP_DEVLAKE_CHECKPOINT_ROLE }}
           aws-region: ${{ vars.ADP_DEVLAKE_REGION }}
           allowed-account-ids: ${{ vars.ADP_DEVLAKE_ACCOUNT }}
+          unset-current-credentials: true
+          force-skip-oidc: false
+      - name: Verify selected POC source roles
+        run: python3 modules/insights/poc/devlake/source_credentials.py
       - if: vars.ADP_DEVLAKE_CAMPAIGN_ID != ''
         run: python3 -m pip install -r modules/insights/schemas/requirements.txt
       - name: Verify selected finalizer identity and protected artifact ledger
@@ -181,6 +189,11 @@ jobs:
           role-to-assume: ${{ vars.ADP_DEVLAKE_CHECKPOINT_ROLE }}
           aws-region: ${{ vars.ADP_DEVLAKE_REGION }}
           allowed-account-ids: ${{ vars.ADP_DEVLAKE_ACCOUNT }}
+          unset-current-credentials: true
+          force-skip-oidc: false
+      - name: Verify selected POC source roles
+        if: steps.selected.outputs.present == 'true'
+        run: python3 modules/insights/poc/devlake/source_credentials.py
       - if: steps.selected.outputs.present == 'true'
         run: python3 -m pip install -r modules/insights/schemas/requirements.txt
       - if: steps.selected.outputs.present == 'true'
@@ -292,6 +305,10 @@ jobs:
           role-to-assume: ${{ vars.ADP_DEVLAKE_CHECKPOINT_ROLE }}
           aws-region: ${{ vars.ADP_DEVLAKE_REGION }}
           allowed-account-ids: ${{ vars.ADP_DEVLAKE_ACCOUNT }}
+          unset-current-credentials: true
+          force-skip-oidc: false
+      - name: Verify selected POC source roles
+        run: python3 modules/insights/poc/devlake/source_credentials.py
       - run: python3 -m pip install -r modules/insights/schemas/requirements.txt
       - run: |
           umask 077
@@ -390,6 +407,10 @@ jobs:
           role-to-assume: ${{ vars.ADP_DEVLAKE_CHECKPOINT_ROLE }}
           aws-region: ${{ vars.ADP_DEVLAKE_REGION }}
           allowed-account-ids: ${{ vars.ADP_DEVLAKE_ACCOUNT }}
+          unset-current-credentials: true
+          force-skip-oidc: false
+      - name: Verify selected POC source roles
+        run: python3 modules/insights/poc/devlake/source_credentials.py
       - run: python3 -m pip install -r modules/insights/schemas/requirements.txt
       - name: Read back the private receipt on a fresh protected runner
         run: |
@@ -445,6 +466,10 @@ jobs:
           role-to-assume: ${{ vars.ADP_DEVLAKE_CHECKPOINT_ROLE }}
           aws-region: ${{ vars.ADP_DEVLAKE_REGION }}
           allowed-account-ids: ${{ vars.ADP_DEVLAKE_ACCOUNT }}
+          unset-current-credentials: true
+          force-skip-oidc: false
+      - name: Verify selected POC source roles
+        run: python3 modules/insights/poc/devlake/source_credentials.py
       - run: python3 -m pip install -r modules/insights/schemas/requirements.txt
       - name: Independently read and export the qualified native summary
         run: |

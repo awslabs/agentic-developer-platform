@@ -943,6 +943,9 @@ class TestOrchestrationRouterIsOperatorPlane:
         from src.orchestration.intake_routes import router as intake_router
 
         expected_permissions = {
+            # GET — discover the caller's tenant/Product-scoped repositories for
+            # an inert planning draft. This neither registers nor accepts a plan.
+            "/orchestration/intake/gitlab-repositories": "Permission.PLAN_DRAFT",
             # POST — starting a planning conversation. PLAN_DRAFT, matching draft
             # registration, because refining an intent IS authoring: it produces the
             # document a human is later asked to approve.

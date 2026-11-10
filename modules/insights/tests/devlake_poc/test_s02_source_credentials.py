@@ -23,6 +23,8 @@ class SourceCredentialsTest(unittest.TestCase):
         self.role = "arn:aws:iam::000000000000:role/source-reader"
         self.env = {"GITHUB_ACTIONS": "true",
                     "GITHUB_WORKFLOW": "DevLake POC / independent infrastructure measurement",
+                    "GITHUB_REPOSITORY": "aws-e/adp", "GITHUB_REF": "refs/heads/main",
+                    "GITHUB_EVENT_NAME": "workflow_dispatch",
                     "ADP_DEVLAKE_ACCOUNT": "000000000000", "ADP_DEVLAKE_SOURCE_BASE_ROLE": self.base,
                     "ADP_DEVLAKE_SOURCE_ROLES": json.dumps({"reader-label": self.role}),
                     "AWS_ACCESS_KEY_ID": "base-key", "AWS_SECRET_ACCESS_KEY": "base-secret",
@@ -32,6 +34,75 @@ class SourceCredentialsTest(unittest.TestCase):
                     "AWS_CONTAINER_CREDENTIALS_FULL_URI": "http://unselected.invalid/credentials",
                     "AWS_SHARED_CREDENTIALS_FILE": "/unselected/credentials",
                     "AWS_CONFIG_FILE": "/unselected/config"}
+
+    def test_publishing_collection_and_scheduled_cleanup_use_selected_roles_without_adp_cred(self):
+        for workflow, event in (("DevLake POC", "workflow_dispatch"),
+                                ("DevLake POC / independent collection source", "workflow_dispatch"),
+                                ("Insights POC artifact finalizer", "schedule"),
+                                ("DevLake POC / offline qualification", "workflow_dispatch")):
+            environment = {**self.env, "GITHUB_WORKFLOW": workflow, "GITHUB_EVENT_NAME": event,
+                           "ADP_DEVLAKE_SOURCE_ROLES": json.dumps({"selected": self.base})}
+
+            def execute(command, **kwargs):
+                self.assertEqual(command[0], "aws")
+                self.assertNotIn("AWS_PROFILE", kwargs["env"])
+                self.assertEqual(kwargs["env"]["AWS_ACCESS_KEY_ID"], "base-key")
+                if command[1:3] == ["sts", "get-caller-identity"]:
+                    return json.dumps({"Account": "000000000000", "Arn":
+                                      "arn:aws:sts::000000000000:assumed-role/source-base/session"})
+                self.assertEqual(command[1:3], ["dynamodb", "get-item"])
+                return '{"Item": {}}'
+
+            with self.subTest(workflow=workflow, event=event):
+                self.assertEqual(self.credentials.broker("selected", "aws", "dynamodb", "get-item",
+                                                        environment=environment, execute=execute), '{"Item": {}}')
+
+    def test_untrusted_execution_context_never_reaches_aws(self):
+        for change in ({"GITHUB_REPOSITORY": "foreign/adp"}, {"GITHUB_REF": "refs/pull/1/merge"},
+                       {"GITHUB_EVENT_NAME": "pull_request"}, {"GITHUB_WORKFLOW": "unselected"},
+                       {"GITHUB_ACTIONS": "false"}):
+            with self.subTest(change=change), mock.patch.object(self.credentials.subprocess, "check_output") as execute:
+                with self.assertRaisesRegex(ValueError, "unavailable"):
+                    self.credentials.broker("reader-label", "aws", "dynamodb", "get-item",
+                                            environment={**self.env, **change}, execute=execute)
+                execute.assert_not_called()
+
+    def test_live_workflows_acquire_oidc_before_broker_and_preserve_pr_permissions(self):
+        import yaml
+
+        selected = {
+            "devlake-poc.yml": ("publish", "finalize-on-publish-failure"),
+            "devlake-poc-collection-source.yml": ("observe",),
+            "insights-poc-finalize.yml": ("probe", "billing-reconciliation", "closure-receipt"),
+            "devlake-poc-qualify.yml": ("fixture-recovery", "billing-reconciliation", "qualify"),
+            "_devlake-poc-window.yml": ("observe",),
+            "devlake-poc-operating-source.yml": ("observe",),
+        }
+        for filename, jobs in selected.items():
+            workflow = yaml.safe_load((ROOT / ".github/workflows" / filename).read_text())
+            for name in jobs:
+                with self.subTest(workflow=filename, job=name):
+                    job = workflow["jobs"][name]
+                    environment = {**workflow.get("env", {}), **job.get("env", {})}
+                    self.assertEqual(environment["ADP_DEVLAKE_SOURCE_CREDENTIAL_ADAPTER"], "github-oidc")
+                    self.assertIn("secrets.ADP_DEVLAKE_SOURCE_ROLES", environment["ADP_DEVLAKE_SOURCE_ROLES"])
+                    self.assertEqual(job.get("permissions", workflow["permissions"])["id-token"], "write")
+                    credentials = [(index, step) for index, step in enumerate(job["steps"])
+                                   if step.get("uses", "").startswith("aws-actions/configure-aws-credentials@")]
+                    self.assertTrue(credentials)
+                    for index, step in credentials:
+                        self.assertEqual(step["with"]["role-to-assume"], environment["ADP_DEVLAKE_SOURCE_BASE_ROLE"])
+                        self.assertIs(step["with"]["unset-current-credentials"], True)
+                        self.assertIs(step["with"]["force-skip-oidc"], False)
+                        preflight = job["steps"][index + 1]
+                        self.assertIn("source_credentials.py", preflight["run"])
+                        self.assertEqual(step.get("if"), preflight.get("if"))
+                    if filename == "insights-poc-finalize.yml" and name == "probe":
+                        self.assertNotIn("if", credentials[0][1])
+        publication = yaml.safe_load((ROOT / ".github/workflows/devlake-poc.yml").read_text())
+        for name in ("verify", "collection-contracts"):
+            permissions = publication["jobs"][name].get("permissions", publication["permissions"])
+            self.assertNotIn("id-token", permissions)
 
     def test_selected_oidc_role_is_verified_and_refreshed_per_operation(self):
         issued = []
