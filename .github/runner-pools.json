@@ -12,6 +12,7 @@
     "gateway-deploy.yml",
     "gateway-smoke.yml",
     "github-auth-broker-deploy.yml",
+    "gitlab-flow-configuration.yml",
     "insights-deploy.yml",
     "platform-deploy-mgmt-infra-apply.yml",
     "run-gateway-migrations.yml",

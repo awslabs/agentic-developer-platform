@@ -33,6 +33,7 @@
   "gateway-smoke.yml",
   "gbrain-infra-destroy.yml",
   "github-auth-broker-deploy.yml",
+  "gitlab-flow-configuration.yml",
   "gitlab-infra-apply.yml",
   "gitlab-infra-destroy.yml",
   "platform-deploy-mgmt-infra-apply.yml",

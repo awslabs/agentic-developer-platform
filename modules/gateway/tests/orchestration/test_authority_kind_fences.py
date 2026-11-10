@@ -617,6 +617,7 @@ class TestWorkAdmissionFence:
         assert _CLAIM_OWNER_KINDS == {
             AUTHORITY_GATE_DECISION: OwnerKind.ENGINE_FLOW,
             AUTHORITY_GITHUB_EVENT: OwnerKind.DIRECT_DISPATCH,
+            AUTHORITY_GITLAB_EVENT: OwnerKind.DIRECT_DISPATCH,
             AUTHORITY_SERVICE_POLICY: OwnerKind.DIRECT_DISPATCH,
         }
 
