@@ -76,6 +76,7 @@ esac
     if (hasDesign) {
       const result = await pending;
       assert.equal(result.prUrl, changeUrl);
+      assert.equal(result.completion, 'complete', 'the worker requires the verified completion marker in result metadata');
       assert.match(await readFile(join(workspace, 'docs/design.md'), 'utf8'), /Release design/);
     } else {
       await assert.rejects(pending, /Markdown design document/);

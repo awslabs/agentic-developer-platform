@@ -309,7 +309,7 @@ export async function runDeveloper(task: DeveloperTask, prepared = false, report
       } catch { /* Deleted documents cannot satisfy design delivery. */ }
     }
     if (!hasDocument) throw new Error("Architect completion requires a Markdown design document in the published PR");
-    return { status: "pr_created", repository: task.repository, issue: task.issue,
+    return { status: "pr_created", completion: "complete" as const, repository: task.repository, issue: task.issue,
       branch, commit: localHead, prUrl: pr.url, threadId: thread.id, summary: result.finalResponse, usage: result.usage };
   }
 
