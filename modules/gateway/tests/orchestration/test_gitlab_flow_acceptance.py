@@ -10,7 +10,13 @@ from src.orchestration.executor_assignment import ExecutorAssignment
 from src.orchestration.gitlab_flow import acceptance_violations
 from src.orchestration.repository_connection import RepositoryConnection
 from src.orchestration.state import ActorKind
+from tests.orchestration import test_proposed_policy_activation as activation
 from tests.orchestration.test_compile import valid_proposal
+
+session = activation.session
+registrar = activation.registrar
+access = activation.access
+provider_repository_identity = activation.provider_repository_identity
 
 
 def proposal():
@@ -70,3 +76,29 @@ async def test_acceptance_rejects_before_opening_transaction(monkeypatch, enable
     expected = "gitlab_executor_unavailable" if enabled else "gitlab_flow_unavailable"
     assert expected in [v.rule for v in caught.value.violations]
     assert session.mock_calls == []
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+async def test_bound_draft_gate_cannot_bypass_execution_readiness(session, registrar, access, monkeypatch, enabled):
+    from src.orchestration.compile import PolicyNotAcceptableError
+    from src.orchestration.repository import OrchestrationRepository
+
+    plan = activation.gateless_proposal()
+    story = next(node for node in plan.nodes if node.kind == "story")
+    story.repository_connection = RepositoryConnection(provider="gitlab", instance="https://gitlab.example.test", project_id=27)
+    story.provider_repository_id = 27
+    story.executor = None
+    result, _ = await activation.register_policy_bearing_draft(session, registrar, proposal=plan)
+    repo = OrchestrationRepository(session)
+    nodes = await activation.nodes_by_ref(session)
+    gate = nodes[activation.ACCEPTANCE_GATE_REF]
+    current = await repo.get_accepted_plan(org_id=activation.ORG_A, flow_id=result.flow_id)
+    monkeypatch.setenv("ADP_GITLAB_FLOW_ENABLED", str(enabled).lower())
+    expected = "gitlab_executor_unavailable" if enabled else "gitlab_flow_unavailable"
+    with pytest.raises(PolicyNotAcceptableError, match=expected):
+        async with session.begin_nested():
+            await activation.answer_acceptance_gate(session, access, node_id=gate.id, expected_plan_hash=current.plan_hash)
+    await session.refresh(gate)
+    assert gate.state == "awaiting_gate"
+    assert len(await activation.plan_versions(session)) == 1
+    assert (await activation.load_in_force_policy(session, org_id=activation.ORG_A, flow_id=result.flow_id)).policy is None

@@ -11,6 +11,18 @@ from src.products.models import ProjectRun
 from .gitlab_repository import resolve_registration
 
 
+def execution_violations(proposal):
+    import os
+
+    from .proposal import Violation
+
+    if not any(node.repository_connection is not None and node.repository_connection.provider == "gitlab" for node in proposal.nodes):
+        return []
+    if os.environ.get("ADP_GITLAB_FLOW_ENABLED", "false").lower() != "true":
+        return [Violation("gitlab_flow_unavailable", "GitLab delivery execution is not enabled on this deployment", "flow")]
+    return acceptance_violations(proposal)
+
+
 def acceptance_violations(proposal):
     """Refuse execution adapters that are not installed before accepting a flow.
 

@@ -380,6 +380,14 @@ def prepare_execution_policy(
     before writing it.
     """
     if decision_kind != DecisionKind.PLAN_DRAFTED:
+        from .gitlab_flow import execution_violations
+
+        violations = execution_violations(proposal)
+        if violations:
+            # Revision-bound draft activation calls this function directly,
+            # without compiling the graph again. It needs the same readiness
+            # boundary as direct plan acceptance and amendments.
+            raise PolicyNotAcceptableError("; ".join(str(item) for item in violations))
         require_evaluation_acceptor(proposal, decision)
         if proposal.proposed_execution_policy is not None:
             raise PolicyNotAcceptableError(
@@ -584,17 +592,10 @@ async def compile_proposal(
             "a proposal is never re-homed to the approver's tenant"
         )
 
-    if decision_kind != DecisionKind.PLAN_DRAFTED and any(
-        node.repository_connection is not None and node.repository_connection.provider == "gitlab" for node in proposal.nodes
-    ):
-        import os
+    if decision_kind != DecisionKind.PLAN_DRAFTED:
+        from .gitlab_flow import execution_violations
 
-        if os.environ.get("ADP_GITLAB_FLOW_ENABLED", "false").lower() != "true":
-            violation = Violation(rule="gitlab_flow_unavailable", message="GitLab delivery execution is not enabled on this deployment", where="flow")
-            raise ProposalRejectedError(str(violation), violations=[violation])
-        from .gitlab_flow import acceptance_violations
-
-        violations = acceptance_violations(proposal)
+        violations = execution_violations(proposal)
         if violations:
             raise ProposalRejectedError("; ".join(str(item) for item in violations), violations=violations)
 
