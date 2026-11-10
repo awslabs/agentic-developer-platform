@@ -11,7 +11,7 @@ import type { ConnectionService, ProductConnectionContext } from '@/services/pro
 const services: { id: ConnectionService; name: string; description: string }[] = [
   { id: 'github', name: 'GitHub', description: 'Connect repositories through the GitHub App.' },
   { id: 'aws', name: 'AWS account', description: 'Create an access role and verify the connection.' },
-  { id: 'jira', name: 'Jira', description: 'Set up shared access, then choose projects and boards.' },
+  { id: 'jira', name: 'Jira', description: 'Set up shared access, then choose Spaces and boards.' },
   { id: 'slack', name: 'Slack', description: 'Connect your Slack account for agent tools.' },
   { id: 'sonarqube', name: 'SonarQube', description: 'Register read-only project quality access for Profile.' },
   { id: 'jenkins', name: 'Jenkins', description: 'Register read-only CI job access for Profile.' },

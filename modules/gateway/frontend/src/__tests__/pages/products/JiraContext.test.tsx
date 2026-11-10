@@ -41,7 +41,7 @@ describe('Shared Jira', () => {
     expect(jira.jiraResources).toHaveBeenCalledWith('product', 'project', 'shared', 'projects', '', 0);
     expect(screen.queryByLabelText('Shared connection')).not.toBeInTheDocument();
     expect(screen.queryByText(/Other source/)).not.toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText('Jira project'), { target: { value: '100' } });
+    fireEvent.change(screen.getByLabelText('Jira Space (formerly project)'), { target: { value: '100' } });
     await screen.findByRole('option', { name: 'App board' });
     expect(screen.getByRole('button', { name: 'Connect Jira source' })).toBeDisabled();
     fireEvent.click(screen.getByLabelText(/Share this source/));
@@ -79,7 +79,7 @@ describe('Shared Jira', () => {
     expect(jira.saveJiraSystemConnection).not.toHaveBeenCalled();
     expect(await screen.findByText(/Shared Jira access enabled/)).toBeInTheDocument();
   });
-  it('sets up shared access for the current Product and immediately offers its Jira projects', async () => {
+  it('sets up shared access for the current Product and immediately offers its Jira Spaces', async () => {
     hasRole.mockImplementation(role => role === AdminRole.PLATFORM_ADMIN);
     vi.mocked(jira.jiraConnections).mockResolvedValueOnce({ connections: [] });
     render(<JiraContextSources productId="product" projectId="project" onSaved={vi.fn()} />);
@@ -91,7 +91,7 @@ describe('Shared Jira', () => {
     fireEvent.change(screen.getByLabelText('Service account token'), { target: { value: 'test-service-key' } });
     fireEvent.change(screen.getByLabelText('Token expiry date (UTC)'), { target: { value: '2099-01-01' } });
     fireEvent.click(screen.getByRole('button', { name: 'Verify and save' }));
-    expect(await screen.findByText('Shared Jira connection verified. Choose a Jira project below.')).toBeInTheDocument();
+    expect(await screen.findByText('Shared Jira connection verified. Choose a Jira Space below.')).toBeInTheDocument();
     expect(jira.saveJiraSystemConnection).toHaveBeenCalledWith({ label: 'Shared Jira', site_id: '12345678-1234-1234-1234-123456789abc', api_key: 'test-service-key', expires_at: '2099-01-01T00:00:00.000Z', product_ids: ['product'] }, undefined);
     expect(screen.queryByLabelText('Service account token')).not.toBeInTheDocument();
     fireEvent.change(await screen.findByLabelText('Shared connection'), { target: { value: 'shared' } });
@@ -138,7 +138,7 @@ describe('Shared Jira', () => {
     onChanged.mockClear();
     vi.mocked(jira.listJiraSystemConnections).mockResolvedValue({ connections: [{ ...connection, status: 'ready' }], forge_available: true });
     await waitFor(() => expect(onChanged).toHaveBeenCalledOnce(), { timeout: 6000 });
-    expect(screen.getByText('ADP app connected. Choose a Jira project below.')).toBeInTheDocument();
+    expect(screen.getByText('ADP app connected. Choose a Jira Space below.')).toBeInTheDocument();
     expect(screen.queryByLabelText('Connection code')).not.toBeInTheDocument();
   }, 8000);
 
@@ -198,7 +198,7 @@ describe('Shared Jira', () => {
     render(<MemoryRouter><JiraContextSources productId="product" projectId="project" onSaved={vi.fn()} /></MemoryRouter>);
     fireEvent.change(await screen.findByLabelText('Shared connection'), { target: { value: 'shared' } });
     await screen.findByRole('option', { name: 'App (APP)' });
-    fireEvent.change(screen.getByLabelText('Jira project'), { target: { value: '100' } });
+    fireEvent.change(screen.getByLabelText('Jira Space (formerly project)'), { target: { value: '100' } });
     await screen.findByRole('option', { name: 'App board' });
     fireEvent.change(screen.getByLabelText('Board'), { target: { value: '5' } });
     expect(screen.getByRole('button', { name: 'Connect Jira source' })).toBeDisabled();

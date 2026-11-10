@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { listProducts, type ProductSummary } from '@/services/products';
 import { disconnectJiraSystemConnection, verifyJiraSystemConnection, listJiraSystemConnections, saveJiraSystemConnection, type JiraSystemConnection as Connection } from '@/services/jiraContext';
 import { startJiraForgePairing, updateJiraConnectionAccess, type ForgePairing } from '@/services/jiraContext';
+import JiraSetupGuide from './JiraSetupGuide';
 
 type Props = { productId?: string; onChanged?: () => void; initialSetup?: boolean };
 
@@ -69,7 +70,7 @@ export default function JiraSystemConnection({ productId, onChanged, initialSetu
         setConnections(page.connections);
         const connection = page.connections.find(item => item.id === pairing.connection.id);
         if (connection?.status === 'ready') {
-          setPairing(null); setMessage(productId ? 'ADP app connected. Choose a Jira project below.' : 'ADP app connected. Choose its Jira projects in Product connections.');
+          setPairing(null); setMessage(productId ? 'ADP app connected. Choose a Jira Space below.' : 'ADP app connected. Choose its Jira Spaces in Product connections.');
           onChanged?.();
         } else if (!connection || connection.status === 'revoked') setPairing(null);
       } catch { /* Keep the code until expiry; never claim a failed poll is a successful connection. */ }
@@ -115,7 +116,7 @@ export default function JiraSystemConnection({ productId, onChanged, initialSetu
         expires_at: new Date(`${expiry}T00:00:00Z`).toISOString(), product_ids: allowed,
         ...(selected ? { expected_revision: selected.revision } : {}),
       }, selected?.id);
-      setMessage(productId ? 'Shared Jira connection verified. Choose a Jira project below.' : 'Shared Jira connection verified. Choose its Jira projects in Product connections.');
+      setMessage(productId ? 'Shared Jira connection verified. Choose a Jira Space below.' : 'Shared Jira connection verified. Choose its Jira Spaces in Product connections.');
       }
       setEditing(false); setSelected(null);
     } catch {
@@ -147,7 +148,7 @@ export default function JiraSystemConnection({ productId, onChanged, initialSetu
     try {
       await updateJiraConnectionAccess(connection.id, { label: connection.label, product_ids: [...connection.product_ids, productId], expected_revision: connection.revision });
       setEditing(false); setKey(''); await reload();
-      setMessage('Shared Jira access enabled for this Product. Choose a Jira project below.');
+      setMessage('Shared Jira access enabled for this Product. Choose a Jira Space below.');
     } catch { setMessage('Could not enable this connection. Refresh its status before retrying.'); }
     finally { setBusy(false); }
   }
@@ -192,21 +193,20 @@ export default function JiraSystemConnection({ productId, onChanged, initialSetu
         <label className="block"><input type="radio" name="jira-method" checked={method === 'service_account'} disabled={!ready || busy} onChange={() => setMethod('service_account')} /> Connect service account</label>
         <p className="text-sm">Use an organization-managed account. An administrator supplies its token and replaces it before expiry.</p>
       </fieldset>}
-      {method === 'forge_app' ? <p className="text-sm">A Jira administrator installs the ADP app and approves its permissions. Jira supplies refreshed app tokens automatically.</p> : <>
-      <p className="text-sm">An Atlassian organization admin must enable API token access to Rovo MCP and create a scoped service account token. <a className="underline" href="https://developer.atlassian.com/cloud/rovo-mcp/guides/configuring-authentication-via-api-token/" target="_blank" rel="noreferrer">Atlassian setup guide</a></p>
-      </>}
+      {selected ? <details className="rounded border p-3"><summary>Jira setup instructions</summary><JiraSetupGuide method={method} productId={productId} /></details> : <JiraSetupGuide method={method} productId={productId} />}
       <label className="block">Connection name<input required maxLength={200} value={label} onChange={e => setLabel(e.target.value)} className="ml-2 rounded border p-1 dark:bg-gray-900" /></label>
       {method === 'service_account' && <>
       <label className="block">Jira site ID<input required readOnly={!!selected} placeholder="Cloud ID (UUID)" value={site} onChange={e => setSite(e.target.value)} className="ml-2 rounded border p-1 dark:bg-gray-900" /></label>
+      <p className="text-sm">Use the Cloud ID of your Jira site. Space keys, board IDs and organization IDs do not identify the site.</p>
       <label className="block">Service account token<input required type="password" autoComplete="off" value={key} onChange={e => setKey(e.target.value)} className="ml-2 rounded border p-1 dark:bg-gray-900" /></label>
       <p className="text-sm">ADP stores this token securely and does not display it again. Replace it here before it expires.</p>
       <label className="block">Token expiry date (UTC)<input required type="date" value={expiry} onChange={e => setExpiry(e.target.value)} className="ml-2 rounded border p-1 dark:bg-gray-900" /></label>
       </>}
       {productId ? <div>
-        <p className="text-sm">{selected ? 'This connection is available to this Product. Its existing Product access will be preserved.' : 'This connection will be available to this Product only.'} Members and their agents can select any Jira project or board this identity can read. Grant the identity access only to information you intend to share.</p>
+        <p className="text-sm">{selected ? 'This connection is available to this Product. Its existing Product access will be preserved.' : 'This connection will be available to this Product only.'} Members and their agents can select any Jira Space or board this identity can read. Grant the identity access only to information you intend to share.</p>
         {selected && selected.product_ids.length > 1 && <p className="text-sm">Replacing or reconnecting this identity also affects the other Products using it.</p>}
       </div> : <fieldset><legend>Products allowed to use this connection</legend>
-        <p className="text-sm">Members of these Products can select any Jira project or board this identity can read. Grant it access only to the information you intend to share.</p>
+        <p className="text-sm">Members of these Products can select any Jira Space or board this identity can read. Grant it access only to the information you intend to share.</p>
         {products.map(product => <label className="block" key={product.id}><input type="checkbox" checked={allowed.includes(product.id)} onChange={e => setAllowed(current => e.target.checked ? [...current, product.id] : current.filter(id => id !== product.id))} /> {product.name}</label>)}
         {!products.length && <p>Create a Product before setting up shared Jira.</p>}
       </fieldset>}

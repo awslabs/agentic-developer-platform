@@ -97,7 +97,7 @@ describe('Product connection setup', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Verify and save' }));
     fireEvent.change(await within(dialog).findByLabelText('Shared connection'), { target: { value: 'shared' } });
     await within(dialog).findByRole('option', { name: 'Project (APP)' });
-    fireEvent.change(within(dialog).getByLabelText('Jira project'), { target: { value: '100' } });
+    fireEvent.change(within(dialog).getByLabelText('Jira Space (formerly project)'), { target: { value: '100' } });
     await waitFor(() => expect(within(dialog).getByLabelText(/Share this source/)).toBeEnabled());
     vi.mocked(jira.jiraSources).mockResolvedValue({ sources: [{ id: 'source', revision: 1, available: true, connection_id: 'shared', site_id: 'site', label: 'Project', jira_project_id: '100', jira_project_key: 'APP', board_id: null }] });
     fireEvent.click(within(dialog).getByLabelText(/Share this source/));
