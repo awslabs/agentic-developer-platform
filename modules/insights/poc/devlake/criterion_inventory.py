@@ -83,6 +83,15 @@ S14_PROFILE_CONTRACT = {
     "closure_consumer": "modules/insights/poc/devlake/verify_campaign.py",
 }
 
+COLLECTION_CONTRACT = {
+    "source_workflow": ".github/workflows/devlake-poc-collection-source.yml",
+    "source_producer": "modules/insights/poc/devlake/collection_result_source.py",
+    "worker_collector": "modules/insights/poc/devlake/cmd/collector-worker/internal/collection/incremental_checkpoint.go",
+    "artifact_reader": "modules/insights/poc/devlake/source_reader.py",
+    "pilot_consumer": "modules/insights/poc/devlake/verify_campaign.py",
+    "closure_consumer": "modules/insights/poc/devlake/verify_campaign.py",
+}
+
 S09_PUBLICATION_CONTRACT = {
     "source_workflow": ".github/workflows/devlake-poc-infrastructure-source.yml",
     "source_producer": "modules/insights/poc/devlake/infrastructure_source.py",
@@ -200,6 +209,8 @@ def inventory(mapping, revision, digest):
         if protected_definition and (row.get("scenario_kind") != "manual" or row.get("issue") != 8888):
             raise ValueError("measurement definition differs from frozen criterion")
         protected_publication = row["criterion_id"] == "S09-AC-02"
+        original_collection = story in ("S03", "S04")
+        normalized_provider = row["criterion_id"] == "S14-AC-03"
         if protected_publication and (
             row.get("scenario_kind") != "automatic-integration"
             or reference != "modules/insights/tests/devlake_poc/test_s09.py::test_publication"
@@ -238,12 +249,14 @@ def inventory(mapping, revision, digest):
                 if story != "S08"
                 else "verify_campaign.closure_document",
                 "pilot_consumer": (S02_CELL_CONTRACT["pilot_consumer"] if protected_cell else
+                                   COLLECTION_CONTRACT["pilot_consumer"] if original_collection or normalized_provider else
                                    definition_contract["pilot_consumer"] if protected_definition else
                                    S07_OPERATING_CONTRACT["bounds_consumer"] if protected_operating else
                                    S09_BUILD_CONTRACT["pilot_consumer"] if protected_build else
                                    S09_PUBLICATION_CONTRACT["pilot_consumer"] if protected_publication else
                                    S12_POLICY_CONTRACT["consumer"] if protected_policy else None),
                 "live_producer": (S02_CELL_CONTRACT["source_workflow"] if protected_cell else
+                                  COLLECTION_CONTRACT["source_workflow"] if normalized_provider else
                                   definition_contract["source_workflow"] if protected_definition else
                                   S07_OPERATING_CONTRACT["criterion_workflow"] if protected_operating else
                                   S09_BUILD_CONTRACT["source_workflow"] if protected_build else
@@ -252,21 +265,25 @@ def inventory(mapping, revision, digest):
                 # S02 readers supply partial observations; the complete original
                 # criterion oracles are still missing and must block readiness.
                 "independent_live_oracle": (None if protected_cell else
+                                            COLLECTION_CONTRACT["source_producer"] if normalized_provider else
                                             definition_contract["definition_oracle"] if protected_definition else
                                             S07_OPERATING_CONTRACT["bounds_consumer"] if protected_operating else
                                             S09_BUILD_CONTRACT["binary_oracle"] if protected_build else
                                             S09_PUBLICATION_CONTRACT["image_inspector"] if protected_publication else
                                             S12_POLICY_CONTRACT["policy_oracle"] if protected_policy else None),
                 "closure_consumer": (S02_CELL_CONTRACT["closure_consumer"] if protected_cell else
+                                     COLLECTION_CONTRACT["closure_consumer"] if original_collection or normalized_provider else
                                      definition_contract["pilot_consumer"] if protected_definition else
                                      S07_OPERATING_CONTRACT["bounds_consumer"] if protected_operating else
                                      S09_BUILD_CONTRACT["pilot_consumer"] if protected_build else
                                      S09_PUBLICATION_CONTRACT["pilot_consumer"] if protected_publication else
                                      S12_POLICY_CONTRACT["consumer"] if protected_policy else None),
                 "partial_live_contract": (S02_CELL_CONTRACT if protected_cell else
+                                          COLLECTION_CONTRACT if original_collection else
                                           S01_PARTIAL_PROVIDER_CONTRACT if row["criterion_id"] == "S01-AC-02" else None),
                 "controlled_source_contract": (
                     S02_CELL_CONTRACT if protected_cell else
+                    COLLECTION_CONTRACT if original_collection or normalized_provider else
                     definition_contract if protected_definition else
                     S07_OPERATING_CONTRACT if protected_operating else
                     S10_EXECUTION_CONTRACT if row["criterion_id"] == "S10-AC-01" else
@@ -389,6 +406,7 @@ def pinned_inventory(repository=REPOSITORY, run=subprocess.run):
                             ("controlled publication", S09_PUBLICATION_CONTRACT),
                             ("controlled two-provider execution", S10_EXECUTION_CONTRACT),
                             ("controlled seven-provider Profile", S14_PROFILE_CONTRACT),
+                            ("controlled normalized collection", COLLECTION_CONTRACT),
                             ("controlled S02", S02_CELL_CONTRACT)):
         for path in contract.values():
             try:

@@ -861,6 +861,18 @@ def _criterion_document(manifest, required, read_receipt, phase, cleanup_measure
                 "provider_profile" in observation["observations"]):
             import provider_fixture_source
             provider_fixture_source.validate_profile_receipt(observation, row, manifest)
+        if criterion_id == "S14-AC-03" and (observation["observer"] ==
+                "independent-normalized-collection-source" or
+                isinstance(observation.get("observations"), dict) and
+                "normalized_collection" in observation["observations"]):
+            import collection_result_source
+            collection_result_source.validate_provider_receipt(observation, row, manifest)
+        if criterion_id.startswith(("S03-AC-", "S04-AC-")) and (observation["observer"] ==
+                "independent-normalized-collection-source" or
+                isinstance(observation.get("observations"), dict) and
+                "normalized_collection" in observation["observations"]):
+            import collection_result_source
+            collection_result_source.validate_original_collection_receipt(observation, row, manifest)
         if criterion_id == "S07-AC-01" and observation["observer"] == "independent-operating-criterion-source":
             import operating_criterion_source
             operating_criterion_source.validate_receipt(observation, row, manifest)
@@ -878,7 +890,9 @@ def _criterion_document(manifest, required, read_receipt, phase, cleanup_measure
                           observation["observer"] == "independent-operating-criterion-source")
         profile_pass = (criterion_id == "S14-AC-01" and
                         observation["observer"] == "independent-seven-provider-profile-source")
-        if observation["outcome"] == "pass" and not operating_pass and not profile_pass and not (criterion_id.startswith("S02-AC-") and observation["observer"] == "independent-cell-iam-source") and criterion_id not in ("S01-AC-01", "S01-AC-03", "S09-AC-01", "S09-AC-02", "S12-AC-01", "S12-AC-02", "S12-AC-03"):
+        normalized_pass = (criterion_id == "S14-AC-03" and
+                           observation["observer"] == "independent-normalized-collection-source")
+        if observation["outcome"] == "pass" and not operating_pass and not profile_pass and not normalized_pass and not (criterion_id.startswith("S02-AC-") and observation["observer"] == "independent-cell-iam-source") and criterion_id not in ("S01-AC-01", "S01-AC-03", "S09-AC-01", "S09-AC-02", "S12-AC-01", "S12-AC-02", "S12-AC-03"):
             raise ValueError(f"criterion {criterion_id} has no independent live pass oracle")
         if observation["outcome"] == "pass" and criterion_id == "S09-AC-02" and observation["observer"] != "independent-publication-source":
             raise ValueError("S09 publication criterion has no independent live pass oracle")

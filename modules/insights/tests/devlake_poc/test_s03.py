@@ -80,6 +80,10 @@ def _local_scenario(name):
     staged = backend / "cmd/adp-collector-worker/internal/collection" / test_file
     if staged.read_bytes() != (WORKER / "internal/collection" / test_file).read_bytes():
         raise AssertionError("S03 backend has stale scenario code")
+    if name == "incremental_replay":
+        worker_test = backend / "cmd/adp-collector-worker/internal/worker/recovery_test.go"
+        if worker_test.read_bytes() != (WORKER / "internal/worker/recovery_test.go").read_bytes():
+            raise AssertionError("S03 backend has stale recovery scenario code")
     version = subprocess.run([str(go_binary), "version"], capture_output=True, text=True,
                              check=True, timeout=15)
     if f" {lock['toolchain']} " not in version.stdout:
@@ -104,6 +108,20 @@ def _local_scenario(name):
         capture_output=True, timeout=180)
     if sql_result.returncode or b"skipped=" in sql_result.stderr:
         raise AssertionError("S03 disposable SQL scenario failed or was skipped")
+    if name == "incremental_replay":
+        recovery_test = "TestCommittedReceiptAfterLostAcknowledgementDoesNotReopenCell"
+        recovered = subprocess.run(
+            [str(go_binary), "test", "-mod=readonly", "./cmd/adp-collector-worker/internal/worker",
+             "-json", "-run", "^" + recovery_test + "$", "-count=1"],
+            cwd=backend, env={**os.environ, "GOTOOLCHAIN": "local"}, capture_output=True, timeout=180)
+        if recovered.returncode:
+            raise AssertionError("packaged S03 acknowledgement recovery scenario failed")
+        try:
+            events = [json.loads(line) for line in recovered.stdout.splitlines()]
+        except (UnicodeError, ValueError) as error:
+            raise AssertionError("packaged S03 acknowledgement recovery has no verified Go test") from error
+        if not any(event.get("Action") == "pass" and event.get("Test") == recovery_test for event in events):
+            raise AssertionError("packaged S03 acknowledgement recovery has no verified Go test")
 
 
 def test_backfill():
@@ -134,6 +152,8 @@ class WorkerPackagingTest(unittest.TestCase):
                              (WORKER / "internal/worker/runtime.go").read_bytes())
             self.assertEqual((package / "internal/worker/gateway.go").read_bytes(),
                              (WORKER / "internal/worker/gateway.go").read_bytes())
+            self.assertEqual((package / "internal/worker/recovery_test.go").read_bytes(),
+                             (WORKER / "internal/worker/recovery_test.go").read_bytes())
             self.assertEqual((package / "internal/sourceapi/records.go").read_bytes(),
                              (BUILD.parent.parent / "sourceapi/records.go").read_bytes())
             self.assertEqual((package / "internal/collection/admission.go").read_bytes(),
@@ -177,6 +197,9 @@ class S03SelectorContractTests(unittest.TestCase):
             item[1] for item in SCENARIO_TESTS.values()}
         for test_file in files:
             (staged / test_file).write_bytes((WORKER / "internal/collection" / test_file).read_bytes())
+        worker_tests = self.backend / "cmd/adp-collector-worker/internal/worker"
+        worker_tests.mkdir(parents=True)
+        (worker_tests / "recovery_test.go").write_bytes((WORKER / "internal/worker/recovery_test.go").read_bytes())
         self.config = {"DEVLAKE_S03_BACKEND": str(self.backend),
                        "DEVLAKE_S03_GO_BINARY": str(self.go_binary),
                        "DEVLAKE_S03_POSTGRES_DSN": "disposable-fixture-dsn",
@@ -200,10 +223,13 @@ class S03SelectorContractTests(unittest.TestCase):
             with self.subTest(name=name), patch.dict(os.environ, self.config), patch.object(
                     subprocess, "run", side_effect=self.run_process):
                 _local_scenario(name)
-            self.assertEqual(len(self.calls), 3)
+            self.assertEqual(len(self.calls), 4 if name == "incremental_replay" else 3)
             self.assertEqual(self.calls[1][0][-3:], ["-run", "^" + go_test + "$", "-count=1"])
             self.assertIn(sql_test, self.calls[2][0][-1])
             self.assertEqual(self.calls[2][1]["env"]["DEVLAKE_POSTGRES_DSN"], "disposable-fixture-dsn")
+            if name == "incremental_replay":
+                self.assertEqual(self.calls[3][0][-3:], ["-run",
+                    "^TestCommittedReceiptAfterLostAcknowledgementDoesNotReopenCell$", "-count=1"])
 
     def test_normalization_requires_a_matching_go_test_result(self):
         from types import SimpleNamespace

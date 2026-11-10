@@ -235,6 +235,27 @@ def approved_reader(manifest, plan, bindings, request=_github, *, phase="pilot")
                             "workflow": ".github/workflows/devlake-poc-provider-fixture-source.yml", "job": "observe",
                             "artifact": "devlake-s14-ac01-{run_id}-{run_attempt}"}):
                     raise ValueError("S14 provider/Profile result requires its protected source workflow")
+                if "S14-AC-03" in matching and (document.get("observer") ==
+                        "independent-normalized-collection-source" or
+                        "normalized_collection" in document["observations"]) and (
+                        len(matching) != 1 or
+                        {key: value for key, value in bindings["S14-AC-03"].items()
+                         if key != "dispatch_revision"} != {
+                            "workflow": ".github/workflows/devlake-poc-collection-source.yml",
+                            "job": "observe", "artifact": "devlake-collection-S14-AC-03-{run_id}-{run_attempt}"}):
+                    raise ValueError("S14 normalized collection requires its protected source workflow")
+                for criterion_id in (f"{story}-AC-{number:02}" for story in ("S03", "S04")
+                                     for number in range(1, 4)):
+                    if criterion_id in matching and (document.get("observer") ==
+                            "independent-normalized-collection-source" or
+                            "normalized_collection" in document["observations"]) and (
+                            len(matching) != 1 or
+                            {key: value for key, value in bindings[criterion_id].items()
+                             if key != "dispatch_revision"} != {
+                                "workflow": ".github/workflows/devlake-poc-collection-source.yml",
+                                "job": "observe", "artifact": "devlake-collection-" + criterion_id +
+                                "-{run_id}-{run_attempt}"}):
+                        raise ValueError("S03/S04 collection requires its protected source workflow")
                 if "S08-AC-03" in matching and document.get("observer") == "independent-cleanup-source" and (
                         {key: value for key, value in bindings["S08-AC-03"].items()
                          if key != "dispatch_revision"} != {

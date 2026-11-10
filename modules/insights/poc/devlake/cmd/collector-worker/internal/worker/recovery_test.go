@@ -72,6 +72,65 @@ func TestReceiptRecoveryValidation(test *testing.T) {
 	}
 }
 
+func TestCommittedReceiptAfterLostAcknowledgementDoesNotReopenCell(test *testing.T) {
+	test.Setenv("FEATURE_DEVLAKE_CONNECTORS_ENABLED", "true")
+	test.Setenv("DEVLAKE_COLLECTION_ENABLED", "true")
+	want := Result{BatchID: batchIdentity("job", "attempt"), ContentDigest: strings.Repeat("a", 64), Items: 2}
+	committed := false
+	finishes := 0
+	recoveries := 0
+	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		switch request.URL.Path {
+		case "/internal/v1/collection-jobs/tenant/job/finish":
+			finishes++
+			if request.Method != http.MethodPost {
+				test.Error("finish was not a POST")
+			}
+			var body struct {
+				State         string `json:"state"`
+				BatchID       string `json:"batch_id"`
+				ContentDigest string `json:"content_digest"`
+				Items         int    `json:"items"`
+			}
+			if json.NewDecoder(request.Body).Decode(&body) != nil || body.State != "succeeded" ||
+				body.BatchID != want.BatchID || body.ContentDigest != want.ContentDigest || body.Items != want.Items {
+				test.Error("committed receipt differs from sealed result")
+			}
+			committed = true
+			response.WriteHeader(http.StatusServiceUnavailable)
+		case "/internal/v1/collection-jobs/tenant/job/receipt":
+			recoveries++
+			if !committed || request.Method != http.MethodPost {
+				test.Error("receipt read preceded its commit")
+			}
+			_ = json.NewEncoder(response).Encode(map[string]any{
+				"job_id": "job", "tenant_id": "tenant", "state": "succeeded",
+				"attempt_id": "attempt", "lease_fence": 1, "receipt": want,
+			})
+		default:
+			test.Errorf("replay entered another worker route: %s", request.URL.Path)
+			response.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+	client := server.Client()
+	failed := &Gateway{URL: server.URL, Client: client, Sign: func(*http.Request, []byte) error { return nil },
+		Claim: Claim{AttemptID: "attempt", Fence: 1}, JobPath: "/internal/v1/collection-jobs/tenant/job"}
+	if err := failed.Finish(test.Context(), "succeeded", want); err == nil {
+		test.Fatal("lost acknowledgement was accepted as a success")
+	}
+	for retry := 0; retry < 2; retry++ {
+		restarted := &Gateway{URL: server.URL, Client: client, Sign: func(*http.Request, []byte) error { return nil }}
+		result, err := Run(test.Context(), Config{TenantID: "tenant", JobID: "job", ClaimKey: "original-claim"}, restarted, nil)
+		if err != nil || result != want || restarted.Claim.AttemptID != "" || len(restarted.Contexts) != 0 {
+			test.Fatalf("replay did not recover the committed immutable receipt: %+v, %v", result, err)
+		}
+	}
+	if finishes != 1 || recoveries != 2 {
+		test.Fatalf("replayed sealed result was finished again: finishes=%d recoveries=%d", finishes, recoveries)
+	}
+}
+
 func TestGatewayCommittedReceiptRecovery(test *testing.T) {
 	fixture := os.Getenv("DEVLAKE_S03_RECOVERY_FIXTURE")
 	if fixture == "" {

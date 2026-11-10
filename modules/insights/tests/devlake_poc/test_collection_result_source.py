@@ -1,14 +1,20 @@
 """Contract doubles for separate Product and sealed-cell collection readback."""
 
 import copy
+import base64
 import hashlib
 import importlib
+import io
 import json
 import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
+from unittest import mock
+
+from modules.insights.tests.devlake_poc import test_closure_campaign, test_s07
 
 
 SOURCE = Path(__file__).resolve().parents[2] / "poc/devlake"
@@ -69,6 +75,40 @@ class CollectionResultSourceTests(unittest.TestCase):
     def run_source(self):
         return source.collect(self.config, self.revision, self.read, self.sealed)
 
+    def test_replayed_batch_from_prior_attempt_cannot_be_measured(self):
+        self.assertEqual(self.run_source()["observations"]["batch_id_sha256"],
+                         hashlib.sha256(self.batch_id.encode()).hexdigest())
+        self.calls.clear()
+        self.observed["attempt_id"] = "restarted-attempt"
+        with self.assertRaisesRegex(ValueError, "batch does not belong to Product attempt"):
+            self.run_source()
+        self.assertEqual(len(self.calls), 1)
+
+    def test_foreign_cell_and_source_scope_cannot_be_measured(self):
+        self.assertEqual(self.run_source()["observations"]["source_count"], 2)
+        for field in ("cell_id", "manifest_cell_id"):
+            with self.subTest(field=field):
+                self.batch[field] = "foreign-cell"
+                with self.assertRaisesRegex(ValueError, "sealed batch differs"):
+                    self.run_source()
+                self.batch[field] = "cell"
+        key = self.batch["source_keys"][0]
+        scoped = json.loads(key)
+        scoped["Scope"] = "foreign-repository"
+        foreign = json.dumps(scoped, separators=(",", ":"))
+        self.batch["source_keys"][0] = foreign
+        self.batch["source_bindings"][foreign] = self.batch["source_bindings"].pop(key)
+        with self.assertRaisesRegex(ValueError, "batch sources differ from Product selection"):
+            self.run_source()
+
+    def test_missing_sealed_batch_cannot_produce_a_receipt(self):
+        self.assertEqual(self.run_source()["observations"]["sealed_items"], 2)
+        self.calls.clear()
+        with self.assertRaisesRegex(ValueError, "independently read sealed batch"):
+            source.collect(self.config, self.revision, self.read,
+                           lambda database, batch_id: None)
+        self.assertEqual(len(self.calls), 1)
+
     def test_distinct_readbacks_correlate_without_a_claimed_pass_or_private_ids(self):
         measured = self.run_source()
         self.assertEqual(len(self.calls), 3)
@@ -89,6 +129,294 @@ class CollectionResultSourceTests(unittest.TestCase):
         for secret in (self.config["job"]["authorization"], self.batch_id, self.job_id, "tenant", "cell"):
             self.assertNotIn(secret, encoded)
         self.assertNotIn("pass", encoded)
+
+    def test_expanded_providers_share_the_same_sealed_readback(self):
+        providers = ("sonarqube", "jenkins", "argocd", "gitlab", "pagerduty", "linear", "slack")
+        for tool in providers:
+            key = json.dumps({"CellID": "cell", "TenantID": "tenant", "ProjectID": "project", "Tool": tool,
+                              "ConnectionID": tool + "-connection", "Scope": "scope"}, separators=(",", ":"))
+            self.batch["source_keys"].append(key)
+            self.batch["source_bindings"][key] = {"id": tool, "generation": 1, "revision": 1}
+            self.observed["selected_sources"].append({"tool": tool, "connection_id": tool + "-connection",
+                                                       "scope": "scope", "binding_id": tool,
+                                                       "generation": 1, "revision": 1})
+        for name in ("items",):
+            self.receipt[name] = 9
+        for name in ("item_count", "actual_items", "manifest_items"):
+            self.batch[name] = 9
+        measured = self.run_source()
+        self.assertEqual(measured["observations"]["source_count"], 9)
+        self.assertEqual(measured["observations"]["sealed_items"], 9)
+        self.assertEqual(measured["observations"]["sealed_manifest_sha256"], self.receipt["content_digest"])
+        self.batch["source_keys"][8] = self.batch["source_keys"][7]
+        with self.assertRaisesRegex(ValueError, "source coverage"):
+            self.run_source()
+
+    def normalized_fixture(self, tools=None):
+        providers = ("sonarqube", "jenkins", "argocd", "gitlab", "pagerduty", "linear", "slack")
+        for tool in providers:
+            key = json.dumps({"CellID": "cell", "TenantID": "tenant", "ProjectID": "project", "Tool": tool,
+                              "ConnectionID": tool + "-connection", "Scope": "scope"}, separators=(",", ":"))
+            self.batch["source_keys"].append(key)
+            self.batch["source_bindings"][key] = {"id": tool, "generation": 1, "revision": 1}
+            self.observed["selected_sources"].append({"tool": tool, "connection_id": tool + "-connection",
+                                                       "scope": "scope", "binding_id": tool,
+                                                       "generation": 1, "revision": 1})
+        self.receipt["items"] = 9
+        for name in ("item_count", "actual_items", "manifest_items"):
+            self.batch[name] = 9
+        records = []
+        self.config["native_samples"] = []
+        digests = []
+        selected_keys = self.batch["source_keys"] if tools is None else [
+            next(key for key in self.batch["source_keys"] if json.loads(key)["Tool"] == tool) for tool in tools]
+        for index, source_key in enumerate(selected_keys):
+            key = {**json.loads(source_key), "Kind": "pipeline", "NativeID": "record-" + str(index)}
+            raw = {"status": "verified", "id": key["NativeID"]}
+            field = "status"
+            table = "_raw_" + key["Tool"] + "_events"
+            if key["Tool"] == "linear":
+                key.update(Kind="issue_boards", NativeID="linear:LinearTeam:1:scope")
+                raw = {"id": "scope", "name": "verified"}
+                field, table = "name", "_raw_linear_teams"
+            mapped = {"OriginalStatus": "verified", "id": "record"}
+            native_bytes = json.dumps(raw, sort_keys=True).encode()
+            normalized_bytes = json.dumps(mapped, sort_keys=True).encode()
+            item = {"Key": key, "Revision": "r1", "NativeConnectionID": 1,
+                    "NativeBytes": base64.b64encode(native_bytes).decode(),
+                    "NormalizedBytes": base64.b64encode(normalized_bytes).decode(),
+                    "RawDataOrigin": {"_raw_data_table": table,
+                                      "_raw_data_id": 1, "_raw_data_params": '{"connectionId":1}'},
+                    "Links": [], "PolicyVersion": "policy-v1", "FieldMapVersion": "map-v1",
+                    "SchemaVersion": "schema-v2"}
+            payload = json.dumps(item, separators=(",", ":")).encode()
+            digest = hashlib.sha256(payload).hexdigest()
+            digests.append({"Key": key, "SHA256": digest})
+            records.append({"key": json.dumps(key, separators=(",", ":")), "payload": base64.b64encode(payload).decode(),
+                            "native": item["NativeBytes"], "normalized": item["NormalizedBytes"], "sha256": digest})
+            path = "/graphql" if key["Tool"] == "linear" else "/" + raw["id"]
+            self.config["native_samples"].append({"key": key, "url": "https://" + key["Tool"] + ".example.test" + path,
+                                                   "authorization": "Bearer native-source", "allowed_hosts": [key["Tool"] + ".example.test"],
+                                                   "fields": [{"native": field, "normalized": "OriginalStatus"}]})
+        rows = {"cell_id": "cell", "manifest_sha256": "b" * 64, "items": records,
+                "manifest_item_digests": digests}
+
+        def native(url, authorization, hosts, *, body=None):
+            self.assertEqual(authorization, "Bearer native-source")
+            self.assertEqual(hosts, [url.split("/")[2]])
+            if hosts == ["linear.example.test"]:
+                self.assertEqual(body, {"query": 'query { team(id: "scope") { id name } }'})
+                return {"data": {"team": {"id": "scope", "name": "verified"}}}, "a" * 64
+            self.assertIsNone(body)
+            return {"id": url.rsplit("/", 1)[1], "status": "verified"}, "a" * 64
+
+        return rows, native
+
+    def test_postgresql_wrapped_base64_preserves_strict_payload_validation(self):
+        rows, native = self.normalized_fixture()
+        for row in rows["items"]:
+            for field in ("payload", "native", "normalized"):
+                encoded = row[field]
+                row[field] = "\n".join(encoded[offset:offset + 76] for offset in range(0, len(encoded), 76))
+        self.assertGreater(rows["items"][0]["payload"].count("\n"), 1)
+        measured = source.collect_normalized(self.config, self.revision, self.read, self.sealed,
+                                             lambda *args: copy.deepcopy(rows), native)
+        self.assertEqual(measured["observations"]["normalized_rows"], 9)
+        for field in ("payload", "native", "normalized"):
+            for corruption in ("!", " ", "\t"):
+                with self.subTest(field=field, corruption=corruption):
+                    changed = copy.deepcopy(rows)
+                    changed["items"][0][field] += corruption
+                    with self.assertRaisesRegex(ValueError, "normalized payload or original bytes differ"):
+                        source.collect_normalized(self.config, self.revision, self.read, self.sealed,
+                                                  lambda *args: changed, native)
+
+    def test_linear_native_team_uses_graphql_transport_and_response_envelope(self):
+        rows, native = self.normalized_fixture()
+        sample = next(sample for sample in self.config["native_samples"] if sample["key"]["Tool"] == "linear")
+        sample["authorization"] = "API-KEY fixture-only"
+        opener = mock.Mock()
+
+        def read(url, authorization, hosts, **options):
+            if hosts == ["linear.example.test"]:
+                return source.provider_profile_source.read_json(url, authorization, hosts, **options)
+            return native(url, authorization, hosts, **options)
+
+        envelopes = [
+            ({"data": {"team": {"id": "scope", "name": "verified"}}}, True),
+            ({"data": {"team": {"id": "other", "name": "verified"}}}, False),
+            ({"data": {"team": None}}, False),
+            ({"errors": [{"message": "denied"}], "data": {"team": {"id": "scope", "name": "verified"}}}, False),
+        ]
+        for envelope, valid in envelopes:
+            with self.subTest(envelope=envelope):
+                response = io.BytesIO(json.dumps(envelope).encode())
+                response.status = 200
+                opener.open.return_value = response
+                with mock.patch.object(source.provider_profile_source, "build_opener", return_value=opener):
+                    if valid:
+                        measured = source.collect_normalized(self.config, self.revision, self.read, self.sealed,
+                                                             lambda *args: copy.deepcopy(rows), read)
+                        self.assertEqual(measured["observations"]["normalized_rows"], 9)
+                    else:
+                        with self.assertRaisesRegex(ValueError, "native.*(differs|unavailable)"):
+                            source.collect_normalized(self.config, self.revision, self.read, self.sealed,
+                                                      lambda *args: copy.deepcopy(rows), read)
+                request = opener.open.call_args.args[0]
+                self.assertEqual(request.get_method(), "POST")
+                self.assertEqual(request.full_url, sample["url"])
+                self.assertEqual(request.get_header("Authorization"), "fixture-only")
+                self.assertEqual(request.get_header("Content-type"), "application/json")
+                self.assertEqual(json.loads(request.data), {"query": 'query { team(id: "scope") { id name } }'})
+
+    def test_linear_native_issue_is_selected_from_its_team_without_ambiguous_matches(self):
+        rows, native = self.normalized_fixture()
+        index = next(index for index, sample in enumerate(self.config["native_samples"])
+                     if sample["key"]["Tool"] == "linear")
+        sample = self.config["native_samples"][index]
+        sample["key"].update(Kind="issues", NativeID='linear:LinearIssue:1:issue-"one"')
+        sample["fields"] = [{"native": "title", "normalized": "OriginalStatus"}]
+        row = rows["items"][index]
+        raw = {"id": 'issue-"one"', "title": "verified", "state": {"type": "started"}}
+        item = json.loads(base64.b64decode(row["payload"]))
+        item["Key"] = sample["key"]
+        item["RawDataOrigin"]["_raw_data_table"] = "_raw_linear_issues"
+        item["NativeBytes"] = row["native"] = base64.b64encode(json.dumps(raw).encode()).decode()
+        payload = json.dumps(item, separators=(",", ":")).encode()
+        row.update(key=json.dumps(item["Key"]), payload=base64.b64encode(payload).decode(),
+                   sha256=hashlib.sha256(payload).hexdigest())
+        rows["manifest_item_digests"][index] = {"Key": item["Key"], "SHA256": row["sha256"]}
+        envelope = {"data": {"team": {"id": "scope", "issues": {
+            "nodes": [raw], "pageInfo": {"hasNextPage": False, "endCursor": None}}}}}
+        invalid = []
+        for change in ("missing", "duplicate", "foreign", "paged", "wrong-team", "errors"):
+            changed = copy.deepcopy(envelope)
+            issues = changed["data"]["team"]["issues"]
+            if change == "missing":
+                issues["nodes"] = []
+            elif change == "duplicate":
+                issues["nodes"].append(raw)
+            elif change == "foreign":
+                issues["nodes"][0]["id"] = "other"
+            elif change == "paged":
+                issues["pageInfo"]["hasNextPage"] = True
+            elif change == "wrong-team":
+                changed["data"]["team"]["id"] = "other"
+            else:
+                changed["errors"] = [{"message": "denied"}]
+            invalid.append((change, changed))
+
+        def read(url, authorization, hosts, **options):
+            if hosts == ["linear.example.test"]:
+                return source.provider_profile_source.read_json(url, authorization, hosts, **options)
+            return native(url, authorization, hosts, **options)
+
+        for name, document in [("valid", envelope)] + invalid:
+            with self.subTest(response=name):
+                response = io.BytesIO(json.dumps(document).encode())
+                response.status = 200
+                opener = mock.Mock()
+                opener.open.return_value = response
+                with mock.patch.object(source.provider_profile_source, "build_opener", return_value=opener):
+                    if name == "valid":
+                        measured = source.collect_normalized(self.config, self.revision, self.read, self.sealed,
+                                                             lambda *args: copy.deepcopy(rows), read)
+                        self.assertEqual(measured["observations"]["normalized_rows_by_provider"]["linear"], 1)
+                    else:
+                        with self.assertRaisesRegex(ValueError, "native Linear event differs"):
+                            source.collect_normalized(self.config, self.revision, self.read, self.sealed,
+                                                      lambda *args: copy.deepcopy(rows), read)
+                request = opener.open.call_args.args[0]
+                self.assertEqual(request.get_method(), "POST")
+                self.assertEqual(request.get_header("Authorization"), "Bearer native-source")
+                query = json.loads(request.data)["query"]
+                self.assertTrue(query.startswith('query { team(id: "scope")'))
+                self.assertIn('issues(first: 2, filter: { id: { eq: ' + json.dumps(raw["id"]) + ' } })', query)
+                self.assertIn("state { id name type }", query)
+                self.assertIn("pageInfo { hasNextPage endCursor }", query)
+
+    def test_normalized_rows_cannot_borrow_a_declared_source_scope(self):
+        rows, native = self.normalized_fixture()
+        for field in ("CellID", "TenantID", "ProjectID", "ConnectionID", "Scope"):
+            with self.subTest(field=field):
+                config = copy.deepcopy(self.config)
+                changed = copy.deepcopy(rows)
+                config["native_samples"][0]["key"][field] = "foreign"
+                item = json.loads(base64.b64decode(changed["items"][0]["payload"]))
+                item["Key"][field] = "foreign"
+                payload = json.dumps(item, separators=(",", ":")).encode()
+                changed["items"][0].update(key=json.dumps(item["Key"]),
+                                           payload=base64.b64encode(payload).decode(),
+                                           sha256=hashlib.sha256(payload).hexdigest())
+                changed["manifest_item_digests"][0] = {"Key": item["Key"], "SHA256": hashlib.sha256(payload).hexdigest()}
+                with self.assertRaisesRegex(ValueError, "row source scope differs"):
+                    source.collect_normalized(config, self.revision, self.read, self.sealed,
+                                              lambda *args: changed, native)
+
+    def test_normalized_rows_match_independent_native_events(self):
+        rows, native = self.normalized_fixture()
+
+        measured = source.collect_normalized(self.config, self.revision, self.read, self.sealed,
+                                             lambda database, batch_id: copy.deepcopy(rows), native)
+        self.assertEqual(measured["scope"], "independent-normalized-collection-measurement")
+        self.assertEqual(measured["observations"]["normalized_rows"], 9)
+        self.assertEqual(len(measured["observations"]["normalized_rows_sha256"]), 64)
+        self.assertNotIn("native-source", json.dumps(measured))
+        from provider_evidence import PROVIDERS
+        provider_selection = {"source_revision": self.revision, "providers": {
+            tool: {"tenant_id": "tenant", "project_id": "project", "connection_id": tool + "-connection",
+                   "connection_revision": 1, "binding_id": tool, "binding_revision": 1,
+                   "source_generation": 1, "record_id": "record", "record_type": "pipeline",
+                   "record_revision": "r1"} for tool in PROVIDERS}}
+        selected = source.collect_normalized(self.config, self.revision, self.read, self.sealed,
+                                             lambda database, batch_id: copy.deepcopy(rows), native,
+                                             provider_selection=provider_selection)
+        self.assertEqual(selected["observations"]["normalized_rows_sha256"],
+                         measured["observations"]["normalized_rows_sha256"])
+        self.batch["source_keys"] = self.batch["source_keys"][:2]
+        self.batch["source_bindings"] = {key: self.batch["source_bindings"][key]
+                                         for key in self.batch["source_keys"]}
+        rows["manifest_item_digests"] = rows["manifest_item_digests"][:2]
+        self.observed["selected_sources"] = self.observed["selected_sources"][:2]
+        self.config["native_samples"] = self.config["native_samples"][:2]
+        self.receipt["items"] = 2
+        for name in ("item_count", "actual_items", "manifest_items"):
+            self.batch[name] = 2
+        two_tool = source.collect_normalized(self.config, self.revision, self.read, self.sealed,
+                                             lambda database, batch_id: {**rows, "items": copy.deepcopy(rows["items"][:2])}, native)
+        self.assertEqual(two_tool["observations"]["normalized_rows"], 2)
+        self.assertEqual(two_tool["observations"]["source_count"], 2)
+
+    def test_changed_normalized_payload_and_invented_join_cannot_be_measured(self):
+        rows, native = self.normalized_fixture()
+        measure = lambda read_rows: source.collect_normalized(
+            self.config, self.revision, self.read, self.sealed, read_rows, native)
+        self.assertEqual(measure(lambda database, batch_id: copy.deepcopy(rows))["observations"]["normalized_rows"], 9)
+        for change, reason in (("normalized", "normalized payload or original bytes"),
+                               ("native-value", "native field differs"),
+                               ("invented-join", "normalized raw lineage or version differs")):
+            with self.subTest(change=change):
+                changed = copy.deepcopy(rows)
+                row = changed["items"][0]
+                payload = json.loads(base64.b64decode(row["payload"]))
+                if change == "normalized":
+                    row["normalized"] = base64.b64encode(b'{"OriginalStatus":"changed"}').decode()
+                else:
+                    if change == "native-value":
+                        mapped = json.loads(base64.b64decode(row["normalized"]))
+                        mapped["OriginalStatus"] = "changed"
+                        payload["NormalizedBytes"] = row["normalized"] = base64.b64encode(
+                            json.dumps(mapped, sort_keys=True).encode()).decode()
+                    else:
+                        payload["Links"] = [{"From": payload["Key"], "To": json.loads(changed["items"][1]["key"]),
+                                              "Relation": "source-reference", "NativeEvidenceID": "guessed-local-id"}]
+                    encoded = json.dumps(payload, separators=(",", ":")).encode()
+                    row["payload"] = base64.b64encode(encoded).decode()
+                    row["sha256"] = changed["manifest_item_digests"][0]["SHA256"] = hashlib.sha256(encoded).hexdigest()
+                with self.assertRaisesRegex(ValueError, reason):
+                    measure(lambda database, batch_id: copy.deepcopy(changed))
+
+
 
     def test_missing_or_unqualified_cell_payload_refuses(self):
         for field, value in (("manifest_bytes", None), ("sealed_batch_count", 0),
@@ -370,6 +698,276 @@ class CollectionResultSourceTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "unbounded"):
                 source.read_batch(database, self.batch_id, broker, lambda *a, **k:
                                   subprocess.CompletedProcess(a, 0, b"x" * (source.MAX_READBACK + 1)))
+
+    def test_existing_collection_keeps_large_batch_metadata_bounded(self):
+        self.receipt["items"] = 200
+        for field in ("item_count", "actual_items", "manifest_items"):
+            self.batch[field] = 200
+        digests = [{"Key": {**json.loads(self.batch["source_keys"][0]), "Kind": "pipeline",
+                            "NativeID": "record-" + str(index)}, "SHA256": "a" * 64} for index in range(200)]
+        self.assertGreater(len(json.dumps({**self.batch, "manifest_item_digests": digests})), source.MAX_READBACK)
+        with tempfile.TemporaryDirectory() as directory:
+            ca = Path(directory) / "ca.pem"
+            ca.write_text("fixture-only")
+            self.config["database"].update(
+                host="db.example.rds.amazonaws.com", database="devlake", resource_id="cluster-EXAMPLE",
+                username="reader", writer_username="writer", ca_path=str(ca), region="us-east-1",
+                account="123456789012", role="observer-role", worker_role="worker-role", label="selected-reader")
+
+            def broker(label, *command):
+                if command[:2] == ("aws", "sts"):
+                    return json.dumps({"Account": "123456789012", "Arn":
+                                       "arn:aws:sts::123456789012:assumed-role/observer-role/test-session"})
+                return "synthetic-db-token"
+
+            def execute(arguments, **options):
+                batch = copy.deepcopy(self.batch)
+                if b"'manifest_item_digests'" in options["input"]:
+                    batch["manifest_item_digests"] = digests
+                return subprocess.CompletedProcess(arguments, 0, json.dumps(batch).encode())
+
+            measured = source.collect(self.config, self.revision, self.read,
+                                      lambda database, batch_id: source.read_batch(database, batch_id, broker, execute))
+            self.assertEqual(measured["observations"]["sealed_items"], 200)
+            self.assertNotIn("'manifest_item_digests'", source.QUERY)
+
+
+class NormalizedCampaignReceiptTests(unittest.TestCase):
+    def setUp(self):
+        self.closure = test_closure_campaign.ClosureReceiptTests()
+        self.closure.setUp()
+        self.addCleanup(self.closure.doCleanups)
+        from provider_evidence import selection_digest
+
+        selection, _ = test_s07.provider_fixture(self.closure.pins["source_revision"],
+                                                 self.closure.pins["run_id"], self.closure.pins["run_attempt"])
+        self.closure.manifest["provider_selection"] = selection
+        self.digest = selection_digest(selection, self.closure.pins["source_revision"])
+        self.criterion = "S14-AC-03"
+        self.reference = self.closure.manifest["criteria"][self.criterion]["ref"]
+
+    def receipt(self):
+        measured = {"scope": "independent-normalized-collection-measurement",
+                    "source_revision": self.closure.pins["source_revision"],
+                    "observed_at": "2026-11-02T00:00:00+00:00",
+                    "observations": {"source_count": 9, "sealed_items": 9, "normalized_rows": 9,
+                                     "normalized_rows_by_provider": {tool: 1 for tool in source.EXPANDED_TOOLS},
+                                     "broker_response_sha256": "a" * 64, "sealed_manifest_sha256": "b" * 64,
+                                     "normalized_rows_sha256": "c" * 64, "sealed_generation": 2}}
+        return source.provider_receipt(self.closure.manifest, self.closure.plan, {},
+                                       lambda config, revision, provider_selection: measured)
+
+    def install(self, receipt):
+        raw = json.dumps(receipt, sort_keys=True).encode()
+        self.closure.by_artifact[self.reference] = raw
+        self.closure.manifest["criteria"][self.criterion]["sha256"] = hashlib.sha256(raw).hexdigest()
+        self.closure.bindings[self.criterion] = {
+            "workflow": ".github/workflows/devlake-poc-collection-source.yml", "job": "observe",
+            "artifact": "devlake-collection-S14-AC-03-{run_id}-{run_attempt}", "dispatch_revision": "c" * 40}
+
+    def request(self, path):
+        prefix = "repos/aws-e/adp/actions/"
+        if path == prefix + "artifacts/" + self.reference + "/zip":
+            archive = io.BytesIO()
+            with zipfile.ZipFile(archive, "w") as bundle:
+                bundle.writestr("observation.json", self.closure.by_artifact[self.reference])
+            return archive.getvalue()
+        if path == prefix + "artifacts/" + self.reference:
+            response = {"workflow_run": {"id": 903, "head_sha": "c" * 40}, "expired": False,
+                        "name": "devlake-collection-" + self.criterion + "-903-1"}
+        elif path == prefix + "runs/903":
+            response = {"id": 903, "run_attempt": 1, "head_sha": "c" * 40,
+                        "event": "workflow_dispatch", "conclusion": "success",
+                        "path": ".github/workflows/devlake-poc-collection-source.yml"}
+        elif path == prefix + "runs/903/attempts/1/jobs?per_page=100":
+            response = {"total_count": 1, "jobs": [{"name": "observe", "conclusion": "success",
+                                                      "run_id": 903, "runner_name": "controlled-runner"}]}
+        else:
+            return self.closure.github(path)
+        return json.dumps(response).encode()
+
+    def test_verified_provider_rows_reach_both_campaign_consumers(self):
+        receipt = self.receipt()
+        self.assertEqual(receipt["observations"]["provider_selection_digest"], self.digest)
+        self.install(receipt)
+        from verify_campaign import pilot_document, closure_document
+        for phase, consumer in (("pilot", pilot_document), ("closure", closure_document)):
+            with self.subTest(phase=phase):
+                bindings = {key: value for key, value in self.closure.bindings.items()
+                            if phase == "closure" or not key.startswith("S08-")}
+                reader = self.closure.reader_module.approved_reader(
+                    self.closure.manifest, self.closure.plan, bindings, self.request, phase=phase)
+                summary = consumer(self.closure.manifest, self.closure.plan, reader)
+                self.assertEqual(summary["criteria"][self.criterion]["outcome"], "pass")
+                self.assertNotEqual(summary["status"], "pass")
+
+    def test_github_only_rows_cannot_supply_provider_coverage(self):
+        fixture = CollectionResultSourceTests()
+        fixture.setUp()
+        fixture.revision = fixture.config["source_revision"] = self.closure.pins["source_revision"]
+        rows, native = fixture.normalized_fixture()
+        self.closure.manifest["provider_selection"]["providers"] = {
+            tool: {"tenant_id": "tenant", "project_id": "project", "connection_id": tool + "-connection",
+                   "connection_revision": 1, "binding_id": tool, "binding_revision": 1,
+                   "source_generation": 1, "record_id": "scope", "record_type": "pipeline",
+                   "record_revision": "r1"} for tool in source.provider_evidence.PROVIDERS}
+
+        def measure(config, revision, provider_selection):
+            return source.collect_normalized(config, revision, fixture.read, fixture.sealed,
+                                             lambda *args: copy.deepcopy(rows), native, provider_selection)
+
+        receipt = source.provider_receipt(self.closure.manifest, self.closure.plan, fixture.config, measure)
+        self.install(receipt)
+        from verify_campaign import pilot_document, closure_document
+        for phase, consumer in (("pilot", pilot_document), ("closure", closure_document)):
+            bindings = {key: value for key, value in self.closure.bindings.items()
+                        if phase == "closure" or not key.startswith("S08-")}
+            reader = self.closure.reader_module.approved_reader(
+                self.closure.manifest, self.closure.plan, bindings, self.request, phase=phase)
+            self.assertEqual(consumer(self.closure.manifest, self.closure.plan, reader)[
+                "criteria"][self.criterion]["outcome"], "pass")
+
+        fixture.setUp()
+        fixture.revision = fixture.config["source_revision"] = self.closure.pins["source_revision"]
+        rows, native = fixture.normalized_fixture(tools=["github"] * 9)
+        self.assertEqual(fixture.run_source()["observations"]["source_count"], 9)
+        self.assertEqual(len(rows["items"]), 9)
+        with self.assertRaisesRegex(ValueError, "provider coverage"):
+            source.provider_receipt(self.closure.manifest, self.closure.plan, fixture.config, measure)
+
+        receipt["observations"]["normalized_collection"]["observations"]["normalized_rows_by_provider"] = {"github": 9}
+        self.install(receipt)
+        for phase, consumer in (("pilot", pilot_document), ("closure", closure_document)):
+            with self.subTest(phase=phase):
+                bindings = {key: value for key, value in self.closure.bindings.items()
+                            if phase == "closure" or not key.startswith("S08-")}
+                reader = self.closure.reader_module.approved_reader(
+                    self.closure.manifest, self.closure.plan, bindings, self.request, phase=phase)
+                with self.assertRaisesRegex(ValueError, "provider coverage"):
+                    consumer(self.closure.manifest, self.closure.plan, reader)
+
+    def test_replayed_collection_artifact_cannot_satisfy_another_scenario(self):
+        self.install(self.receipt())
+        replayed = "S03-AC-01"
+        self.closure.manifest["criteria"][replayed] = copy.deepcopy(
+            self.closure.manifest["criteria"][self.criterion])
+        self.closure.bindings[replayed] = copy.deepcopy(self.closure.bindings[self.criterion])
+        from verify_campaign import pilot_document, closure_document
+        for phase, consumer in (("pilot", pilot_document), ("closure", closure_document)):
+            with self.subTest(phase=phase):
+                bindings = {key: value for key, value in self.closure.bindings.items()
+                            if phase == "closure" or not key.startswith("S08-")}
+                reader = self.closure.reader_module.approved_reader(
+                    self.closure.manifest, self.closure.plan, bindings, self.request, phase=phase)
+                with self.assertRaisesRegex(ValueError, "protected source workflow|ambiguous"):
+                    consumer(self.closure.manifest, self.closure.plan, reader)
+                with self.assertRaises(ValueError):
+                    consumer(self.closure.manifest, self.closure.plan, self.closure.by_artifact.__getitem__)
+
+    def test_foreign_provider_selection_cannot_satisfy_either_campaign(self):
+        self.install(self.receipt())
+        self.closure.manifest["provider_selection"]["providers"]["gitlab"]["connection_id"] = "foreign-connection"
+        from verify_campaign import pilot_document, closure_document
+        for phase, consumer in (("pilot", pilot_document), ("closure", closure_document)):
+            with self.subTest(phase=phase):
+                bindings = {key: value for key, value in self.closure.bindings.items()
+                            if phase == "closure" or not key.startswith("S08-")}
+                reader = self.closure.reader_module.approved_reader(
+                    self.closure.manifest, self.closure.plan, bindings, self.request, phase=phase)
+                with self.assertRaisesRegex(ValueError, "S14 normalized provider receipt"):
+                    consumer(self.closure.manifest, self.closure.plan, reader)
+
+    def test_missing_collection_artifact_cannot_satisfy_either_campaign(self):
+        self.install(self.receipt())
+        self.closure.by_artifact.pop(self.reference)
+        from verify_campaign import pilot_document, closure_document
+        for phase, consumer in (("pilot", pilot_document), ("closure", closure_document)):
+            with self.subTest(phase=phase):
+                bindings = {key: value for key, value in self.closure.bindings.items()
+                            if phase == "closure" or not key.startswith("S08-")}
+                reader = self.closure.reader_module.approved_reader(
+                    self.closure.manifest, self.closure.plan, bindings, self.request, phase=phase)
+                for read in (reader, self.closure.by_artifact.__getitem__):
+                    with self.assertRaisesRegex(ValueError, "independent readback is missing"):
+                        consumer(self.closure.manifest, self.closure.plan, read)
+
+    def test_unreconciled_normalized_row_count_cannot_pass_either_campaign(self):
+        receipt = self.receipt()
+        self.install(receipt)
+        from verify_campaign import pilot_document, closure_document
+        for phase, consumer in (("pilot", pilot_document), ("closure", closure_document)):
+            bindings = {key: value for key, value in self.closure.bindings.items()
+                        if phase == "closure" or not key.startswith("S08-")}
+            reader = self.closure.reader_module.approved_reader(
+                self.closure.manifest, self.closure.plan, bindings, self.request, phase=phase)
+            with self.subTest(phase=phase):
+                self.assertEqual(consumer(self.closure.manifest, self.closure.plan, reader)[
+                    "criteria"][self.criterion]["outcome"], "pass")
+        receipt["observations"]["normalized_collection"]["observations"]["normalized_rows"] += 1
+        self.install(receipt)
+        for phase, consumer in (("pilot", pilot_document), ("closure", closure_document)):
+            with self.subTest(phase=phase):
+                bindings = {key: value for key, value in self.closure.bindings.items()
+                            if phase == "closure" or not key.startswith("S08-")}
+                reader = self.closure.reader_module.approved_reader(
+                    self.closure.manifest, self.closure.plan, bindings, self.request, phase=phase)
+                with self.assertRaisesRegex(ValueError, "S14 normalized provider receipt lacks sealed native rows"):
+                    consumer(self.closure.manifest, self.closure.plan, reader)
+
+    def test_other_workflow_cannot_supply_provider_pass(self):
+        self.install(self.receipt())
+        self.closure.bindings[self.criterion]["workflow"] = ".github/workflows/devlake-poc-scenario-source.yml"
+        bindings = {key: value for key, value in self.closure.bindings.items() if not key.startswith("S08-")}
+        reader = self.closure.reader_module.approved_reader(
+            self.closure.manifest, self.closure.plan, bindings, self.request, phase="pilot")
+        from verify_campaign import pilot_document
+        with self.assertRaisesRegex(ValueError, "source job or artifact|protected source workflow"):
+            pilot_document(self.closure.manifest, self.closure.plan, reader)
+
+    def test_original_collection_measurements_remain_not_run_in_both_consumers(self):
+        measured = copy.deepcopy(self.receipt()["observations"]["normalized_collection"])
+        measured["observations"].update(source_count=2, sealed_items=2, normalized_rows=2)
+        for story in ("S03", "S04"):
+            for number in range(1, 4):
+                criterion_id = f"{story}-AC-{number:02}"
+                receipt = source.original_collection_receipt(
+                    self.closure.manifest, self.closure.plan, {}, criterion_id,
+                    lambda config, revision: copy.deepcopy(measured))
+                self.assertEqual(receipt["outcome"], "not-run")
+                reference = self.closure.manifest["criteria"][criterion_id]
+                raw = json.dumps(receipt, sort_keys=True).encode()
+                self.closure.by_artifact[reference["ref"]] = raw
+                reference["sha256"] = hashlib.sha256(raw).hexdigest()
+        from verify_campaign import pilot_document, closure_document
+        for consumer in (pilot_document, closure_document):
+            result = consumer(self.closure.manifest, self.closure.plan, self.closure.by_artifact.__getitem__)
+            for story in ("S03", "S04"):
+                for number in range(1, 4):
+                    self.assertEqual(result["criteria"][f"{story}-AC-{number:02}"]["outcome"], "not-run")
+
+    def test_original_measurement_requires_protected_reader_and_cannot_claim_pass(self):
+        self.criterion = "S03-AC-01"
+        self.reference = self.closure.manifest["criteria"][self.criterion]["ref"]
+        measured = copy.deepcopy(self.receipt()["observations"]["normalized_collection"])
+        measured["observations"].update(source_count=2, sealed_items=2, normalized_rows=2)
+        receipt = source.original_collection_receipt(
+            self.closure.manifest, self.closure.plan, {}, self.criterion,
+            lambda config, revision: copy.deepcopy(measured))
+        self.install(receipt)
+        self.closure.bindings[self.criterion]["artifact"] = (
+            "devlake-collection-S03-AC-01-{run_id}-{run_attempt}")
+        bindings = {key: value for key, value in self.closure.bindings.items() if not key.startswith("S08-")}
+        reader = self.closure.reader_module.approved_reader(
+            self.closure.manifest, self.closure.plan, bindings, self.request, phase="pilot")
+        from verify_campaign import pilot_document
+        self.assertEqual(pilot_document(self.closure.manifest, self.closure.plan, reader)[
+            "criteria"][self.criterion]["outcome"], "not-run")
+        receipt["outcome"] = "pass"
+        self.install(receipt)
+        self.closure.bindings[self.criterion]["artifact"] = (
+            "devlake-collection-S03-AC-01-{run_id}-{run_attempt}")
+        with self.assertRaisesRegex(ValueError, "S03/S04 collection receipt"):
+            pilot_document(self.closure.manifest, self.closure.plan, reader)
 
 
 if __name__ == "__main__":

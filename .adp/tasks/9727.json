@@ -1,0 +1,389 @@
+{
+  "version": 2,
+  "issue": 9727,
+  "updated_at": "2026-11-10T14:11:52.070Z",
+  "node_address": "devlake-poc-8887/epic-8887/w02-pilot/collection-ingestion-evidence",
+  "flow_id": "77273271-7f72-4388-a118-366d2c154cc5",
+  "scope_hash": "2f01209744d1a4ae15c1b8e4ee3b74571827e2d7e2f4657a23d651fa7468149d",
+  "plan": [
+    {
+      "id": "collection",
+      "title": "Make normalized collection visible in acceptance evidence",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "replay",
+      "title": "Keep replay safe when acknowledgements or evidence fail",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "AC-02-t4",
+        "AC-02-t5"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "handoff",
+      "title": "Hand off trustworthy code evidence without claiming live acceptance",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "review-repair",
+      "title": "Correct normalized readback without changing acceptance boundaries",
+      "status": "done",
+      "taskIds": [
+        "review-repairs",
+        "review-regressions"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Expose normalized backfill and S14 provider lineage through existing collection observations",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/collection_result_source.py",
+        ".github/workflows/devlake-poc-collection-source.yml"
+      ],
+      "note": "Prior developer status retained; this repair corrects the assigned readback defects.",
+      "planStep": {
+        "id": "collection",
+        "title": "Make normalized collection visible in acceptance evidence"
+      },
+      "commits": [
+        "3593cdb"
+      ],
+      "started_at": "2026-11-10T12:37:16.008Z",
+      "finished_at": "2026-11-10T13:05:55.153Z",
+      "run_id": "orch:323db1f8-5fd1-57d6-98c8-c1a52cba7ded",
+      "attempt": 1,
+      "checkpoint_note": "Prior developer status retained; this repair corrects the assigned readback defects."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect observed sealed batches to pilot and closure consumers",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/source_reader.py",
+        "modules/insights/poc/devlake/verify_campaign.py"
+      ],
+      "note": "Protected-reader and both consumer paths exercised by the repair regressions.",
+      "planStep": {
+        "id": "collection",
+        "title": "Make normalized collection visible in acceptance evidence"
+      },
+      "commits": [
+        "ee43c15"
+      ],
+      "started_at": "2026-11-10T13:05:55.153Z",
+      "finished_at": "2026-11-10T13:05:55.153Z",
+      "run_id": "orch:323db1f8-5fd1-57d6-98c8-c1a52cba7ded",
+      "attempt": 1,
+      "checkpoint_note": "Protected-reader and both consumer paths exercised by the repair regressions."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run controlled-transport S03/S04 and S14 positive scenario tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_collection_result_source.py",
+        "modules/insights/tests/devlake_poc/test_s03.py",
+        "modules/insights/tests/devlake_poc/test_s04.py"
+      ],
+      "note": "Affected controlled-transport tests pass; optional selectors remain skipped, not live proof.",
+      "planStep": {
+        "id": "collection",
+        "title": "Make normalized collection visible in acceptance evidence"
+      },
+      "commits": [
+        "5c09aa4",
+        "cac20ba"
+      ],
+      "started_at": "2026-11-10T13:05:55.153Z",
+      "finished_at": "2026-11-10T13:05:55.153Z",
+      "run_id": "orch:323db1f8-5fd1-57d6-98c8-c1a52cba7ded",
+      "attempt": 1,
+      "checkpoint_note": "Affected controlled-transport tests pass; optional selectors remain skipped, not live proof."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Restore replay from persisted cursor and reject invalid batch evidence",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/collection/incremental_checkpoint.go"
+      ],
+      "note": "Prior developer status retained; unchanged by this repair.",
+      "planStep": {
+        "id": "replay",
+        "title": "Keep replay safe when acknowledgements or evidence fail"
+      },
+      "commits": [
+        "66b56f7"
+      ],
+      "started_at": "2026-11-10T13:05:55.153Z",
+      "finished_at": "2026-11-10T13:12:21.384Z",
+      "run_id": "orch:323db1f8-5fd1-57d6-98c8-c1a52cba7ded",
+      "attempt": 1,
+      "checkpoint_note": "Prior developer status retained; unchanged by this repair."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run persisted-checkpoint acknowledgement-loss replay scenario",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/collection/incremental_checkpoint_test.go"
+      ],
+      "note": "Prior developer status retained; Go replay tests were not rerun in this Python-only repair.",
+      "planStep": {
+        "id": "replay",
+        "title": "Keep replay safe when acknowledgements or evidence fail"
+      },
+      "started_at": "2026-11-10T13:12:21.384Z",
+      "finished_at": "2026-11-10T13:12:21.384Z",
+      "run_id": "orch:323db1f8-5fd1-57d6-98c8-c1a52cba7ded",
+      "attempt": 1,
+      "checkpoint_note": "Prior developer status retained; Go replay tests were not rerun in this Python-only repair."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Refuse duplicate or replayed batches through scenario consumers",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_collection_result_source.py"
+      ],
+      "note": "Existing source and consumer replay regressions pass.",
+      "planStep": {
+        "id": "replay",
+        "title": "Keep replay safe when acknowledgements or evidence fail"
+      },
+      "commits": [
+        "9865601"
+      ],
+      "started_at": "2026-11-10T13:12:21.384Z",
+      "finished_at": "2026-11-10T13:15:31.027Z",
+      "run_id": "orch:323db1f8-5fd1-57d6-98c8-c1a52cba7ded",
+      "attempt": 1,
+      "checkpoint_note": "Existing source and consumer replay regressions pass."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Refuse foreign cell or source scope through scenario consumers",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_collection_result_source.py"
+      ],
+      "note": "Existing scope regressions and new row-to-source scope checks pass.",
+      "planStep": {
+        "id": "replay",
+        "title": "Keep replay safe when acknowledgements or evidence fail"
+      },
+      "commits": [
+        "81075b9"
+      ],
+      "started_at": "2026-11-10T13:15:31.027Z",
+      "finished_at": "2026-11-10T13:17:00.787Z",
+      "run_id": "orch:323db1f8-5fd1-57d6-98c8-c1a52cba7ded",
+      "attempt": 1,
+      "checkpoint_note": "Existing scope regressions and new row-to-source scope checks pass."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Refuse missing sealed batches through scenario consumers",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/collection/incremental_checkpoint_test.go",
+        "modules/insights/tests/devlake_poc/test_collection_result_source.py"
+      ],
+      "note": "Python missing-evidence regressions pass; prior Go status retained.",
+      "planStep": {
+        "id": "replay",
+        "title": "Keep replay safe when acknowledgements or evidence fail"
+      },
+      "commits": [
+        "e9ba77f"
+      ],
+      "started_at": "2026-11-10T13:17:00.787Z",
+      "finished_at": "2026-11-10T13:18:12.478Z",
+      "run_id": "orch:323db1f8-5fd1-57d6-98c8-c1a52cba7ded",
+      "attempt": 1,
+      "checkpoint_note": "Python missing-evidence regressions pass; prior Go status retained."
+    },
+    {
+      "id": "AC-02-t5",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Refuse changed normalization payload and ambiguous joins",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/collection/observation_test.go",
+        "modules/insights/tests/devlake_poc/test_collection_result_source.py"
+      ],
+      "note": "Python payload and invented-join regressions pass; prior Go status retained.",
+      "planStep": {
+        "id": "replay",
+        "title": "Keep replay safe when acknowledgements or evidence fail"
+      },
+      "commits": [
+        "c20faee"
+      ],
+      "started_at": "2026-11-10T13:18:12.478Z",
+      "finished_at": "2026-11-10T13:20:40.874Z",
+      "run_id": "orch:323db1f8-5fd1-57d6-98c8-c1a52cba7ded",
+      "attempt": 1,
+      "checkpoint_note": "Python payload and invented-join regressions pass; prior Go status retained."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Reconcile original criteria and preserve live qualification boundaries",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/criterion_inventory.py"
+      ],
+      "note": "Prior developer status retained; inventory and qualification boundaries remain unchanged.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Hand off trustworthy code evidence without claiming live acceptance"
+      },
+      "commits": [
+        "8d2fc2f"
+      ],
+      "started_at": "2026-11-10T13:20:40.874Z",
+      "finished_at": "2026-11-10T13:33:29.184Z",
+      "run_id": "orch:323db1f8-5fd1-57d6-98c8-c1a52cba7ded",
+      "attempt": 1,
+      "checkpoint_note": "Prior developer status retained; inventory and qualification boundaries remain unchanged."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run inventory, affected scenario, campaign and applicable provider/Gateway checks",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_criterion_inventory.py",
+        "modules/insights/tests/devlake_poc/test_operating_batch_source.py"
+      ],
+      "note": "Prior completion retained. Current affected tests pass; inventory requires controller publication before its committed-byte checks can pass. Required CI remains pending.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Hand off trustworthy code evidence without claiming live acceptance"
+      },
+      "commits": [
+        "624984d"
+      ],
+      "started_at": "2026-11-10T13:33:29.184Z",
+      "finished_at": "2026-11-10T13:33:29.184Z",
+      "run_id": "orch:323db1f8-5fd1-57d6-98c8-c1a52cba7ded",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. Current affected tests pass; inventory requires controller publication before its committed-byte checks can pass. Required CI remains pending."
+    },
+    {
+      "id": "review-repairs",
+      "kind": "code",
+      "criterion": "R1, R2, R3, R4",
+      "title": "Correct collection decoding, provider coverage, Linear readback and metadata bounds",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/collection_result_source.py"
+      ],
+      "note": "All four assigned defects repaired locally; affected security-sensitive paths inspected.",
+      "planStep": {
+        "id": "review-repair",
+        "title": "Correct normalized readback without changing acceptance boundaries"
+      },
+      "started_at": "2026-11-10T14:11:52.070Z",
+      "finished_at": "2026-11-10T14:11:52.070Z",
+      "run_id": "2fecd6eb-3fbd-5c52-85ff-2427e29147e4",
+      "attempt": 1,
+      "checkpoint_note": "All four assigned defects repaired locally; affected security-sensitive paths inspected."
+    },
+    {
+      "id": "review-regressions",
+      "kind": "test",
+      "criterion": "R1, R2, R3, R4",
+      "title": "Verify valid readback and rejection of misleading collection evidence",
+      "status": "done",
+      "covers": [
+        "review-repairs"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_collection_result_source.py"
+      ],
+      "note": "216 affected tests completed successfully with four skips. PostgreSQL execution and committed-head inventory validation remain explicitly unverified.",
+      "planStep": {
+        "id": "review-repair",
+        "title": "Correct normalized readback without changing acceptance boundaries"
+      },
+      "started_at": "2026-11-10T14:11:52.070Z",
+      "finished_at": "2026-11-10T14:11:52.070Z",
+      "run_id": "2fecd6eb-3fbd-5c52-85ff-2427e29147e4",
+      "attempt": 1,
+      "checkpoint_note": "216 affected tests completed successfully with four skips. PostgreSQL execution and committed-head inventory validation remain explicitly unverified."
+    }
+  ]
+}
