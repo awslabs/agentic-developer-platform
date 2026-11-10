@@ -1,0 +1,6 @@
+{
+  "schema_version": 1,
+  "automatic_full_deployment": "held",
+  "reason": "Group Product Context implementation into a compatible release.",
+  "tracking_issue": "https://github.com/aws-e/adp/issues/9801"
+}

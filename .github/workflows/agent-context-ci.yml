@@ -6,6 +6,8 @@ on:
     paths:
       - '.github/workflows/agent-context-ci.yml'
       - '.github/workflows/agent-context-deploy.yml'
+      - '.github/workflows/agent-context-images-build.yml'
+      - 'modules/agent-context/deployment-policy.json'
       - 'modules/agent-context/deploy.sh'
       - 'modules/agent-context/manifests/**'
       - 'modules/agent-context/scripts/**'
@@ -30,6 +32,8 @@ on:
     paths:
       - '.github/workflows/agent-context-ci.yml'
       - '.github/workflows/agent-context-deploy.yml'
+      - '.github/workflows/agent-context-images-build.yml'
+      - 'modules/agent-context/deployment-policy.json'
       - 'modules/agent-context/deploy.sh'
       - 'modules/agent-context/manifests/**'
       - 'modules/agent-context/scripts/**'
