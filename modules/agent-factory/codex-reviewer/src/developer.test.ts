@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { continuationPrompt, publicationPrompt, publishedPullRequest, developerOutcomeSchema, developerPrompt, interpretDeveloperOutcome, parseDeveloperOutcome, resumeNote, runDeveloperTurns, validateTask,
+import { continuationPrompt, publicationPrompt, publicationTarget, publishedPullRequest, developerOutcomeSchema, developerPrompt, interpretDeveloperOutcome, parseDeveloperOutcome, resumeNote, runDeveloperTurns, validateTask,
   type DeveloperOutcome, type DeveloperTask } from "./developer.js";
 import { ModelExecutionBudget } from "./model-budget.js";
 import { readTaskBoardFile, writeTaskBoardFile, type Task } from "./task-board.js";
@@ -31,6 +31,23 @@ test("developer receives issue amendments, the task-board contract and must exec
   assert.match(prompt, /task board of code, test and infra tasks/);
   assert.match(prompt, /never stop early or narrow the story at a checkpoint/);
   assert.match(prompt, /commits with the task id/);
+});
+
+test("GitLab repository default is a fallback; explicit caller target remains binding", () => {
+  for (const persona of ["developer", "architect"] as const) {
+    const gitlab: DeveloperTask = { ...task, provider: "gitlab", persona, defaultBranch: "main" };
+    const issue = { body: "Only target qualification/delivery; never target main." };
+    const prompt = developerPrompt(gitlab, issue, "agent/codex-issue-42-test", "");
+    assert.match(prompt, /target branch explicitly requested by the issue/);
+    assert.match(prompt, /or main when no target is requested/);
+    assert.match(prompt, /--target-branch TARGET_BRANCH/);
+    assert.doesNotMatch(prompt, /--target-branch main/);
+    assert.match(publicationPrompt(parseDeveloperOutcome(outcome({ outcome: "complete" })), undefined, publicationTarget(gitlab)),
+      /target branch explicitly requested by the issue/);
+    const bound = developerPrompt({ ...gitlab, baseBranch: "release/approved" }, issue, "agent/codex-issue-42-test", "");
+    assert.match(bound, /--target-branch release\/approved/);
+    assert.doesNotMatch(bound, /target branch explicitly requested by the issue/);
+  }
 });
 
 test("architect retains its role and publishes design artifacts using native workspace tools", () => {

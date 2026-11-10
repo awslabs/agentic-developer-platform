@@ -10,7 +10,8 @@ async function main() {
     provider: process.env.ADP_REPOSITORY_PROVIDER === "gitlab" ? "gitlab" : "github",
     persona: process.env.AGENT_TYPE === "agent-codex-architect" ? "architect" : "developer",
     repository: value("--repo") ?? process.env.TARGET_REPO ?? "",
-    baseBranch: value("--base") ?? process.env.ADP_GITLAB_DEFAULT_BRANCH,
+    baseBranch: value("--base"),
+    defaultBranch: process.env.ADP_GITLAB_DEFAULT_BRANCH,
     issue: Number(value("--issue") ?? process.env.ISSUE_NUMBER),
     workspace: value("--workspace") ?? process.cwd(),
     model: process.env.ADP_MODEL_RESOLVED ?? (process.env.AGENT_TYPE === "agent-codex-architect"

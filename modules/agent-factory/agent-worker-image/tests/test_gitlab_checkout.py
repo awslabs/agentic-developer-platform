@@ -26,6 +26,31 @@ def test_cross_product_session_is_rejected_before_token_file_or_clone(tmp_path):
     assert list(tmp_path.iterdir()) == []
 
 
+def test_engine_run_ids_produce_valid_stable_distinct_git_branches(tmp_path, monkeypatch):
+    import subprocess
+    from types import SimpleNamespace
+
+    real_run = subprocess.run
+    envelope = {"product_id": "product", "project_id": "project", "persona": "agent-codex-developer",
+                "channel": "orchestration", "source_ref": {"repo": "tenant/product/repo", "issue": 16}}
+    session = {"instance": "https://adp.example/gitlab", "repository": "tenant/product/repo", "issue": 16,
+               "product_id": "product", "adp_project_id": "project", "project_id": 5, "token": "fixture",
+               "default_branch": "main", "persona": "agent-codex-developer"}
+    branches = []
+    def run(args, **kwargs):
+        if args[:3] == ["git", "checkout", "-b"]:
+            branches.append(args[3])
+            real_run(["git", "check-ref-format", "--branch", args[3]], check=True, capture_output=True)
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+    monkeypatch.setattr(subprocess, "run", run)
+    ids = ["orch:d97caac5-0c09-55e9-a0e0-cc88fc681bfd", "orch:d97caac5-another-run"]
+    for message_id in [ids[0], ids[0], ids[1]]:
+        prepare(session, envelope | {"message_id": message_id}, tmp_path / "repo", tmp_path)
+    assert branches[0] == branches[1]
+    assert branches[0] != branches[2]
+    assert all(branch.startswith("agent/codex-issue-16-") for branch in branches)
+
+
 def test_reviewer_checks_out_only_the_gateway_bound_mr_head(tmp_path, monkeypatch):
     from types import SimpleNamespace
     import subprocess

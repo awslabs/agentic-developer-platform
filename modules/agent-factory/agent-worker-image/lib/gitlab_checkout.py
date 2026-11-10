@@ -1,4 +1,5 @@
 """Project-scoped credentials and checkout for protected GitLab workers."""
+import hashlib
 import os
 import re
 import subprocess
@@ -71,7 +72,10 @@ def prepare(session, envelope, workspace, directory):
         if git("rev-parse", "HEAD") != review["expected_head_sha"]:
             raise RuntimeError("GitLab MR changed before reviewer checkout")
     else:
-        branch = f"agent/codex-issue-{session['issue']}-{envelope['message_id'][:8]}"
+        # Engine run IDs contain ':'; hash the full identity into a stable Git
+        # ref component rather than embedding transport syntax in a branch.
+        suffix = hashlib.sha256(envelope["message_id"].encode()).hexdigest()[:12]
+        branch = f"agent/codex-issue-{session['issue']}-{suffix}"
         operations = session.get("operations")
         base = f"origin/{session['default_branch']}"
         if operations:
