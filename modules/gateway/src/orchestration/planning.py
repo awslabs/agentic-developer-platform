@@ -132,12 +132,20 @@ class ResolvedRepository:
     """
 
     full_name: str
-    installation_id: int
+    installation_id: int | None
     # True when the repository list came from a live GitHub read rather than a stored
     # snapshot. Surfaced rather than hidden: a match against a stale snapshot is
     # weaker evidence, and the operator is entitled to know which one they got.
     verified_live: bool
     repository_id: int | None = None
+    provider: str = "github"
+    provider_instance: str = "https://github.com"
+
+    @property
+    def connection(self):
+        if self.provider == "gitlab":
+            return RepositoryConnection(provider="gitlab", instance=self.provider_instance, project_id=self.repository_id)
+        return RepositoryConnection(provider="github", installation_id=self.installation_id)
 
 
 @dataclass(frozen=True)
@@ -397,7 +405,7 @@ def plan_from_draft(inputs: PlanningInputs) -> LoopProposal:
                 issue_ref=str(child.issue_number) if child else inputs.issue_ref,
                 repository_identity=target.full_name if target else None,
                 provider_repository_id=target.repository_id if target else None,
-                repository_connection=RepositoryConnection(provider="github", installation_id=target.installation_id) if target else None,
+                repository_connection=target.connection if target else None,
             )
         )
 

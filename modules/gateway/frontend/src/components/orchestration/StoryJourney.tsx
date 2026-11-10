@@ -9,7 +9,7 @@ const stageLabels: Record<string, string> = {
   development: 'Development', delivering: 'Development', repair: 'Repairs', repairing: 'Repairs',
   review: 'Review', awaiting_review: 'Review', checks: 'CI checks', merge: 'Merge', merge_ready: 'Ready to merge',
   handoff: 'PR handoff', binding: 'PR registration', verification: 'Delivery verification',
-  provider_unavailable: 'GitHub evidence unavailable', reconciliation: 'Delivery reconciliation',
+  provider_unavailable: 'Repository evidence unavailable', reconciliation: 'Delivery reconciliation',
   historical_delivery: 'Historical delivery', continuation: 'Delivery continuation', complete: 'Complete',
 };
 const blockerLabels: Record<string, string> = {
@@ -19,7 +19,7 @@ const blockerLabels: Record<string, string> = {
   review_required: 'Current commit needs approval', review_unverified: 'Review evidence is unverified',
   head_changed: 'PR head differs from registered revision', pr_identity_changed: 'PR identity changed',
   pr_binding_missing: 'PR handoff is missing', evidence_not_observed: 'Fresh evidence is pending',
-  provider_unavailable: 'GitHub evidence is unavailable', mergeability_unverified: 'Merge eligibility is unverified',
+  provider_unavailable: 'Repository evidence is unavailable', mergeability_unverified: 'Merge eligibility is unverified',
   merge_evidence_incomplete: 'Merge evidence is incomplete', merge_conflict: 'Merge conflicts', draft: 'PR is a draft',
   github_merge_blocked: 'GitHub merge requirements are unmet', predecessor_pending: 'Predecessor requirements are pending',
   execution_stale: 'Execution belongs to a previous attempt or plan', execution_not_initialized: 'Automatic delivery is not initialized',

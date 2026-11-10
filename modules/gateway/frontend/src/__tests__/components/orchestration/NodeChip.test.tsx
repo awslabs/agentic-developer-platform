@@ -430,7 +430,7 @@ describe('actionable delivery status', () => {
       ...diagnostic, stage: 'provider_unavailable', actor: 'engine', blocker: 'provider_unavailable', blockers: ['provider_unavailable'],
       detail: 'GitHub evidence could not be verified.', next_action: 'Recheck GitHub evidence.', checks_state: null, review_state: null,
     } }));
-    expect(screen.getByTestId('node-stage-u1')).toHaveTextContent('GitHub evidence unavailable');
+    expect(screen.getByTestId('node-stage-u1')).toHaveTextContent('Repository evidence unavailable');
     expect(screen.queryByText('CI failed')).not.toBeInTheDocument();
     expect(screen.queryByText('Review requested changes')).not.toBeInTheDocument();
   });

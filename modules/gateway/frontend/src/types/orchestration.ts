@@ -253,13 +253,15 @@ export interface DeliveryProgress {
   review_state?: string | null;
 }
 
-export interface PlanningIssueReference {
-  provider: 'github';
+export type RepositoryConnection =
+  | { provider: 'github'; installation_id: number }
+  | { provider: 'gitlab'; instance: string; project_id: number };
+
+export type PlanningIssueReference = RepositoryConnection & {
   repository_id: number;
   repository: string;
-  installation_id: number;
   issue_number: number;
-}
+};
 
 export interface PlanningEpicReference {
   scope: 'epic';
@@ -341,7 +343,7 @@ export interface GraphNode {
   issue_ref: string | null;
   repository_identity?: string | null;
   provider_repository_id?: number | null;
-  repository_connection?: { provider: 'github'; installation_id: number } | null;
+  repository_connection?: RepositoryConnection | null;
   repository_status?: 'verified' | 'unbound' | 'denied' | 'stale' | null;
   issue_publication_status?: 'issue_pending' | 'issue_created' | 'issue_created_link_pending' | 'linked' | 'unconfirmed' | null;
   readiness_hold?: string | null;

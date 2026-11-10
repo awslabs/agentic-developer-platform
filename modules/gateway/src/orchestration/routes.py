@@ -1988,7 +1988,9 @@ async def _flow_graph_core(
                 ),
             )
         )
-        publications = {(row.provider_repository_id, row.proposal_identity): row for row in rows}
+        from .repository_connection import artifact_scope
+
+        publications = {(*artifact_scope(row), row.provider_repository_id, row.proposal_identity): row for row in rows}
     flow_hold = await product_binding_hold(db, org_id=current_user.org_id, flow_id=flow.id) if flow.product_id else None
 
     nodes = await repo.list_nodes(org_id=current_user.org_id, flow_id=flow.id)
@@ -2186,15 +2188,18 @@ async def _flow_graph_core(
         source_issue = dispatch.get("issue")
         accepted_repository = node.repository_identity
         accepted_issue = issue_number_for_dispatch(node.issue_ref)
+        from .repository_connection import artifact_scope, connection_for
+
+        try:
+            connection = connection_for(node.repository_connection) if node.repository_connection else None
+        except ValueError:
+            connection = None
+        provider_name, instance = (connection.provider, connection.provider_instance) if connection else ("github", "https://github.com")
+        pattern = r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+" if provider_name == "gitlab" else r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"
         repository_verified = (
-            node.kind == "story"
-            and bool(accepted_repository and re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", accepted_repository))
-            and type(node.provider_repository_id) is int
-            and node.provider_repository_id > 0
-            and isinstance(node.repository_connection, dict)
-            and node.repository_connection.get("provider") == "github"
-            and type(node.repository_connection.get("installation_id")) is int
-            and node.repository_connection["installation_id"] > 0
+            node.kind == "story" and bool(accepted_repository and re.fullmatch(pattern, accepted_repository))
+            and type(node.provider_repository_id) is int and node.provider_repository_id > 0 and connection is not None
+            and (provider_name == "github" or connection.project_id == node.provider_repository_id)
         )
         accepted_node = accepted_nodes.get(address)
         repository_status = None
@@ -2215,7 +2220,7 @@ async def _flow_graph_core(
 
         publication_status = None
         if node.kind == "story" and accepted_node and accepted_node.get("proposal_identity") and flow.product_id:
-            publication = publications.get((accepted_node.get("provider_repository_id"), accepted_node["proposal_identity"]))
+            publication = publications.get((provider_name, instance, accepted_node.get("provider_repository_id"), accepted_node["proposal_identity"]))
             if publication is None or publication.issue_number is None:
                 publication_status = "issue_pending"
             elif (
@@ -2235,10 +2240,12 @@ async def _flow_graph_core(
             else:
                 publication_status = "unconfirmed"
 
+        issue_segment = "/-/issues/" if provider_name == "gitlab" else "/issues/"
         issue_url = (
-            f"https://github.com/{source_repo}/issues/{source_issue}"
-            if re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", source_repo) and isinstance(source_issue, int) and source_issue > 0
-            else f"https://github.com/{accepted_repository}/issues/{accepted_issue}"
+            f"{instance}/{source_repo}{issue_segment}{source_issue}"
+            if (artifact_scope(dispatch) == (provider_name, instance) and re.fullmatch(pattern, source_repo)
+                and isinstance(source_issue, int) and source_issue > 0)
+            else f"{instance}/{accepted_repository}{issue_segment}{accepted_issue}"
             if repository_status == "verified" and publication_status not in {"issue_pending", "unconfirmed"} and accepted_issue
             else None
         )
