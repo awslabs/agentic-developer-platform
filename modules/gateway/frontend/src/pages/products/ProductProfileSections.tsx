@@ -4,6 +4,7 @@ import { Button, Modal } from '@/components/ui';
 import { ProviderIcon } from '@/components/ui/ProviderIcon';
 import { getSharedProductProfile, productReceipt, updateSharedProductProfile, type ProfileEnvironment, type ProfileResource, type ProfileSection, type SharedProductProfile, type SharedProfilePatch, type ProductProfile } from '@/services/products';
 import ProductSources from './ProductSources';
+import ProductConnectionSetup from './ProductConnectionSetup';
 import ProductGitlabHome from './ProductGitlabHome';
 import { workspacePath } from './productWorkspaceNavigation';
 
@@ -19,6 +20,8 @@ export default function ProductProfileSections({ productId, projectId, revision,
   const [message, setMessage] = useState('');
   const [saving, setSaving] = useState(false);
   const [connections, setConnections] = useState(false);
+  const [connectionSetup, setConnectionSetup] = useState<{ projectId: string; service?: 'jira' } | null>(null);
+  const setupTrigger = useRef<HTMLButtonElement | null>(null);
   const [connectionProject, setConnectionProject] = useState('');
   const [connectionSection, setConnectionSection] = useState<'advanced' | undefined>();
   const [environment, setEnvironment] = useState<ProfileEnvironment | null>(null);
@@ -85,6 +88,12 @@ export default function ProductProfileSections({ productId, projectId, revision,
     setConnectionSection(section);
     setConnections(true);
   }
+  function openConnectionSetup(trigger: HTMLButtonElement, service?: 'jira') {
+    if (!profile) return;
+    setupTrigger.current = trigger;
+    setConnections(false);
+    setConnectionSetup({ projectId: profile.base_project_id ?? projectId, service });
+  }
   const disabled = saving || retryWrite || !profile?.can_edit;
   const applicable = (section: ProfileSection) => !profile?.not_applicable.includes(section);
   const toggleApplicable = (section: ProfileSection) => void save({ not_applicable: applicable(section)
@@ -113,7 +122,10 @@ export default function ProductProfileSections({ productId, projectId, revision,
   return <>
     <section id="product-connections" className="blueprint-card product-card space-y-3" aria-label="Product Profile completion">
       <div className="product-section-heading"><div><h2>Profile</h2><p className="product-muted">Shared across this product’s projects. Describe what the product uses.</p></div>
-        <Button variant="secondary" aria-expanded={connections} aria-controls="product-connection-manager" onClick={() => connections ? setConnections(false) : openConnections()}>Manage connections</Button></div>
+        <div className="flex flex-wrap gap-2">
+          {!connections && <Button disabled={!profile || saving || retryWrite} onClick={event => openConnectionSetup(event.currentTarget)}>Add connection</Button>}
+          <Button variant="secondary" aria-expanded={connections} aria-controls="product-connection-manager" onClick={() => connections ? setConnections(false) : openConnections()}>Manage connections</Button>
+        </div></div>
       {error && <p role="alert">{error} <button type="button" className="product-text-button" onClick={() => void refresh()}>Retry</button></p>}
       {!profile && !error && <p role="status">Loading Profile…</p>}
       {profile && <><p>{profile.completion.completed} of {profile.completion.applicable} sections complete</p>
@@ -124,6 +136,12 @@ export default function ProductProfileSections({ productId, projectId, revision,
       {message && <p role="status">{message}</p>}
       {retryWrite && <Button variant="secondary" disabled={saving} onClick={() => void save(pending.current!.patch)}>Check save status</Button>}
     </section>
+    {connectionSetup && <ProductConnectionSetup productId={productId} projectId={connectionSetup.projectId} initialService={connectionSetup.service}
+      onSaved={() => { void refresh(); onSaved(); }}
+      onClose={() => {
+        setConnectionSetup(null); void refresh(); onSaved();
+        window.setTimeout(() => setupTrigger.current?.focus(), 0);
+      }} />}
     {connections && <section id="product-connection-manager" className="blueprint-card product-card" aria-label="Manage product connections">
       <div className="product-section-heading"><h2>Manage connections</h2><Button variant="secondary" onClick={() => { setConnections(false); void refresh(); onSaved(); }}>Close connections</Button></div>
       <div className="product-workspace space-y-4"><p className="product-muted">Resources linked by any project appear in the product Profile. New product defaults are linked through the Base project.</p>
@@ -154,8 +172,11 @@ export default function ProductProfileSections({ productId, projectId, revision,
       {!profile?.environments.length && <p className="product-muted">No accessible environments configured yet. Multiple environments can share an account.</p>}{applicability('environments')}
     </section>
     <section id="product-backlog" className="blueprint-card product-card space-y-3" aria-label="Backlog">
-      <div className="product-section-heading"><div><h2>Backlog</h2><p className="product-muted">The projects or boards where this product’s work is planned.</p></div>
-        <Button variant="secondary" disabled={disabled} onClick={() => openConnections()}>Add backlog</Button></div>
+      <div className="product-section-heading"><div><h2>Backlog</h2><p className="product-muted">Connect a Jira Space and optional board, or another source where this product’s work is planned.</p></div>
+        <div className="flex flex-wrap gap-2">
+          <Button disabled={disabled} onClick={event => openConnectionSetup(event.currentTarget, 'jira')}>Connect Jira</Button>
+          <Button variant="secondary" disabled={disabled} onClick={() => openConnections()}>Add backlog</Button>
+        </div></div>
       <ul>{backlog.map(resource => resourceLine(resource))}</ul>{!backlog.length && <p className="product-muted">No accessible backlog linked yet.</p>}{applicability('backlog')}
     </section>
     <section id="product-knowledge" className="blueprint-card product-card space-y-3" aria-label="Product Knowledge">

@@ -31,8 +31,8 @@ and [Plan work sources](https://support.atlassian.com/jira-software-cloud/docs/a
 
 ## Guided setup
 
-**Product → Profile setup → Connections & people → Add connection → Jira**
-shows the administrator instructions beside the form. External Atlassian links
+**Product → Profile → Add connection → Jira**, or **Backlog → Connect Jira**,
+opens setup directly and shows the administrator instructions beside the form. External Atlassian links
 open in a new tab so the Product setup remains open.
 
 | Step | Service account setup |
@@ -55,7 +55,7 @@ their own; a real shared connection and source read remain necessary.
 | Who | Action | What ADP does |
 | --- | --- | --- |
 | Atlassian organization admin | Enable API token authentication for Rovo MCP and create a scoped service account API key. Grant that account access to the intended Jira projects. | Atlassian owns this prerequisite. ADP cannot create an organization administrator or bypass an organization policy. |
-| ADP platform admin | Open the Product → Profile setup → Connections & people → Add connection → Jira. Enter the site ID, service account token and expiry in the form that opens, or enable an existing shared connection. | Grant the new connection to this Product only; create the workload and key provider in AgentCore Identity; verify account, project discovery and Jira search through MCP. Refresh project and board choices inside the same dialog after verification. |
+| ADP platform admin | Open Product → Profile → Add connection → Jira, or use Connect Jira in the Backlog section. Enter the site ID, service account token and expiry in the form that opens, or enable an existing shared connection. | Grant the new connection to this Product only; create the workload and key provider in AgentCore Identity; verify account, project discovery and Jira search through MCP. Refresh project and board choices inside the same dialog after verification. |
 | Product member | Open Product connections, choose a shared connection, discover a Jira project and optionally a board, and confirm sharing. | Save the mapping under that Product and Project. All current Product members and their authorized agents can use it. |
 | User or agent | Request issues, backlog, board configuration or sprints. | Recheck Product membership, source and connection; fetch a bounded live MCP response with source identity and retrieval time. |
 | Admin | Replace an expiring key in the Product’s Jira section. Use Settings → Connections → Shared Jira access for Products to share an existing connection with additional Products or revoke it. | Preserve all existing Product grants when replacing a key from a Product. Verify the replacement before switching; invalidate old pagination through the connection revision; retire the old provider. |
