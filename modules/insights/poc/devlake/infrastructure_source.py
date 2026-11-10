@@ -8,16 +8,25 @@ import re
 import subprocess
 import sys
 import tempfile
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import finalize
 import finalize_artifacts
 import finalizer_execution
+import cell_registry
+import collection_result_source
+import disabled_mode_source
 import migration_receipt
+import mode
+import optional_resource_cleanup
+import optional_workload_cleanup
+import shared_state_source
+import workload_source
 import publish
 import s09_publisher_reader
 import s09_registry_image
+import source_reader
 import verify_campaign
 from provider_profile_source import private_json
 
@@ -508,6 +517,374 @@ def cleanup_criterion(manifest, measurement):
             "observations": {"cleanup_measurement": measurement}}
 
 
+def s02_readback(config, revision, database, registry=cell_registry.read_cell, pod=workload_source.observe_pod):
+    if (not isinstance(config, dict) or set(config) not in ({"cells", "workloads"},
+                                                          {"cells", "workloads", "sql"}) or
+            not isinstance(config["cells"], list) or len(config["cells"]) != 2 or
+            not isinstance(config["workloads"], list) or len(config["workloads"]) != 2):
+        raise ValueError("S02 requires two selected cells and admitted worker assignments")
+    registrations = []
+    for selected in config["cells"]:
+        if (not isinstance(selected, dict) or
+                any(selected.get(field) != database[field] for field in ("account", "region"))):
+            raise ValueError("S02 registered cells differ from selected database authority")
+        registrations.append(registry(selected))
+    if (registrations[0]["tenant_id"] != registrations[1]["tenant_id"] or
+            registrations[0]["project_id"] == registrations[1]["project_id"] or
+            registrations[0]["cell_id"] == registrations[1]["cell_id"] or
+            registrations[0]["consumer"] == registrations[1]["consumer"]):
+        raise ValueError("S02 cell isolation selection is incomplete")
+    pods = []
+    for registered, selected, selection in zip(registrations, config["cells"], config["workloads"]):
+        worker = selection.get("config") if isinstance(selection, dict) else None
+        assignment = selection.get("assignment") if isinstance(selection, dict) else None
+        job = worker.get("job") if isinstance(worker, dict) else None
+        if (not isinstance(job, dict) or
+                any(job.get(field) != registered[field] for field in ("tenant_id", "project_id")) or
+                worker.get("cell_id") != registered["cell_id"] or
+                worker.get("source_revision") != revision or
+                worker.get("worker_role_arn") != selected["role_arn"] or
+                not isinstance(assignment, dict) or assignment.get("source_revision") != revision):
+            raise ValueError("S02 worker does not match registered cell identity")
+        pods.append(pod(worker, assignment))
+    if (any(not isinstance(measured, dict) or
+            measured.get("scope") != "independent-collector-pod-readback" or
+            measured.get("source_revision") != revision or
+            measured.get("job_uid") != selection["assignment"].get("job_uid") or
+            not isinstance(measured.get("pod_uid"), str) or
+            not workload_source.UID.fullmatch(measured["pod_uid"])
+            for measured, selection in zip(pods, config["workloads"])) or
+            pods[0]["pod_uid"] == pods[1]["pod_uid"]):
+        raise ValueError("S02 independent worker Pod observations are incomplete")
+    result = {"scope": "independent-cell-and-worker-readback", "source_revision": revision,
+              "cells": registrations, "pods": pods}
+    if "sql" in config:
+        result["sql"] = s02_sql_readback(config["sql"], registrations, config["cells"], database)
+    return result
+
+
+def s02_denied_connection(target, foreign_database, role_arn, label, broker=None, execute=None):
+    broker = broker or publish.broker
+    execute = execute or subprocess.run
+    collection_result_source.database_selection(target)
+    account = target["account"]
+    role = role_arn.rsplit("/", 1)[-1] if isinstance(role_arn, str) else None
+    if (not isinstance(label, str) or not label or
+            not isinstance(foreign_database, str) or
+            not migration_receipt.IDENTIFIER.fullmatch(foreign_database) or
+            foreign_database == target["database"] or
+            not isinstance(role_arn, str) or
+            not re.fullmatch(rf"arn:aws:iam::{account}:role/[A-Za-z0-9_+=,.@/-]+", role_arn) or
+            role == target["role"]):
+        raise ValueError("S02 denied-connection selection requires a distinct registered worker role")
+    selected_role(account, role, label, broker)
+    worker_connection = None
+    for database_name in (target["database"], foreign_database):
+        token = broker(label, "aws", "rds", "generate-db-auth-token", "--hostname", target["host"],
+                       "--port", "5432", "--username", target["writer_username"], "--region", target["region"])
+        if not isinstance(token, str) or not token:
+            raise ValueError("S02 selected worker IAM token is unavailable")
+        environment = {key: value for key, value in os.environ.items() if not key.startswith("PG")}
+        environment.update(PGPASSWORD=token, PGSSLMODE="verify-full", PGSSLROOTCERT=target["ca_path"],
+                           PGOPTIONS="-c statement_timeout=15000 -c default_transaction_read_only=on")
+        statement = ("SELECT json_build_object('database', current_database(), 'writer', current_user, "
+                     "'backend_pid', pg_backend_pid(), 'backend_start', "
+                     "(SELECT backend_start FROM pg_stat_activity WHERE pid = pg_backend_pid()), "
+                     "'verified_tls', (SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()))"
+                     if database_name == target["database"] else "SELECT 1")
+        command = ["psql", "-X", "-w", "-A", "-t", "-q", "--set=ON_ERROR_STOP=1",
+                   "--set=VERBOSITY=verbose", "--host", target["host"], "--port", "5432",
+                   "--username", target["writer_username"], "--dbname", database_name,
+                   "--command", statement]
+        try:
+            result = execute(command, env=environment, stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, timeout=30, check=False)
+        except (OSError, subprocess.SubprocessError) as error:
+            raise ValueError("S02 worker database connection probe is unavailable") from error
+        if database_name == target["database"]:
+            if (result.returncode != 0 or not isinstance(result.stdout, bytes) or
+                    not 0 < len(result.stdout) <= 4096):
+                raise ValueError("S02 worker own database connection did not succeed")
+            try:
+                worker_connection = json.loads(result.stdout)
+            except (UnicodeError, ValueError) as error:
+                raise ValueError("S02 worker connection readback is invalid") from error
+            if (not isinstance(worker_connection, dict) or set(worker_connection) !=
+                    {"database", "writer", "backend_pid", "backend_start", "verified_tls"} or
+                    worker_connection["database"] != target["database"] or
+                    worker_connection["writer"] != target["writer_username"] or
+                    type(worker_connection["backend_pid"]) is not int or worker_connection["backend_pid"] <= 0 or
+                    worker_connection["verified_tls"] is not True):
+                raise ValueError("S02 worker own database connection lacks IAM/TLS readback")
+            workload_source._instant(worker_connection["backend_start"])
+        elif (result.returncode == 0 or not isinstance(result.stderr, bytes) or
+              len(result.stderr) > 4096 or
+              not re.search(rb"\b42501:\s+permission denied for database\b", result.stderr)):
+            raise ValueError("S02 foreign database did not return a SQL permission denial")
+    return {"scope": "worker-iam-foreign-database-connect-denied", "foreign_database": foreign_database,
+            "worker_connection": worker_connection}
+
+
+def s02_sql_readback(selections, registrations, cells, selected_database,
+                     read=shared_state_source.read_state, probe=None):
+    if not isinstance(selections, list) or len(selections) != 2:
+        raise ValueError("S02 requires two independently selected cell SQL readers")
+    if probe is None:
+        probe = lambda database, query: collection_result_source._read_query(
+            database, query, publish.broker, subprocess.run)
+    names = []
+    results = []
+    for selection, registered, cell in zip(selections, registrations, cells):
+        if (not isinstance(selection, dict) or set(selection) not in
+                ({"cell_id", "database_ref", "state"},
+                 {"cell_id", "database_ref", "state", "worker_connection_label"}) or
+                selection["cell_id"] != registered["cell_id"] or
+                selection["database_ref"] != registered["database_ref"] or
+                not isinstance(selection["state"], dict)):
+            raise ValueError("S02 SQL selection differs from registered cell")
+        state = selection["state"]
+        shared_state_source.selection(state)
+        target = state["database"]
+        if (any(target[field] != selected_database[field] for field in
+                ("host", "resource_id", "account", "region", "ca_path")) or
+                target["worker_role"] != cell["role_arn"].rsplit("/", 1)[-1] or
+                target["database"] in names):
+            raise ValueError("S02 SQL reader differs from selected cell and instance")
+        names.append(target["database"])
+        measured = read(state)
+        shared_state_source.validate_state(state, measured, require_authorization=True,
+                                           require_definitions=True, require_sequences=True,
+                                           require_catalog=True, require_programs=True)
+        results.append({"cell_id": registered["cell_id"], "database": target["database"],
+                        "state_sha256": shared_state_source.digest(measured)})
+    for selection, result, foreign in zip(selections, results, reversed(names)):
+        target = selection["state"]["database"]
+        observation = probe(target, "SELECT json_build_object('database', current_database(), "
+                            "'reader', current_user, 'backend_pid', pg_backend_pid(), "
+                            "'backend_start', (SELECT backend_start FROM pg_stat_activity "
+                            "WHERE pid = pg_backend_pid()), 'verified_tls', "
+                            "(SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()), "
+                            "'own_connect', "
+                            "has_database_privilege(current_database(), 'CONNECT'), "
+                            "'foreign_connect', has_database_privilege('" + foreign + "', 'CONNECT'))")
+        if (not isinstance(observation, dict) or set(observation) !=
+                {"database", "reader", "backend_pid", "backend_start", "verified_tls",
+                 "own_connect", "foreign_connect"} or
+                observation["database"] != target["database"] or
+                observation["reader"] != target["username"] or
+                type(observation["backend_pid"]) is not int or observation["backend_pid"] <= 0 or
+                not isinstance(observation["backend_start"], str) or
+                not workload_source._instant(observation["backend_start"]) or
+                observation["verified_tls"] is not True or
+                observation["own_connect"] is not True or
+                observation["foreign_connect"] is not False):
+            raise ValueError("S02 independent cross-cell SQL CONNECT readback differs")
+        result["cross_cell_connect_denied"] = True
+        result["connection"] = {"backend_pid": observation["backend_pid"],
+                                "backend_start": observation["backend_start"], "verified_tls": True}
+    if all("worker_connection_label" in selection for selection in selections):
+        for selection, cell, result, foreign in zip(selections, cells, results, reversed(names)):
+            target = selection["state"]["database"]
+            result["worker_denial"] = s02_denied_connection(
+                target, foreign, cell["role_arn"], selection["worker_connection_label"])
+    elif any("worker_connection_label" in selection for selection in selections):
+        raise ValueError("S02 both worker connection labels must be selected")
+    return {"scope": "independent-cell-sql-and-acl-readback", "cells": results}
+
+
+def s02_mode_readback(config, read_gateway=disabled_mode_source.read_state,
+                      gateway_api=optional_workload_cleanup.kubernetes,
+                      optional_api=optional_resource_cleanup.kubernetes):
+    if (not isinstance(config, dict) or set(config) != {"mode", "gateway", "optional", "profile_discovery_consumer"} or
+            config["mode"] not in ("off", "connector-only", "collection") or
+            not isinstance(config["gateway"], dict) or
+            not isinstance(config["optional"], dict)):
+        raise ValueError("S02 selected mode and Gateway/optional workload readbacks are required")
+    gateway = config["gateway"]
+    disabled_mode_source.selection(gateway)
+    if len(gateway["deployments"]) != 1:
+        raise ValueError("S02 Gateway requires one selected immutable deployment")
+    optional = config["optional"]
+    if (set(optional) != {"connector_namespace", "collection_namespace", "connector_deployment",
+                          "collection_deployment"} or
+            any(not isinstance(optional.get(field), str) or
+                not disabled_mode_source.NAME.fullmatch(optional[field]) for field in optional) or
+            optional["connector_namespace"] == optional["collection_namespace"]):
+        raise ValueError("S02 optional namespaces and deployments are not pinned")
+    selected = gateway["deployments"][0]
+    before = gateway_api(gateway, "get", "deployment", selected["name"])
+    state = read_gateway(gateway)
+    after = gateway_api(gateway, "get", "deployment", selected["name"])
+    if (not isinstance(before, dict) or before != after or
+            not isinstance(state, dict) or state.get("status") not in ("enabled", "disabled") or
+            not isinstance(state.get("readback_sha256"), str) or
+            not DIGEST.fullmatch(state["readback_sha256"])):
+        raise ValueError("S02 Gateway deployment or owned Pod flags are unavailable")
+    try:
+        if (before["metadata"]["uid"] != selected["uid"] or
+                before["metadata"]["namespace"] != gateway["namespace"] or
+                before["spec"]["template"]["spec"]["containers"][0]["name"] != selected["container"] or
+                before["spec"]["template"]["spec"]["containers"][0]["image"] != selected["image"]):
+            raise ValueError
+        environment = before["spec"]["template"]["spec"]["containers"][0]["env"]
+        flags = {}
+        for name in (mode.MASTER, mode.COLLECTION):
+            entries = [item for item in environment if item.get("name") == name and set(item) == {"name", "value"}]
+            if len(entries) != 1:
+                raise ValueError
+            flags[name] = mode.parse(entries[0]["value"], name)
+    except (KeyError, IndexError, TypeError, ValueError) as error:
+        raise ValueError("S02 Gateway served flags differ from pinned deployment") from error
+    expected = {"off": (False, False), "connector-only": (True, False),
+                "collection": (True, True)}[config["mode"]]
+    consumer = config["profile_discovery_consumer"]
+    if (not isinstance(consumer, str) or
+            (expected[0] and not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", consumer)) or
+            (not expected[0] and consumer)):
+        raise ValueError("S02 Gateway selected connector consumer differs from mode")
+    expected_profile = {"CONNECTOR_PROFILE_DISCOVERY_URL": (
+        f"http://connector-api.{optional['connector_namespace']}.svc.cluster.local:8080/v1/profile-discovery"
+        if expected[0] else ""), "CONNECTOR_PROFILE_DISCOVERY_CONSUMER": consumer}
+    try:
+        profile = {}
+        for name, value in expected_profile.items():
+            entries = [item for item in environment if item.get("name") == name and set(item) == {"name", "value"}]
+            if len(entries) != 1 or entries[0]["value"] != value:
+                raise ValueError
+            profile[name] = entries[0]["value"]
+    except (AttributeError, KeyError, TypeError, ValueError) as error:
+        raise ValueError("S02 Gateway profile discovery wiring differs from selected connector") from error
+    if (tuple(flags.values()) != expected or
+            state["status"] != ("enabled" if any(expected) else "disabled")):
+        raise ValueError("S02 Gateway served flags differ from selected mode")
+    namespaces = {}
+    for kind, namespace, deployment in (
+            ("connector", optional["connector_namespace"], optional["connector_deployment"]),
+            ("collection", optional["collection_namespace"], optional["collection_deployment"])):
+        selector = {"kubeconfig": gateway["kubeconfig"], "namespace": namespace}
+        observed_namespace = optional_api(selector, "get", "kubernetes_namespace", namespace)
+        observed_deployment = (gateway_api(selector, "get", "deployment", deployment)
+                               if observed_namespace is not None else None)
+        if (observed_namespace is not None and
+                (not isinstance(observed_namespace, dict) or
+                 observed_namespace.get("metadata", {}).get("name") != namespace or
+                 observed_namespace.get("metadata", {}).get("deletionTimestamp")) or
+                observed_deployment is not None and
+                (not isinstance(observed_deployment, dict) or
+                 observed_deployment.get("metadata", {}).get("name") != deployment or
+                 observed_deployment.get("metadata", {}).get("namespace") != namespace or
+                 observed_deployment.get("metadata", {}).get("deletionTimestamp"))):
+            raise ValueError("S02 optional workload readback differs from selected identity")
+        present = observed_namespace is not None and observed_deployment is not None
+        should_exist = expected[0] if kind == "connector" else expected[1]
+        if ((observed_namespace is not None) != should_exist or present != should_exist):
+            raise ValueError("S02 optional workload presence differs from selected mode")
+        namespaces[kind] = {"namespace_present": observed_namespace is not None,
+                            "deployment_present": present}
+    return {"scope": "selected-gateway-and-optional-mode-readback", "mode": config["mode"],
+            "gateway_flags": flags, "gateway_readback_sha256": state["readback_sha256"],
+            "gateway_profile": profile, "optional_workloads": namespaces}
+
+
+def s02_compare_source_snapshots(before, after, restarted_cell_id):
+    snapshots = []
+    for source in (before, after):
+        if (not isinstance(source, dict) or source.get("scope") != "live-source-measurement" or
+                source.get("phase") != "active" or not isinstance(source.get("observations"), dict)):
+            raise ValueError("S02 continuity needs two active infrastructure receipts")
+        measured = source["observations"].get("s02")
+        if (not isinstance(measured, dict) or
+                measured.get("scope") != "independent-cell-and-worker-readback" or
+                measured.get("source_revision") != source.get("source_revision") or
+                not isinstance(measured.get("cells"), list) or len(measured["cells"]) != 2 or
+                not isinstance(measured.get("pods"), list) or len(measured["pods"]) != 2 or
+                not isinstance(measured.get("sql"), dict) or
+                measured["sql"].get("scope") != "independent-cell-sql-and-acl-readback" or
+                not isinstance(measured["sql"].get("cells"), list) or
+                len(measured["sql"]["cells"]) != 2):
+            raise ValueError("S02 continuity source is missing cell, Pod or SQL observations")
+        snapshots.append((workload_source._instant(source.get("observed_at")), measured))
+    first_time, first = snapshots[0]
+    last_time, last = snapshots[1]
+    if (before["source_revision"] != after["source_revision"] or
+            last_time <= first_time or first["cells"] != last["cells"] or
+            not isinstance(restarted_cell_id, str) or
+            restarted_cell_id not in [cell.get("cell_id") for cell in first["cells"]]):
+        raise ValueError("S02 continuity selections or ordering differ")
+    first_sql, last_sql = first["sql"]["cells"], last["sql"]["cells"]
+    retained = all(
+        isinstance(old, dict) and isinstance(new, dict) and
+        isinstance(first_sql[1 - index], dict) and
+        isinstance(old.get("worker_denial"), dict) and
+        isinstance(new.get("worker_denial"), dict) and
+        old.get("cell_id") == cell["cell_id"] == new.get("cell_id") and
+        old.get("database") == new.get("database") and
+        old.get("database") != first_sql[1 - index].get("database") and
+        old.get("worker_denial", {}).get("foreign_database") ==
+        new.get("worker_denial", {}).get("foreign_database") == first_sql[1 - index].get("database") and
+        isinstance(old.get("state_sha256"), str) and DIGEST.fullmatch(old["state_sha256"]) and
+        old["state_sha256"] == new.get("state_sha256") and
+        old.get("worker_denial", {}).get("scope") ==
+        new.get("worker_denial", {}).get("scope") == "worker-iam-foreign-database-connect-denied"
+        for index, (cell, old, new) in enumerate(zip(first["cells"], first_sql, last_sql)))
+    renewed = last_time - first_time > timedelta(minutes=15) and all(
+        isinstance(old.get("connection"), dict) and isinstance(new.get("connection"), dict) and
+        old["connection"].get("verified_tls") is True and
+        new["connection"].get("verified_tls") is True and
+        type(old["connection"].get("backend_pid")) is int and
+        type(new["connection"].get("backend_pid")) is int and
+        old["connection"]["backend_pid"] != new["connection"]["backend_pid"] and
+        first_time >= workload_source._instant(old["connection"].get("backend_start")) and
+        first_time < workload_source._instant(new["connection"].get("backend_start")) <= last_time
+        for old, new in zip(first_sql, last_sql))
+    worker_renewed = last_time - first_time > timedelta(minutes=15) and retained and all(
+        isinstance(old["worker_denial"].get("worker_connection"), dict) and
+        isinstance(new["worker_denial"].get("worker_connection"), dict) and
+        old["worker_denial"]["worker_connection"].get("database") ==
+        new["worker_denial"]["worker_connection"].get("database") == old["database"] and
+        old["worker_denial"]["worker_connection"].get("writer") ==
+        new["worker_denial"]["worker_connection"].get("writer") and
+        old["worker_denial"]["worker_connection"].get("verified_tls") is True and
+        new["worker_denial"]["worker_connection"].get("verified_tls") is True and
+        type(old["worker_denial"]["worker_connection"].get("backend_pid")) is int and
+        type(new["worker_denial"]["worker_connection"].get("backend_pid")) is int and
+        old["worker_denial"]["worker_connection"]["backend_pid"] !=
+        new["worker_denial"]["worker_connection"]["backend_pid"] and
+        first_time >= workload_source._instant(old["worker_denial"]["worker_connection"].get("backend_start")) and
+        first_time < workload_source._instant(new["worker_denial"]["worker_connection"].get("backend_start")) <= last_time
+        for old, new in zip(first_sql, last_sql))
+    restarted = retained and all(
+        old.get("scope") == new.get("scope") == "independent-collector-pod-readback" and
+        old.get("source_revision") == new.get("source_revision") == before["source_revision"] and
+        (old.get("pod_uid") != new.get("pod_uid") and
+         old.get("job_uid") != new.get("job_uid") and
+         first_time < workload_source._instant(new.get("started_at")) <= last_time
+         if cell["cell_id"] == restarted_cell_id else
+         old.get("pod_uid") == new.get("pod_uid") and old.get("job_uid") == new.get("job_uid"))
+        for cell, old, new in zip(first["cells"], first["pods"], last["pods"]))
+    return {"scope": "s02-source-snapshot-comparison", "source_revision": before["source_revision"],
+            "restarted_cell_id": restarted_cell_id, "state_retained": retained,
+            "replacement_worker_observed": restarted, "independent_reader_reconnected": renewed,
+            "worker_role_reconnected": worker_renewed}
+
+
+def s02_criterion(manifest, criterion_id, read_receipt):
+    mapping = publish.ROOT / "docs/engineering-insights/devlake-poc/delivery-flow/acceptance-mapping.json"
+    raw = mapping.read_bytes()
+    if manifest.get("acceptance_mapping_sha256") != hashlib.sha256(raw).hexdigest():
+        raise ValueError("S02 criterion differs from accepted inventory")
+    row = verify_campaign.required_pilot_criteria(json.loads(raw)).get(criterion_id)
+    if not isinstance(row, dict) or row.get("story") != "S02":
+        raise ValueError("S02 criterion selection differs from accepted inventory")
+    outcomes, comparison, partial_checks = verify_campaign.s02_evidence(manifest, read_receipt)
+    return {**verify_campaign._pilot_pins(manifest), "criterion_id": criterion_id,
+            "requirement_revision": manifest["acceptance_mapping_sha256"],
+            "scenario_id": row["scenario_id"], "observer": "independent-cell-iam-source",
+            "evidence_ref": row["scenario_reference"], "outcome": outcomes[criterion_id],
+            "observations": {"s02_sources": manifest["s02_sources"], "continuity": comparison,
+                             "partial_checks": partial_checks}}
+
+
 def collect(config, revision, phase):
     if config.get("source_revision") != revision or not revision:
         raise ValueError("source revision does not match selected release")
@@ -525,6 +902,10 @@ def collect(config, revision, phase):
                         "database": {"schema_manifest_sha256": migration_receipt.verify_migrated(
                             migration_receipt.readback, **db), "scope": "IAM-and-TLS-migration-readback"},
                         "lineage": lineage(config.get("lineage"))}
+        if "s02" in config:
+            observations["s02"] = s02_readback(config["s02"], revision, db)
+    elif phase == "s02-mode":
+        observations = {"s02_mode": s02_mode_readback(config.get("s02_mode"))}
     elif phase == "finalized":
         observations = {"cleanup": finalized_cleanup(revision, optional=config.get("optional_cleanup"))}
     elif phase == "publication":
@@ -557,9 +938,10 @@ def main(argv=None):
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--revision", required=True)
-    parser.add_argument("--phase", required=True, choices=("active", "finalized", "publication"))
+    parser.add_argument("--phase", required=True, choices=("active", "finalized", "publication", "s02-mode", "s02-criterion"))
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--criterion-output", type=Path)
+    parser.add_argument("--criterion-id")
     args = parser.parse_args(argv)
     try:
         manifest = private_json(args.manifest)
@@ -567,9 +949,19 @@ def main(argv=None):
             raise ValueError("campaign manifest differs from source revision")
         if args.criterion_output and (args.phase != "finalized" or args.criterion_output == args.output):
             raise ValueError("S08 criterion requires a distinct finalized source output")
-        result = collect(private_json(args.config), args.revision, args.phase)
-        if args.phase == "publication":
-            result = publication_criterion(manifest, result)
+        config = private_json(args.config)
+        if args.phase == "s02-criterion":
+            if not args.criterion_id or args.criterion_output:
+                raise ValueError("S02 requires one selected criterion output")
+            reader = source_reader.approved_reader(
+                manifest, {"criteria": []}, config.get("s02_source_bindings"), phase="s02")
+            result = s02_criterion(manifest, args.criterion_id, reader)
+        else:
+            if args.criterion_id:
+                raise ValueError("criterion selection requires S02 criterion phase")
+            result = collect(config, args.revision, args.phase)
+            if args.phase == "publication":
+                result = publication_criterion(manifest, result)
         criterion = cleanup_criterion(manifest, result) if args.criterion_output else None
         with os.fdopen(os.open(args.output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as output:
             json.dump(result, output, sort_keys=True)

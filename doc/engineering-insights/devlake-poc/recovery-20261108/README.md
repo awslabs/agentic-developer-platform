@@ -12,6 +12,8 @@ The original predicate lists below remain lineage, not a claim that #9725 suppli
 
 #9726 consumes the normal Gateway and Go service contracts and existing fixture/retirement setup. It must not expect a private control service or the unmerged `/retire/sources/check` and `/retire/sources/credential` endpoints. Its [updated design](cell-iam-evidence.md) retains optional installation, IAM/TLS, service identity and mode wiring. #9729/#9730 continue to use existing recovery and cleanup entry points.
 
+The reviewed #9726 implementation supplies runnable installation and partial S02 readbacks. Its consumers deliberately return `not-run` for the original criteria: service-registration observation, attributed deployed restart, all-client IAM/TLS renewal and fixture-to-registration integration still need code/integration under #9437 before the live campaign can pass. These are not satisfied by merging or deploying #9726. The bounded code story can close with its installation/readback checks; the original acceptance obligations remain open.
+
 ## Delivery order and ownership
 
 | Order | Native story | Bounded outcome | Original predicates contributed |

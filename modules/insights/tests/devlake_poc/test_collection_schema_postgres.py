@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[4]
 POC = ROOT / "modules/insights/poc/devlake"
 sys.path.insert(0, str(POC))
 import cell_grants
+import cell_registry
 import collection_result_source
 import migration_receipt
 
@@ -116,6 +117,27 @@ class CollectionSchemaPostgresTest(unittest.TestCase):
             c.execute(
                 "TRUNCATE devlake_meta.collection_generations, devlake_meta.collection_batch_manifests, devlake_meta.collection_checkpoints CASCADE"
             )
+
+    def test_registration_uses_visible_postgres_role_and_membership_catalog(self):
+        roles = self.roles
+        statement = cell_registry.ROLES
+        for field, role in (("migration_username", roles["migration"]),
+                            ("writer_username", roles["writer"]),
+                            ("reader_username", roles["reader"])):
+            statement = statement.replace(":'" + field + "'", self.sql.Literal(role).as_string(self.admin))
+        masked = self.admin.execute(
+            "SELECT rolpassword FROM pg_catalog.pg_roles WHERE rolname = %s",
+            (roles["writer"],),
+        ).fetchone()[0]
+        self.assertEqual(masked, "********")
+        self.assertEqual(self.admin.execute(statement).fetchone()[0], 3)
+        self.admin.execute(self.sql.SQL("GRANT {} TO {}").format(
+            self.sql.Identifier(roles["foreign"]), self.sql.Identifier(roles["writer"])))
+        try:
+            self.assertEqual(self.admin.execute(statement).fetchone()[0], 2)
+        finally:
+            self.admin.execute(self.sql.SQL("REVOKE {} FROM {}").format(
+                self.sql.Identifier(roles["foreign"]), self.sql.Identifier(roles["writer"])))
 
     def begin(self, c, expected=0, attempt="attempt-one"):
         return c.execute(

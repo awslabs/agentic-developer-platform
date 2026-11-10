@@ -41,23 +41,23 @@ class CriterionInventoryTests(unittest.TestCase):
         )
         self.assertEqual((report["original_pilot_criterion_count"], report["original_closure_criterion_count"]),
                          (41, 44))
-        self.assertEqual((len(report["missing_pilot"]), len(report["missing_closure"])), (38, 41))
+        self.assertEqual((len(report["missing_pilot"]), len(report["missing_closure"])), (37, 40))
         self.assertEqual(len([criterion for criterion in report["missing_pilot"] if not criterion.startswith("S14-")]), 33)
         self.assertEqual(len([criterion for criterion in report["missing_closure"] if not criterion.startswith("S14-")]), 36)
         self.assertEqual({criterion for criterion in report["missing_pilot"] if criterion.startswith("S14-")},
-                         {f"S14-AC-{number:02}" for number in range(1, 6)})
+                         {f"S14-AC-{number:02}" for number in (1, 2, 4, 5)})
         self.assertEqual(report["status"], "incomplete")
         self.assertEqual(
             report["missing_pilot"],
             [
                 row["criterion_id"]
                 for row in self.mapping["criteria"]
-                if row["story"] != "S08" and row["criterion_id"] not in ("S01-AC-01", "S01-AC-03", "S07-AC-01", "S09-AC-01", "S09-AC-02", "S12-AC-01", "S12-AC-02", "S12-AC-03")
+                if row["story"] != "S08" and row["criterion_id"] not in ("S01-AC-01", "S01-AC-03", "S07-AC-01", "S09-AC-01", "S09-AC-02", "S12-AC-01", "S12-AC-02", "S12-AC-03", "S14-AC-03")
             ],
         )
         self.assertEqual(
             report["missing_closure"],
-            [row["criterion_id"] for row in self.mapping["criteria"] if row["criterion_id"] not in ("S01-AC-01", "S01-AC-03", "S07-AC-01", "S09-AC-01", "S09-AC-02", "S12-AC-01", "S12-AC-02", "S12-AC-03")],
+            [row["criterion_id"] for row in self.mapping["criteria"] if row["criterion_id"] not in ("S01-AC-01", "S01-AC-03", "S07-AC-01", "S09-AC-01", "S09-AC-02", "S12-AC-01", "S12-AC-02", "S12-AC-03", "S14-AC-03")],
         )
         self.assertEqual(
             report["source_revision"],
@@ -80,7 +80,15 @@ class CriterionInventoryTests(unittest.TestCase):
                 self.assertEqual(entry["missing_closure_links"],
                                  [field for field in ("live_producer", "independent_live_oracle", "closure_consumer")
                                   if not entry[field]])
-                if entry["criterion_id"] == "S09-AC-01":
+                if entry["story"] == "S02":
+                    contract = self.module.S02_CELL_CONTRACT
+                    self.assertEqual(entry["live_producer"], contract["source_workflow"])
+                    self.assertIsNone(entry["independent_live_oracle"])
+                    self.assertEqual(entry["missing_pilot_links"], ["independent_live_oracle"])
+                    self.assertEqual(entry["missing_closure_links"], ["independent_live_oracle"])
+                    self.assertEqual(entry["pilot_consumer"], contract["pilot_consumer"])
+                    self.assertEqual(entry["closure_consumer"], contract["closure_consumer"])
+                elif entry["criterion_id"] == "S09-AC-01":
                     self.assertEqual(entry["live_producer"], self.module.S09_BUILD_CONTRACT["source_workflow"])
                     self.assertEqual(entry["independent_live_oracle"], self.module.S09_BUILD_CONTRACT["binary_oracle"])
                     self.assertEqual(entry["pilot_consumer"], self.module.S09_BUILD_CONTRACT["pilot_consumer"])
@@ -110,21 +118,39 @@ class CriterionInventoryTests(unittest.TestCase):
                     self.assertEqual(entry["independent_live_oracle"], contract["definition_oracle"])
                     self.assertEqual(entry["pilot_consumer"], contract["pilot_consumer"])
                     self.assertEqual(entry["closure_consumer"], contract["pilot_consumer"])
+                elif entry["criterion_id"] == "S14-AC-03":
+                    contract = self.module.COLLECTION_CONTRACT
+                    self.assertEqual(entry["live_producer"], contract["source_workflow"])
+                    self.assertEqual(entry["independent_live_oracle"], contract["source_producer"])
+                    self.assertEqual(entry["pilot_consumer"], contract["pilot_consumer"])
+                    self.assertEqual(entry["closure_consumer"], contract["closure_consumer"])
+                elif entry["story"] in ("S03", "S04"):
+                    contract = self.module.COLLECTION_CONTRACT
+                    self.assertIsNone(entry["live_producer"])
+                    self.assertIsNone(entry["independent_live_oracle"])
+                    self.assertEqual(entry["pilot_consumer"], contract["pilot_consumer"])
+                    self.assertEqual(entry["closure_consumer"], contract["closure_consumer"])
+                    self.assertEqual(entry["missing_pilot_links"], ["live_producer", "independent_live_oracle"])
+                    self.assertEqual(entry["missing_closure_links"], ["live_producer", "independent_live_oracle"])
                 else:
                     self.assertIsNone(entry["live_producer"])
                     self.assertIsNone(entry["independent_live_oracle"])
                     self.assertIsNone(entry["pilot_consumer"])
                     self.assertIsNone(entry["closure_consumer"])
                 self.assertEqual(entry["partial_live_contract"],
+                                 self.module.S02_CELL_CONTRACT if entry["story"] == "S02" else
+                                 self.module.COLLECTION_CONTRACT if entry["story"] in ("S03", "S04") else
                                  self.module.S01_PARTIAL_PROVIDER_CONTRACT
                                  if entry["criterion_id"] == "S01-AC-02" else None)
                 self.assertEqual(
                     entry["controlled_source_contract"],
-                    (self.module.S01_EVALUATION_CONTRACT if entry["criterion_id"] == "S01-AC-01" else
+                    (self.module.S02_CELL_CONTRACT if entry["story"] == "S02" else
+                     self.module.S01_EVALUATION_CONTRACT if entry["criterion_id"] == "S01-AC-01" else
                      self.module.S01_MEASUREMENT_CONTRACT if entry["criterion_id"] == "S01-AC-03" else
                      self.module.S07_OPERATING_CONTRACT if entry["criterion_id"] == "S07-AC-01" else
                      self.module.S10_EXECUTION_CONTRACT if entry["criterion_id"] == "S10-AC-01" else
                      self.module.S14_PROFILE_CONTRACT if entry["criterion_id"] == "S14-AC-01" else
+                     self.module.COLLECTION_CONTRACT if entry["story"] in ("S03", "S04") or entry["criterion_id"] == "S14-AC-03" else
                      self.module.S09_BUILD_CONTRACT if entry["criterion_id"] == "S09-AC-01" else
                      self.module.S09_PUBLICATION_CONTRACT if entry["criterion_id"] == "S09-AC-02" else
                      self.module.S12_POLICY_CONTRACT if entry["criterion_id"] in ("S12-AC-01", "S12-AC-02", "S12-AC-03") else
@@ -149,12 +175,32 @@ class CriterionInventoryTests(unittest.TestCase):
 
     def test_measurement_definition_adds_only_one_supported_row(self):
         report = self.module.inventory(self.mapping, "a" * 40, hashlib.sha256(MAPPING.read_bytes()).hexdigest())
-        self.assertEqual((len(report["missing_pilot"]), len(report["missing_closure"])), (38, 41))
+        self.assertEqual((len(report["missing_pilot"]), len(report["missing_closure"])), (37, 40))
         entry = next(entry for entry in report["criteria"] if entry["criterion_id"] == "S01-AC-03")
         self.assertEqual(entry["missing_pilot_links"], [])
         self.assertEqual(entry["missing_closure_links"], [])
         self.assertIsNone(entry["offline_producer"])
         self.assertEqual(entry["controlled_source_contract"], self.module.S01_MEASUREMENT_CONTRACT)
+
+    def test_collection_handoff_retains_original_ids_without_crediting_unqualified_live_results(self):
+        report = self.module.inventory(self.mapping, "a" * 40, hashlib.sha256(MAPPING.read_bytes()).hexdigest())
+        rows = {row["criterion_id"]: row for row in report["criteria"]}
+        original = {f"{story}-AC-{number:02}" for story in ("S03", "S04") for number in range(1, 4)}
+        self.assertTrue(original <= rows.keys())
+        for criterion_id in original:
+            with self.subTest(criterion_id=criterion_id):
+                row = rows[criterion_id]
+                self.assertEqual(row["scenario_id"], "SCN-" + criterion_id[-2:])
+                self.assertEqual(row["partial_live_contract"], self.module.COLLECTION_CONTRACT)
+                self.assertEqual(row["missing_pilot_links"], ["live_producer", "independent_live_oracle"])
+                self.assertEqual(row["missing_closure_links"], ["live_producer", "independent_live_oracle"])
+        supplement = rows["S14-AC-03"]
+        self.assertEqual(supplement["scenario_id"], "SCN-03")
+        self.assertEqual(supplement["controlled_source_contract"], self.module.COLLECTION_CONTRACT)
+        self.assertEqual(supplement["missing_pilot_links"], [])
+        self.assertEqual(supplement["missing_closure_links"], [])
+        self.assertTrue({"S14-AC-01", "S14-AC-02", "S14-AC-04", "S14-AC-05"} <= set(report["missing_pilot"]))
+        self.assertEqual(report["status"], "incomplete")
 
     def test_evaluation_contract_has_a_distinct_producer_and_definition_oracle(self):
         report = self.module.inventory(self.mapping, "a" * 40, hashlib.sha256(MAPPING.read_bytes()).hexdigest())
@@ -177,7 +223,7 @@ class CriterionInventoryTests(unittest.TestCase):
         self.assertEqual(entry["missing_closure_links"], [])
         self.assertTrue((ROOT / contract["estimate_oracle"]).is_file())
         readiness = self.module.readiness(report, "a" * 40)
-        self.assertEqual((len(readiness["missing_pilot"]), len(readiness["missing_closure"])), (38, 41))
+        self.assertEqual((len(readiness["missing_pilot"]), len(readiness["missing_closure"])), (37, 40))
         self.assertIn("S08-AC-03", readiness["missing_closure"])
         self.assertEqual(report["status"], "incomplete")
 

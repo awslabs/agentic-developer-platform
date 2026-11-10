@@ -44,13 +44,23 @@ def approved_reader(manifest, plan, bindings, request=_github, *, phase="pilot")
     An authorized GitHub read proves provenance, not that a source job ran a real probe;
     approved source workflows must implement their own live assertions.
     """
-    if phase not in ("pilot", "closure", "cleanup"):
+    if phase not in ("pilot", "closure", "cleanup", "s02"):
         raise ValueError("unknown source reader phase")
     required = {row["criterion_id"] for row in plan["criteria"]
                 if phase == "closure" or row["story"] != "S08"} | {"native", "providers"}
+    if phase == "s02":
+        required = set()
+    sources = manifest.get("s02_sources")
+    if sources is not None:
+        if not isinstance(sources, dict) or set(sources) != {
+                "before", "after", "off", "connector-only", "collection"}:
+            raise ValueError("S02 source receipt inventory is incomplete")
+        required.update(f"s02-{key}" for key in sources)
+    elif phase == "s02":
+        raise ValueError("S02 source receipt inventory is missing")
     if phase == "cleanup":
         required = {"pilot"}
-    if phase == "closure" or "delivery_cleanup_receipt" in manifest:
+    if phase == "closure" or phase == "pilot" and "delivery_cleanup_receipt" in manifest:
         required.add("delivery_cleanup")
     if phase == "closure" and not isinstance(manifest.get("delivery_cleanup_receipt"), dict):
         raise ValueError("independent S08 cleanup receipt is missing")
@@ -69,6 +79,13 @@ def approved_reader(manifest, plan, bindings, request=_github, *, phase="pilot")
                 (binding["workflow"] == ".github/workflows/devlake-poc-qualify.yml" and
                  criterion_id != "pilot")):
             raise ValueError(f"criterion {criterion_id} has no separately approved source workflow")
+        if criterion_id.startswith("s02-"):
+            selected = criterion_id.removeprefix("s02-")
+            artifact = "devlake-infrastructure-" + ("active" if selected in ("before", "after") else "s02-mode")
+            if {key: value for key, value in binding.items() if key != "dispatch_revision"} != {
+                    "workflow": ".github/workflows/devlake-poc-infrastructure-source.yml",
+                    "job": "observe", "artifact": artifact + "-{run_id}-{run_attempt}"}:
+                raise ValueError("S02 measurements require the protected infrastructure workflow")
     if "pilot" in required:
         pilot = manifest.get("pilot")
         if (not isinstance(pilot, dict) or not isinstance(manifest["pilot_receipt"], dict) or
@@ -102,12 +119,16 @@ def approved_reader(manifest, plan, bindings, request=_github, *, phase="pilot")
         artifact = _metadata(f"{url}/artifacts/{artifact_id}", request)
         source_run = artifact.get("workflow_run")
         run_id = source_run.get("id") if isinstance(source_run, dict) else None
-        references = {**manifest["criteria"], "native": manifest.get("native_receipt"),
+        references = {**manifest.get("criteria", {}), "native": manifest.get("native_receipt"),
                       "providers": manifest.get("provider_receipt"),
                       "delivery_cleanup": manifest.get("delivery_cleanup_receipt"),
                       "pilot": manifest.get("pilot_receipt") if phase in ("closure", "cleanup") else None}
+        if sources is not None:
+            references.update({f"s02-{key}": value for key, value in sources.items()})
         matching = [criterion_id for criterion_id, reference in references.items()
                     if isinstance(reference, dict) and reference.get("ref") == artifact_id]
+        if any(criterion_id.startswith("s02-") for criterion_id in matching) and len(matching) != 1:
+            raise ValueError("S02 source artifact identity is ambiguous")
         if "pilot" in matching and (matching != ["pilot"] or artifact.get("id") != int(artifact_id) or
                                      str(run_id) != manifest["pilot"].get("run_id")):
             raise ValueError("pilot predecessor artifact identity is ambiguous or changed")
@@ -163,6 +184,25 @@ def approved_reader(manifest, plan, bindings, request=_github, *, phase="pilot")
                 if (not isinstance(document, dict) or not isinstance(document.get("observations"), dict) or
                         not document["observations"]):
                     raise ValueError("independent source has no observed measurements")
+                if matching[0].startswith("s02-"):
+                    selected = matching[0].removeprefix("s02-")
+                    expected_phase = "active" if selected in ("before", "after") else "s02-mode"
+                    if (document.get("scope") != "live-source-measurement" or
+                            document.get("phase") != expected_phase or
+                            document.get("source_revision") != manifest.get("source_revision") or
+                            (selected not in ("before", "after") and
+                             document["observations"].get("s02_mode", {}).get("mode") != selected)):
+                        raise ValueError("S02 source measurement differs from pinned selection")
+                if any(criterion_id.startswith("S02-AC-") for criterion_id in matching) and (
+                        document.get("observer") == "independent-cell-iam-source" or
+                        "s02_sources" in document["observations"]):
+                    if (len(matching) != 1 or
+                            {key: value for key, value in bindings[matching[0]].items()
+                             if key != "dispatch_revision"} != {
+                                 "workflow": ".github/workflows/devlake-poc-infrastructure-source.yml",
+                                 "job": "observe", "artifact": "devlake-infrastructure-" + matching[0] +
+                                 "-{run_id}-{run_attempt}"}):
+                        raise ValueError("S02 criterion requires its protected infrastructure workflow")
                 if "S01-AC-03" in matching and document.get("observer") == "independent-measurement-plan-source" and (
                         {key: value for key, value in bindings["S01-AC-03"].items() if key != "dispatch_revision"} != {
                             "workflow": ".github/workflows/devlake-poc-measurement-plan-source.yml", "job": "observe",
@@ -195,6 +235,27 @@ def approved_reader(manifest, plan, bindings, request=_github, *, phase="pilot")
                             "workflow": ".github/workflows/devlake-poc-provider-fixture-source.yml", "job": "observe",
                             "artifact": "devlake-s14-ac01-{run_id}-{run_attempt}"}):
                     raise ValueError("S14 provider/Profile result requires its protected source workflow")
+                if "S14-AC-03" in matching and (document.get("observer") ==
+                        "independent-normalized-collection-source" or
+                        "normalized_collection" in document["observations"]) and (
+                        len(matching) != 1 or
+                        {key: value for key, value in bindings["S14-AC-03"].items()
+                         if key != "dispatch_revision"} != {
+                            "workflow": ".github/workflows/devlake-poc-collection-source.yml",
+                            "job": "observe", "artifact": "devlake-collection-S14-AC-03-{run_id}-{run_attempt}"}):
+                    raise ValueError("S14 normalized collection requires its protected source workflow")
+                for criterion_id in (f"{story}-AC-{number:02}" for story in ("S03", "S04")
+                                     for number in range(1, 4)):
+                    if criterion_id in matching and (document.get("observer") ==
+                            "independent-normalized-collection-source" or
+                            "normalized_collection" in document["observations"]) and (
+                            len(matching) != 1 or
+                            {key: value for key, value in bindings[criterion_id].items()
+                             if key != "dispatch_revision"} != {
+                                "workflow": ".github/workflows/devlake-poc-collection-source.yml",
+                                "job": "observe", "artifact": "devlake-collection-" + criterion_id +
+                                "-{run_id}-{run_attempt}"}):
+                        raise ValueError("S03/S04 collection requires its protected source workflow")
                 if "S08-AC-03" in matching and document.get("observer") == "independent-cleanup-source" and (
                         {key: value for key, value in bindings["S08-AC-03"].items()
                          if key != "dispatch_revision"} != {

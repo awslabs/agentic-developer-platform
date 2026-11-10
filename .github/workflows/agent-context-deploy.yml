@@ -14,7 +14,8 @@ name: Agent Context Deploy
 run-name: ${{ inputs.adp_correlation && format('ADP deployment {0}', inputs.adp_correlation) || '' }}
 
 on:
-  # Auto-deploy service images after a successful build on main. Single-image
+  # The reviewed deployment-policy.json can hold automatic full deployment.
+  # Builds continue during a grouped release. Single-image
   # ingestion or DeepWiki builds require explicit guarded image promotion and
   # must not rewrite Door or other service configuration.
   # (Previously deploy was manual-only, so new images sat in ECR un-deployed.)
@@ -133,6 +134,8 @@ jobs:
       full_deployment: ${{ steps.select.outputs.full_deployment }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.workflow_sha }}
       - name: Select actual built services
         id: select
         env:
@@ -145,7 +148,7 @@ jobs:
     runs-on: arc-runner-deploy
     environment: adp-context-deploy-${{ inputs.environment || 'dev' }}
     timeout-minutes: 30
-    # Manual dispatch always runs; auto (workflow_run) only on a successful build.
+    # Selection enforces the Context hold; reviewed manual/scoped releases remain available.
     if: needs.select-deployment.outputs.full_deployment == 'true' && github.ref == 'refs/heads/main' && (inputs.manual_source_revision != '' || (inputs.deepwiki_only != true && inputs.ingestion_only != true)) && (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success')
 
     permissions:

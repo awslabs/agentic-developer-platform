@@ -222,8 +222,11 @@ When those named environment flags are supplied, only explicit case-insensitive
 private JSON booleans. Invalid values and collection without connectors refuse
 before credential or Terraform work, even if the collection config selects off.
 The connector Pod receives its master flag; the dormant collection Pod receives
-both effective flags from its own Terraform variables. This does not yet wire
-gateway or broker admission; that integration remains separate.
+both effective flags from its own Terraform variables. Both existing Gateway
+rollout paths now render protected mode settings (default off) and the private
+discovery URL and consumer. The S02 source reads back the served Gateway
+Deployment environment alongside optional workloads; it does not itself
+grant tenant admission or register a service identity.
 When selected, it requires the connector switch, a registered cell, an existing
 RDS endpoint/resource ID, an operator-provided CA ConfigMap, an admitted workload
 role boundary, the exact local schema-manifest digest and an immutable worker
@@ -261,6 +264,57 @@ Every cell has its own state key. The existing DB, CA ConfigMap and shared
 state bucket are retained dependencies, not resources this module may delete.
 Registration is not evidence that runtime cleanup authority is qualified;
 resource creation remains gated on the independent finalizer work.
+
+For the single reviewed S02 installation, set the protected Gateway parameters
+`/adp/<environment>/gateway/feature-devlake-connectors` and
+`/adp/<environment>/gateway/devlake-collection-enabled` to explicit `true` or
+`false`. When enabled, set
+`/adp/<environment>/gateway/connector-profile-discovery-url` to the selected
+`http://connector-api.<namespace>.svc.cluster.local:8080/v1/profile-discovery`
+address and `/adp/<environment>/gateway/connector-profile-discovery-consumer`
+to the registered identity. Use the existing Gateway rollout and service
+registration with `connector:profile:read`, verify tenant module admission,
+then independently read back the served environment and registration. Preserve
+unrelated settings; a healthy connector Pod alone is not Gateway proof.
+
+After owned Profile setup returns each **server-created** Project ID, place
+each cell's exact tenant, Product, Project, realm, worker and three distinct
+database users in a private mode-0600 JSON configuration outside the checkout.
+The selected configuration has exactly these keys: `account`, `region`, `role`,
+`label`, `host`, `database`, `username`, `ca_path`, `registry_table`, `tenant_id`,
+`product_id`, `project_id`, `cell_id`, `realm_id`, `realm_revision`,
+`database_ref`, `role_ref`, `object_prefix`, `consumer`, `role_arn`, `audience`,
+`migration_username`, `writer_username` and `reader_username`. Use IDs read
+from the owned Product/Project setup and existing registrations, not guessed IDs.
+For each selected Project, run `python3 modules/insights/poc/devlake/cell_registry.py
+--config /private/cell.json --output /private/cell-receipt.json --wait-seconds 90`
+from the pinned checkout with the selected `adp-cred` connection and database
+authority. It waits only for that bound Project and realm (at most 90 seconds),
+refuses foreign or competing registrations and independently reads back the
+cell, worker and role memberships. A missing Project, timeout or changed
+identity does not create an accepted receipt; reconcile existing ownership
+before retrying. There is no new fixture acknowledgement service or API;
+any fixture acknowledgement must be independently reconciled through existing
+owned operations, not inferred from this CLI. `pg_roles.rolpassword` is masked even for passwordless roles, so
+the checks use visible role flags and grants; only live IAM/TLS authentication
+can establish server behavior. Pilot and closure keep missing service
+registration, attributed restart and all-client renewal as not-run.
+
+The protected infrastructure-source workflow uses the existing GitHub OIDC
+credential action rather than assuming that ARC includes `adp-cred`. Before
+dispatch, the coordinator supplies the approved source base role ARN in
+`ADP_DEVLAKE_SOURCE_BASE_ROLE` and a private `ADP_DEVLAKE_SOURCE_ROLES` JSON
+mapping each selected connection label to its exact target role ARN. The base
+role must trust this protected workflow and be allowed to assume only those
+selected roles; all target roles require their existing scoped grants. The
+source verifies base account and role before reading, then verifies each
+selected target identity and obtains a new bounded session per operation.
+Missing labels, wrong roles and expired credentials refuse; there is no
+ambient-credential fallback. The deployment `credential-process` used by
+engine-approved chat jobs cannot be copied into this campaign workflow: it
+requires engine correlation/source inputs and an `eks-namespace` target that
+this separate observation dispatch does not provide. The private role grants,
+target account and workflow binding remain coordinator-owned prerequisites.
 
 Connector-only installation uses `deploy_connectors.py` with a private JSON
 configuration outside the checkout containing `enabled`, `environment`,

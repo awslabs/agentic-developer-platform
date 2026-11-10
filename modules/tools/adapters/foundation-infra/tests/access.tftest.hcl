@@ -297,7 +297,13 @@ run "system_jira_identity_is_separate_and_environment_scoped" {
         "arn:aws:bedrock-agentcore:us-east-1:123456789012:workload-identity-directory/default/workload-identity/adp-tools-dev-atlassian-mcp-system",
         "arn:aws:bedrock-agentcore:us-east-1:123456789012:token-vault/default",
         "arn:aws:bedrock-agentcore:us-east-1:123456789012:token-vault/default/apikeycredentialprovider/adp-tools-dev-atlassian-mcp-system-*"
-      ]
+      ] &&
+      length(jsondecode(aws_iam_role_policy.jira_system_identity[0].policy).Statement) == 3 &&
+      jsondecode(aws_iam_role_policy.jira_system_identity[0].policy).Statement[2].Action == ["secretsmanager:GetSecretValue"] &&
+      jsondecode(aws_iam_role_policy.jira_system_identity[0].policy).Statement[2].Resource == "arn:aws:secretsmanager:us-east-1:123456789012:secret:bedrock-agentcore-identity!default/apikey/adp-tools-dev-atlassian-mcp-system-*" &&
+      jsondecode(aws_iam_role_policy.jira_system_identity[0].policy).Statement[2].Condition == {
+        "ForAnyValue:StringEquals" = { "aws:CalledVia" = "bedrock-agentcore.amazonaws.com" }
+      }
     )
     error_message = "System Jira keys require the distinct system workload and environment-scoped API-key provider resources."
   }

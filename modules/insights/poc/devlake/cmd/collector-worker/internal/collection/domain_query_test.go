@@ -59,6 +59,32 @@ func (rows *domainRows) Next(values []driver.Value) error {
 	return nil
 }
 func (connection domainConnection) QueryContext(_ context.Context, query string, arguments []driver.NamedValue) (driver.Rows, error) {
+	if query == "SELECT manifest_payload, content_digest, generation, item_count FROM devlake_meta.collection_batch_manifests WHERE cell_id = $1 AND batch_id = $2" ||
+		strings.Contains(query, "FROM devlake_meta.collection_batch_items AS item") {
+		if len(arguments) != 2 || arguments[0].Value != "cell" {
+			return nil, errors.New("unscoped sealed read")
+		}
+		for _, batch := range connection.fixture.batches {
+			if batch.BatchID != arguments[1].Value {
+				continue
+			}
+			if strings.Contains(query, "collection_batch_items AS item") {
+				rows := &sealedBytesRows{}
+				for _, payload := range batch.ItemPayloads {
+					digest := sha256.Sum256(payload)
+					rows.entries = append(rows.entries, payload, digest[:])
+				}
+				return rows, nil
+			}
+			digest := sha256.Sum256(batch.ManifestPayload)
+			return &sealedManifestRows{stored: storedSeal{manifest: batch.ManifestPayload,
+				digest: digest[:], generation: batch.Generation, itemCount: int64(len(batch.Items))}}, nil
+		}
+		if strings.Contains(query, "collection_batch_items AS item") {
+			return &sealedBytesRows{}, nil
+		}
+		return &sealedBytesRows{}, nil
+	}
 	if !strings.Contains(query, "FROM devlake_meta.collection_batch_manifests AS manifest") ||
 		!strings.Contains(query, "item.item_key::jsonb->>'ConnectionID'") || !strings.Contains(query, "LIMIT 100001") ||
 		len(arguments) < 9 || len(arguments) > 30 || (len(arguments)-3)%3 != 0 || arguments[0].Value != "cell" {
@@ -181,7 +207,7 @@ func TestCollectedDomainSelectedNativeSourceAndLateRevocation(t *testing.T) {
 	if !found {
 		t.Fatalf("GitLab native record lost or changed: %+v", result.Items)
 	}
-	checkpoint := &receiptConnector{sourceKey: SourceCheckpointKey(native), cursor: "cursor-1"}
+	checkpoint := &receiptConnector{sourceKey: SourceCheckpointKey(native), cursor: "cursor-1", batchID: batch.BatchID}
 	writer := sql.OpenDB(checkpoint)
 	defer writer.Close()
 	plan, update, err := PlanPersistedIncremental(context.Background(), writer, reader, sources, native, 4,
@@ -351,7 +377,7 @@ func TestCollectedDomainNormalizedNativeRoundTrip(t *testing.T) {
 					t.Fatalf("native bytes or normalized values changed: %+v", issue)
 				}
 			}
-			checkpoint := &receiptConnector{sourceKey: SourceCheckpointKey(sources[0]), cursor: "cursor-1"}
+			checkpoint := &receiptConnector{sourceKey: SourceCheckpointKey(sources[0]), cursor: "cursor-1", batchID: batch.BatchID}
 			writer := sql.OpenDB(checkpoint)
 			defer writer.Close()
 			plan, update, err := PlanPersistedIncremental(context.Background(), writer, reader, sources, sources[0], 2,

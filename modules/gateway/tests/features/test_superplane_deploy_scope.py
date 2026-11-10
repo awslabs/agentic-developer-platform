@@ -86,6 +86,10 @@ case "$1 $2" in
         [ "${TEST_INSIGHTS_RESULTS_BUCKET+x}" = x ] || exit 254
         printf '%s\\n' "$TEST_INSIGHTS_RESULTS_BUCKET"
         ;;
+      *gateway/feature-devlake-connectors*|*gateway/devlake-collection-enabled*)
+        [ "${TEST_DEVLAKE_MODE+x}" = x ] || exit 254
+        printf '%s\\n' "$TEST_DEVLAKE_MODE"
+        ;;
       *model-root-bindings*|*arc-model-bindings*) echo '[]' ;;
       # Digest allowlists: empty means "no pinned images" (Terraform seeds " ").
       *chat-authority-worker-images*|*chat-sandbox-image-digests*|*chat-crew-image-digests*) echo "" ;;
@@ -246,6 +250,7 @@ def harness(tmp_path):
         "prepare-backends.py",
         "render-model-root-config.py",
         "resolve-ecr-image.py",
+        "load-profile-connector-settings.sh",
     ):
         _write_exec(root / "platform" / "scripts" / name, (_DEPLOY_ALL.parent / name).read_text())
 
@@ -544,6 +549,22 @@ class TestInsightsResultsConfiguration:
         assert "Invalid Insights results bucket setting" in result.stdout
         assert "STUB-MIGRATE-BEFORE-ROLLOUT" not in result.stdout
         assert "Step 5/11" not in result.stdout
+
+
+class TestOptionalDevLakeConfiguration:
+    @pytest.mark.parametrize("mode", [None, "false"])
+    def test_uninstalled_or_disabled_connectors_allow_gateway_deployment(self, harness, mode):
+        env = {} if mode is None else {"TEST_DEVLAKE_MODE": mode}
+        result = harness("--gateway-only", env=env)
+        assert result.returncode == 0, result.stdout[-2000:] + result.stderr[-2000:]
+        assert "STUB-MIGRATE-BEFORE-ROLLOUT" in result.stdout
+
+    @pytest.mark.parametrize("mode", ["None", "enabled"])
+    def test_invalid_connector_mode_stops_before_migration(self, harness, mode):
+        result = harness("--gateway-only", env={"TEST_DEVLAKE_MODE": mode})
+        assert result.returncode != 0
+        assert "Invalid DevLake Gateway mode" in result.stdout + result.stderr
+        assert "STUB-MIGRATE-BEFORE-ROLLOUT" not in result.stdout
 
 
 class TestGatewayCapacityIntegration:

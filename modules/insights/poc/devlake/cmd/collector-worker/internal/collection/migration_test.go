@@ -19,6 +19,7 @@ type receiptConnector struct {
 	generation int64
 	state      string
 	cursor     string
+	batchID    string
 	sourceKey  string
 	nativeID   int64
 	nativeErr  error
@@ -62,6 +63,12 @@ func (connection receiptConnection) QueryContext(_ context.Context, query string
 		}
 		return &checkpointRows{cursor: connection.connector.cursor}, nil
 	}
+	if query == "SELECT cursor_value, batch_id::text FROM devlake_meta.collection_checkpoints WHERE cell_id = $1 AND source_key = $2" {
+		if len(arguments) != 2 || arguments[0].Value != "cell" || arguments[1].Value != connection.connector.sourceKey {
+			return nil, errors.New("wrong checkpoint scope")
+		}
+		return &checkpointRows{cursor: connection.connector.cursor, batchID: connection.connector.batchID}, nil
+	}
 	if query == "SELECT devlake_meta.begin_collection($1, $2, $3, $4, $5, $6)" {
 		if len(arguments) != 6 || arguments[0].Value != "cell" || arguments[1].Value != int64(0) ||
 			arguments[2].Value != "tenant" || arguments[3].Value != "project" ||
@@ -98,18 +105,27 @@ func (connection receiptConnection) ExecContext(_ context.Context, query string,
 }
 
 type checkpointRows struct {
-	cursor string
-	read   bool
+	cursor  string
+	batchID string
+	read    bool
 }
 
-func (rows *checkpointRows) Columns() []string { return []string{"cursor_value"} }
-func (rows *checkpointRows) Close() error      { return nil }
+func (rows *checkpointRows) Columns() []string {
+	if rows.batchID != "" {
+		return []string{"cursor_value", "batch_id"}
+	}
+	return []string{"cursor_value"}
+}
+func (rows *checkpointRows) Close() error { return nil }
 func (rows *checkpointRows) Next(values []driver.Value) error {
 	if rows.read || rows.cursor == "" {
 		return io.EOF
 	}
 	rows.read = true
 	values[0] = rows.cursor
+	if rows.batchID != "" {
+		values[1] = rows.batchID
+	}
 	return nil
 }
 

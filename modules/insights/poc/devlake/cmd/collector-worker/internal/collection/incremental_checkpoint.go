@@ -26,9 +26,29 @@ func PlanPersistedIncremental(ctx context.Context, writer, sealedReader *sql.DB,
 	if err := checkFence(ctx, source, generation, authority, generationReader); err != nil {
 		return DeltaPlan{}, CheckpointUpdate{}, err
 	}
-	previousCursor, err := ReadSourceCheckpoint(ctx, writer, source)
-	if err != nil {
-		return DeltaPlan{}, CheckpointUpdate{}, err
+	var cursor, batchID string
+	err := writer.QueryRowContext(ctx,
+		"SELECT cursor_value, batch_id::text FROM devlake_meta.collection_checkpoints WHERE cell_id = $1 AND source_key = $2",
+		source.CellID, SourceCheckpointKey(source)).Scan(&cursor, &batchID)
+	var previousCursor *string
+	if err != sql.ErrNoRows {
+		if err != nil || cursor == "" || !batchIDPattern.MatchString(batchID) {
+			return DeltaPlan{}, CheckpointUpdate{}, ErrIncomplete
+		}
+		sealed, readErr := LoadSealedBatch(ctx, sealedReader, source.CellID, batchID)
+		if readErr != nil {
+			return DeltaPlan{}, CheckpointUpdate{}, ErrIncomplete
+		}
+		if !containsSourceKey(sealed.SourceKeys, SourceCheckpointKey(source)) {
+			found := false
+			for _, item := range sealed.Items {
+				found = found || belongsToSources(item.Key, []Source{source})
+			}
+			if !found {
+				return DeltaPlan{}, CheckpointUpdate{}, ErrIncomplete
+			}
+		}
+		previousCursor = &cursor
 	}
 	stored, err := ReadCollectedDomainHistory(ctx, sealedReader, sources, authority, start, end)
 	if err != nil {

@@ -1816,10 +1816,8 @@ print(json.dumps(v, separators=(",", ":")))')
   L5_CONSUMER_TARGETS=$(printf '%s' "$L5_CONSUMER_TARGETS" | python3 "$ROOT_DIR/modules/gateway/src/l5_consumer_config.py")
   L5_FINOPS_ADMISSION_ENABLED=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/l5-finops-admission-enabled" "false")
   [[ "$L5_FINOPS_ADMISSION_ENABLED" == "true" ]] || L5_FINOPS_ADMISSION_ENABLED="false"
-  BG_PRODUCT_PROFILE_ENABLED=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/product-profile-enabled" "false")
-  BG_PRODUCT_ONBOARDING_ENABLED=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/product-onboarding-enabled" "false")
-  [[ "$BG_PRODUCT_PROFILE_ENABLED" == "true" ]] || BG_PRODUCT_PROFILE_ENABLED="false"
-  [[ "$BG_PRODUCT_ONBOARDING_ENABLED" == "true" ]] || BG_PRODUCT_ONBOARDING_ENABLED="false"
+  source "$ROOT_DIR/platform/scripts/load-profile-connector-settings.sh"
+  load_profile_connector_settings _get_ssm "$ENVIRONMENT" || fail "Invalid Gateway profile/connector settings"
   FEATURE_AGENT_MODELS_ENABLED=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/feature-agent-models" "$PERSONA_MODEL_MAPPING_ENABLED")
   # Chief-of-Staff surfaces (#7197): same parameters as gateway-deploy.yml; absent => off.
   FEATURE_CHAT_ENABLED=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/feature-chat" "false")
@@ -1860,6 +1858,10 @@ print(json.dumps(v, separators=(",", ":")))')
       -e "s|__BG_PRODUCT_PROFILE_ENABLED__|${BG_PRODUCT_PROFILE_ENABLED}|g" \
       -e "s|__BG_INSIGHTS_RESULTS_BUCKET__|${BG_INSIGHTS_RESULTS_BUCKET}|g" \
       -e "s|__BG_PRODUCT_ONBOARDING_ENABLED__|${BG_PRODUCT_ONBOARDING_ENABLED}|g" \
+      -e "s|__FEATURE_DEVLAKE_CONNECTORS_ENABLED__|${FEATURE_DEVLAKE_CONNECTORS_ENABLED}|g" \
+      -e "s|__DEVLAKE_COLLECTION_ENABLED__|${DEVLAKE_COLLECTION_ENABLED}|g" \
+      -e "s|__CONNECTOR_PROFILE_DISCOVERY_URL__|${CONNECTOR_PROFILE_DISCOVERY_URL}|g" \
+      -e "s|__CONNECTOR_PROFILE_DISCOVERY_CONSUMER__|${CONNECTOR_PROFILE_DISCOVERY_CONSUMER}|g" \
       -e "s|__FEATURE_AGENT_MODELS_ENABLED__|${FEATURE_AGENT_MODELS_ENABLED}|g" \
       -e "s|__FEATURE_CHAT_ENABLED__|${FEATURE_CHAT_ENABLED}|g" \
       -e "s|__FEATURE_ASSISTANT_UI_ENABLED__|${FEATURE_ASSISTANT_UI_ENABLED}|g" \

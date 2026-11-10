@@ -122,7 +122,20 @@ async def adapter_read(connection, operation, arguments=None, *, timeout=20, dea
             response = await client.post(url, content=request.body, headers=dict(request.headers))
         if response.status_code != 200:
             status = response.status_code if response.status_code in {403, 404, 422, 429} else 503
-            raise HTTPException(status, detail={"error": "jira_system_read_failed"})
+            error = "jira_system_read_failed"
+            try:
+                detail = response.json().get("detail", {})
+                provider_error = detail.get("error") if isinstance(detail, dict) else None
+            except (ValueError, AttributeError):
+                provider_error = None
+            if provider_error == "provider_unauthorized":
+                # A Jira token rejection must not log the user out of ADP.
+                status, error = 422, "jira_system_token_rejected"
+            elif provider_error == "provider_forbidden":
+                error = "jira_system_access_denied"
+            elif provider_error == "jira_context_unavailable":
+                error = "jira_system_verification_incomplete"
+            raise HTTPException(status, detail={"error": error})
         if len(response.content) > 4 * 1024 * 1024:
             raise ValueError("oversized response")
         result = response.json()
@@ -155,7 +168,7 @@ async def remove_key(provider):
         pass
 
 
-async def current_system(db, credential_id, tenant_id, product_id=None, *, lock=False, write=False):
+async def current_system(db, credential_id, tenant_id, product_id=None, *, lock=False, write=False, allow_pending_verification=False):
     query = (
         select(AtlassianSystemConnection)
         .where(
@@ -169,10 +182,18 @@ async def current_system(db, credential_id, tenant_id, product_id=None, *, lock=
     expiry = credential.expires_at if credential else None
     if expiry is not None and expiry.tzinfo is None:
         expiry = expiry.replace(tzinfo=UTC)
+    pending = (
+        allow_pending_verification
+        and row is not None
+        and row.status == "verification_failed"
+        and row.connection_method == "service_account"
+        and credential is not None
+        and credential.agent_consent is False
+    )
     if (
         row is None
-        or row.status != "ready"
-        or row.verified_at is None
+        or (not pending and row.status != "ready")
+        or (not pending and row.verified_at is None)
         or credential is None
         or credential.org_id != tenant_id
         or credential.owner_scope != "org"
@@ -181,7 +202,7 @@ async def current_system(db, credential_id, tenant_id, product_id=None, *, lock=
         or credential.credential_type != "api_key"
         or credential.secret_arn != "agentcore-identity:api-key:" + row.provider_name
         or credential.strict is not True
-        or credential.agent_consent is not True
+        or (not pending and credential.agent_consent is not True)
         or expiry is None
         or expiry <= utcnow()
         or product_id is not None
@@ -244,7 +265,7 @@ async def cleanup_keys(db, credential_id, tenant_id, *, providers=None):
     for key in keys:
         if providers is not None and key.provider_name not in providers:
             continue
-        if row.status == "ready" and key.provider_name == row.provider_name:
+        if row.status in {"ready", "verification_failed"} and key.provider_name == row.provider_name:
             continue
         try:
             await remove_key(key.provider_name)
@@ -254,6 +275,35 @@ async def cleanup_keys(db, credential_id, tenant_id, *, providers=None):
         # call may finish after a revocation. Subsequent cleanup remains safe.
     await db.commit()
     return pending
+
+
+async def retain_unverified_key(db, actor, credential_id, revision, provider, body, expected_revision):
+    """Keep a newly stored setup key retryable without granting Product access.
+
+    A working connection's failed replacement is never retained here. A revoke
+    or competing save wins through the same revision check as successful setup.
+    """
+    current = await db.scalar(
+        select(AtlassianSystemConnection)
+        .where(AtlassianSystemConnection.credential_id == credential_id, AtlassianSystemConnection.org_id == actor.org_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if current is None or current.revision != expected_revision or current.status == "ready":
+        return False
+    credential = await db.get(UserCredential, credential_id, populate_existing=True)
+    old_provider = current.provider_name
+    current.revision, current.provider_name = revision, provider
+    current.status, current.verified_at, current.provider_account_id = "verification_failed", None, None
+    current.schemas, current.allowed_product_ids = {}, body.product_ids
+    credential.label, credential.expires_at = body.label, body.expires_at
+    credential.secret_arn = "agentcore-identity:api-key:" + provider
+    credential.strict, credential.agent_consent = True, False
+    audit(db, actor, "jira_system_verification_pending", credential_id, revision=current.revision)
+    await db.commit()
+    if old_provider != provider:
+        await cleanup_keys(db, credential_id, actor.org_id, providers={old_provider})
+    return True
 
 
 async def save_connection(body, actor, db, credential_id=None):
@@ -280,8 +330,11 @@ async def save_connection(body, actor, db, credential_id=None):
         raise HTTPException(404, detail={"error": "connection_not_found"})
     if existing and existing.connection_method == "forge_app":
         raise HTTPException(409, detail={"error": "use_forge_connection_setup"})
+    if existing and existing.site_id != body.site_id:
+        raise HTTPException(409, detail={"error": "create_a_connection_for_another_site"})
     if (existing.revision if existing else None) != body.expected_revision:
         raise HTTPException(409, detail={"error": "connection_changed"})
+    replacing_ready = existing is not None and existing.status == "ready"
     credential_id = credential_id or new_uuid()
     revision = new_uuid()
     workload = get_settings().oauth_workload_name.removesuffix("-oauth-user") + "-atlassian-mcp-system"
@@ -324,8 +377,10 @@ async def save_connection(body, actor, db, credential_id=None):
     audit(db, actor, "jira_system_setup_started", credential_id)
     expected_revision = existing.revision if existing else revision
     await db.commit()
+    provisioned = False
     try:
         await provision_key(workload, provider, body.api_key.get_secret_value())
+        provisioned = True
         observed = await adapter_read(candidate, "verify")
         if not isinstance(observed.get("account_id"), str) or not observed["account_id"] or not isinstance(observed.get("schemas"), dict):
             raise ValueError("provider verification failed")
@@ -356,10 +411,18 @@ async def save_connection(body, actor, db, credential_id=None):
         view = connection_view(credential, current)
     except Exception as error:
         await db.rollback()
+        retained = (
+            provisioned and not replacing_ready and await retain_unverified_key(db, actor, credential_id, revision, provider, body, expected_revision)
+        )
         await cleanup_keys(db, credential_id, actor.org_id, providers={provider})
         if isinstance(error, HTTPException):
+            if retained:
+                detail = error.detail if isinstance(error.detail, dict) else {"error": "jira_system_setup_failed"}
+                raise HTTPException(error.status_code, detail={**detail, "connection_id": credential_id, "retry_verification": True}) from None
             raise
-        raise HTTPException(503, detail={"error": "jira_system_setup_failed", "connection_id": credential_id}) from None
+        raise HTTPException(
+            503, detail={"error": "jira_system_setup_failed", "connection_id": credential_id, "retry_verification": retained}
+        ) from None
     if old_provider != provider:
         view["provider_cleanup_pending"] = await cleanup_keys(db, credential_id, actor.org_id, providers={old_provider})
     return view
@@ -380,11 +443,16 @@ async def verify_system_connection(credential_id: str, actor=Depends(require_adm
     enabled()
     if actor.account_type != "human" or not actor.is_admin:
         raise HTTPException(403, detail={"error": "admin_required"})
-    credential, connection = await current_system(db, credential_id, actor.org_id, lock=True, write=True)
+    credential, connection = await current_system(db, credential_id, actor.org_id, lock=True, write=True, allow_pending_verification=True)
+    pending = connection.status == "verification_failed"
     observed = await adapter_read(connection, "verify")
-    if observed.get("account_id") != connection.provider_account_id or not isinstance(observed.get("schemas"), dict):
+    if not isinstance(observed.get("account_id"), str) or not observed["account_id"] or not isinstance(observed.get("schemas"), dict):
+        raise HTTPException(503, detail={"error": "jira_system_verification_incomplete"})
+    if not pending and observed["account_id"] != connection.provider_account_id:
         raise HTTPException(409, detail={"error": "jira_system_identity_changed"})
     connection.schemas, connection.revision, connection.verified_at = observed["schemas"], new_uuid(), utcnow()
+    connection.provider_account_id, connection.status = observed["account_id"], "ready"
+    credential.agent_consent = True
     audit(db, actor, "jira_system_verified", credential_id, revision=connection.revision)
     await db.commit()
     return connection_view(credential, connection)

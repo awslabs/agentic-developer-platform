@@ -25,7 +25,14 @@ class DeploymentRenderTests(unittest.TestCase):
                            PERSONA_MODEL_MAPPING_ENABLED="false")
                 prefix = '''set -euo pipefail
 UPDATE_MODE=false
-_get_ssm() { if [[ "$1" == */l5-consumer-targets ]]; then echo '{}'; else echo "$TEST_FLAG"; fi; }
+_get_ssm() {
+  case "$1" in
+    */l5-consumer-targets) echo '{}' ;;
+    */connector-profile-discovery-url) echo 'http://connector-api.insights.svc.cluster.local:8080/v1/profile-discovery' ;;
+    */connector-profile-discovery-consumer) echo 'registered-connector-api' ;;
+    *) echo "$TEST_FLAG" ;;
+  esac
+}
 fail() { echo "$*" >&2; exit 1; }
 gateway_deployment_replicas() { echo 2; }
 kubectl() { shift; shift; cat "$1"; }
@@ -43,8 +50,59 @@ migrate_gateway_before_rollout() { printf 'MIGRATED manifest=%s image=%s\\n' "$1
                 self.assertIn("image: example.test/adp-gateway:release-sha", result.stderr)
                 self.assertIn("image: example.test/adp-gateway:release-sha", result.stdout)
                 for flag in ("FEATURE_ORCHESTRATION_ENGINE_ENABLED",
-                             "FEATURE_AGENT_CONTROL_ENABLED", "FEATURE_AGENT_EXPLANATIONS_ENABLED", "FEATURE_NEW_UI_ENABLED"):
+                             "FEATURE_AGENT_CONTROL_ENABLED", "FEATURE_AGENT_EXPLANATIONS_ENABLED", "FEATURE_NEW_UI_ENABLED",
+                             "FEATURE_DEVLAKE_CONNECTORS_ENABLED", "DEVLAKE_COLLECTION_ENABLED"):
                     self.assertRegex(result.stdout, rf'name: {flag}\s+value: "{enabled}"')
+                self.assertIn('name: CONNECTOR_PROFILE_DISCOVERY_URL', result.stdout)
+                self.assertIn('value: "http://connector-api.insights.svc.cluster.local:8080/v1/profile-discovery"' if enabled == "true" else
+                              'name: CONNECTOR_PROFILE_DISCOVERY_URL\n              value: ""', result.stdout)
+                self.assertIn('value: "registered-connector-api"' if enabled == "true" else
+                              'name: CONNECTOR_PROFILE_DISCOVERY_CONSUMER\n              value: ""', result.stdout)
+
+
+class ConnectorGatewayWiringTests(unittest.TestCase):
+    def test_both_rollout_paths_refuse_incomplete_or_unsafe_connector_bindings(self):
+        paths = (ROOT / "platform/scripts/deploy-all.sh", ROOT / ".github/workflows/gateway-deploy.yml")
+        for path in paths:
+            source = path.read_text()
+            getter = "_get_ssm" if path.name == "deploy-all.sh" else "get_ssm"
+            start = source.index('source ', source.index('# Render deployment settings')) if getter == "_get_ssm" else \
+                source.rindex('source platform/scripts/load-profile-connector-settings.sh')
+            reader_argument = getter if path.name == 'deploy-all.sh' else f'"{getter}"'
+            end = source.index('\n', source.index('load_profile_connector_settings ' + reader_argument, start))
+            block = source[start:end]
+            self.assertIn("__CONNECTOR_PROFILE_DISCOVERY_URL__", source)
+            self.assertIn("__DEVLAKE_COLLECTION_ENABLED__", source)
+            for connector, collection, address, consumer, valid in (
+                ("false", "false", "", "", True),
+                ("true", "false", "http://connector-api.insights.svc.cluster.local:8080/v1/profile-discovery", "worker-one", True),
+                ("true", "true", "http://connector-api.insights.svc.cluster.local:8080/v1/profile-discovery", "worker-one", True),
+                ("false", "true", "", "", False),
+                ("true", "false", "http://169.254.169.254:8080/v1/profile-discovery", "worker-one", False),
+                ("true", "false", "http://connector-api.insights.svc.cluster.local:8080/v1/profile-discovery", "", False),
+                ("yes", "false", "", "", False),
+            ):
+                with self.subTest(renderer=path.name, connector=connector, collection=collection, address=address):
+                    env = dict(os.environ, ROOT_DIR=str(ROOT), ENVIRONMENT="test", TEST_CONNECTOR=connector,
+                               TEST_COLLECTION=collection, TEST_ADDRESS=address, TEST_CONSUMER=consumer)
+                    script = f'''set -euo pipefail
+{getter}() {{
+  case "$1" in
+    */feature-devlake-connectors) printf '%s' "$TEST_CONNECTOR" ;;
+    */devlake-collection-enabled) printf '%s' "$TEST_COLLECTION" ;;
+    */connector-profile-discovery-url) printf '%s' "$TEST_ADDRESS" ;;
+    */connector-profile-discovery-consumer) printf '%s' "$TEST_CONSUMER" ;;
+  esac
+}}
+fail() {{ echo "$*" >&2; exit 1; }}
+{block}
+printf '%s|%s|%s|%s' "$FEATURE_DEVLAKE_CONNECTORS_ENABLED" "$DEVLAKE_COLLECTION_ENABLED" "$CONNECTOR_PROFILE_DISCOVERY_URL" "$CONNECTOR_PROFILE_DISCOVERY_CONSUMER"
+'''
+                    result = subprocess.run(["bash", "-c", script], cwd=ROOT, env=env, text=True, capture_output=True)
+                    self.assertEqual(result.returncode == 0, valid, result.stderr)
+                    if valid:
+                        self.assertEqual(result.stdout, "|".join((connector, collection, address, consumer)) if connector == "true" else
+                                         "false|false||")
 
 
 KEEPALIVE_PARAMETER = "/adp/test/gateway/crew-proxy-keepalive-seconds"

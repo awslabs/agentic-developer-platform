@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import json
 import re
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 import pytest
@@ -182,6 +183,29 @@ def other_stack_inline_policies(environment: str, region: str, account: str, *, 
 
 
 class TestConsolidatedManagedPolicies:
+    @pytest.mark.parametrize("target", [WORST, DEV], ids=["worst-case", "dev"])
+    def test_jira_managed_secret_access_preserves_the_adapter_boundary(self, target):
+        environment, region, account = target
+        documents = consolidated_documents(*target, everything_on=target is WORST)
+        grant = next(
+            statement
+            for document in documents.values()
+            for statement in document["Statement"]
+            if statement["Sid"] == "JiraSystemManagedSecretLifecycle"
+        )
+        assert set(grant["Action"]) == {"secretsmanager:CreateSecret", "secretsmanager:PutSecretValue", "secretsmanager:DeleteSecret"}
+        assert grant["Condition"] == {"ForAnyValue:StringEquals": {"aws:CalledVia": "bedrock-agentcore.amazonaws.com"}}
+        prefix = f"arn:aws:secretsmanager:{region}:{account}:secret:bedrock-agentcore-identity!default/apikey/"
+        provider = f"adp-tools-{environment}-atlassian-mcp-system-tenant-revision-12345678-AbCdEf"
+        assert fnmatchcase(prefix + provider, grant["Resource"])
+        for unrelated in (
+            prefix + provider.replace(f"-{environment}-", "-other-", 1),
+            prefix + provider.replace("-atlassian-mcp-system-", "-slack-system-", 1),
+            (prefix + provider).replace("/apikey/", "/oauth2/", 1),
+            (prefix + provider).replace(f":{account}:", ":999999999999:", 1),
+        ):
+            assert not fnmatchcase(unrelated, grant["Resource"])
+
     @pytest.mark.parametrize("target", [WORST, DEV], ids=["worst-case", "dev"])
     def test_each_group_is_under_the_managed_policy_limit(self, target):
         documents = consolidated_documents(*target, everything_on=target is WORST)
@@ -471,18 +495,24 @@ class TestStatementsSurviveTheMove:
             sids = [statement["Sid"] for statement in documents[group]["Statement"]]
             # New app-registration grants were not part of the historical move.
             added = (
-                {"AtlassianMcpProviderSetup", "AtlassianMcpWorkloadSetup", "AtlassianMcpUserTokenAccess", "AtlassianMcpVaultBootstrap"}
+                {
+                    "AtlassianMcpProviderSetup",
+                    "AtlassianMcpWorkloadSetup",
+                    "AtlassianMcpUserTokenAccess",
+                    "AtlassianMcpVaultBootstrap",
+                    "ProductEvaluatorRoleIdentity",
+                }
                 if group == "identity"
                 else set()
             )
             if group == "agents":
                 added = {
-                    "ProductEvaluatorRoleIdentity",
                     "OauthAppExternalSecrets",
                     "OauthAppRegistration",
                     "OauthAppWorkloadSetup",
                     "SlackAppSetupProgress",
                     "JiraSystemProviderSetup",
+                    "JiraSystemManagedSecretLifecycle",
                 }
             elif group == "data":
                 added = {
