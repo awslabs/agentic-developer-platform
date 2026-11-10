@@ -1213,7 +1213,8 @@ def _run_gitlab_developer(envelope, queue_url, region, receipt_handle, task_hear
             env["ADP_TASK_BOARD_SNAPSHOT_FILE"] = str(board_file)
             env["ADP_STORY_CHECKPOINT_FILE"] = str(board_file) + ".checkpoint"
             with TaskBoardReporter(board_file, message_id):
-                result = run_agent(worker_command(persona, operations_story=persona == "agent-codex-operations"), cwd=WORK_DIR, env=env, timeout=110 * 60, input=review_input)
+                result = run_agent(worker_command(persona, operations_story=persona == "agent-codex-operations"), cwd=WORK_DIR, env=env, timeout=110 * 60, input=review_input,
+                                   capture_output=persona == "agent-codex-reviewer")
             _record_session_id(message_id, arrived_at)
             meta = _read_result_metadata() or {}
             _, transcript = _read_run_reports()

@@ -45,6 +45,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import time
 from urllib.parse import urlparse
 
 import botocore.auth
@@ -220,7 +221,17 @@ def record_status(status: str, fields: dict[str, str]) -> None:
     """
     payload = {"status": status}
     payload.update({name: value for name, value in fields.items() if value})
-    _post("/status", payload)
+    # The same self-scoped status write is idempotent. A slow successful write
+    # can outlive the client timeout; reconcile it by repeating these bytes,
+    # with fresh credentials, before abandoning an otherwise valid worker.
+    for attempt in range(3):
+        try:
+            _post("/status", payload)
+            return
+        except StatusGatewayError as exc:
+            if not exc.retryable or attempt == 2:
+                raise
+            time.sleep(0.5 * (attempt + 1))
 
 
 def register_control(*, token: str, token_expires_at: str) -> int:

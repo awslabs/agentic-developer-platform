@@ -1,9 +1,12 @@
 """Delivery retries preserve completed work and release local worker resources."""
 from contextlib import nullcontext
+import json
+import sys
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from lib.agent_process import run_agent as real_run_agent
 
 
 @pytest.fixture
@@ -79,3 +82,28 @@ def test_failed_agent_reports_failure_before_queue_ack(worker):
     worker.entry.run_report.terminal.assert_called_once_with("failed", failure={"category": "unknown", "exit_code": 1})
     worker.entry._delete_message.assert_called_once()
     worker.identity.close.assert_called_once()
+
+
+def test_reviewer_result_survives_real_subprocess_handoff(worker, monkeypatch, tmp_path):
+    from lib import agent_process
+
+    worker.envelope["persona"] = "agent-codex-reviewer"
+    worker.envelope["source_ref"]["pr"] = 9
+    monkeypatch.setattr(worker.entry, "WORK_DIR", str(tmp_path))
+    monkeypatch.setattr(agent_process, "run_agent", real_run_agent)
+    monkeypatch.setattr(worker.entry, "worker_command", lambda *a, **k: [
+        sys.executable, "-c",
+        "import json,sys; request=json.load(sys.stdin); "
+        "print(json.dumps({'status':'engine_reviewed','run':request['message_id']}))",
+    ])
+
+    def finish(envelope, context, *, output, **kwargs):
+        # The real supervisor returns stdout only when it owns the pipe.
+        # Losing it previously discarded a successful independent review.
+        assert json.loads(output) == {"status": "engine_reviewed", "run": "run-a"}
+        return "Review evidence recorded"
+
+    worker.finish.side_effect = finish
+    assert run(worker) == 0
+    worker.finish.assert_called_once()
+    worker.entry._delete_message.assert_called_once()
