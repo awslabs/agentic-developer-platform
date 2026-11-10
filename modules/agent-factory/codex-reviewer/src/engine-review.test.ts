@@ -11,6 +11,7 @@ import { readTaskBoardFile, writeTaskBoardFile, type Task } from "./task-board.j
 import { runStandaloneReview } from "./standalone-review.js";
 import { GitHubRequestError } from "./github.js";
 import { deliverEngineReview } from "./engine-delivery.js";
+import { GitlabReviewClient } from "./gitlab-review.js";
 
 const exec = promisify(execFile);
 const approved: EngineVerdict = { verdict: "approve", summary: "Story and tests verified", findings: [],
@@ -61,6 +62,76 @@ async function fixture(t: test.TestContext, trackedLearning = false) {
     getPullRequest: async () => ({ ...pr, head: { ...pr.head, sha: await git("--git-dir", remote, "rev-parse", "story") } }) };
   return { directory, workspace, remote, git, sha, pr, envelope, runtime, github };
 }
+
+test("GitLab MR review repairs, publishes, checks the new pipeline and merges without a GitHub token", async t => {
+  const state = await fixture(t);
+  const previousEnv = { ...process.env }, previousFetch = globalThis.fetch;
+  t.after(() => { process.env = previousEnv; globalThis.fetch = previousFetch; });
+  const tokenFile = join(state.directory, 'gitlab-token');
+  await writeFile(tokenFile, 'fixture-project-token');
+  Object.assign(process.env, { TARGET_REPO: 'org/repo', ADP_GITLAB_INSTANCE: 'https://gitlab.example',
+    ADP_GITLAB_PROJECT_ID: '5', ADP_GITLAB_TOKEN_FILE: tokenFile });
+  await state.git('config', `url.${state.remote}.insteadOf`, 'https://gitlab.example/org/repo.git');
+  let repairs = 0, inspections = 0, merges = 0, repairedPipelineReads = 0;
+  const pipelineHeads: string[] = [];
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(String(input));
+    assert.equal(url.origin, 'https://gitlab.example');
+    assert.equal(init?.redirect, 'error');
+    const head = await state.git('--git-dir', state.remote, 'rev-parse', 'story');
+    const mr = { iid: 7, project_id: 5, source_project_id: 5, target_project_id: 5, state: 'opened',
+      source_branch: 'story', target_branch: 'main', sha: head, draft: false, detailed_merge_status: 'mergeable',
+      title: 'Repair valid input', description: 'Valid input must succeed', web_url: 'https://gitlab.example/org/repo/-/merge_requests/7' };
+    if (url.pathname.endsWith('/merge')) {
+      assert.equal(init?.method, 'PUT');
+      assert.deepEqual(JSON.parse(String(init.body)), { sha: head, auto_merge: false });
+      assert.notEqual(head, state.sha);
+      assert.ok(pipelineHeads.includes(head), 'the repaired head passed native pipeline observation');
+      assert.equal(await readFile(join(state.workspace, 'code.txt'), 'utf8'), 'story behavior fixed\n');
+      merges++;
+      return Response.json({ ...mr, state: 'merged', merge_commit_sha: 'b'.repeat(40) });
+    }
+    if (url.pathname.endsWith('/notes')) return Response.json(init?.method === 'POST' ? { id: 1 } : []);
+    if (url.pathname.includes('/repository/branches/')) return Response.json({ name: 'main', commit: { id: state.sha } });
+    if (url.pathname.endsWith('/issues/42')) return Response.json({ iid: 42, project_id: 5, title: 'Story', description: 'Valid input succeeds' });
+    if (url.pathname.endsWith('/pipelines')) {
+      if (head !== state.sha && ++repairedPipelineReads === 1) {
+        return Response.json([{ id: 1, sha: state.sha, status: 'failed' }]);
+      }
+      pipelineHeads.push(head);
+      return Response.json([{ id: head === state.sha ? 1 : 2, sha: head, status: head === state.sha ? 'failed' : 'success' }]);
+    }
+    if (url.pathname.endsWith('/jobs')) return Response.json([{ name: 'unit', status: head === state.sha ? 'failed' : 'success', allow_failure: false }]);
+    return Response.json(mr);
+  };
+  const client = new GitlabReviewClient('org/repo', 7);
+  assert.deepEqual((await client.checks(state.sha)).failing, ['unit', 'GitLab pipeline']);
+  const result = await runStandaloneReview({ ...state.envelope, kind: 'codex_pr_review',
+    pull_request: { number: 7, issue_number: 42, head_ref: 'story', base_ref: 'main', expected_head_sha: state.sha,
+      html_url: 'https://gitlab.example/org/repo/-/merge_requests/7', triggering_comment: 'Review, fix, test and merge.' } },
+  { ...state.runtime, provider: 'gitlab', mergeRequest: 7, githubToken: '' }, {
+    github: client,
+    wait: async () => {},
+    review: async () => {
+      inspections++;
+      return (await readFile(join(state.workspace, 'code.txt'), 'utf8')) === 'story behavior fixed\n' ? approved : blocked;
+    },
+    fix: async () => { repairs++; await writeFile(join(state.workspace, 'code.txt'), 'story behavior fixed\n'); },
+  });
+  assert.equal(result.status, 'merged');
+  assert.equal(repairs, 1);
+  assert.ok(inspections >= 2);
+  assert.equal(merges, 1);
+  assert.ok(repairedPipelineReads >= 2, 'publication waits for the repaired head pipeline to appear');
+  assert.notEqual(await state.git('--git-dir', state.remote, 'rev-parse', 'story'), state.sha);
+});
+
+test("GitHub engine review still requires its installation token", async t => {
+  const state = await fixture(t);
+  await assert.rejects(runEngineReview(state.envelope, { ...state.runtime, githubToken: '' }, {
+    github: state.github, review: async () => approved, fix: async () => assert.fail('No repair is authorized'),
+  }), /shared worker runtime/);
+});
 
 test("PR mention presents explicit deferred work to the engine without blocking a bounded approval", async t => {
   const state = await fixture(t);

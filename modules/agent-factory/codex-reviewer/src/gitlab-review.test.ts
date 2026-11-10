@@ -27,6 +27,7 @@ test('GitLab review requires same-project head, reads actual jobs and preserves 
   Object.assign(process.env, { TARGET_REPO: 'tenant/product/repo', ADP_GITLAB_INSTANCE: 'https://adp.example/gitlab', ADP_GITLAB_PROJECT_ID: '5', ADP_GITLAB_TOKEN_FILE: join(dir, 'token') });
   await writeFile(join(dir, 'token'), 'fixture');
   let mergeable = 'not_approved', head = 'a'.repeat(40), job = 'failed', mutations = 0, sourceProject = 5;
+  let pipelineHead: string | undefined;
   globalThis.fetch = async (url, init) => {
     assert.equal(init?.redirect, 'error');
     const path = new URL(String(url)).pathname;
@@ -37,7 +38,7 @@ test('GitLab review requires same-project head, reads actual jobs and preserves 
       return Response.json({ ...mr, state: 'merged', merge_commit_sha: 'c'.repeat(40) });
     }
     if (path.includes('/repository/branches/')) return Response.json({ name: 'main', commit: { id: 'b'.repeat(40) } });
-    if (path.endsWith('/pipelines')) return Response.json([{ id: 7, sha: head, status: job, web_url: 'https://adp.example/pipeline' }]);
+    if (path.endsWith('/pipelines')) return Response.json(pipelineHead === '' ? [] : [{ id: 7, sha: pipelineHead ?? head, status: job, web_url: 'https://adp.example/pipeline' }]);
     if (path.endsWith('/jobs')) return Response.json([{ name: 'unit', status: job, allow_failure: false }]);
     return Response.json(mr);
   };
@@ -47,6 +48,13 @@ test('GitLab review requires same-project head, reads actual jobs and preserves 
   mergeable = 'mergeable';
   await assert.rejects(client.merge(9, 'b'.repeat(40)), /requirements/); assert.equal(mutations, 0);
   job = 'success'; assert.equal((await client.checks(head)).ready, true);
+  pipelineHead = 'd'.repeat(40);
+  const awaitingCurrent = await client.checks(head);
+  assert.equal(awaitingCurrent.ready, false);
+  assert.equal(awaitingCurrent.total, 1);
+  assert.deepEqual(awaitingCurrent.pending, ['GitLab pipeline for current head']);
+  pipelineHead = ''; assert.equal((await client.checks(head)).total, 0);
+  pipelineHead = undefined;
   assert.equal(await client.merge(9, head), 'c'.repeat(40)); assert.equal(mutations, 1);
   sourceProject = 6; await assert.rejects(client.getPullRequest(9), /target changed/);
 });

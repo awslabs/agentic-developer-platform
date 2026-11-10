@@ -228,7 +228,7 @@ async function runEngineReviewPass(
   // #9702: controller-generated out-of-scope observations survive later passes
   // (another repair, base revalidation) so the final verdict still carries them.
   const scopeNotes = [...carriedScopeNotes];
-  if (!runtime.workspace || !runtime.githubToken || !runtime.proxyBaseUrl) {
+  if (!runtime.workspace || (runtime.provider !== "gitlab" && !runtime.githubToken) || !runtime.proxyBaseUrl) {
     throw new Error("Engine Codex review requires the shared worker runtime");
   }
   const controller = supplied ?? createReviewServices({ ...runtime, repository: envelope.repository });

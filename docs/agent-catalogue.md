@@ -200,13 +200,21 @@ registration. A global catalogue entry alone does not enable GitLab execution.
 | `@agent-codex-architect` | Design documents in a ready merge request; explicitly requested stories linked to the originating issue. |
 | `@agent-codex-product` | Requirements and acceptance criteria published on the issue. |
 | `@agent-codex-intent-refinement` | A structured intent draft with assumptions and clarification questions. |
+| `@agent-codex-reviewer` | Reviews an assigned agent MR, repairs concrete defects, tests and pushes the fixes, waits for CI, and merges when native GitLab requirements permit. |
 
 Mention one persona in a newly opened issue description or a new issue comment.
 Edits, bot echoes and merge request events do not trigger this issue workflow.
 All runs retain Product, Project and human attribution in Agent Activity, with
 progress comments, transcripts and a terminal result appropriate to the persona.
 Planning reports complete without creating an implementation merge request.
-Reviewer supports human issue/MR mentions: agent branches use the existing review/fix/test controller and native merge requirements; other same-project branches receive read-only source reviews. Verdicts are published as GitLab notes, not formal GitLab approvals. Cross-project MRs are refused.
+Reviewer supports human issue/MR mentions. Assigned agent branches use the same
+review, repair, test and merge controller as GitHub: it inspects the changes,
+repairs defects, independently reviews the repair, pushes the verified commit,
+waits for that commit's CI and merges through GitLab's API. GitLab branch
+permissions, approvals and other merge requirements remain enforced. Review
+findings are published as notes; those notes do not substitute for a required
+native approval. Issue-only reviews and other same-project branches receive
+read-only reviews. Cross-project MRs are refused.
 
 PM can schedule open linked child issues through protected dispatch. The gateway rechecks Product membership, native dependencies and existing MRs; children retain human attribution, budget and expiry. The root PM may start at most four children, two concurrently; child workers cannot delegate further. Delivery-flow-owned work retains its graph approval path.
 

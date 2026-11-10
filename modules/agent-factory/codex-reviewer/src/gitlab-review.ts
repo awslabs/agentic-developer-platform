@@ -74,7 +74,14 @@ export class GitlabReviewClient {
     const pipelines = await gitlabApi<any[]>(`/merge_requests/${mr.iid}/pipelines?per_page=100`);
     if (!Array.isArray(pipelines)) throw new Error('GitLab pipelines unavailable');
     const current = pipelines.filter(pipeline => pipeline.sha === sha).sort((a, b) => b.id - a.id)[0];
-    if (!current) return { ready: false, failing: [], pending: [], total: 0, observations: [] };
+    if (!current) {
+      // A push can be visible before GitLab creates its pipeline. Existing MR
+      // pipelines establish CI; never treat an unobserved repaired head as a
+      // repository with no checks and merge it early.
+      if (pipelines.length) return { ready: false, failing: [], pending: ['GitLab pipeline for current head'], total: 1,
+        observations: [{ name: 'GitLab pipeline', status: 'in_progress', conclusion: null }] };
+      return { ready: false, failing: [], pending: [], total: 0, observations: [] };
+    }
     const jobs: any[] = [];
     for (let page = 1; page <= 20; page++) {
       const values = await gitlabApi<any[]>(`/pipelines/${current.id}/jobs?include_retried=false&per_page=100&page=${page}`);
