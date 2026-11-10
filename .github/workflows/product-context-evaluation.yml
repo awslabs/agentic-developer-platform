@@ -41,8 +41,13 @@ jobs:
       PRODUCT_CONTEXT_CHECKS_ROLE: ${{ vars.ADP_CHECKS_ROLE_ARN }}
       PRODUCT_CONTEXT_WORKER_CLUSTER: ${{ vars.PRODUCT_CONTEXT_WORKER_CLUSTER }}
       GITHUB_WORKFLOW_SHA: ${{ github.workflow_sha }}
-      CONTEXT_EVALUATION_DIR: ${{ runner.temp }}/product-context-evaluation
     steps:
+      - name: Initialize private evaluation directory
+        shell: bash
+        run: |
+          set -euo pipefail
+          install -d -m 700 "$RUNNER_TEMP/product-context-evaluation"
+          echo "CONTEXT_EVALUATION_DIR=$RUNNER_TEMP/product-context-evaluation" >> "$GITHUB_ENV"
       - name: Require scoped Context browser authorization
         env:
           LIVE_BROWSER_AUTHORIZED: ${{ vars.PRODUCT_CONTEXT_LIVE_BROWSER_AUTOMATION_ENABLED }}
