@@ -802,13 +802,14 @@ def test_maintenance_reservation_has_a_bounded_runtime(tmp_path, duration, accep
     assert job["timeout-minutes"] <= 46
     assert config["permissions"] == {"contents": "read"}
     sleeper = tmp_path / "sleep"
-    sleeper.write_text("#!/bin/sh\nprintf '%s\\n' \"$1\" >> \"$SLEEP_CALLS\"\n")
+    sleeper.write_text('#!/bin/sh\nprintf \'%s\\n\' "$1" >> "$SLEEP_CALLS"\n')
     sleeper.chmod(0o755)
     calls = tmp_path / "calls"
     result = subprocess.run(
-        ["bash", "-e", "-c", job["steps"][0]["run"]], capture_output=True, text=True,
-        env={**os.environ, "PATH": str(tmp_path) + os.pathsep + os.environ["PATH"],
-             "RESERVATION_MINUTES": duration, "SLEEP_CALLS": str(calls)},
+        ["bash", "-e", "-c", job["steps"][0]["run"]],
+        capture_output=True,
+        text=True,
+        env={**os.environ, "PATH": str(tmp_path) + os.pathsep + os.environ["PATH"], "RESERVATION_MINUTES": duration, "SLEEP_CALLS": str(calls)},
     )
     assert (result.returncode == 0) is accepted
     assert (calls.read_text().splitlines() if calls.exists() else []) == (["60"] * int(duration) if accepted else [])
