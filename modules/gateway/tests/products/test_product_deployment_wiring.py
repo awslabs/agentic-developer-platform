@@ -40,8 +40,9 @@ def test_product_flags_are_fail_closed_and_rendered(renderer, name, parameter, s
         if renderer == WORKFLOW
         else 'source "$ROOT_DIR/platform/scripts/load-profile-connector-settings.sh"'
     )
-    start = source.index(helper_source)
-    end = source.index("\n", source.index(f'load_profile_connector_settings {getter} "$ENVIRONMENT"', start))
+    start = source.rindex(helper_source)
+    reader_argument = f'"{getter}"' if renderer == WORKFLOW else getter
+    end = source.index("\n", source.index(f'load_profile_connector_settings {reader_argument} "$ENVIRONMENT"', start))
     assert end < source.index(f"s|__{name}__|${{{name}}}|g")
     assert f'value: "__{name}__"' in MANIFEST.read_text()
     value = '"$2"' if setting is None else shlex.quote(setting)

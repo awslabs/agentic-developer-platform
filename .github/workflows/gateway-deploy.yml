@@ -1079,7 +1079,8 @@ jobs:
           # Snapshot exactly this step's configuration with <=10 names per API call.
           # Missing parameters keep their existing defaults; read failures stop rendering.
           SSM_SNAPSHOT=$(mktemp)
-          python3 "$RUNNER_TEMP/adp-gateway-control/batch-ssm.py" "$0" "$ENVIRONMENT" "$SSM_SNAPSHOT"
+          python3 "$RUNNER_TEMP/adp-gateway-control/batch-ssm.py" "$0" "$ENVIRONMENT" "$SSM_SNAPSHOT" \
+            --include-source platform/scripts/load-profile-connector-settings.sh
           source "$SSM_SNAPSHOT"
           rm -f "$SSM_SNAPSHOT"
           get_ssm() { printf '%s\n' "${ADP_SSM_VALUES[plain:$1]-${2:-}}"; }
@@ -1139,7 +1140,7 @@ jobs:
           L5_FINOPS_ADMISSION_ENABLED=$(get_ssm "/adp/${ENVIRONMENT}/gateway/l5-finops-admission-enabled" "false")
           [[ "$L5_FINOPS_ADMISSION_ENABLED" == "true" ]] || L5_FINOPS_ADMISSION_ENABLED="false"
           source platform/scripts/load-profile-connector-settings.sh
-          load_profile_connector_settings get_ssm "$ENVIRONMENT"
+          load_profile_connector_settings "get_ssm" "$ENVIRONMENT"
           echo "profile_enabled=$BG_PRODUCT_PROFILE_ENABLED" >> "$GITHUB_OUTPUT"
           echo "onboarding_enabled=$BG_PRODUCT_ONBOARDING_ENABLED" >> "$GITHUB_OUTPUT"
 

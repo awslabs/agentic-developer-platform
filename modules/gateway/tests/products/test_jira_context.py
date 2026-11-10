@@ -4,6 +4,7 @@ from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
@@ -19,6 +20,7 @@ from src.shared.models.atlassian_system import AtlassianSystemConnection, Atlass
 from src.shared.models.base import utcnow
 from src.shared.models.onboarding import TenantMembership
 from src.shared.models.organization import TeamMembership
+from src.shared.models.vault import UserCredential
 from tests.auth.test_connections_routes import caller
 from tests.auth.test_connections_routes import session as connection_session
 
@@ -329,6 +331,172 @@ async def test_admin_can_reverify_changed_schemas_without_resubmitting_key(sessi
     result = await admin.verify_system_connection(setup[2]["id"], setup[0], session)
     assert result["revision"] != old_revision and result["capabilities"] == ["new"]
     admin.provision_key.assert_not_awaited()
+
+
+@pytest.fixture
+async def pending_setup(session, setup, monkeypatch):
+    actor, body, _ = setup
+    admin.provision_key.reset_mock()
+    admin.remove_key.reset_mock()
+    monkeypatch.setattr(admin, "adapter_read", AsyncMock(side_effect=RuntimeError("secret-value provider failure")))
+    with pytest.raises(HTTPException) as failure:
+        await admin.save_connection(body, actor, session)
+    assert failure.value.status_code == 503
+    assert failure.value.detail["retry_verification"] is True
+    assert "secret-value" not in repr(failure.value.detail)
+    return failure.value.detail["connection_id"]
+
+
+async def test_failed_setup_retains_reference_without_product_access(session, setup, pending_setup):
+    credential = await session.get(UserCredential, pending_setup)
+    connection = await session.get(AtlassianSystemConnection, pending_setup)
+    assert connection.status == "verification_failed" and connection.verified_at is None
+    assert connection.provider_account_id is None and connection.schemas == {}
+    assert credential.agent_consent is False and credential.strict is True
+    assert credential.secret_arn == "agentcore-identity:api-key:" + connection.provider_name
+    assert "secret-value" not in repr(credential.__dict__)
+    admin.remove_key.assert_not_awaited()
+    with pytest.raises(HTTPException) as failure:
+        await admin.current_system(session, pending_setup, "org-acme", "product-a")
+    assert failure.value.status_code == 404
+    listing = await context.product_connections("product-a", "project-a", caller(), session)
+    assert pending_setup not in [item["id"] for item in listing["connections"]]
+    listing = await admin.list_system_connections(setup[0], session)
+    assert next(item for item in listing["connections"] if item["id"] == pending_setup)["status"] == "verification_failed"
+
+
+async def test_pending_retry_reuses_key_and_grants_access_only_on_success(session, setup, pending_setup, monkeypatch):
+    credential = await session.get(UserCredential, pending_setup)
+    reference = credential.secret_arn
+    admin.provision_key.reset_mock()
+    # Another failed verification does not delete or replace the key.
+    with pytest.raises(RuntimeError):
+        await admin.verify_system_connection(pending_setup, setup[0], session)
+    assert credential.agent_consent is False
+    monkeypatch.setattr(admin, "adapter_read", AsyncMock(return_value={"account_id": "confirmed-account", "schemas": {"listJiraProjects": {}}}))
+    result = await admin.verify_system_connection(pending_setup, setup[0], session)
+    assert result["status"] == "ready" and result["account_id"] == "confirmed-account"
+    assert result["verified_at"] is not None
+    credential, _ = await admin.current_system(session, pending_setup, "org-acme", "product-a")
+    assert credential.agent_consent is True and credential.secret_arn == reference
+    admin.provision_key.assert_not_awaited()
+    admin.remove_key.assert_not_awaited()
+
+
+@pytest.mark.parametrize("blocker", ["nonadmin", "agent", "tenant", "expired", "revoked", "forge", "reference", "consent"])
+async def test_pending_retry_preserves_authority_checks(session, setup, pending_setup, blocker):
+    actor = setup[0]
+    credential = await session.get(UserCredential, pending_setup)
+    connection = await session.get(AtlassianSystemConnection, pending_setup)
+    if blocker == "nonadmin":
+        actor = actor.model_copy(update={"is_admin": False})
+    elif blocker == "agent":
+        actor = actor.model_copy(update={"account_type": "agent"})
+    elif blocker == "tenant":
+        actor = actor.model_copy(update={"org_id": "other-tenant"})
+    elif blocker == "expired":
+        credential.expires_at = utcnow() - timedelta(seconds=1)
+    elif blocker == "revoked":
+        connection.status = "revoked"
+    elif blocker == "forge":
+        connection.connection_method = "forge_app"
+    elif blocker == "reference":
+        credential.secret_arn = "agentcore-identity:api-key:other"
+    elif blocker == "consent":
+        credential.agent_consent = True
+    await session.commit()
+    admin.adapter_read.reset_mock()
+    with pytest.raises(HTTPException) as failure:
+        await admin.verify_system_connection(pending_setup, actor, session)
+    assert failure.value.status_code == (403 if blocker in {"nonadmin", "agent"} else 404)
+    admin.adapter_read.assert_not_awaited()
+
+
+async def test_provision_failure_requires_token_entry_and_legacy_setup_can_be_repaired(session, setup, monkeypatch):
+    actor, body, _ = setup
+    monkeypatch.setattr(admin, "provision_key", AsyncMock(side_effect=RuntimeError("secret-value")))
+    admin.adapter_read.reset_mock()
+    with pytest.raises(HTTPException) as failure:
+        await admin.save_connection(body, actor, session)
+    assert failure.value.detail["retry_verification"] is False
+    assert "secret-value" not in repr(failure.value.detail)
+    connection_id = failure.value.detail["connection_id"]
+    connection = await session.get(AtlassianSystemConnection, connection_id)
+    assert connection.status == "unverified"
+    admin.adapter_read.assert_not_awaited()
+    admin.remove_key.assert_awaited_once_with(connection.provider_name)
+    replacement = body.model_copy(update={"expected_revision": connection.revision})
+    monkeypatch.setattr(admin, "provision_key", AsyncMock())
+    monkeypatch.setattr(admin, "adapter_read", AsyncMock(side_effect=HTTPException(503, detail={"error": "jira_system_verification_incomplete"})))
+    with pytest.raises(HTTPException) as failure:
+        await admin.save_connection(replacement, actor, session, connection_id)
+    assert failure.value.detail == {"error": "jira_system_verification_incomplete", "connection_id": connection_id, "retry_verification": True}
+    await session.refresh(connection)
+    assert connection.status == "verification_failed" and connection.revision != replacement.expected_revision
+
+
+async def test_replacing_pending_key_cleans_old_key_and_revoke_cleans_all(session, setup, pending_setup):
+    connection = await session.get(AtlassianSystemConnection, pending_setup)
+    old_provider = connection.provider_name
+    replacement = setup[1].model_copy(update={"expected_revision": connection.revision})
+    with pytest.raises(HTTPException) as failure:
+        await admin.save_connection(replacement, setup[0], session, pending_setup)
+    assert failure.value.detail["retry_verification"] is True
+    await session.refresh(connection)
+    assert connection.provider_name != old_provider
+    admin.remove_key.assert_awaited_once_with(old_provider)
+    new_provider = connection.provider_name
+    await admin.disconnect_system_connection(pending_setup, setup[0], session)
+    assert new_provider in [call.args[0] for call in admin.remove_key.await_args_list]
+    assert connection.status == "revoked"
+
+
+@pytest.mark.parametrize("winner", ["revoke", "ready", "pending"])
+async def test_failed_setup_does_not_replace_concurrent_winner(session, setup, monkeypatch, winner):
+    async def fail_after_change(candidate, operation):
+        current = await session.get(AtlassianSystemConnection, candidate.credential_id)
+        if winner == "revoke":
+            await admin.disconnect_system_connection(candidate.credential_id, setup[0], session)
+        else:
+            current.revision = "winning-revision"
+            current.provider_name = "winning-provider"
+            current.status = "ready" if winner == "ready" else "verification_failed"
+            await session.commit()
+        raise RuntimeError("verification failed after concurrent change")
+
+    monkeypatch.setattr(admin, "adapter_read", AsyncMock(side_effect=fail_after_change))
+    with pytest.raises(HTTPException) as failure:
+        await admin.save_connection(setup[1], setup[0], session)
+    assert failure.value.detail["retry_verification"] is False
+    connection = await session.get(AtlassianSystemConnection, failure.value.detail["connection_id"])
+    if winner == "revoke":
+        assert connection.status == "revoked"
+    else:
+        assert connection.revision == "winning-revision" and connection.provider_name == "winning-provider"
+    deleted = [call.args[0] for call in admin.remove_key.await_args_list]
+    assert admin.provision_key.call_args.args[1] in deleted and "winning-provider" not in deleted
+
+
+@pytest.mark.parametrize(
+    "status,provider_error,expected_status,expected_error",
+    [
+        (401, "provider_unauthorized", 422, "jira_system_token_rejected"),
+        (403, "provider_forbidden", 403, "jira_system_access_denied"),
+        (503, "jira_context_unavailable", 503, "jira_system_verification_incomplete"),
+        (503, "secret-provider-error", 503, "jira_system_read_failed"),
+    ],
+)
+async def test_adapter_errors_are_safe_and_do_not_end_adp_session(monkeypatch, status, provider_error, expected_status, expected_error):
+    monkeypatch.setattr(admin, "observation_settings", lambda: ("https://adapter.test", "key", "role", "release"))
+    monkeypatch.setattr(admin, "signed_observation_request", lambda **_: SimpleNamespace(body=b"{}", headers={}))
+    client = AsyncMock()
+    client.__aenter__.return_value = client
+    client.post.return_value = httpx.Response(status, json={"detail": {"error": provider_error, "message": "secret-provider-error"}})
+    monkeypatch.setattr(admin.httpx, "AsyncClient", lambda **_: client)
+    with pytest.raises(HTTPException) as failure:
+        await admin.adapter_read(AtlassianSystemConnection(), "verify")
+    assert failure.value.status_code == expected_status
+    assert failure.value.detail == {"error": expected_error}
 
 
 @pytest.mark.asyncio
