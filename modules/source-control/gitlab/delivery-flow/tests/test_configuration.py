@@ -75,7 +75,8 @@ def test_preflight_is_read_only_and_does_not_disclose_environment():
     result = runtime.run()
     assert not runtime.writes and result['executed'] is False
     assert 'private-fixture' not in json.dumps(result)
-    assert result['changed_keys'] == ['ADP_GITLAB_FLOW_ENABLED', 'ADP_MODEL_ROOT_BINDINGS_PARAMETER', 'BG_ORCH_DISPATCH_REPO']
+    assert result['changed_keys'] == ['ADP_GITLAB_FLOW_ENABLED', 'ADP_MODEL_ROOT_BINDINGS_PARAMETER', 'BG_ORCH_DISPATCH_REPO',
+                                      'FEATURE_GITLAB_ENABLED']
 
 
 def test_execution_changes_only_reviewed_configuration_and_preserves_authority():
@@ -85,6 +86,7 @@ def test_execution_changes_only_reviewed_configuration_and_preserves_authority()
     assert runtime.writes == ['tick_environment', 'flag']
     assert runtime.variables['EXISTING_SECRET'] == OLD['EXISTING_SECRET']
     assert runtime.variables['AGENT_AUTHORITY_ENABLED'] == 'true'
+    assert runtime.variables['FEATURE_GITLAB_ENABLED'] == 'true'
     assert runtime.variables['ADP_MODEL_ROOT_BINDINGS_PARAMETER'] == '/adp/test/gateway/model-root-bindings'
     assert 'private-fixture' not in json.dumps(result)
 
@@ -113,3 +115,16 @@ def test_reconciled_retry_does_not_repeat_verified_writes():
     runtime.args.expected_tick_environment_sha256 = module.digest(runtime.variables)
     assert runtime.run()['executed']
     assert not runtime.writes
+
+
+def test_enabled_flow_repairs_missing_product_home_flag_without_releasing_again():
+    runtime = Runtime(execute=True)
+    runtime.variables = module.desired_environment(OLD, 'test')
+    del runtime.variables['FEATURE_GITLAB_ENABLED']
+    runtime.flag = 'true'
+    runtime.args.expected_tick_environment_sha256 = module.digest(runtime.variables)
+    result = runtime.run()
+    assert result['changed_keys'] == ['FEATURE_GITLAB_ENABLED']
+    assert runtime.variables['FEATURE_GITLAB_ENABLED'] == 'true'
+    assert runtime.writes == ['tick_environment']
+    assert result['next_gate'] == 'matching readiness, then native flow execution'

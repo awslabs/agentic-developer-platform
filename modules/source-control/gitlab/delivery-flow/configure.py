@@ -30,7 +30,8 @@ def desired_environment(before, environment):
         'AGENT_AUTHORITY_ENABLED', 'ADP_WORK_CLAIMS_ENABLED', 'ADP_PRODUCT_STORY_DISPATCH_ENABLED',
     )), 'Protected Product dispatch must already be enabled')
     require(before.get('ADP_GITLAB_FLOW_ENABLED', 'false') in ('true', 'false'), 'Invalid GitLab rollout setting')
-    after = {**before, 'ADP_GITLAB_FLOW_ENABLED': 'true',
+    # Scheduled admission reuses the same Product-home check as native agents.
+    after = {**before, 'ADP_GITLAB_FLOW_ENABLED': 'true', 'FEATURE_GITLAB_ENABLED': 'true',
              'ADP_MODEL_ROOT_BINDINGS_PARAMETER': f'/adp/{environment}/gateway/model-root-bindings'}
     # Retired repository fallback; current flow authority uses accepted bindings.
     after.pop('BG_ORCH_DISPATCH_REPO', None)
@@ -112,7 +113,8 @@ class Configuration:
                   'before_environment_sha256': digest(old), 'after_environment_sha256': digest(desired),
                   'parameter_before': flag['Value'], 'parameter_after': 'true', 'executed': False,
                   'changed_keys': sorted(k for k in old.keys() | desired.keys() if old.get(k) != desired.get(k)),
-                  'next_gate': 'normal gateway release, matching readiness, then separate native flow acceptance'}
+                  'next_gate': ('normal gateway release, matching readiness, then separate native flow acceptance'
+                                if flag['Value'] == 'false' else 'matching readiness, then native flow execution')}
         if not args.execute:
             return result
         self.phase = 'tick_configuration'

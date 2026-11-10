@@ -226,6 +226,7 @@ resource "aws_lambda_function" "tick" {
       ADP_WORK_CLAIMS_ENABLED                = tostring(var.agent_authority_enabled)
       ADP_PRODUCT_STORY_DISPATCH_ENABLED     = tostring(var.product_story_dispatch_enabled)
       ADP_GITLAB_FLOW_ENABLED                = tostring(var.gitlab_flow_enabled)
+      FEATURE_GITLAB_ENABLED                 = tostring(var.gitlab_flow_enabled)
       ADP_MODEL_ROOT_BINDINGS_PARAMETER      = var.gitlab_flow_enabled ? var.model_root_bindings_parameter : ""
       ADP_ENGINE_OPERATIONS_EXECUTOR         = tostring(var.engine_operations_executor_enabled)
       ADP_SHARED_RUN_REPORTING_ENABLED       = tostring(var.shared_run_reporting_enabled)
