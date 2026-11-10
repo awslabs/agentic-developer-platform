@@ -222,6 +222,16 @@ PLATFORM_MODEL_CATALOGUE: tuple[CatalogueModel, ...] = (
         harness_contract_revision=HARNESS_CONTRACT_REVISION,
     ),
     # --- Sonnet family ---
+    # Account availability (global + us. inference profiles, both ACTIVE)
+    # verified 2026-11-10 in the integration-test account, us-east-1;
+    # membership is not invocation proof, same as the opus55 entry above.
+    CatalogueModel(
+        canonical_model_id="global.anthropic.claude-sonnet-5-5",
+        model_family="Sonnet",
+        canonical_version="5.5",
+        compatibility_class=COMPATIBILITY_CLASS_CLAUDE,
+        harness_contract_revision=HARNESS_CONTRACT_REVISION,
+    ),
     # Bedrock catalogue, profile and account availability checked 2026-09-20.
     CatalogueModel(
         canonical_model_id="global.anthropic.claude-sonnet-5",
@@ -318,6 +328,7 @@ PERSONA_MODEL_ALIASES: dict[str, str] = {
     "opus47": "global.anthropic.claude-opus-4-7",
     "opus46": "global.anthropic.claude-opus-4-6-v1",
     "opus45": "global.anthropic.claude-opus-4-5-20251101-v1:0",
+    "sonnet55": "global.anthropic.claude-sonnet-5-5",
     "sonnet5": "global.anthropic.claude-sonnet-5",
     "sonnet46": "global.anthropic.claude-sonnet-4-6",
     "sonnet45": "global.anthropic.claude-sonnet-4-5-20250929-v1:0",
