@@ -1,0 +1,18 @@
+{
+  "owner": {
+    "url": "https://raw.githubusercontent.com/pallets/click/8abb77a8432e03ed14a95f972b44f905279415a7/README.md",
+    "sha256": "4c3de4aa0918deac2f712facacd1dc30a8cc4627d0118dd290292ab0af65ca0b",
+    "revision": "8abb77a8432e03ed14a95f972b44f905279415a7",
+    "bytes": 1778,
+    "fact": "Click is a Python package for creating beautiful command line interfaces",
+    "query": "Python Click command line interfaces"
+  },
+  "other": {
+    "url": "https://raw.githubusercontent.com/psf/requests/3c7baaa05ab4aa49cc819ce3a819d260de19c157/README.md",
+    "sha256": "2a9268c9be5f4dc9abe9105740be7c5234babc3dd2b25eb11ca376c538a0c67b",
+    "revision": "3c7baaa05ab4aa49cc819ce3a819d260de19c157",
+    "bytes": 2906,
+    "fact": "# Requests",
+    "query": "Requests Python HTTP library"
+  }
+}

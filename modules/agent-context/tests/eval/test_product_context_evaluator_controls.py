@@ -1,0 +1,103 @@
+"""Adversarial controls; these unit tests do not claim installed qualification."""
+
+import copy
+import importlib.util
+import json
+from pathlib import Path
+import sys
+
+import pytest
+
+HARNESS = Path(__file__).resolve().parents[2] / "eval" / "product_context"
+sys.path.insert(0, str(HARNESS))
+spec = importlib.util.spec_from_file_location("context_qualification", HARNESS / "runner.py")
+runner = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(runner)
+from oracles import digest, evidence_assertions, finalize, result  # noqa: E402
+
+
+@pytest.fixture
+def evidence():
+    raw = b"# Example\n\nA Python package supports composable command line interfaces.\n"
+    source = {"url": "https://example.invalid/" + "a" * 40 + "/README.md",
+              "revision": "a" * 40, "sha256": digest(raw), "fact": "supports composable command line interfaces"}
+    fixture = {"asset": {"id": "owned-asset"}, "response": {"product_id": "owned-product"}}
+    items = [{"asset": {"id": "owned-asset", "product_id": "owned-product", "source_ref": source["url"]},
+              "excerpt": raw.decode()}]
+    return items, fixture, source, raw
+
+
+def test_pinned_source_oracle_and_all_fault_controls(evidence):
+    assert all(evidence_assertions(*evidence).values())
+    assert all(runner.fault_controls(*evidence).values())
+
+
+@pytest.mark.parametrize("fault", ["other_asset", "extra_product", "duplicate", "empty", "changed_bytes", "unsupported_fact"])
+def test_wrong_or_unsupported_evidence_is_rejected(evidence, fault):
+    items, fixture, source, raw = copy.deepcopy(evidence)
+    if fault == "other_asset":
+        items[0]["asset"]["id"] = "other"
+    elif fault == "extra_product":
+        other = copy.deepcopy(items[0])
+        other["asset"]["product_id"] = "other"
+        items.append(other)
+    elif fault == "duplicate":
+        items.append(copy.deepcopy(items[0]))
+    elif fault == "empty":
+        items = []
+    elif fault == "changed_bytes":
+        raw += b"changed"
+    else:
+        source["fact"] = "cannot be found in the source"
+    assert not all(evidence_assertions(items, fixture, source, raw).values())
+
+
+@pytest.mark.parametrize("mutation", ["missing", "skipped", "blocked", "missing_assertion", "false_assertion", "string_true", "duplicate", "extra", "cleanup", "empty_cleanup"])
+def test_report_cannot_pass_with_coverage_or_cleanup_fault(mutation):
+    required = {"case": ["fact", "scope"]}
+    rows = [result("case", {"fact": True, "scope": True})]
+    cleanup = {"status": "passed", "assertions": {"removed": True}}
+    assert finalize(required, rows, cleanup)["accepted"]
+    if mutation == "missing":
+        rows = []
+    elif mutation in ("skipped", "blocked"):
+        rows[0]["status"] = mutation
+    elif mutation == "missing_assertion":
+        del rows[0]["assertions"]["fact"]
+    elif mutation in ("false_assertion", "string_true"):
+        rows[0]["assertions"]["fact"] = False if mutation == "false_assertion" else "true"
+    elif mutation == "duplicate":
+        rows *= 2
+    elif mutation == "extra":
+        rows.append(result("undeclared", {"fact": True}))
+    elif mutation == "cleanup":
+        cleanup["assertions"]["removed"] = False
+    else:
+        cleanup["assertions"] = {}
+    assert not finalize(required, rows, cleanup)["accepted"]
+
+
+def test_manifest_contains_every_published_scenario_and_is_cumulative():
+    cases = json.loads((HARNESS / "cases.json").read_text())["cases"]
+    assert len(cases) == len({c["id"] for c in cases}) == 52
+    assert len(runner.selected_cases("w1")) == 32
+    assert len(runner.selected_cases("w2")) == 48
+    assert len(runner.selected_cases("w3")) == 52
+    assert all(c["ac"] in {"AC-01", "AC-02", "AC-03", "AC-04"} for c in cases)
+
+
+def test_absent_future_selector_is_incomplete(tmp_path):
+    assertions, status, evidence = runner.execute_case(
+        {"selector": "modules/agent-context/tests/no_such_test.py::test_future", "id": "future"},
+        tmp_path, tmp_path / "private.json", "integration")
+    assert status == "blocked"
+    assert assertions == {}
+    assert evidence["reason"] == "selector_not_implemented"
+
+
+def test_actual_mcp_serialization_preserves_evidence(evidence):
+    items, fixture, source, raw = evidence
+    hit = items[0]
+    payload = {"results": [{"asset_id": hit["asset"]["id"], "product_id": hit["asset"]["product_id"],
+                            "source_ref": source["url"], "chunk_text": json.dumps(hit["excerpt"])[1:-1]}]}
+    assert all(evidence_assertions(runner.mcp_items(payload), fixture, source, raw).values())

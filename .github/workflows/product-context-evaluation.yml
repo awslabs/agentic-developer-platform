@@ -1,0 +1,119 @@
+name: Product Context Evaluation
+run-name: Product Context ${{ inputs.mode }} ${{ inputs.wave }} at ${{ inputs.source_revision }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_revision:
+        description: Immutable main commit to evaluate
+        type: string
+        required: true
+      mode:
+        type: choice
+        options: [qualify, integration, live]
+        default: qualify
+      wave:
+        type: choice
+        options: [w1, w2, w3]
+        default: w1
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: product-context-evaluation-dev
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  evaluate:
+    name: Evaluate Product Context
+    if: github.ref == 'refs/heads/main'
+    runs-on: arc-runner-org
+    timeout-minutes: 45
+    environment: adp-gateway-deploy-dev
+    env:
+      PRODUCT_CONTEXT_MODE: ${{ inputs.mode }}
+      PRODUCT_CONTEXT_WAVE: ${{ inputs.wave }}
+      PRODUCT_CONTEXT_REVISION: ${{ inputs.source_revision }}
+      PRODUCT_CONTEXT_REGION: ${{ vars.ADP_DEPLOY_REGION }}
+      PRODUCT_CONTEXT_CHECKS_ROLE: ${{ vars.ADP_CHECKS_ROLE_ARN }}
+      PRODUCT_CONTEXT_WORKER_CLUSTER: ${{ vars.PRODUCT_CONTEXT_WORKER_CLUSTER }}
+      GITHUB_WORKFLOW_SHA: ${{ github.workflow_sha }}
+      CONTEXT_EVALUATION_DIR: ${{ runner.temp }}/product-context-evaluation
+    steps:
+      - name: Require scoped Context browser authorization
+        env:
+          LIVE_BROWSER_AUTHORIZED: ${{ vars.PRODUCT_CONTEXT_LIVE_BROWSER_AUTOMATION_ENABLED }}
+        run: test "$LIVE_BROWSER_AUTHORIZED" = true
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Require a reviewed main source
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$PRODUCT_CONTEXT_REVISION" =~ ^[0-9a-f]{40}$ ]]
+          git cat-file -e "$PRODUCT_CONTEXT_REVISION^{commit}"
+          git merge-base --is-ancestor "$PRODUCT_CONTEXT_REVISION" origin/main
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source_revision }}
+          path: evaluated-source
+          persist-credentials: false
+      - uses: ./.github/actions/setup-gateway-python
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - name: Install browser and require worker observer
+        run: |
+          set -euo pipefail
+          mkdir -p "$CONTEXT_EVALUATION_DIR/browser"
+          chmod 700 "$CONTEXT_EVALUATION_DIR"
+          npm install --prefix "$CONTEXT_EVALUATION_DIR/browser" --no-audit --no-fund playwright@1.56.1
+          "$CONTEXT_EVALUATION_DIR/browser/node_modules/.bin/playwright" install chromium --with-deps
+          command -v kubectl
+          command -v aws
+      - uses: ./.github/actions/trusted-checks
+        with:
+          role_arn: ${{ vars.ADP_CHECKS_ROLE_ARN }}
+          region: ${{ vars.ADP_DEPLOY_REGION }}
+      - name: Resolve protected fixture and worker configuration
+        run: python3 modules/agent-context/scripts/product-context-ci.py setup --source evaluated-source --directory "$CONTEXT_EVALUATION_DIR"
+      - name: Run exact source with fresh owned fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          count=1
+          if [ "$PRODUCT_CONTEXT_MODE" = qualify ]; then count=2; fi
+          for attempt in $(seq 1 "$count"); do
+            python3 evaluated-source/modules/agent-context/eval/product_context/runner.py \
+              --mode "$PRODUCT_CONTEXT_MODE" --wave "$PRODUCT_CONTEXT_WAVE" \
+              --target-config "$CONTEXT_EVALUATION_DIR/target.json" \
+              --output "$CONTEXT_EVALUATION_DIR/run-$attempt.json"
+          done
+      - name: Summarize actual reports without runtime identities
+        if: always()
+        run: python3 modules/agent-context/scripts/product-context-ci.py summarize --source evaluated-source --directory "$CONTEXT_EVALUATION_DIR"
+      - name: Retain private reports and ownership journals
+        if: always()
+        uses: ./.github/actions/upload-ci-evidence-s3
+        with:
+          name: product-context-private-reports
+          path: |
+            ${{ runner.temp }}/product-context-evaluation/run-*.json
+            ${{ runner.temp }}/product-context-evaluation/run-*/fixtures.json
+            ${{ runner.temp }}/product-context-evaluation/run-*/operations.json
+          if-no-files-found: warn
+          retention-days: 14
+          source-directory: ${{ github.workspace }}/evaluated-source
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: product-context-evaluation
+          path: ${{ runner.temp }}/product-context-evaluation/public/report.json
+          if-no-files-found: error
+          retention-days: 14

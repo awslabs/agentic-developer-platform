@@ -1,0 +1,29 @@
+# Render the group from the existing trusted-checks EKS access entry. This
+# grants observation only; it does not modify IAM or restart a service.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: context-evaluation-observer
+  namespace: agent-context
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get"]
+  - apiGroups: ["keda.sh"]
+    resources: ["scaledjobs"]
+    resourceNames: ["ingestion-worker"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: context-evaluation-observer
+  namespace: agent-context
+subjects:
+  - kind: Group
+    name: __CONTEXT_OBSERVER_GROUP__
+    apiGroup: rbac.authorization.k8s.io
+roleRef:
+  kind: Role
+  name: context-evaluation-observer
+  apiGroup: rbac.authorization.k8s.io

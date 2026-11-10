@@ -16,6 +16,7 @@ on:
       - 'modules/agent-context/agent_context/**'
       - 'modules/agent-context/pipeline/**'
       - 'modules/agent-context/personal_context/**'
+      - 'modules/agent-context/eval/**'
       - 'modules/agent-context/tests/**'
       - 'modules/agent-context/pyproject.toml'
       - 'libs/python/adp-common/**'
@@ -42,6 +43,7 @@ on:
       - 'modules/agent-context/agent_context/**'
       - 'modules/agent-context/pipeline/**'
       - 'modules/agent-context/personal_context/**'
+      - 'modules/agent-context/eval/**'
       - 'modules/agent-context/pyproject.toml'
       - 'libs/python/adp-common/**'
       # Documentation-only changes do not start this workflow.
