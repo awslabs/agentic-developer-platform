@@ -199,6 +199,34 @@ def test_provenance_hash_identifies_both_original_documents(snapshot):
     assert source_digest(b"page1", b"map") != source_digest(b"page1", b"changed-map")
 
 
+def test_sonnet55_rates_match_current_aws_widget_and_supported_endpoints():
+    snapshot = load_snapshot("2026-11-10.1")
+    templates = tuple(r for r in snapshot.rates if r.model_id == "anthropic.claude-sonnet-5-5")
+    folder = Path(__file__).parent / "fixtures/aws/claude"
+    rows = parse_claude_pricing(
+        (folder / "sonnet55-widgets.html").read_bytes(),
+        (folder / "sonnet55-token-map.json").read_bytes(),
+        templates,
+        snapshot.models,
+        verified_at="2026-11-10T00:00:00Z",
+    )
+    assert len(rows) == 49
+    us = {r.geography: r for r in rows if r.region == "us-east-1"}
+    assert us["global_cris"].input_price_per_1k_tokens == Decimal("0.002")
+    assert us["global_cris"].output_price_per_1k_tokens == Decimal("0.010")
+    assert us["global_cris"].cache_read_price_per_1k_tokens == Decimal("0.0001")
+    assert us["global_cris"].cache_write_price_per_1k_tokens == Decimal("0.0025")
+    assert us["global_cris"].cache_write_1h_price_per_1k_tokens == Decimal("0.004")
+    assert us["geo_cris"].input_price_per_1k_tokens == Decimal("0.0022")
+    assert us["geo_cris"].output_price_per_1k_tokens == Decimal("0.011")
+    assert all(r.service_tier == "standard" for r in rows)
+    # AWS documents Tokyo/Osaka availability but publishes no price token for
+    # them; they must stay unpriced rather than inherit another region's rate.
+    priced = {(r.region, r.geography) for r in rows}
+    assert ("ap-northeast-1", "global_cris") not in priced
+    assert ("ap-northeast-3", "global_cris") not in priced
+
+
 def test_opus55_rates_match_current_aws_widget_and_supported_endpoints():
     snapshot = load_snapshot("2026-09-24.1")
     templates = tuple(r for r in snapshot.rates if r.model_id == "anthropic.claude-opus-5-5")
