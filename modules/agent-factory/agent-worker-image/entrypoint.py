@@ -1125,7 +1125,7 @@ def _run_gitlab_developer(envelope, queue_url, region, receipt_handle, task_hear
     from adp_trigger.transport_identity import preserve_worker_identity
 
     persona = envelope.get("persona")
-    if not _protected_worker() or persona not in {"agent-codex-developer", "agent-codex-architect", "agent-codex-product", "agent-codex-intent-refinement", "agent-codex-reviewer", "agent-codex-pm"}:
+    if not _protected_worker() or persona not in {"agent-codex-developer", "agent-codex-architect", "agent-codex-product", "agent-codex-intent-refinement", "agent-codex-reviewer", "agent-codex-pm", "agent-codex-operations"}:
         raise RuntimeError("GitLab development requires protected Codex developer dispatch")
     message_id, arrived_at = envelope["message_id"], envelope["arrived_at"]
     tenant = envelope["tenant_id"]
@@ -1162,7 +1162,7 @@ def _run_gitlab_developer(envelope, queue_url, region, receipt_handle, task_hear
             # Root authority is two hours; reserve time for publication and cleanup.
             env["CODEX_DEVELOPER_TURN_TIMEOUT_MS"] = str(100 * 60 * 1000)
             review_input = json.dumps({**envelope, **({"gitlab_review": session["review"]} if "review" in session else {})}).encode() if persona == "agent-codex-reviewer" else None
-            result = run_agent(worker_command(persona), cwd=WORK_DIR, env=env, timeout=110 * 60, input=review_input)
+            result = run_agent(worker_command(persona, operations_story=persona == "agent-codex-operations"), cwd=WORK_DIR, env=env, timeout=110 * 60, input=review_input)
             _record_session_id(message_id, arrived_at)
             meta = _read_result_metadata() or {}
             _, transcript = _read_run_reports()

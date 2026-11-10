@@ -13,7 +13,7 @@ from pathlib import Path
 import boto3
 
 SUPPORTED = frozenset({"agent-codex-developer", "agent-codex-architect", "agent-codex-product",
-                       "agent-codex-intent-refinement", "agent-codex-reviewer", "agent-codex-pm"})
+                       "agent-codex-intent-refinement", "agent-codex-reviewer", "agent-codex-pm", "agent-codex-operations"})
 
 
 def desired_bindings(current, config, personas):
@@ -28,7 +28,19 @@ def desired_bindings(current, config, personas):
                 "repo": config["repository"], "producer_role": config["producer_role"]}
     if any(selected.get(key) != value for key, value in expected.items()):
         raise ValueError("Existing Product registration identity mismatch")
-    return [{**row, "personas": sorted(personas)} if row is selected else row for row in current]
+    updated = {**selected, "personas": sorted(personas)}
+    if "operations" in config or "agent-codex-operations" in personas:
+        import sys
+        from datetime import timedelta
+        sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "gateway"))
+        from src.agentauth.gitlab_operations_scope import GitlabOperationsScope
+
+        raw = config.get("operations", selected.get("operations"))
+        scope = GitlabOperationsScope.model_validate(raw)
+        if not datetime.now(UTC) < scope.expires_at <= datetime.now(UTC) + timedelta(hours=24):
+            raise ValueError("GitLab CI recovery registration must expire within 24 hours")
+        updated["operations"] = scope.model_dump(mode="json")
+    return [updated if row is selected else row for row in current]
 
 
 def update(config, personas, expected_version, output):

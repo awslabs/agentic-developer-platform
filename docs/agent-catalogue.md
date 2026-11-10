@@ -210,8 +210,20 @@ Reviewer supports human issue/MR mentions: agent branches use the existing revie
 
 PM can schedule open linked child issues through protected dispatch. The gateway rechecks Product membership, native dependencies and existing MRs; children retain human attribution, budget and expiry. The root PM may start at most four children, two concurrently; child workers cannot delegate further. Delivery-flow-owned work retains its graph approval path.
 
-Operations requires its additional GitLab execution
-adapters before they can be enabled.
+Operations uses the shared Codex report harness with GitLab CI recovery tools.
+It requires a deployment-owned registration naming the issue, target ref and
+commit, exact repair files, acceptance jobs, permitted failed-job retry IDs and
+an expiry. It can publish a repair MR, merge only when the registration and
+native GitLab requirements permit it, and verify CI on the resulting target
+commit. It cannot create arbitrary pipelines, supply deployment variables,
+retry environment jobs or bypass approvals. A successful CI job is reported as
+CI evidence; it is not an independent cloud deployment check.
+
+Use `modules/source-control/gitlab/developer/personas.py` after deploying the
+selected source to update an existing Product registration. Operations scope
+expires within 24 hours; ordinary persona updates preserve credentials and
+other Product registrations. Each persona still requires live qualification
+in its target deployment.
 
 ## Label triggers
 

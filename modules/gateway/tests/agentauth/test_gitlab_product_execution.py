@@ -1,7 +1,7 @@
 """Real DB/DynamoDB admission, attribution and revocation for GitLab developers."""
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import boto3
 import pytest
@@ -71,6 +71,15 @@ async def product_root(root_client, db_session, monkeypatch, request):
         personas=[persona],
         credential_secret_arn="arn:aws:secretsmanager:us-east-1:123456789012:secret:gitlab-project-7-AbCdEf",
     )
+    if persona == "agent-codex-operations":
+        bindings[1]["operations"] = {
+            "issue": 12,
+            "ref": "main",
+            "base_sha": "a" * 40,
+            "paths": ["docs/fixture.txt"],
+            "acceptance_jobs": ["test"],
+            "expires_at": (datetime.now(UTC) + timedelta(hours=1)).isoformat(),
+        }
     monkeypatch.setenv("ADP_MODEL_ROOT_BINDINGS", json.dumps(bindings))
     table = boto3.resource("dynamodb", region_name="us-east-1").create_table(
         TableName="gitlab-events",

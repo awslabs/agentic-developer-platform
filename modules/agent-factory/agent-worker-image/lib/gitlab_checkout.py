@@ -65,7 +65,16 @@ def prepare(session, envelope, workspace, directory):
             raise RuntimeError("GitLab MR changed before reviewer checkout")
     else:
         branch = f"agent/codex-issue-{session['issue']}-{envelope['message_id'][:8]}"
-        git("checkout", "-b", branch, f"origin/{session['default_branch']}")
+        operations = session.get("operations")
+        base = f"origin/{session['default_branch']}"
+        if operations:
+            if envelope["persona"] != "agent-codex-operations" or operations["issue"] != session["issue"]:
+                raise RuntimeError("GitLab operations session mismatch")
+            git("check-ref-format", "--branch", operations["ref"])
+            base = f"origin/{operations['ref']}"
+            if git("rev-parse", base) != operations["base_sha"]:
+                raise RuntimeError("Approved GitLab recovery source changed")
+        git("checkout", "-b", branch, base)
     git("config", "user.name", "ADP Developer")
     git("config", "user.email", "adp-developer@noreply.invalid")
     return env

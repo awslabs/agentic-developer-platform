@@ -27,6 +27,7 @@ GITLAB_PERSONAS = frozenset(
         "agent-codex-intent-refinement",
         "agent-codex-reviewer",
         "agent-codex-pm",
+        "agent-codex-operations",
     }
 )
 
@@ -70,6 +71,9 @@ async def admit_product(db, binding, subject: str, envelope: dict) -> tuple[str,
     issue = source.get("issue")
     if source.get("repo") != binding.repo or type(issue) is not int or issue < 1:
         raise BootstrapRefusedError("GitLab repository or issue binding mismatch")
+    if envelope["persona"] == "agent-codex-operations":
+        if binding.operations is None or binding.operations.issue != issue or binding.operations.expires_at <= datetime.now(UTC):
+            raise BootstrapRefusedError("An unexpired registered GitLab CI recovery scope is required")
     invocation = envelope["message_id"]
     attribution = dict(
         product_id=product.id, project_id=relation.project_id, owner_user_id=human.id, relationship_revision=relation.relationship_revision
@@ -108,7 +112,7 @@ async def validate_execution(db, execution: dict, grant) -> dict:
 
     try:
         context = json.loads(execution["gitlab_binding"]["S"])
-        raw = {key: context[key] for key in RootBinding.model_fields}
+        raw = {key: context[key] for key in RootBinding.model_fields if key in context}
         binding = RootBinding.model_validate(raw)
         if binding not in root_bindings() or grant.authority.kind != AUTHORITY_GITLAB_EVENT or grant.authority.human_id != context["human_id"]:
             raise ValueError()
@@ -170,6 +174,7 @@ def project_credential(context: dict) -> dict:
         "issue": context["issue"],
         "persona": context.get("persona", "agent-codex-developer"),
         "target_kind": context.get("target_kind", "issue"),
+        **({"operations": context["operations"]} if context.get("operations") and context.get("persona") == "agent-codex-operations" else {}),
         **({"review": context["review"]} if "review" in context else {}),
         "default_branch": project["default_branch"],
         "product_id": context["product_id"],

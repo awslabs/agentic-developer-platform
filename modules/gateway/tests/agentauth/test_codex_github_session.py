@@ -226,3 +226,37 @@ def test_operations_story_freezes_actions_capabilities_only_with_feature_flag(ad
         "change.merge",
     ]
     assert json.loads(result["snapshot"]["definition"])["key"] == "gpt-operations-story"
+
+
+def test_gitlab_operations_scope_is_required_expiring_and_frozen(admitted):
+    from pathlib import Path
+
+    store, record, grant, env, file = admitted
+    catalogue = json.loads((Path(__file__).parents[2] / "src/agentauth/codex-github-catalogue.json").read_text())
+    file.write_text(json.dumps(catalogue))
+    grant.authority = SimpleNamespace(kind="gitlab_event")
+    item = store._read("TENANT#tenant-a", "EXEC#github-run")
+    item["persona"] = {"S": "agent-codex-operations"}
+    binding = {"instance": "https://adp.example/gitlab", "personas": ["agent-codex-operations"]}
+    item["gitlab_binding"] = {"S": json.dumps(binding)}
+    store.client.put_item(TableName=store.table, Item=item)
+    with pytest.raises(ValueError, match="scope"):
+        frozen_context(store, record, grant, env, now=NOW)
+    scope = {
+        "issue": 12,
+        "ref": "fixture",
+        "base_sha": "a" * 40,
+        "paths": ["docs/fix.txt"],
+        "retry_job_ids": [],
+        "acceptance_jobs": ["unit"],
+        "allow_merge": False,
+        "expires_at": (NOW + timedelta(minutes=10)).isoformat(),
+    }
+    binding["operations"] = scope
+    item["gitlab_binding"] = {"S": json.dumps(binding)}
+    store.client.put_item(TableName=store.table, Item=item)
+    context = frozen_context(store, record, grant, env, now=NOW)
+    assert context["operations"] == scope
+    assert context["deadlineMs"] == int((NOW + timedelta(minutes=10)).timestamp() * 1000)
+    with pytest.raises(ValueError):
+        frozen_context(store, record, grant, env, now=NOW + timedelta(minutes=11))

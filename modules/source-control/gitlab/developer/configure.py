@@ -88,6 +88,8 @@ def configure(config, output, activate=False):
         # Persona changes use personas.py after the selected source is deployed.
         if matches:
             binding["personas"] = matches[0]["personas"]
+            if matches[0].get("operations") is not None:
+                binding["operations"] = matches[0]["operations"]
         desired = [b for b in bindings if b not in matches] + [binding]
         if desired != bindings:
             if ssm.get_parameter(Name=parameter)["Parameter"]["Version"] != current["Version"]:

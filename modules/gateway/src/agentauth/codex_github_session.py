@@ -50,6 +50,19 @@ OPERATIONS_STORY_PERSONA = "agent-codex-operations"
 
 async def _require_operations_story(session, store, record, grant):
     execution = store._read(f"TENANT#{record.tenant_id}", f"EXEC#{record.invocation_id}") or {}
+    if "gitlab_binding" in execution:
+        from src.agentauth.gitlab_execution import validate_execution
+
+        context = await validate_execution(session, execution, grant)
+        if execution.get("persona", {}).get("S") == OPERATIONS_STORY_PERSONA:
+            scope = context.get("operations")
+            if (
+                not scope
+                or scope["issue"] != context["issue"]
+                or datetime.fromisoformat(scope["expires_at"].replace("Z", "+00:00")) <= datetime.now(UTC)
+            ):
+                raise ValueError("Registered GitLab operations scope expired or absent")
+        return
     if execution.get("persona", {}).get("S") != OPERATIONS_STORY_PERSONA:
         return
     from src.agentauth.github_operation_service import authorize_operations_grant
@@ -112,7 +125,10 @@ def frozen_context(store, record, grant, env, *, now=None):
 
         if grant.authority.kind != AUTHORITY_GITLAB_EVENT or persona not in GITLAB_PERSONAS:
             raise ValueError("GitLab persona authority unavailable")
-    operations_story = persona == OPERATIONS_STORY_PERSONA and env.get("ADP_ENGINE_OPERATIONS_EXECUTOR", "").lower() in {"1", "true"}
+    gitlab_operations = provider == "gitlab" and persona == OPERATIONS_STORY_PERSONA
+    operations_story = (
+        gitlab_operations or persona == OPERATIONS_STORY_PERSONA and env.get("ADP_ENGINE_OPERATIONS_EXECUTOR", "").lower() in {"1", "true"}
+    )
     if (persona not in REPORT_PERSONAS or persona == OPERATIONS_STORY_PERSONA and not operations_story) or record.repo not in grant.repo_scope:
         raise ValueError("unsupported GitHub persona")
     enabled = (
@@ -164,6 +180,14 @@ def frozen_context(store, record, grant, env, *, now=None):
         }
         if provider_context:
             context.update(provider=provider, providerInstance=provider_context["instance"])
+        if gitlab_operations:
+            scope = provider_context.get("operations")
+            if not scope or scope["issue"] != context["issue"] or datetime.fromisoformat(scope["expires_at"].replace("Z", "+00:00")) <= now:
+                raise ValueError("Registered GitLab operations scope expired or absent")
+            context["operations"] = scope
+            context["deadlineMs"] = min(
+                context["deadlineMs"], int(datetime.fromisoformat(scope["expires_at"].replace("Z", "+00:00")).timestamp() * 1000)
+            )
         if not context["repositoryId"].isdigit() or int(context["repositoryId"]) < 1:
             raise ValueError("missing protected repository identity")
         if context["issue"] < 1:

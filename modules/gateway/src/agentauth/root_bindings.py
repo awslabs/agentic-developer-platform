@@ -11,6 +11,8 @@ from typing import Literal
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from src.agentauth.gitlab_operations_scope import GitlabOperationsScope
+
 
 class RootBinding(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -28,11 +30,14 @@ class RootBinding(BaseModel):
     credential_secret_arn: str = ""
     agent_user_id: int = Field(default=0, ge=0)
     personas: frozenset[str]
+    operations: GitlabOperationsScope | None = None
 
     @model_validator(mode="after")
     def chat_only_supervisor(self):
         if self.chat_supervisor_role is not None and (self.source != "chat" or self.chat_supervisor_role == self.producer_role):
             raise ValueError("supervisor must be a separate chat identity")
+        if self.operations is not None and self.source != "gitlab":
+            raise ValueError("GitLab operations scope requires a GitLab registration")
         return self
 
 

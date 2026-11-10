@@ -9,6 +9,7 @@ import { writeFileSync } from 'node:fs';
 import { z } from 'zod';
 import { planningPersona, planningContract, parsePlanning, directPlanningSchemas, planningIssueContext, planningCorrection } from './planning.js';
 import { gitlabHost } from './gitlab-host.js';
+import { gitlabOperations, operationsScope } from './gitlab-operations.js';
 import { PlanningProvider } from './planning-provider.js';
 import { retryModelHttp } from './model-http.js';
 import { runAdmittedSession } from './session.js';
@@ -25,7 +26,7 @@ const shared = async name => {
 const contextSchema = z.strictObject({
   version: z.literal(1), persona: z.string(), repository: z.string().regex(/^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+$/),
   repositoryId: z.string().regex(/^[1-9][0-9]*$/),
-  provider: z.enum(['github', 'gitlab']).optional(), providerInstance: z.string().optional(),
+  provider: z.enum(['github', 'gitlab']).optional(), providerInstance: z.string().optional(), operations: operationsScope.optional(),
   issue: z.number().int().positive(), snapshot: z.object({ definition: z.string(), digest: z.string(), instructions: z.string(), skillSources: z.string() }).strict(),
   capabilities: z.array(z.enum(['artifacts.publish', 'repository.read', 'story.create', 'agents.delegate', 'actions.read', 'actions.write', 'repository.write', 'change.create', 'change.merge'])).min(1).max(9),
   deadlineMs: z.number().int().positive(), maxTurns: z.number().int().min(1).max(20),
@@ -39,7 +40,9 @@ async function main() {
   const { admitCodexPersonaModel, codexPersonaOperation } = await shared('codex-persona-policy');
   const { startCodexPersonaControls } = await shared('codex-persona-controls');
   const { createCodexPersonaReporter } = await shared('codex-persona-reporting');
-  const operational = persona === 'agent-codex-operations' && process.env.ADP_ENGINE_OPERATIONS_STORY === 'true';
+  const engineOperational = persona === 'agent-codex-operations' && process.env.ADP_ENGINE_OPERATIONS_STORY === 'true';
+  const gitlabOperational = persona === 'agent-codex-operations' && process.env.ADP_REPOSITORY_PROVIDER === 'gitlab';
+  const operational = engineOperational || gitlabOperational;
   const executeSession = async () => {
     const lifetime = AbortSignal.timeout(2700000);
     const initial = await admitCodexPersonaModel(persona, lifetime);
@@ -56,7 +59,7 @@ async function main() {
     const remaining = context.deadlineMs - Date.now();
     if (remaining <= 0) throw new Error('Repository persona expired');
     const deadline = AbortSignal.any([lifetime, AbortSignal.timeout(remaining)]);
-    const reporter = operational ? {
+    const reporter = engineOperational ? {
       log: () => {}, progress: () => {},
       async finish(result) {
         if (Buffer.byteLength(result.response) > 12000) throw new Error('Operations report exceeds bound');
@@ -69,16 +72,16 @@ async function main() {
     try {
       controls = await startCodexPersonaControls(reporter.log, deadline);
       const signal = AbortSignal.any([deadline, controls.signal]);
-      const storyBoard = operational
+      const storyBoard = engineOperational
         ? await (await shared('operations-story-board')).restoreOperationsStoryBoard(controls.explain)
         : undefined;
       const storyContext = process.env.ADP_OPERATIONS_STORY_CONTEXT || '';
       if (operational && Buffer.byteLength(storyContext) > 8192) throw new Error('Operations context exceeds bound');
-      const input = operational ? {
+      const input = engineOperational ? {
         number: context.issue, ...JSON.parse(storyContext), comments: [],
       } : gitlab ? await gitlab.issue(context.issue, signal) : JSON.parse((await execute('gh', ['issue', 'view', String(context.issue), '--repo', context.repository,
         '--json', 'number,title,body,comments,url,state'], { signal, timeout: 15000, maxBuffer: Infinity })).stdout);
-      if (operational && (input.repository !== context.repository || input.issue !== context.issue ||
+      if (engineOperational && (input.repository !== context.repository || input.issue !== context.issue ||
           typeof input.title !== 'string' || input.title.length > 300 || !Array.isArray(input.workflows) || input.workflows.length > 20)) {
         throw new Error('Operations story binding mismatch');
       }
@@ -113,14 +116,13 @@ async function main() {
       };
       const reportProgress = (text, detail) => { reporter.progress(text, detail); controls.explain(text, detail); };
       let analysisStarted = false;
-      const tools = githubTools({ persona, repository: context.repository, revision,
-        capabilities: context.capabilities, ...(storyBoard ? { storyProgress: storyBoard.update } : {}) },
-        (name, args, work, active) => controls.operation(async () => {
-          // PreToolUse already owns the active effect ticket. A nested pause
-          // checkpoint here could park the effect that pause is waiting to drain.
-          await current(active, false);
-          return journal('tool', { name, args, revision }, work, active);
-        }), reportProgress);
+      const executeTool = (name, args, work, active) => controls.operation(async () => {
+        await current(active, false);
+        return journal('tool', { name, args, revision }, work, active);
+      });
+      const tools = gitlabOperational ? gitlabOperations(context, initial.runId, executeTool, reportProgress)
+        : githubTools({ persona, repository: context.repository, revision,
+          capabilities: context.capabilities, ...(storyBoard ? { storyProgress: storyBoard.update } : {}) }, executeTool, reportProgress);
       const planner = operational ? undefined : planningPersona(persona);
       if (!planner && !operational) throw new Error('Unsupported planning persona');
       const refs = new Set(['issue', ...input.comments.map(comment => `follow_up_input.${comment.id}`)]);
@@ -148,7 +150,9 @@ async function main() {
           harnessRevision: context.harnessRevision, canonicalModel: initial.model, allowedEfforts: [definition.effort],
           capabilityLayers: layers, limits: { ...definition.limits, maxTurns: context.maxTurns }, deadlineMs: context.deadlineMs },
         repository: { provider: repositoryProvider, repositoryId: context.repositoryId, sourceRevision: revision },
-        source: { kind: repositoryProvider, eventId: initial.runId }, prompt: JSON.stringify(operational
+        source: { kind: repositoryProvider, eventId: initial.runId }, prompt: JSON.stringify(gitlabOperational
+          ? { task: planningIssueContext(input), registered_scope: context.operations, output_contract: 'Use the registered GitLab CI recovery tools. Diagnose, repair only approved files, publish and verify MR CI, merge only when permitted, and observe target acceptance jobs. Return a concise evidence-based report after target CI passes. Do not claim cloud deployment or formal approvals from a job status.' }
+          : operational
           ? { task: { title: input.title, workflows: input.workflows, issue: input.number }, correction, saved_story_board: storyBoard?.context,
             output_contract: 'Own diagnosis, repair publication, CI verification, merge and deployment recovery until runtime verification passes. Use repair tools and Actions tools; observe automatic deployment before dispatching. Continue fixing when tests or runtime fail. Report PRs, revisions, runs, evidence and actual blockers. Do not claim engine acceptance.' }
           : { task: planningIssueContext(input, artifactComment, artifactBlock),
@@ -209,6 +213,11 @@ async function main() {
       if (operational) {
         result = await invoke();
         if (!result.response || result.response.length > 12000) throw new Error('Operations report is missing or exceeds bound');
+        if (gitlabOperational) {
+          await current(signal);
+          const verified = await tools.verify(signal);
+          result.response += `\n\nVerified GitLab CI evidence: ${JSON.stringify(verified)}`;
+        }
       } else {
         for (let attempt = 0; attempt < 2; attempt++) {
           result = await invoke(correction);
