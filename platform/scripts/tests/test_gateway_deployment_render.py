@@ -67,8 +67,9 @@ class ConnectorGatewayWiringTests(unittest.TestCase):
             source = path.read_text()
             getter = "_get_ssm" if path.name == "deploy-all.sh" else "get_ssm"
             start = source.index('source ', source.index('# Render deployment settings')) if getter == "_get_ssm" else \
-                source.index('source platform/scripts/load-profile-connector-settings.sh')
-            end = source.index('\n', source.index('load_profile_connector_settings ' + getter, start))
+                source.rindex('source platform/scripts/load-profile-connector-settings.sh')
+            reader_argument = getter if path.name == 'deploy-all.sh' else f'"{getter}"'
+            end = source.index('\n', source.index('load_profile_connector_settings ' + reader_argument, start))
             block = source[start:end]
             self.assertIn("__CONNECTOR_PROFILE_DISCOVERY_URL__", source)
             self.assertIn("__DEVLAKE_COLLECTION_ENABLED__", source)
