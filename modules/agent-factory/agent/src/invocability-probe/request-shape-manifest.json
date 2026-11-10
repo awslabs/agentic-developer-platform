@@ -7,6 +7,7 @@
   "models": {
     "us.anthropic.claude-opus-5": "10c23d9adb546d334b4950164a92b9218f8fd26e460dcfb50e0030f70ef8960a",
     "global.anthropic.claude-opus-5-5": "3c48306cf1b63fe250f9ec42b66c6acd204aaac1985dd2903247ffdfa597fd0c",
+    "global.anthropic.claude-sonnet-5-5": "75af25a11e630a6128ed9f2d00d74054e7344f411440b283160c4989ed23c1c6",
     "global.anthropic.claude-opus-5": "4926f699880e688888ff3dc07a4ae58ba0ba493ae897c4cbab3a0d33481163b6",
     "global.anthropic.claude-opus-4-8": "567cd0833823cf08a5203f0629e52058feff5a2835ef6f1085892b7cbbf7f7fa",
     "global.anthropic.claude-opus-4-7": "afc7fa55ee27e2b9bb6605a5497bdde60cf85f462cc265c2d733375e574f9670",
