@@ -1125,7 +1125,7 @@ def _run_gitlab_developer(envelope, queue_url, region, receipt_handle, task_hear
     from adp_trigger.transport_identity import preserve_worker_identity
 
     persona = envelope.get("persona")
-    if not _protected_worker() or persona not in {"agent-codex-developer", "agent-codex-architect", "agent-codex-product", "agent-codex-intent-refinement", "agent-codex-reviewer"}:
+    if not _protected_worker() or persona not in {"agent-codex-developer", "agent-codex-architect", "agent-codex-product", "agent-codex-intent-refinement", "agent-codex-reviewer", "agent-codex-pm"}:
         raise RuntimeError("GitLab development requires protected Codex developer dispatch")
     message_id, arrived_at = envelope["message_id"], envelope["arrived_at"]
     tenant = envelope["tenant_id"]

@@ -104,7 +104,7 @@ def provision_root(
     service_identity: str | None = None,
     gitlab_context: dict | None = None,
 ) -> None:
-    """Self-monitoring model authority; this never grants dispatch or control.
+    """Model authority, with bounded child dispatch only for registered GitLab PM.
 
     ``human_id`` and ``team_id`` are the canonical owner tuple admission will bind
     (``tenant_member_user`` + ``primary_team_for_workspace``), never the intake
@@ -139,13 +139,17 @@ def provision_root(
     except (ClientError, BotoCoreError):
         if store._read(f"TENANT#{tenant}", f"AUTHORITY#{reference}") != authority:
             raise BootstrapRefusedError("root authority unavailable") from None
+    gitlab_pm = source == "gitlab" and gitlab_context is not None and envelope["persona"] == "agent-codex-pm"
     grant = DelegatedGrant(
         grant_id=f"root-{invocation}",
         tenant_id=tenant,
         principal=f"{invocation}#1",
         authority=AuthorityReference(kind, reference, human_id, tenant),
-        allowed_actions=frozenset({AgentAction.MONITOR}),
-        target_relationships=frozenset({TargetRelationship.SELF}),
+        allowed_actions=frozenset({AgentAction.MONITOR, AgentAction.DISPATCH} if gitlab_pm else {AgentAction.MONITOR}),
+        target_relationships=frozenset({TargetRelationship.SELF, TargetRelationship.DESCENDANT} if gitlab_pm else {TargetRelationship.SELF}),
+        delegable_actions=frozenset({AgentAction.MONITOR}) if gitlab_pm else frozenset(),
+        max_dispatch_concurrency=2 if gitlab_pm else 0,
+        max_chain_depth=1 if gitlab_pm else 0,
         repo_scope=frozenset({repo}),
         flow_id=invocation,
         expires_at=expiry,
@@ -210,6 +214,13 @@ def provision_root(
         grant=grant,
         now=now,
         execution_metadata=metadata,
+        grant_metadata={
+            "dispatch_personas": {"SS": ["agent-codex-developer"]},
+            "max_total_dispatches": {"N": "4"},
+            "work_item_issue": {"N": str(gitlab_context["issue"])},
+        }
+        if gitlab_pm
+        else None,
         retained_chat_input=retained_chat_input,
         events_table=event_table,
         event_item=event_item,

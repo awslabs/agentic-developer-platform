@@ -26,6 +26,7 @@ GITLAB_PERSONAS = frozenset(
         "agent-codex-product",
         "agent-codex-intent-refinement",
         "agent-codex-reviewer",
+        "agent-codex-pm",
     }
 )
 

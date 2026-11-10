@@ -208,7 +208,9 @@ progress comments, transcripts and a terminal result appropriate to the persona.
 Planning reports complete without creating an implementation merge request.
 Reviewer supports human issue/MR mentions: agent branches use the existing review/fix/test controller and native merge requirements; other same-project branches receive read-only source reviews. Verdicts are published as GitLab notes, not formal GitLab approvals. Cross-project MRs are refused.
 
-PM delegation and Operations require their additional GitLab execution
+PM can schedule open linked child issues through protected dispatch. The gateway rechecks Product membership, native dependencies and existing MRs; children retain human attribution, budget and expiry. The root PM may start at most four children, two concurrently; child workers cannot delegate further. Delivery-flow-owned work retains its graph approval path.
+
+Operations requires its additional GitLab execution
 adapters before they can be enabled.
 
 ## Label triggers

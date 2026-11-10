@@ -13,7 +13,7 @@ from pathlib import Path
 import boto3
 
 SUPPORTED = frozenset({"agent-codex-developer", "agent-codex-architect", "agent-codex-product",
-                       "agent-codex-intent-refinement", "agent-codex-reviewer"})
+                       "agent-codex-intent-refinement", "agent-codex-reviewer", "agent-codex-pm"})
 
 
 def desired_bindings(current, config, personas):

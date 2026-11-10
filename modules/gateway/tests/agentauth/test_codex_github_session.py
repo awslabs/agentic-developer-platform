@@ -65,7 +65,7 @@ def claim(kind="model", **kwargs):
     return OperationRequest(operation_id=uuid4(), request_digest="a" * 64, action="claim", kind=kind, **kwargs)
 
 
-@pytest.mark.parametrize("persona", ["product", "intent-refinement", "architect"])
+@pytest.mark.parametrize("persona", ["product", "intent-refinement", "architect", "pm"])
 def test_gitlab_persona_session_uses_its_provider_identity_and_independent_journal(admitted, persona):
     store, record, grant, env, file = admitted
     selected = "agent-codex-" + persona

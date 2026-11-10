@@ -119,7 +119,8 @@ AUTHORITY_GATE_DECISION = "gate_decision"
 AUTHORITY_GITHUB_EVENT = "github_event"
 #: A registered GitLab event with live Product membership and project attribution.
 #: Model access revalidates that binding; this kind grants no GitHub credentials
-#: or child-agent dispatch authority.
+#: or generic child-agent authority. Registered root PM runs may receive the
+#: separately bounded GitLab child-issue dispatch grant.
 AUTHORITY_GITLAB_EVENT = "gitlab_event"
 #: An accepted service policy (scheduled / operator-launched coordination).
 AUTHORITY_SERVICE_POLICY = "service_policy"

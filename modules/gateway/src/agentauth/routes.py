@@ -261,6 +261,12 @@ class AgentRuntime:
         return self._dispatcher
 
     async def dispatch_request(self, body, credential_token, workload_token, *, context):
+        from src.agentauth.grants import AUTHORITY_GITLAB_EVENT
+
+        if context[3].authority.kind == AUTHORITY_GITLAB_EVENT:
+            from src.agentauth.gitlab_dispatch import dispatch_gitlab
+
+            return await dispatch_gitlab(self, body, credential_token, context)
         if context[3].authority.kind != AUTHORITY_GATE_DECISION:
             cleared = await self.resolve_fan_out(body, context)
             return await run_in_threadpool(partial(self.dispatch, body, credential_token, workload_token, context=context, fan_out_cleared=cleared))

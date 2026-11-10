@@ -346,7 +346,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
         from common.personas import MENTION_TO_PERSONA
 
         requested = envelope["persona"]
-        if parsed_event.merge_request_iid and requested != "codex-reviewer":
+        if parsed.merge_request_iid and requested != "codex-reviewer":
             return _response(200, {"status": "ignored", "reason": "MR mentions require Codex Reviewer"})
         if requested != "agent" and f"@agent-{requested}" not in MENTION_TO_PERSONA:
             return _response(200, {"status": "ignored", "reason": "unknown catalogue mention"})
