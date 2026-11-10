@@ -96,6 +96,39 @@ async def test_flow_attribution_is_reserved_before_worker_publication(flow):
 
 
 @pytest.mark.asyncio
+async def test_dispatched_run_matches_the_model_budget_project_binding(flow, monkeypatch):
+    from src.budget.run_binding import RunBinding
+    from src.products import work_scope
+
+    await prepare(flow)
+    row = flow.session.add.call_args.args[0]
+    flow.session.get.return_value = row
+    monkeypatch.setattr(work_scope, "authorize_project_selection", AsyncMock())
+    binding = RunBinding(
+        run_id="run-a",
+        correlation_id="flow-a",
+        tenant_id="tenant-a",
+        user_id="human-a",
+        root_human_id="human-a",
+        is_human_rooted=True,
+        flow_id="flow-a",
+    )
+    # Exercise the actual budget attribution reader, which rejects missing or
+    # different flow IDs even when the Product and Project match.
+    result = await work_scope.resolve_run_project(flow.session, binding=binding)
+    assert (result.flow_id, result.product_id, result.project_id) == ("flow-a", "product-a", "project-a")
+    flow.session.add.reset_mock()
+    await prepare(flow)
+    flow.session.add.assert_not_called()
+    for changed in (None, "another-flow"):
+        row.flow_id = changed
+        with pytest.raises(work_scope.ProjectScopeError, match="does not match its authority"):
+            await work_scope.resolve_run_project(flow.session, binding=binding)
+        with pytest.raises(BootstrapRefusedError, match="attribution conflict"):
+            await prepare(flow)
+
+
+@pytest.mark.asyncio
 async def test_nonmember_approver_cannot_create_product_run(flow):
     with pytest.raises(BootstrapRefusedError, match="current GitLab Product membership"):
         await prepare(flow, user_id="human-other")

@@ -110,7 +110,11 @@ async def prepare_context(session, *, node, contract, user_id, authority_human_i
         "node_attempt": node.attempts,
     }
     attribution = dict(
-        product_id=product.id, project_id=relation.project_id, owner_user_id=user_id, relationship_revision=relation.relationship_revision
+        product_id=product.id,
+        project_id=relation.project_id,
+        flow_id=node.flow_id,
+        owner_user_id=user_id,
+        relationship_revision=relation.relationship_revision,
     )
     existing = await session.get(ProjectRun, (node.org_id, envelope["message_id"]))
     if existing is None:
