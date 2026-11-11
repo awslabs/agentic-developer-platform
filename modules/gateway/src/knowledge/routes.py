@@ -36,6 +36,7 @@ from src.knowledge.accessibility import (
     validate_repo_accessibility,
 )
 from src.knowledge.bulk_parser import MAX_FILE_SIZE_BYTES, MAX_LINES, parse_bulk_file
+from src.knowledge.capability_routes import router as capability_router
 from src.knowledge.dispatch import (
     IngestionQueueUnavailableError,
     dispatch_ingestion,
@@ -1309,6 +1310,7 @@ _router.include_router(_cli_router)
 _router.include_router(_search_router)
 _router.include_router(product_source_router)
 _router.include_router(product_storage_router)
+_router.include_router(capability_router)
 _router.include_router(understanding_router)
 _router.include_router(l5_router)
 

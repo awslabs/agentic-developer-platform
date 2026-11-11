@@ -42,6 +42,58 @@ HEADERS = {
 }
 
 
+async def test_configuration_tool_is_listed_and_requires_separate_grant(bridge, monkeypatch):
+    from src.internal import tools_context_configuration as configuration_tools
+
+    monkeypatch.setenv("AGENT_CONTEXT_ENABLED", "true")
+    listing = await bridge.client.post(mediator.PATH, json={"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}, headers=HEADERS)
+    assert listing.status_code == 200
+    tools = {tool["name"]: tool for tool in listing.json()["result"]["tools"]}
+    assert {"configuration_show", "configuration_configure"} <= tools.keys()
+    assert "adp_assertion" in tools["configuration_configure"]["inputSchema"]["properties"]
+    arguments = {"product_id": "11111111-1111-4111-8111-111111111111", "configuration": {"expected_revision": 0}}
+    handler = AsyncMock(return_value={"content": [{"type": "text", "text": "{}"}]})
+    monkeypatch.setattr(configuration_tools, "execute", handler)
+    denied = await bridge.client.post(mediator.PATH, json=packet("configuration_configure", arguments), headers=HEADERS)
+    assert denied.status_code == 403
+    handler.assert_not_awaited()
+    bridge.policy["allowed_tools"].append("knowledge.configuration_configure")
+    bridge.policy["consented_tools"].append("knowledge.configuration_configure")
+    bridge.policy["tool_max_cost_usd"]["knowledge.configuration_configure"] = "0.01"
+    accepted = await bridge.client.post(mediator.PATH, json=packet("configuration_configure", arguments), headers=HEADERS)
+    assert accepted.status_code == 200, accepted.text
+    handler.assert_awaited_once()
+
+
+async def test_configuration_read_delegation_cannot_mutate(bridge, monkeypatch):
+    from src.internal import tools_context_configuration as configuration_tools
+
+    monkeypatch.setenv("AGENT_CONTEXT_ENABLED", "true")
+    bridge.policy["allowed_tools"].append("knowledge.configuration_show")
+    bridge.policy["consented_tools"].append("knowledge.configuration_show")
+    bridge.policy["tool_max_cost_usd"]["knowledge.configuration_show"] = "0.01"
+    handler = AsyncMock(return_value={"content": [{"type": "text", "text": '{"revision": 1}'}]})
+    monkeypatch.setattr(configuration_tools, "execute", handler)
+    product_id = "11111111-1111-4111-8111-111111111111"
+    read = await bridge.client.post(mediator.PATH, json=packet("configuration_show", {"product_id": product_id}), headers=HEADERS)
+    assert read.status_code == 200
+    handler.assert_awaited_once()
+    handler.reset_mock()
+    denied = await bridge.client.post(
+        mediator.PATH,
+        json=packet(
+            "configuration_configure",
+            {
+                "product_id": product_id,
+                "configuration": {"schema_version": 1, "expected_revision": 1},
+            },
+        ),
+        headers=HEADERS,
+    )
+    assert denied.status_code == 403
+    handler.assert_not_awaited()
+
+
 def assertion(operation, arguments, **overrides):
     claims = {
         "caller_role_arn": FACADE,

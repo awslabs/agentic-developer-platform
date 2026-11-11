@@ -13331,6 +13331,32 @@
       "tests": [
         "tests/cli/test_context_storage.py"
       ]
+    },
+    {
+      "command": "adp knowledge configuration show",
+      "helper": "adp-knowledge.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": null,
+      "flags": ["--json", "--product"],
+      "arguments": [],
+      "request": {"kind": "http", "methods": ["GET"], "paths": ["/agent-context/products/{product_id}/configuration"]},
+      "response": {"stdout": "envelope-json-or-text", "stderr": "errors", "exit_codes": [0, 1, 2, 3, 4, 5, 130], "stream": "single-json"},
+      "required_capabilities": [],
+      "tests": ["tests/cli/test_adp_knowledge.py"]
+    },
+    {
+      "command": "adp knowledge configuration set",
+      "helper": "adp-knowledge.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "knowledge.configuration.write",
+      "flags": ["--dry-run", "--file", "--json", "--product", "--yes"],
+      "arguments": [],
+      "request": {"kind": "http", "methods": ["PUT"], "paths": ["/agent-context/products/{product_id}/configuration", "/me/cli-capabilities"]},
+      "response": {"stdout": "envelope-json-or-text", "stderr": "errors", "exit_codes": [0, 1, 2, 3, 4, 5, 130], "stream": "single-json"},
+      "required_capabilities": ["knowledge.configuration.write"],
+      "tests": ["tests/cli/test_adp_knowledge.py"]
     }
   ]
 }

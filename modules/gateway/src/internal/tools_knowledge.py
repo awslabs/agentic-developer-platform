@@ -465,6 +465,10 @@ async def _serve(request: Request, packet: dict, runtime):
         if not isinstance(result, dict) or result.get("nextCursor") or result.get("isError") is True or "error" in answer:
             raise ValueError("knowledge discovery unavailable")
         tools = validate_tools(result.get("tools"))
+        if os.environ.get("AGENT_CONTEXT_ENABLED", "").lower() == "true":
+            from src.internal.tools_context_configuration import DESCRIPTORS
+
+            tools = validate_tools([*tools, *DESCRIPTORS])
         if await asyncio.to_thread(current_binding, metadata_only=True) != binding:
             raise ValueError("knowledge deployment changed")
         if binding["target_status"] == "READY" and os.environ.get("ADP_TOOLS_KNOWLEDGE_TARGET_ID"):
@@ -495,6 +499,16 @@ async def _serve(request: Request, packet: dict, runtime):
     from src.agentauth.product_knowledge import authorize_product, requested_product
 
     product_id = requested_product(operation, arguments)
+    from src.internal import tools_context_configuration as context_tools
+
+    if context_tools.is_configuration_tool(operation):
+        async with locked_human_identity(claims["principal"]) as (_, db):
+            await check_policy(claims, operation, db, runtime)
+            check_fresh(claims)
+            await claim_request(claims, runtime)
+            result = await context_tools.execute(operation, arguments, claims["principal"], db)
+            check_fresh(claims)
+            return JSONResponse({"jsonrpc": "2.0", "id": request_id, "result": result}, headers={"Cache-Control": "no-store"})
     try:
         require_read_admission(operation, arguments, claims)
     except HTTPException as exc:

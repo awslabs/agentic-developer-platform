@@ -167,6 +167,50 @@ export async function includeProductKnowledgeSource(productId: string, bindingId
   return transformAsset(result);
 }
 
+export interface ProductContextConfiguration {
+  schema_version: 1;
+  sources: Array<{ kind: 'binding' | 'asset'; id: string }>;
+  capabilities: { search: boolean; structure: boolean; documentation: boolean; impact: boolean };
+  engines: { search: 'search-v1'; structure: 'scip-v1'; documentation: 'markdown-v1' };
+  refresh: { enabled: boolean; interval_minutes: number };
+  limits: { compute_seconds: number; model_tokens: number; concurrency: number };
+}
+
+export interface ProductContextConfigurationView {
+  product_id: string;
+  revision: number;
+  requested: ProductContextConfiguration;
+  effective: ProductContextConfiguration;
+  availability: Record<keyof ProductContextConfiguration['capabilities'], boolean>;
+  reasons: Partial<Record<keyof ProductContextConfiguration['capabilities'], string>>;
+  source_availability: Array<{ kind: 'binding' | 'asset'; id: string; state: 'available' | 'connection_unavailable' | 'read_invalidated' }>;
+  coverage: 'complete' | 'partial';
+  can_configure: boolean;
+}
+
+function confirmProductConfiguration(value: ProductContextConfigurationView, productId: string) {
+  if (value?.product_id !== productId || !Number.isInteger(value.revision) || !value.requested || !value.effective) {
+    throw new Error('Could not confirm Product Context configuration. Please refresh and try again.');
+  }
+  return value;
+}
+
+export async function getProductContextConfiguration(productId: string, signal?: AbortSignal) {
+  const result = await apiClient.get<ProductContextConfigurationView>(
+    `/agent-context/products/${encodeURIComponent(productId)}/configuration`, signal,
+  );
+  return confirmProductConfiguration(result, productId);
+}
+
+export async function setProductContextConfiguration(
+  productId: string, expectedRevision: number, requested: ProductContextConfiguration, signal?: AbortSignal,
+) {
+  const result = await apiClient.put<ProductContextConfigurationView>(
+    `/agent-context/products/${encodeURIComponent(productId)}/configuration`, { ...requested, expected_revision: expectedRevision }, signal,
+  );
+  return confirmProductConfiguration(result, productId);
+}
+
 /** Soft-delete an asset. */
 export async function deleteAsset(assetId: string): Promise<void> {
   await apiClient.delete(`/api/agent-context/assets/${assetId}`);

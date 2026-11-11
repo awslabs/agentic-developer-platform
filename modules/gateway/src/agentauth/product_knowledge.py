@@ -18,6 +18,8 @@ def requested_product(operation: str, arguments: dict) -> str | None:
         raise HTTPException(422, "invalid product_id")
     # Legacy code/graph stores have only repository-name identity. They cannot
     # express independent Product registrations, so never fall through to them.
+    if operation in {"configuration_show", "configuration_configure"}:
+        return product_id
     if operation != "search" or arguments.get("scope", "code") not in {"code", "docs"} or arguments.get("project"):
         raise HTTPException(422, "Product knowledge supports search without a legacy project scope")
     return product_id

@@ -13,6 +13,7 @@ import { AssetStatusChips } from '@/components/knowledge/AssetStatusChips';
 import { AssetTypeIcon } from '@/components/knowledge/AssetTypeIcon';
 import { ProductSourcesPanel } from '@/components/knowledge/ProductSourcesPanel';
 import { ProductStoragePanel } from '@/components/knowledge/ProductStoragePanel';
+import { ProductContextSetup } from '@/components/knowledge/ProductContextSetup';
 import { contextDocumentDownload } from '@/services/contextStorage';
 import { listAssets, searchKnowledge, getAssetDetail, deleteAsset, reindexAsset } from '@/services/knowledge';
 import { useToast } from '@/contexts/ToastContext';
@@ -242,8 +243,9 @@ function KnowledgeContent({ productId }: { productId?: string }) {
         </div>
       </div>
 
-      {productId && <ProductSourcesPanel key={productId} productId={productId} onChanged={() => void loadAssets()} />}
-      {productId && <ProductStoragePanel key={productId} productId={productId} onChanged={() => void loadAssets()} />}
+      {productId && <ProductContextSetup key={`setup:${productId}`} productId={productId} />}
+      {productId && <ProductSourcesPanel key={`sources:${productId}`} productId={productId} onChanged={() => void loadAssets()} />}
+      {productId && <ProductStoragePanel key={`storage:${productId}`} productId={productId} onChanged={() => void loadAssets()} />}
 
       <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
         <section aria-label="Information" className={`min-w-0 ${selectedAssetId ? 'hidden xl:block' : ''}`}>

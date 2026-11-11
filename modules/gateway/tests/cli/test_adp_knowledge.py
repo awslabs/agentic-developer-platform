@@ -117,6 +117,70 @@ def test_credential_sources_refused(url):
         k.source_item({"asset_type": "url", "source_ref": url})
 
 
+@pytest.mark.parametrize("structure_available", [True, False])
+def test_configuration_show_and_set_use_same_revisioned_api(client, tmp_path, structure_available):
+    product = ASSET_ID
+    document = {
+        "schema_version": 1,
+        "sources": [{"kind": "asset", "id": ASSET_ID}],
+        "capabilities": {"search": True, "structure": False, "documentation": True, "impact": True},
+        "engines": {"search": "search-v1", "structure": "scip-v1", "documentation": "markdown-v1"},
+        "refresh": {"enabled": False, "interval_minutes": 1440},
+        "limits": {"compute_seconds": 300, "model_tokens": 8192, "concurrency": 1},
+    }
+    effective = {**document, "capabilities": {**document["capabilities"], "structure": structure_available, "impact": structure_available}}
+    reasons = {"structure": "required_by_impact"} if structure_available else {"structure": "engine_unavailable", "impact": "requires_structure"}
+    response = {
+        "product_id": product,
+        "revision": 2,
+        "requested": document,
+        "effective": effective,
+        "reasons": reasons,
+        "availability": {"search": True, "structure": structure_available, "documentation": True, "impact": structure_available},
+        "source_availability": [{"kind": "asset", "id": ASSET_ID, "state": "available"}],
+        "coverage": "complete",
+    }
+    client.request.return_value = response
+    shown = run(client, "knowledge", "configuration", "show", "--product", product, "--json")
+    assert shown["detail"]["requested"] == document
+    assert shown["detail"]["effective"] == effective
+    assert shown["detail"]["reasons"] == reasons
+    path = tmp_path / "configuration.json"
+    update = {**document, "expected_revision": 1}
+    path.write_text(json.dumps(update))
+    preview = run(client, "knowledge", "configuration", "set", "--product", product, "--file", str(path))
+    assert preview["status"] == "preview"
+    assert client.request.call_count == 1
+    result = run(client, "knowledge", "configuration", "set", "--product", product, "--file", str(path), "--yes", "--json")
+    assert result["detail"]["revision"] == 2
+    assert result["detail"] == shown["detail"]
+    client.request.assert_called_with("PUT", f"/agent-context/products/{product}/configuration", update)
+    k.common.ensure_can_mutate.assert_called_once_with("knowledge.configuration.write")
+    client.request.side_effect = k.common.CliError("Revision changed", "conflict", 3)
+    with pytest.raises(k.common.CliError):
+        run(client, "knowledge", "configuration", "set", "--product", product, "--file", str(path), "--yes")
+
+
+def test_configuration_rejects_unexpected_response_or_request(client, tmp_path):
+    path = tmp_path / "configuration.json"
+    path.write_text(json.dumps({"expected_revision": 0, "password": "no"}))
+    with pytest.raises(k.common.CliError, match="complete configuration"):
+        run(client, "knowledge", "configuration", "set", "--product", ASSET_ID, "--file", str(path), "--yes")
+    client.request.assert_not_called()
+    client.request.return_value = {
+        "product_id": ASSET_ID,
+        "revision": 1,
+        "requested": {"password": "not-output"},
+        "effective": {},
+        "availability": {},
+        "reasons": {},
+        "source_availability": [],
+        "coverage": "complete",
+    }
+    with pytest.raises(k.common.CliError, match="Malformed knowledge response"):
+        run(client, "knowledge", "configuration", "show", "--product", ASSET_ID)
+
+
 def test_status_requires_real_successful_stages():
     value = {"asset_id": ASSET_ID, "status": "queued", "stages": [], "run_status": None}
     assert k.status_result(value)["status"] == "pending"

@@ -291,7 +291,10 @@ def test_ordinary_ci_uploads_use_s3_and_handoffs_remain_explicit():
             'devlake-s14-ac01-${{ github.run_id }}-${{ github.run_attempt }}',
             'devlake-s14-ac05-${{ github.run_id }}-${{ github.run_attempt }}',
         },
-        'devlake-poc-s09-build-source.yml': {'devlake-s09-ac01-${{ github.run_id }}-${{ github.run_attempt }}'},
+        'devlake-poc-s09-build-source.yml': {
+            'devlake-s09-ac01-${{ github.run_id }}-${{ github.run_attempt }}',
+            'devlake-s09-ac03-${{ github.run_id }}-${{ github.run_attempt }}',
+        },
         'devlake-poc-scenario-source.yml': {'devlake-offline-${{ inputs.criterion_id }}-${{ github.run_id }}-${{ github.run_attempt }}'},
         'devlake-poc.yml': {'devlake-s09-publication-${{ inputs.component }}-${{ github.run_id }}-${{ github.run_attempt }}'},
         'insights-poc-finalize.yml': {
@@ -365,9 +368,21 @@ def test_devlake_intermediate_measurements_use_scoped_s3(workflow_name, artifact
     # native checks/PRs or uses its protected OIDC source role; pin each exact scope.
     assert workflow['permissions'] == {
         'devlake-poc-provider-profile.yml': {'contents': 'read'},
-        'devlake-poc-native-source.yml': {'contents': 'read', 'actions': 'read', 'checks': 'read', 'pull-requests': 'read'},
+        'devlake-poc-native-source.yml': {
+            'contents': 'read', 'actions': 'read', 'checks': 'read',
+            'pull-requests': 'read', 'id-token': 'write',
+        },
         'devlake-poc-infrastructure-source.yml': {'contents': 'read', 'actions': 'read', 'id-token': 'write'},
     }[workflow_name]
+    if workflow_name == 'devlake-poc-native-source.yml':
+        credentials = next(step for step in job['steps'] if step.get('uses', '').startswith('aws-actions/configure-aws-credentials@'))
+        assert credentials['with'] == {
+            'role-to-assume': '${{ vars.ADP_DEVLAKE_CHECKPOINT_ROLE }}',
+            'aws-region': '${{ vars.ADP_DEVLAKE_REGION }}',
+            'allowed-account-ids': '${{ vars.ADP_DEVLAKE_ACCOUNT }}',
+            'unset-current-credentials': True,
+            'force-skip-oidc': False,
+        }
     github_uploads = [step for step in job['steps'] if step.get('uses', '').startswith('actions/upload-artifact@')]
     if workflow_name == 'devlake-poc-native-source.yml':
         assert len(github_uploads) == 1

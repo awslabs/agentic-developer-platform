@@ -53,6 +53,15 @@ def parser():
             p.add_argument("--timeout", type=int, choices=range(1, 3601), default=300)
             p.add_argument("--interval", type=int, choices=range(1, 61), default=5)
     adp_context_storage.add_parser(commands)
+    configuration = commands.add_parser("configuration").add_subparsers(dest="configuration_action", required=True)
+    for action in ("show", "set"):
+        config = configuration.add_parser(action)
+        config.add_argument("--product", required=True)
+        config.add_argument("--json", action="store_true")
+        if action == "set":
+            config.add_argument("--file", required=True, help="JSON configuration with expected_revision; identifiers only, no credentials")
+            config.add_argument("--yes", action="store_true")
+            config.add_argument("--dry-run", action="store_true")
     bulk = commands.add_parser("bulk").add_subparsers(dest="bulk_action", required=True)
     p = bulk.add_parser("preview")
     p.add_argument("--file", required=True, help='JSON object: {"scope":"personal", "items":[...]}')
@@ -329,6 +338,8 @@ def execute(args, client):
             page_response(value, args.page, args.page_size, run_response)
         return common.envelope("ok", "admin indexing " + args.action, safe(value))
     action = args.action
+    if action == "configuration":
+        return configuration_command(args, client)
     if action == "storage":
         return adp_context_storage.execute(args, client)
     if action == "bulk":
@@ -383,6 +394,66 @@ def execute(args, client):
     value = client.request("POST", path + "/reindex?" + urllib.parse.urlencode({"request_id": key}))
     asset_response(value, asset, mutation=True)
     return common.envelope("pending", "knowledge reindex", safe(value), "Reuse the same --key after an uncertain response; inspect knowledge status.")
+
+
+def configuration_command(args, client):
+    product = identifier(args.product)
+    path = "/agent-context/products/" + product + "/configuration"
+    command = "knowledge configuration " + args.configuration_action
+    if args.configuration_action == "show":
+        value = client.request("GET", path)
+    else:
+        body = load_file(args.file)
+        allowed = {"schema_version", "expected_revision", "sources", "capabilities", "engines", "refresh", "limits"}
+        if not isinstance(body, dict) or set(body) != allowed or type(body["expected_revision"]) is not int or body["expected_revision"] < 0:
+            raise common.CliError("Use a complete configuration with expected_revision.", "usage_error", 1)
+        if args.dry_run or not args.yes:
+            return common.envelope("preview", command, {"product_id": product, "revision": body["expected_revision"], "confirm": "--yes"})
+        common.ensure_can_mutate("knowledge.configuration.write")
+        value = client.request("PUT", path, body)
+    if not isinstance(value, dict) or value.get("product_id") != product or type(value.get("revision")) is not int:
+        invalid_response("Configuration response does not match the Product.", mutation=args.configuration_action == "set")
+    fields = ("requested", "effective", "availability", "reasons", "source_availability", "coverage")
+    if not all(isinstance(value.get(field), dict) for field in fields[:4]):
+        invalid_response("Configuration response is incomplete.", mutation=args.configuration_action == "set")
+    for field in ("requested", "effective"):
+        document = value[field]
+        if set(document) != {"schema_version", "sources", "capabilities", "engines", "refresh", "limits"}:
+            invalid_response(mutation=args.configuration_action == "set")
+        if document["schema_version"] != 1 or not isinstance(document["sources"], list) or any(
+            not isinstance(source, dict) or set(source) != {"kind", "id"}
+            or source["kind"] not in {"binding", "asset"} or not isinstance(source["id"], str)
+            or not _is_uuid(source["id"])
+            for source in document["sources"]
+        ):
+            invalid_response(mutation=args.configuration_action == "set")
+        options = {"search", "structure", "documentation", "impact"}
+        if (not isinstance(document["capabilities"], dict) or set(document["capabilities"]) != options
+                or any(type(flag) is not bool for flag in document["capabilities"].values())
+                or document["engines"] != {"search": "search-v1", "structure": "scip-v1", "documentation": "markdown-v1"}
+                or not isinstance(document["refresh"], dict) or set(document["refresh"]) != {"enabled", "interval_minutes"}
+                or type(document["refresh"]["enabled"]) is not bool or type(document["refresh"]["interval_minutes"]) is not int
+                or not isinstance(document["limits"], dict) or set(document["limits"]) != {"compute_seconds", "model_tokens", "concurrency"}
+                or any(type(limit) is not int or limit < 1 for limit in document["limits"].values())):
+            invalid_response(mutation=args.configuration_action == "set")
+    if (set(value["availability"]) != options or any(type(flag) is not bool for flag in value["availability"].values())
+            or not set(value["reasons"]) <= options or any(reason not in {"requires_structure", "required_by_impact", "engine_unavailable"}
+                                                        for reason in value["reasons"].values())):
+        invalid_response(mutation=args.configuration_action == "set")
+    if (value["coverage"] not in {"complete", "partial"} or not isinstance(value["source_availability"], list)
+            or any(not isinstance(source, dict) or set(source) != {"kind", "id", "state"}
+                   or source["kind"] not in {"binding", "asset"} or not _is_uuid(source["id"])
+                   or source["state"] not in {"available", "connection_unavailable", "read_invalidated"}
+                   for source in value["source_availability"])):
+        invalid_response(mutation=args.configuration_action == "set")
+    return common.envelope("ok", command, {key: value[key] for key in ("product_id", "revision", *fields)})
+
+
+def _is_uuid(value):
+    try:
+        return str(uuid.UUID(value)) == value
+    except (ValueError, AttributeError, TypeError):
+        return False
 
 
 def bulk(args, client):
@@ -513,6 +584,7 @@ def main(argv=None):
                 args.action in {"add", "delete", "reindex"}
                 or (args.action == "bulk" and args.bulk_action == "commit")
                 or (args.action == "storage" and args.storage_action in {"configure", "upload", "complete"})
+                or (args.action == "configuration" and args.configuration_action == "set")
             )
             and args.yes
             and not args.dry_run

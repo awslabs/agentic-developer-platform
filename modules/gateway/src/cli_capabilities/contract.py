@@ -381,6 +381,12 @@ OPERATIONS = (
         mutates=True,
     ),
     Operation(
+        "knowledge.configuration.write",
+        summary="Configure an owned Product Context",
+        feature="FEATURE_KNOWLEDGE_ENABLED",
+        mutates=True,
+    ),
+    Operation(
         "flows.read",
         summary="Read AI-DLC delivery flows",
         feature="FEATURE_ORCHESTRATION_ENGINE_ENABLED",
