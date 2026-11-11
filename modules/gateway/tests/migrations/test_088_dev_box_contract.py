@@ -51,6 +51,9 @@ def test_dev_box_migration_constraints_and_rollback(pg_url):
                 },
                 "dev_box_devices": {"sealed_enrollment"},
                 "dev_box_operations": {"retention_choice"},
+                # 192 records the host's own checkpoint refusal so a failed capture
+                # can reach the box owner instead of only operators (#9869).
+                "dev_box_events": {"detail"},
                 "dev_boxes": {"assistant_activity_at", "assistant_busy_until_at", "assistant_consolidated_at"},
                 "dev_box_policies": {
                     "max_storage_gb",

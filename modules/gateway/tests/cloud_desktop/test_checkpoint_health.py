@@ -36,8 +36,17 @@ async def verified_capture(database, box_id, *, captured_at, sequence=1, size=10
     async with database() as db:
         executor = await db.scalar(select(CrewExecutor).where(CrewExecutor.user_id == "alice"))
         if executor is None:
-            executor = CrewExecutor(id="executor-one", tenant_id="one", user_id="alice", target_kind="ec2-instance",
-                                    generation=1, state="ready", owner_key="a" * 52, dev_box_id=box_id, target_ref=box_id)
+            executor = CrewExecutor(
+                id="executor-one",
+                tenant_id="one",
+                user_id="alice",
+                target_kind="ec2-instance",
+                generation=1,
+                state="ready",
+                owner_key="a" * 52,
+                dev_box_id=box_id,
+                target_ref=box_id,
+            )
             db.add(executor)
             await db.flush()
         db.add(

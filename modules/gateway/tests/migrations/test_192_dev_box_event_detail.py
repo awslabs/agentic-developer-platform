@@ -6,8 +6,7 @@ from tests.migrations.conftest_postgres import upgrade
 from tests.migrations.head_contract import GATEWAY_HEAD
 
 SEED = (
-    "INSERT INTO organizations (id, name, aws_accounts, role_mappings, settings, created_at)"
-    " VALUES ('org', 'Org', '[]', '{}', '{}', now());",
+    "INSERT INTO organizations (id, name, aws_accounts, role_mappings, settings, created_at) VALUES ('org', 'Org', '[]', '{}', '{}', now());",
     "INSERT INTO users (id, org_id, team_id, email, created_at) VALUES ('owner', 'org', '', 'owner@example.test', now());",
     "INSERT INTO dev_box_template_versions (id, name, revision, profile, instance_size, disk_gb, approved)"
     " VALUES ('template', 'assistant', 'r1', 'crew', 't3.small', 40, true);",
