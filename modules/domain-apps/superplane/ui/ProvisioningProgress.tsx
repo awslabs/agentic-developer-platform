@@ -35,6 +35,12 @@ export function ProvisioningSteps({ progress, problem }: {
     ? expired ? 'paused' : stale || problem ? 'unknown' : state
     : state;
   const previous = progress?.bootstrap_attempt === 'previous';
+  const substages = progress?.steps.flatMap((step) => step.substeps ?? []) ?? [];
+  const currentSubstage = substages.find((step) => step.id === progress?.current_substep);
+  const lastCompleted = [...substages].reverse().find((step) => step.state === 'completed');
+  const progressAge = progress?.last_progress_at ? now - Date.parse(progress.last_progress_at) : null;
+  const awaitingProgress = progress?.bootstrap_attempt === 'current' && currentSubstage?.state === 'running'
+    && progressAge !== null && progressAge >= 90_000 && !expired && !stale && !problem;
   return <section aria-label="Deployment progress" className="my-5 rounded-lg border border-gray-200 p-4 dark:border-gray-700">
     <h3 className="font-semibold">Deployment progress</h3>
     {progress ? <>
@@ -46,6 +52,11 @@ export function ProvisioningSteps({ progress, problem }: {
       </p>}
       {progress.bootstrap_attempt === 'unrecorded' && progress.steps.some((step) => step.substeps?.some((child) => child.state === 'unknown')) &&
         <p className="mb-3 text-sm text-gray-600 dark:text-gray-300">Detailed substage progress has not been reported yet.</p>}
+      {awaitingProgress && <div role="status" className="mb-3 rounded bg-amber-50 p-3 text-sm text-amber-800 dark:bg-amber-950 dark:text-amber-200">
+        <p>No new substage progress for {duration((progressAge ?? 0) / 1000)}. Last reported stage: {currentSubstage?.label}.</p>
+        {lastCompleted && <p className="mt-1">Last completed substage: {lastCompleted.label}.</p>}
+        <p className="mt-1">The worker has not reported completion or failure for this stage.</p>
+      </div>}
       <ol className="space-y-4">
         {progress.steps.map((step, index) => <li key={step.id} aria-current={step.id === progress.current_step ? 'step' : undefined}
           className="min-w-0 text-sm">
@@ -66,6 +77,14 @@ export function ProvisioningSteps({ progress, problem }: {
                   <Status state={displayState(child.state)} />
                 </div>
                 {child.detail && <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">{child.detail}</p>}
+                {(child.started_at || child.completed_at) && <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-gray-600 dark:text-gray-300">
+                  {child.started_at && <span>Started <time dateTime={child.started_at} title={child.started_at}>
+                    {new Date(child.started_at).toLocaleString(undefined, { timeZoneName: 'short' })}
+                  </time></span>}
+                  {child.completed_at && <span>Ended <time dateTime={child.completed_at} title={child.completed_at}>
+                    {new Date(child.completed_at).toLocaleString(undefined, { timeZoneName: 'short' })}
+                  </time></span>}
+                </div>}
                 {(child.elapsed_seconds != null || child.total_items != null) && <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-gray-600 dark:text-gray-300">
                   {child.elapsed_seconds != null && <span>Elapsed {duration(child.elapsed_seconds)}</span>}
                   {child.total_items != null && child.completed_items != null && <span>{child.completed_items} of {child.total_items} permissions prepared</span>}

@@ -5,12 +5,19 @@ nine bootstrap substages: worker/cluster verification, access preparation,
 prerequisites, component installation, controller readiness, isolation,
 temporary-access removal, registration, and final readiness verification.
 
-Each recorded substage shows its actual state and elapsed time. Access preparation
-also shows the number of verified items out of the current plan's total. The UI
+Each recorded substage shows its actual state, start/end timestamps and elapsed
+time. Access preparation also shows the number of verified items out of the current plan's total. The UI
 refreshes every five seconds, identifies the last recorded update and shows
 expired execution or stale observations without a running indicator. A previous
 attempt is labeled explicitly. No percentage or completed step is inferred from
 elapsed time; missing timings remain absent.
+
+A current running substage with no durable observation for ninety seconds shows
+the observation age, last reported stage and last completed substage, even when
+workspace API polling still succeeds. This means the worker has not reported a
+new result; it does not invent a timeout or failure cause. A fresh observation
+clears the warning. Previous attempts, expired execution and recorded failures
+retain their own status instead of being described as a silent current worker.
 
 The existing workspace GET route returns optional `substeps`,
 `current_substep`, `last_progress_at`, `execution_expires_at` and
