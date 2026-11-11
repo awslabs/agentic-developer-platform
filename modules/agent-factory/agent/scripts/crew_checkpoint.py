@@ -37,6 +37,7 @@ CREW_VERSION = "0.11.2"
 #   config.json crons.json snapshots/ backup/ backups/                                 EXCLUDE (managed / derived)
 #   .adp-host/ .adp/ .kiro_cli_setup_complete .migrations/ .settings_seeds.lock       EXCLUDE (box-bound markers)
 #   .claude/ .codex/ (Claude Code / Codex state except rollout payloads)             PRESERVE (TREES; #8558)
+#   .codex/packages/**/releases/** (vendored Codex tool binaries, re-downloadable)   EXCLUDE (vendored)
 #   .claude.json .claude/.credentials.json .codex/auth.json .local_secret token_signing.key EXCLUDE (re-rendered / secret)
 #   admission_policy.json agent_model_state.json cloud.json cloud_launch_state.json    EXCLUDE (host / machine state)
 #   live_target.json *-staging/ auth-store-staging/ aws-control-staging/               EXCLUDE (machine / staging)
@@ -68,6 +69,21 @@ EXCLUDED_SUFFIXES = ("-wal", "-shm", ".pid", ".lock", ".sock", ".tmp", ".bak", "
 EXCLUDED_PREFIXES = ("gateway.log", "kiro_pids", "kiro_session_pids", "dashboard-")
 # Reasons recorded in the manifest's ``excluded_reasons`` so an operator can read why a path is absent.
 REASON_MANAGED, REASON_SECRET, REASON_RUNTIME, REASON_UNCLASSIFIED = "managed", "secret", "runtime", "unclassified"
+REASON_VENDORED = "vendored"   # a re-downloadable published payload, not owner state
+
+# Codex vendors its own tool binaries inside the home: ``.codex/packages/<package>/releases/<version>/``
+# holds the downloaded release payload (on the owner's box 2026-11-06: ``bin/codex`` 304.55 MiB,
+# ``bin/codex-code-mode-host`` 74.38 MiB, ``codex-resources/voice/bin/codex-voice-host`` 38.61 MiB).
+# Archiving them bought the owner nothing — they are byte-identical copies of a published release that
+# the box re-downloads — and it cost them every backup: the last verified capture was 509.8 MiB across
+# 1686 files (0.4% under MAX_ARCHIVE_BYTES), the next write crossed the bound and all 33 captures after
+# it, periodic and pre-stop, were refused "Crew home exceeds the checkpoint size bound" for five days.
+# Only the release payloads are skipped. Everything else under ``.codex`` is still owner state and still
+# archived: ``config.toml``, settings, history, session metadata and turn extracts. The skip is capture
+# side only (``classify``), never ``safe_name``: checkpoints taken before this change DO carry these
+# members and must stay restorable.
+CODEX_VENDORED_ROOT = (".codex", "packages")
+CODEX_VENDORED_RELEASES = "releases"
 
 
 OWNER_CODEX_PREFIX = ".codex/owner-shell"
@@ -155,6 +171,11 @@ def _codex_rollout(parts):
     return parts[-1].startswith("rollout-") and parts[-1].endswith(".jsonl")
 
 
+def _codex_vendored_release(parts):
+    """True for ``.codex/packages/<package>/releases`` and everything below it (re-downloadable payloads)."""
+    return tuple(parts[:2]) == CODEX_VENDORED_ROOT and len(parts) > 3 and parts[3] == CODEX_VENDORED_RELEASES
+
+
 def classify(relative):
     """``(keep, reason)`` for one relative path of the home; ``keep`` means it enters the archive."""
     parts = PurePosixPath(relative).parts
@@ -167,6 +188,8 @@ def classify(relative):
         return False, REASON_RUNTIME
     if _codex_rollout(parts):
         return False, REASON_RUNTIME
+    if _codex_vendored_release(parts):
+        return False, REASON_VENDORED
     if relative == "token_signing.key" or name in EXCLUDED_NAMES:
         return False, REASON_SECRET
     if root in EXCLUDED_ROOTS:

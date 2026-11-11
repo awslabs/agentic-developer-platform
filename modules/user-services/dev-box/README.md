@@ -788,6 +788,11 @@ crew pods use (#7202), with nothing but its instance role:
   `crew_checkpoint.capture` (memory databases through SQLite online backup, every other
   approved file byte-exact; `config.json`, crons, credentials, keys and the root-only
   `.adp-host` marker are excluded, as before). The archive is capped at 512 MiB.
+  Codex's vendored release payloads under `.codex/packages/<package>/releases/` are excluded
+  too: they are re-downloadable copies of a published release, they were ~420 MiB of a
+  509.8 MiB home, and once the home crossed the cap **every** capture was refused for five
+  days (2026-11-06 → 11-10, 33 consecutive `pre_stop_checkpoint_failed`). The rest of
+  `.codex` (config, settings, history, sessions) is owner state and is still archived.
 * **When.** `adp-crew-checkpoint.timer` runs a background (non-quiesced) capture every
   15 minutes while the host is ready; an unchanged inventory uploads nothing (the last
   verified files digest is remembered root-only in `/mnt/crew/.adp-host/checkpoint.json`).
@@ -810,6 +815,18 @@ crew pods use (#7202), with nothing but its instance role:
   fence while the machine is still up; publication is still fenced on the current
   generation, so a retired generation cannot publish. The guest grant names the two routes
   next to the model, token-refresh and host-restore routes.
+* **When a capture fails.** The stop still proceeds — that is deliberate — but the failure is
+  no longer silent. The controller stores the host's own refusal on the event
+  (`dev_box_events.detail`, e.g. `CheckpointRefused: Crew home exceeds the checkpoint size
+  bound`), `GET /cloud-desktops` reports `crew_checkpoint` for every Crew box (state
+  `healthy` / `failing` / `stale` / `never`, the last verified capture, the refusal reason and
+  the length of the current failure run; `src/cloud_desktop/checkpoint_health.py`), and the
+  owner's Dev Box page says it in words on the Context backups panel. The 15-minute timer's
+  refusals never reach the control plane at all, so they surface as `stale`: a running box
+  whose newest verified capture is over an hour old. The controller also publishes the
+  per-box failure streak as `ADP/DevBox PreStopCheckpointFailureStreak`, and
+  `infra/alarms.tf` alarms at three consecutive failures (`checkpoint_alarm_sns_topic_arns`
+  wires it to a topic; the alarm exists but stays silent until it is).
 * **Restore precedence.** A home this box provisioned (marker present) **resumes**; only an
   empty home restores — fresh for a first host (#8171), otherwise from the owner's latest
   verified checkpoint, which a Replace inherits. So a Replace onto a **new** disk, or a
@@ -818,8 +835,9 @@ crew pods use (#7202), with nothing but its instance role:
 Live verification after a deploy: stop the box from the UI, then
 `aws s3 ls s3://adp-<env>-crew-checkpoints-<account>/ --recursive` shows
 `crew-checkpoints/<owner-key>/<checkpoint-id>/{archive,manifest}` and the stop operation
-carries a `pre_stop_checkpoint_*` event. The UI does not show the last checkpoint yet
-(follow-up).
+carries a `pre_stop_checkpoint_*` event. The owner's Dev Box page shows the verified
+captures (Context backups) and, when the newest attempt failed or the box has gone an hour
+without one, says so with the reason the host gave.
 
 ## Crew bootstrap modes (#8055)
 

@@ -326,6 +326,37 @@ class CrewCheckpointTest(unittest.TestCase):
             self.assertNotIn(secret, archive)
         self.assertEqual(manifest["excluded_reasons"][".claude/.credentials.json"], "secret")
 
+    def test_vendored_codex_release_binaries_are_skipped_and_owner_codex_state_is_kept(self):
+        # The owner's Crew home reached 509.8 MiB on 2026-11-06 and every capture after it was refused
+        # "Crew home exceeds the checkpoint size bound" for five days; ~420 MiB of it was Codex's own
+        # downloaded release payload under .codex/packages/<package>/releases/. Those bytes are
+        # re-downloadable and never enter an archive again; the rest of .codex is owner state.
+        release = self.home / ".codex" / "packages" / "app-server-daemon" / "releases" / "0.59.0"
+        (release / "bin").mkdir(parents=True)
+        (release / "codex-resources" / "voice" / "bin").mkdir(parents=True)
+        (release / "bin" / "codex").write_bytes(b"vendored-binary-fixture" * 64)
+        (release / "bin" / "codex-code-mode-host").write_bytes(b"vendored-binary-fixture" * 32)
+        (release / "codex-resources" / "voice" / "bin" / "codex-voice-host").write_bytes(b"vendored-binary-fixture" * 16)
+        (self.home / ".codex" / "packages" / "app-server-daemon" / "installed.json").write_text("package-pointer")
+        for kept in (".codex/config.toml", ".codex/settings.json", ".codex/history.jsonl"):
+            (self.home / kept).write_text("owner-state")
+        manifest, archive, manifest_bytes, receipt = self.captured()
+        vendored = ".codex/packages/app-server-daemon/releases"
+        self.assertIn(vendored, manifest["excluded"])
+        self.assertEqual(manifest["excluded_reasons"][vendored], "vendored")
+        self.assertFalse(any(name.startswith(f"{vendored}/") for name in manifest["files"]), sorted(manifest["files"]))
+        self.assertNotIn(b"vendored-binary-fixture", archive)
+        # Only the release payload goes: the package pointer and every other .codex file are still owner state.
+        for kept in (".codex/packages/app-server-daemon/installed.json", ".codex/config.toml",
+                     ".codex/settings.json", ".codex/history.jsonl"):
+            self.assertIn(kept, manifest["files"], kept)
+        # A checkpoint taken BEFORE this change carries the vendored members; it must still restore.
+        self.assertEqual(crew_checkpoint.safe_name(f"{vendored}/0.59.0/bin/codex")[-1], "codex")
+        new_home = self.root / "restored-after-exclusion"
+        restore(new_home, archive, manifest_bytes, **receipt)
+        self.assertFalse((new_home / vendored).exists())
+        self.assertEqual((new_home / ".codex" / "config.toml").read_text(), "owner-state")
+
     def test_final_capture_requires_writer_pause_and_background_sqlite_stays_valid(self):
         with self.assertRaisesRegex(InvalidCheckpoint, "writer quiescence"):
             capture(self.home, self.archive, self.manifest, quiesced=True)

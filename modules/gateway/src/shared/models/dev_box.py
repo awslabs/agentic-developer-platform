@@ -224,6 +224,9 @@ class DevBoxEvent(ScopedBoxRecord, Base):
     box_id: Mapped[str] = mapped_column(String(36), nullable=False)
     operation_id: Mapped[str] = mapped_column(String(36), nullable=False)
     event_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    # Short, secret-free "why" for the outcome in ``event_type`` (a refusal class and its message for a
+    # failed Crew checkpoint). Optional: most events are self-describing and leave it NULL.
+    detail: Mapped[str | None] = mapped_column(String(200))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
