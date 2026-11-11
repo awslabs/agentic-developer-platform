@@ -86,6 +86,7 @@ def test_upgrade_plan_applies_only_missing_branch_revisions(previous_heads, pend
         "185_smart_endpoint_preference",
         "185_merge_devlake_delivery_home",
         "186_join_campaign_smart",
+        "187_gitlab_flow_identity",
         GATEWAY_HEAD,
     }
     revisions = list(scripts.iterate_revisions("head", previous_heads, implicit_base=True))
