@@ -187,7 +187,7 @@ async def test_ingestion_command_uses_current_grant_and_commits_one_receipt(monk
     source = authority()
     source.asset_type = "repo"
     source.registered_only = True
-    db = SimpleNamespace(commit=AsyncMock(), rollback=AsyncMock())
+    db = SimpleNamespace(commit=AsyncMock(), rollback=AsyncMock(), scalar=AsyncMock(return_value=None))
     gateway = SimpleNamespace()
     authorize = AsyncMock(return_value=source)
     current = AsyncMock()
@@ -204,6 +204,7 @@ async def test_ingestion_command_uses_current_grant_and_commits_one_receipt(monk
     authorize.assert_awaited_once_with("grant", db, terminal=True)
     current.assert_awaited_once_with(gateway, source.tenant_id, source.product_id, source.product_source)
     publish.assert_awaited_once_with(db, source, {"schema_version": 1})
+    db.scalar.assert_awaited_once()
     db.commit.assert_awaited_once()
 
 

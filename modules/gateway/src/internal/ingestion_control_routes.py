@@ -125,7 +125,7 @@ async def prepare_source(db, authority, gateway_db=None):
 
 @router.post("/ingestion-control")
 async def ingestion_control(body: IngestionCommand, db: AsyncSession = Depends(get_agent_context_db), gateway_db: AsyncSession = Depends(get_db)):
-    authority = await authorize_ingestion(body.callback_grant, db, terminal=body.operation in {"ack", "understanding.admit"})
+    authority = await authorize_ingestion(body.callback_grant, db, terminal=body.operation in {"ack", "understanding.admit", "bootstrap"})
     if authority.product_source and body.operation != "ack":
         from src.knowledge.product_sources import current_grant
 
@@ -143,13 +143,85 @@ async def ingestion_control(body: IngestionCommand, db: AsyncSession = Depends(g
         if op == "bootstrap":
             if set(args) != {"receipt_handle"}:
                 raise deny()
-            source = await prepare_source(db, authority, gateway_db) if authority.product_source else await prepare_source(db, authority)
+            context_plan = None
+            if authority.product_id:
+                from adp_platform_common.understanding import IndexRequest
+                from sqlalchemy import select
+
+                from src.knowledge.capability_configuration import load
+                from src.knowledge.index_request_routes import require_project, require_sources
+                from src.products.models import ProductOperation
+                from src.shared.models.base import utcnow
+
+                row = (
+                    await db.execute(
+                        text("""SELECT metadata->'context_plan' AS plan FROM knowledge_assets
+                    WHERE id=CAST(:asset AS uuid) AND ingestion_attempt_id=CAST(:attempt AS uuid)"""),
+                        {
+                            "asset": authority.asset_id,
+                            "attempt": authority.attempt_id,
+                        },
+                    )
+                ).first()
+                plan = row.plan if row else None
+                if plan and plan.get("attempt_id") == authority.attempt_id:
+                    operation = await gateway_db.scalar(
+                        select(ProductOperation).where(
+                            ProductOperation.id == plan.get("operation_id"),
+                            ProductOperation.tenant_id == authority.tenant_id,
+                            ProductOperation.product_id == authority.product_id,
+                            ProductOperation.operation == "indexProductContext",
+                            ProductOperation.state.in_(("queued", "running", "succeeded", "partial")),
+                        )
+                    )
+                    if operation is None:
+                        raise deny()
+                    request = IndexRequest.model_validate(operation.request)
+                    await require_project(gateway_db, authority.tenant_id, authority.product_id, request.project_id)
+                    revision, configuration = await load(db, authority.tenant_id, authority.product_id)
+                    selector = next((item for item in request.sources if item.source_id == plan.get("source_id")), None)
+                    if selector is None or revision != request.configuration_revision:
+                        raise deny()
+                    assets = await require_sources(
+                        db,
+                        gateway_db,
+                        authority.tenant_id,
+                        authority.product_id,
+                        request.project_id,
+                        [selector],
+                        configuration,
+                    )
+                    if assets[selector.source_id] != authority.asset_id or operation.receipt["run_ids"].get(selector.source_id) != plan.get("run_id"):
+                        raise deny()
+                    finished = await db.scalar(
+                        text("""SELECT status IN ('complete','partial') FROM index_runs
+                        WHERE id=CAST(:run AS uuid)"""),
+                        {"run": plan["run_id"]},
+                    )
+                    if not finished and (operation.state not in {"queued", "running"} or not operation.retry_at or operation.retry_at <= utcnow()):
+                        raise deny()
+                    if not finished and await db.scalar(
+                        text("""SELECT EXISTS (
+                        SELECT 1 FROM index_run_stages
+                        WHERE run_id=CAST(:run AS uuid) AND stage='clone' AND status='running'
+                          AND started_at > NOW() - INTERVAL '60 minutes')"""),
+                        {"run": plan["run_id"]},
+                    ):
+                        raise HTTPException(409, detail={"code": "index_worker_active"})
+                    context_plan = {**plan, "completed": finished is True}
+            if context_plan is None:
+                await authorize_ingestion(body.callback_grant, db)
+            source = {}
+            if not context_plan or not context_plan["completed"]:
+                source = await prepare_source(db, authority, gateway_db) if authority.product_source else await prepare_source(db, authority)
             result = {
                 **authority.envelope(),
                 **source,
                 "callback_grant": body.callback_grant,
                 "receipt_ticket": receipt_ticket(authority, args["receipt_handle"]),
             }
+            if context_plan:
+                result["context_plan"] = context_plan
         elif op == "ack":
             receipt = unseal_receipt(authority, args.get("receipt_ticket"))
             queue = os.environ.get("INGESTION_QUEUE_URL", "")
@@ -169,6 +241,28 @@ async def ingestion_control(body: IngestionCommand, db: AsyncSession = Depends(g
         elif op == "understanding.admit":
             from src.knowledge.understanding_admission import admit
 
+            plan = await db.scalar(
+                text("""SELECT metadata->'context_plan' FROM knowledge_assets
+                WHERE id=CAST(:asset AS uuid) AND ingestion_attempt_id=CAST(:attempt AS uuid)"""),
+                {
+                    "asset": authority.asset_id,
+                    "attempt": authority.attempt_id,
+                },
+            )
+            if plan:
+                configuration = plan["configuration"]
+                producer = args.get("producer")
+                selected = configuration["capabilities"]
+                if (
+                    plan.get("attempt_id") != authority.attempt_id
+                    or producer not in {"structure", "documentation"}
+                    or not (selected[producer] or producer == "structure" and selected["impact"])
+                    or args.get("binding_generation") != plan["binding_generation"]
+                    or args.get("source_revision") != plan["source_revision"]
+                    or args.get("configuration_revision") != plan["configuration_revision"]
+                    or args.get("producer_version") != configuration["engines"][producer]
+                ):
+                    raise deny()
             result = await admit(db, authority, args)
         elif op.startswith("object."):
             if authority.product_id and product_storage.configured():

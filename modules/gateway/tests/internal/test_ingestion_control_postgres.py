@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from src.internal import ingestion_control_routes as control
 from src.internal import ingestion_refresh_routes as refresh
 from src.knowledge.ingestion_callback_grant import mint_ingestion_grant, verify_ingestion_grant
+from src.shared.database import get_db
 from src.shared.database_agent_context import get_agent_context_db
 from tests.migrations.conftest_postgres import pg_server, pg_url, to_async_url  # noqa: F401
 
@@ -47,6 +48,7 @@ async def assets(pg_url, monkeypatch):  # noqa: F811
             yield db
 
     app.dependency_overrides[get_agent_context_db] = session
+    app.dependency_overrides[get_db] = session
     # GitHub and source resolution are external; authorization and catalog SQL
     # below use the real implementation against the migrated schema.
     monkeypatch.setattr(control, "admit_source", AsyncMock())
@@ -144,11 +146,11 @@ async def test_bootstrap_and_full_catalog_lifecycle(assets):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("mutation", ["forged", "replaced", "terminal", "tenant", "digest", "removed"])
+@pytest.mark.parametrize("mutation", ["forged", "replaced", "terminal", "partial", "failed", "tenant", "digest", "removed"])
 async def test_invalid_authority_never_reaches_source_resolution(assets, monkeypatch, mutation):
     factory, client, _ = assets
     asset, token = await seed(factory)
-    resolver = AsyncMock()
+    resolver = AsyncMock(return_value={"github_token": "fixture-source-token", "allowed_principals": []})
     monkeypatch.setattr(control, "prepare_source", resolver)
     if mutation == "forged":
         token = token[:-8] + "invalid!"
@@ -156,6 +158,8 @@ async def test_invalid_authority_never_reaches_source_resolution(assets, monkeyp
         clauses = {
             "replaced": "ingestion_attempt_id=gen_random_uuid()",
             "terminal": "status='complete'",
+            "partial": "status='partial'",
+            "failed": "status='failed'",
             "tenant": "tenant_id='tenant-b'",
             "digest": "callback_grant_sha256='bad'",
             "removed": "status='removed'",

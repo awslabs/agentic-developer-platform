@@ -437,7 +437,8 @@ Key variables (see `config.env` for the full set):
 | `WIKI_LLM_MODEL` | `bedrock/global.anthropic.claude-sonnet-4-6` | LLM for wiki generation |
 | `DEEPWIKI_ENABLED` | `true` | Enable DeepWiki |
 | `GRAPHRAG_ENABLED` | `false` | Deploy Neptune + load code/IaC graph |
-| `INGESTION_REFRESH_SCHEDULE` | `0 6 * * *` | Refresh CronJob schedule |
+| `INGESTION_REFRESH_SCHEDULE` | `*/15 * * * *` | Refresh and Product recovery tick; assets retain their age threshold |
+| `INGESTION_MAINTENANCE_SCHEDULE` | `0 6 * * *` | Independent daily maintenance schedule |
 | `DYNAMO_TABLE` | `adp-context-service-state` | Ingestion state table |
 
 **Door feature flags** (`door/config.py`, read from the ConfigMap):

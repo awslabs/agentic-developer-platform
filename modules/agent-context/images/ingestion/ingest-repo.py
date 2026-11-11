@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -239,7 +240,7 @@ def _sanitize_git_output(text: str) -> str:
     return text
 
 
-def git_clone(repo_url: str, dest: str) -> bool:
+def git_clone(repo_url: str, dest: str, *, revision: str | None = None) -> bool:
     """Clone a repo using GIT_ASKPASS for auth. Returns True on success."""
     Path(dest).parent.mkdir(parents=True, exist_ok=True)
 
@@ -249,6 +250,8 @@ def git_clone(repo_url: str, dest: str) -> bool:
     env["GIT_TERMINAL_PROMPT"] = "0"
 
     try:
+        if revision is not None and not re.fullmatch(r"[a-fA-F0-9]{40}", revision):
+            return False
         subprocess.run(
             ["git", "clone", "--depth=1", repo_url, dest],
             check=True,
@@ -256,6 +259,15 @@ def git_clone(repo_url: str, dest: str) -> bool:
             timeout=300,
             env=env,
         )
+        if revision is not None:
+            subprocess.run(
+                ["git", "-C", dest, "fetch", "--depth=1", "origin", revision],
+                check=True, capture_output=True, timeout=300, env=env,
+            )
+            subprocess.run(
+                ["git", "-C", dest, "checkout", "--detach", "FETCH_HEAD"],
+                check=True, capture_output=True, timeout=60, env=env,
+            )
         log.info("Cloned %s -> %s", repo_url, dest)
         return True
     except subprocess.CalledProcessError as e:
@@ -1693,29 +1705,41 @@ def _ingest_registered_repo(org_repo: str, clone_path: str, scope: IngestionScop
     conn = stage_db.get_connection()
     result: dict[str, Any] = {"repo": org_repo, "registry_asset_id": asset_id, "product_id": scope.product_id}
     stages: dict[str, str] = {}
+    plan = json.loads(os.environ["PRODUCT_CONTEXT_PLAN_JSON"]) if scope.is_product and os.environ.get("PRODUCT_CONTEXT_PLAN_JSON") else None
     try:
         tracker = StageTracker(conn, asset_id, repo_id=None, commit_sha=None)
         with tracker.stage("clone") as ctx:
-            if not git_clone(f"https://github.com/{org_repo}", clone_path):
+            if not git_clone(f"https://github.com/{org_repo}", clone_path, **({"revision": plan["source_revision"]} if plan else {})):
                 ctx.fail("Repository clone failed")
                 stages["clone"] = "failed"
             else:
-                ctx.set_artifact(clone_path)
-                verified = ctx.verify(lambda: os.path.exists(os.path.join(clone_path, ".git")))
-                stages["clone"] = "verified" if verified else "failed"
-        if stages["clone"] == "verified":
-            result["source_commit_sha"] = _get_commit_sha(clone_path)
-            with tracker.stage("embed_vectors") as ctx:
-                embedded = _run_embed_vectors(clone_path, org_repo, scope, registry_asset_id=asset_id)
-                result["embed_vectors"] = embedded.get("status", "failed")
-                if embedded.get("status") == "complete":
-                    ctx.set_artifact(f"s3vectors://{embedded['index']}/{asset_id}")
-                    ctx.set_metrics({"vectors": embedded.get("vectors", 0)})
-                    ctx.verify(lambda: embedded.get("vectors", 0) > 0)
-                    stages["embed_vectors"] = "verified"
+                result["source_commit_sha"] = _get_commit_sha(clone_path)
+                if plan and result["source_commit_sha"] != plan["source_revision"]:
+                    ctx.fail("Source changed since Product Context admission")
+                    stages["clone"] = "failed"
                 else:
-                    ctx.fail(embedded.get("error") or f"Embedding unavailable: {embedded.get('status')}")
-                    stages["embed_vectors"] = "failed"
+                    ctx.set_artifact(clone_path)
+                    verified = ctx.verify(lambda: os.path.exists(os.path.join(clone_path, ".git")))
+                    stages["clone"] = "verified" if verified else "failed"
+        if plan and result.get("source_commit_sha") and result["source_commit_sha"] != plan["source_revision"]:
+            raise ValueError("Source changed since Product Context admission")
+        if stages["clone"] == "verified":
+            if not plan or plan["configuration"]["capabilities"]["search"]:
+                with tracker.stage("embed_vectors") as ctx:
+                    embedded = _run_embed_vectors(clone_path, org_repo, scope, registry_asset_id=asset_id)
+                    result["embed_vectors"] = embedded.get("status", "failed")
+                    if embedded.get("status") == "complete":
+                        ctx.set_artifact(f"s3vectors://{embedded['index']}/{asset_id}")
+                        ctx.set_metrics({"vectors": embedded.get("vectors", 0)})
+                        ctx.verify(lambda: embedded.get("vectors", 0) > 0)
+                        stages["embed_vectors"] = "verified"
+                    else:
+                        ctx.fail(embedded.get("error") or f"Embedding unavailable: {embedded.get('status')}")
+                        stages["embed_vectors"] = "failed"
+            if plan:
+                from capability_plan import run_selected
+
+                run_selected(clone_path, plan, tracker)
         tracker.finalize()
         result["run_id"] = tracker.run_id
         result["worker_result"] = summarize({row.stage: row.status for row in tracker.results}, run_id=tracker.run_id)

@@ -357,7 +357,7 @@ elif [ "${INGESTION_REFRESH_ENABLED:-true}" = "true" ]; then
 
   # Apply CronJob manifest (with variable substitution)
   source "${SCRIPT_DIR}/scripts/_common.sh"
-  export NAMESPACE SERVICE_ACCOUNT INGESTION_IMAGE INGESTION_REFRESH_SCHEDULE
+  export NAMESPACE SERVICE_ACCOUNT INGESTION_IMAGE INGESTION_REFRESH_SCHEDULE INGESTION_MAINTENANCE_SCHEDULE
   export SQS_QUEUE_URL DYNAMO_TABLE
   resolve_ingestion_authority_config
   verify_ingestion_control_ready
