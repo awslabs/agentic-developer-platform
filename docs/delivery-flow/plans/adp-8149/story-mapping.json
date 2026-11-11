@@ -1,0 +1,192 @@
+{
+  "issues": {
+    "epic": {
+      "repository": "aws-e/adp",
+      "title": "EPIC: Product Context service \u2014 sourced understanding for humans and agents",
+      "number": 8149,
+      "url": "https://github.com/aws-e/adp/issues/8149",
+      "node_id": "I_kwDORsAMpc8AAAABYBU76g",
+      "created_at": "2026-10-18T06:46:34Z",
+      "linked": true,
+      "reused": true,
+      "body_sha256": "f65d8433fb24bea66820a01eebd182c0c67bd302221167bb8b5a0a369db56f26",
+      "body_verified_at": "2026-11-11T07:08:13.259335+00:00"
+    },
+    "s1": {
+      "repository": "aws-e/adp",
+      "title": "[Context S1] Admit versioned Product understanding with evidence and scoped storage",
+      "number": 9789,
+      "url": "https://github.com/aws-e/adp/issues/9789",
+      "created_at": "2026-11-10T10:46:02+00:00",
+      "linked": true,
+      "node_id": "I_kwDORsAMpc8AAAABd9KGKw",
+      "body_sha256": "48d94d18cac997ff32fc67e45ee4a1fcf3ef44354f32981a97d0fb1b8e0c60f1",
+      "body_verified_at": "2026-11-10T10:48:36.024653+00:00"
+    },
+    "s11": {
+      "repository": "aws-e/adp",
+      "title": "[Context S11] Qualify engines and the Product Context evaluation harness",
+      "number": 9790,
+      "url": "https://github.com/aws-e/adp/issues/9790",
+      "created_at": "2026-11-10T10:46:03+00:00",
+      "linked": true,
+      "node_id": "I_kwDORsAMpc8AAAABd9KHwA",
+      "body_sha256": "5a2c068572ed32b7864d60247176c2cfa3153b3e510739bb7fbabbb53d5c3c4e",
+      "body_verified_at": "2026-11-11T07:08:15.002666+00:00"
+    },
+    "s14": {
+      "repository": "aws-e/adp",
+      "title": "[Context S14] Configure Product Context through UI, API and CLI",
+      "number": 9791,
+      "url": "https://github.com/aws-e/adp/issues/9791",
+      "created_at": "2026-11-10T10:46:05+00:00",
+      "linked": true,
+      "node_id": "I_kwDORsAMpc8AAAABd9KJXA",
+      "body_sha256": "c0f7a18fb0db4b482803963607183e921edabe3597379dadf483278984df1ecf",
+      "body_verified_at": "2026-11-10T10:48:39.375386+00:00"
+    },
+    "s10": {
+      "repository": "aws-e/adp",
+      "title": "[Context S10] Reuse admitted L5 findings and supported service reads",
+      "number": 9792,
+      "url": "https://github.com/aws-e/adp/issues/9792",
+      "created_at": "2026-11-10T10:46:06+00:00",
+      "linked": true,
+      "node_id": "I_kwDORsAMpc8AAAABd9KKyA",
+      "body_sha256": "80f402e9064e06e9df77124fcac5e2b6f0e36adee8b6b10653855a21383cd5af",
+      "body_verified_at": "2026-11-10T10:48:45.593974+00:00"
+    },
+    "s9": {
+      "repository": "aws-e/adp",
+      "title": "[Context S9] Execute shared indexing and recover Product refresh work",
+      "number": 9793,
+      "url": "https://github.com/aws-e/adp/issues/9793",
+      "created_at": "2026-11-10T10:46:08+00:00",
+      "linked": true,
+      "node_id": "I_kwDORsAMpc8AAAABd9KMaw",
+      "body_sha256": "fc8766ff775325415779a82758dfb6b6892943d586c68ab38e6722e1dba8c8d1",
+      "body_verified_at": "2026-11-10T10:48:40.873637+00:00"
+    },
+    "s2": {
+      "repository": "aws-e/adp",
+      "title": "[Context S2] Index and retrieve Product-scoped code structure without Neptune",
+      "number": 9794,
+      "url": "https://github.com/aws-e/adp/issues/9794",
+      "created_at": "2026-11-10T10:46:09+00:00",
+      "linked": true,
+      "node_id": "I_kwDORsAMpc8AAAABd9KOFQ",
+      "body_sha256": "4596a5e72606cad5adc141811f9ee404d667066810527b0ab74aff6b4a7774ac",
+      "body_verified_at": "2026-11-10T10:48:42.362058+00:00"
+    },
+    "s6": {
+      "repository": "aws-e/adp",
+      "title": "[Context S6] Maintain source-backed Product guides and onboarding sections",
+      "number": 9795,
+      "url": "https://github.com/aws-e/adp/issues/9795",
+      "created_at": "2026-11-10T10:46:11+00:00",
+      "linked": true,
+      "node_id": "I_kwDORsAMpc8AAAABd9KP6A",
+      "body_sha256": "356c013e6a9a1b322c285fba9b09c0faef01d3dff516bef36db988d982040636",
+      "body_verified_at": "2026-11-10T10:48:43.952301+00:00"
+    },
+    "s3": {
+      "repository": "aws-e/adp",
+      "title": "[Context S3] Answer Product questions across sources with verifiable citations",
+      "number": 9796,
+      "url": "https://github.com/aws-e/adp/issues/9796",
+      "created_at": "2026-11-10T10:46:13+00:00",
+      "linked": true,
+      "node_id": "I_kwDORsAMpc8AAAABd9KRyQ",
+      "body_sha256": "f30603e8c16b3cb7820a1e8acb98452983a4dc5eec726c861ed1f446322b6a70",
+      "body_verified_at": "2026-11-10T10:48:47.265500+00:00"
+    },
+    "s4": {
+      "repository": "aws-e/adp",
+      "title": "[Context S4] Trace supported Product features across components",
+      "number": 9797,
+      "url": "https://github.com/aws-e/adp/issues/9797",
+      "created_at": "2026-11-10T10:46:16+00:00",
+      "linked": true,
+      "node_id": "I_kwDORsAMpc8AAAABd9KT_A",
+      "body_sha256": "eadf2d2eb2c55520a565227eee41825f70c5d40df5a981ef82009c7f980aefc0",
+      "body_verified_at": "2026-11-10T10:48:48.760830+00:00"
+    },
+    "s5": {
+      "repository": "aws-e/adp",
+      "title": "[Context S5] Explore Product architecture with evidence drill-down",
+      "number": 9798,
+      "url": "https://github.com/aws-e/adp/issues/9798",
+      "created_at": "2026-11-10T10:46:17+00:00",
+      "linked": true,
+      "node_id": "I_kwDORsAMpc8AAAABd9KWDA",
+      "body_sha256": "f2bef7a9c2e9aadb48600b7bdddfb319e391f6dcfd04ad38b6e0791e5446869e",
+      "body_verified_at": "2026-11-10T10:48:50.511445+00:00"
+    },
+    "s7": {
+      "repository": "aws-e/adp",
+      "title": "[Context S7] Explain diff impact and recommend relevant tests",
+      "number": 9799,
+      "url": "https://github.com/aws-e/adp/issues/9799",
+      "created_at": "2026-11-10T10:46:19+00:00",
+      "linked": true,
+      "node_id": "I_kwDORsAMpc8AAAABd9KXrA",
+      "body_sha256": "cd90ae60574a8823a681fe29aa5f534343ca1904574292370b7266655b9c681d",
+      "body_verified_at": "2026-11-10T10:48:53.097177+00:00"
+    },
+    "s8": {
+      "repository": "aws-e/adp",
+      "title": "[Context S8] Prepare bounded evidence for an agent task",
+      "number": 9800,
+      "url": "https://github.com/aws-e/adp/issues/9800",
+      "created_at": "2026-11-10T10:46:20+00:00",
+      "linked": true,
+      "node_id": "I_kwDORsAMpc8AAAABd9KZcw",
+      "body_sha256": "da5b5629e3afa510774ff09948d7d5e117280cc246f753683bd0135212a6ed13",
+      "body_verified_at": "2026-11-11T07:08:16.705716+00:00"
+    },
+    "s12": {
+      "repository": "aws-e/adp",
+      "title": "[Context S12] Control grouped rollout and qualify the complete Product experience",
+      "number": 9801,
+      "url": "https://github.com/aws-e/adp/issues/9801",
+      "created_at": "2026-11-10T10:46:22+00:00",
+      "linked": true,
+      "node_id": "I_kwDORsAMpc8AAAABd9Ka4A",
+      "body_sha256": "794541038952a2ccea8c3cc5f9f0383dbd6066566e57da8f570d3f30ddf3f59f",
+      "body_verified_at": "2026-11-11T07:08:18.345929+00:00"
+    },
+    "eval-w1": {
+      "repository": "aws-e/adp",
+      "title": "[Context #8149] Wave 1 Evaluation \u2014 configured indexing and cited combined retrieval",
+      "number": 9802,
+      "url": "https://github.com/aws-e/adp/issues/9802",
+      "created_at": "2026-11-10T10:46:24+00:00",
+      "linked": true,
+      "node_id": "I_kwDORsAMpc8AAAABd9KcXg",
+      "body_sha256": "b14bfd5e39bd589a63279f336a722ea4e8a32c1af2d781c8dfdbeb9de10d8291",
+      "body_verified_at": "2026-11-11T07:08:20.074576+00:00"
+    },
+    "eval-w2": {
+      "repository": "aws-e/adp",
+      "title": "[Context #8149] Wave 2 Evaluation \u2014 traces, maps, impact and task context",
+      "number": 9803,
+      "url": "https://github.com/aws-e/adp/issues/9803",
+      "created_at": "2026-11-10T10:46:25+00:00",
+      "linked": true,
+      "node_id": "I_kwDORsAMpc8AAAABd9Kd0g",
+      "body_sha256": "bf9d29b3d31e000cc8540008cc31d5cc113ff574324f2cfa915dfb56d0d935ef",
+      "body_verified_at": "2026-11-11T07:08:21.687692+00:00"
+    },
+    "eval-w3": {
+      "repository": "aws-e/adp",
+      "title": "[Context #8149] Wave 3 Evaluation \u2014 installed Product experience and recovery",
+      "number": 9804,
+      "url": "https://github.com/aws-e/adp/issues/9804",
+      "created_at": "2026-11-10T10:46:27+00:00",
+      "linked": true,
+      "node_id": "I_kwDORsAMpc8AAAABd9Kfrg",
+      "body_sha256": "9b9afef705134f698fcf277004698fc12f43da0facbdd4224f6444c208860c2e",
+      "body_verified_at": "2026-11-11T07:08:23.681841+00:00"
+    }
+  }
+}
