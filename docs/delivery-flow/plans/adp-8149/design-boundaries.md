@@ -50,7 +50,7 @@ S12's hold and bootstrap-event preparation are already merged. Revalidate later 
 
 Every live Context activation, including rollback/restoration, counts toward the two-rollout ceiling. Rehearse destructive recovery against isolated fixtures; do not plan a deploy/rollback/redeploy sequence that consumes three live promotions. Reserve the second live activation for correction or safe restoration if needed. Further live rollout requires an explicit revised plan; restored old behavior is not falsely accepted as the new capability.
 
-The $2,000 ceiling covers preparatory and delivery AI usage together. Before registration, sum verified preparation costs and outstanding reservations from the attributable preparation runs; do not subtract unrelated Product activity. Set the flow's available cap to the remaining allowance, unless a verified shared accumulator already enforces the single combined ceiling. Run cap is at most $300 and no greater than remaining flow/chain allowance. Verify effective limits through the existing financial read API; fields in a draft JSON are not proof of applied limits.
+The $2,000 ceiling covers preparatory and delivery AI usage together. Before registration, sum verified preparation costs and outstanding reservations from the attributable preparation runs; do not subtract unrelated Product activity. Set the flow's available cap to the remaining allowance, unless a verified shared accumulator already enforces the single combined ceiling. Run cap is at most $200 and no greater than remaining flow/chain allowance. Verify effective limits through the existing financial read API; fields in a draft JSON are not proof of applied limits.
 
 ## Completion ownership
 

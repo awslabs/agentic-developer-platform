@@ -1,6 +1,7 @@
 # Budget allocation and activation
 
-The owner authorized $2,000 including preparation, at most $300 per agent run,
+The owner revised the per-run ceiling from $300 to **$200** on 2026-11-11.
+The authorized total remains $2,000 including preparation, at most $200 per agent run,
 five concurrent actions and fourteen days from emission. The Project is uncapped
 and metered; its unrelated spending is not charged to this epic's allocation.
 
@@ -22,7 +23,7 @@ limits. The existing `shared-budget-increase/v1` API accepts those limits only f
 an **already accepted** plan and preserves previous spend/reservations. No invented
 policy fields, global budget edits or enforcement bypasses are used.
 
-The separate desired limits are $300/run and $1,700/chain, within the $1,700 flow
+The separate desired limits are $200/run and $1,700/chain, within the $1,700 flow
 allowance. They remain **pending**, not effective merely because the draft exists.
 After preparation reconciliation and initial owner acceptance, read the exact accepted version/hash and current
 financial limits; if necessary preview and accept the scoped financial supplement,
@@ -33,5 +34,5 @@ any accumulator or change another flow's settings.
 
 The registered-draft budget panel can show total/concurrency/expiry. Its absence of
 an effective run limit is expected until acceptance and is not evidence that the
-requested $300 was applied. Runtime facts, ledger records and API receipts stay
+requested $200 was applied. Runtime facts, ledger records and API receipts stay
 in the ignored private plan directory.

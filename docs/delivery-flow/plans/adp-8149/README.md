@@ -94,5 +94,5 @@ qualification does not accept future features.
 Review is charged within the existing $2,000 total. [Budget handoff](budget-handoff.md)
 records the refreshed preparation ledger and outstanding settlement. Reconcile
 final preparation costs before owner acceptance, reducing proposed delivery
-bounds if needed to remain within $2,000. The $300/run financial supplement is
+bounds if needed to remain within $2,000. The $200/run financial supplement is
 still pending acceptance; concurrency five and the original expiry are preserved.

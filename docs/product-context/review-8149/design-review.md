@@ -296,7 +296,7 @@ already contains an outdated library. New code must reside in copied packages.
 
 Before live work, S12 needs protected target/access and a prior readable native
 L5 result; missing optional provider exports do not block summary reuse. Before
-flow acceptance, the coordinator must refresh actual preparation/review spending against the existing $2,000 total, $300/run,
+flow acceptance, the coordinator must refresh actual preparation/review spending against the existing $2,000 total, $200/run,
 five concurrent actions and original fourteen-day expiry. This review changes
 none of those values or their enforcement. Completion of this design PR is not
 epic completion, deployment acceptance or acceptance of the delivery flow.

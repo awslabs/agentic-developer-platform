@@ -141,7 +141,7 @@ for cleanup under their established policy. No AWS Console browser automation.
 | Outcome and core scope | Confirmed: outcomes above; 13 core stories; S13 deferred. |
 | Waves and completion boundaries | Confirmed: two code/integration waves, then combined installation/qualification. |
 | Actions and operational authority | Planning authorized; proposed delivery includes develop/review/repair/merge, evaluation and the final bounded rollout. Existing actual deployment/deletion gates remain; filing is not execution approval. |
-| Flow spend / per-run / concurrency | Confirmed ceilings: $2,000 total, $300 per agent run, five concurrent actions. No live limits changed. Preparatory AI usage counts toward the same total. |
+| Flow spend / per-run / concurrency | Confirmed ceilings: $2,000 total, $200 per agent run, five concurrent actions. No live limits changed. Preparatory AI usage counts toward the same total. |
 | Duration / expiry | Confirmed: 14 days from plan emission; write explicit UTC expiry at emission. |
 | Evaluation | Confirmed: prepare epic/stories, qualify missing automation, then register autonomous delivery. No recurring human wave evaluations are requested. |
 
@@ -150,7 +150,7 @@ belongs to the existing shared financial-limits contract, which also requires a
 chain ceiling: use the same $2,000 overall ceiling rather than inventing a tighter
 per-story budget. Verify the effective run/chain/flow readback before execution;
 do not insert unsupported fields into policy.limits or claim a limit was applied.
-Before registration, deduct verified attributable preparation costs and outstanding holds from the $2,000 ceiling, unless a verified shared accumulator already covers both. Set flow/chain limits to the remaining allowance and the run cap to at most $300 within it. Do not allocate a second $2,000 to delivery.
+Before registration, deduct verified attributable preparation costs and outstanding holds from the $2,000 ceiling, unless a verified shared accumulator already covers both. Set flow/chain limits to the remaining allowance and the run cap to at most $200 within it. Do not allocate a second $2,000 to delivery.
 Registration must preserve the confirmed machine-evaluation choice after S11
 qualification; the stock writer currently defaults evaluations to human mode.
 
@@ -399,7 +399,7 @@ the retained target/deployment authorization boundary, not a recurring wave revi
   },
   "financial_limits": {
     "max_spend_usd": "2000",
-    "max_run_spend_usd": "300",
+    "max_run_spend_usd": "200",
     "max_chain_spend_usd": "2000"
   },
   "evaluation_intent": "machine_after_qualified_preparation",

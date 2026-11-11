@@ -41,6 +41,6 @@
   "proposed_financial_limits": {
     "max_spend_usd": "1700",
     "max_chain_spend_usd": "1700",
-    "max_run_spend_usd": "300"
+    "max_run_spend_usd": "200"
   }
 }
