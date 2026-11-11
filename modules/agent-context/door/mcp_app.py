@@ -240,6 +240,10 @@ async def mcp_understand(
     target: str,
     depth: str = "overview",
     project: str = "",
+    product_id: str = "",
+    asset_id: str = "",
+    max_depth: int = 3,
+    max_nodes: int = 200,
     ctx: Context = None,  # type: ignore[assignment]
 ) -> str:
     """Get deep understanding of a specific repo, directory, or file."""
@@ -248,6 +252,8 @@ async def mcp_understand(
     arguments: dict[str, Any] = {"target": target, "depth": depth}
     if project:
         arguments["project"] = project
+    if product_id:
+        arguments.update(product_id=product_id, asset_id=asset_id, max_depth=max_depth, max_nodes=max_nodes)
     dispatch = _get_dispatch_tool()
     result = await dispatch("understand", arguments, headers, caller)
     return json.dumps(result, default=str)

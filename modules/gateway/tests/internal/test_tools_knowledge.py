@@ -248,6 +248,56 @@ async def test_product_authority_checked_before_forward_and_before_release(bridg
         assert claims["product_id"] == product_id
 
 
+@pytest.mark.parametrize("refusal", [None, "before", "after"])
+async def test_product_understand_rechecks_current_source_across_mcp_dispatch(bridge, monkeypatch, refusal):
+    from src.agentauth import product_knowledge
+    from src.shared import database_agent_context
+
+    product_id = "00000000-0000-0000-0000-000000000001"
+    asset_id = "00000000-0000-0000-0000-000000000002"
+    monkeypatch.setattr(product_knowledge, "authorize_product", AsyncMock())
+    calls = []
+
+    async def sessions():
+        yield "scoped-context-db"
+
+    async def authorize(context_db, gateway_db, **kwargs):
+        assert context_db == "scoped-context-db"
+        assert kwargs == {"tenant_id": PRINCIPAL["tenant_id"], "product_id": product_id, "asset_id": asset_id}
+        calls.append(kwargs)
+        if (refusal == "before" and len(calls) == 1) or (refusal == "after" and len(calls) == 2):
+            raise HTTPException(404, "Source grant revoked")
+
+    monkeypatch.setattr(database_agent_context, "get_agent_context_db", sessions)
+    monkeypatch.setattr(product_knowledge, "authorize_product_structure", authorize)
+    bridge.policy["allowed_tools"].append("knowledge.understand")
+    bridge.policy["consented_tools"].append("knowledge.understand")
+    bridge.policy["tool_max_cost_usd"]["knowledge.understand"] = "0.01"
+    result = await bridge.client.post(
+        mediator.PATH, headers=HEADERS, json=packet("understand", {"product_id": product_id, "asset_id": asset_id, "target": "src/a.py::f"})
+    )
+    assert result.status_code == (404 if refusal else 200)
+    assert len(calls) == (1 if refusal == "before" else 2)
+    assert len(bridge.forwards) == (0 if refusal == "before" else 1)
+    if refusal:
+        assert "own-sentinel" not in result.text
+
+
+def test_product_understand_requires_qualified_asset_and_target_without_legacy_scope():
+    from src.agentauth.product_knowledge import requested_product
+
+    product_id = "00000000-0000-0000-0000-000000000001"
+    asset_id = "00000000-0000-0000-0000-000000000002"
+    arguments = {"product_id": product_id, "asset_id": asset_id, "target": "src/a.py::f"}
+    assert requested_product("understand", arguments) == product_id
+    for invalid in ({"asset_id": ""}, {"target": ""}, {"project": "legacy"}, {"asset_id": "foreign"}):
+        with pytest.raises(HTTPException) as denied:
+            requested_product("understand", {**arguments, **invalid})
+        assert denied.value.status_code == 422
+    with pytest.raises(HTTPException):
+        requested_product("impact", arguments)
+
+
 async def test_personal_search_uses_existing_signed_human_identity(bridge):
     response = await bridge.client.post(mediator.PATH, headers=HEADERS, json=packet(arguments={"query": "notes", "scope": "personal"}))
     assert response.status_code == 200

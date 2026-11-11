@@ -24,7 +24,7 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 import boto3
-from fastapi import FastAPI, Request, Response
+from fastapi import FastAPI, HTTPException, Request, Response
 
 from .acl import (
     KnowledgeScopeLimitError,
@@ -50,7 +50,7 @@ from .project_filter import (
 )
 from .remember_backend import recall_memory, remember
 from .search_backend import ZoektSearchBackend, ZoektUnavailable
-from .structural_backend import impact, understand
+from .structural_backend import impact, read_product_structure, understand, understand_product_structure
 from .tracing import get_tracer, setup_tracing, shutdown_tracing
 
 log = logging.getLogger(__name__)
@@ -74,11 +74,15 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "understand",
-        "description": "Get deep understanding of a specific repo, directory, or file",
+        "description": "Understand a legacy repo target or a Product file/symbol target with product_id and asset_id; Product results are bounded and scoped to the current source revision",
         "parameters": {
             "target": {"type": "string", "required": True},
             "depth": {"type": "string", "required": False},
             "project": {"type": "string", "required": False},
+            "product_id": {"type": "string", "required": False},
+            "asset_id": {"type": "string", "required": False},
+            "max_depth": {"type": "integer", "required": False},
+            "max_nodes": {"type": "integer", "required": False},
         },
     },
     {
@@ -693,8 +697,13 @@ async def _dispatch_tool(
     if requested_product or authorized_product:
         if not authorized_product or requested_product != authorized_product or not caller.run_bound:
             return {"error": "Product knowledge authority required", "code": "product_access_denied"}
-        if name != "search" or arguments.get("scope", "code") not in {"code", "docs"} or arguments.get("project"):
-            return {"error": "Product knowledge supports search without a legacy project scope", "code": "unsupported_product_operation"}
+        product_understand = (name == "understand" and not arguments.get("project")
+                              and isinstance(arguments.get("asset_id"), str))
+        product_search = (name == "search" and arguments.get("scope", "code") in {"code", "docs"}
+                          and not arguments.get("project"))
+        if not (product_search or product_understand):
+            return {"error": "Product knowledge supports scoped search or qualified understand without a legacy project scope",
+                    "code": "unsupported_product_operation"}
 
     # Gate 1: the ACL store must be live for any verb that authorises against
     # it. No store → no reads (#5658), checked before any backend call.
@@ -714,6 +723,9 @@ async def _dispatch_tool(
             extract_caller_principal(headers),
             acl_store=state.acl_store,
         )
+
+    if requested_product and name == "understand":
+        return await _handle_product_understand(arguments, caller)
 
     project_scope = _resolve_project_scope(arguments, caller)
     if isinstance(project_scope, dict):
@@ -1139,6 +1151,26 @@ async def _handle_understand(
     summary = f"Found {len(definitions)} definition(s) for '{target}'"
     result: dict[str, Any] = {"target": target, "summary": summary, "definitions": definitions}
     return result
+
+
+async def _handle_product_understand(arguments: dict[str, Any], caller: CallerPrincipal) -> dict[str, Any]:
+    target = arguments.get("target")
+    asset_id = arguments.get("asset_id")
+    max_depth = arguments.get("max_depth", 3)
+    max_nodes = arguments.get("max_nodes", 200)
+    if (not isinstance(target, str) or not 0 < len(target) <= 512
+            or type(max_depth) is not int or not 0 <= max_depth <= 8
+            or type(max_nodes) is not int or not 1 <= max_nodes <= 200):
+        return {"error": "Invalid Product structural target or traversal bounds", "code": "invalid_product_structure"}
+    try:
+        publication = read_product_structure(
+            state.db_pool, state.acl_store, caller, caller.product_id, asset_id,
+            s3_client=state.s3_client, bucket=config.s3_bucket,
+        )
+    except HTTPException as error:
+        return {"error": "Product structure not found" if error.status_code == 404 else "Product structure unavailable",
+                "code": "product_structure_not_found" if error.status_code == 404 else "product_structure_unavailable"}
+    return understand_product_structure(publication, target, max_depth=max_depth, max_nodes=max_nodes)
 
 
 async def _handle_impact(

@@ -84,7 +84,7 @@ def object_command(authority: IngestionAuthority, command: str, args: dict, *, s
         }
     if command == "head":
         result = head or s3.head_object(**params)
-        return {k: result[k] for k in ("ContentLength", "ContentType", "ETag") if k in result}
+        return {k: result[k] for k in ("ContentLength", "ContentType", "ETag", "VersionId") if k in result}
     if command == "get":
         return {"url": s3.generate_presigned_url("get_object", Params=params, ExpiresIn=300)}
     if command == "put":

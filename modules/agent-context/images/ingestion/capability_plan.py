@@ -40,7 +40,10 @@ def hash_source(snapshot: str) -> str:
 
 def run_selected(snapshot: str, plan: dict, tracker, producers: dict | None = None, checkpoint_for=None):
     """Run contract adapters without silently claiming absent S2/S6 implementations."""
-    producers = producers or {}
+    if producers is None:
+        from product_structure_producer import produce_structure
+
+        producers = {"structure": produce_structure}
     configuration = plan["configuration"]
     selected = configuration["capabilities"]
     limits = configuration["limits"]
