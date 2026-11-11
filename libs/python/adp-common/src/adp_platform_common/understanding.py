@@ -76,7 +76,7 @@ class L5UnderstandingAdmission(WireModel):
     schema_version: Literal[1] = 1
     contribution_id: str = Field(min_length=1)
     delegation_id: str | None = None
-    records: list[L5UnderstandingRecord] = Field(min_length=1, max_length=1000)
+    records: list[L5UnderstandingRecord] = Field(default_factory=list, max_length=1000)
 
     @model_validator(mode="after")
     def unique_records(self):

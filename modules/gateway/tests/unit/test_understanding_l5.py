@@ -83,6 +83,7 @@ async def test_l5_read_rechecks_native_authority_after_door_result(monkeypatch):
 
     from src import l5_consumer_authority
     from src.agentauth import door_identity, knowledge_service
+    from src.internal import l5_consumer_routes
     from src.knowledge import understanding_routes as routes
     from src.shared.identity import workspaces
 
@@ -106,10 +107,13 @@ async def test_l5_read_rechecks_native_authority_after_door_result(monkeypatch):
     forward = AsyncMock(return_value=Response('{"record_id":"item-one"}', media_type="application/json"))
     monkeypatch.setattr(knowledge_service, "forward_door", forward)
     monkeypatch.setattr(knowledge_service, "door_config", lambda: "https://door.example")
+    native = AsyncMock(return_value={"contribution_hash": "a" * 64})
+    monkeypatch.setattr(l5_consumer_routes, "human_consumer_request", native)
     gateway = SimpleNamespace(get=AsyncMock(return_value=object()))
     response = await routes.get_l5_understanding("product-one", "contribution-one", "item-one", gateway, actor)
     assert response.body == b'{"record_id":"item-one"}'
     assert current.await_count == 2
+    native.assert_awaited_once_with(actor, publication)
     key = storage_key(publication.payload["scope"], publication.payload["result_ref"], "product-context", "1.0")
     assert signed.call_args.kwargs["l5_source"] == {
         "record_key": key,
@@ -134,3 +138,9 @@ async def test_l5_read_rechecks_native_authority_after_door_result(monkeypatch):
     with pytest.raises(HTTPException) as stale:
         await routes.get_l5_understanding("product-one", "contribution-one", "item-one", gateway, actor)
     assert stale.value.status_code == 404
+    current.reset_mock(side_effect=True)
+    run.binding_generation = 2
+    native.side_effect = HTTPException(404, "native tombstone")
+    with pytest.raises(HTTPException) as tombstoned:
+        await routes.get_l5_understanding("product-one", "contribution-one", "item-one", gateway, actor)
+    assert tombstoned.value.status_code == 404

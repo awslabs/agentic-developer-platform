@@ -5,6 +5,7 @@ import uuid
 
 from adp_platform_common.l5_contributions.contract import canonical, digest, kind_of, storage_key
 from adp_platform_common.l5_contributions.engine import Consumer
+from adp_platform_common.l5_contributions.projection import summary_record
 from fastapi import HTTPException
 from sqlalchemy import text
 
@@ -60,6 +61,7 @@ async def admit(db, run, publication, body, tenant_id, product_id):
         raise deny()
     revision = result_ref["record_revision"]
     content_length = len(canonical(payload))
+    records = body.records or [summary_record(payload, receipt, key)]
     if (
         not isinstance(revision, str)
         or not revision
@@ -67,7 +69,7 @@ async def admit(db, run, publication, body, tenant_id, product_id):
         or run.binding_generation <= 0
         or not isinstance(run.configuration_revision, int)
         or run.configuration_revision <= 0
-        or not body.records
+        or not records
         or any(
             record.kind == "annotation"
             or record.native_ref.tenant_id != tenant_id
@@ -83,7 +85,7 @@ async def admit(db, run, publication, body, tenant_id, product_id):
                 or ref.end > content_length
                 for ref in record.evidence_refs
             )
-            for record in body.records
+            for record in records
         )
     ):
         raise HTTPException(422, "Invalid qualified L5 evidence")
@@ -126,7 +128,7 @@ async def admit(db, run, publication, body, tenant_id, product_id):
             .mappings()
             .all()
         )
-        expected = {record.record_id: record for record in body.records}
+        expected = {record.record_id: record for record in records}
         if (
             source["artifact_manifest"] != manifest
             or len(rows) != len(expected)
@@ -194,7 +196,7 @@ async def admit(db, run, publication, body, tenant_id, product_id):
             "manifest": json.dumps(manifest),
         },
     )
-    for record in body.records:
+    for record in records:
         await db.execute(
             text("""INSERT INTO understanding_records
             (publication_id, record_id, kind, record_revision, native_ref, payload, evidence_refs,

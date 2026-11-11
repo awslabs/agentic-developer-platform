@@ -101,7 +101,11 @@ jobs:
         with:
           python-version: '3.12'
           cache: 'pip'
-          cache-dependency-path: modules/agent-context/pyproject.toml
+          cache-dependency-path: |
+            modules/agent-context/pyproject.toml
+            modules/gateway/pyproject.toml
+            modules/L5-services/pyproject.toml
+            libs/python/adp-common/pyproject.toml
 
       - name: Install dependencies
         working-directory: modules/agent-context
@@ -117,7 +121,7 @@ jobs:
             opentelemetry-sdk opentelemetry-exporter-otlp \
             opentelemetry-sdk-extension-aws opentelemetry-propagator-aws-xray \
             'playwright==1.63.0'
-          pip install '../../libs/python/adp-common[l5-consumers]'
+          pip install -e '../gateway' -e '../L5-services' '../../libs/python/adp-common[l5-consumers]'
 
       - name: Install Chromium for ingestion security regression
         run: python -m playwright install --with-deps chromium

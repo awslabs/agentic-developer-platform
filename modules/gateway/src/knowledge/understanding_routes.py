@@ -6,7 +6,7 @@ import uuid
 from urllib.parse import quote
 
 from adp_platform_common.understanding import L5UnderstandingAdmission
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -26,6 +26,56 @@ class CorrectionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     expected_revision: int = Field(ge=1)
     value: dict = Field(min_length=1)
+
+
+@l5_router.get("/l5/{contribution_id}/service-read")
+async def get_l5_service_read(
+    product_id: str,
+    contribution_id: str,
+    response: Response,
+    gateway: AsyncSession = Depends(get_db),
+    actor: TokenContext = Depends(get_current_user),
+):
+    from src.internal.l5_consumer_routes import human_consumer_request
+    from src.knowledge.understanding_l5_reads import read_comparison
+
+    if actor.account_type != "human":
+        raise HTTPException(404, "L5 contribution not found")
+    await require_product_access(gateway, actor, product_id, lock=True)
+    result = await read_comparison(gateway, actor, product_id, contribution_id, publication_reader=human_consumer_request)
+    response.headers["Cache-Control"] = "no-store"
+    return result
+
+
+@l5_router.post("/l5/{contribution_id}/tasks/{task_id}/use")
+async def use_l5_for_later_task(
+    product_id: str,
+    contribution_id: str,
+    task_id: str,
+    request: Request,
+    response: Response,
+    gateway: AsyncSession = Depends(get_db),
+    actor: TokenContext = Depends(get_current_user),
+):
+    from src.internal.l5_consumer_routes import human_consumer_request
+    from src.knowledge.understanding_l5_reads import use_for_later_task
+    from src.l5_consumer_authority import denied
+
+    if actor.account_type != "human":
+        raise denied()
+    body = bytearray()
+    async for chunk in request.stream():
+        body.extend(chunk)
+        if len(body) > 2:
+            raise denied()
+    if bytes(body) not in {b"", b"{}"}:
+        raise denied()
+    await require_product_access(gateway, actor, product_id, lock=True)
+    result = await use_for_later_task(
+        gateway, actor, product_id, contribution_id, task_id, publication_reader=human_consumer_request, usage_writer=human_consumer_request
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return result
 
 
 @l5_router.post("/l5")
@@ -127,6 +177,9 @@ async def get_l5_understanding(
         != key
     ):
         raise HTTPException(404, "Understanding record not found")
+    from src.internal.l5_consumer_routes import human_consumer_request
+
+    await human_consumer_request(actor, active_publication)
     return response
 
 
