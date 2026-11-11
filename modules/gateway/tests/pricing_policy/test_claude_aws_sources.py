@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from pricing_policy.aws_sources import SourceValidationError
-from pricing_policy.claude_sources import parse_claude_pricing, source_digest
+from pricing_policy.claude_sources import TOKEN, parse_claude_pricing, source_digest
 from pricing_policy.policy import load_snapshot
 from pricing_policy.refresh import assemble_candidate
 
@@ -197,6 +197,51 @@ def test_provenance_hash_identifies_both_original_documents(snapshot):
     assert all(r.source_content_sha256 == expected for r in snapshot.rates if r.model_id.startswith("anthropic."))
     assert source_digest(b"page1", b"map") != source_digest(b"page2", b"map")
     assert source_digest(b"page1", b"map") != source_digest(b"page1", b"changed-map")
+
+
+def test_haiku55_rates_match_current_aws_widget_and_supported_endpoints():
+    snapshot = load_snapshot("2026-11-11.1")
+    templates = tuple(r for r in snapshot.rates if r.model_id == "anthropic.claude-haiku-5-5")
+    folder = Path(__file__).parent / "fixtures/aws/claude"
+    rows = parse_claude_pricing(
+        (folder / "haiku55-widgets.html").read_bytes(),
+        (folder / "haiku55-token-map.json").read_bytes(),
+        templates,
+        snapshot.models,
+        verified_at="2026-11-11T00:00:00Z",
+    )
+    assert len(rows) == 53
+    us = {r.geography: r for r in rows if r.region == "us-east-1"}
+    assert us["global_cris"].input_price_per_1k_tokens == Decimal("0.0001")
+    assert us["global_cris"].output_price_per_1k_tokens == Decimal("0.0005")
+    assert us["global_cris"].cache_read_price_per_1k_tokens == Decimal("0.00001")
+    assert us["global_cris"].cache_write_price_per_1k_tokens == Decimal("0.000125")
+    assert us["global_cris"].cache_write_1h_price_per_1k_tokens == Decimal("0.0002")
+    assert us["geo_cris"].input_price_per_1k_tokens == Decimal("0.00011")
+    assert us["geo_cris"].output_price_per_1k_tokens == Decimal("0.00055")
+    assert all(r.service_tier == "standard" for r in rows)
+    # Documented availability and published pricing agree for this model, so
+    # every card-listed variant is priced -- unlike Sonnet 5.5's two gaps.
+    assert {(r.region, r.geography) for r in rows} == {
+        (a["endpoint_region"], a["inference_mode"]) for a in snapshot.models["anthropic.claude-haiku-5-5"]["endpoint_availability"]
+    }
+
+
+def test_widget_token_set_segment_is_matched_but_not_captured():
+    """AWS renders newer models from a per-widget token set, not the shared one.
+
+    Haiku 5.5's rows carry `priceOf!bedrockfoundationmodels/<set-id>!<token>`
+    while every previously published model uses the shared
+    `bedrockfoundationmodels` set. The set is presentational -- prices resolve by
+    token against the region map either way -- so TOKEN matches any set id and
+    still captures only the token.
+    """
+    shared = "{priceOf!bedrockfoundationmodels/bedrockfoundationmodels!AbC-123_xyz}"
+    per_widget = "{priceOf!bedrockfoundationmodels/cHVibGljLzljYzM1NWVl!AbC-123_xyz}"
+    assert TOKEN.fullmatch(shared)[1] == "AbC-123_xyz"
+    assert TOKEN.fullmatch(per_widget)[1] == "AbC-123_xyz"
+    assert TOKEN.fullmatch("{priceOf!bedrockfoundationmodels/set!tok!opt}")[1] == "tok"
+    assert TOKEN.fullmatch("{priceOf!othersvc/set!tok}") is None
 
 
 def test_sonnet55_rates_match_current_aws_widget_and_supported_endpoints():

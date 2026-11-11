@@ -1,0 +1,1410 @@
+{
+  "manifest": {
+    "ETLIngestionTriggerDate": "2026-11-09T22:43:12Z",
+    "accessType": "publish",
+    "currencyCode": "USD",
+    "esIndex": "plc-bedrockfoundationmodels-usd-20261109224312",
+    "hawkFilePublicationDate": "2026-11-09T22:43:12Z",
+    "isMapped": "true",
+    "queryConfig": "public/152da646-98bc-5e54-b1b5-aa56ba0c8777/2",
+    "serviceId": "bedrockfoundationmodels",
+    "source": "bedrockfoundationmodels"
+  },
+  "regions": {
+    "AWS GovCloud (US)": {
+      "k-nRZ4yFfmIWH6x-FdT8Tx6gtrW9e2GUR83eSYOD-A0": {
+        "RegionlessRateCode": "k-nRZ4yFfmIWH6x-FdT8Tx6gtrW9e2GUR83eSYOD-A0",
+        "price": "0.0120000000",
+        "rateCode": "6325G7NH3Z5Q5Z2D.4799GE89SK.6YS6EN2CT7"
+      },
+      "kkEck2033r1bXM3ju6BWi9HHP4Oyg1ivGhwwwcLJqlU": {
+        "RegionlessRateCode": "kkEck2033r1bXM3ju6BWi9HHP4Oyg1ivGhwwwcLJqlU",
+        "price": "0.2400000000",
+        "rateCode": "23W2MZM388J6NQVH.4799GE89SK.6YS6EN2CT7"
+      },
+      "nInqEzmmgrbJeO9gpq7zNSf35R1Bwxer9RdITrTy0e8": {
+        "RegionlessRateCode": "nInqEzmmgrbJeO9gpq7zNSf35R1Bwxer9RdITrTy0e8",
+        "price": "0.1200000000",
+        "rateCode": "AQKPSKPESYM26Z9Z.4799GE89SK.6YS6EN2CT7"
+      },
+      "y5EpM2Ptdzv5cGRzpM0OuWUqNXov6GWRoeJM5aUvNwU": {
+        "RegionlessRateCode": "y5EpM2Ptdzv5cGRzpM0OuWUqNXov6GWRoeJM5aUvNwU",
+        "price": "0.6000000000",
+        "rateCode": "FQK8GHP749Z369HR.4799GE89SK.6YS6EN2CT7"
+      },
+      "ywFyZgdF5Q-sIF-S-7PJATmxKJi3fIVmRyXVF_GZUlg": {
+        "RegionlessRateCode": "ywFyZgdF5Q-sIF-S-7PJATmxKJi3fIVmRyXVF_GZUlg",
+        "price": "0.1500000000",
+        "rateCode": "97EG45EDYQMFFZMP.4799GE89SK.6YS6EN2CT7"
+      }
+    },
+    "AWS GovCloud (US-East)": {
+      "k-nRZ4yFfmIWH6x-FdT8Tx6gtrW9e2GUR83eSYOD-A0": {
+        "RegionlessRateCode": "k-nRZ4yFfmIWH6x-FdT8Tx6gtrW9e2GUR83eSYOD-A0",
+        "price": "0.0120000000",
+        "rateCode": "UAPGB6WZWQ6BPMBQ.4799GE89SK.6YS6EN2CT7"
+      },
+      "kkEck2033r1bXM3ju6BWi9HHP4Oyg1ivGhwwwcLJqlU": {
+        "RegionlessRateCode": "kkEck2033r1bXM3ju6BWi9HHP4Oyg1ivGhwwwcLJqlU",
+        "price": "0.2400000000",
+        "rateCode": "VAXUBTXDK4URDCSQ.4799GE89SK.6YS6EN2CT7"
+      },
+      "nInqEzmmgrbJeO9gpq7zNSf35R1Bwxer9RdITrTy0e8": {
+        "RegionlessRateCode": "nInqEzmmgrbJeO9gpq7zNSf35R1Bwxer9RdITrTy0e8",
+        "price": "0.1200000000",
+        "rateCode": "UHPRTBTH6JPUA7VS.4799GE89SK.6YS6EN2CT7"
+      },
+      "y5EpM2Ptdzv5cGRzpM0OuWUqNXov6GWRoeJM5aUvNwU": {
+        "RegionlessRateCode": "y5EpM2Ptdzv5cGRzpM0OuWUqNXov6GWRoeJM5aUvNwU",
+        "price": "0.6000000000",
+        "rateCode": "WY3CM3ARUCT6WDWM.4799GE89SK.6YS6EN2CT7"
+      },
+      "ywFyZgdF5Q-sIF-S-7PJATmxKJi3fIVmRyXVF_GZUlg": {
+        "RegionlessRateCode": "ywFyZgdF5Q-sIF-S-7PJATmxKJi3fIVmRyXVF_GZUlg",
+        "price": "0.1500000000",
+        "rateCode": "QXCG84A6NYP2JTAV.4799GE89SK.6YS6EN2CT7"
+      }
+    },
+    "Africa (Cape Town)": {
+      "2bcJ79h-w2CerDksFH0JNl9VQmoIN3-gyX-Vffw49Lc": {
+        "RegionlessRateCode": "2bcJ79h-w2CerDksFH0JNl9VQmoIN3-gyX-Vffw49Lc",
+        "price": "0.2000000000",
+        "rateCode": "J9T2TK9JUXBC3WS3.4799GE89SK.6YS6EN2CT7"
+      },
+      "BXV721RMuZmc_JgFGTpMhhACCCbetcw3Qz2JL4HC2R4": {
+        "RegionlessRateCode": "BXV721RMuZmc_JgFGTpMhhACCCbetcw3Qz2JL4HC2R4",
+        "price": "0.0100000000",
+        "rateCode": "5SG7SJW8X2SQ8URN.4799GE89SK.6YS6EN2CT7"
+      },
+      "qhL55owyKFPSIAIXRrCBB8K9_2NvErARydsFgn1M9Eg": {
+        "RegionlessRateCode": "qhL55owyKFPSIAIXRrCBB8K9_2NvErARydsFgn1M9Eg",
+        "price": "0.1250000000",
+        "rateCode": "KM4WCGYYVJQ6NPR2.4799GE89SK.6YS6EN2CT7"
+      },
+      "sK7dO7DzZWrueMcka4cotzToAt2QzDErJzlB_CuU8R8": {
+        "RegionlessRateCode": "sK7dO7DzZWrueMcka4cotzToAt2QzDErJzlB_CuU8R8",
+        "price": "0.5000000000",
+        "rateCode": "WGKHDRM34S7QSXCC.4799GE89SK.6YS6EN2CT7"
+      },
+      "ypAS0oaTBw6Y2_PIwl-J8piJw22NJFzJbGkHLoHa4p0": {
+        "RegionlessRateCode": "ypAS0oaTBw6Y2_PIwl-J8piJw22NJFzJbGkHLoHa4p0",
+        "price": "0.1000000000",
+        "rateCode": "RRHM5C8Q3EZYK7UD.4799GE89SK.6YS6EN2CT7"
+      }
+    },
+    "Asia Pacific (Hyderabad)": {
+      "2bcJ79h-w2CerDksFH0JNl9VQmoIN3-gyX-Vffw49Lc": {
+        "RegionlessRateCode": "2bcJ79h-w2CerDksFH0JNl9VQmoIN3-gyX-Vffw49Lc",
+        "price": "0.2000000000",
+        "rateCode": "69MKYKWUASHB7FYN.4799GE89SK.6YS6EN2CT7"
+      },
+      "BXV721RMuZmc_JgFGTpMhhACCCbetcw3Qz2JL4HC2R4": {
+        "RegionlessRateCode": "BXV721RMuZmc_JgFGTpMhhACCCbetcw3Qz2JL4HC2R4",
+        "price": "0.0100000000",
+        "rateCode": "2WCG7ZN9YHUBJ897.4799GE89SK.6YS6EN2CT7"
+      },
+      "qhL55owyKFPSIAIXRrCBB8K9_2NvErARydsFgn1M9Eg": {
+        "RegionlessRateCode": "qhL55owyKFPSIAIXRrCBB8K9_2NvErARydsFgn1M9Eg",
+        "price": "0.1250000000",
+        "rateCode": "F593B3ZBA46FR9QE.4799GE89SK.6YS6EN2CT7"
+      },
+      "sK7dO7DzZWrueMcka4cotzToAt2QzDErJzlB_CuU8R8": {
+        "RegionlessRateCode": "sK7dO7DzZWrueMcka4cotzToAt2QzDErJzlB_CuU8R8",
+        "price": "0.5000000000",
+        "rateCode": "KBPTRSMWAQZ6NTP4.4799GE89SK.6YS6EN2CT7"
+      },
+      "ypAS0oaTBw6Y2_PIwl-J8piJw22NJFzJbGkHLoHa4p0": {
+        "RegionlessRateCode": "ypAS0oaTBw6Y2_PIwl-J8piJw22NJFzJbGkHLoHa4p0",
+        "price": "0.1000000000",
+        "rateCode": "E8QMB5AME9CG4E4P.4799GE89SK.6YS6EN2CT7"
+      }
+    },
+    "Asia Pacific (Jakarta)": {
+      "2bcJ79h-w2CerDksFH0JNl9VQmoIN3-gyX-Vffw49Lc": {
+        "RegionlessRateCode": "2bcJ79h-w2CerDksFH0JNl9VQmoIN3-gyX-Vffw49Lc",
+        "price": "0.2000000000",
+        "rateCode": "ASSA5X6H6NW6Y864.4799GE89SK.6YS6EN2CT7"
+      },
+      "BXV721RMuZmc_JgFGTpMhhACCCbetcw3Qz2JL4HC2R4": {
+        "RegionlessRateCode": "BXV721RMuZmc_JgFGTpMhhACCCbetcw3Qz2JL4HC2R4",
+        "price": "0.0100000000",
+        "rateCode": "YC67JVU5VPUPUSK5.4799GE89SK.6YS6EN2CT7"
+      },
+      "qhL55owyKFPSIAIXRrCBB8K9_2NvErARydsFgn1M9Eg": {
+        "RegionlessRateCode": "qhL55owyKFPSIAIXRrCBB8K9_2NvErARydsFgn1M9Eg",
+        "price": "0.1250000000",
+        "rateCode": "X28BSUWYQAEP9KTB.4799GE89SK.6YS6EN2CT7"
+      },
+      "sK7dO7DzZWrueMcka4cotzToAt2QzDErJzlB_CuU8R8": {
+        "RegionlessRateCode": "sK7dO7DzZWrueMcka4cotzToAt2QzDErJzlB_CuU8R8",
+        "price": "0.5000000000",
+        "rateCode": "85QG74XU9Q25HF73.4799GE89SK.6YS6EN2CT7"
+      },
+      "ypAS0oaTBw6Y2_PIwl-J8piJw22NJFzJbGkHLoHa4p0": {
+        "RegionlessRateCode": "ypAS0oaTBw6Y2_PIwl-J8piJw22NJFzJbGkHLoHa4p0",
+        "price": "0.1000000000",
+        "rateCode": "8YTVCFCK8Q3YMDKF.4799GE89SK.6YS6EN2CT7"
+      }
+    },
+    "Asia Pacific (Malaysia)": {
+      "2bcJ79h-w2CerDksFH0JNl9VQmoIN3-gyX-Vffw49Lc": {
+        "RegionlessRateCode": "2bcJ79h-w2CerDksFH0JNl9VQmoIN3-gyX-Vffw49Lc",
+        "price": "0.2000000000",
+        "rateCode": "P9AZZN2RDERS2NBK.4799GE89SK.6YS6EN2CT7"
+      },
+      "BXV721RMuZmc_JgFGTpMhhACCCbetcw3Qz2JL4HC2R4": {
+        "RegionlessRateCode": "BXV721RMuZmc_JgFGTpMhhACCCbetcw3Qz2JL4HC2R4",
+        "price": "0.0100000000",
+        "rateCode": "2Q6JP95UYXCARGC4.4799GE89SK.6YS6EN2CT7"
+      },
+      "qhL55owyKFPSIAIXRrCBB8K9_2NvErARydsFgn1M9Eg": {
+        "RegionlessRateCode": "qhL55owyKFPSIAIXRrCBB8K9_2NvErARydsFgn1M9Eg",
+        "price": "0.1250000000",
+        "rateCode": "G9HRTBNMJXJJ6URC.4799GE89SK.6YS6EN2CT7"
+      },
+      "sK7dO7DzZWrueMcka4cotzToAt2QzDErJzlB_CuU8R8": {
+        "RegionlessRateCode": "sK7dO7DzZWrueMcka4cotzToAt2QzDErJzlB_CuU8R8",
+        "price": "0.5000000000",
+        "rateCode": "C37TA4SAG29P2U6H.4799GE89SK.6YS6EN2CT7"
+      },
+      "ypAS0oaTBw6Y2_PIwl-J8piJw22NJFzJbGkHLoHa4p0": {
+        "RegionlessRateCode": "ypAS0oaTBw6Y2_PIwl-J8piJw22NJFzJbGkHLoHa4p0",
+        "price": "0.1000000000",
+        "rateCode": "SXB3MMMJ995443BX.4799GE89SK.6YS6EN2CT7"
+      }
+    },
+    "Asia Pacific (Melbourne)": {
+      "2bcJ79h-w2CerDksFH0JNl9VQmoIN3-gyX-Vffw49Lc": {
+        "RegionlessRateCode": "2bcJ79h-w2CerDksFH0JNl9VQmoIN3-gyX-Vffw49Lc",
+        "price": "0.2000000000",
+        "rateCode": "6Z9M2C59KAC3KDKV.4799GE89SK.6YS6EN2CT7"
+      },
+      "BXV721RMuZmc_JgFGTpMhhACCCbetcw3Qz2JL4HC2R4": {
+        "RegionlessRateCode": "BXV721RMuZmc_JgFGTpMhhACCCbetcw3Qz2JL4HC2R4",
+        "price": "0.0100000000",
+        "rateCode": "P968TQH4EVBGH2G7.4799GE89SK.6YS6EN2CT7"
+      },
+      "k-nRZ4yFfmIWH6x-FdT8Tx6gtrW9e2GUR83eSYOD-A0": {
+        "RegionlessRateCode": "k-nRZ4yFfmIWH6x-FdT8Tx6gtrW9e2GUR83eSYOD-A0",
+        "price": "0.0110000000",
+        "rateCode": "M9TQY89GA5EFP2RK.4799GE89SK.6YS6EN2CT7"
+      },
+      "kkEck2033r1bXM3ju6BWi9HHP4Oyg1ivGhwwwcLJqlU": {
+        "RegionlessRateCode": "kkEck2033r1bXM3ju6BWi9HHP4Oyg1ivGhwwwcLJqlU",
+        "price": "0.2200000000",
+        "rateCode": "S4D69XYHGYBQTMAM.4799GE89SK.6YS6EN2CT7"
+      },
+      "nInqEzmmgrbJeO9gpq7zNSf35R1Bwxer9RdITrTy0e8": {
+        "RegionlessRateCode": "nInqEzmmgrbJeO9gpq7zNSf35R1Bwxer9RdITrTy0e8",
+        "price": "0.1100000000",
+        "rateCode": "A6EE73ZQF7B37Z82.4799GE89SK.6YS6EN2CT7"
+      },
+      "qhL55owyKFPSIAIXRrCBB8K9_2NvErARydsFgn1M9Eg": {
+        "RegionlessRateCode": "qhL55owyKFPSIAIXRrCBB8K9_2NvErARydsFgn1M9Eg",
+        "price": "0.1250000000",
+        "rateCode": "6PMQYPX66TNMEF34.4799GE89SK.6YS6EN2CT7"
+      },
+      "sK7dO7DzZWrueMcka4cotzToAt2QzDErJzlB_CuU8R8": {
+        "RegionlessRateCode": "sK7dO7DzZWrueMcka4cotzToAt2QzDErJzlB_CuU8R8",
+        "price": "0.5000000000",
+        "rateCode": "A5YE8D9U8K9TGY5B.4799GE89SK.6YS6EN2CT7"
+      },
+      "y5EpM2Ptdzv5cGRzpM0OuWUqNXov6GWRoeJM5aUvNwU": {
+        "RegionlessRateCode": "y5EpM2Ptdzv5cGRzpM0OuWUqNXov6GWRoeJM5aUvNwU",
+        "price": "0.5500000000",
+        "rateCode": "N2WPM49KCB3Y8PR7.4799GE89SK.6YS6EN2CT7"
+      },
+      "ypAS0oaTBw6Y2_PIwl-J8piJw22NJFzJbGkHLoHa4p0": {
+        "RegionlessRateCode": "ypAS0oaTBw6Y2_PIwl-J8piJw22NJFzJbGkHLoHa4p0",
+        "price": "0.1000000000",
+        "rateCode": "78G5PYNGJEQ4NZQG.4799GE89SK.6YS6EN2CT7"
+      },
+      "ywFyZgdF5Q-sIF-S-7PJATmxKJi3fIVmRyXVF_GZUlg": {
+        "RegionlessRateCode": "ywFyZgdF5Q-sIF-S-7PJATmxKJi3fIVmRyXVF_GZUlg",
+        "price": "0.1375000000",
+        "rateCode": "7E37HW7NPQAZE44J.4799GE89SK.6YS6EN2CT7"
+      }
+    },
+    "Asia Pacific (Mumbai)": {
+      "2bcJ79h-w2CerDksFH0JNl9VQmoIN3-gyX-Vffw49Lc": {
+        "RegionlessRateCode": "2bcJ79h-w2CerDksFH0JNl9VQmoIN3-gyX-Vffw49Lc",
+        "price": "0.2000000000",
+        "rateCode": "ADQUTA3DVUUD4E73.4799GE89SK.6YS6EN2CT7"
+      },
+      "BXV721RMuZmc_JgFGTpMhhACCCbetcw3Qz2JL4HC2R4": {
+        "RegionlessRateCode": "BXV721RMuZmc_JgFGTpMhhACCCbetcw3Qz2JL4HC2R4",
+        "price": "0.0100000000",
+        "rateCode": "VWPDVC9MMVQNGSQH.4799GE89SK.6YS6EN2CT7"
+      },
+      "qhL55owyKFPSIAIXRrCBB8K9_2NvErARydsFgn1M9Eg": {
+        "RegionlessRateCode": "qhL55owyKFPSIAIXRrCBB8K9_2NvErARydsFgn1M9Eg",
+        "price": "0.1250000000",
+        "rateCode": "9MJ4ZWH9VKKK4KK6.4799GE89SK.6YS6EN2CT7"
+      },
+      "sK7dO7DzZWrueMcka4cotzToAt2QzDErJzlB_CuU8R8": {
+        "RegionlessRateCode": "sK7dO7DzZWrueMcka4cotzToAt2QzDErJzlB_CuU8R8",
+        "price": "0.5000000000",
+        "rateCode": "KK63R7HVYNCENGAN.4799GE89SK.6YS6EN2CT7"
+      },
+      "ypAS0oaTBw6Y2_PIwl-J8piJw22NJFzJbGkHLoHa4p0": {
+        "RegionlessRateCode": "ypAS0oaTBw6Y2_PIwl-J8piJw22NJFzJbGkHLoHa4p0",
+        "price": "0.1000000000",
+        "rateCode": "EH53MDN3C3QCPR9Q.4799GE89SK.6YS6EN2CT7"
+      }
+    },
+    "Asia Pacific (New Zealand)": {
+      "2bcJ79h-w2CerDksFH0JNl9VQmoIN3-gyX-Vffw49Lc": {
+        "RegionlessRateCode": "2bcJ79h-w2CerDksFH0JNl9VQmoIN3-gyX-Vffw49Lc",
+        "price": "0.2000000000",
+        "rateCode": "KVWTAGJNWW5M3PVU.4799GE89SK.6YS6EN2CT7"
+      },
+      "BXV721RMuZmc_JgFGTpMhhACCCbetcw3Qz2JL4HC2R4": {
+        "RegionlessRateCode": "BXV721RMuZmc_JgFGTpMhhACCCbetcw3Qz2JL4HC2R4",
+        "price": "0.0100000000",
+        "rateCode": "FCJ6F7Q6MB57UZQR.4799GE89SK.6YS6EN2CT7"
+      },
+      "qhL55owyKFPSIAIXRrCBB8K9_2NvErARydsFgn1M9Eg": {
+        "RegionlessRateCode": "qhL55owyKFPSIAIXRrCBB8K9_2NvErARydsFgn1M9Eg",
+        "price": "0.1250000000",
+        "rateCode": "RGQMDYD3RG7UE4GD.4799GE89SK.6YS6EN2CT7"
+      },
+      "sK7dO7DzZWrueMcka4cotzToAt2QzDErJzlB_CuU8R8": {
+        "RegionlessRateCode": "sK7dO7DzZWrueMcka4cotzToAt2QzDErJzlB_CuU8R8",
+        "price": "0.5000000000",
+        "rateCode": "5DUFGGVF4NJGX2PC.4799GE89SK.6YS6EN2CT7"
+      },
+      "ypAS0oaTBw6Y2_PIwl-J8piJw22NJFzJbGkHLoHa4p0": {
+        "RegionlessRateCode": "ypAS0oaTBw6Y2_PIwl-J8piJw22NJFzJbGkHLoHa4p0",
+        "price": "0.1000000000",
+        "rateCode": "VGN4RP8M5YY38KA7.4799GE89SK.6YS6EN2CT7"
+      }
+    },
+    "Asia Pacific (Osaka)": {
+      "2bcJ79h-w2CerDksFH0JNl9VQmoIN3-gyX-Vffw49Lc": {
+        "RegionlessRateCode": "2bcJ79h-w2CerDksFH0JNl9VQmoIN3-gyX-Vffw49Lc",
+        "price": "0.2000000000",
+        "rateCode": "9GTZR5NHKAHPCVPU.4799GE89SK.6YS6EN2CT7"
+      },
+      "BXV721RMuZmc_JgFGTpMhhACCCbetcw3Qz2JL4HC2R4": {
+        "RegionlessRateCode": "BXV721RMuZmc_JgFGTpMhhACCCbetcw3Qz2JL4HC2R4",
+        "price": "0.0100000000",
+        "rateCode": "A6HMGTKH4KDTS59H.4799GE89SK.6YS6EN2CT7"
+      },
+      "k-nRZ4yFfmIWH6x-FdT8Tx6gtrW9e2GUR83eSYOD-A0": {
+        "RegionlessRateCode": "k-nRZ4yFfmIWH6x-FdT8Tx6gtrW9e2GUR83eSYOD-A0",
+        "price": "0.0110000000",
+        "rateCode": "3W3GA2TNT7WSA76W.4799GE89SK.6YS6EN2CT7"
+      },
+      "kkEck2033r1bXM3ju6BWi9HHP4Oyg1ivGhwwwcLJqlU": {
+        "RegionlessRateCode": "kkEck2033r1bXM3ju6BWi9HHP4Oyg1ivGhwwwcLJqlU",
+        "price": "0.2200000000",
+        "rateCode": "3SDEQHRQG3M4BGVS.4799GE89SK.6YS6EN2CT7"
+      },
+      "nInqEzmmgrbJeO9gpq7zNSf35R1Bwxer9RdITrTy0e8": {
+        "RegionlessRateCode": "nInqEzmmgrbJeO9gpq7zNSf35R1Bwxer9RdITrTy0e8",
+        "price": "0.1100000000",
+        "rateCode": "2GYPMX8KX7TUYN2Z.4799GE89SK.6YS6EN2CT7"
+      },
+      "qhL55owyKFPSIAIXRrCBB8K9_2NvErARydsFgn1M9Eg": {
+        "RegionlessRateCode": "qhL55owyKFPSIAIXRrCBB8K9_2NvErARydsFgn1M9Eg",
+        "price": "0.1250000000",
+        "rateCode": "X6WVZ75JCNHJV9XN.4799GE89SK.6YS6EN2CT7"
+      },
+      "sK7dO7DzZWrueMcka4cotzToAt2QzDErJzlB_CuU8R8": {
+        "RegionlessRateCode": "sK7dO7DzZWrueMcka4cotzToAt2QzDErJzlB_CuU8R8",
+        "price": "0.5000000000",
+        "rateCode": "KAP6528BBDFF6CQB.4799GE89SK.6YS6EN2CT7"
+      },
+      "y5EpM2Ptdzv5cGRzpM0OuWUqNXov6GWRoeJM5aUvNwU": {
+        "RegionlessRateCode": "y5EpM2Ptdzv5cGRzpM0OuWUqNXov6GWRoeJM5aUvNwU",
+        "price": "0.5500000000",
+        "rateCode": "S8FUWH75JG5HCPKX.4799GE89SK.6YS6EN2CT7"
+      },
+      "ypAS0oaTBw6Y2_PIwl-J8piJw22NJFzJbGkHLoHa4p0": {
+        "RegionlessRateCode": "ypAS0oaTBw6Y2_PIwl-J8piJw22NJFzJbGkHLoHa4p0",
+        "price": "0.1000000000",
+        "rateCode": "VTH32URMQA9Z5BYQ.4799GE89SK.6YS6EN2CT7"
+      },
+      "ywFyZgdF5Q-sIF-S-7PJATmxKJi3fIVmRyXVF_GZUlg": {
+        "RegionlessRateCode": "ywFyZgdF5Q-sIF-S-7PJATmxKJi3fIVmRyXVF_GZUlg",
+        "price": "0.1375000000",
+        "rateCode": "DE2AKKFXNFUT5RPU.4799GE89SK.6YS6EN2CT7"
+      }
+    },
+    "Asia Pacific (Seoul)": {
+      "2bcJ79h-w2CerDksFH0JNl9VQmoIN3-gyX-Vffw49Lc": {
+        "RegionlessRateCode": "2bcJ79h-w2CerDksFH0JNl9VQmoIN3-gyX-Vffw49Lc",
+        "price": "0.2000000000",
+        "rateCode": "EZ683N3Z3D42B6BB.4799GE89SK.6YS6EN2CT7"
+      },
+      "BXV721RMuZmc_JgFGTpMhhACCCbetcw3Qz2JL4HC2R4": {
+        "RegionlessRateCode": "BXV721RMuZmc_JgFGTpMhhACCCbetcw3Qz2JL4HC2R4",
+        "price": "0.0100000000",
+        "rateCode": "B2UZMKWU35VXHB6P.4799GE89SK.6YS6EN2CT7"
+      },
+      "qhL55owyKFPSIAIXRrCBB8K9_2NvErARydsFgn1M9Eg": {
+        "RegionlessRateCode": "qhL55owyKFPSIAIXRrCBB8K9_2NvErARydsFgn1M9Eg",
+        "price": "0.1250000000",
+        "rateCode": "NT9HFHRTX96PH4JN.4799GE89SK.6YS6EN2CT7"
+      },
+      "sK7dO7DzZWrueMcka4cotzToAt2QzDErJzlB_CuU8R8": {
+        "RegionlessRateCode": "sK7dO7DzZWrueMcka4cotzToAt2QzDErJzlB_CuU8R8",
+        "price": "0.5000000000",
+        "rateCode": "HU2URPXYWYXVXJW8.4799GE89SK.6YS6EN2CT7"
+      },
+      "ypAS0oaTBw6Y2_PIwl-J8piJw22NJFzJbGkHLoHa4p0": {
+        "RegionlessRateCode": "ypAS0oaTBw6Y2_PIwl-J8piJw22NJFzJbGkHLoHa4p0",
+        "price": "0.1000000000",
+        "rateCode": "CXE5WCR6TNJ3WV7E.4799GE89SK.6YS6EN2CT7"
+      }
+    },
+    "Asia Pacific (Singapore)": {
+      "2bcJ79h-w2CerDksFH0JNl9VQmoIN3-gyX-Vffw49Lc": {
+        "RegionlessRateCode": "2bcJ79h-w2CerDksFH0JNl9VQmoIN3-gyX-Vffw49Lc",
+        "price": "0.2000000000",
+        "rateCode": "SJHGPQV49BAKWPKJ.4799GE89SK.6YS6EN2CT7"
+      },
+      "BXV721RMuZmc_JgFGTpMhhACCCbetcw3Qz2JL4HC2R4": {
+        "RegionlessRateCode": "BXV721RMuZmc_JgFGTpMhhACCCbetcw3Qz2JL4HC2R4",
+        "price": "0.0100000000",
+        "rateCode": "YHCGASZRA975GT8M.4799GE89SK.6YS6EN2CT7"
+      },
+      "qhL55owyKFPSIAIXRrCBB8K9_2NvErARydsFgn1M9Eg": {
+        "RegionlessRateCode": "qhL55owyKFPSIAIXRrCBB8K9_2NvErARydsFgn1M9Eg",
+        "price": "0.1250000000",
+        "rateCode": "4329BTJ9WCVM874A.4799GE89SK.6YS6EN2CT7"
+      },
+      "sK7dO7DzZWrueMcka4cotzToAt2QzDErJzlB_CuU8R8": {
+        "RegionlessRateCode": "sK7dO7DzZWrueMcka4cotzToAt2QzDErJzlB_CuU8R8",
+        "price": "0.5000000000",
+        "rateCode": "58YZ69WTV49A9DVA.4799GE89SK.6YS6EN2CT7"
+      },
+      "ypAS0oaTBw6Y2_PIwl-J8piJw22NJFzJbGkHLoHa4p0": {
+        "RegionlessRateCode": "ypAS0oaTBw6Y2_PIwl-J8piJw22NJFzJbGkHLoHa4p0",
+        "price": "0.1000000000",
+        "rateCode": "82DP2ZQEH38W5NDX.4799GE89SK.6YS6EN2CT7"
+      }
+    },
+    "Asia Pacific (Sydney)": {
+      "2bcJ79h-w2CerDksFH0JNl9VQmoIN3-gyX-Vffw49Lc": {
+        "RegionlessRateCode": "2bcJ79h-w2CerDksFH0JNl9VQmoIN3-gyX-Vffw49Lc",
+        "price": "0.2000000000",
+        "rateCode": "VERJBATHQ4KUXHXU.4799GE89SK.6YS6EN2CT7"
+      },
+      "BXV721RMuZmc_JgFGTpMhhACCCbetcw3Qz2JL4HC2R4": {
+        "RegionlessRateCode": "BXV721RMuZmc_JgFGTpMhhACCCbetcw3Qz2JL4HC2R4",
+        "price": "0.0100000000",
+        "rateCode": "K68UMHJAZJ9THMGA.4799GE89SK.6YS6EN2CT7"
+      },
+      "k-nRZ4yFfmIWH6x-FdT8Tx6gtrW9e2GUR83eSYOD-A0": {
+        "RegionlessRateCode": "k-nRZ4yFfmIWH6x-FdT8Tx6gtrW9e2GUR83eSYOD-A0",
+        "price": "0.0110000000",
+        "rateCode": "TM32B8ZWUQN8HBMX.4799GE89SK.6YS6EN2CT7"
+      },
+      "kkEck2033r1bXM3ju6BWi9HHP4Oyg1ivGhwwwcLJqlU": {
+        "RegionlessRateCode": "kkEck2033r1bXM3ju6BWi9HHP4Oyg1ivGhwwwcLJqlU",
+        "price": "0.2200000000",
+        "rateCode": "R8Z3B9A9PHZQNSK4.4799GE89SK.6YS6EN2CT7"
+      },
+      "nInqEzmmgrbJeO9gpq7zNSf35R1Bwxer9RdITrTy0e8": {
+        "RegionlessRateCode": "nInqEzmmgrbJeO9gpq7zNSf35R1Bwxer9RdITrTy0e8",
+        "price": "0.1100000000",
+        "rateCode": "EGJXGD7A2DRKPJQS.4799GE89SK.6YS6EN2CT7"
+      },
+      "qhL55owyKFPSIAIXRrCBB8K9_2NvErARydsFgn1M9Eg": {
+        "RegionlessRateCode": "qhL55owyKFPSIAIXRrCBB8K9_2NvErARydsFgn1M9Eg",
+        "price": "0.1250000000",
+        "rateCode": "8VZ55HQR874KH8AK.4799GE89SK.6YS6EN2CT7"
+      },
+      "sK7dO7DzZWrueMcka4cotzToAt2QzDErJzlB_CuU8R8": {
+        "RegionlessRateCode": "sK7dO7DzZWrueMcka4cotzToAt2QzDErJzlB_CuU8R8",
+        "price": "0.5000000000",
+        "rateCode": "HH375X3D6KYGDZ85.4799GE89SK.6YS6EN2CT7"
+      },
+      "y5EpM2Ptdzv5cGRzpM0OuWUqNXov6GWRoeJM5aUvNwU": {
+        "RegionlessRateCode": "y5EpM2Ptdzv5cGRzpM0OuWUqNXov6GWRoeJM5aUvNwU",
+        "price": "0.5500000000",
+        "rateCode": "BD4FY7BEFKHCMJRE.4799GE89SK.6YS6EN2CT7"
+      },
+      "ypAS0oaTBw6Y2_PIwl-J8piJw22NJFzJbGkHLoHa4p0": {
+        "RegionlessRateCode": "ypAS0oaTBw6Y2_PIwl-J8piJw22NJFzJbGkHLoHa4p0",
+        "price": "0.1000000000",
+        "rateCode": "8FPDTFKSPNS5W9UD.4799GE89SK.6YS6EN2CT7"
+      },
+      "ywFyZgdF5Q-sIF-S-7PJATmxKJi3fIVmRyXVF_GZUlg": {
+        "RegionlessRateCode": "ywFyZgdF5Q-sIF-S-7PJATmxKJi3fIVmRyXVF_GZUlg",
+        "price": "0.1375000000",
+        "rateCode": "BBPZRRCY43ZT75CT.4799GE89SK.6YS6EN2CT7"
+      }
+    },
+    "Asia Pacific (Taipei)": {
+      "2bcJ79h-w2CerDksFH0JNl9VQmoIN3-gyX-Vffw49Lc": {
+        "RegionlessRateCode": "2bcJ79h-w2CerDksFH0JNl9VQmoIN3-gyX-Vffw49Lc",
+        "price": "0.2000000000",
+        "rateCode": "PGM4MZZR9QNGS42Q.4799GE89SK.6YS6EN2CT7"
+      },
+      "BXV721RMuZmc_JgFGTpMhhACCCbetcw3Qz2JL4HC2R4": {
+        "RegionlessRateCode": "BXV721RMuZmc_JgFGTpMhhACCCbetcw3Qz2JL4HC2R4",
+        "price": "0.0100000000",
+        "rateCode": "F8DYU5CTXY87AVWT.4799GE89SK.6YS6EN2CT7"
+      },
+      "qhL55owyKFPSIAIXRrCBB8K9_2NvErARydsFgn1M9Eg": {
+        "RegionlessRateCode": "qhL55owyKFPSIAIXRrCBB8K9_2NvErARydsFgn1M9Eg",
+        "price": "0.1250000000",
+        "rateCode": "FGGCMYJECZD55SDQ.4799GE89SK.6YS6EN2CT7"
+      },
+      "sK7dO7DzZWrueMcka4cotzToAt2QzDErJzlB_CuU8R8": {
+        "RegionlessRateCode": "sK7dO7DzZWrueMcka4cotzToAt2QzDErJzlB_CuU8R8",
+        "price": "0.5000000000",
+        "rateCode": "UTHSWTUZJQ8YMGFN.4799GE89SK.6YS6EN2CT7"
+      },
+      "ypAS0oaTBw6Y2_PIwl-J8piJw22NJFzJbGkHLoHa4p0": {
+        "RegionlessRateCode": "ypAS0oaTBw6Y2_PIwl-J8piJw22NJFzJbGkHLoHa4p0",
+        "price": "0.1000000000",
+        "rateCode": "8JVX6M7EDTXBSDQ4.4799GE89SK.6YS6EN2CT7"
+      }
+    },
+    "Asia Pacific (Thailand)": {
+      "2bcJ79h-w2CerDksFH0JNl9VQmoIN3-gyX-Vffw49Lc": {
+        "RegionlessRateCode": "2bcJ79h-w2CerDksFH0JNl9VQmoIN3-gyX-Vffw49Lc",
+        "price": "0.2000000000",
+        "rateCode": "9AZVEZ2EKAQ2E44S.4799GE89SK.6YS6EN2CT7"
+      },
+      "BXV721RMuZmc_JgFGTpMhhACCCbetcw3Qz2JL4HC2R4": {
+        "RegionlessRateCode": "BXV721RMuZmc_JgFGTpMhhACCCbetcw3Qz2JL4HC2R4",
+        "price": "0.0100000000",
+        "rateCode": "278VK9WXTW2VRN5U.4799GE89SK.6YS6EN2CT7"
+      },
+      "qhL55owyKFPSIAIXRrCBB8K9_2NvErARydsFgn1M9Eg": {
+        "RegionlessRateCode": "qhL55owyKFPSIAIXRrCBB8K9_2NvErARydsFgn1M9Eg",
+        "price": "0.1250000000",
+        "rateCode": "HMG6R2JR6PXVZ6A6.4799GE89SK.6YS6EN2CT7"
+      },
+      "sK7dO7DzZWrueMcka4cotzToAt2QzDErJzlB_CuU8R8": {
+        "RegionlessRateCode": "sK7dO7DzZWrueMcka4cotzToAt2QzDErJzlB_CuU8R8",
+        "price": "0.5000000000",
+        "rateCode": "R2HDY9TG828KJF56.4799GE89SK.6YS6EN2CT7"
+      },
+      "ypAS0oaTBw6Y2_PIwl-J8piJw22NJFzJbGkHLoHa4p0": {
+        "RegionlessRateCode": "ypAS0oaTBw6Y2_PIwl-J8piJw22NJFzJbGkHLoHa4p0",
+        "price": "0.1000000000",
+        "rateCode": "RVCQ9B2EE2QZZPEV.4799GE89SK.6YS6EN2CT7"
+      }
+    },
+    "Asia Pacific (Tokyo)": {
+      "2bcJ79h-w2CerDksFH0JNl9VQmoIN3-gyX-Vffw49Lc": {
+        "RegionlessRateCode": "2bcJ79h-w2CerDksFH0JNl9VQmoIN3-gyX-Vffw49Lc",
+        "price": "0.2000000000",
+        "rateCode": "EGVWV8ZXHY3MN2NG.4799GE89SK.6YS6EN2CT7"
+      },
+      "BXV721RMuZmc_JgFGTpMhhACCCbetcw3Qz2JL4HC2R4": {
+        "RegionlessRateCode": "BXV721RMuZmc_JgFGTpMhhACCCbetcw3Qz2JL4HC2R4",
+        "price": "0.0100000000",
+        "rateCode": "NCKU88T6PWS8P86Z.4799GE89SK.6YS6EN2CT7"
+      },
+      "k-nRZ4yFfmIWH6x-FdT8Tx6gtrW9e2GUR83eSYOD-A0": {
+        "RegionlessRateCode": "k-nRZ4yFfmIWH6x-FdT8Tx6gtrW9e2GUR83eSYOD-A0",
+        "price": "0.0110000000",
+        "rateCode": "XJMCDKRKSYBK8HYV.4799GE89SK.6YS6EN2CT7"
+      },
+      "kkEck2033r1bXM3ju6BWi9HHP4Oyg1ivGhwwwcLJqlU": {
+        "RegionlessRateCode": "kkEck2033r1bXM3ju6BWi9HHP4Oyg1ivGhwwwcLJqlU",
+        "price": "0.2200000000",
+        "rateCode": "4K8HHU85KKQ8DXU6.4799GE89SK.6YS6EN2CT7"
+      },
+      "nInqEzmmgrbJeO9gpq7zNSf35R1Bwxer9RdITrTy0e8": {
+        "RegionlessRateCode": "nInqEzmmgrbJeO9gpq7zNSf35R1Bwxer9RdITrTy0e8",
+        "price": "0.1100000000",
+        "rateCode": "9D2S94N3SHXNXPD2.4799GE89SK.6YS6EN2CT7"
+      },
+      "qhL55owyKFPSIAIXRrCBB8K9_2NvErARydsFgn1M9Eg": {
+        "RegionlessRateCode": "qhL55owyKFPSIAIXRrCBB8K9_2NvErARydsFgn1M9Eg",
+        "price": "0.1250000000",
+        "rateCode": "EYPX98YSXPMRFV7X.4799GE89SK.6YS6EN2CT7"
+      },
+      "sK7dO7DzZWrueMcka4cotzToAt2QzDErJzlB_CuU8R8": {
+        "RegionlessRateCode": "sK7dO7DzZWrueMcka4cotzToAt2QzDErJzlB_CuU8R8",
+        "price": "0.5000000000",
+        "rateCode": "6GHZ84S83CUQRM27.4799GE89SK.6YS6EN2CT7"
+      },
+      "y5EpM2Ptdzv5cGRzpM0OuWUqNXov6GWRoeJM5aUvNwU": {
+        "RegionlessRateCode": "y5EpM2Ptdzv5cGRzpM0OuWUqNXov6GWRoeJM5aUvNwU",
+        "price": "0.5500000000",
+        "rateCode": "PYU9RNCMEN6TQS67.4799GE89SK.6YS6EN2CT7"
+      },
+      "ypAS0oaTBw6Y2_PIwl-J8piJw22NJFzJbGkHLoHa4p0": {
+        "RegionlessRateCode": "ypAS0oaTBw6Y2_PIwl-J8piJw22NJFzJbGkHLoHa4p0",
+        "price": "0.1000000000",
+        "rateCode": "35VCGA6QHVQG7P7U.4799GE89SK.6YS6EN2CT7"
+      },
+      "ywFyZgdF5Q-sIF-S-7PJATmxKJi3fIVmRyXVF_GZUlg": {
+        "RegionlessRateCode": "ywFyZgdF5Q-sIF-S-7PJATmxKJi3fIVmRyXVF_GZUlg",
+        "price": "0.1375000000",
+        "rateCode": "GJ73AA4WDAP82K24.4799GE89SK.6YS6EN2CT7"
+      }
+    },
+    "Canada (Central)": {
+      "2bcJ79h-w2CerDksFH0JNl9VQmoIN3-gyX-Vffw49Lc": {
+        "RegionlessRateCode": "2bcJ79h-w2CerDksFH0JNl9VQmoIN3-gyX-Vffw49Lc",
+        "price": "0.2000000000",
+        "rateCode": "9QBSVV9XZV6SVFKE.4799GE89SK.6YS6EN2CT7"
+      },
+      "BXV721RMuZmc_JgFGTpMhhACCCbetcw3Qz2JL4HC2R4": {
+        "RegionlessRateCode": "BXV721RMuZmc_JgFGTpMhhACCCbetcw3Qz2JL4HC2R4",
+        "price": "0.0100000000",
+        "rateCode": "B7EBTPQNNHUAAWUD.4799GE89SK.6YS6EN2CT7"
+      },
+      "k-nRZ4yFfmIWH6x-FdT8Tx6gtrW9e2GUR83eSYOD-A0": {
+        "RegionlessRateCode": "k-nRZ4yFfmIWH6x-FdT8Tx6gtrW9e2GUR83eSYOD-A0",
+        "price": "0.0110000000",
+        "rateCode": "JT9PMAFZE98YV3RU.4799GE89SK.6YS6EN2CT7"
+      },
+      "kkEck2033r1bXM3ju6BWi9HHP4Oyg1ivGhwwwcLJqlU": {
+        "RegionlessRateCode": "kkEck2033r1bXM3ju6BWi9HHP4Oyg1ivGhwwwcLJqlU",
+        "price": "0.2200000000",
+        "rateCode": "ZN2XFQ4HPY7ZB6NB.4799GE89SK.6YS6EN2CT7"
+      },
+      "nInqEzmmgrbJeO9gpq7zNSf35R1Bwxer9RdITrTy0e8": {
+        "RegionlessRateCode": "nInqEzmmgrbJeO9gpq7zNSf35R1Bwxer9RdITrTy0e8",
+        "price": "0.1100000000",
+        "rateCode": "K92HKN46NFA6PD7T.4799GE89SK.6YS6EN2CT7"
+      },
+      "qhL55owyKFPSIAIXRrCBB8K9_2NvErARydsFgn1M9Eg": {
+        "RegionlessRateCode": "qhL55owyKFPSIAIXRrCBB8K9_2NvErARydsFgn1M9Eg",
+        "price": "0.1250000000",
+        "rateCode": "2JWH32EDFWA5QT3K.4799GE89SK.6YS6EN2CT7"
+      },
+      "sK7dO7DzZWrueMcka4cotzToAt2QzDErJzlB_CuU8R8": {
+        "RegionlessRateCode": "sK7dO7DzZWrueMcka4cotzToAt2QzDErJzlB_CuU8R8",
+        "price": "0.5000000000",
+        "rateCode": "2ENFUJDTDHYN97U4.4799GE89SK.6YS6EN2CT7"
+      },
+      "y5EpM2Ptdzv5cGRzpM0OuWUqNXov6GWRoeJM5aUvNwU": {
+        "RegionlessRateCode": "y5EpM2Ptdzv5cGRzpM0OuWUqNXov6GWRoeJM5aUvNwU",
+        "price": "0.5500000000",
+        "rateCode": "PCZDEFSGQN42G57P.4799GE89SK.6YS6EN2CT7"
+      },
+      "ypAS0oaTBw6Y2_PIwl-J8piJw22NJFzJbGkHLoHa4p0": {
+        "RegionlessRateCode": "ypAS0oaTBw6Y2_PIwl-J8piJw22NJFzJbGkHLoHa4p0",
+        "price": "0.1000000000",
+        "rateCode": "3A2JMTH3UC9UF2ET.4799GE89SK.6YS6EN2CT7"
+      },
+      "ywFyZgdF5Q-sIF-S-7PJATmxKJi3fIVmRyXVF_GZUlg": {
+        "RegionlessRateCode": "ywFyZgdF5Q-sIF-S-7PJATmxKJi3fIVmRyXVF_GZUlg",
+        "price": "0.1375000000",
+        "rateCode": "EQYWXB969D2Q6EPJ.4799GE89SK.6YS6EN2CT7"
+      }
+    },
+    "Canada West (Calgary)": {
+      "2bcJ79h-w2CerDksFH0JNl9VQmoIN3-gyX-Vffw49Lc": {
+        "RegionlessRateCode": "2bcJ79h-w2CerDksFH0JNl9VQmoIN3-gyX-Vffw49Lc",
+        "price": "0.2000000000",
+        "rateCode": "S594V29EJAXZ57PP.4799GE89SK.6YS6EN2CT7"
+      },
+      "BXV721RMuZmc_JgFGTpMhhACCCbetcw3Qz2JL4HC2R4": {
+        "RegionlessRateCode": "BXV721RMuZmc_JgFGTpMhhACCCbetcw3Qz2JL4HC2R4",
+        "price": "0.0100000000",
+        "rateCode": "V48P7JNZVD9HDA4Z.4799GE89SK.6YS6EN2CT7"
+      },
+      "k-nRZ4yFfmIWH6x-FdT8Tx6gtrW9e2GUR83eSYOD-A0": {
+        "RegionlessRateCode": "k-nRZ4yFfmIWH6x-FdT8Tx6gtrW9e2GUR83eSYOD-A0",
+        "price": "0.0110000000",
+        "rateCode": "3GND4PZSAR8AHSWN.4799GE89SK.6YS6EN2CT7"
+      },
+      "kkEck2033r1bXM3ju6BWi9HHP4Oyg1ivGhwwwcLJqlU": {
+        "RegionlessRateCode": "kkEck2033r1bXM3ju6BWi9HHP4Oyg1ivGhwwwcLJqlU",
+        "price": "0.2200000000",
+        "rateCode": "MMZA5CDVA6R5JGBK.4799GE89SK.6YS6EN2CT7"
+      },
+      "nInqEzmmgrbJeO9gpq7zNSf35R1Bwxer9RdITrTy0e8": {
+        "RegionlessRateCode": "nInqEzmmgrbJeO9gpq7zNSf35R1Bwxer9RdITrTy0e8",
+        "price": "0.1100000000",
+        "rateCode": "KMWWHKEXEKWRNYEY.4799GE89SK.6YS6EN2CT7"
+      },
+      "qhL55owyKFPSIAIXRrCBB8K9_2NvErARydsFgn1M9Eg": {
+        "RegionlessRateCode": "qhL55owyKFPSIAIXRrCBB8K9_2NvErARydsFgn1M9Eg",
+        "price": "0.1250000000",
+        "rateCode": "4BXU2B96TDFQB27Y.4799GE89SK.6YS6EN2CT7"
+      },
+      "sK7dO7DzZWrueMcka4cotzToAt2QzDErJzlB_CuU8R8": {
+        "RegionlessRateCode": "sK7dO7DzZWrueMcka4cotzToAt2QzDErJzlB_CuU8R8",
+        "price": "0.5000000000",
+        "rateCode": "FVK4JEPMP97P2MDH.4799GE89SK.6YS6EN2CT7"
+      },
+      "y5EpM2Ptdzv5cGRzpM0OuWUqNXov6GWRoeJM5aUvNwU": {
+        "RegionlessRateCode": "y5EpM2Ptdzv5cGRzpM0OuWUqNXov6GWRoeJM5aUvNwU",
+        "price": "0.5500000000",
+        "rateCode": "FX8SSRBNUZVGGSH8.4799GE89SK.6YS6EN2CT7"
+      },
+      "ypAS0oaTBw6Y2_PIwl-J8piJw22NJFzJbGkHLoHa4p0": {
+        "RegionlessRateCode": "ypAS0oaTBw6Y2_PIwl-J8piJw22NJFzJbGkHLoHa4p0",
+        "price": "0.1000000000",
+        "rateCode": "MVHJQXZ3JNRX24CD.4799GE89SK.6YS6EN2CT7"
+      },
+      "ywFyZgdF5Q-sIF-S-7PJATmxKJi3fIVmRyXVF_GZUlg": {
+        "RegionlessRateCode": "ywFyZgdF5Q-sIF-S-7PJATmxKJi3fIVmRyXVF_GZUlg",
+        "price": "0.1375000000",
+        "rateCode": "B6Z3VR8VZSJB9895.4799GE89SK.6YS6EN2CT7"
+      }
+    },
+    "EU (Frankfurt)": {
+      "2bcJ79h-w2CerDksFH0JNl9VQmoIN3-gyX-Vffw49Lc": {
+        "RegionlessRateCode": "2bcJ79h-w2CerDksFH0JNl9VQmoIN3-gyX-Vffw49Lc",
+        "price": "0.2000000000",
+        "rateCode": "ASSTRV49SWGVF3YQ.4799GE89SK.6YS6EN2CT7"
+      },
+      "BXV721RMuZmc_JgFGTpMhhACCCbetcw3Qz2JL4HC2R4": {
+        "RegionlessRateCode": "BXV721RMuZmc_JgFGTpMhhACCCbetcw3Qz2JL4HC2R4",
+        "price": "0.0100000000",
+        "rateCode": "R5YG2NM7KF3SABYM.4799GE89SK.6YS6EN2CT7"
+      },
+      "k-nRZ4yFfmIWH6x-FdT8Tx6gtrW9e2GUR83eSYOD-A0": {
+        "RegionlessRateCode": "k-nRZ4yFfmIWH6x-FdT8Tx6gtrW9e2GUR83eSYOD-A0",
+        "price": "0.0110000000",
+        "rateCode": "BM8HN6XN7UKECNFE.4799GE89SK.6YS6EN2CT7"
+      },
+      "kkEck2033r1bXM3ju6BWi9HHP4Oyg1ivGhwwwcLJqlU": {
+        "RegionlessRateCode": "kkEck2033r1bXM3ju6BWi9HHP4Oyg1ivGhwwwcLJqlU",
+        "price": "0.2200000000",
+        "rateCode": "D64JM7BXH2KBHDHY.4799GE89SK.6YS6EN2CT7"
+      },
+      "nInqEzmmgrbJeO9gpq7zNSf35R1Bwxer9RdITrTy0e8": {
+        "RegionlessRateCode": "nInqEzmmgrbJeO9gpq7zNSf35R1Bwxer9RdITrTy0e8",
+        "price": "0.1100000000",
+        "rateCode": "RDGFG9RRYZ4T3V4X.4799GE89SK.6YS6EN2CT7"
+      },
+      "qhL55owyKFPSIAIXRrCBB8K9_2NvErARydsFgn1M9Eg": {
+        "RegionlessRateCode": "qhL55owyKFPSIAIXRrCBB8K9_2NvErARydsFgn1M9Eg",
+        "price": "0.1250000000",
+        "rateCode": "XSKZ39FPBSVM3ERF.4799GE89SK.6YS6EN2CT7"
+      },
+      "sK7dO7DzZWrueMcka4cotzToAt2QzDErJzlB_CuU8R8": {
+        "RegionlessRateCode": "sK7dO7DzZWrueMcka4cotzToAt2QzDErJzlB_CuU8R8",
+        "price": "0.5000000000",
+        "rateCode": "MEF9UQ5GZ9AT76UF.4799GE89SK.6YS6EN2CT7"
+      },
+      "y5EpM2Ptdzv5cGRzpM0OuWUqNXov6GWRoeJM5aUvNwU": {
+        "RegionlessRateCode": "y5EpM2Ptdzv5cGRzpM0OuWUqNXov6GWRoeJM5aUvNwU",
+        "price": "0.5500000000",
+        "rateCode": "XD3PZ8UU5KXARG9B.4799GE89SK.6YS6EN2CT7"
+      },
+      "ypAS0oaTBw6Y2_PIwl-J8piJw22NJFzJbGkHLoHa4p0": {
+        "RegionlessRateCode": "ypAS0oaTBw6Y2_PIwl-J8piJw22NJFzJbGkHLoHa4p0",
+        "price": "0.1000000000",
+        "rateCode": "P4EDZ5X3WVH5ZEKC.4799GE89SK.6YS6EN2CT7"
+      },
+      "ywFyZgdF5Q-sIF-S-7PJATmxKJi3fIVmRyXVF_GZUlg": {
+        "RegionlessRateCode": "ywFyZgdF5Q-sIF-S-7PJATmxKJi3fIVmRyXVF_GZUlg",
+        "price": "0.1375000000",
+        "rateCode": "EMAK2K83DYC5UBV8.4799GE89SK.6YS6EN2CT7"
+      }
+    },
+    "EU (Ireland)": {
+      "2bcJ79h-w2CerDksFH0JNl9VQmoIN3-gyX-Vffw49Lc": {
+        "RegionlessRateCode": "2bcJ79h-w2CerDksFH0JNl9VQmoIN3-gyX-Vffw49Lc",
+        "price": "0.2000000000",
+        "rateCode": "9B5ANEV4C8R2PVNP.4799GE89SK.6YS6EN2CT7"
+      },
+      "BXV721RMuZmc_JgFGTpMhhACCCbetcw3Qz2JL4HC2R4": {
+        "RegionlessRateCode": "BXV721RMuZmc_JgFGTpMhhACCCbetcw3Qz2JL4HC2R4",
+        "price": "0.0100000000",
+        "rateCode": "PTVF74SDGW99HEYD.4799GE89SK.6YS6EN2CT7"
+      },
+      "k-nRZ4yFfmIWH6x-FdT8Tx6gtrW9e2GUR83eSYOD-A0": {
+        "RegionlessRateCode": "k-nRZ4yFfmIWH6x-FdT8Tx6gtrW9e2GUR83eSYOD-A0",
+        "price": "0.0110000000",
+        "rateCode": "DXH9BP4CGKEVNV7U.4799GE89SK.6YS6EN2CT7"
+      },
+      "kkEck2033r1bXM3ju6BWi9HHP4Oyg1ivGhwwwcLJqlU": {
+        "RegionlessRateCode": "kkEck2033r1bXM3ju6BWi9HHP4Oyg1ivGhwwwcLJqlU",
+        "price": "0.2200000000",
+        "rateCode": "4XCXGRHCZF3ATY2K.4799GE89SK.6YS6EN2CT7"
+      },
+      "nInqEzmmgrbJeO9gpq7zNSf35R1Bwxer9RdITrTy0e8": {
+        "RegionlessRateCode": "nInqEzmmgrbJeO9gpq7zNSf35R1Bwxer9RdITrTy0e8",
+        "price": "0.1100000000",
+        "rateCode": "NRWGNU8ME4VSEFMW.4799GE89SK.6YS6EN2CT7"
+      },
+      "qhL55owyKFPSIAIXRrCBB8K9_2NvErARydsFgn1M9Eg": {
+        "RegionlessRateCode": "qhL55owyKFPSIAIXRrCBB8K9_2NvErARydsFgn1M9Eg",
+        "price": "0.1250000000",
+        "rateCode": "QGAJCQMDCP3SAHU4.4799GE89SK.6YS6EN2CT7"
+      },
+      "sK7dO7DzZWrueMcka4cotzToAt2QzDErJzlB_CuU8R8": {
+        "RegionlessRateCode": "sK7dO7DzZWrueMcka4cotzToAt2QzDErJzlB_CuU8R8",
+        "price": "0.5000000000",
+        "rateCode": "3TA858K5FYVJCA6J.4799GE89SK.6YS6EN2CT7"
+      },
+      "y5EpM2Ptdzv5cGRzpM0OuWUqNXov6GWRoeJM5aUvNwU": {
+        "RegionlessRateCode": "y5EpM2Ptdzv5cGRzpM0OuWUqNXov6GWRoeJM5aUvNwU",
+        "price": "0.5500000000",
+        "rateCode": "287M6PHVAAGBW8KX.4799GE89SK.6YS6EN2CT7"
+      },
+      "ypAS0oaTBw6Y2_PIwl-J8piJw22NJFzJbGkHLoHa4p0": {
+        "RegionlessRateCode": "ypAS0oaTBw6Y2_PIwl-J8piJw22NJFzJbGkHLoHa4p0",
+        "price": "0.1000000000",
+        "rateCode": "63XKE769BF6N2M3U.4799GE89SK.6YS6EN2CT7"
+      },
+      "ywFyZgdF5Q-sIF-S-7PJATmxKJi3fIVmRyXVF_GZUlg": {
+        "RegionlessRateCode": "ywFyZgdF5Q-sIF-S-7PJATmxKJi3fIVmRyXVF_GZUlg",
+        "price": "0.1375000000",
+        "rateCode": "XBDSG8C33GBURM9K.4799GE89SK.6YS6EN2CT7"
+      }
+    },
+    "EU (London)": {
+      "2bcJ79h-w2CerDksFH0JNl9VQmoIN3-gyX-Vffw49Lc": {
+        "RegionlessRateCode": "2bcJ79h-w2CerDksFH0JNl9VQmoIN3-gyX-Vffw49Lc",
+        "price": "0.2000000000",
+        "rateCode": "FZU9SUZZMRNEWGBG.4799GE89SK.6YS6EN2CT7"
+      },
+      "BXV721RMuZmc_JgFGTpMhhACCCbetcw3Qz2JL4HC2R4": {
+        "RegionlessRateCode": "BXV721RMuZmc_JgFGTpMhhACCCbetcw3Qz2JL4HC2R4",
+        "price": "0.0100000000",
+        "rateCode": "AKAURRXK5KFSPNN6.4799GE89SK.6YS6EN2CT7"
+      },
+      "k-nRZ4yFfmIWH6x-FdT8Tx6gtrW9e2GUR83eSYOD-A0": {
+        "RegionlessRateCode": "k-nRZ4yFfmIWH6x-FdT8Tx6gtrW9e2GUR83eSYOD-A0",
+        "price": "0.0110000000",
+        "rateCode": "R6U4QRCBWFEMQ3GK.4799GE89SK.6YS6EN2CT7"
+      },
+      "kkEck2033r1bXM3ju6BWi9HHP4Oyg1ivGhwwwcLJqlU": {
+        "RegionlessRateCode": "kkEck2033r1bXM3ju6BWi9HHP4Oyg1ivGhwwwcLJqlU",
+        "price": "0.2200000000",
+        "rateCode": "VNVYE9KWEY2XTM8H.4799GE89SK.6YS6EN2CT7"
+      },
+      "nInqEzmmgrbJeO9gpq7zNSf35R1Bwxer9RdITrTy0e8": {
+        "RegionlessRateCode": "nInqEzmmgrbJeO9gpq7zNSf35R1Bwxer9RdITrTy0e8",
+        "price": "0.1100000000",
+        "rateCode": "5EZX22P73JWTT3NR.4799GE89SK.6YS6EN2CT7"
+      },
+      "qhL55owyKFPSIAIXRrCBB8K9_2NvErARydsFgn1M9Eg": {
+        "RegionlessRateCode": "qhL55owyKFPSIAIXRrCBB8K9_2NvErARydsFgn1M9Eg",
+        "price": "0.1250000000",
+        "rateCode": "FQBGNTKKYWRFSRAQ.4799GE89SK.6YS6EN2CT7"
+      },
+      "sK7dO7DzZWrueMcka4cotzToAt2QzDErJzlB_CuU8R8": {
+        "RegionlessRateCode": "sK7dO7DzZWrueMcka4cotzToAt2QzDErJzlB_CuU8R8",
+        "price": "0.5000000000",
+        "rateCode": "B3HN4HGXNTUHH2MC.4799GE89SK.6YS6EN2CT7"
+      },
+      "y5EpM2Ptdzv5cGRzpM0OuWUqNXov6GWRoeJM5aUvNwU": {
+        "RegionlessRateCode": "y5EpM2Ptdzv5cGRzpM0OuWUqNXov6GWRoeJM5aUvNwU",
+        "price": "0.5500000000",
+        "rateCode": "D7YFZ26R67DYN5TC.4799GE89SK.6YS6EN2CT7"
+      },
+      "ypAS0oaTBw6Y2_PIwl-J8piJw22NJFzJbGkHLoHa4p0": {
+        "RegionlessRateCode": "ypAS0oaTBw6Y2_PIwl-J8piJw22NJFzJbGkHLoHa4p0",
+        "price": "0.1000000000",
+        "rateCode": "SUH7WS424EH7HEBN.4799GE89SK.6YS6EN2CT7"
+      },
+      "ywFyZgdF5Q-sIF-S-7PJATmxKJi3fIVmRyXVF_GZUlg": {
+        "RegionlessRateCode": "ywFyZgdF5Q-sIF-S-7PJATmxKJi3fIVmRyXVF_GZUlg",
+        "price": "0.1375000000",
+        "rateCode": "EQVSW4PMVTEMKHQ6.4799GE89SK.6YS6EN2CT7"
+      }
+    },
+    "EU (Milan)": {
+      "2bcJ79h-w2CerDksFH0JNl9VQmoIN3-gyX-Vffw49Lc": {
+        "RegionlessRateCode": "2bcJ79h-w2CerDksFH0JNl9VQmoIN3-gyX-Vffw49Lc",
+        "price": "0.2000000000",
+        "rateCode": "MKW84YM255NPWDA6.4799GE89SK.6YS6EN2CT7"
+      },
+      "BXV721RMuZmc_JgFGTpMhhACCCbetcw3Qz2JL4HC2R4": {
+        "RegionlessRateCode": "BXV721RMuZmc_JgFGTpMhhACCCbetcw3Qz2JL4HC2R4",
+        "price": "0.0100000000",
+        "rateCode": "V2RHNEQ26B533ZHJ.4799GE89SK.6YS6EN2CT7"
+      },
+      "k-nRZ4yFfmIWH6x-FdT8Tx6gtrW9e2GUR83eSYOD-A0": {
+        "RegionlessRateCode": "k-nRZ4yFfmIWH6x-FdT8Tx6gtrW9e2GUR83eSYOD-A0",
+        "price": "0.0110000000",
+        "rateCode": "WESCFZNBV32TBSCS.4799GE89SK.6YS6EN2CT7"
+      },
+      "kkEck2033r1bXM3ju6BWi9HHP4Oyg1ivGhwwwcLJqlU": {
+        "RegionlessRateCode": "kkEck2033r1bXM3ju6BWi9HHP4Oyg1ivGhwwwcLJqlU",
+        "price": "0.2200000000",
+        "rateCode": "3FDGXTJTH8SGTHVQ.4799GE89SK.6YS6EN2CT7"
+      },
+      "nInqEzmmgrbJeO9gpq7zNSf35R1Bwxer9RdITrTy0e8": {
+        "RegionlessRateCode": "nInqEzmmgrbJeO9gpq7zNSf35R1Bwxer9RdITrTy0e8",
+        "price": "0.1100000000",
+        "rateCode": "C7FRGSQ42SPPDTNV.4799GE89SK.6YS6EN2CT7"
+      },
+      "qhL55owyKFPSIAIXRrCBB8K9_2NvErARydsFgn1M9Eg": {
+        "RegionlessRateCode": "qhL55owyKFPSIAIXRrCBB8K9_2NvErARydsFgn1M9Eg",
+        "price": "0.1250000000",
+        "rateCode": "D23X4VVAX5BABG86.4799GE89SK.6YS6EN2CT7"
+      },
+      "sK7dO7DzZWrueMcka4cotzToAt2QzDErJzlB_CuU8R8": {
+        "RegionlessRateCode": "sK7dO7DzZWrueMcka4cotzToAt2QzDErJzlB_CuU8R8",
+        "price": "0.5000000000",
+        "rateCode": "5Z4DXGJWD5ETRDZW.4799GE89SK.6YS6EN2CT7"
+      },
+      "y5EpM2Ptdzv5cGRzpM0OuWUqNXov6GWRoeJM5aUvNwU": {
+        "RegionlessRateCode": "y5EpM2Ptdzv5cGRzpM0OuWUqNXov6GWRoeJM5aUvNwU",
+        "price": "0.5500000000",
+        "rateCode": "E9FFTMYCP8KMYHJG.4799GE89SK.6YS6EN2CT7"
+      },
+      "ypAS0oaTBw6Y2_PIwl-J8piJw22NJFzJbGkHLoHa4p0": {
+        "RegionlessRateCode": "ypAS0oaTBw6Y2_PIwl-J8piJw22NJFzJbGkHLoHa4p0",
+        "price": "0.1000000000",
+        "rateCode": "9WWGK8DA8J37FW43.4799GE89SK.6YS6EN2CT7"
+      },
+      "ywFyZgdF5Q-sIF-S-7PJATmxKJi3fIVmRyXVF_GZUlg": {
+        "RegionlessRateCode": "ywFyZgdF5Q-sIF-S-7PJATmxKJi3fIVmRyXVF_GZUlg",
+        "price": "0.1375000000",
+        "rateCode": "Y4FUVG6WC54UJ9F9.4799GE89SK.6YS6EN2CT7"
+      }
+    },
+    "EU (Paris)": {
+      "2bcJ79h-w2CerDksFH0JNl9VQmoIN3-gyX-Vffw49Lc": {
+        "RegionlessRateCode": "2bcJ79h-w2CerDksFH0JNl9VQmoIN3-gyX-Vffw49Lc",
+        "price": "0.2000000000",
+        "rateCode": "HB2CJQAJNPG2W2WQ.4799GE89SK.6YS6EN2CT7"
+      },
+      "BXV721RMuZmc_JgFGTpMhhACCCbetcw3Qz2JL4HC2R4": {
+        "RegionlessRateCode": "BXV721RMuZmc_JgFGTpMhhACCCbetcw3Qz2JL4HC2R4",
+        "price": "0.0100000000",
+        "rateCode": "EJAKWX3BWHUPMC9U.4799GE89SK.6YS6EN2CT7"
+      },
+      "k-nRZ4yFfmIWH6x-FdT8Tx6gtrW9e2GUR83eSYOD-A0": {
+        "RegionlessRateCode": "k-nRZ4yFfmIWH6x-FdT8Tx6gtrW9e2GUR83eSYOD-A0",
+        "price": "0.0110000000",
+        "rateCode": "8KAWFJJW2RZSAEWZ.4799GE89SK.6YS6EN2CT7"
+      },
+      "kkEck2033r1bXM3ju6BWi9HHP4Oyg1ivGhwwwcLJqlU": {
+        "RegionlessRateCode": "kkEck2033r1bXM3ju6BWi9HHP4Oyg1ivGhwwwcLJqlU",
+        "price": "0.2200000000",
+        "rateCode": "V8RD8EQ9ATPPM592.4799GE89SK.6YS6EN2CT7"
+      },
+      "nInqEzmmgrbJeO9gpq7zNSf35R1Bwxer9RdITrTy0e8": {
+        "RegionlessRateCode": "nInqEzmmgrbJeO9gpq7zNSf35R1Bwxer9RdITrTy0e8",
+        "price": "0.1100000000",
+        "rateCode": "NHCWSFX42BYYMYPC.4799GE89SK.6YS6EN2CT7"
+      },
+      "qhL55owyKFPSIAIXRrCBB8K9_2NvErARydsFgn1M9Eg": {
+        "RegionlessRateCode": "qhL55owyKFPSIAIXRrCBB8K9_2NvErARydsFgn1M9Eg",
+        "price": "0.1250000000",
+        "rateCode": "TGWR8TGUDE8CU9UN.4799GE89SK.6YS6EN2CT7"
+      },
+      "sK7dO7DzZWrueMcka4cotzToAt2QzDErJzlB_CuU8R8": {
+        "RegionlessRateCode": "sK7dO7DzZWrueMcka4cotzToAt2QzDErJzlB_CuU8R8",
+        "price": "0.5000000000",
+        "rateCode": "VAFBBJX689N4PZN3.4799GE89SK.6YS6EN2CT7"
+      },
+      "y5EpM2Ptdzv5cGRzpM0OuWUqNXov6GWRoeJM5aUvNwU": {
+        "RegionlessRateCode": "y5EpM2Ptdzv5cGRzpM0OuWUqNXov6GWRoeJM5aUvNwU",
+        "price": "0.5500000000",
+        "rateCode": "DGQ5R7232MVA2G65.4799GE89SK.6YS6EN2CT7"
+      },
+      "ypAS0oaTBw6Y2_PIwl-J8piJw22NJFzJbGkHLoHa4p0": {
+        "RegionlessRateCode": "ypAS0oaTBw6Y2_PIwl-J8piJw22NJFzJbGkHLoHa4p0",
+        "price": "0.1000000000",
+        "rateCode": "5PFS6SYW2PYX53HW.4799GE89SK.6YS6EN2CT7"
+      },
+      "ywFyZgdF5Q-sIF-S-7PJATmxKJi3fIVmRyXVF_GZUlg": {
+        "RegionlessRateCode": "ywFyZgdF5Q-sIF-S-7PJATmxKJi3fIVmRyXVF_GZUlg",
+        "price": "0.1375000000",
+        "rateCode": "T7HME3FA8U2S8M7U.4799GE89SK.6YS6EN2CT7"
+      }
+    },
+    "EU (Spain)": {
+      "2bcJ79h-w2CerDksFH0JNl9VQmoIN3-gyX-Vffw49Lc": {
+        "RegionlessRateCode": "2bcJ79h-w2CerDksFH0JNl9VQmoIN3-gyX-Vffw49Lc",
+        "price": "0.2000000000",
+        "rateCode": "9EWE264XS8UNK33V.4799GE89SK.6YS6EN2CT7"
+      },
+      "BXV721RMuZmc_JgFGTpMhhACCCbetcw3Qz2JL4HC2R4": {
+        "RegionlessRateCode": "BXV721RMuZmc_JgFGTpMhhACCCbetcw3Qz2JL4HC2R4",
+        "price": "0.0100000000",
+        "rateCode": "UWAWJU4X8ZZGMTD4.4799GE89SK.6YS6EN2CT7"
+      },
+      "k-nRZ4yFfmIWH6x-FdT8Tx6gtrW9e2GUR83eSYOD-A0": {
+        "RegionlessRateCode": "k-nRZ4yFfmIWH6x-FdT8Tx6gtrW9e2GUR83eSYOD-A0",
+        "price": "0.0110000000",
+        "rateCode": "K579EZBYR3AR68PS.4799GE89SK.6YS6EN2CT7"
+      },
+      "kkEck2033r1bXM3ju6BWi9HHP4Oyg1ivGhwwwcLJqlU": {
+        "RegionlessRateCode": "kkEck2033r1bXM3ju6BWi9HHP4Oyg1ivGhwwwcLJqlU",
+        "price": "0.2200000000",
+        "rateCode": "6Z6QV5R557SJJV4J.4799GE89SK.6YS6EN2CT7"
+      },
+      "nInqEzmmgrbJeO9gpq7zNSf35R1Bwxer9RdITrTy0e8": {
+        "RegionlessRateCode": "nInqEzmmgrbJeO9gpq7zNSf35R1Bwxer9RdITrTy0e8",
+        "price": "0.1100000000",
+        "rateCode": "MQT73VKAE98F7YMW.4799GE89SK.6YS6EN2CT7"
+      },
+      "qhL55owyKFPSIAIXRrCBB8K9_2NvErARydsFgn1M9Eg": {
+        "RegionlessRateCode": "qhL55owyKFPSIAIXRrCBB8K9_2NvErARydsFgn1M9Eg",
+        "price": "0.1250000000",
+        "rateCode": "N9PX3U5CX49G8832.4799GE89SK.6YS6EN2CT7"
+      },
+      "sK7dO7DzZWrueMcka4cotzToAt2QzDErJzlB_CuU8R8": {
+        "RegionlessRateCode": "sK7dO7DzZWrueMcka4cotzToAt2QzDErJzlB_CuU8R8",
+        "price": "0.5000000000",
+        "rateCode": "8XJMFCK83JYNJKD9.4799GE89SK.6YS6EN2CT7"
+      },
+      "y5EpM2Ptdzv5cGRzpM0OuWUqNXov6GWRoeJM5aUvNwU": {
+        "RegionlessRateCode": "y5EpM2Ptdzv5cGRzpM0OuWUqNXov6GWRoeJM5aUvNwU",
+        "price": "0.5500000000",
+        "rateCode": "2XANGD4C3GYGZF59.4799GE89SK.6YS6EN2CT7"
+      },
+      "ypAS0oaTBw6Y2_PIwl-J8piJw22NJFzJbGkHLoHa4p0": {
+        "RegionlessRateCode": "ypAS0oaTBw6Y2_PIwl-J8piJw22NJFzJbGkHLoHa4p0",
+        "price": "0.1000000000",
+        "rateCode": "4B9Y82R6Y9F9QBTP.4799GE89SK.6YS6EN2CT7"
+      },
+      "ywFyZgdF5Q-sIF-S-7PJATmxKJi3fIVmRyXVF_GZUlg": {
+        "RegionlessRateCode": "ywFyZgdF5Q-sIF-S-7PJATmxKJi3fIVmRyXVF_GZUlg",
+        "price": "0.1375000000",
+        "rateCode": "AUJPQJ9RAGMWBPYS.4799GE89SK.6YS6EN2CT7"
+      }
+    },
+    "EU (Stockholm)": {
+      "2bcJ79h-w2CerDksFH0JNl9VQmoIN3-gyX-Vffw49Lc": {
+        "RegionlessRateCode": "2bcJ79h-w2CerDksFH0JNl9VQmoIN3-gyX-Vffw49Lc",
+        "price": "0.2000000000",
+        "rateCode": "P8M9QEPZRSJQJ8EE.4799GE89SK.6YS6EN2CT7"
+      },
+      "BXV721RMuZmc_JgFGTpMhhACCCbetcw3Qz2JL4HC2R4": {
+        "RegionlessRateCode": "BXV721RMuZmc_JgFGTpMhhACCCbetcw3Qz2JL4HC2R4",
+        "price": "0.0100000000",
+        "rateCode": "8U5RKCMXBVXWN537.4799GE89SK.6YS6EN2CT7"
+      },
+      "k-nRZ4yFfmIWH6x-FdT8Tx6gtrW9e2GUR83eSYOD-A0": {
+        "RegionlessRateCode": "k-nRZ4yFfmIWH6x-FdT8Tx6gtrW9e2GUR83eSYOD-A0",
+        "price": "0.0110000000",
+        "rateCode": "QBWQUKFPH2ZSHXDJ.4799GE89SK.6YS6EN2CT7"
+      },
+      "kkEck2033r1bXM3ju6BWi9HHP4Oyg1ivGhwwwcLJqlU": {
+        "RegionlessRateCode": "kkEck2033r1bXM3ju6BWi9HHP4Oyg1ivGhwwwcLJqlU",
+        "price": "0.2200000000",
+        "rateCode": "VA629P7KZGCFF6DN.4799GE89SK.6YS6EN2CT7"
+      },
+      "nInqEzmmgrbJeO9gpq7zNSf35R1Bwxer9RdITrTy0e8": {
+        "RegionlessRateCode": "nInqEzmmgrbJeO9gpq7zNSf35R1Bwxer9RdITrTy0e8",
+        "price": "0.1100000000",
+        "rateCode": "6ASFTTF8N6RFEBD2.4799GE89SK.6YS6EN2CT7"
+      },
+      "qhL55owyKFPSIAIXRrCBB8K9_2NvErARydsFgn1M9Eg": {
+        "RegionlessRateCode": "qhL55owyKFPSIAIXRrCBB8K9_2NvErARydsFgn1M9Eg",
+        "price": "0.1250000000",
+        "rateCode": "3Z8YMSAH6H23USEX.4799GE89SK.6YS6EN2CT7"
+      },
+      "sK7dO7DzZWrueMcka4cotzToAt2QzDErJzlB_CuU8R8": {
+        "RegionlessRateCode": "sK7dO7DzZWrueMcka4cotzToAt2QzDErJzlB_CuU8R8",
+        "price": "0.5000000000",
+        "rateCode": "BVB8PPRNRFZXYR8G.4799GE89SK.6YS6EN2CT7"
+      },
+      "y5EpM2Ptdzv5cGRzpM0OuWUqNXov6GWRoeJM5aUvNwU": {
+        "RegionlessRateCode": "y5EpM2Ptdzv5cGRzpM0OuWUqNXov6GWRoeJM5aUvNwU",
+        "price": "0.5500000000",
+        "rateCode": "22QAQF8MGHZVA573.4799GE89SK.6YS6EN2CT7"
+      },
+      "ypAS0oaTBw6Y2_PIwl-J8piJw22NJFzJbGkHLoHa4p0": {
+        "RegionlessRateCode": "ypAS0oaTBw6Y2_PIwl-J8piJw22NJFzJbGkHLoHa4p0",
+        "price": "0.1000000000",
+        "rateCode": "PY6KGDHADX2CZU59.4799GE89SK.6YS6EN2CT7"
+      },
+      "ywFyZgdF5Q-sIF-S-7PJATmxKJi3fIVmRyXVF_GZUlg": {
+        "RegionlessRateCode": "ywFyZgdF5Q-sIF-S-7PJATmxKJi3fIVmRyXVF_GZUlg",
+        "price": "0.1375000000",
+        "rateCode": "VMKR3AS8BKBN99EW.4799GE89SK.6YS6EN2CT7"
+      }
+    },
+    "EU (Zurich)": {
+      "2bcJ79h-w2CerDksFH0JNl9VQmoIN3-gyX-Vffw49Lc": {
+        "RegionlessRateCode": "2bcJ79h-w2CerDksFH0JNl9VQmoIN3-gyX-Vffw49Lc",
+        "price": "0.2000000000",
+        "rateCode": "EDWVBD45JBH8P362.4799GE89SK.6YS6EN2CT7"
+      },
+      "BXV721RMuZmc_JgFGTpMhhACCCbetcw3Qz2JL4HC2R4": {
+        "RegionlessRateCode": "BXV721RMuZmc_JgFGTpMhhACCCbetcw3Qz2JL4HC2R4",
+        "price": "0.0100000000",
+        "rateCode": "C6YMSDVPGBVJUEVT.4799GE89SK.6YS6EN2CT7"
+      },
+      "k-nRZ4yFfmIWH6x-FdT8Tx6gtrW9e2GUR83eSYOD-A0": {
+        "RegionlessRateCode": "k-nRZ4yFfmIWH6x-FdT8Tx6gtrW9e2GUR83eSYOD-A0",
+        "price": "0.0110000000",
+        "rateCode": "X8DGVPRHKBRZBQFB.4799GE89SK.6YS6EN2CT7"
+      },
+      "kkEck2033r1bXM3ju6BWi9HHP4Oyg1ivGhwwwcLJqlU": {
+        "RegionlessRateCode": "kkEck2033r1bXM3ju6BWi9HHP4Oyg1ivGhwwwcLJqlU",
+        "price": "0.2200000000",
+        "rateCode": "2FDCR4C5BKTW9R4R.4799GE89SK.6YS6EN2CT7"
+      },
+      "nInqEzmmgrbJeO9gpq7zNSf35R1Bwxer9RdITrTy0e8": {
+        "RegionlessRateCode": "nInqEzmmgrbJeO9gpq7zNSf35R1Bwxer9RdITrTy0e8",
+        "price": "0.1100000000",
+        "rateCode": "URV95PTAVAEXXXGB.4799GE89SK.6YS6EN2CT7"
+      },
+      "qhL55owyKFPSIAIXRrCBB8K9_2NvErARydsFgn1M9Eg": {
+        "RegionlessRateCode": "qhL55owyKFPSIAIXRrCBB8K9_2NvErARydsFgn1M9Eg",
+        "price": "0.1250000000",
+        "rateCode": "ZVHFU7CRUFW9HTFC.4799GE89SK.6YS6EN2CT7"
+      },
+      "sK7dO7DzZWrueMcka4cotzToAt2QzDErJzlB_CuU8R8": {
+        "RegionlessRateCode": "sK7dO7DzZWrueMcka4cotzToAt2QzDErJzlB_CuU8R8",
+        "price": "0.5000000000",
+        "rateCode": "XRQZGB46XZM6K59U.4799GE89SK.6YS6EN2CT7"
+      },
+      "y5EpM2Ptdzv5cGRzpM0OuWUqNXov6GWRoeJM5aUvNwU": {
+        "RegionlessRateCode": "y5EpM2Ptdzv5cGRzpM0OuWUqNXov6GWRoeJM5aUvNwU",
+        "price": "0.5500000000",
+        "rateCode": "C7UBB58S785MMZ36.4799GE89SK.6YS6EN2CT7"
+      },
+      "ypAS0oaTBw6Y2_PIwl-J8piJw22NJFzJbGkHLoHa4p0": {
+        "RegionlessRateCode": "ypAS0oaTBw6Y2_PIwl-J8piJw22NJFzJbGkHLoHa4p0",
+        "price": "0.1000000000",
+        "rateCode": "38MFDG42SCPRVAEV.4799GE89SK.6YS6EN2CT7"
+      },
+      "ywFyZgdF5Q-sIF-S-7PJATmxKJi3fIVmRyXVF_GZUlg": {
+        "RegionlessRateCode": "ywFyZgdF5Q-sIF-S-7PJATmxKJi3fIVmRyXVF_GZUlg",
+        "price": "0.1375000000",
+        "rateCode": "D4596RYWVKBJY2UC.4799GE89SK.6YS6EN2CT7"
+      }
+    },
+    "Israel (Tel Aviv)": {
+      "2bcJ79h-w2CerDksFH0JNl9VQmoIN3-gyX-Vffw49Lc": {
+        "RegionlessRateCode": "2bcJ79h-w2CerDksFH0JNl9VQmoIN3-gyX-Vffw49Lc",
+        "price": "0.2000000000",
+        "rateCode": "EW8YKSMW56ACXT5N.4799GE89SK.6YS6EN2CT7"
+      },
+      "BXV721RMuZmc_JgFGTpMhhACCCbetcw3Qz2JL4HC2R4": {
+        "RegionlessRateCode": "BXV721RMuZmc_JgFGTpMhhACCCbetcw3Qz2JL4HC2R4",
+        "price": "0.0100000000",
+        "rateCode": "74DSSM3RY96E7PYD.4799GE89SK.6YS6EN2CT7"
+      },
+      "qhL55owyKFPSIAIXRrCBB8K9_2NvErARydsFgn1M9Eg": {
+        "RegionlessRateCode": "qhL55owyKFPSIAIXRrCBB8K9_2NvErARydsFgn1M9Eg",
+        "price": "0.1250000000",
+        "rateCode": "WFWXTAQ2UQ3PNDST.4799GE89SK.6YS6EN2CT7"
+      },
+      "sK7dO7DzZWrueMcka4cotzToAt2QzDErJzlB_CuU8R8": {
+        "RegionlessRateCode": "sK7dO7DzZWrueMcka4cotzToAt2QzDErJzlB_CuU8R8",
+        "price": "0.5000000000",
+        "rateCode": "A93GAUNUB4UEQXJW.4799GE89SK.6YS6EN2CT7"
+      },
+      "ypAS0oaTBw6Y2_PIwl-J8piJw22NJFzJbGkHLoHa4p0": {
+        "RegionlessRateCode": "ypAS0oaTBw6Y2_PIwl-J8piJw22NJFzJbGkHLoHa4p0",
+        "price": "0.1000000000",
+        "rateCode": "QGWN2QVMU9FAHRG4.4799GE89SK.6YS6EN2CT7"
+      }
+    },
+    "Mexico (Central)": {
+      "2bcJ79h-w2CerDksFH0JNl9VQmoIN3-gyX-Vffw49Lc": {
+        "RegionlessRateCode": "2bcJ79h-w2CerDksFH0JNl9VQmoIN3-gyX-Vffw49Lc",
+        "price": "0.2000000000",
+        "rateCode": "THS8EM3XPUJ6JMNR.4799GE89SK.6YS6EN2CT7"
+      },
+      "BXV721RMuZmc_JgFGTpMhhACCCbetcw3Qz2JL4HC2R4": {
+        "RegionlessRateCode": "BXV721RMuZmc_JgFGTpMhhACCCbetcw3Qz2JL4HC2R4",
+        "price": "0.0100000000",
+        "rateCode": "T9PBCKNXYDCTSTWZ.4799GE89SK.6YS6EN2CT7"
+      },
+      "qhL55owyKFPSIAIXRrCBB8K9_2NvErARydsFgn1M9Eg": {
+        "RegionlessRateCode": "qhL55owyKFPSIAIXRrCBB8K9_2NvErARydsFgn1M9Eg",
+        "price": "0.1250000000",
+        "rateCode": "8A8NT87E7DJHHJ85.4799GE89SK.6YS6EN2CT7"
+      },
+      "sK7dO7DzZWrueMcka4cotzToAt2QzDErJzlB_CuU8R8": {
+        "RegionlessRateCode": "sK7dO7DzZWrueMcka4cotzToAt2QzDErJzlB_CuU8R8",
+        "price": "0.5000000000",
+        "rateCode": "ZV9RGCUEHE5FGSBU.4799GE89SK.6YS6EN2CT7"
+      },
+      "ypAS0oaTBw6Y2_PIwl-J8piJw22NJFzJbGkHLoHa4p0": {
+        "RegionlessRateCode": "ypAS0oaTBw6Y2_PIwl-J8piJw22NJFzJbGkHLoHa4p0",
+        "price": "0.1000000000",
+        "rateCode": "JNCP4FKVSHM4JHA4.4799GE89SK.6YS6EN2CT7"
+      }
+    },
+    "Middle East (Bahrain)": {
+      "2bcJ79h-w2CerDksFH0JNl9VQmoIN3-gyX-Vffw49Lc": {
+        "RegionlessRateCode": "2bcJ79h-w2CerDksFH0JNl9VQmoIN3-gyX-Vffw49Lc",
+        "price": "0.2000000000",
+        "rateCode": "4SA7ZT4ZB3XFV6M8.4799GE89SK.6YS6EN2CT7"
+      },
+      "BXV721RMuZmc_JgFGTpMhhACCCbetcw3Qz2JL4HC2R4": {
+        "RegionlessRateCode": "BXV721RMuZmc_JgFGTpMhhACCCbetcw3Qz2JL4HC2R4",
+        "price": "0.0100000000",
+        "rateCode": "T4MJBFSBZUHE8CAR.4799GE89SK.6YS6EN2CT7"
+      },
+      "qhL55owyKFPSIAIXRrCBB8K9_2NvErARydsFgn1M9Eg": {
+        "RegionlessRateCode": "qhL55owyKFPSIAIXRrCBB8K9_2NvErARydsFgn1M9Eg",
+        "price": "0.1250000000",
+        "rateCode": "AY3RZ6TXBZM236Q4.4799GE89SK.6YS6EN2CT7"
+      },
+      "sK7dO7DzZWrueMcka4cotzToAt2QzDErJzlB_CuU8R8": {
+        "RegionlessRateCode": "sK7dO7DzZWrueMcka4cotzToAt2QzDErJzlB_CuU8R8",
+        "price": "0.5000000000",
+        "rateCode": "K3Q4PKR6HNHY6TKY.4799GE89SK.6YS6EN2CT7"
+      },
+      "ypAS0oaTBw6Y2_PIwl-J8piJw22NJFzJbGkHLoHa4p0": {
+        "RegionlessRateCode": "ypAS0oaTBw6Y2_PIwl-J8piJw22NJFzJbGkHLoHa4p0",
+        "price": "0.1000000000",
+        "rateCode": "QGEYHNUE53U7SWH5.4799GE89SK.6YS6EN2CT7"
+      }
+    },
+    "Middle East (UAE)": {
+      "2bcJ79h-w2CerDksFH0JNl9VQmoIN3-gyX-Vffw49Lc": {
+        "RegionlessRateCode": "2bcJ79h-w2CerDksFH0JNl9VQmoIN3-gyX-Vffw49Lc",
+        "price": "0.2000000000",
+        "rateCode": "XGD4S4YKCQKXHEFJ.4799GE89SK.6YS6EN2CT7"
+      },
+      "BXV721RMuZmc_JgFGTpMhhACCCbetcw3Qz2JL4HC2R4": {
+        "RegionlessRateCode": "BXV721RMuZmc_JgFGTpMhhACCCbetcw3Qz2JL4HC2R4",
+        "price": "0.0100000000",
+        "rateCode": "V9P3PSA4EVD3VQ4D.4799GE89SK.6YS6EN2CT7"
+      },
+      "qhL55owyKFPSIAIXRrCBB8K9_2NvErARydsFgn1M9Eg": {
+        "RegionlessRateCode": "qhL55owyKFPSIAIXRrCBB8K9_2NvErARydsFgn1M9Eg",
+        "price": "0.1250000000",
+        "rateCode": "RCWPPK5NZC4CNK4H.4799GE89SK.6YS6EN2CT7"
+      },
+      "sK7dO7DzZWrueMcka4cotzToAt2QzDErJzlB_CuU8R8": {
+        "RegionlessRateCode": "sK7dO7DzZWrueMcka4cotzToAt2QzDErJzlB_CuU8R8",
+        "price": "0.5000000000",
+        "rateCode": "HCJSBRWG8MAY5H86.4799GE89SK.6YS6EN2CT7"
+      },
+      "ypAS0oaTBw6Y2_PIwl-J8piJw22NJFzJbGkHLoHa4p0": {
+        "RegionlessRateCode": "ypAS0oaTBw6Y2_PIwl-J8piJw22NJFzJbGkHLoHa4p0",
+        "price": "0.1000000000",
+        "rateCode": "BHPKK9XMYBGDT9D3.4799GE89SK.6YS6EN2CT7"
+      }
+    },
+    "South America (Sao Paulo)": {
+      "2bcJ79h-w2CerDksFH0JNl9VQmoIN3-gyX-Vffw49Lc": {
+        "RegionlessRateCode": "2bcJ79h-w2CerDksFH0JNl9VQmoIN3-gyX-Vffw49Lc",
+        "price": "0.2000000000",
+        "rateCode": "J6UCM2YS2WR844RC.4799GE89SK.6YS6EN2CT7"
+      },
+      "BXV721RMuZmc_JgFGTpMhhACCCbetcw3Qz2JL4HC2R4": {
+        "RegionlessRateCode": "BXV721RMuZmc_JgFGTpMhhACCCbetcw3Qz2JL4HC2R4",
+        "price": "0.0100000000",
+        "rateCode": "JESMRD6MC68P2DBX.4799GE89SK.6YS6EN2CT7"
+      },
+      "qhL55owyKFPSIAIXRrCBB8K9_2NvErARydsFgn1M9Eg": {
+        "RegionlessRateCode": "qhL55owyKFPSIAIXRrCBB8K9_2NvErARydsFgn1M9Eg",
+        "price": "0.1250000000",
+        "rateCode": "VWBRK46D5S3EDCK4.4799GE89SK.6YS6EN2CT7"
+      },
+      "sK7dO7DzZWrueMcka4cotzToAt2QzDErJzlB_CuU8R8": {
+        "RegionlessRateCode": "sK7dO7DzZWrueMcka4cotzToAt2QzDErJzlB_CuU8R8",
+        "price": "0.5000000000",
+        "rateCode": "98TCTE573SU9QBQ5.4799GE89SK.6YS6EN2CT7"
+      },
+      "ypAS0oaTBw6Y2_PIwl-J8piJw22NJFzJbGkHLoHa4p0": {
+        "RegionlessRateCode": "ypAS0oaTBw6Y2_PIwl-J8piJw22NJFzJbGkHLoHa4p0",
+        "price": "0.1000000000",
+        "rateCode": "GW3V5V9GRFSNHT27.4799GE89SK.6YS6EN2CT7"
+      }
+    },
+    "US East (N. Virginia)": {
+      "2bcJ79h-w2CerDksFH0JNl9VQmoIN3-gyX-Vffw49Lc": {
+        "RegionlessRateCode": "2bcJ79h-w2CerDksFH0JNl9VQmoIN3-gyX-Vffw49Lc",
+        "price": "0.2000000000",
+        "rateCode": "QMZ693GXPNRSQRMV.4799GE89SK.6YS6EN2CT7"
+      },
+      "BXV721RMuZmc_JgFGTpMhhACCCbetcw3Qz2JL4HC2R4": {
+        "RegionlessRateCode": "BXV721RMuZmc_JgFGTpMhhACCCbetcw3Qz2JL4HC2R4",
+        "price": "0.0100000000",
+        "rateCode": "8FP5E8EDA6KXE8UU.4799GE89SK.6YS6EN2CT7"
+      },
+      "k-nRZ4yFfmIWH6x-FdT8Tx6gtrW9e2GUR83eSYOD-A0": {
+        "RegionlessRateCode": "k-nRZ4yFfmIWH6x-FdT8Tx6gtrW9e2GUR83eSYOD-A0",
+        "price": "0.0110000000",
+        "rateCode": "U8VNEEFYKPCVZFB5.4799GE89SK.6YS6EN2CT7"
+      },
+      "kkEck2033r1bXM3ju6BWi9HHP4Oyg1ivGhwwwcLJqlU": {
+        "RegionlessRateCode": "kkEck2033r1bXM3ju6BWi9HHP4Oyg1ivGhwwwcLJqlU",
+        "price": "0.2200000000",
+        "rateCode": "AAZG88FS4RRJD2AH.4799GE89SK.6YS6EN2CT7"
+      },
+      "nInqEzmmgrbJeO9gpq7zNSf35R1Bwxer9RdITrTy0e8": {
+        "RegionlessRateCode": "nInqEzmmgrbJeO9gpq7zNSf35R1Bwxer9RdITrTy0e8",
+        "price": "0.1100000000",
+        "rateCode": "GWDHRAKM6RFD2XYJ.4799GE89SK.6YS6EN2CT7"
+      },
+      "qhL55owyKFPSIAIXRrCBB8K9_2NvErARydsFgn1M9Eg": {
+        "RegionlessRateCode": "qhL55owyKFPSIAIXRrCBB8K9_2NvErARydsFgn1M9Eg",
+        "price": "0.1250000000",
+        "rateCode": "CV39UEQ78VU65KM9.4799GE89SK.6YS6EN2CT7"
+      },
+      "sK7dO7DzZWrueMcka4cotzToAt2QzDErJzlB_CuU8R8": {
+        "RegionlessRateCode": "sK7dO7DzZWrueMcka4cotzToAt2QzDErJzlB_CuU8R8",
+        "price": "0.5000000000",
+        "rateCode": "9C6E7ATQE23Q4W66.4799GE89SK.6YS6EN2CT7"
+      },
+      "y5EpM2Ptdzv5cGRzpM0OuWUqNXov6GWRoeJM5aUvNwU": {
+        "RegionlessRateCode": "y5EpM2Ptdzv5cGRzpM0OuWUqNXov6GWRoeJM5aUvNwU",
+        "price": "0.5500000000",
+        "rateCode": "KYPW3D8EBWFD83XS.4799GE89SK.6YS6EN2CT7"
+      },
+      "ypAS0oaTBw6Y2_PIwl-J8piJw22NJFzJbGkHLoHa4p0": {
+        "RegionlessRateCode": "ypAS0oaTBw6Y2_PIwl-J8piJw22NJFzJbGkHLoHa4p0",
+        "price": "0.1000000000",
+        "rateCode": "CT2JY6DA5N94ZAXN.4799GE89SK.6YS6EN2CT7"
+      },
+      "ywFyZgdF5Q-sIF-S-7PJATmxKJi3fIVmRyXVF_GZUlg": {
+        "RegionlessRateCode": "ywFyZgdF5Q-sIF-S-7PJATmxKJi3fIVmRyXVF_GZUlg",
+        "price": "0.1375000000",
+        "rateCode": "SUN5BR5NYRKSKR7N.4799GE89SK.6YS6EN2CT7"
+      }
+    },
+    "US East (Ohio)": {
+      "2bcJ79h-w2CerDksFH0JNl9VQmoIN3-gyX-Vffw49Lc": {
+        "RegionlessRateCode": "2bcJ79h-w2CerDksFH0JNl9VQmoIN3-gyX-Vffw49Lc",
+        "price": "0.2000000000",
+        "rateCode": "AVF8WQKUV4FJTP88.4799GE89SK.6YS6EN2CT7"
+      },
+      "BXV721RMuZmc_JgFGTpMhhACCCbetcw3Qz2JL4HC2R4": {
+        "RegionlessRateCode": "BXV721RMuZmc_JgFGTpMhhACCCbetcw3Qz2JL4HC2R4",
+        "price": "0.0100000000",
+        "rateCode": "8BSPQFXQ8GUU3RWX.4799GE89SK.6YS6EN2CT7"
+      },
+      "k-nRZ4yFfmIWH6x-FdT8Tx6gtrW9e2GUR83eSYOD-A0": {
+        "RegionlessRateCode": "k-nRZ4yFfmIWH6x-FdT8Tx6gtrW9e2GUR83eSYOD-A0",
+        "price": "0.0110000000",
+        "rateCode": "B4GJ9GXSNSD8K5ED.4799GE89SK.6YS6EN2CT7"
+      },
+      "kkEck2033r1bXM3ju6BWi9HHP4Oyg1ivGhwwwcLJqlU": {
+        "RegionlessRateCode": "kkEck2033r1bXM3ju6BWi9HHP4Oyg1ivGhwwwcLJqlU",
+        "price": "0.2200000000",
+        "rateCode": "GSJ47FFXCTPYQ3BD.4799GE89SK.6YS6EN2CT7"
+      },
+      "nInqEzmmgrbJeO9gpq7zNSf35R1Bwxer9RdITrTy0e8": {
+        "RegionlessRateCode": "nInqEzmmgrbJeO9gpq7zNSf35R1Bwxer9RdITrTy0e8",
+        "price": "0.1100000000",
+        "rateCode": "22EJG7WRJWHXSM3T.4799GE89SK.6YS6EN2CT7"
+      },
+      "qhL55owyKFPSIAIXRrCBB8K9_2NvErARydsFgn1M9Eg": {
+        "RegionlessRateCode": "qhL55owyKFPSIAIXRrCBB8K9_2NvErARydsFgn1M9Eg",
+        "price": "0.1250000000",
+        "rateCode": "FXVK9FSRQVDCCX22.4799GE89SK.6YS6EN2CT7"
+      },
+      "sK7dO7DzZWrueMcka4cotzToAt2QzDErJzlB_CuU8R8": {
+        "RegionlessRateCode": "sK7dO7DzZWrueMcka4cotzToAt2QzDErJzlB_CuU8R8",
+        "price": "0.5000000000",
+        "rateCode": "JPPYHJZXREKJ8JT5.4799GE89SK.6YS6EN2CT7"
+      },
+      "y5EpM2Ptdzv5cGRzpM0OuWUqNXov6GWRoeJM5aUvNwU": {
+        "RegionlessRateCode": "y5EpM2Ptdzv5cGRzpM0OuWUqNXov6GWRoeJM5aUvNwU",
+        "price": "0.5500000000",
+        "rateCode": "K3EFNTMDVFU5MC8S.4799GE89SK.6YS6EN2CT7"
+      },
+      "ypAS0oaTBw6Y2_PIwl-J8piJw22NJFzJbGkHLoHa4p0": {
+        "RegionlessRateCode": "ypAS0oaTBw6Y2_PIwl-J8piJw22NJFzJbGkHLoHa4p0",
+        "price": "0.1000000000",
+        "rateCode": "KTM568YY8QQCU725.4799GE89SK.6YS6EN2CT7"
+      },
+      "ywFyZgdF5Q-sIF-S-7PJATmxKJi3fIVmRyXVF_GZUlg": {
+        "RegionlessRateCode": "ywFyZgdF5Q-sIF-S-7PJATmxKJi3fIVmRyXVF_GZUlg",
+        "price": "0.1375000000",
+        "rateCode": "7T6F79NQ699U29HP.4799GE89SK.6YS6EN2CT7"
+      }
+    },
+    "US West (N. California)": {
+      "2bcJ79h-w2CerDksFH0JNl9VQmoIN3-gyX-Vffw49Lc": {
+        "RegionlessRateCode": "2bcJ79h-w2CerDksFH0JNl9VQmoIN3-gyX-Vffw49Lc",
+        "price": "0.2000000000",
+        "rateCode": "BRDNPFPSD72NW3KC.4799GE89SK.6YS6EN2CT7"
+      },
+      "BXV721RMuZmc_JgFGTpMhhACCCbetcw3Qz2JL4HC2R4": {
+        "RegionlessRateCode": "BXV721RMuZmc_JgFGTpMhhACCCbetcw3Qz2JL4HC2R4",
+        "price": "0.0100000000",
+        "rateCode": "J6S58Y9TBCAVQ7FW.4799GE89SK.6YS6EN2CT7"
+      },
+      "k-nRZ4yFfmIWH6x-FdT8Tx6gtrW9e2GUR83eSYOD-A0": {
+        "RegionlessRateCode": "k-nRZ4yFfmIWH6x-FdT8Tx6gtrW9e2GUR83eSYOD-A0",
+        "price": "0.0110000000",
+        "rateCode": "XAJSYGGK7J2DUA8X.4799GE89SK.6YS6EN2CT7"
+      },
+      "kkEck2033r1bXM3ju6BWi9HHP4Oyg1ivGhwwwcLJqlU": {
+        "RegionlessRateCode": "kkEck2033r1bXM3ju6BWi9HHP4Oyg1ivGhwwwcLJqlU",
+        "price": "0.2200000000",
+        "rateCode": "6MD3UVYESHQQGA77.4799GE89SK.6YS6EN2CT7"
+      },
+      "nInqEzmmgrbJeO9gpq7zNSf35R1Bwxer9RdITrTy0e8": {
+        "RegionlessRateCode": "nInqEzmmgrbJeO9gpq7zNSf35R1Bwxer9RdITrTy0e8",
+        "price": "0.1100000000",
+        "rateCode": "XKUP74A322MDG7CW.4799GE89SK.6YS6EN2CT7"
+      },
+      "qhL55owyKFPSIAIXRrCBB8K9_2NvErARydsFgn1M9Eg": {
+        "RegionlessRateCode": "qhL55owyKFPSIAIXRrCBB8K9_2NvErARydsFgn1M9Eg",
+        "price": "0.1250000000",
+        "rateCode": "VVNDPXQ5EAUSRGQV.4799GE89SK.6YS6EN2CT7"
+      },
+      "sK7dO7DzZWrueMcka4cotzToAt2QzDErJzlB_CuU8R8": {
+        "RegionlessRateCode": "sK7dO7DzZWrueMcka4cotzToAt2QzDErJzlB_CuU8R8",
+        "price": "0.5000000000",
+        "rateCode": "HP397UVDSZ4QCM5A.4799GE89SK.6YS6EN2CT7"
+      },
+      "y5EpM2Ptdzv5cGRzpM0OuWUqNXov6GWRoeJM5aUvNwU": {
+        "RegionlessRateCode": "y5EpM2Ptdzv5cGRzpM0OuWUqNXov6GWRoeJM5aUvNwU",
+        "price": "0.5500000000",
+        "rateCode": "WM2CXKU8FJ4S6R7W.4799GE89SK.6YS6EN2CT7"
+      },
+      "ypAS0oaTBw6Y2_PIwl-J8piJw22NJFzJbGkHLoHa4p0": {
+        "RegionlessRateCode": "ypAS0oaTBw6Y2_PIwl-J8piJw22NJFzJbGkHLoHa4p0",
+        "price": "0.1000000000",
+        "rateCode": "SSNTXSTSAWGE83JP.4799GE89SK.6YS6EN2CT7"
+      },
+      "ywFyZgdF5Q-sIF-S-7PJATmxKJi3fIVmRyXVF_GZUlg": {
+        "RegionlessRateCode": "ywFyZgdF5Q-sIF-S-7PJATmxKJi3fIVmRyXVF_GZUlg",
+        "price": "0.1375000000",
+        "rateCode": "WWHFMD2RBTZUSF9P.4799GE89SK.6YS6EN2CT7"
+      }
+    },
+    "US West (Oregon)": {
+      "2bcJ79h-w2CerDksFH0JNl9VQmoIN3-gyX-Vffw49Lc": {
+        "RegionlessRateCode": "2bcJ79h-w2CerDksFH0JNl9VQmoIN3-gyX-Vffw49Lc",
+        "price": "0.2000000000",
+        "rateCode": "H7CJMJKGKQRB5FAU.4799GE89SK.6YS6EN2CT7"
+      },
+      "BXV721RMuZmc_JgFGTpMhhACCCbetcw3Qz2JL4HC2R4": {
+        "RegionlessRateCode": "BXV721RMuZmc_JgFGTpMhhACCCbetcw3Qz2JL4HC2R4",
+        "price": "0.0100000000",
+        "rateCode": "2K9DY2UJ4B7K5S26.4799GE89SK.6YS6EN2CT7"
+      },
+      "k-nRZ4yFfmIWH6x-FdT8Tx6gtrW9e2GUR83eSYOD-A0": {
+        "RegionlessRateCode": "k-nRZ4yFfmIWH6x-FdT8Tx6gtrW9e2GUR83eSYOD-A0",
+        "price": "0.0110000000",
+        "rateCode": "M3SBP5VANPJNDQJ8.4799GE89SK.6YS6EN2CT7"
+      },
+      "kkEck2033r1bXM3ju6BWi9HHP4Oyg1ivGhwwwcLJqlU": {
+        "RegionlessRateCode": "kkEck2033r1bXM3ju6BWi9HHP4Oyg1ivGhwwwcLJqlU",
+        "price": "0.2200000000",
+        "rateCode": "6XY87P58RNBX4KBF.4799GE89SK.6YS6EN2CT7"
+      },
+      "nInqEzmmgrbJeO9gpq7zNSf35R1Bwxer9RdITrTy0e8": {
+        "RegionlessRateCode": "nInqEzmmgrbJeO9gpq7zNSf35R1Bwxer9RdITrTy0e8",
+        "price": "0.1100000000",
+        "rateCode": "YFJFCJK7V8UETGJH.4799GE89SK.6YS6EN2CT7"
+      },
+      "qhL55owyKFPSIAIXRrCBB8K9_2NvErARydsFgn1M9Eg": {
+        "RegionlessRateCode": "qhL55owyKFPSIAIXRrCBB8K9_2NvErARydsFgn1M9Eg",
+        "price": "0.1250000000",
+        "rateCode": "TCGN2EAWYJVK7DYW.4799GE89SK.6YS6EN2CT7"
+      },
+      "sK7dO7DzZWrueMcka4cotzToAt2QzDErJzlB_CuU8R8": {
+        "RegionlessRateCode": "sK7dO7DzZWrueMcka4cotzToAt2QzDErJzlB_CuU8R8",
+        "price": "0.5000000000",
+        "rateCode": "39VWJPRYGRR3N9PC.4799GE89SK.6YS6EN2CT7"
+      },
+      "y5EpM2Ptdzv5cGRzpM0OuWUqNXov6GWRoeJM5aUvNwU": {
+        "RegionlessRateCode": "y5EpM2Ptdzv5cGRzpM0OuWUqNXov6GWRoeJM5aUvNwU",
+        "price": "0.5500000000",
+        "rateCode": "A9PPYZC2UMF58BNX.4799GE89SK.6YS6EN2CT7"
+      },
+      "ypAS0oaTBw6Y2_PIwl-J8piJw22NJFzJbGkHLoHa4p0": {
+        "RegionlessRateCode": "ypAS0oaTBw6Y2_PIwl-J8piJw22NJFzJbGkHLoHa4p0",
+        "price": "0.1000000000",
+        "rateCode": "7WMD2592CSKDGW2K.4799GE89SK.6YS6EN2CT7"
+      },
+      "ywFyZgdF5Q-sIF-S-7PJATmxKJi3fIVmRyXVF_GZUlg": {
+        "RegionlessRateCode": "ywFyZgdF5Q-sIF-S-7PJATmxKJi3fIVmRyXVF_GZUlg",
+        "price": "0.1375000000",
+        "rateCode": "9YN98UZB9W5HTFGJ.4799GE89SK.6YS6EN2CT7"
+      }
+    }
+  }
+}

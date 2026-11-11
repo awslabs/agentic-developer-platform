@@ -198,6 +198,30 @@ async def test_opus55_basic_selection_and_claude_catalogue(session):
 
 
 @pytest.mark.asyncio
+async def test_haiku55_basic_selection_and_claude_catalogue(session):
+    """haiku55 resolves and joins the Claude catalogue as a Claude-5 generation Haiku."""
+    from src.admin.persona_models.catalogue_schemas import SelectionResult
+    from src.admin.persona_models.catalogue_service import validate_selection
+
+    result = await validate_selection(
+        session,
+        org_id="org-5911",
+        principal_kind="human",
+        canonical_principal_id="user-5911",
+        persona_key="developer",
+        model="haiku55",
+        require_evidence=False,
+    )
+    assert isinstance(result, SelectionResult)
+    assert result.canonical_model_id == "global.anthropic.claude-haiku-5-5"
+    rows = await build_model_catalogue(session, persona_key="developer", require_evidence=False)
+    row = next(r for r in rows if r.canonical_model_id == result.canonical_model_id)
+    assert row.model_family == "Haiku"
+    assert row.canonical_version == "5.5"
+    assert "haiku55" in row.aliases
+
+
+@pytest.mark.asyncio
 async def test_sonnet55_basic_selection_and_claude_catalogue(session):
     """sonnet55 resolves, is selectable under basic mapping and joins the Claude catalogue.
 

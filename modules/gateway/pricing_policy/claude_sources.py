@@ -43,7 +43,11 @@ LONG_CONTEXT_HEADERS = (
     "Price per 1M long-context input tokens (cache read)",
 )
 SCOPES = {"Global Cross-region Inference": "global_cris", "Geo and In-region Cross-region Inference": "regional"}
-TOKEN = re.compile(r"\{priceOf!bedrockfoundationmodels/bedrockfoundationmodels!([A-Za-z0-9_-]+)(?:!opt)?\}")
+# The widget set segment is presentational: AWS renders some models from the
+# shared "bedrockfoundationmodels" set and newer ones (Haiku 5.5) from a
+# per-widget set id. Prices resolve by token against the region map either
+# way, so the set is matched but not captured; the token shape stays strict.
+TOKEN = re.compile(r"\{priceOf!bedrockfoundationmodels/(?:[A-Za-z0-9_-]+)!([A-Za-z0-9_-]+)(?:!opt)?\}")
 MONEY = re.compile(r"[0-9]+(?:\.[0-9]+)?")
 RATE_FIELDS = (
     "input_price_per_1k_tokens",
