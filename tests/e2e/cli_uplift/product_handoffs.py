@@ -29,6 +29,28 @@ def _no_secrets(value):
 
 def start_admin_handoff(request, base_url, fixture, session_id, key):
     """Start one durable operation; the existing admin workflow owns the effect."""
+    body = fixture.get(
+        "handoff_request", {"target": "administrator", "action": "assign_team"}
+    )
+    if not isinstance(body, dict):
+        raise ValueError(
+            "An owned handoff requires an explicit administrator or connection request"
+        )
+    target = body.get("target")
+    allowed = (
+        body == {"target": "administrator", "action": "assign_team"}
+        or target in ("github_connection", "aws_connection")
+        and body == {"target": target, "action": "connect"}
+        or target == "oauth_connection"
+        and set(body) == {"target", "action", "provider"}
+        and body.get("action") == "connect"
+        and isinstance(body.get("provider"), str)
+        and re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", body["provider"]) is not None
+    )
+    if not allowed:
+        raise ValueError(
+            "An owned handoff requires an explicit administrator or connection request"
+        )
     if (
         not session_id
         or not re.fullmatch(r"[A-Za-z0-9_-]{16,128}", key)
@@ -58,7 +80,7 @@ def start_admin_handoff(request, base_url, fixture, session_id, key):
         raise AssertionError("Handoff must start in the owned, open session")
     response = request.post(
         session_url + "/handoffs",
-        data={"target": "administrator", "action": "assign_team"},
+        data=dict(body),
         headers={
             "Authorization": "Bearer " + owner,
             "Idempotency-Key": key,
@@ -83,11 +105,58 @@ def start_admin_handoff(request, base_url, fixture, session_id, key):
         )
     _no_secrets(operation)
     return {
+        "handoff_request": dict(body),
         "before": before,
         "operation_id": operation["id"],
         "session_url": session_url,
         "operation_url": root + "/operations/" + quote(operation["id"], safe=""),
     }
+
+
+def observe_callback_receipt(request, fixture, started, expected_provider_operation_id):
+    """Read the stored callback with a separate session; never submit a callback."""
+    if (
+        not isinstance(expected_provider_operation_id, str)
+        or not expected_provider_operation_id
+    ):
+        raise ValueError("Callback observation requires the actual provider effect ID")
+    operation = _read(
+        request, started["operation_url"], fixture["observer"]["access_token"]
+    )
+    _no_secrets(operation)
+    peer = operation.get("peer_receipt")
+    sequence = operation.get("callback_sequence")
+    if (
+        operation.get("id") != started["operation_id"]
+        or operation.get("kind") != "startHandoff"
+        or operation.get("state") != "succeeded"
+        or operation.get("resume_path") != started["before"]["resume_path"]
+        or any(
+            operation.get(name) != fixture[name]
+            for name in ("tenant_id", "product_id", "project_id")
+        )
+        or not isinstance(peer, dict)
+        or set(peer)
+        != {
+            "tenant_id",
+            "product_id",
+            "project_id",
+            "profile_revision",
+            "provider_operation_id",
+            "status",
+        }
+        or any(
+            peer.get(name) != fixture[name]
+            for name in ("tenant_id", "product_id", "project_id")
+        )
+        or peer.get("profile_revision") != started["before"]["revision"]
+        or peer.get("provider_operation_id") != expected_provider_operation_id
+        or peer.get("status") != "succeeded"
+        or type(sequence) is not int
+        or sequence < 1
+    ):
+        raise AssertionError("Matching committed callback receipt was not observed")
+    return {**peer, "operation_id": operation["id"], "sequence": sequence}
 
 
 def finish_admin_handoff(
@@ -119,7 +188,11 @@ def finish_admin_handoff(
     if (
         not isinstance(receipt, dict)
         or receipt.get("operation_id") != started["operation_id"]
-        or receipt.get("tenant_id") != fixture["tenant_id"]
+        or any(
+            receipt.get(name) != fixture[name]
+            for name in ("tenant_id", "product_id", "project_id")
+        )
+        or receipt.get("profile_revision") != started["before"]["revision"]
         or receipt.get("status") != "succeeded"
         or not receipt.get("provider_operation_id")
         or type(receipt.get("sequence")) is not int

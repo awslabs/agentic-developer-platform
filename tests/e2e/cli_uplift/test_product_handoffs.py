@@ -7,6 +7,7 @@ import pytest
 
 from tests.e2e.cli_uplift.product_handoffs import (
     finish_admin_handoff,
+    observe_callback_receipt,
     start_admin_handoff,
 )
 
@@ -26,6 +27,11 @@ def fixture():
 class FakeRequest:
     def __init__(self, fixture):
         self.fixture = fixture
+        self.handoff_request = deepcopy(
+            fixture.get(
+                "handoff_request", {"target": "administrator", "action": "assign_team"}
+            )
+        )
         self.finished = False
         self.requests = []
         self.session = {
@@ -72,7 +78,7 @@ class FakeRequest:
 
     def post(self, url, *, data, headers, timeout):
         assert url.endswith("/onboarding-sessions/session-owned/handoffs")
-        assert data == {"target": "administrator", "action": "assign_team"}
+        assert data == self.handoff_request
         assert (
             headers
             == {
@@ -90,10 +96,71 @@ def receipt(fixture):
     return {
         "operation_id": "operation-owned",
         "tenant_id": fixture["tenant_id"],
+        "product_id": fixture["product_id"],
+        "project_id": fixture["project_id"],
+        "profile_revision": 1,
         "status": "succeeded",
         "provider_operation_id": "owned-membership",
         "sequence": 1,
     }
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {},
+        {"peer_receipt": None},
+        {"callback_sequence": True},
+        {"callback_sequence": 0},
+        {"state": "waiting_external"},
+        {"resume_path": "/another-session"},
+        {"project_id": "other-project"},
+    ],
+)
+def test_callback_observer_requires_stored_scoped_receipt(fixture, change):
+    fixture["observer"] = {"access_token": "synthetic-observer-session"}
+    request = FakeRequest(fixture)
+    started = start_admin_handoff(
+        request,
+        "https://example.invalid",
+        fixture,
+        "session-owned",
+        "owned-handoff-key-123",
+    )
+    callback = receipt(fixture)
+    peer = {
+        key: value
+        for key, value in callback.items()
+        if key not in ("sequence", "operation_id")
+    }
+    view = {
+        **request.operation,
+        "kind": "startHandoff",
+        "state": "succeeded",
+        "peer_receipt": peer,
+        "callback_sequence": 1,
+        **change,
+    }
+    reads = []
+
+    def read(url, *, headers, timeout):
+        assert url == started["operation_url"] and timeout == 30_000
+        assert headers == {"Authorization": "Bearer synthetic-observer-session"}
+        reads.append(url)
+        return SimpleNamespace(status=200, json=lambda: deepcopy(view))
+
+    observer = SimpleNamespace(get=read)
+    if change:
+        with pytest.raises(AssertionError, match="committed callback receipt"):
+            observe_callback_receipt(observer, fixture, started, "owned-membership")
+    else:
+        assert (
+            observe_callback_receipt(observer, fixture, started, "owned-membership")
+            == callback
+        )
+        with pytest.raises(AssertionError, match="committed callback receipt"):
+            observe_callback_receipt(observer, fixture, started, "unrelated-effect")
+    assert reads
 
 
 def test_api_handoff_preserves_session_and_requires_observed_callback(fixture):
@@ -119,10 +186,76 @@ def test_api_handoff_preserves_session_and_requires_observed_callback(fixture):
 
 
 @pytest.mark.parametrize(
+    "handoff",
+    [
+        {"target": "github_connection", "action": "connect"},
+        {"target": "aws_connection", "action": "connect"},
+        {"target": "oauth_connection", "action": "connect", "provider": "gitlab"},
+    ],
+)
+def test_connection_handoff_retains_scope_and_requires_a_real_completion_receipt(
+    fixture, handoff
+):
+    fixture["handoff_request"] = handoff
+    request = FakeRequest(fixture)
+    started = start_admin_handoff(
+        request,
+        "https://example.invalid",
+        fixture,
+        "session-owned",
+        "owned-handoff-key-123",
+    )
+    assert started["handoff_request"] == handoff
+    request.finished = True
+    with pytest.raises(AssertionError, match="receipt"):
+        finish_admin_handoff(request, fixture, started, lambda _operation: None)
+    callback = {**receipt(fixture), "provider_operation_id": "observed-connection"}
+    completed = finish_admin_handoff(
+        request, fixture, started, lambda _operation: callback
+    )
+    assert completed["callback_receipt"] == callback
+    assert completed["session"]["steps"] == started["before"]["steps"]
+
+
+@pytest.mark.parametrize(
+    "handoff",
+    [
+        None,
+        {"target": "aws_connection", "action": "assign_team"},
+        {"target": "oauth_connection", "action": "connect"},
+        {"target": "oauth_connection", "action": "connect", "provider": "../foreign"},
+        {
+            "target": "aws_connection",
+            "action": "connect",
+            "binding_id": "unowned-binding",
+        },
+        {"target": "repository_create", "action": "create_repository"},
+    ],
+)
+def test_handoff_request_refuses_unowned_or_unsupported_effects_before_read(
+    fixture, handoff
+):
+    fixture["handoff_request"] = handoff
+    request = FakeRequest(fixture)
+    with pytest.raises(ValueError, match="administrator or connection request"):
+        start_admin_handoff(
+            request,
+            "https://example.invalid",
+            fixture,
+            "session-owned",
+            "owned-handoff-key-123",
+        )
+    assert request.requests == []
+
+
+@pytest.mark.parametrize(
     "change",
     [
         {"operation_id": "different-operation"},
         {"tenant_id": "other-tenant"},
+        {"product_id": "other-product"},
+        {"project_id": "other-project"},
+        {"profile_revision": 2},
         {"status": "failed"},
         {"provider_operation_id": ""},
         {"sequence": 0},

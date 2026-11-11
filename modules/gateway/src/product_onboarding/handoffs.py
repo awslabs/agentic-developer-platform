@@ -5,7 +5,7 @@ from typing import Literal
 
 import httpx
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -325,6 +325,27 @@ def handoff_view(operation: ProductOperation, revision: int) -> dict:
     }
     if operation.request.get("request", {}).get("target") == "repository_create" and operation.receipt is not None:
         view["repository"] = operation.receipt
+    elif isinstance(operation.receipt, dict):
+        # Expose only a committed, scoped callback. A successful reconciliation
+        # without a callback receipt must never acquire one through readback.
+        from src.product_onboarding.callbacks import PeerReceipt
+
+        sequence = operation.receipt.get("sequence")
+        if type(sequence) is not int or sequence < 1 or sequence != operation.callback_sequence:
+            return view
+        try:
+            peer = PeerReceipt.model_validate(operation.receipt.get("peer_receipt"), strict=True)
+        except ValidationError:
+            return view
+        if (
+            peer.tenant_id == operation.tenant_id
+            and peer.product_id == operation.product_id
+            and peer.project_id == operation.project_id
+            and peer.profile_revision == operation.expected_revision
+            and peer.provider_operation_id == operation.provider_operation_id
+        ):
+            view["peer_receipt"] = peer.model_dump()
+            view["callback_sequence"] = sequence
     return view
 
 

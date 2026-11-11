@@ -838,7 +838,7 @@
         "id": {"$ref": "#/$defs/Id"}, "tenant_id": {"$ref": "#/$defs/Id"}, "product_id": {"$ref": "#/$defs/Id"}, "project_id": {"$ref": "#/$defs/Id"}, "revision": {"$ref": "#/$defs/Revision"}, "kind": {"$ref": "#/$defs/Name"},
         "state": {"enum": ["pending", "running", "waiting_external", "succeeded", "failed", "outcome_unknown", "cancelled", "expired"]},
         "proposals": {"type": "array", "maxItems": 100, "items": {"$ref": "#/$defs/Proposal"}}, "resources": {"type": "array", "maxItems": 500, "items": {"$ref": "#/$defs/DiscoveredResource"}}, "coverage": {"enum": ["complete", "partial", "unavailable", "denied"]}, "cursor": {"type": "string", "maxLength": 2048},
-        "next_action": {"$ref": "#/$defs/Text"}, "resume_path": {"type": "string", "pattern": "^/"}, "peer_receipt": {"$ref": "#/$defs/PeerReceipt"}, "error": {"$ref": "#/$defs/ErrorDetail"}
+        "next_action": {"$ref": "#/$defs/Text"}, "resume_path": {"type": "string", "pattern": "^/"}, "peer_receipt": {"$ref": "#/$defs/PeerReceipt"}, "callback_sequence": {"type": "integer", "minimum": 1}, "error": {"$ref": "#/$defs/ErrorDetail"}
       }
     },
     "PeerReceipt": {
