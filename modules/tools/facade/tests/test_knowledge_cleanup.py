@@ -1,4 +1,4 @@
-"""Knowledge reads close only after every original operation is resolved."""
+"""Stateless reads close only after every original operation is resolved."""
 
 from types import SimpleNamespace
 from uuid import UUID, uuid4
@@ -8,6 +8,12 @@ from fastapi import HTTPException
 
 from tools_facade.executions import STATELESS_READ_TOOLS, ExecutionStore
 from tools_facade.reconciler import run_once
+
+ATLASSIAN_READS = (
+    "atlassian___search_jira", "atlassian___get_jira_issue",
+    "atlassian___search_confluence", "atlassian___get_confluence_page",
+    "atlassian___get_project_context",
+)
 
 
 def authority():
@@ -23,9 +29,9 @@ def read_row(store, identifier):
     )["Item"]
 
 
-@pytest.mark.parametrize("tool", sorted(STATELESS_READ_TOOLS - {"websearch___search"}))
+@pytest.mark.parametrize("tool", sorted((STATELESS_READ_TOOLS | set(ATLASSIAN_READS)) - {"websearch___search"}))
 @pytest.mark.parametrize("scheduled", [False, True])
-def test_completed_knowledge_read_closes_without_another_provider_call(tool, scheduled):
+def test_completed_stateless_read_closes_without_another_provider_call(tool, scheduled):
     store, decision = ExecutionStore(clock=lambda: 1000), authority()
     key, operation, _ = store.claim(None, uuid4(), tool, {"query": "private-fixture"}, decision)
     identifier = UUID(operation["operation_execution_id"]["S"])
@@ -45,8 +51,9 @@ def test_completed_knowledge_read_closes_without_another_provider_call(tool, sch
 
 
 @pytest.mark.parametrize("fault", ["unknown", "failed", "sibling", "untracked"])
-def test_knowledge_cleanup_retains_unknown_failed_or_untracked_operations(fault):
-    store, decision, tool = ExecutionStore(clock=lambda: 1000), authority(), "knowledge___search"
+@pytest.mark.parametrize("tool", ["knowledge___search", *ATLASSIAN_READS])
+def test_read_cleanup_retains_unknown_failed_or_untracked_operations(fault, tool):
+    store, decision = ExecutionStore(clock=lambda: 1000), authority()
     key, operation, _ = store.claim(None, uuid4(), tool, {"query": "original"}, decision)
     identifier = UUID(operation["operation_execution_id"]["S"])
     store.dispatched(key)
@@ -66,6 +73,24 @@ def test_knowledge_cleanup_retains_unknown_failed_or_untracked_operations(fault)
     run_once(ExecutionStore(clock=lambda: 1001))
     row = read_row(store, identifier)
     assert row["state"]["S"] == "closing" and not store.cleanup_proved(row)
+
+
+@pytest.mark.parametrize("tool", [
+    "atlassian___create_jira_issue", "atlassian___update_jira_issue",
+    "atlassian___comment_jira_issue", "atlassian___transition_jira_issue",
+    "atlassian___unreviewed_operation",
+])
+def test_atlassian_writes_and_unknown_operations_cannot_use_read_cleanup(tool):
+    store, decision = ExecutionStore(clock=lambda: 1000), authority()
+    identifier = UUID(store.admit(None, tool, decision))
+    store.close(identifier, tool, decision)
+    row = read_row(store, identifier)
+    assert not store.stateless_ready(identifier)
+    assert not store.confirm_due_search(row)
+    assert store.confirm_closed(identifier, tool, decision)["cleanup_status"] == "unknown"
+    settled = {**row, "operation_tracking": {"S": "1"}, "accepted_operations": {"N": "1"},
+               "unresolved_operations": {"N": "0"}}
+    assert not store.tracked_reads_settled(settled)
 
 
 @pytest.mark.parametrize("tool", ["knowledge___remember", "knowledge___experience"])

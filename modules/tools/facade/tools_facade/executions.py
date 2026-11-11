@@ -20,6 +20,9 @@ ADMISSION_KEY = "CONTROL#admission-off"
 STATELESS_READ_TOOLS = frozenset({
     "websearch___search", "websearch___answer", "knowledge___search", "knowledge___understand",
     "knowledge___impact", "knowledge___browse", "knowledge___secure",
+    "atlassian___search_jira", "atlassian___get_jira_issue",
+    "atlassian___search_confluence", "atlassian___get_confluence_page",
+    "atlassian___get_project_context",
 })
 SYNCHRONOUS_TOOLS = STATELESS_READ_TOOLS | MEMORY_TOOLS
 ATLASSIAN_WRITES = frozenset({

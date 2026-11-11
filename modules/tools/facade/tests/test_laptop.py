@@ -375,7 +375,9 @@ def test_real_facade_authorizer_calls_versioned_plane_before_provider(monkeypatc
 
 
 @pytest.mark.parametrize("unknown", [False, True])
-def test_facade_reports_original_result_and_cleanup_without_payload_or_second_dispatch(monkeypatch, unknown):
+@pytest.mark.parametrize("tool", ["websearch___search", "atlassian___get_jira_issue"])
+def test_facade_reports_original_result_and_cleanup_without_payload_or_second_dispatch(monkeypatch, unknown, tool):
+    call = {**CALL, "tool": tool}
     decision = FakeGateway().decision({"authorization": BEARER["Authorization"]})
     decision["receipt_id"] = "00000000-0000-4000-8000-000000000088"
     outcomes = []
@@ -412,7 +414,7 @@ def test_facade_reports_original_result_and_cleanup_without_payload_or_second_di
     monkeypatch.setattr(GatewayAuthorizer, "record_outcome", report)
     provider = Provider()
     client = TestClient(create_app(agentcore=provider))
-    first = client.post("/agent/tools/call", json=CALL, headers=BEARER)
+    first = client.post("/agent/tools/call", json=call, headers=BEARER)
     assert first.status_code == (202 if unknown else 200)
     assert outcomes[0]["result_status"] == ("unknown" if unknown else "confirmed")
     assert outcomes[0]["request_id"] == CALL["request_id"]
@@ -421,11 +423,11 @@ def test_facade_reports_original_result_and_cleanup_without_payload_or_second_di
     assert outcomes[0]["tenant_id"] == "tenant-one" and outcomes[0]["user_id"] == "person-one"
     assert "example" not in json.dumps(outcomes)
     close = client.post(f'/agent/tools/executions/{first.json()["execution_id"]}/close',
-        params={"tool": CALL["tool"]}, headers=BEARER)
+        params={"tool": tool}, headers=BEARER)
     assert close.status_code == (202 if unknown else 200)
     assert outcomes[-1]["cleanup_status"] == ("unknown" if unknown else "confirmed")
     assert len(provider.calls) == 1
-    foreign = client.post("/agent/tools/call", json=CALL, headers={"Authorization": "Bearer foreign"})
+    foreign = client.post("/agent/tools/call", json=call, headers={"Authorization": "Bearer foreign"})
     assert foreign.status_code == 403 and len(provider.calls) == 1
 
 
