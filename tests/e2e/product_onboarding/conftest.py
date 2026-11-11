@@ -63,6 +63,27 @@ def product_onboarding_live_tokens():
     return get_cognito_tokens(fetch_test_credentials())
 
 
+@pytest.fixture
+def product_v10_journeys_fixture(request):
+    from tests.e2e.product_onboarding.product_v10_live import journeys_fixture
+
+    return journeys_fixture(request)
+
+
+@pytest.fixture
+def product_v09_resume_fixture(request):
+    from tests.e2e.product_onboarding.product_v09_live import resume_fixture
+
+    yield from resume_fixture(request)
+
+
+@pytest.fixture
+def product_v09_selective_fixture(request):
+    from tests.e2e.product_onboarding.product_v09_live import selective_fixture
+
+    yield from selective_fixture(request)
+
+
 @pytest.fixture(scope="package")
 def product_onboarding_live_browser():
     from playwright.sync_api import sync_playwright

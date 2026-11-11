@@ -59,6 +59,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
+from tests.e2e.cli_uplift.operation_keys import project_operation_key
 from tests.e2e.product_onboarding.test_v06 import (
     LIVE_SURFACES,
     RECOVERY_PHASES,
@@ -221,7 +222,9 @@ def checked_binding_id(binding):
     return identifier
 
 
-def idempotency_key(run_id, suffix):
+def idempotency_key(run_id, suffix, *, project_id=None):
+    if project_id is not None:
+        return project_operation_key(run_id, project_id, suffix)
     key = str(run_id) + "-" + suffix
     if not IDEMPOTENCY_KEY.fullmatch(key):
         raise ValueError("The run cannot form a bounded idempotency key for " + suffix)
@@ -558,7 +561,7 @@ def build_source_ports(provider, fixture, directory, *, page=None, environ=None,
         return revision
 
     def mutation_headers(suffix):
-        return {"Idempotency-Key": idempotency_key(fixture["run_id"], suffix),
+        return {"Idempotency-Key": idempotency_key(fixture["run_id"], suffix, project_id=fixture["project_id"]),
                 "If-Profile-Revision": str(profile_revision())}
 
     def sources(connection=None, resource_cursor=None):

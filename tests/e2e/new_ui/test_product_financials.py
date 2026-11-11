@@ -168,7 +168,8 @@ def recover_financial_confirmation(page, provider, base_url, fixture, binary, ch
     browser_session = read_session(provider, base_url, fixture, session_id)
 
     page.get_by_role("button", name="Financials Later").click()
-    expect(product_session_status(page)).to_contain_text("2/3 checks · 66%")
+    document_connected = source_ref.get("record_type") == "document"
+    expect(product_session_status(page)).to_contain_text("3/4 checks · 75%" if document_connected else "2/3 checks · 66%")
     later_session = read_session(provider, base_url, fixture, session_id)
     later_profile = read_profile(provider, base_url, fixture)
     excluded = installed_cli(binary, checksums, fixture["owner"], base_url,
@@ -178,7 +179,7 @@ def recover_financial_confirmation(page, provider, base_url, fixture, binary, ch
     excluded_session = read_session(provider, base_url, fixture, session_id)
     assert excluded == excluded_session
     excluded_profile = read_profile(provider, base_url, fixture)
-    verify_financial_progress(later_session, later_profile, excluded_session, excluded_profile)
+    verify_financial_progress(later_session, later_profile, excluded_session, excluded_profile, document_connected=document_connected)
     source_after = deepcopy(observe_source())
     return {"revision": after_session["revision"], "confirmation_key": dropped[0],
             "later": later_session["progress"], "not_applicable": excluded_session["progress"],

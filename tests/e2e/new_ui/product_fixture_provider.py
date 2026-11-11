@@ -27,7 +27,7 @@ from tests.e2e.new_ui.product_live_release import (
     selection_from_environment,
     verified_frontend_release,
 )
-from tests.e2e.new_ui.product_recovery import ProductRun, S10_CASES
+from tests.e2e.new_ui.product_recovery import CLI_JOURNEY_CASES, FINANCIAL_CASES, GUIDANCE_CASES, ProductRun, S10_CASES, SOURCE_CASES
 from tests.e2e.new_ui.product_release import check_served_assets
 from tests.e2e.product_onboarding.product_v02_record import private_json
 
@@ -181,7 +181,7 @@ class BrowserFixtureProvider:
             name_suffix="-" + case if case in ("resume_ui", "resume_cli", "progress", "recovery",
                                                "guidance_idea", "guidance_existing_assets", "guidance_running_product",
                                                "v11_idea", "v11_existing_assets", "v11_running_product", "v11_resume", "v11_release",
-                                               *S10_CASES) else "",
+                                               *S10_CASES, *FINANCIAL_CASES, *SOURCE_CASES, *GUIDANCE_CASES, *CLI_JOURNEY_CASES) else "",
         )
 
     def cleanup(self, case, request):
@@ -231,8 +231,9 @@ class BrowserFixtureProvider:
         guidance_cases = {"guidance_idea": "idea", "guidance_existing_assets": "existing_assets",
                           "guidance_running_product": "running_product",
                           "v11_idea": "idea", "v11_existing_assets": "existing_assets",
-                          "v11_running_product": "running_product"}
-        if case not in ("create", "conflict", "evidence", "resume_ui", "resume_cli", "progress", "recovery", "v11_resume", "v11_release", "scope", *guidance_cases, *S10_CASES) or case in self.state.document["cases"]:
+                          "v11_running_product": "running_product",
+                          **{case: case.removeprefix("cli_") for case in CLI_JOURNEY_CASES}}
+        if case not in ("create", "conflict", "evidence", "resume_ui", "resume_cli", "progress", "recovery", "v11_resume", "v11_release", "scope", *guidance_cases, *S10_CASES, *FINANCIAL_CASES, *SOURCE_CASES, *GUIDANCE_CASES) or case in self.state.document["cases"]:
             raise ValueError("recover the original case instead of creating another browser intent")
         value = deepcopy(self.state.document)
         value["cases"][case] = {"before": self.snapshot(), "document": None, "manifest": None}
@@ -246,7 +247,7 @@ class BrowserFixtureProvider:
         }
         try:
             if case != "create":
-                name = "eval-product-" + self.run_id + ("-" + case if case in ("resume_ui", "resume_cli", "progress", "recovery", "v11_resume", "v11_release", *guidance_cases, *S10_CASES) else "")
+                name = "eval-product-" + self.run_id + ("-" + case if case in ("resume_ui", "resume_cli", "progress", "recovery", "v11_resume", "v11_release", *guidance_cases, *S10_CASES, *FINANCIAL_CASES, *SOURCE_CASES, *GUIDANCE_CASES) else "")
                 body = {"name": name, "purpose": "Verify saved Product workspace information",
                         "intended_users": ["Maintainers"], "starting_point": "idea", "project": {"mode": "create"}}
                 run = self.run(case, {"request": body})

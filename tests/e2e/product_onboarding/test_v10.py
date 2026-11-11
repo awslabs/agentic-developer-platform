@@ -197,66 +197,61 @@ def live_cli_release_evidence(request):
 
 def run_cli_full_journeys(run, source_revision, requirements_revision):
     journeys = run.get("journeys")
+    run_id = run.get("run_id")
     if (not isinstance(journeys, dict) or set(journeys) != set(REQUIRED_CHECKS)
+            or not all(callable(factory) for factory in journeys.values())
+            or not isinstance(run_id, str) or not re.fullmatch(r"product-[1-9][0-9]{0,19}-[1-9][0-9]{0,5}", run_id)
             or any(not isinstance(value, str) or not re.fullmatch(r"[a-f0-9]{40}", value)
                    for value in (source_revision, requirements_revision))):
-        raise ValueError("V10 needs every starting point and pinned release revisions")
-    run_ids = []
-    for starting_point in REQUIRED_CHECKS:
-        journey = journeys[starting_point]
-        if not isinstance(journey, dict):
-            raise ValueError("V10 needs independently owned journey fixtures")
-        fixture = journey.get("fixture")
-        if (not isinstance(fixture, dict) or fixture.get("owned_fixture") is not True
-                or not isinstance(fixture.get("run_id"), str) or not fixture["run_id"]
-                or fixture.get("source_revision") != source_revision
-                or journey.get("deployment_source_revision") != source_revision
-                or journey.get("requirements_revision") != requirements_revision
-                or not isinstance(journey.get("checksums"), dict)
-                or any(not re.fullmatch(r"[a-f0-9]{64}", journey["checksums"].get(name, ""))
-                       for name in ("adp", "adp-onboard.py"))
-                or journey["checksums"] != run.get("expected_cli_hashes")
-                or not all(journey.get(name) for name in ("provider", "base_url", "binary", "record"))
-                or not callable(journey.get("create_ui_session"))
-                or not callable(journey.get("observe_provider"))
-                or not fixture.get("frontend_release")
-                or not callable(journey.get("cleanup"))):
-            raise ValueError("V10 needs owned fixtures, pinned clients and durable cleanup")
-        run_ids.append(fixture["run_id"])
-    if len(set(run_ids)) != len(REQUIRED_CHECKS):
-        raise ValueError("V10 starting points must use separate owned fixtures")
+        raise ValueError("V10 needs every starting point, its real workflow identity and pinned release revisions")
 
-    results = {}
-    try:
-        for starting_point in REQUIRED_CHECKS:
-            journey = journeys[starting_point]
-            fixture = journey["fixture"]
-            check_served_assets(journey["provider"].request, journey["base_url"],
-                                fixture["frontend_release"], source_revision)
-            results[starting_point] = run_full_journey(journey, starting_point,
-                                                       source_revision, requirements_revision)
-    finally:
-        cleanup_errors = []
-        for starting_point in REQUIRED_CHECKS:
-            journey = journeys[starting_point]
-            fixture = journey["fixture"]
+    results, products, projects = {}, set(), set()
+    for starting_point in REQUIRED_CHECKS:
+        # Each context owns creation and retirement. Sequential contexts keep
+        # other-Product preservation checks meaningful, even on early failure.
+        with journeys[starting_point]() as journey:
+            if not isinstance(journey, dict):
+                raise ValueError("V10 needs independently owned journey fixtures")
+            fixture = journey.get("fixture")
+            if (not isinstance(fixture, dict) or fixture.get("owned_fixture") is not True
+                    or fixture.get("run_id") != run_id
+                    or not all(isinstance(fixture.get(key), str) and fixture[key]
+                               for key in ("tenant_id", "product_id", "project_id"))
+                    or fixture.get("source_revision") != source_revision
+                    or journey.get("deployment_source_revision") != source_revision
+                    or journey.get("requirements_revision") != requirements_revision
+                    or not isinstance(journey.get("checksums"), dict)
+                    or any(not re.fullmatch(r"[a-f0-9]{64}", journey["checksums"].get(name, ""))
+                           for name in ("adp", "adp-onboard.py"))
+                    or journey["checksums"] != run.get("expected_cli_hashes")
+                    or not all(journey.get(name) for name in ("provider", "base_url", "binary", "record"))
+                    or not callable(journey.get("create_ui_session"))
+                    or not callable(journey.get("observe_provider"))
+                    or not fixture.get("frontend_release")
+                    or not callable(journey.get("cleanup"))):
+                raise ValueError("V10 needs owned fixtures, pinned clients and durable cleanup")
+            product = (fixture["tenant_id"], fixture["product_id"])
+            project = (fixture["tenant_id"], fixture["project_id"])
+            if product in products or project in projects:
+                raise ValueError("V10 starting points must use separate owned Products and Projects")
+            products.add(product)
+            projects.add(project)
             try:
+                check_served_assets(journey["provider"].request, journey["base_url"],
+                                    fixture["frontend_release"], source_revision)
+                results[starting_point] = run_full_journey(journey, starting_point,
+                                                         source_revision, requirements_revision)
+            finally:
                 cleanup = journey["cleanup"]()
-            except Exception:
-                cleanup_errors.append(starting_point)
-                continue
-            if (not isinstance(cleanup, dict) or cleanup.get("run_id") != fixture["run_id"]
-                    or cleanup.get("source_revision") != source_revision
-                    or cleanup.get("status") != "verified"
-                    or cleanup.get("owned_absent") is not True
-                    or cleanup.get("shared_unchanged") is not True
-                    or not cleanup.get("receipt_ref")):
-                cleanup_errors.append(starting_point)
-            elif starting_point in results:
-                results[starting_point]["cleanup"] = cleanup
-        if cleanup_errors:
-            raise AssertionError("V10 journey cleanup was not independently verified: "
-                                 + ", ".join(cleanup_errors))
+                if (not isinstance(cleanup, dict) or cleanup.get("run_id") != run_id
+                        or any(cleanup.get(key) != fixture[key] for key in ("product_id", "project_id"))
+                        or cleanup.get("source_revision") != source_revision
+                        or cleanup.get("status") != "verified"
+                        or cleanup.get("owned_absent") is not True
+                        or cleanup.get("shared_unchanged") is not True
+                        or not cleanup.get("receipt_ref")):
+                    raise AssertionError("V10 journey cleanup was not independently verified: " + starting_point)
+            results[starting_point]["cleanup"] = cleanup
     return results
 
 

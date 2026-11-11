@@ -170,6 +170,22 @@ Cleanup includes independent retirement, membership restoration and released
 ownership-lock readbacks. `evidence-index.json` lists the private files and
 hashes; a report validator is not a live producer.
 
+The V10 CLI journey fixture keeps the actual workflow run/attempt identity for
+all three starting points. It creates a separate Product and Project for each
+journey and verifies retirement before creating the next one. Each journey
+retains its browser capture, installed CLI results, API readbacks, source
+selection inventory and cleanup receipt. Distinct Product/Project identities
+prove fixture separation; invented workflow run IDs do not.
+
+The V06 source and V07 effect/resume cases also use separate, fixed fixture
+names and Project-scoped retry keys. Retrying one action reuses its key; another
+Project in the same workflow receives a different key. Protected retirement
+checks the original source selections, retained history and Product/Project
+ownership. It uses the normal source-unlink fence to cancel outstanding
+read-only verification, retains proposals and receipts, and never deletes a
+repository, cloud account, document or credential. Shared scopes, active
+execution budgets and unresolved model-call outcomes prevent retirement.
+
 | Original verification issue | Required regression checks | User surface and independent proof |
 |---|---|---|
 | [V04 #8250](https://github.com/aws-e/adp/issues/8250) | `issue-8250-ac-01`, `issue-8250-ac-02`, `issue-8250-ac-03` | Served UI, gateway and installed CLI scope isolation, denials and cleanup. |

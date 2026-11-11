@@ -108,7 +108,12 @@ def verify_financial_denial(before, response, after, *, case, source_markers):
 
 
 def verify_financial_progress(
-    later_session, later_profile, excluded_session, excluded_profile
+    later_session,
+    later_profile,
+    excluded_session,
+    excluded_profile,
+    *,
+    document_connected=False,
 ):
     """Derive completion from independent check states rather than the reported totals."""
     for choice, session, profile in (
@@ -120,11 +125,18 @@ def verify_financial_progress(
         assert progress["rule_version"] == "profile-1"
         checks = {check["id"]: check for check in progress["checks"]}
         assert len(checks) == len(progress["checks"])
-        assert set(checks) == {"information", "project_scope", "financials"}
+        assert set(checks) == {"information", "project_scope", "financials"} | (
+            {"documents"} if document_connected else set()
+        )
         assert all(
             checks[name]["status"] == "complete" and checks[name]["required"] is True
             for name in ("information", "project_scope")
         )
+        if document_connected:
+            assert (
+                checks["documents"]["status"] == "complete"
+                and checks["documents"]["required"] is False
+            )
         assert (
             checks["financials"]["status"]
             == session["steps"]["financials"]["status"]
@@ -157,6 +169,15 @@ def verify_financial_progress(
                 "allocations", []
             )
         )
+    assert [
+        check
+        for check in later_session["progress"]["checks"]
+        if check["id"] != "financials"
+    ] == [
+        check
+        for check in excluded_session["progress"]["checks"]
+        if check["id"] != "financials"
+    ]
 
 
 def verify_financial_resume(

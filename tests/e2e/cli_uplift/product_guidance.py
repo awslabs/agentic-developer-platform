@@ -2,6 +2,8 @@
 
 import time
 
+from tests.e2e.cli_uplift.operation_keys import project_operation_key
+
 REQUIRED_CHECKS = {
     "idea": {"information", "project_scope"},
     "existing_assets": {"information", "project_scope", "repository"},
@@ -471,7 +473,11 @@ def guide_with_installed_cli(
             "guide",
             *scope,
             "--idempotency-key",
-            "guidance_turn_" + mode + "_" + fixture["run_id"].replace("-", "_"),
+            project_operation_key(
+                fixture["run_id"],
+                fixture["project_id"],
+                "guidance_turn_" + mode + "_" + session["id"],
+            ),
             "--input",
             "-",
             "--mode",

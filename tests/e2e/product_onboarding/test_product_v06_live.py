@@ -99,7 +99,7 @@ def live_sources_reuse(request, tmp_path):
     for variable in ("PRODUCT_EXPECTED_REVISION", "E2E_SCREENSHOT_DIR"):
         if not os.environ.get(variable):
             raise ValueError("The deployed source producer needs " + variable + " from the pinned workflow")
-    with owned_source_run(request) as (fixture, ports, report_path):
+    with owned_source_run(request, case="source_reuse") as (fixture, ports, report_path):
         written = run_source_reuse(ports, run_id=fixture["run_id"], tmp_path=tmp_path, report_path=report_path)
         observed = json.loads(Path(written).read_text())
     assert observed["run_id"] == fixture["run_id"] and observed["cleanup"]["remaining_owned_binding_ids"] == []
@@ -114,7 +114,7 @@ def live_source_status(request, tmp_path):
     for variable in ("PRODUCT_EXPECTED_REVISION", "E2E_SCREENSHOT_DIR"):
         if not os.environ.get(variable):
             raise ValueError("The deployed status producer needs " + variable + " from the pinned workflow")
-    with owned_source_run(request, builder=build_status_ports, report="status") as (fixture, ports, report_path):
+    with owned_source_run(request, builder=build_status_ports, report="status", case="source_status") as (fixture, ports, report_path):
         written = run_source_status(ports, run_id=fixture["run_id"], tmp_path=tmp_path, report_path=report_path)
         observed = json.loads(Path(written).read_text())
     assert set(observed["attempts"]) == set(STATUS_PHASES)
@@ -131,7 +131,7 @@ def live_source_recovery(request, tmp_path):
         if not os.environ.get(variable):
             raise ValueError("The deployed recovery producer needs " + variable + " from the pinned workflow")
     with owned_source_run(request, builder=build_recovery_ports,
-                          report="recovery") as (fixture, ports, report_path):
+                          report="recovery", case="source_recovery") as (fixture, ports, report_path):
         written = run_source_recovery(ports, run_id=fixture["run_id"], tmp_path=tmp_path, report_path=report_path)
         observed = json.loads(Path(written).read_text())
     assert set(observed["attempts"]) == set(RECOVERY_PHASES)

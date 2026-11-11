@@ -8,6 +8,13 @@ from urllib.parse import quote
 
 
 S10_CASES = ("s10_provider_reuse", "s10_credential_lifecycle", "s10_bounded_discovery", "s10_deployment_gate")
+CLI_JOURNEY_CASES = ("cli_idea", "cli_existing_assets", "cli_running_product")
+SOURCE_CASES = ("source_reuse", "source_status", "source_recovery")
+GUIDANCE_CASES = ("guidance_effects", "guidance_resume")
+FINANCIAL_CASES = (
+    "financial_browser", "financial_cli", "financial_stale", "financial_expired",
+    "financial_revoked", "financial_invalid_period", "financial_resume",
+)
 
 
 class ProductRun:
@@ -25,7 +32,7 @@ class ProductRun:
         if (name_suffix not in ("", "-resume_ui", "-resume_cli", "-progress", "-recovery",
                                 "-guidance_idea", "-guidance_existing_assets", "-guidance_running_product",
                                 "-v11_idea", "-v11_existing_assets", "-v11_running_product", "-v11_resume", "-v11_release",
-                                *("-" + case for case in S10_CASES))
+                                *("-" + case for case in (*S10_CASES, *FINANCIAL_CASES, *CLI_JOURNEY_CASES, *SOURCE_CASES, *GUIDANCE_CASES)))
                 or set(request_body) != {"name", "purpose", "intended_users", "starting_point", "project"}
                 or request_body["name"] != f"eval-product-{run_id}{name_suffix}"):
             raise ValueError("Product create name differs from the protected V01 run")

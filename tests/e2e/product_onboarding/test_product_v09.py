@@ -190,7 +190,7 @@ def test_recovery_driver_drops_committed_response_then_replays_same_key(monkeypa
     monkeypatch.setattr(finance_client, "read_session", session)
     monkeypatch.setattr(finance_client, "read_profile", lambda *_args: calls.append("profile") or {
         "configuration": {"financials": {"allocations": [{"amount": {"amount": "75.00", "currency": "USD"}}]}}})
-    monkeypatch.setattr(finance_client, "verify_financial_progress", lambda *args:
+    monkeypatch.setattr(finance_client, "verify_financial_progress", lambda *args, **_kwargs:
         calls.append("progress") if (args[0]["revision"], args[2]["revision"]) == (4, 5)
         else pytest.fail("Wrong progress states"))
 

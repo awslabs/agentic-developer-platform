@@ -287,6 +287,25 @@ def test_lost_create_reply_reconciles_only_original_key(tmp_path):
     assert next(iter(api.products.values()))["retired"]
 
 
+@pytest.mark.parametrize("case", ["source_reuse", "source_status", "source_recovery", "guidance_effects", "guidance_resume"])
+def test_source_and_guidance_cases_recover_the_original_scoped_intent(tmp_path, case):
+    api, s3 = API(), S3()
+    selected = provider(api, s3)
+    api.lost_create = True
+    with pytest.raises(TimeoutError):
+        with selected.fixture(case, collector(tmp_path).records["live_browser_evidence"]):
+            pytest.fail("A lost response cannot begin another case")
+    document = selected.state.document["cases"][case]
+    assert document["document"]["request"]["name"] == "eval-product-product-42-1-" + case
+    assert document["cleanup"]["owned_absent"] is True
+    original_key = document["manifest"]["idempotency_key"]
+    recovered = provider(api, s3, recover=True)
+    result = recovered.recover()
+    assert result["cases"][case]["owned_absent"] is True
+    assert len(api.products) == 1
+    assert {event[1] for event in api.events if isinstance(event, tuple)} == {original_key}
+
+
 def test_new_process_recovers_persisted_intent_and_membership(tmp_path):
     api, s3 = API(), S3()
     selected = provider(api, s3)

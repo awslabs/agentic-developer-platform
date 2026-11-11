@@ -235,6 +235,47 @@ def test_financial_progress_counts_later_but_excludes_not_applicable():
     )
 
 
+def connected_document_progress():
+    observations = (*progress_choice("later"), *progress_choice("not_applicable"))
+    for observation in observations:
+        progress = observation["progress"]
+        progress["checks"].insert(
+            2, {"id": "documents", "status": "complete", "required": False}
+        )
+        progress["completed"] += 1
+        progress["applicable"] += 1
+        progress["percentage"] = 100 * progress["completed"] // progress["applicable"]
+    return observations
+
+
+def test_financial_progress_keeps_the_connected_document_in_the_denominator():
+    observations = connected_document_progress()
+    verify_financial_progress(*observations, document_connected=True)
+    assert observations[0]["progress"]["percentage"] == 75
+    assert observations[2]["progress"]["percentage"] == 100
+
+
+@pytest.mark.parametrize(
+    "fault", ("missing", "stale", "required", "extra_check", "drift")
+)
+def test_connected_document_progress_rejects_missing_or_changed_verification(fault):
+    observations = connected_document_progress()
+    for observation in observations[2:]:
+        checks = observation["progress"]["checks"]
+        if fault == "extra_check":
+            checks.append({"id": "repository", "status": "complete", "required": False})
+        elif fault == "missing":
+            checks.pop(2)
+        elif fault == "required":
+            checks[2]["required"] = True
+        elif fault == "drift":
+            checks[2]["reason"] = "Unexpected unrelated update"
+        else:
+            checks[2]["status"] = "stale"
+    with pytest.raises(AssertionError):
+        verify_financial_progress(*observations, document_connected=True)
+
+
 @pytest.mark.parametrize(
     "mutation",
     [

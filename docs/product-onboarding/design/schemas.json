@@ -1052,6 +1052,100 @@
     "ProjectPage": {"type": "object", "additionalProperties": false, "required": ["items", "next_cursor"], "properties": {"items": {"type": "array", "items": {"$ref": "#/$defs/Project"}}, "next_cursor": {"type": ["string", "null"]}}},
     "BindingPage": {"type": "object", "additionalProperties": false, "required": ["items", "next_cursor"], "properties": {"items": {"type": "array", "items": {"$ref": "#/$defs/Binding"}}, "next_cursor": {"type": ["string", "null"]}}},
     "SourcePage": {"type": "object", "additionalProperties": false, "required": ["items", "next_cursor", "coverage"], "properties": {"items": {"type": "array", "items": {"$ref": "#/$defs/Source"}}, "next_cursor": {"type": ["string", "null"]}, "coverage": {"enum": ["complete", "partial", "unavailable"]}}},
-    "ChangePage": {"type": "object", "additionalProperties": false, "required": ["items", "next_cursor"], "properties": {"items": {"type": "array", "items": {"$ref": "#/$defs/Change"}}, "next_cursor": {"type": ["string", "null"]}}}
+    "ChangePage": {"type": "object", "additionalProperties": false, "required": ["items", "next_cursor"], "properties": {"items": {"type": "array", "items": {"$ref": "#/$defs/Change"}}, "next_cursor": {"type": ["string", "null"]}}},
+    "OnboardingReceipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "step_id",
+        "action",
+        "confirmed_paths",
+        "idempotency_fingerprint",
+        "profile_revision"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Id"
+        },
+        "step_id": {
+          "enum": [
+            "information",
+            "basic",
+            "advanced",
+            "financials"
+          ]
+        },
+        "action": {
+          "enum": [
+            "save",
+            "confirm",
+            "not_applicable",
+            "later"
+          ]
+        },
+        "confirmed_paths": {
+          "type": "array",
+          "maxItems": 20,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^/configuration/financials/"
+          }
+        },
+        "idempotency_fingerprint": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "profile_revision": {
+          "$ref": "#/$defs/Revision"
+        }
+      }
+    },
+    "OnboardingReceiptPage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "tenant_id",
+        "product_id",
+        "project_id",
+        "session_id",
+        "idempotency_fingerprint_algorithm",
+        "items",
+        "next_cursor"
+      ],
+      "properties": {
+        "tenant_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "product_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "project_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "session_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "idempotency_fingerprint_algorithm": {
+          "const": "sha256-json-key-v1"
+        },
+        "items": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "$ref": "#/$defs/OnboardingReceipt"
+          }
+        },
+        "next_cursor": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 36,
+          "pattern": "^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$"
+        }
+      }
+    }
   }
 }

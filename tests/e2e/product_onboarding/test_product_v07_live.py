@@ -14,8 +14,8 @@ import pytest
 
 from tests.e2e.product_onboarding.product_v07_live import run_guidance_effects, run_guidance_resume
 
-OWNED_EFFECTS_CASE = "evidence"
-OWNED_RESUME_CASE = "recovery"
+OWNED_EFFECTS_CASE = "guidance_effects"
+OWNED_RESUME_CASE = "guidance_resume"
 
 
 def selected_environment(*names):

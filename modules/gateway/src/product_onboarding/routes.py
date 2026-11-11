@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 import httpx
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
@@ -373,6 +373,54 @@ async def get_onboarding(
     _, product, project, session = await scoped_session(db, actor, product_id, project_id, session_id)
     headers(response, product.revision)
     return await session_view(db, session, product, project, actor)
+
+
+@router.get("/{session_id}/receipts", operation_id="listOnboardingReceipts")
+async def list_onboarding_receipts(
+    product_id: str,
+    project_id: str,
+    session_id: str,
+    response: Response,
+    limit: int = Query(default=50, ge=1, le=100),
+    cursor: str | None = Query(default=None, max_length=36, pattern=r"^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$"),
+    db: AsyncSession = Depends(get_db),
+    actor: TokenContext = Depends(get_current_user),
+):
+    """Read committed step receipts without replaying a mutation or its values."""
+    member, product, _, session = await scoped_session(db, actor, product_id, project_id, session_id)
+    query = select(ProductOperation).where(
+        ProductOperation.tenant_id == actor.org_id,
+        ProductOperation.product_id == product_id,
+        ProductOperation.project_id == project_id,
+        ProductOperation.session_id == session.id,
+        ProductOperation.actor_id == member.id,
+        ProductOperation.operation == "updateStep",
+        ProductOperation.state == "succeeded",
+    )
+    if cursor:
+        query = query.where(ProductOperation.id > cursor)
+    rows = (await db.scalars(query.order_by(ProductOperation.id).limit(limit + 1))).all()
+    page = rows[:limit]
+    headers(response, product.revision)
+    return {
+        "tenant_id": actor.org_id,
+        "product_id": product_id,
+        "project_id": project_id,
+        "session_id": session.id,
+        "idempotency_fingerprint_algorithm": "sha256-json-key-v1",
+        "items": [
+            {
+                "id": operation.id,
+                "step_id": operation.request["step_id"],
+                "action": operation.request["request"]["action"],
+                "confirmed_paths": operation.request["request"].get("confirmed_paths") or [],
+                "idempotency_fingerprint": operation.key_hash,
+                "profile_revision": operation.receipt["revision"],
+            }
+            for operation in page
+        ],
+        "next_cursor": page[-1].id if len(rows) > limit else None,
+    }
 
 
 @router.post("/{session_id}/guidance", operation_id="guideOnboarding", dependencies=[Depends(require_profile_admission)])
