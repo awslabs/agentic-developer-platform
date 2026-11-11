@@ -14,6 +14,7 @@
     "global.anthropic.claude-sonnet-5",
     "global.anthropic.claude-sonnet-4-6",
     "global.anthropic.claude-sonnet-4-5-20250929-v1:0",
+    "global.anthropic.claude-haiku-5-5",
     "global.anthropic.claude-haiku-4-5-20251001-v1:0",
     "us.anthropic.claude-sonnet-4-6"
   ],
@@ -29,6 +30,7 @@
     "global.anthropic.claude-sonnet-5",
     "global.anthropic.claude-sonnet-4-6",
     "global.anthropic.claude-sonnet-4-5-20250929-v1:0",
+    "global.anthropic.claude-haiku-5-5",
     "global.anthropic.claude-haiku-4-5-20251001-v1:0",
     "us.anthropic.claude-sonnet-4-6"
   ],
@@ -186,6 +188,20 @@
         "claude_code": ["claude-sonnet-4-5-20250929"]
       },
       "request_shape_digest": "17a6c59ec08cacc57fe513b03ba0d4de82ef17a6c2deb701ca7510c4d6ad9092"
+    },
+    "global.anthropic.claude-haiku-5-5": {
+      "family": "Haiku",
+      "version": "5.5",
+      "compatibility_class": "claude-agent-sdk",
+      "lifecycle": "active",
+      "lifecycle_version": 1,
+      "thinking_shape": "adaptive",
+      "harness_contract_revision_source": "compatibility_class",
+      "aliases": {
+        "compact": "haiku55",
+        "claude_code": ["claude-haiku-5-5"]
+      },
+      "request_shape_digest": "dd704b790714a60352964bb6b1ae66f3a98b923dfe036d5e379a53a975e85455"
     },
     "global.anthropic.claude-haiku-4-5-20251001-v1:0": {
       "family": "Haiku",
