@@ -40,7 +40,9 @@ on:
         default: false
 
 concurrency:
-  group: gateway-release-${{ inputs.environment }}
+  # Registry-only writes are fenced by Lambda RevisionId and do not change rollout flags.
+  # Keep them serial without waiting behind unrelated gateway releases.
+  group: ${{ inputs.automation_registry && format('gitlab-registry-{0}', inputs.environment) || format('gateway-release-{0}', inputs.environment) }}
   cancel-in-progress: false
   queue: max
 
