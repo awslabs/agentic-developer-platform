@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import subprocess
 import tarfile
 import sys
@@ -169,6 +170,154 @@ class CleanBuildCriterionTests(unittest.TestCase):
                 {**self.manifest, "source_revision": "a" * 40}, self.plan, verify=verify
             )
         self.assertEqual(len(calls), 2)
+
+    def test_failed_build_entrypoints_precede_corrected_builds_on_same_pins(self):
+        calls = []
+
+        def verify():
+            calls.append(1)
+            return self.build()
+
+        clean_build = self.producer.observe(self.manifest, self.plan, verify=verify)
+        invocation = "f" * 64
+        retry = self.producer.retry_receipt(clean_build, self.plan, invocation)
+        self.assertEqual((len(calls), retry["criterion_id"], retry["outcome"]),
+                         (2, "S09-AC-03", "pass"))
+        self.assertEqual(retry["observations"]["build_retry"]["scope"],
+                         "same-pinned-source-operation")
+        self.assertEqual(len(retry["observations"]["build_retry"]["failed_attempts"]), 4)
+        self.assertEqual(len(retry["observations"]["build_retry"]["successful_builds"]), 2)
+        self.assertEqual({name: retry[name] for name in self.pins}, self.pins)
+        native = {**self.pins, "observations": {"fixture_operation": {"invocation_sha256": invocation}}}
+        raw = {"S09-AC-01": json.dumps(clean_build).encode(),
+               "S09-AC-03": json.dumps(retry).encode(), "native": json.dumps(native).encode()}
+        self.manifest["criteria"] = {
+            criterion: {"ref": criterion, "sha256": hashlib.sha256(document).hexdigest()}
+            for criterion, document in raw.items() if criterion != "native"
+        }
+        self.manifest["native_receipt"] = {"ref": "native", "sha256": hashlib.sha256(raw["native"]).hexdigest()}
+        rows = {row["criterion_id"]: row for row in self.plan["criteria"]
+                if row["criterion_id"] in raw}
+        self.assertEqual(self.consumer._criterion_document(
+            self.manifest, rows, lambda reference: raw[reference], "pilot")
+            ["criteria"]["S09-AC-03"]["outcome"], "pass")
+
+        failed = self.producer.observe(
+            self.manifest, self.plan, verify=lambda: (_ for _ in ()).throw(ValueError("failed build")))
+        self.assertEqual(self.producer.retry_receipt(failed, self.plan, invocation)["outcome"], "fail")
+
+    def test_false_success_cannot_become_retry_pass_at_producer_or_consumer(self):
+        import copy
+
+        clean = self.producer.observe(self.manifest, self.plan, verify=self.build)
+        invocation = "f" * 64
+        retry = self.producer.retry_receipt(clean, self.plan, invocation)
+        false_clean = copy.deepcopy(clean)
+        false_clean["observations"]["clean_build"]["runs"] = [{}, {}]
+        with self.assertRaisesRegex(ValueError, "component inspection"):
+            self.producer.retry_receipt(false_clean, self.plan, invocation)
+        native = {**self.pins, "observations": {"fixture_operation": {"invocation_sha256": invocation}}}
+        raw = {"S09-AC-01": json.dumps(clean).encode(), "native": json.dumps(native).encode()}
+        self.manifest["criteria"] = {"S09-AC-01": {"ref": "S09-AC-01", "sha256": hashlib.sha256(
+            raw["S09-AC-01"]).hexdigest()}}
+        self.manifest["native_receipt"] = {"ref": "native", "sha256": hashlib.sha256(raw["native"]).hexdigest()}
+        row = next(row for row in self.plan["criteria"] if row["criterion_id"] == "S09-AC-03")
+        retry["observations"]["build_retry"]["failed_attempts"][0]["exit_code"] = 0
+        raw["S09-AC-03"] = json.dumps(retry).encode()
+        self.manifest["criteria"]["S09-AC-03"] = {"ref": "S09-AC-03", "sha256": hashlib.sha256(
+            raw["S09-AC-03"]).hexdigest()}
+        with self.assertRaisesRegex(ValueError, "uncorrelated"):
+            self.consumer._criterion_document(self.manifest, {"S09-AC-03": row},
+                                              lambda reference: raw[reference], "pilot")
+
+    def test_protected_build_entrypoint_binds_retry_to_native_fixture_before_attempts(self):
+        from modules.insights.tests.devlake_poc.test_s07 import NativeRepairReadbackTests
+
+        native = NativeRepairReadbackTests("runTest")
+        native.setUp()
+        try:
+            self.manifest["definition_revision"] = native.config["definition_revision"]
+            self.manifest["run_attempt"] = native.config["campaign_run_attempt"]
+            native.config["source_revision"] = self.revision
+            config = {"gateway": {"node_id": native.config["pilot_node_id"]},
+                      "fixture_operation": native.config}
+            fixture = {"campaign_run_id": "123", "source_revision": self.revision,
+                       "definition_revision": native.config["definition_revision"],
+                       "native_worker_consent_ref": "private-test-consent",
+                       "fixtures": {"workflow": {
+                           "run_id": "500", "run_attempt": 1, "dispatch_revision": "a" * 40,
+                           "workflow": ".github/workflows/fixture-release.yml", "job": "deploy",
+                           "display_title": "ADP deployment " + native.config["invocation_id"]}}}
+            with tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                workflow = (ROOT / ".github/workflows/devlake-poc-s09-build-source.yml").read_text()
+                build_path = root / re.search(r'--output "\$RUNNER_TEMP/([^"\n]+)"', workflow)[1]
+                retry_path = root / re.search(r'--retry-output "\$RUNNER_TEMP/([^"\n]+)"', workflow)[1]
+                retry_path.parent.mkdir(mode=0o700, exist_ok=True)
+                upload_path = root / re.search(
+                    r'name: devlake-s09-ac03-[^\n]+\n\s+path: \$\{\{ runner.temp \}\}/([^\n]+)', workflow)[1]
+                paths = {name: root / (name + ".json") for name in ("manifest", "native", "fixture")}
+                for name, data in (("manifest", self.manifest), ("native", config), ("fixture", fixture)):
+                    paths[name].write_text(json.dumps(data))
+                    paths[name].chmod(0o600)
+                arguments = ["--manifest", str(paths["manifest"]), "--plan", str(MAPPING),
+                             "--output", str(build_path), "--retry-output", str(retry_path),
+                             "--native-config", str(paths["native"]), "--fixture-config", str(paths["fixture"])]
+                original = self.producer.observe
+                with patch.dict(os.environ, GITHUB_ACTIONS="true", GITHUB_REPOSITORY="aws-e/adp",
+                                SOURCE_REVISION=self.revision), patch.object(
+                        self.producer, "observe", side_effect=lambda manifest, plan: original(
+                            manifest, plan, verify=self.build)) as observed:
+                    self.producer.main(arguments)
+                    self.assertEqual(observed.call_count, 1)
+                    retry = json.loads(retry_path.read_bytes())
+                    self.assertEqual(retry["observations"]["build_retry"]["native_invocation_sha256"],
+                                     hashlib.sha256(native.config["invocation_id"].encode()).hexdigest())
+                    self.assertEqual(upload_path, retry_path)
+                    self.assertNotEqual(build_path, retry_path)
+                    self.assertEqual(upload_path.stat().st_mode & 0o777, 0o600)
+                    raw = upload_path.read_bytes()
+                    manifest = {**self.manifest, "criteria": {"S09-AC-03": {
+                        "ref": "200", "sha256": hashlib.sha256(raw).hexdigest()}}}
+                    row = next(row for row in self.plan["criteria"] if row["criterion_id"] == "S09-AC-03")
+                    workflow_path = ".github/workflows/devlake-poc-s09-build-source.yml"
+                    bindings = {name: {"workflow": ".github/workflows/approved-source.yml", "job": "observe",
+                                       "artifact": name + "-{run_id}-{run_attempt}", "dispatch_revision": "d" * 40}
+                                for name in ("native", "providers", "S09-AC-03")}
+                    bindings["S09-AC-03"].update(workflow=workflow_path,
+                                               artifact="devlake-s09-ac03-{run_id}-{run_attempt}")
+                    bindings["providers"].update(workflow=".github/workflows/devlake-poc-provider-profile.yml",
+                                                artifact="devlake-provider-profile-{run_id}-{run_attempt}")
+
+                    def github(path):
+                        prefix = "repos/aws-e/adp/actions/"
+                        if path == prefix + "artifacts/200":
+                            return json.dumps({"name": "devlake-s09-ac03-300-1", "expired": False,
+                                               "workflow_run": {"id": 300, "head_sha": "d" * 40}}).encode()
+                        if path == prefix + "runs/300":
+                            return json.dumps({"id": 300, "head_sha": "d" * 40, "run_attempt": 1,
+                                               "event": "workflow_dispatch", "conclusion": "success",
+                                               "path": workflow_path + "@refs/heads/main"}).encode()
+                        if path == prefix + "runs/300/attempts/1/jobs?per_page=100":
+                            return json.dumps({"total_count": 1, "jobs": [{"name": "observe", "run_id": 300,
+                                               "conclusion": "success", "runner_name": "protected-runner"}]}).encode()
+                        if path == prefix + "artifacts/200/zip":
+                            stream = io.BytesIO()
+                            with zipfile.ZipFile(stream, "w") as bundle:
+                                bundle.write(upload_path, arcname=upload_path.name)
+                            return stream.getvalue()
+                        self.fail("unexpected protected source read")
+
+                    reader = self.reader.approved_reader(manifest, {"criteria": [row]}, bindings, request=github)
+                    self.assertEqual(reader("200"), raw)
+                    paths["fixture"].write_text(json.dumps({**fixture, "campaign_run_id": "999"}))
+                    other_arguments = arguments.copy()
+                    other_arguments[other_arguments.index("--output") + 1] = str(root / "other.json")
+                    with self.assertRaisesRegex(ValueError, "fixture interruption"):
+                        self.producer.main(other_arguments)
+                    self.assertEqual(observed.call_count, 1)
+        finally:
+            native.doCleanups()
 
     def test_rejected_inputs_execute_real_build_entrypoint_before_corrected_builds(self):
         executions = []

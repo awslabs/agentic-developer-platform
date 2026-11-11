@@ -109,6 +109,99 @@ class CheckpointStoreProcessTests(unittest.TestCase):
         self.assertEqual((next_root / "pilot-fixture" / "checkpoint.json").read_bytes(),
                          (retry_root / "pilot-fixture" / "checkpoint.json").read_bytes())
 
+    def test_initial_private_input_restores_on_fresh_runner_before_source_effects(self):
+        fresh = Path(tempfile.mkdtemp(dir=self.root))
+        fresh.chmod(0o700)
+        missing = self.call("restore-initial", fresh)
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertFalse((fresh / "pilot-fixture" / "manifest.json").exists())
+
+        self.assertEqual(self.call("publish-initial", self.root).returncode, 0)
+        wrong_revision = subprocess.run(
+            [sys.executable, str(SOURCE), "restore-initial", "--config", str(self.config),
+             "--root", str(fresh), "--campaign-id", "pilot-fixture", "--revision", "b" * 40],
+            capture_output=True, text=True, env=self.environment, check=False)
+        self.assertNotEqual(wrong_revision.returncode, 0)
+        self.assertFalse((fresh / "pilot-fixture" / "manifest.json").exists())
+        restored = self.call("restore-initial", fresh)
+        self.assertEqual(restored.returncode, 0, restored.stderr)
+        self.assertEqual((fresh / "pilot-fixture" / "manifest.json").read_bytes(),
+                         (self.pilot / "manifest.json").read_bytes())
+        self.assertEqual((fresh / "pilot-fixture" / "launch.json").read_bytes(),
+                         (self.pilot / "launch.json").read_bytes())
+        self.assertNotEqual(self.call("restore-initial", fresh).returncode, 0)
+
+    def test_fixture_journal_survives_runner_loss_without_restarting_attempt(self):
+        import importlib.util
+        from modules.insights.tests.devlake_poc.test_s07 import FixtureInterruptionTests
+
+        fixture = FixtureInterruptionTests("runTest")
+        fixture.setUp()
+        try:
+            manifest = {"campaign_id": "pilot-fixture", "run_id": "123",
+                        "source_revision": self.revision, "definition_revision": "b" * 40}
+            self.write_private(self.pilot / "manifest.json", manifest)
+            self.assertEqual(self.call("publish-initial", self.root).returncode, 0)
+            spec = importlib.util.spec_from_file_location("private_fixture_store", self.stub / "boto3.py")
+            fake = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(fake)
+            from modules.insights.poc.devlake import checkpoint_store
+
+            first = Path(tempfile.mkdtemp(dir=self.root))
+            second = Path(tempfile.mkdtemp(dir=self.root))
+            for root in (first, second):
+                root.chmod(0o700)
+                self.assertEqual(self.call("restore-initial", root).returncode, 0)
+            os.environ["TEST_S3_ROOT"] = str(self.store)
+            self.addCleanup(os.environ.pop, "TEST_S3_ROOT", None)
+            store = checkpoint_store.Store(self.config, client=fake.Client())
+            lost = [False]
+
+            def provider(method, path):
+                result = fixture.api(method, path)
+                if method == "POST" and path.endswith("/cancel") and not lost[0]:
+                    lost[0] = True
+                    raise RuntimeError("lost runner acknowledgement")
+                return result
+
+            with self.assertRaisesRegex(RuntimeError, "lost runner acknowledgement"):
+                fixture.fixture.exercise(fixture.config, manifest, provider, lambda _: None,
+                                         journal_path=first / "pilot-fixture" / "fixture-recovery-journal.json",
+                                         journal_store=(store, "pilot-fixture", self.revision))
+            before = [path for method, path in fixture.calls if method == "POST"]
+            self.assertEqual(before, ["repos/aws-e/adp/actions/runs/201/cancel"])
+            receipt = fixture.fixture.exercise(
+                fixture.config, json.loads((second / "pilot-fixture" / "manifest.json").read_text()),
+                fixture.api, lambda _: None,
+                journal_path=second / "pilot-fixture" / "fixture-recovery-journal.json",
+                journal_store=(checkpoint_store.Store(self.config, client=fake.Client()),
+                               "pilot-fixture", self.revision))
+            self.assertEqual({name: item["run_attempt"] for name, item in receipt["runs"].items()},
+                             {"worker": 2, "workflow": 2})
+            self.assertEqual([path for method, path in fixture.calls if method == "POST"].count(before[0]), 1)
+            with self.assertRaisesRegex(ValueError, "journal|pinned"):
+                store.fixture_journal("pilot-fixture", self.revision, "f" * 64)
+        finally:
+            fixture.doCleanups()
+
+    def test_protected_sources_restore_private_inputs_before_observations(self):
+        workflows = Path(__file__).resolve().parents[4] / ".github" / "workflows"
+        for name, entrypoint in (
+            ("devlake-poc-qualify.yml", "fixture_recovery.py"),
+            ("devlake-poc-provider-fixture-source.yml", "provider_fixture_source.py"),
+            ("devlake-poc-s09-build-source.yml", "s09_build_source.py"),
+            ("devlake-poc-native-source.yml", "native_source.py"),
+        ):
+            text = (workflows / name).read_text()
+            if name == "devlake-poc-qualify.yml":
+                text = text.split("  fixture-recovery:", 1)[1].split("  window-00:", 1)[0]
+            with self.subTest(workflow=name):
+                restore = "checkpoint_store.py restore-" + ("final" if entrypoint == "native_source.py" else "initial")
+                self.assertLess(text.index(restore), text.index(entrypoint))
+                self.assertIn('$RUNNER_TEMP/campaign/$CAMPAIGN_ID/manifest.json', text)
+                self.assertIn('"$INPUT_LAUNCH_MANIFEST" == */"$CAMPAIGN_ID"/manifest.json', text)
+                self.assertIn('"$RUNNER_TEMP/store.json"', text)
+
     def test_sealed_late_retry_restores_without_reexecuting_or_rewriting(self):
         import base64
         import io

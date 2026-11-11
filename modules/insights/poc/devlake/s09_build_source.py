@@ -23,6 +23,7 @@ LOCK = ROOT / "modules/connectors/devlake/source-lock.json"
 DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 IMAGE_DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
 REFERENCE = "modules/insights/tests/devlake_poc/test_s09.py::test_source_build"
+RETRY_REFERENCE = "modules/insights/tests/devlake_poc/test_s09.py::test_failed_build_retry"
 
 
 def _inspected_images(result, revision, schema_digest, patches_digest, upstream, platform):
@@ -194,6 +195,45 @@ def observe(manifest, plan, verify=verify_poc.verify):
     }
 
 
+def retry_receipt(clean_build, plan, invocation_sha256):
+    """Bind the observed failed build entry points to their corrected builds."""
+    row = verify_campaign.required_pilot_criteria(plan).get("S09-AC-03")
+    if (not isinstance(row, dict) or row.get("scenario_reference") != RETRY_REFERENCE or
+            row.get("scenario_id") != "SCN-03" or not isinstance(invocation_sha256, str) or
+            not DIGEST.fullmatch(invocation_sha256)):
+        raise ValueError("S09 failed-build retry differs from frozen mapping")
+    verify_campaign._s09_clean_build_receipt(clean_build, {
+        "scenario_reference": REFERENCE})
+    observations = clean_build.get("observations", {})
+    rejected = observations.get("build_input_recovery", {})
+    probes = rejected.get("probes") if isinstance(rejected, dict) else None
+    builds = observations.get("clean_build", {})
+    runs = builds.get("runs") if isinstance(builds, dict) else None
+    failed = (rejected.get("scope") == "build-input-rejection-only" and
+              isinstance(probes, list) and len(probes) == 4 and
+              [(probe.get("input"), probe.get("component")) for probe in probes if isinstance(probe, dict)] ==
+              [(case, component) for case in ("moving_upstream_ref", "changed_patch_digest")
+               for component in ("api", "worker")] and
+              all(probe.get("exit_code") == 1 and probe.get("source_present") is False and
+                  probe.get("oci_present") is False and isinstance(probe.get("lock_sha256"), str) and
+                  DIGEST.fullmatch(probe["lock_sha256"]) for probe in probes if isinstance(probe, dict)))
+    succeeded = (clean_build.get("outcome") == "pass" and isinstance(runs, list) and
+                 len(runs) == 2 and all(isinstance(run, dict) for run in runs))
+    return {
+        **{name: clean_build[name] for name in ("source_revision", "definition_revision", "run_id",
+                                                "run_attempt", "component_digests")},
+        "criterion_id": "S09-AC-03", "scenario_id": "SCN-03",
+        "observer": "independent-failed-build-retry-source", "evidence_ref": RETRY_REFERENCE,
+        "outcome": "pass" if failed and succeeded else "fail",
+        "observations": {"build_retry": {
+            "scope": "same-pinned-source-operation", "failed_attempts": probes if failed else [],
+            "successful_builds": runs if succeeded else [],
+            "clean_build_sha256": hashlib.sha256(json.dumps(clean_build, sort_keys=True).encode()).hexdigest(),
+            "native_invocation_sha256": invocation_sha256,
+        }},
+    }
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(
         description="Inspect two independent S09 clean builds"
@@ -201,6 +241,9 @@ def main(argv=None):
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--plan", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--retry-output", type=Path)
+    parser.add_argument("--native-config", type=Path)
+    parser.add_argument("--fixture-config", type=Path)
     args = parser.parse_args(argv)
     if (
         os.environ.get("GITHUB_ACTIONS") != "true"
@@ -216,6 +259,13 @@ def main(argv=None):
         raise ValueError("private campaign manifest is required")
     if args.output.is_symlink() or not args.output.parent.is_dir():
         raise ValueError("private observation destination is required")
+    if args.retry_output is not None and (
+        args.retry_output == args.output or args.retry_output.is_symlink() or
+        not args.retry_output.parent.is_dir()
+    ):
+        raise ValueError("private retry observation destination is required")
+    if args.retry_output is not None and (args.native_config is None or args.fixture_config is None):
+        raise ValueError("pinned native repair selection is required before build retry")
     manifest = verify_campaign._load_document(args.manifest, "manifest")
     if os.environ.get("SOURCE_REVISION") != manifest.get("source_revision"):
         raise ValueError("S09 checkout does not match protected source selection")
@@ -231,6 +281,13 @@ def main(argv=None):
         != hashlib.sha256(mapping).hexdigest()
     ):
         raise ValueError("S09 clean-build mapping differs from accepted checkout")
+    invocation_sha256 = None
+    if args.retry_output is not None:
+        import native_recovery
+        from provider_profile_source import private_json
+        operation = native_recovery.preflight(
+            private_json(args.native_config), manifest, private_json(args.fixture_config))
+        invocation_sha256 = hashlib.sha256(operation["invocation_id"].encode()).hexdigest()
     receipt = observe(
         manifest, verify_campaign._load_document(args.plan, "acceptance plan")
     )
@@ -239,6 +296,14 @@ def main(argv=None):
     )
     with os.fdopen(descriptor, "w") as output:
         json.dump(receipt, output, sort_keys=True)
+    if args.retry_output is not None:
+        descriptor = os.open(
+            args.retry_output, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600
+        )
+        with os.fdopen(descriptor, "w") as output:
+            json.dump(retry_receipt(receipt, verify_campaign._load_document(args.plan, "acceptance plan"),
+                                    invocation_sha256),
+                      output, sort_keys=True)
 
 
 if __name__ == "__main__":

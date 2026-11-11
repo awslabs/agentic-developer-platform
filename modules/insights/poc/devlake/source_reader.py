@@ -202,6 +202,24 @@ def approved_reader(manifest, plan, bindings, request=_github, *, phase="pilot")
                                     "job": "observe", "artifact": "devlake-criterion-" + criterion_id +
                                     "-{run_id}-{run_attempt}"}):
                             raise ValueError("S05/S06/S13 proof requires its protected criterion source")
+                if "S09-AC-03" in matching and document.get("observer") == "independent-failed-build-retry-source" and (
+                        len(matching) != 1 or
+                        {key: value for key, value in bindings["S09-AC-03"].items()
+                         if key != "dispatch_revision"} != {
+                            "workflow": ".github/workflows/devlake-poc-s09-build-source.yml",
+                            "job": "observe", "artifact": "devlake-s09-ac03-{run_id}-{run_attempt}"}):
+                    raise ValueError("S09 failed-build criterion requires its protected source workflow")
+                if any(criterion_id in ("S07-AC-02", "S07-AC-03", "S07-AC-04") for criterion_id in matching) and (
+                        document.get("observer") == "independent-native-recovery-source" or
+                        "native_recovery" in document["observations"]):
+                    criterion_id = matching[0]
+                    if (len(matching) != 1 or criterion_id not in ("S07-AC-02", "S07-AC-03", "S07-AC-04") or
+                            {key: value for key, value in bindings[criterion_id].items()
+                             if key != "dispatch_revision"} != {
+                                "workflow": ".github/workflows/devlake-poc-native-source.yml",
+                                "job": "observe", "artifact": "devlake-criterion-" + criterion_id +
+                                "-{run_id}-{run_attempt}"}):
+                        raise ValueError("S07 recovery requires its protected native source workflow")
                 if matching[0].startswith("s02-"):
                     selected = matching[0].removeprefix("s02-")
                     expected_phase = "active" if selected in ("before", "after") else "s02-mode"

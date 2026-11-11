@@ -152,6 +152,66 @@ class Store:
     def verify_final_chain(self, campaign_id, revision):
         return self.verify_chain(campaign_id, revision, resume_campaign.WINDOWS - 1)
 
+    def fixture_journal(self, campaign_id, revision, fingerprint):
+        """Read the immutable interruption intents before another runner touches fixtures."""
+        previous = self.verify_chain(campaign_id, revision, -1)
+        journal = None
+        missing = False
+        for index in range(1, 5):
+            try:
+                raw = self._read(campaign_id, revision, f"fixture-journal-{index:02}")
+            except MissingSnapshot:
+                missing = True
+                continue
+            if missing:
+                raise ValueError("fixture journal chain has a missing predecessor")
+            try:
+                document = json.loads(raw)
+            except (UnicodeError, ValueError) as error:
+                raise ValueError("fixture journal is invalid") from error
+            expected = {"fingerprint": fingerprint,
+                        "cancel": ["worker", "workflow"][:min(index, 2)],
+                        "rerun": ["worker", "workflow"][:max(0, index - 2)]}
+            if (json.dumps(document, sort_keys=True, separators=(",", ":")).encode() != raw or
+                    document != {"campaign_id": campaign_id, "revision": revision,
+                                 "stage": f"fixture-journal-{index:02}", "parent_sha256": previous,
+                                 "journal": expected}):
+                raise ValueError("fixture journal differs from pinned recovery sequence")
+            journal = expected
+            previous = hashlib.sha256(raw).hexdigest()
+        return journal
+
+    def publish_fixture_journal(self, campaign_id, revision, journal):
+        fingerprint = journal.get("fingerprint") if isinstance(journal, dict) else None
+        if not isinstance(fingerprint, str) or not re.fullmatch(r"[0-9a-f]{64}", fingerprint):
+            raise ValueError("fixture journal fingerprint is missing")
+        previous = self.fixture_journal(campaign_id, revision, fingerprint)
+        index = len(journal.get("cancel", [])) + len(journal.get("rerun", []))
+        expected_previous = ({"fingerprint": fingerprint,
+                              "cancel": ["worker", "workflow"][:min(index - 1, 2)],
+                              "rerun": ["worker", "workflow"][:max(0, index - 3)]}
+                             if index > 1 else None)
+        if (index not in range(1, 5) or
+                journal != {"fingerprint": fingerprint, "cancel": ["worker", "workflow"][:min(index, 2)],
+                            "rerun": ["worker", "workflow"][:max(0, index - 2)]} or
+                previous != expected_previous):
+            raise ValueError("fixture journal skipped or rewound an interruption")
+        parent_stage = "initial" if index == 1 else f"fixture-journal-{index - 1:02}"
+        raw = json.dumps({"campaign_id": campaign_id, "revision": revision,
+                          "stage": f"fixture-journal-{index:02}",
+                          "parent_sha256": hashlib.sha256(self._read(campaign_id, revision, parent_stage)).hexdigest(),
+                          "journal": journal}, sort_keys=True, separators=(",", ":")).encode()
+        try:
+            self.client.put_object(
+                Bucket=self.config["bucket"], Key=self._key(campaign_id, revision, f"fixture-journal-{index:02}"),
+                ExpectedBucketOwner=self.config["bucket_owner"], Body=raw, IfNoneMatch="*",
+                ServerSideEncryption="aws:kms", SSEKMSKeyId=self.config["kms_key_id"])
+        except Exception:
+            if self._read(campaign_id, revision, f"fixture-journal-{index:02}") != raw:
+                raise ValueError("fixture journal publication conflicts") from None
+        if self._read(campaign_id, revision, f"fixture-journal-{index:02}") != raw:
+            raise ValueError("fixture journal publication readback differs")
+
     def restore(self, root, campaign_id, revision, stage, window=None, parent_digest=None,
                 allow_expired=False, clock=resume_campaign._clock):
         if allow_expired and (stage != "window" or window != resume_campaign.WINDOWS - 1):
@@ -355,7 +415,7 @@ def run_window(store, root, campaign_id, revision, window, clock=resume_campaign
 
 def main():
     parser = argparse.ArgumentParser(description="Restore and publish private campaign checkpoints")
-    parser.add_argument("action", choices=("publish-initial", "publish-batch", "run-window", "restore-final",
+    parser.add_argument("action", choices=("publish-initial", "restore-initial", "publish-batch", "run-window", "restore-final",
                                            "publish-final-index", "verify-final-index"))
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--root", type=Path, required=True)
@@ -366,6 +426,12 @@ def main():
     store = Store(args.config)
     if args.action == "publish-initial":
         store.publish(args.root, args.campaign_id, args.revision, "initial")
+    elif args.action == "restore-initial":
+        if args.window is not None:
+            raise ValueError("initial restore has no window")
+        digest = store.verify_chain(args.campaign_id, args.revision, -1)
+        if store.restore(args.root, args.campaign_id, args.revision, "initial") != digest:
+            raise ValueError("initial checkpoint changed during restore")
     elif args.action == "publish-batch":
         if args.window not in range(resume_campaign.WINDOWS):
             raise ValueError("bounded batch window required")

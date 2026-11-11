@@ -211,12 +211,14 @@ def observe(config, read=None, request=source_reader._github):
                     for first, second in zip((repair, merge, release, correlated, workflow),
                                              (merge, release, correlated, workflow, verification)))):
         raise ValueError("native fixture repair, verified merge or changed release is disconnected")
-    tasks = [action.get("fields") for action in actions if action.get("kind") == "operations_task" and
-             action.get("status") == "succeeded"]
-    tasks = [item for item in tasks if isinstance(item, dict) and item.get("repair_cycle") == config["repair_cycle"]
-             and item.get("state") == "done"]
-    if len(tasks) != 6 or {item.get("stage") for item in tasks} != {
-            "diagnose", "repair", "test", "publish", "deploy", "verify"}:
+    tasks = [action for action in actions if action.get("kind") == "operations_task" and
+             action.get("status") == "succeeded" and isinstance(action.get("fields"), dict) and
+             action["fields"].get("repair_cycle") == config["repair_cycle"] and
+             action["fields"].get("state") == "done"]
+    ordered_tasks = sorted(tasks, key=lambda action: _instant(action.get("created_at")))
+    if (len(ordered_tasks) != 6 or
+            [action["fields"].get("stage") for action in ordered_tasks] !=
+            ["diagnose", "repair", "test", "publish", "deploy", "verify"]):
         raise ValueError("native fixture mediated repair sequence is incomplete")
     api = f"repos/{source_reader.REPOSITORY}"
     failed_run = _document(f"{api}/actions/runs/{config['failed_run_id']}/attempts/{config['failed_attempt']}", request)

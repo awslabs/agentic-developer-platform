@@ -91,7 +91,8 @@ def _save_journal(path, journal):
             os.unlink(temporary)
 
 
-def exercise(config, manifest, api=github, wait=time.sleep, clock=time.monotonic, journal_path=None):
+def exercise(config, manifest, api=github, wait=time.sleep, clock=time.monotonic, journal_path=None,
+             journal_store=None):
     if (not isinstance(config, dict) or not isinstance(manifest, dict) or
             not isinstance(config.get("fixture_id"), str) or not config["fixture_id"] or
             not isinstance(config.get("consent_ref"), str) or not config["consent_ref"] or
@@ -123,6 +124,18 @@ def exercise(config, manifest, api=github, wait=time.sleep, clock=time.monotonic
     if len({fixture["run_id"] for fixture in fixtures.values()}) != 2:
         raise ValueError("fixture interruptions must target distinct runs")
     fingerprint = hashlib.sha256(json.dumps({"config": config, "manifest": manifest}, sort_keys=True).encode()).hexdigest()
+    if journal_store is not None:
+        if journal_path is None:
+            raise ValueError("durable fixture journal requires a protected local destination")
+        store, campaign_id, revision = journal_store
+        if revision != manifest["source_revision"] or campaign_id != manifest.get("campaign_id"):
+            raise ValueError("durable fixture journal differs from pinned campaign")
+        restored = store.fixture_journal(campaign_id, revision, fingerprint)
+        if journal_path.exists():
+            if restored != private_json(journal_path):
+                raise ValueError("fixture journal differs from durable readback")
+        elif restored is not None:
+            _save_journal(journal_path, restored)
     if journal_path is not None:
         journal_path = Path(journal_path)
         if not journal_path.is_absolute() or journal_path.is_symlink():
@@ -154,10 +167,14 @@ def exercise(config, manifest, api=github, wait=time.sleep, clock=time.monotonic
     deadline = clock() + POLL_DEADLINE_SECONDS
     for name in names:
         fixture = fixtures[name]
-        if name not in journal["cancel"]:
+        fresh_intent = name not in journal["cancel"]
+        if fresh_intent:
             journal["cancel"].append(name)
             if journal_path is not None:
+                if journal_store is not None:
+                    store.publish_fixture_journal(campaign_id, revision, journal)
                 _save_journal(journal_path, journal)
+        if fresh_intent or name not in journal["rerun"] and _snapshot(fixture, config, api)[0].get("status") == "in_progress":
             try:
                 api("POST", f"repos/{REPOSITORY}/actions/runs/{fixture['run_id']}/cancel")
             except ValueError:
@@ -180,10 +197,14 @@ def exercise(config, manifest, api=github, wait=time.sleep, clock=time.monotonic
         if not cancelled:
             raise ValueError("fixture interruption was not independently observed")
     for name in names:
-        if name not in journal["rerun"]:
+        fresh_intent = name not in journal["rerun"]
+        if fresh_intent:
             journal["rerun"].append(name)
             if journal_path is not None:
+                if journal_store is not None:
+                    store.publish_fixture_journal(campaign_id, revision, journal)
                 _save_journal(journal_path, journal)
+        if fresh_intent or _snapshot(fixtures[name], config, api, allow_pending=True)[0]["run_attempt"] == fixtures[name]["run_attempt"]:
             try:
                 api("POST", f"repos/{REPOSITORY}/actions/runs/{fixtures[name]['run_id']}/rerun")
             except ValueError:
@@ -215,9 +236,21 @@ def main(argv=None):
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--journal", type=Path, required=True)
+    parser.add_argument("--store-config", type=Path)
+    parser.add_argument("--campaign-id")
     args = parser.parse_args(argv)
     try:
-        result = exercise(private_json(args.config), private_json(args.manifest), journal_path=args.journal)
+        if (args.store_config is None) != (args.campaign_id is None):
+            raise ValueError("fixture journal store and campaign ID must be selected together")
+        journal_store = None
+        if args.store_config is not None:
+            from checkpoint_store import Store
+            journal_store = (Store(args.store_config), args.campaign_id,
+                             private_json(args.manifest)["source_revision"])
+        options = {"journal_path": args.journal}
+        if journal_store is not None:
+            options["journal_store"] = journal_store
+        result = exercise(private_json(args.config), private_json(args.manifest), **options)
         with os.fdopen(os.open(args.output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as output:
             json.dump(result, output, sort_keys=True)
     except (OSError, ValueError, KeyError, TypeError):

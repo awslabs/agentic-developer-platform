@@ -1816,6 +1816,22 @@ class PilotEvidenceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "independent pilot observations"):
             VERIFY.pilot_document(self.manifest, self.plan)
 
+    def test_four_recovery_and_retry_rows_remain_not_run_without_live_readbacks(self):
+        originals = ("S07-AC-02", "S07-AC-03", "S07-AC-04", "S09-AC-03")
+        summary = self.evaluate()
+        self.assertEqual(summary["status"], "fail")
+        self.assertEqual(summary["required_not_run"], 45)
+        self.assertEqual({criterion_id: summary["criteria"][criterion_id]["outcome"]
+                          for criterion_id in originals}, dict.fromkeys(originals, "not-run"))
+        for criterion_id in originals:
+            row = next(row for row in self.plan["criteria"] if row["criterion_id"] == criterion_id)
+            reference = row["scenario_reference"]
+            with self.subTest(criterion_id=criterion_id):
+                row["scenario_reference"] = "modules/insights/tests/devlake_poc/test_s07.py::test_freshness_and_bounds"
+                with self.assertRaisesRegex(ValueError, "frozen mapping"):
+                    self.evaluate()
+                row["scenario_reference"] = reference
+
     def test_missing_and_failed_criteria_cannot_pass(self):
         removed = self.rows[0]["criterion_id"]
         self.manifest["criteria"].pop(removed)
@@ -5164,6 +5180,36 @@ class NativeRepairReadbackTests(unittest.TestCase):
         self.assertEqual(self.gateway["actions"][7]["fields"]["base"], "9" * 40)
         self.assertIn("repos/aws-e/adp/actions/runs/500/attempts/1", self.provider_paths)
 
+    def test_missing_chain_action_refuses_native_recovery(self):
+        self.gateway["actions"] = [action for action in self.gateway["actions"]
+                                   if action["kind"] != "deployment_verification"]
+        with self.assertRaisesRegex(ValueError, "missing or ambiguous"):
+            self.module.observe(self.config, self.read, self.request)
+
+    def test_reordered_repair_stages_refuse_native_recovery(self):
+        self.gateway["actions"][1]["created_at"], self.gateway["actions"][2]["created_at"] = (
+            self.gateway["actions"][2]["created_at"], self.gateway["actions"][1]["created_at"])
+        with self.assertRaisesRegex(ValueError, "sequence is incomplete"):
+            self.module.observe(self.config, self.read, self.request)
+
+    def test_foreign_native_chain_refuses_provider_read(self):
+        self.gateway["flow_id"] = "00000000-0000-4000-8000-000000000099"
+        with self.assertRaisesRegex(ValueError, "not verified"):
+            self.module.observe(self.config, self.read, self.request)
+        self.assertEqual(self.provider_paths, [])
+
+    def test_replayed_repair_stage_refuses_native_recovery(self):
+        import copy
+
+        self.gateway["actions"].append(copy.deepcopy(self.gateway["actions"][1]))
+        with self.assertRaisesRegex(ValueError, "sequence is incomplete"):
+            self.module.observe(self.config, self.read, self.request)
+
+    def test_unrelated_successor_refuses_native_recovery(self):
+        self.gateway["successor"]["node_id"] = "00000000-0000-4000-8000-000000000099"
+        with self.assertRaisesRegex(ValueError, "non-pilot successor"):
+            self.module.observe(self.config, self.read, self.request)
+
     def test_scn02_fixed_order_recovery_and_foreign_or_circular_refusal(self):
         import recovery_scenario
 
@@ -5410,3 +5456,177 @@ class S07SelectorContractTest(unittest.TestCase):
                   mock.patch.object(RecoveryWindowTests, "test_integrated_recovery", replacement),
                   self.assertRaisesRegex(AssertionError, "did not pass every required assertion")):
                 test_integrated_recovery()
+
+
+class CorrelatedRecoverySourceTests(unittest.TestCase):
+    def test_native_repair_and_sealed_recovery_qualify_original_three_criteria(self):
+        from unittest.mock import patch
+
+        native_fixture = NativeRepairReadbackTests("runTest")
+        native_fixture.setUp()
+        try:
+            import native_source
+            import resume_campaign
+
+            real_collect = native_source.collect
+            plan_path = SOURCE.parents[4] / "docs/engineering-insights/devlake-poc/delivery-flow/acceptance-mapping.json"
+            plan = json.loads(plan_path.read_bytes())
+            for criterion_id, sample_class in (("S07-AC-02", RecoveryWindowTests),
+                                               ("S07-AC-03", CompatibilityWindowTests),
+                                               ("S07-AC-04", IsolationWindowTests)):
+                sample = sample_class("runTest")
+                sample.setUp()
+                try:
+                    sample.revision = native_fixture.config["source_revision"]
+                    sample.launch["revision"] = sample.revision
+                    sample.write_private(sample.pilot / "launch.json", sample.launch)
+                    for window in range(12):
+                        sample.run_at(window)
+                    pins = {"source_revision": sample.revision,
+                            "definition_revision": native_fixture.config["definition_revision"],
+                            "run_id": "123", "run_attempt": "2",
+                            "component_digests": {name: "c" * 64 for name in VERIFY.COMPONENTS}}
+                    manifest = {**pins, "campaign_id": "pilot-fixture",
+                                "requirements": [{"issue_number": 8888, "body_sha256": "e" * 64}],
+                                "launch": sample.launch,
+                                "acceptance_mapping_sha256": hashlib.sha256(plan_path.read_bytes()).hexdigest()}
+                    manifest_path = sample.pilot / "manifest.json"
+                    sample.write_private(manifest_path, manifest)
+                    state = resume_campaign._read_private(sample.pilot / "checkpoint.json", "checkpoint")
+                    report = resume_campaign._read_private(sample.pilot / "report.json", "report")
+                    checkpoint = {"window_count": 12, **resume_campaign._readback_fingerprints(state, report),
+                                  "operation_id_sha256": hashlib.sha256(b"timed-soak-operation-1").hexdigest()}
+                    mapping_selection = {"source_revision": sample.revision,
+                                         "mapping_sha256": manifest["acceptance_mapping_sha256"]}
+                    mapping_digest = hashlib.sha256(json.dumps(
+                        mapping_selection, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+                    gateway = {"node_id": native_fixture.config["pilot_node_id"],
+                               "window_started_at": sample.launch["planned_start_at"],
+                               "window_ended_at": sample.launch["workflow_until"]}
+                    config = {**pins, "observer_revision": sample.revision, "dispatch_revision": "c" * 40,
+                              "requirements": manifest["requirements"], "gateway": gateway,
+                              "acceptance_mapping_sha256": manifest["acceptance_mapping_sha256"],
+                              "fixture_operation": native_fixture.config}
+                    measurements = []
+
+                    def measure(*arguments):
+                        result = real_collect(
+                            *arguments, workflow=lambda _: {"window_count": 12},
+                            flow=lambda _: {"accepted_mapping_sha256": mapping_digest,
+                                            "accepted_requirements_sha256": hashlib.sha256(json.dumps(
+                                                [(8888, "e" * 64)], separators=(",", ":")).encode()).hexdigest()},
+                            checkpoint=lambda *_: checkpoint,
+                            authority=lambda *_: {"scope": "independent-authority-readback"},
+                            repair=lambda operation: native_fixture.module.observe(
+                                operation, native_fixture.read, native_fixture.request),
+                            requirements=lambda *_: {"scope": "pinned-requirements-readback", "issue_count": 1,
+                                                     "snapshot_sha256": "e" * 64},
+                            mapping=lambda *_: {"scope": "pinned-acceptance-mapping-readback",
+                                                "source_revision": sample.revision,
+                                                "mapping_sha256": manifest["acceptance_mapping_sha256"],
+                                                "criterion_count": 49, "pilot_criterion_count": 46,
+                                                "selector_count": 39, "selectors_sha256": "a" * 64,
+                                                "plan_binding_sha256": mapping_digest})
+                        measurements.append(result)
+                        return result
+
+                    config_path = sample.pilot / "native.json"
+                    sample.write_private(config_path, config)
+                    output = sample.pilot / "source.json"
+                    row = next(row for row in plan["criteria"] if row["criterion_id"] == criterion_id)
+                    with (self.subTest(criterion_id=criterion_id),
+                          patch.object(native_source, "collect", side_effect=measure),
+                          patch.object(resume_campaign, "_clock", return_value=sample.start + timedelta(hours=49))):
+                        self.assertEqual(native_source.main([
+                            "--config", str(config_path), "--manifest", str(manifest_path),
+                            "--root", str(sample.root), "--revision", sample.revision,
+                            "--criterion-id", criterion_id, "--plan", str(plan_path),
+                            "--output", str(output)]), 0)
+                    receipt = json.loads(output.read_bytes())
+                    self.assertEqual(len(measurements), 1)
+                    native = measurements[0]
+                    self.assertEqual(native["scope"], "live-source-measurement")
+                    self.assertEqual({field: native[field] for field in pins}, pins)
+                    self.assertNotIn("dispatch_revision", native)
+                    self.assertEqual(receipt["observations"]["native_recovery"]["qualification"]["status"], "pass")
+                    raw = {"native": json.dumps(native).encode(), "criterion": output.read_bytes()}
+                    manifest["native_receipt"] = {"ref": "native", "sha256": hashlib.sha256(raw["native"]).hexdigest()}
+                    manifest["criteria"] = {criterion_id: {"ref": "criterion",
+                                                            "sha256": hashlib.sha256(raw["criterion"]).hexdigest()}}
+                    result = VERIFY._criterion_document(manifest, {criterion_id: row},
+                                                        lambda reference: raw[reference], "pilot")
+                    self.assertEqual(result["criteria"][criterion_id]["outcome"], "pass")
+                    if criterion_id == "S07-AC-02":
+                        for field in pins:
+                            for change in ("missing", "foreign"):
+                                mismatched = json.loads(json.dumps(native))
+                                if change == "missing":
+                                    del mismatched[field]
+                                else:
+                                    mismatched[field] = "foreign-pin"
+                                with (self.subTest(field=field, change=change),
+                                      patch.object(resume_campaign, "_clock", return_value=sample.start + timedelta(hours=49)),
+                                      self.assertRaisesRegex(ValueError, "differs from campaign pins")):
+                                    native_source.recovery_criterion(
+                                        manifest, config, sample.root, manifest_path, row, measure=lambda *_: mismatched)
+                        broken = json.loads(json.dumps(native))
+                        broken["observations"]["checkpoint"]["report_sha256"] = "0" * 64
+                        with (patch.object(native_source, "collect", return_value=broken),
+                              patch.object(resume_campaign, "_clock", return_value=sample.start + timedelta(hours=49))):
+                            self.assertEqual(native_source.main([
+                                "--config", str(config_path), "--manifest", str(manifest_path),
+                                "--root", str(sample.root), "--revision", sample.revision,
+                                "--criterion-id", criterion_id, "--plan", str(plan_path),
+                                "--output", str(output)]), 1)
+                        self.assertEqual(output.read_bytes(), raw["criterion"])
+                        missing = json.loads(raw["criterion"])
+                        del missing["observations"]["native_recovery"]["qualification"]["report_sha256"]
+                        raw["criterion"] = json.dumps(missing).encode()
+                        manifest["criteria"][criterion_id]["sha256"] = hashlib.sha256(raw["criterion"]).hexdigest()
+                        with self.assertRaisesRegex(ValueError, "not correlated"):
+                            VERIFY._criterion_document(manifest, {criterion_id: row},
+                                                       lambda reference: raw[reference], "pilot")
+                        raw["criterion"] = output.read_bytes()
+                        manifest["criteria"][criterion_id]["sha256"] = hashlib.sha256(raw["criterion"]).hexdigest()
+                    import io
+                    import zipfile
+                    import source_reader
+
+                    manifest["criteria"][criterion_id]["ref"] = "200"
+                    bindings = {name: {"workflow": ".github/workflows/approved-source.yml",
+                                       "job": "observe", "artifact": name + "-{run_id}-{run_attempt}",
+                                       "dispatch_revision": "d" * 40}
+                                for name in (criterion_id, "native", "providers")}
+                    bindings[criterion_id]["workflow"] = ".github/workflows/devlake-poc-native-source.yml"
+                    bindings[criterion_id]["artifact"] = "devlake-criterion-" + criterion_id + "-{run_id}-{run_attempt}"
+                    bindings["providers"].update(
+                        workflow=".github/workflows/devlake-poc-provider-profile.yml",
+                        artifact="devlake-provider-profile-{run_id}-{run_attempt}")
+
+                    def github(path):
+                        prefix = "repos/aws-e/adp/actions/"
+                        if path == prefix + "artifacts/200/zip":
+                            stream = io.BytesIO()
+                            with zipfile.ZipFile(stream, "w") as bundle:
+                                bundle.writestr("observation.json", raw["criterion"])
+                            return stream.getvalue()
+                        if path == prefix + "artifacts/200":
+                            return json.dumps({"name": "devlake-criterion-" + criterion_id + "-201-1",
+                                               "expired": False,
+                                               "workflow_run": {"id": 201, "head_sha": "d" * 40}}).encode()
+                        if path == prefix + "runs/201":
+                            return json.dumps({"id": 201, "head_sha": "d" * 40, "run_attempt": 1,
+                                               "event": "workflow_dispatch", "conclusion": "success",
+                                               "path": ".github/workflows/devlake-poc-native-source.yml@refs/heads/main"}).encode()
+                        if path == prefix + "runs/201/attempts/1/jobs?per_page=100":
+                            return json.dumps({"total_count": 1, "jobs": [{"name": "observe",
+                                               "run_id": 201, "runner_name": "protected-runner",
+                                               "conclusion": "success"}]}).encode()
+                        self.fail("unexpected protected source read")
+
+                    reader = source_reader.approved_reader(manifest, {"criteria": [row]}, bindings, request=github)
+                    self.assertEqual(reader("200"), raw["criterion"])
+                finally:
+                    sample.doCleanups()
+        finally:
+            native_fixture.doCleanups()

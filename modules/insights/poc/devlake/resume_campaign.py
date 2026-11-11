@@ -1,6 +1,7 @@
 """Bounded, fail-closed continuation for a privately admitted 48-hour sample."""
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -21,6 +22,11 @@ BATCH_GRACE_MINUTES = 20
 
 def _clock():
     return datetime.now(timezone.utc)
+
+
+def _readback_fingerprints(state, report):
+    return {name + "_sha256": hashlib.sha256(json.dumps(document, sort_keys=True).encode()).hexdigest()
+            for name, document in (("checkpoint", state), ("report", report))}
 
 
 def _read_private(path, kind):
@@ -217,7 +223,8 @@ def qualify_recovery(root, campaign_id, revision, clock=_clock):
             report.get("recovery_receipts") != metadata):
         raise ValueError("recovery readback is missing, failed or inconsistent")
     return {"scope": "offline-evidence-evaluation", "status": "pass",
-            "batch_count": len(state["batches"]), "scenario": "SCN-02"}
+            "batch_count": len(state["batches"]), "scenario": "SCN-02",
+            **_readback_fingerprints(state, report)}
 
 
 def qualify_compatibility(root, campaign_id, revision, clock=_clock):
@@ -243,7 +250,8 @@ def qualify_compatibility(root, campaign_id, revision, clock=_clock):
             report.get("upgrade_receipt") != metadata):
         raise ValueError("compatibility readback is missing, failed or inconsistent")
     return {"scope": "offline-evidence-evaluation", "status": "pass",
-            "batch_count": len(state["batches"]), "scenario": "SCN-03"}
+            "batch_count": len(state["batches"]), "scenario": "SCN-03",
+            **_readback_fingerprints(state, report)}
 
 
 def qualify_isolation(root, campaign_id, revision, clock=_clock):
@@ -269,7 +277,8 @@ def qualify_isolation(root, campaign_id, revision, clock=_clock):
             report.get("isolation_receipt") != metadata):
         raise ValueError("isolation readback is missing, failed or inconsistent")
     return {"scope": "offline-evidence-evaluation", "status": "pass",
-            "batch_count": len(state["batches"]), "scenario": "SCN-04"}
+            "batch_count": len(state["batches"]), "scenario": "SCN-04",
+            **_readback_fingerprints(state, report)}
 
 
 def qualify_unattended(root, campaign_id, revision, clock=_clock):

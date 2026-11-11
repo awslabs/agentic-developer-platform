@@ -514,6 +514,19 @@ def required_pilot_criteria(plan):
     required = {row["criterion_id"]: row for row in rows if row["story"] != "S08"}
     if len(required) != sum(row["story"] != "S08" for row in rows):
         raise ValueError("acceptance plan repeats a required criterion")
+    for criterion_id, selector in (("S07-AC-02", "test_integrated_recovery"),
+                                   ("S07-AC-03", "test_compatibility_recovery"),
+                                   ("S07-AC-04", "test_end_to_end_isolation"),
+                                   ("S09-AC-03", "test_failed_build_retry")):
+        row = required.get(criterion_id)
+        if row is not None and (row.get("story") != criterion_id[:3] or
+                row.get("scenario_id") != "SCN-" + criterion_id[-2:] or
+                row.get("scenario_kind") != ("automatic-e2e" if criterion_id.startswith("S07")
+                                            else "automatic-integration") or
+                row.get("scenario_reference") !=
+                "modules/insights/tests/devlake_poc/test_" + criterion_id[:3].lower() +
+                ".py::" + selector):
+            raise ValueError("original recovery or failed-build criterion differs from frozen mapping")
     return required
 
 
@@ -577,6 +590,86 @@ def _s09_clean_build_receipt(observation, row):
                               for component in ("api", "worker")
                               for field in ("schema_sha256", "patches_sha256", "upstream", "platform")):
         raise ValueError("S09 clean-build source pins differ across workspaces")
+
+
+def _s09_failed_build_retry_receipt(observation, row, manifest, read_receipt):
+    reference = manifest.get("criteria", {}).get("S09-AC-01")
+    if not isinstance(reference, dict) or not isinstance(reference.get("ref"), str):
+        raise ValueError("S09 failed build has no pinned clean-build predecessor")
+    try:
+        clean_raw = read_receipt(reference["ref"])
+        clean = json.loads(clean_raw)
+    except (OSError, KeyError, TypeError, UnicodeError, json.JSONDecodeError) as error:
+        raise ValueError("S09 failed build has no clean-build readback") from error
+    if (not isinstance(clean, dict) or not isinstance(clean_raw, bytes) or
+            hashlib.sha256(clean_raw).hexdigest() != reference.get("sha256") or
+            any(clean.get(field) != observation.get(field) for field in _pilot_pins(manifest)) or
+            clean.get("criterion_id") != "S09-AC-01"):
+        raise ValueError("S09 failed build differs from clean-build predecessor")
+    _s09_clean_build_receipt(clean, {"scenario_reference":
+                             "modules/insights/tests/devlake_poc/test_s09.py::test_source_build"})
+    native_reference = manifest.get("native_receipt")
+    if not isinstance(native_reference, dict) or not isinstance(native_reference.get("ref"), str):
+        raise ValueError("S09 build retry has no native repair predecessor")
+    try:
+        native_raw = read_receipt(native_reference["ref"])
+        native = json.loads(native_raw)
+    except (KeyError, OSError, TypeError, UnicodeError, json.JSONDecodeError) as error:
+        raise ValueError("S09 native repair readback is unavailable") from error
+    observed = native.get("observations") if isinstance(native, dict) else None
+    repair = observed.get("fixture_operation") if isinstance(observed, dict) else None
+    invocation = repair.get("invocation_sha256") if isinstance(repair, dict) else None
+    if (not isinstance(native_raw, bytes) or not isinstance(native, dict) or
+            hashlib.sha256(native_raw).hexdigest() != native_reference.get("sha256") or
+            any(native.get(field) != value for field, value in _pilot_pins(manifest).items()) or
+            not isinstance(invocation, str) or not re.fullmatch(r"[0-9a-f]{64}", invocation)):
+        raise ValueError("S09 build retry differs from pinned native operation")
+    from s09_build_source import retry_receipt
+    expected = retry_receipt(clean, {"criteria": [row]}, invocation)
+    if observation != expected:
+        raise ValueError("S09 failed build or successful retry is uncorrelated")
+
+
+def _s07_recovery_receipt(observation, row, manifest, read_receipt):
+    reference = manifest.get("native_receipt")
+    if not isinstance(reference, dict) or not isinstance(reference.get("ref"), str):
+        raise ValueError("S07 recovery has no pinned native readback")
+    try:
+        raw = read_receipt(reference["ref"])
+        native = json.loads(raw)
+    except (KeyError, OSError, TypeError, UnicodeError, json.JSONDecodeError) as error:
+        raise ValueError("S07 native readback is unavailable") from error
+    if (not isinstance(raw, bytes) or not isinstance(native, dict) or
+            hashlib.sha256(raw).hexdigest() != reference.get("sha256") or
+            any(native.get(field) != value for field, value in _pilot_pins(manifest).items())):
+        raise ValueError("S07 native readback differs from the campaign")
+    observed = native.get("observations")
+    observed = observed if isinstance(observed, dict) else {}
+    measured = observation.get("observations")
+    measured = measured.get("native_recovery") if isinstance(measured, dict) else None
+    import recovery_scenario
+    repair = observed.get("fixture_operation")
+    if (observation.get("observer") != "independent-native-recovery-source" or
+            observation.get("evidence_ref") != row.get("scenario_reference") or
+            observation.get("outcome") != "pass" or not isinstance(measured, dict) or
+            not isinstance(repair, dict) or
+            observed.get("recovery_scenario") != recovery_scenario.receipt(repair) or
+            any(repair.get(field) != manifest.get({"campaign_run_id": "run_id",
+                                                    "campaign_run_attempt": "run_attempt"}.get(field, field))
+                for field in recovery_scenario.PIN_FIELDS) or
+            measured.get("fixture_operation") != repair or
+            measured.get("recovery_scenario") != observed.get("recovery_scenario") or
+            measured.get("checkpoint") != observed.get("checkpoint") or
+            not isinstance(measured.get("qualification"), dict) or
+            measured["qualification"].get("status") != "pass" or
+            measured["qualification"].get("scenario") != row.get("scenario_id") or
+            not isinstance(measured.get("checkpoint"), dict) or
+            measured["qualification"].get("batch_count") != measured["checkpoint"].get("window_count") or
+            any(not isinstance(measured["checkpoint"].get(field), str) or
+                not re.fullmatch(r"[0-9a-f]{64}", measured["checkpoint"][field]) or
+                measured["qualification"].get(field) != measured["checkpoint"][field]
+                for field in ("checkpoint_sha256", "report_sha256"))):
+        raise ValueError("S07 recovery, compatibility or isolation is not correlated")
 
 
 def _s09_publication_receipt(observation, row):
@@ -841,6 +934,13 @@ def _criterion_document(manifest, required, read_receipt, phase, cleanup_measure
                 raise ValueError("S08 cleanup criterion lacks full live proof")
         if criterion_id == "S09-AC-01" and observation["observer"] != "controlled-scenario-runner":
             _s09_clean_build_receipt(observation, row)
+        if criterion_id == "S09-AC-03" and (observation["observer"] == "independent-failed-build-retry-source" or
+                                             "build_retry" in observation.get("observations", {})):
+            _s09_failed_build_retry_receipt(observation, row, manifest, read_receipt)
+        if criterion_id in ("S07-AC-02", "S07-AC-03", "S07-AC-04") and (
+                observation["observer"] == "independent-native-recovery-source" or
+                "native_recovery" in observation.get("observations", {})):
+            _s07_recovery_receipt(observation, row, manifest, read_receipt)
         if criterion_id == "S09-AC-02" and observation["observer"] == "independent-publication-source":
             _s09_publication_receipt(observation, row)
         if criterion_id == "S01-AC-03" and observation["outcome"] == "pass":
@@ -918,6 +1018,8 @@ def _criterion_document(manifest, required, read_receipt, phase, cleanup_measure
             policy_realm_oracle.validate_receipt(observation, row, manifest)
         operating_pass = (criterion_id == "S07-AC-01" and
                           observation["observer"] == "independent-operating-criterion-source")
+        recovery_pass = (criterion_id in ("S07-AC-02", "S07-AC-03", "S07-AC-04") and
+                         observation["observer"] == "independent-native-recovery-source")
         profile_pass = (criterion_id == "S14-AC-01" and
                         observation["observer"] == "independent-seven-provider-profile-source")
         normalized_pass = (criterion_id == "S14-AC-03" and
@@ -928,10 +1030,12 @@ def _criterion_document(manifest, required, read_receipt, phase, cleanup_measure
                        observation["observer"] == "independent-result-projection-source")
         policy_pass = (criterion_id.startswith("S13-AC-") and
                        observation["observer"] == "independent-current-policy-source")
-        if observation["outcome"] == "pass" and not operating_pass and not profile_pass and not normalized_pass and not supplement_pass and not result_pass and not policy_pass and not (criterion_id.startswith("S02-AC-") and observation["observer"] == "independent-cell-iam-source") and criterion_id not in ("S01-AC-01", "S01-AC-03", "S09-AC-01", "S09-AC-02", "S12-AC-01", "S12-AC-02", "S12-AC-03"):
+        if observation["outcome"] == "pass" and not operating_pass and not recovery_pass and not profile_pass and not normalized_pass and not supplement_pass and not result_pass and not policy_pass and not (criterion_id.startswith("S02-AC-") and observation["observer"] == "independent-cell-iam-source") and criterion_id not in ("S01-AC-01", "S01-AC-03", "S09-AC-01", "S09-AC-02", "S09-AC-03", "S12-AC-01", "S12-AC-02", "S12-AC-03"):
             raise ValueError(f"criterion {criterion_id} has no independent live pass oracle")
         if observation["outcome"] == "pass" and criterion_id == "S09-AC-02" and observation["observer"] != "independent-publication-source":
             raise ValueError("S09 publication criterion has no independent live pass oracle")
+        if observation["outcome"] == "pass" and criterion_id == "S09-AC-03" and observation["observer"] != "independent-failed-build-retry-source":
+            raise ValueError("S09 failed-build criterion has no independent live pass oracle")
         results[criterion_id] = {"outcome": observation["outcome"], "scenario_id": row["scenario_id"],
                                  "evidence_ref": observation["evidence_ref"]}
     counts = {outcome: sum(value["outcome"] == outcome for value in results.values())

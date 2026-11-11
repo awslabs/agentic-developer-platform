@@ -41,9 +41,9 @@ class CriterionInventoryTests(unittest.TestCase):
         )
         self.assertEqual((report["original_pilot_criterion_count"], report["original_closure_criterion_count"]),
                          (41, 44))
-        self.assertEqual((len(report["missing_pilot"]), len(report["missing_closure"])), (29, 32))
-        self.assertEqual(len([criterion for criterion in report["missing_pilot"] if not criterion.startswith("S14-")]), 27)
-        self.assertEqual(len([criterion for criterion in report["missing_closure"] if not criterion.startswith("S14-")]), 30)
+        self.assertEqual((len(report["missing_pilot"]), len(report["missing_closure"])), (25, 28))
+        self.assertEqual(len([criterion for criterion in report["missing_pilot"] if not criterion.startswith("S14-")]), 23)
+        self.assertEqual(len([criterion for criterion in report["missing_closure"] if not criterion.startswith("S14-")]), 26)
         self.assertEqual({criterion for criterion in report["missing_pilot"] if criterion.startswith("S14-")},
                          {"S14-AC-02", "S14-AC-04"})
         self.assertEqual(report["status"], "incomplete")
@@ -52,12 +52,12 @@ class CriterionInventoryTests(unittest.TestCase):
             [
                 row["criterion_id"]
                 for row in self.mapping["criteria"]
-                if row["story"] != "S08" and row["criterion_id"] not in ("S01-AC-01", "S01-AC-03", "S07-AC-01", "S09-AC-01", "S09-AC-02", "S12-AC-01", "S12-AC-02", "S12-AC-03", "S14-AC-01", "S14-AC-03", "S14-AC-05") and row["story"] not in ("S06", "S13")
+                if row["story"] != "S08" and row["criterion_id"] not in ("S01-AC-01", "S01-AC-03", "S07-AC-01", "S07-AC-02", "S07-AC-03", "S07-AC-04", "S09-AC-01", "S09-AC-02", "S09-AC-03", "S12-AC-01", "S12-AC-02", "S12-AC-03", "S14-AC-01", "S14-AC-03", "S14-AC-05") and row["story"] not in ("S06", "S13")
             ],
         )
         self.assertEqual(
             report["missing_closure"],
-            [row["criterion_id"] for row in self.mapping["criteria"] if row["criterion_id"] not in ("S01-AC-01", "S01-AC-03", "S07-AC-01", "S09-AC-01", "S09-AC-02", "S12-AC-01", "S12-AC-02", "S12-AC-03", "S14-AC-01", "S14-AC-03", "S14-AC-05") and row["story"] not in ("S06", "S13")],
+            [row["criterion_id"] for row in self.mapping["criteria"] if row["criterion_id"] not in ("S01-AC-01", "S01-AC-03", "S07-AC-01", "S07-AC-02", "S07-AC-03", "S07-AC-04", "S09-AC-01", "S09-AC-02", "S09-AC-03", "S12-AC-01", "S12-AC-02", "S12-AC-03", "S14-AC-01", "S14-AC-03", "S14-AC-05") and row["story"] not in ("S06", "S13")],
         )
         self.assertEqual(
             report["source_revision"],
@@ -105,6 +105,14 @@ class CriterionInventoryTests(unittest.TestCase):
                     self.assertEqual(entry["independent_live_oracle"], contract["bounds_consumer"])
                     self.assertEqual(entry["pilot_consumer"], contract["bounds_consumer"])
                     self.assertEqual(entry["closure_consumer"], contract["bounds_consumer"])
+                elif entry["criterion_id"] in ("S07-AC-02", "S07-AC-03", "S07-AC-04", "S09-AC-03"):
+                    contract = (self.module.S09_RETRY_CONTRACT if entry["criterion_id"] == "S09-AC-03"
+                                else self.module.S07_RECOVERY_CONTRACT)
+                    self.assertEqual(entry["live_producer"], contract["source_workflow"])
+                    self.assertEqual(entry["independent_live_oracle"], contract[
+                        "build_entrypoint" if entry["criterion_id"] == "S09-AC-03" else "checkpoint_oracle"])
+                    self.assertEqual(entry["pilot_consumer"], contract["pilot_consumer"])
+                    self.assertEqual(entry["closure_consumer"], contract["pilot_consumer"])
                 elif entry["criterion_id"] in ("S12-AC-01", "S12-AC-02", "S12-AC-03"):
                     contract = self.module.S12_POLICY_CONTRACT
                     self.assertEqual(entry["live_producer"], contract["source_workflow"])
@@ -167,12 +175,14 @@ class CriterionInventoryTests(unittest.TestCase):
                      self.module.S01_EVALUATION_CONTRACT if entry["criterion_id"] == "S01-AC-01" else
                      self.module.S01_MEASUREMENT_CONTRACT if entry["criterion_id"] == "S01-AC-03" else
                      self.module.S07_OPERATING_CONTRACT if entry["criterion_id"] == "S07-AC-01" else
+                     self.module.S07_RECOVERY_CONTRACT if entry["criterion_id"] in ("S07-AC-02", "S07-AC-03", "S07-AC-04") else
                      self.module.S10_EXECUTION_CONTRACT if entry["criterion_id"] == "S10-AC-01" else
                      self.module.S14_PROFILE_CONTRACT if entry["criterion_id"] in ("S14-AC-01", "S14-AC-05") else
                      self.module.S06_RESULT_CONTRACT if entry["story"] == "S06" else
                      self.module.S13_POLICY_CONTRACT if entry["story"] == "S13" else
                      self.module.COLLECTION_CONTRACT if entry["story"] in ("S03", "S04") or entry["criterion_id"] == "S14-AC-03" else
                      self.module.S09_BUILD_CONTRACT if entry["criterion_id"] == "S09-AC-01" else
+                     self.module.S09_RETRY_CONTRACT if entry["criterion_id"] == "S09-AC-03" else
                      self.module.S09_PUBLICATION_CONTRACT if entry["criterion_id"] == "S09-AC-02" else
                      self.module.S12_POLICY_CONTRACT if entry["criterion_id"] in ("S12-AC-01", "S12-AC-02", "S12-AC-03") else
                      self.module.S08_CLEANUP_CONTRACT if entry["criterion_id"] == "S08-AC-03" else None),
@@ -196,12 +206,35 @@ class CriterionInventoryTests(unittest.TestCase):
 
     def test_measurement_definition_adds_only_one_supported_row(self):
         report = self.module.inventory(self.mapping, "a" * 40, hashlib.sha256(MAPPING.read_bytes()).hexdigest())
-        self.assertEqual((len(report["missing_pilot"]), len(report["missing_closure"])), (29, 32))
+        self.assertEqual((len(report["missing_pilot"]), len(report["missing_closure"])), (25, 28))
         entry = next(entry for entry in report["criteria"] if entry["criterion_id"] == "S01-AC-03")
         self.assertEqual(entry["missing_pilot_links"], [])
         self.assertEqual(entry["missing_closure_links"], [])
         self.assertIsNone(entry["offline_producer"])
         self.assertEqual(entry["controlled_source_contract"], self.module.S01_MEASUREMENT_CONTRACT)
+
+    def test_four_recovery_and_retry_paths_preserve_original_mapping_and_other_gaps(self):
+        report = self.module.inventory(self.mapping, "a" * 40, hashlib.sha256(MAPPING.read_bytes()).hexdigest())
+        rows = {row["criterion_id"]: row for row in report["criteria"]}
+        accepted = {"S07-AC-02": "test_integrated_recovery", "S07-AC-03": "test_compatibility_recovery",
+                    "S07-AC-04": "test_end_to_end_isolation", "S09-AC-03": "test_failed_build_retry"}
+        for criterion_id, selector in accepted.items():
+            with self.subTest(criterion_id=criterion_id):
+                row = rows[criterion_id]
+                contract = (self.module.S09_RETRY_CONTRACT if criterion_id == "S09-AC-03"
+                            else self.module.S07_RECOVERY_CONTRACT)
+                self.assertEqual(row["scenario_id"], "SCN-" + criterion_id[-2:])
+                self.assertTrue(row["scenario_reference"].endswith("::" + selector))
+                self.assertEqual(row["controlled_source_contract"], contract)
+                self.assertEqual((row["missing_pilot_links"], row["missing_closure_links"]), ([], []))
+                changed = copy.deepcopy(self.mapping)
+                next(item for item in changed["criteria"] if item["criterion_id"] == criterion_id)[
+                    "scenario_reference"] = "modules/insights/tests/devlake_poc/test_s07.py::test_freshness_and_bounds"
+                with self.assertRaisesRegex(ValueError, "frozen criterion"):
+                    self.module.inventory(changed, "a" * 40, "b" * 64)
+        self.assertEqual(len(rows), 49)
+        self.assertTrue({"S03-AC-01", "S04-AC-01", "S10-AC-01", "S14-AC-02"} <= set(report["missing_pilot"]))
+        self.assertEqual(report["status"], "incomplete")
 
     def test_collection_handoff_retains_original_ids_without_crediting_unqualified_live_results(self):
         report = self.module.inventory(self.mapping, "a" * 40, hashlib.sha256(MAPPING.read_bytes()).hexdigest())
@@ -245,7 +278,7 @@ class CriterionInventoryTests(unittest.TestCase):
         self.assertEqual(entry["missing_closure_links"], [])
         self.assertTrue((ROOT / contract["estimate_oracle"]).is_file())
         readiness = self.module.readiness(report, "a" * 40)
-        self.assertEqual((len(readiness["missing_pilot"]), len(readiness["missing_closure"])), (29, 32))
+        self.assertEqual((len(readiness["missing_pilot"]), len(readiness["missing_closure"])), (25, 28))
         self.assertIn("S08-AC-03", readiness["missing_closure"])
         self.assertEqual(report["status"], "incomplete")
 
@@ -566,19 +599,19 @@ class CriterionInventoryTests(unittest.TestCase):
         window = (ROOT / ".github/workflows/_devlake-poc-window.yml").read_text()
         configurations = {
             "authority": (authority, "Require pilot configuration before authority publication",
-                          "      - run: |", ("AUTHORITY_CONFIG", "FIXTURE_CONFIG", "NATIVE_SOURCE_CONFIG",
+                          ("AUTHORITY_CONFIG", "FIXTURE_CONFIG", "NATIVE_SOURCE_CONFIG",
                                           "CAMPAIGN_ROOT", "STORE_CONFIG", "BATCH_SOURCE_CONFIG")),
             "fixture": (fixture, "Require pilot configuration before fixture recovery",
-                        "      - run: |", ("FIXTURE_CONFIG", "NATIVE_SOURCE_CONFIG",
+                        ("FIXTURE_CONFIG", "NATIVE_SOURCE_CONFIG",
                                         "CAMPAIGN_ROOT", "STORE_CONFIG", "BATCH_SOURCE_CONFIG")),
             "window": (window, "Require window configuration before observation",
-                       "      - uses: actions/setup-python@", ("CAMPAIGN_ROOT", "STORE_CONFIG",
+                       ("CAMPAIGN_ROOT", "STORE_CONFIG",
                                                           "BATCH_SOURCE_CONFIG")),
         }
-        for job, (text, label, next_step, names) in configurations.items():
+        for job, (text, label, names) in configurations.items():
             before, after = text.split("      - name: " + label, 1)
             self.assertIn("criterion_inventory.py --require-pilot-ready", before)
-            script = after.split("        run: |\n", 1)[1].split(next_step, 1)[0]
+            script = after.split("        run: |\n", 1)[1].split("\n      - ", 1)[0]
             self.assertEqual(script.count("test -n"), len(names))
             with tempfile.TemporaryDirectory() as directory:
                 marker = Path(directory) / "effect"

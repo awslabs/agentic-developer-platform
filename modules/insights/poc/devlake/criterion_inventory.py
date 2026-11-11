@@ -27,6 +27,15 @@ S09_BUILD_CONTRACT = {
     "pilot_consumer": "modules/insights/poc/devlake/verify_campaign.py",
 }
 
+S09_RETRY_CONTRACT = {
+    "source_workflow": ".github/workflows/devlake-poc-s09-build-source.yml",
+    "source_producer": "modules/insights/poc/devlake/s09_build_source.py",
+    "build_entrypoint": "modules/connectors/devlake/scripts/build.sh",
+    "native_repair_observer": "modules/insights/poc/devlake/native_recovery.py",
+    "artifact_reader": "modules/insights/poc/devlake/source_reader.py",
+    "pilot_consumer": "modules/insights/poc/devlake/verify_campaign.py",
+}
+
 S01_MEASUREMENT_CONTRACT = {
     "source_workflow": ".github/workflows/devlake-poc-measurement-plan-source.yml",
     "source_producer": "modules/insights/poc/devlake/measurement_plan_source.py",
@@ -137,6 +146,15 @@ S07_OPERATING_CONTRACT = {
     "bounds_consumer": "modules/insights/poc/devlake/verify_campaign.py",
 }
 
+S07_RECOVERY_CONTRACT = {
+    "source_workflow": ".github/workflows/devlake-poc-native-source.yml",
+    "source_producer": "modules/insights/poc/devlake/native_source.py",
+    "native_repair_observer": "modules/insights/poc/devlake/native_recovery.py",
+    "checkpoint_oracle": "modules/insights/poc/devlake/resume_campaign.py",
+    "artifact_reader": "modules/insights/poc/devlake/source_reader.py",
+    "pilot_consumer": "modules/insights/poc/devlake/verify_campaign.py",
+}
+
 S12_POLICY_CONTRACT = {
     "source_workflow": ".github/workflows/devlake-poc-policy-realm-source.yml",
     "source_producer": "modules/insights/poc/devlake/policy_realm_source.py",
@@ -208,6 +226,17 @@ def inventory(mapping, revision, digest):
         ):
             raise ValueError("controlled build source differs from frozen criterion")
         protected_operating = row["criterion_id"] == "S07-AC-01"
+        recovery_reference = {"S07-AC-02": "test_integrated_recovery",
+                              "S07-AC-03": "test_compatibility_recovery",
+                              "S07-AC-04": "test_end_to_end_isolation"}.get(row["criterion_id"])
+        protected_recovery = recovery_reference is not None
+        if protected_recovery and (row.get("scenario_kind") != "automatic-e2e" or reference !=
+                                   "modules/insights/tests/devlake_poc/test_s07.py::" + recovery_reference):
+            raise ValueError("native recovery differs from frozen criterion")
+        protected_retry = row["criterion_id"] == "S09-AC-03"
+        if protected_retry and (row.get("scenario_kind") != "automatic-integration" or reference !=
+                                "modules/insights/tests/devlake_poc/test_s09.py::test_failed_build_retry"):
+            raise ValueError("failed-build retry differs from frozen criterion")
         if protected_operating and (
             row.get("scenario_kind") != "automatic-e2e"
             or reference != "modules/insights/tests/devlake_poc/test_s07.py::test_freshness_and_bounds"
@@ -279,7 +308,9 @@ def inventory(mapping, revision, digest):
                                    S10_EXECUTION_CONTRACT["pilot_consumer"] if two_provider_execution else
                                    S14_PROFILE_CONTRACT["pilot_consumer"] if protected_profile else
                                    S07_OPERATING_CONTRACT["bounds_consumer"] if protected_operating else
+                                   S07_RECOVERY_CONTRACT["pilot_consumer"] if protected_recovery else
                                    S09_BUILD_CONTRACT["pilot_consumer"] if protected_build else
+                                   S09_RETRY_CONTRACT["pilot_consumer"] if protected_retry else
                                    S09_PUBLICATION_CONTRACT["pilot_consumer"] if protected_publication else
                                    S12_POLICY_CONTRACT["consumer"] if protected_policy else None),
                 "live_producer": (S02_CELL_CONTRACT["source_workflow"] if protected_cell else
@@ -290,7 +321,9 @@ def inventory(mapping, revision, digest):
                                   S10_EXECUTION_CONTRACT["source_workflow"] if two_provider_execution else
                                   S14_PROFILE_CONTRACT["source_workflow"] if protected_profile else
                                   S07_OPERATING_CONTRACT["criterion_workflow"] if protected_operating else
+                                  S07_RECOVERY_CONTRACT["source_workflow"] if protected_recovery else
                                   S09_BUILD_CONTRACT["source_workflow"] if protected_build else
+                                  S09_RETRY_CONTRACT["source_workflow"] if protected_retry else
                                   S09_PUBLICATION_CONTRACT["source_workflow"] if protected_publication else
                                   S12_POLICY_CONTRACT["source_workflow"] if protected_policy else None),
                 # S02 readers supply partial observations; the complete original
@@ -302,7 +335,9 @@ def inventory(mapping, revision, digest):
                                             S13_POLICY_CONTRACT["policy_oracle"] if protected_current_policy else
                                             S14_PROFILE_CONTRACT["profile_oracle"] if protected_profile else
                                             S07_OPERATING_CONTRACT["bounds_consumer"] if protected_operating else
+                                            S07_RECOVERY_CONTRACT["checkpoint_oracle"] if protected_recovery else
                                             S09_BUILD_CONTRACT["binary_oracle"] if protected_build else
+                                            S09_RETRY_CONTRACT["build_entrypoint"] if protected_retry else
                                             S09_PUBLICATION_CONTRACT["image_inspector"] if protected_publication else
                                             S12_POLICY_CONTRACT["policy_oracle"] if protected_policy else None),
                 "closure_consumer": (S02_CELL_CONTRACT["closure_consumer"] if protected_cell else
@@ -313,7 +348,9 @@ def inventory(mapping, revision, digest):
                                      S10_EXECUTION_CONTRACT["closure_consumer"] if two_provider_execution else
                                      S14_PROFILE_CONTRACT["closure_consumer"] if protected_profile else
                                      S07_OPERATING_CONTRACT["bounds_consumer"] if protected_operating else
+                                     S07_RECOVERY_CONTRACT["pilot_consumer"] if protected_recovery else
                                      S09_BUILD_CONTRACT["pilot_consumer"] if protected_build else
+                                     S09_RETRY_CONTRACT["pilot_consumer"] if protected_retry else
                                      S09_PUBLICATION_CONTRACT["pilot_consumer"] if protected_publication else
                                      S12_POLICY_CONTRACT["consumer"] if protected_policy else None),
                 "partial_live_contract": (S02_CELL_CONTRACT if protected_cell else
@@ -325,11 +362,13 @@ def inventory(mapping, revision, digest):
                     COLLECTION_CONTRACT if original_collection or normalized_provider else
                     definition_contract if protected_definition else
                     S07_OPERATING_CONTRACT if protected_operating else
+                    S07_RECOVERY_CONTRACT if protected_recovery else
                     S10_EXECUTION_CONTRACT if row["criterion_id"] == "S10-AC-01" else
                     S14_PROFILE_CONTRACT if protected_profile else
                     S06_RESULT_CONTRACT if protected_result else
                     S13_POLICY_CONTRACT if protected_current_policy else
                     S09_BUILD_CONTRACT if row["criterion_id"] == "S09-AC-01" else
+                    S09_RETRY_CONTRACT if protected_retry else
                     S09_PUBLICATION_CONTRACT if protected_publication else
                     S12_POLICY_CONTRACT if protected_policy else
                     S08_CLEANUP_CONTRACT if row["criterion_id"] == "S08-AC-03" else None
@@ -438,10 +477,12 @@ def pinned_inventory(repository=REPOSITORY, run=subprocess.run):
     report = inventory(mapping, revision.stdout.decode().strip(),
                        hashlib.sha256(content).hexdigest())
     for label, contract in (("controlled build", S09_BUILD_CONTRACT),
+                            ("controlled failed-build retry", S09_RETRY_CONTRACT),
                             ("accepted measurement definition", S01_MEASUREMENT_CONTRACT),
                             ("accepted evaluation definition", S01_EVALUATION_CONTRACT),
                             ("partial provider fixtures", S01_PARTIAL_PROVIDER_CONTRACT),
                             ("controlled operating", S07_OPERATING_CONTRACT),
+                            ("controlled native recovery", S07_RECOVERY_CONTRACT),
                             ("controlled cleanup", S08_CLEANUP_CONTRACT),
                             ("controlled policy realms", S12_POLICY_CONTRACT),
                             ("controlled publication", S09_PUBLICATION_CONTRACT),

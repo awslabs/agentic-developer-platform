@@ -507,12 +507,55 @@ def collect(manifest, config, root, manifest_path, workflow=workflow_observation
             observed_repair.get("invocation_sha256") == observed_checkpoint["operation_id_sha256"]):
         raise ValueError("native fixture repair differs from protected campaign pins or is the timed operation")
     observed_authority = authority(pins, config.get("authority"))
-    return {"scope": "live-source-measurement", "source_revision": pins["source_revision"],
+    return {**_pilot_pins(manifest), "scope": "live-source-measurement",
             "observed_at": datetime.now(timezone.utc).isoformat(),
             "observations": {"workflow": observed_workflow, "gateway": observed_flow,
                              "checkpoint": observed_checkpoint, "authority": observed_authority,
                              "requirements": observed_requirements, "acceptance_mapping": observed_mapping,
                              "fixture_operation": observed_repair, "recovery_scenario": scenario}}
+
+
+RECOVERY_CRITERIA = {
+    "S07-AC-02": ("SCN-02", resume_campaign.qualify_recovery),
+    "S07-AC-03": ("SCN-03", resume_campaign.qualify_compatibility),
+    "S07-AC-04": ("SCN-04", resume_campaign.qualify_isolation),
+}
+
+
+def recovery_criterion(manifest, config, root, manifest_path, row, measure=None):
+    criterion_id = row.get("criterion_id") if isinstance(row, dict) else None
+    if criterion_id not in RECOVERY_CRITERIA:
+        raise ValueError("S07 recovery criterion is not selected")
+    scenario_id, qualify = RECOVERY_CRITERIA[criterion_id]
+    if (row.get("scenario_id") != scenario_id or row.get("scenario_reference") !=
+            "modules/insights/tests/devlake_poc/test_s07.py::" + {
+                "SCN-02": "test_integrated_recovery", "SCN-03": "test_compatibility_recovery",
+                "SCN-04": "test_end_to_end_isolation"}[scenario_id]):
+        raise ValueError("S07 original recovery criterion differs from frozen mapping")
+    campaign_id = resume_campaign.campaign_from_manifest(
+        root, manifest_path, manifest["source_revision"], clock=resume_campaign._clock)
+    native = (measure or collect)(manifest, config, root, manifest_path)
+    if any(native.get(field) != value for field, value in _pilot_pins(manifest).items()):
+        raise ValueError("S07 recovery native readback differs from campaign pins")
+    observed = native.get("observations") if isinstance(native, dict) else None
+    repair = observed.get("fixture_operation") if isinstance(observed, dict) else None
+    checkpoint = observed.get("checkpoint") if isinstance(observed, dict) else None
+    scenario = observed.get("recovery_scenario") if isinstance(observed, dict) else None
+    if (not isinstance(repair, dict) or not isinstance(checkpoint, dict) or
+            scenario != recovery_scenario.receipt(repair) or
+            checkpoint.get("window_count") != resume_campaign.WINDOWS):
+        raise ValueError("S07 recovery has no native fixture or checkpoint witness")
+    qualified = qualify(root, campaign_id, manifest["source_revision"], clock=resume_campaign._clock)
+    if (qualified.get("status") != "pass" or qualified.get("scenario") != scenario_id or
+            qualified.get("batch_count") != checkpoint["window_count"] or
+            any(qualified.get(field) != checkpoint.get(field)
+                for field in ("checkpoint_sha256", "report_sha256"))):
+        raise ValueError("S07 recovery did not qualify against the sealed checkpoint")
+    return {**_pilot_pins(manifest), "criterion_id": criterion_id, "scenario_id": scenario_id,
+            "observer": "independent-native-recovery-source", "evidence_ref": row["scenario_reference"],
+            "outcome": "pass", "observations": {
+                "native_recovery": {"fixture_operation": repair, "recovery_scenario": scenario,
+                                    "checkpoint": checkpoint, "qualification": qualified}}}
 
 
 def main(argv=None):
@@ -537,7 +580,9 @@ def main(argv=None):
                 raise ValueError("criterion inventory differs from selected source")
             plan = json.loads(args.plan.read_text())
             row = next((row for row in plan["criteria"] if row["criterion_id"] == args.criterion_id), None)
-            if args.criterion_id.startswith("S06-AC-"):
+            if args.criterion_id in RECOVERY_CRITERIA:
+                result = recovery_criterion(manifest, config, args.root, args.manifest, row)
+            elif args.criterion_id.startswith("S06-AC-"):
                 result = result_criterion_source.observe_projection(manifest, row, config.get("result_projection"))
             elif args.criterion_id.startswith("S13-AC-"):
                 result = result_criterion_source.observe_policy(manifest, row, config.get("current_policy"))

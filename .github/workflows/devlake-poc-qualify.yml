@@ -145,17 +145,22 @@ jobs:
     env:
       ADP_DEVLAKE_FIXTURE_CONFIG: ${{ secrets.ADP_DEVLAKE_FIXTURE_CONFIG }}
       ADP_DEVLAKE_NATIVE_SOURCE_CONFIG: ${{ secrets.ADP_DEVLAKE_NATIVE_SOURCE_CONFIG }}
-      ADP_DEVLAKE_CAMPAIGN_ROOT: ${{ secrets.ADP_DEVLAKE_CAMPAIGN_ROOT }}
       ADP_DEVLAKE_STORE_CONFIG: ${{ secrets.ADP_DEVLAKE_STORE_CONFIG }}
       ADP_DEVLAKE_BATCH_SOURCE_CONFIG: ${{ secrets.ADP_DEVLAKE_BATCH_SOURCE_CONFIG }}
       CAMPAIGN_ID: ${{ inputs.campaign_id }}
-      LAUNCH_MANIFEST: ${{ inputs.launch_manifest }}
+      INPUT_LAUNCH_MANIFEST: ${{ inputs.launch_manifest }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - run: python3 modules/insights/poc/devlake/criterion_inventory.py --require-pilot-ready
+      - name: Select fresh private campaign directory
+        run: |
+          [[ "$CAMPAIGN_ID" =~ ^[A-Za-z0-9_-]{1,80}$ ]]
+          [[ "$INPUT_LAUNCH_MANIFEST" == */"$CAMPAIGN_ID"/manifest.json ]]
+          echo "ADP_DEVLAKE_CAMPAIGN_ROOT=$RUNNER_TEMP/campaign" >> "$GITHUB_ENV"
+          echo "LAUNCH_MANIFEST=$RUNNER_TEMP/campaign/$CAMPAIGN_ID/manifest.json" >> "$GITHUB_ENV"
       - name: Require pilot configuration before fixture recovery
         run: |
           test -n "$ADP_DEVLAKE_FIXTURE_CONFIG"
@@ -163,6 +168,27 @@ jobs:
           test -n "$ADP_DEVLAKE_CAMPAIGN_ROOT"
           test -n "$ADP_DEVLAKE_STORE_CONFIG"
           test -n "$ADP_DEVLAKE_BATCH_SOURCE_CONFIG"
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.ADP_DEVLAKE_CHECKPOINT_ROLE }}
+          aws-region: ${{ vars.ADP_DEVLAKE_REGION }}
+          allowed-account-ids: ${{ vars.ADP_DEVLAKE_ACCOUNT }}
+          unset-current-credentials: true
+          force-skip-oidc: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python3 -m pip install -r modules/insights/schemas/requirements.txt
+      - name: Restore pinned private inputs before fixture preflight
+        run: |
+          umask 077
+          printf '%s' "$ADP_DEVLAKE_STORE_CONFIG" > "$RUNNER_TEMP/store.json"
+          printf '%s' "$ADP_DEVLAKE_FIXTURE_CONFIG" > "$RUNNER_TEMP/fixture.json"
+          printf '%s' "$ADP_DEVLAKE_NATIVE_SOURCE_CONFIG" > "$RUNNER_TEMP/native.json"
+          mkdir -m 700 "$ADP_DEVLAKE_CAMPAIGN_ROOT"
+          python3 modules/insights/poc/devlake/checkpoint_store.py restore-initial \
+            --config "$RUNNER_TEMP/store.json" --root "$ADP_DEVLAKE_CAMPAIGN_ROOT" \
+            --campaign-id "$CAMPAIGN_ID" --revision "${{ inputs.adp_source_revision }}"
       - run: |
           umask 077
           printf '%s' "$ADP_DEVLAKE_BATCH_SOURCE_CONFIG" > "$RUNNER_TEMP/batch-source.json"
@@ -171,8 +197,8 @@ jobs:
             --campaign-id "$CAMPAIGN_ID" --revision "${{ inputs.adp_source_revision }}"
       - run: |
           python3 modules/insights/poc/devlake/native_recovery.py \
-            --config "$ADP_DEVLAKE_NATIVE_SOURCE_CONFIG" --manifest "$LAUNCH_MANIFEST" \
-            --fixture-config "$ADP_DEVLAKE_FIXTURE_CONFIG" --preflight
+            --config "$RUNNER_TEMP/native.json" --manifest "$LAUNCH_MANIFEST" \
+            --fixture-config "$RUNNER_TEMP/fixture.json" --preflight
       - uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: ${{ vars.ADP_DEVLAKE_CHECKPOINT_ROLE }}
@@ -195,13 +221,14 @@ jobs:
       - run: |
           test -n "$ADP_DEVLAKE_CAMPAIGN_ROOT" && test -d "$ADP_DEVLAKE_CAMPAIGN_ROOT"
           python3 modules/insights/poc/devlake/fixture_recovery.py \
-            --config "$ADP_DEVLAKE_FIXTURE_CONFIG" --manifest "$LAUNCH_MANIFEST" \
+            --config "$RUNNER_TEMP/fixture.json" --manifest "$LAUNCH_MANIFEST" \
             --journal "$ADP_DEVLAKE_CAMPAIGN_ROOT/fixture-recovery-journal.json" \
+            --store-config "$RUNNER_TEMP/store.json" --campaign-id "$CAMPAIGN_ID" \
             --output "$RUNNER_TEMP/fixture-recovery.json"
       - run: |
           python3 modules/insights/poc/devlake/native_recovery.py \
-            --config "$ADP_DEVLAKE_NATIVE_SOURCE_CONFIG" --manifest "$LAUNCH_MANIFEST" \
-            --fixture-config "$ADP_DEVLAKE_FIXTURE_CONFIG" --output "$RUNNER_TEMP/native-recovery.json"
+            --config "$RUNNER_TEMP/native.json" --manifest "$LAUNCH_MANIFEST" \
+            --fixture-config "$RUNNER_TEMP/fixture.json" --output "$RUNNER_TEMP/native-recovery.json"
       - uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: ${{ vars.ADP_DEVLAKE_CHECKPOINT_ROLE }}

@@ -94,6 +94,14 @@ class SourceCredentialsTest(unittest.TestCase):
                         self.assertEqual(step["with"]["role-to-assume"], environment["ADP_DEVLAKE_SOURCE_BASE_ROLE"])
                         self.assertIs(step["with"]["unset-current-credentials"], True)
                         self.assertIs(step["with"]["force-skip-oidc"], False)
+                        if filename == "devlake-poc-qualify.yml" and name == "fixture-recovery" and index == credentials[0][0]:
+                            restore = next((position for position, candidate in enumerate(job["steps"])
+                                            if candidate.get("name") == "Restore pinned private inputs before fixture preflight"), None)
+                            self.assertIsNotNone(restore)
+                            self.assertLess(index, restore)
+                            self.assertLess(restore, credentials[1][0])
+                            self.assertIn("checkpoint_store.py restore-initial", job["steps"][restore]["run"])
+                            continue
                         preflight = job["steps"][index + 1]
                         self.assertIn("source_credentials.py", preflight["run"])
                         self.assertEqual(step.get("if"), preflight.get("if"))
