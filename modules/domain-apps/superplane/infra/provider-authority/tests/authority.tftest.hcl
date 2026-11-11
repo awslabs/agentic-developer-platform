@@ -71,3 +71,24 @@ run "extra_policy_identity_refused" {
   variables { managed_policy_arns = ["arn:aws:iam::aws:policy/AdministratorAccess"] }
   expect_failures = [terraform_data.owner]
 }
+
+# Captured from the original single-provider module, before additional-provider
+# composition. Omitted optional inputs must preserve the exact policy bytes.
+run "legacy_policy_bytes_unchanged" {
+  command = plan
+  assert {
+    condition     = sha256(aws_iam_policy.gateway.policy) == "31cec4dee4517c7389b02cdc3937b8cf620283006e7a6e02dea07118495a1011"
+    error_message = "The default single-provider policy must remain byte-identical."
+  }
+}
+
+run "legacy_kms_policy_bytes_unchanged" {
+  command = plan
+  variables {
+    secret_kms_key_arns = ["arn:aws:kms:us-east-1:123456789012:key/11111111-1111-1111-1111-111111111111"]
+  }
+  assert {
+    condition     = sha256(aws_iam_policy.gateway.policy) == "9fde85ff193ef875f0ad75b0dd760fb9e83eb5355d05e55e04bafb4f36f41bd6"
+    error_message = "The existing single-provider KMS statement must remain byte-identical."
+  }
+}
