@@ -756,6 +756,91 @@ class TestCreateCredential:
         call_kwargs = sm.create_secret.call_args
         assert call_kwargs.kwargs.get("org_id") == "org-acme"
 
+    def test_admin_can_create_and_retire_connection_for_selected_product_team(self, db, sm):
+        async def seed():
+            db.add(Team(id="team-product", org_id="org-acme", department_id="dept-eng", name="Product team"))
+            await db.commit()
+
+        asyncio.get_event_loop().run_until_complete(seed())
+        client = _make_app(ADMIN, db, sm)
+        sm.create_secret.return_value = "arn:aws:secretsmanager:us-east-1:123:secret:product-team"
+        created = client.put(
+            "/auth/credentials/12345678-1234-4567-8912-123456789012",
+            json={
+                "service": "github",
+                "label": "product-connection",
+                "credential_type": "oauth_token",
+                "value": "fixture-app-token",
+                "scope_hint": "team",
+                "team_id": "team-product",
+            },
+        )
+        assert created.status_code == 201, created.text
+        assert sm.create_secret.call_args.kwargs["team_id"] == "team-product"
+        target = _make_app(_make_context(team_id="team-product"), db, sm)
+        assert created.json()["id"] in {item["id"] for item in target.get("/auth/credentials").json()}
+        assert created.json()["id"] not in {item["id"] for item in _make_app(BOB, db, sm).get("/auth/credentials").json()}
+        path = "/auth/credentials/" + created.json()["id"]
+        assert target.delete(path).status_code == 403
+        assert client.delete(path).status_code == 204
+        sm.delete_secret.assert_called_once_with("arn:aws:secretsmanager:us-east-1:123:secret:product-team", force=False)
+        assert target.get("/auth/credentials").json() == []
+
+    @pytest.mark.parametrize("target", ["missing-team", "foreign-team"])
+    def test_selected_team_must_exist_in_callers_organization(self, db, sm, target):
+        async def seed():
+            db.add(Organization(id="org-other", name="Other"))
+            db.add(Department(id="dept-other", org_id="org-other", name="Other"))
+            db.add(Team(id="foreign-team", org_id="org-other", department_id="dept-other", name="Other team"))
+            await db.commit()
+
+        asyncio.get_event_loop().run_until_complete(seed())
+        response = _make_app(ADMIN, db, sm).post(
+            "/auth/credentials",
+            json={
+                "service": "github",
+                "label": "owned",
+                "credential_type": "oauth_token",
+                "value": "fixture-token",
+                "scope_hint": "team",
+                "team_id": target,
+            },
+        )
+        assert response.status_code == 422, response.text
+        sm.create_secret.assert_not_called()
+
+    @pytest.mark.parametrize("scope", ["user", "org", "domain_app"])
+    def test_explicit_team_does_not_change_another_ownership_scope(self, db, sm, scope):
+        response = _make_app(ADMIN, db, sm).post(
+            "/auth/credentials",
+            json={
+                "service": "github",
+                "label": "owned",
+                "credential_type": "oauth_token",
+                "value": "fixture-token",
+                "scope_hint": scope,
+                "domain_app_id": "example-domain",
+                "team_id": "team-eng",
+            },
+        )
+        assert response.status_code == 422
+        sm.create_secret.assert_not_called()
+
+    def test_explicit_team_cannot_escalate_an_ordinary_member(self, db, sm):
+        response = _make_app(ALICE, db, sm).post(
+            "/auth/credentials",
+            json={
+                "service": "github",
+                "label": "owned",
+                "credential_type": "oauth_token",
+                "value": "fixture-token",
+                "scope_hint": "team",
+                "team_id": "team-eng",
+            },
+        )
+        assert response.status_code == 403
+        sm.create_secret.assert_not_called()
+
     def test_create_domain_app_scoped_as_admin(self, db, sm):
         client = _make_app(ADMIN, db, sm)
         sm.create_secret.return_value = "arn:aws:secretsmanager:us-east-1:123:secret:app-arn"

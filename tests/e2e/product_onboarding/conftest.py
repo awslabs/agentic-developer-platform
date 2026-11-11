@@ -64,6 +64,13 @@ def product_onboarding_live_tokens():
 
 
 @pytest.fixture
+def product_v08_handoff_fixture(request):
+    from tests.e2e.product_onboarding.product_v08_live import handoff_fixture
+
+    yield from handoff_fixture(request)
+
+
+@pytest.fixture
 def product_v10_journeys_fixture(request):
     from tests.e2e.product_onboarding.product_v10_live import journeys_fixture
 

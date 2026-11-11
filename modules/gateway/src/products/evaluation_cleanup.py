@@ -9,7 +9,7 @@ import re
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.products.evaluation_onboarding_cleanup import FINANCIAL_CASES, GUIDANCE_CASES, SOURCE_CASES
+from src.products.evaluation_onboarding_cleanup import FINANCIAL_CASES, GUIDANCE_CASES, HANDOFF_CASES, SOURCE_CASES
 from src.products.models import Product, ProductChange, ProductOnboardingSession, ProductOperation, ProductProjectBinding, Project
 from src.shared.models.base import new_uuid, utcnow
 from src.shared.models.organization import Organization, Team, User
@@ -115,7 +115,7 @@ async def retire_run_product(db: AsyncSession, manifest: dict) -> dict:
     onboarding_case = next(
         (
             case
-            for case in (*FINANCIAL_CASES, *SOURCE_CASES, *GUIDANCE_CASES)
+            for case in (*FINANCIAL_CASES, *SOURCE_CASES, *GUIDANCE_CASES, *HANDOFF_CASES)
             if re.fullmatch(r"product-[1-9][0-9]{0,19}-[1-9][0-9]{0,5}", run_id)
             and isinstance(body, dict)
             and body.get("name") == f"eval-product-{run_id}-{case}"
