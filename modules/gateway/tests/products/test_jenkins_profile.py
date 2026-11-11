@@ -726,8 +726,12 @@ async def test_sonarqube_picker_to_real_go_profile_preserves_authority(test_clie
     await db_session.execute(update(ProductSourceBinding).where(ProductSourceBinding.id == binding_id).values(status="revoked"))
     await db_session.commit()
     assert (await test_client.get(execution_url)).status_code == 404
-    denied = await discover(test_client, {**source, "binding_id": binding_id}, "sonar_revoked_discover_123456", revision=4)
-    assert denied["coverage"] != "complete" and not denied.get("resources")
+    denied = await test_client.post(
+        source["root"] + f"/onboarding-sessions/{source['session_id']}/discoveries",
+        json={"binding_ids": [binding_id], "adapter": "devlake"},
+        headers=mutation(4, "sonar_revoked_discover_123456"),
+    )
+    assert denied.status_code == 404 and denied.json()["detail"]["code"] == "not_found"
     monkeypatch.setenv("FEATURE_DEVLAKE_CONNECTORS_ENABLED", "false")
     assert (await test_client.get(source["selector"])).status_code == 404
     assert len(source["sonar_state"]["reads"]) == 3
