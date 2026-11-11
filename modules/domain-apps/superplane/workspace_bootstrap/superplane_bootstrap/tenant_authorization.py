@@ -116,15 +116,35 @@ def review(access, *, user, groups, verb, resource, name=None, namespace=None):
             "resourceAttributes": attrs,
         },
     }
-    result = access._kube("create", "-f", "-", "-o", "json", data=json.dumps(payload))
+    permission_client = getattr(access, "permission_client", None)
+    if permission_client is not None:
+        from .target import _binding_identity
+
+        if not hasattr(access, "_transport_path"):
+            raise BootstrapRefused("bound cluster transport is closed")
+        _binding_identity(access._operation_binding)
+        response = permission_client.subject_access_review(
+            payload, target=access._bound_target
+        )
+        _binding_identity(access._operation_binding)
+        returncode = 0
+    else:
+        result = access._kube(
+            "create", "-f", "-", "-o", "json", data=json.dumps(payload)
+        )
+        try:
+            response = json.loads(result.stdout)
+        except (ValueError, TypeError):
+            response = None
+        returncode = result.returncode
     try:
-        status = json.loads(result.stdout)["status"]
+        status = response["status"]
         allowed = status["allowed"]
     except (ValueError, KeyError, TypeError) as exc:
         raise BootstrapRefused(
             "tenant authorization probe failed; denial was not verified"
         ) from exc
-    if result.returncode or type(allowed) is not bool or status.get("evaluationError"):
+    if returncode or type(allowed) is not bool or status.get("evaluationError"):
         raise BootstrapRefused(
             "tenant authorization probe failed; denial was not verified"
         )

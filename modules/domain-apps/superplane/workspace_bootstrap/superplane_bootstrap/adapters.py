@@ -1452,13 +1452,15 @@ class KubectlClusterAccess:
             "system:serviceaccounts",
             f"system:serviceaccounts:{namespace}",
         )
-        answers = {}
-        for verb, resource in (
+        permissions = (
             *REQUIRED_CONTROLLER_PERMISSIONS,
             *FORBIDDEN_CONTROLLER_PERMISSIONS,
-        ):
+        )
+
+        def check(permission):
+            verb, resource = permission
             try:
-                answers[(verb, resource)] = review(
+                return review(
                     self,
                     user=subject,
                     groups=groups,
@@ -1473,8 +1475,31 @@ class KubectlClusterAccess:
                     else namespace,
                 )
             except BootstrapRefused:
-                continue  # Missing is unanswered, not a denial.
-        return answers
+                return None  # Missing is unanswered, not a denial.
+
+        if self.permission_client is None:
+            observations = [
+                (permission, check(permission)) for permission in permissions
+            ]
+        else:
+            from concurrent.futures import ThreadPoolExecutor
+            from contextvars import copy_context
+
+            # Only independent scoped SDK reads overlap. The caller keeps the
+            # original journal fence, and every future joins even on refusal.
+            with ThreadPoolExecutor(max_workers=4) as executor:
+                reads = [
+                    (permission, executor.submit(copy_context().run, check, permission))
+                    for permission in permissions
+                ]
+                observations = [
+                    (permission, future.result()) for permission, future in reads
+                ]
+        return {
+            permission: answer
+            for permission, answer in observations
+            if answer is not None
+        }
 
 
 @dataclass(frozen=True)

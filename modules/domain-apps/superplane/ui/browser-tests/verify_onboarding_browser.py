@@ -643,7 +643,121 @@ def exercise_retirement_reentry(page, requests, denied):
     assert_no_creation_or_removal(requests)
 
 
-def main():
+def exercise_progress(page, requests):
+    from playwright.sync_api import expect
+    from datetime import UTC, datetime, timedelta
+
+    phase = {"paused": False, "reads": 0}
+
+    def transport(route):
+        parsed = urlsplit(route.request.url)
+        if f"{parsed.scheme}://{parsed.netloc}" != ORIGIN:
+            route.abort()
+            raise AssertionError("non-fixture origin")
+        if not parsed.path.startswith("/api/"):
+            route.continue_()
+            return
+        assert (
+            route.request.method == "GET"
+            and parsed.path == PREFIX + "/workspaces/" + WORKSPACE
+        )
+        phase["reads"] += 1
+        requests.append({"method": "GET", "path": parsed.path})
+        now = datetime.now(UTC)
+        state = "paused" if phase["paused"] else "running"
+        parents = [
+            ("request", "Request accepted"),
+            ("plan", "Prepare deployment plan"),
+            ("infrastructure", "Provision EKS cluster"),
+            ("configure", "Configure workspace"),
+            ("verify", "Verify access and health"),
+            ("ready", "Workspace ready"),
+        ]
+        steps = [
+            {
+                "id": key,
+                "label": label,
+                "state": "completed" if i < 3 else state if i == 3 else "pending",
+            }
+            for i, (key, label) in enumerate(parents)
+        ]
+        steps[3]["substeps"] = [
+            {
+                "id": "3.1",
+                "label": "Start worker and check cluster",
+                "state": "completed",
+                "elapsed_seconds": 14,
+            },
+            {
+                "id": "3.2",
+                "label": "Prepare workspace access",
+                "state": state,
+                "elapsed_seconds": 72,
+                "completed_items": 24 if phase["reads"] > 1 else 1,
+                "total_items": 29,
+            },
+            {"id": "3.3", "label": "Check cluster prerequisites", "state": "pending"},
+            {"id": "3.4", "label": "Install workspace components", "state": "pending"},
+        ]
+        steps[4]["substeps"] = [
+            {"id": key, "label": label, "state": "pending"}
+            for key, label in (
+                ("3.5", "Check controller and system health"),
+                ("3.6", "Verify tenant isolation"),
+                ("3.7", "Remove temporary access and recheck"),
+                ("4", "Register workspace"),
+            )
+        ]
+        steps[5]["substeps"] = [
+            {"id": "5", "label": "Confirm workspace is ready", "state": "pending"}
+        ]
+        route.fulfill(
+            json={
+                "id": WORKSPACE,
+                "org_id": "fixture-org",
+                "name": "Example workspace",
+                "status": "Provisioning",
+                "provisioning_progress": {
+                    "steps": steps,
+                    "completed": 3,
+                    "total": 6,
+                    "current_step": "configure",
+                    "current_substep": "3.2",
+                    "bootstrap_attempt": "current",
+                    "observed_at": now.isoformat(),
+                    "last_progress_at": now.isoformat(),
+                    "execution_expires_at": (
+                        now + timedelta(seconds=-30 if phase["paused"] else 300)
+                    ).isoformat(),
+                    "message": "Review recovery options before continuing."
+                    if phase["paused"]
+                    else "Prepare workspace access is in progress.",
+                },
+            }
+        )
+
+    page.route("**/*", transport)
+    page.goto(ORIGIN + "/onboarding-browser-check.html?progress")
+    expect(page.get_by_text("1 of 29 permissions prepared")).to_be_visible()
+    expect(page.get_by_text("24 of 29 permissions prepared")).to_be_visible(
+        timeout=10000
+    )
+    expect(page.get_by_text("Elapsed 1m 12s")).to_be_visible()
+    expect(
+        page.get_by_role("list", name="Configure workspace substages")
+    ).to_be_visible()
+    check_layout(page, "bootstrap-progress")
+    phase["paused"] = True
+    page.reload()
+    expect(
+        page.get_by_text("Review recovery options before continuing.")
+    ).to_be_visible()
+    expect(page.get_by_text("In progress", exact=True)).to_have_count(0)
+    check_layout(page, "bootstrap-paused")
+    assert all(item["method"] == "GET" for item in requests)
+
+
+def main(scenarios=None):
     from playwright.sync_api import sync_playwright
 
     OUTPUT.mkdir(parents=True, exist_ok=True)
@@ -698,7 +812,8 @@ def main():
             with sync_playwright() as playwright:
                 browser = playwright.chromium.launch()
                 try:
-                    scenarios = [
+                    scenarios = scenarios or [
+                        "bootstrap-progress",
                         "success",
                         "refusal",
                         "continuation",
@@ -714,7 +829,9 @@ def main():
                             lambda error, failures=errors: failures.append(str(error)),
                         )
                         try:
-                            if scenario.startswith("expired-"):
+                            if scenario == "bootstrap-progress":
+                                exercise_progress(page, requests)
+                            elif scenario.startswith("expired-"):
                                 exercise_expiry(
                                     page, requests, scenario.removeprefix("expired-")
                                 )

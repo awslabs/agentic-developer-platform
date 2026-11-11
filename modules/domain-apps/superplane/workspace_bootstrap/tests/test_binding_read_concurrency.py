@@ -29,7 +29,7 @@ def test_bounded_binding_reads_join_and_preserve_every_check(failure):
         assert current_thread() is owner
         return plan, progress
 
-    def observe(spec):
+    def observe(spec, *, adapter):
         nonlocal active, peak
         assert current_thread() is not owner
         with lock:
@@ -45,7 +45,7 @@ def test_bounded_binding_reads_join_and_preserve_every_check(failure):
             else spec["key"]
         }
 
-    def verify(spec, identity):
+    def verify(spec, identity, *, adapter):
         assert current_thread() is not owner
         verified.append(spec["key"])
         if failure == "permission" and spec["key"] == "0":
@@ -54,6 +54,8 @@ def test_bounded_binding_reads_join_and_preserve_every_check(failure):
     backend = BootstrapGrantBackend.__new__(BootstrapGrantBackend)
     backend.clients = SimpleNamespace(verify=current)
     backend.journal = SimpleNamespace(read_locked=journal)
+    reader = object()
+    backend._binding_reader = lambda: (reader, [])
     backend.observe, backend.verify = observe, verify
     if failure:
         with pytest.raises(BootstrapRefused):
@@ -108,3 +110,63 @@ def test_late_policy_read_cannot_restore_removed_registrar():
                 release.set()
             assert late.result(timeout=5) is backend.supervisor
     assert backend.registrar_removed is True
+
+
+@pytest.mark.parametrize("change", [None, "removed", "scope", "added", "unanswered"])
+def test_routing_is_bounded_to_one_inventory_and_revalidated(change):
+    from copy import deepcopy
+    from superplane_bootstrap.grant_plan import ADMIN_POLICY
+
+    owner = current_thread()
+    reads, observations, verifications = [], [], []
+    policy = {"policyArn": ADMIN_POLICY, "accessScope": {"type": "cluster"}}
+    backend = BootstrapGrantBackend.__new__(BootstrapGrantBackend)
+    backend.registrar_removed = False
+    backend.registrar, backend.supervisor = object(), object()
+    specs = [{"key": str(i), "kind": "kubernetes"} for i in range(28)]
+    progress = {s["key"]: {"identity": {"uid": s["key"]}} for s in specs}
+
+    def policies(**kwargs):
+        assert current_thread() is owner
+        reads.append(kwargs)
+        values = [deepcopy(policy)]
+        if len(reads) == 2:
+            if change == "removed":
+                values = []
+            elif change == "scope":
+                values[0]["accessScope"] = {
+                    "type": "namespace",
+                    "namespaces": ["foreign"],
+                }
+            elif change == "added":
+                values.append({"policyArn": "unplanned"})
+            elif change == "unanswered":
+                return {}
+        return {"associatedAccessPolicies": values}
+
+    def observe(spec, *, adapter):
+        assert adapter is backend.registrar
+        observations.append(spec["key"])
+        return {"uid": spec["key"]}
+
+    def verify(spec, identity, *, adapter):
+        assert adapter is backend.registrar
+        assert identity == {"uid": spec["key"]}
+        verifications.append(spec["key"])
+
+    backend.clients = SimpleNamespace(
+        verify=lambda: None,
+        eks=SimpleNamespace(list_associated_access_policies=policies),
+        target=SimpleNamespace(cluster_name="synthetic"),
+        principals={"registrar": "synthetic-registrar"},
+    )
+    backend.journal = SimpleNamespace(read_locked=lambda: ({"grants": specs}, progress))
+    backend.observe, backend.verify = observe, verify
+    if change:
+        with pytest.raises(BootstrapRefused):
+            backend.verify_worker_binding()
+    else:
+        backend.verify_worker_binding()
+        backend.verify_worker_binding()
+    assert len(reads) == (2 if change else 4)
+    assert len(observations) == len(verifications) == (28 if change else 56)

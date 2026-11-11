@@ -37,7 +37,7 @@ VALUES (:workspace_id, :generation, :operation_id, :org_id, :cluster_arn, :claim
 """
 _UPDATE = """
 UPDATE workspace_bootstrap_authority SET progress_json = :progress_json,
- revoked = :revoked
+ revoked = :revoked, observation_json = COALESCE(:observation_json, observation_json)
 WHERE workspace_id = :workspace_id AND generation = :generation
 """
 
@@ -159,11 +159,17 @@ class AuthorityJournal:
 
     def write_locked(self, progress):
         """Commit progress atomically with a fenced provider result."""
+        from .progress import journal_observation
+
+        observation = journal_observation(self, progress)
         self.store.execute(
             _UPDATE,
             {
                 **self.key,
                 "progress_json": json.dumps(progress, sort_keys=True),
+                "observation_json": json.dumps(observation, sort_keys=True)
+                if observation is not None
+                else None,
                 "revoked": progress.get("phase") == "revoked",
             },
         )
@@ -175,3 +181,15 @@ class AuthorityJournal:
             if revoked:
                 progress["phase"] = "revoked"
             self.write_locked(progress)
+
+    def observe_progress(self, observation):
+        with self.fenced(recovery=True):
+            self.read_locked()
+            self.store.execute(
+                "UPDATE workspace_bootstrap_authority SET observation_json = :observation_json "
+                "WHERE workspace_id = :workspace_id AND generation = :generation",
+                {
+                    **self.key,
+                    "observation_json": json.dumps(observation, sort_keys=True),
+                },
+            )

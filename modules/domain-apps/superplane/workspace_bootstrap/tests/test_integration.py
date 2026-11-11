@@ -705,11 +705,18 @@ class _FakeSqlStore:
                 self.authority_rows[key] = {
                     **parameters,
                     "progress_json": "{}",
+                    "observation_json": "{}",
                     "revoked": False,
                 }
                 return []
             if collapsed.startswith("UPDATE"):
-                self.authority_rows[key].update(parameters)
+                self.authority_rows[key].update(
+                    {
+                        name: value
+                        for name, value in parameters.items()
+                        if name != "observation_json" or value is not None
+                    }
+                )
                 return []
             rows = [
                 dict(row)

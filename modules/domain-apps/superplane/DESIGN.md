@@ -1,5 +1,21 @@
 # Superplane authoritative design
 
+Dedicated bootstrap reports substages through its existing generation-fenced
+journal row, in a separate observation column introduced by migration 059.
+Timestamps, elapsed time and completed access-item counts are observations
+only; they never authorize an effect or alter cleanup ownership. The API selects
+the current reservation before reading an attempt, keeps previous attempts visibly
+separate, and never combines their completion markers. Final readiness requires
+registration, a successful operation and a fresh healthy controller heartbeat.
+Missing telemetry remains unavailable; it cannot stop required teardown.
+
+Each complete grant inventory selects its Kubernetes reader from a fresh,
+paginated registrar policy list, then revalidates the exact list and transport
+when all reads have joined. Every grant identity, policy and actor check remains;
+no routing result survives the finite inventory. Scoped SDK SubjectAccessReviews
+avoid command startup; independent controller permission reads use at most four
+workers under the original fence. See [bootstrap progress](docs/bootstrap-progress.md).
+
 Original worker audit qualification reads the complete protected history through
 the current qualification time in disjoint one-day windows, with at most four
 concurrent paginated reads. Inclusive millisecond boundaries have no gaps or

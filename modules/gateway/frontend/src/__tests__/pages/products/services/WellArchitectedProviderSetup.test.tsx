@@ -45,9 +45,16 @@ async function openSetup() {
 }
 async function enterResources() {
   await openSetup();
-  await userEvent.type(screen.getByLabelText('Execution role ARN'), roleArn);
-  await userEvent.type(screen.getByLabelText('Source bucket name'), bucket);
-  await userEvent.type(screen.getByLabelText('Reason for explicit choices'), 'Review exact source-only resources');
+  const user = userEvent.setup();
+  // Exercise real input events without replaying every character of fixture IDs.
+  for (const [label, value] of [
+    ['Execution role ARN', roleArn],
+    ['Source bucket name', bucket],
+    ['Reason for explicit choices', 'Review exact source-only resources'],
+  ]) {
+    await user.click(screen.getByLabelText(label));
+    await user.paste(value);
+  }
 }
 async function validateAndReview() {
   await userEvent.click(validateButton());

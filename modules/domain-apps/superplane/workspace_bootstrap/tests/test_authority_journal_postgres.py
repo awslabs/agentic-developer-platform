@@ -1,6 +1,7 @@
 """Temporary grants survive crashes and cannot cross reservation generations."""
 
 import dataclasses
+import json
 
 import pytest
 from superplane_bootstrap.authority_journal import AuthorityJournal, generation_for
@@ -319,3 +320,68 @@ def test_pending_grants_block_release_recovery_release_and_registration(authorit
     assert journal.read()[1]["phase"] == "active"
     lease.revoke()
     assert registry.release(journal.target.workspace_id, reservation.attempt_token)
+
+
+def test_observations_preserve_cleanup_bytes_and_cannot_follow_a_successor(authority):
+    journal, registry, reservation = authority
+    lease = TemporaryAuthority(journal, Backend())
+    lease.acquire()
+    lease.revoke()
+
+    def row():
+        return journal.store.execute(
+            "SELECT plan_json, progress_json, revoked, observation_json "
+            "FROM workspace_bootstrap_authority "
+            "WHERE workspace_id=:workspace_id AND generation=:generation",
+            journal.key,
+        )[0]
+
+    before = row()
+    assert before["revoked"] is True and before["observation_json"] == "{}"
+    observation = {"version": 1, "current_stage": "3.7", "steps": {}}
+    journal.observe_progress(observation)
+    after = row()
+    assert json.loads(after["observation_json"]) == observation
+    for key in ("plan_json", "progress_json", "revoked"):
+        assert after[key] == before[key]
+
+    assert registry.release(journal.target.workspace_id, reservation.attempt_token)
+    successor = reserve_registration(
+        store=registry, target=journal.target, namespace=NAMESPACE
+    )
+    assert successor.attempt_token != reservation.attempt_token
+    with pytest.raises(BootstrapRefused, match="stale"):
+        journal.observe_progress({"version": 1, "current_stage": "4"})
+    assert row() == after
+
+
+def test_observation_migration_preserves_existing_revoked_journal(authority):
+    from io import StringIO
+
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+
+    from .postgres_support import migration_directory
+
+    journal, _, _ = authority
+    lease = TemporaryAuthority(journal, Backend())
+    lease.acquire()
+    lease.revoke()
+    query = (
+        "SELECT plan_json, progress_json, revoked FROM workspace_bootstrap_authority "
+        "WHERE workspace_id=:workspace_id AND generation=:generation"
+    )
+    before = journal.store.execute(query, journal.key)
+    migration = migration_directory().get_revision("059_bootstrap_progress").module
+    for action in (migration.downgrade, migration.upgrade):
+        buffer = StringIO()
+        context = MigrationContext.configure(
+            dialect_name="postgresql",
+            opts={"as_sql": True, "output_buffer": buffer},
+        )
+        with Operations.context(context):
+            action()
+        journal.store._loop.run(journal.store._connection.execute(buffer.getvalue()))
+        assert journal.store.execute(query, journal.key) == before
+    journal.observe_progress({"version": 1})
+    assert journal.store.execute(query, journal.key) == before

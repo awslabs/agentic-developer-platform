@@ -214,6 +214,60 @@ class KubernetesPermissionReviewTests(unittest.TestCase):
             finally:
                 dynamic.client.close()
 
+    def test_subject_review_preserves_exact_subject_scope_and_checks_current_authority(
+        self,
+    ):
+        body = {
+            "apiVersion": "authorization.k8s.io/v1",
+            "kind": "SubjectAccessReview",
+            "spec": {
+                "user": "system:serviceaccount:synthetic:controller",
+                "groups": ["system:serviceaccounts:synthetic"],
+                "resourceAttributes": {
+                    "verb": "get",
+                    "resource": "namespaces",
+                    "name": "synthetic",
+                },
+            },
+        }
+        with TemporaryDirectory() as directory:
+            runner = process(directory)
+            dynamic = kubernetes_client(runner, OUTPUTS, name="workspace")
+
+            def post(rest, url, headers=None, **kwargs):
+                self.assertEqual(
+                    url,
+                    OUTPUTS["cluster_endpoint"]
+                    + "/apis/authorization.k8s.io/v1/subjectaccessreviews",
+                )
+                self.assertEqual(kwargs["body"], body)
+                self.assertTrue(
+                    headers["authorization"].startswith("Bearer k8s-aws-v1.")
+                )
+                self.assertEqual(kwargs["_request_timeout"], (5, 30))
+                return HTTPResponse(
+                    body=b'{"status":{"allowed":true}}',
+                    status=201,
+                    headers={"content-type": "application/json"},
+                )
+
+            try:
+                with (
+                    patch.object(
+                        RESTClientObject, "GET", side_effect=AssertionError("discovery")
+                    ),
+                    patch.object(RESTClientObject, "POST", post),
+                ):
+                    result = dynamic.subject_access_review(body, target=self.target())
+                    self.assertTrue(result["status"]["allowed"])
+                    self.assertGreaterEqual(runner.verify.call_count, 2)
+                    runner.verify.side_effect = RuntimeError("revoked")
+                    with self.assertRaisesRegex(RuntimeError, "revoked"):
+                        dynamic.subject_access_review(body, target=self.target())
+                runner.checked.assert_not_called()
+            finally:
+                dynamic.client.close()
+
     def test_revocation_during_request_refuses_answer(self):
         with TemporaryDirectory() as directory:
             runner = process(directory)
