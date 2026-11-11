@@ -69,7 +69,7 @@ operation state with a deadline; timeout is incomplete, never success.
 
 Use existing stories #8894 (deployment/live verification), #9111 (live evidence
 review), #8895 (recommendation and cleanup), and #9112 (closure evidence review).
-Completed #9437 and recovery implementation remain historical prerequisites;
+Superseded #9437 and merged recovery implementation remain in the history;
 do not reopen them for analytics work. Preserve passed flow nodes, costs, budget
 and retry receipts. Replace remaining campaign nodes with this revision through
 the normal amendment API; evidence reviewers use FC-01 through FC-06. No new
