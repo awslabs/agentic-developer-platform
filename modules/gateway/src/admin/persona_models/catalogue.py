@@ -25,6 +25,12 @@ from typing import Literal
 from src.admin.persona_models._personas import (
     COMPATIBILITY_CLASS_HARNESS_CONTRACT_REVISION,
 )
+from src.admin.persona_models.registry import (
+    catalogue_rows as _registry_catalogue_rows,
+)
+from src.admin.persona_models.registry import (
+    persona_alias_entries as _registry_persona_alias_entries,
+)
 
 # ---------------------------------------------------------------------------
 # Compatibility-class vocabulary (R2, §2.4)
@@ -167,123 +173,19 @@ class CatalogueModel:
 #
 # DO NOT add a model here because it has a price row or appears in a listing.
 # Listing is not evidence.  Price coverage is not entitlement.  #2300.
+#
+# The claude-agent-sdk rows (Opus/Sonnet/Haiku, including the un-aliased
+# us.anthropic.claude-opus-5 profile variant and the "D4 candidate"
+# us.anthropic.claude-sonnet-4-6 — no alias resolves to the us. form today;
+# closing that gap is PMM-09's, #5427) are generated from
+# ``registry/models.json``, the single source of truth that also feeds the
+# gateway resolver's alias map, the webhook Lambda's legacy alias table and
+# generated catalogue JSON, and both request-shape manifest copies. See
+# ``registry/__init__.py`` and ``tests/admin/persona_models/test_model_registry.py``.
+# The GPT-6/codex-sdk rows below are NOT covered by that registry (Phase 1 of
+# the registry work is Claude-only) and stay hand-maintained here.
 PLATFORM_MODEL_CATALOGUE: tuple[CatalogueModel, ...] = (
-    # --- Opus family ---
-    # Account availability verified 2026-09-24; membership is not invocation proof.
-    CatalogueModel(
-        canonical_model_id="global.anthropic.claude-opus-5-5",
-        model_family="Opus",
-        canonical_version="5.5",
-        compatibility_class=COMPATIBILITY_CLASS_CLAUDE,
-        harness_contract_revision=HARNESS_CONTRACT_REVISION,
-    ),
-    # US profile: exact Task cyber Messages probe verified 2026-09-26.
-    # CLI harness readiness still requires its own persisted evidence.
-    CatalogueModel(
-        canonical_model_id="us.anthropic.claude-opus-5",
-        model_family="Opus",
-        canonical_version="5",
-        compatibility_class=COMPATIBILITY_CLASS_CLAUDE,
-        harness_contract_revision=HARNESS_CONTRACT_REVISION,
-    ),
-    CatalogueModel(
-        canonical_model_id="global.anthropic.claude-opus-5",
-        model_family="Opus",
-        canonical_version="5",
-        compatibility_class=COMPATIBILITY_CLASS_CLAUDE,
-        harness_contract_revision=HARNESS_CONTRACT_REVISION,
-    ),
-    CatalogueModel(
-        canonical_model_id="global.anthropic.claude-opus-4-8",
-        model_family="Opus",
-        canonical_version="4.8",
-        compatibility_class=COMPATIBILITY_CLASS_CLAUDE,
-        harness_contract_revision=HARNESS_CONTRACT_REVISION,
-    ),
-    CatalogueModel(
-        canonical_model_id="global.anthropic.claude-opus-4-7",
-        model_family="Opus",
-        canonical_version="4.7",
-        compatibility_class=COMPATIBILITY_CLASS_CLAUDE,
-        harness_contract_revision=HARNESS_CONTRACT_REVISION,
-    ),
-    CatalogueModel(
-        canonical_model_id="global.anthropic.claude-opus-4-6-v1",
-        model_family="Opus",
-        canonical_version="4.6",
-        compatibility_class=COMPATIBILITY_CLASS_CLAUDE,
-        harness_contract_revision=HARNESS_CONTRACT_REVISION,
-    ),
-    CatalogueModel(
-        canonical_model_id="global.anthropic.claude-opus-4-5-20251101-v1:0",
-        model_family="Opus",
-        canonical_version="4.5",
-        compatibility_class=COMPATIBILITY_CLASS_CLAUDE,
-        harness_contract_revision=HARNESS_CONTRACT_REVISION,
-    ),
-    # --- Sonnet family ---
-    # Account availability (global + us. inference profiles, both ACTIVE)
-    # verified 2026-11-10 in the integration-test account, us-east-1;
-    # membership is not invocation proof, same as the opus55 entry above.
-    CatalogueModel(
-        canonical_model_id="global.anthropic.claude-sonnet-5-5",
-        model_family="Sonnet",
-        canonical_version="5.5",
-        compatibility_class=COMPATIBILITY_CLASS_CLAUDE,
-        harness_contract_revision=HARNESS_CONTRACT_REVISION,
-    ),
-    # Bedrock catalogue, profile and account availability checked 2026-09-20.
-    CatalogueModel(
-        canonical_model_id="global.anthropic.claude-sonnet-5",
-        model_family="Sonnet",
-        canonical_version="5",
-        compatibility_class=COMPATIBILITY_CLASS_CLAUDE,
-        harness_contract_revision=HARNESS_CONTRACT_REVISION,
-    ),
-    CatalogueModel(
-        canonical_model_id="global.anthropic.claude-sonnet-4-6",
-        model_family="Sonnet",
-        canonical_version="4.6",
-        compatibility_class=COMPATIBILITY_CLASS_CLAUDE,
-        harness_contract_revision=HARNESS_CONTRACT_REVISION,
-    ),
-    CatalogueModel(
-        canonical_model_id="global.anthropic.claude-sonnet-4-5-20250929-v1:0",
-        model_family="Sonnet",
-        canonical_version="4.5",
-        compatibility_class=COMPATIBILITY_CLASS_CLAUDE,
-        harness_contract_revision=HARNESS_CONTRACT_REVISION,
-    ),
-    # --- Haiku family ---
-    # First Claude-5-generation Haiku. Account availability (global + us.
-    # profiles, both ACTIVE) verified 2026-11-11 in the integration-test
-    # account, us-east-1; membership is not invocation proof.
-    CatalogueModel(
-        canonical_model_id="global.anthropic.claude-haiku-5-5",
-        model_family="Haiku",
-        canonical_version="5.5",
-        compatibility_class=COMPATIBILITY_CLASS_CLAUDE,
-        harness_contract_revision=HARNESS_CONTRACT_REVISION,
-    ),
-    CatalogueModel(
-        canonical_model_id="global.anthropic.claude-haiku-4-5-20251001-v1:0",
-        model_family="Haiku",
-        canonical_version="4.5",
-        compatibility_class=COMPATIBILITY_CLASS_CLAUDE,
-        harness_contract_revision=HARNESS_CONTRACT_REVISION,
-    ),
-    # --- D4 Claude-class candidate ---
-    # us.anthropic.claude-sonnet-4-6 is the candidate default per the approved
-    # design §3.3.  It is NOT a proven default — evidence is empty until
-    # PMM-09 runs the probes (R3).  No alias resolves to the us. form today;
-    # closing that gap is PMM-09's (#5427).
-    CatalogueModel(
-        canonical_model_id="us.anthropic.claude-sonnet-4-6",
-        model_family="Sonnet",
-        canonical_version="4.6",
-        compatibility_class=COMPATIBILITY_CLASS_CLAUDE,
-        harness_contract_revision=HARNESS_CONTRACT_REVISION,
-    ),
+    *(CatalogueModel(**row) for row in _registry_catalogue_rows()),
     # --- GPT-6 family (native Codex personas only) ---
     CatalogueModel(
         canonical_model_id="openai.gpt-6-astra",
@@ -328,22 +230,15 @@ def catalogue_lookup(canonical_model_id: str) -> CatalogueModel | None:
 # Bare/ambiguous aliases (opus, sonnet, haiku) are refused, not resolved,
 # to prevent silent drift when a provider moves a "latest" pointer (#2300).
 
+# GPT-6/codex-sdk aliases stay hand-maintained (outside the Claude-only
+# registry); the claude-agent-sdk compact aliases are generated from
+# ``registry/models.json`` so they cannot drift from the gateway resolver's
+# and the webhook Lambda's copies without a failing control-reproduction test.
 PERSONA_MODEL_ALIASES: dict[str, str] = {
     "gpt6-astra": "openai.gpt-6-astra",
     "gpt6-sol": "openai.gpt-6-sol",
     "gpt6-luna": "openai.gpt-6-luna",
-    "opus55": "global.anthropic.claude-opus-5-5",
-    "opus5": "global.anthropic.claude-opus-5",
-    "opus48": "global.anthropic.claude-opus-4-8",
-    "opus47": "global.anthropic.claude-opus-4-7",
-    "opus46": "global.anthropic.claude-opus-4-6-v1",
-    "opus45": "global.anthropic.claude-opus-4-5-20251101-v1:0",
-    "sonnet55": "global.anthropic.claude-sonnet-5-5",
-    "sonnet5": "global.anthropic.claude-sonnet-5",
-    "sonnet46": "global.anthropic.claude-sonnet-4-6",
-    "sonnet45": "global.anthropic.claude-sonnet-4-5-20250929-v1:0",
-    "haiku55": "global.anthropic.claude-haiku-5-5",
-    "haiku45": "global.anthropic.claude-haiku-4-5-20251001-v1:0",
+    **_registry_persona_alias_entries(),
 }
 
 
