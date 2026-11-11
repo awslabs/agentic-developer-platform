@@ -40,6 +40,7 @@ DEFAULT_MODEL_ALIASES: dict[str, str] = {
     "claude-sonnet-5": "global.anthropic.claude-sonnet-5",
     "claude-sonnet-4-6": "global.anthropic.claude-sonnet-4-6",
     "claude-sonnet-4-5-20250929": "global.anthropic.claude-sonnet-4-5-20250929-v1:0",
+    "claude-haiku-5-5": "global.anthropic.claude-haiku-5-5",
     "claude-haiku-4-5-20251001": "global.anthropic.claude-haiku-4-5-20251001-v1:0",
     "claude-haiku-4-5": "global.anthropic.claude-haiku-4-5-20251001-v1:0",
     "opus55": "global.anthropic.claude-opus-5-5",
@@ -52,6 +53,7 @@ DEFAULT_MODEL_ALIASES: dict[str, str] = {
     "sonnet5": "global.anthropic.claude-sonnet-5",
     "sonnet46": "global.anthropic.claude-sonnet-4-6",
     "sonnet45": "global.anthropic.claude-sonnet-4-5-20250929-v1:0",
+    "haiku55": "global.anthropic.claude-haiku-5-5",
     "haiku45": "global.anthropic.claude-haiku-4-5-20251001-v1:0",
     # Excluded (listed ACTIVE but do not invoke for us, #2300): sonnet-4-20250514
     # (Legacy/access-denied) and fable-5 (non-default data-retention required).

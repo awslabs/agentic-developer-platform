@@ -255,6 +255,16 @@ PLATFORM_MODEL_CATALOGUE: tuple[CatalogueModel, ...] = (
         harness_contract_revision=HARNESS_CONTRACT_REVISION,
     ),
     # --- Haiku family ---
+    # First Claude-5-generation Haiku. Account availability (global + us.
+    # profiles, both ACTIVE) verified 2026-11-11 in the integration-test
+    # account, us-east-1; membership is not invocation proof.
+    CatalogueModel(
+        canonical_model_id="global.anthropic.claude-haiku-5-5",
+        model_family="Haiku",
+        canonical_version="5.5",
+        compatibility_class=COMPATIBILITY_CLASS_CLAUDE,
+        harness_contract_revision=HARNESS_CONTRACT_REVISION,
+    ),
     CatalogueModel(
         canonical_model_id="global.anthropic.claude-haiku-4-5-20251001-v1:0",
         model_family="Haiku",
@@ -332,6 +342,7 @@ PERSONA_MODEL_ALIASES: dict[str, str] = {
     "sonnet5": "global.anthropic.claude-sonnet-5",
     "sonnet46": "global.anthropic.claude-sonnet-4-6",
     "sonnet45": "global.anthropic.claude-sonnet-4-5-20250929-v1:0",
+    "haiku55": "global.anthropic.claude-haiku-5-5",
     "haiku45": "global.anthropic.claude-haiku-4-5-20251001-v1:0",
 }
 

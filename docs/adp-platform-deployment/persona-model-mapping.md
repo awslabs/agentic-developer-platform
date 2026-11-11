@@ -68,6 +68,39 @@ Pricing for Sonnet 5.5 and full live execution acceptance remain tracked by
 [epic #5911](https://github.com/aws-e/adp/issues/5911). Catalogue publication alone
 is not certification of billing or end-to-end readiness.
 
+## Haiku 5.5 catalogue entry and rates
+
+| Alias | Canonical model ID | Compatible runtime |
+| --- | --- | --- |
+| `haiku55` | `global.anthropic.claude-haiku-5-5` | Claude Agent SDK |
+
+Haiku 5.5 is the first Claude-5-generation Haiku. Claude Code's own spelling
+`claude-haiku-5-5` resolves to the same profile. Availability was verified on
+11 November 2026 in the platform's integration-test account, `us-east-1`, where
+both the global and `us.` inference profiles report `ACTIVE`; the model card also
+documents `eu.`, `au.` and `jp.` runtime aliases.
+
+Unlike the Sonnet 5.5 registration, rates ship in the same change. The curated
+fallback is Sonnet-tier (`$0.003` in / `$0.015` out per 1K) while Haiku 5.5
+publishes `$0.0001` / `$0.0005`, so a catalogued-but-unpriced Haiku would have
+overcharged roughly 30x on input and tripped the `UnknownModelPricing` alarm on
+first use. Snapshot `2026-11-11.1` and migration `189_haiku55_pricing` publish
+53 variants: 33 global cross-region, 18 geo cross-region and 2 GovCloud.
+Documented availability and published pricing agree exactly, so no variant is
+deliberately unpriced.
+
+Registration does not change persona defaults or Smart Endpoint tier targets.
+`TIER_ALIASES` still resolves the cheap tier to `haiku45`; moving it to a
+current-generation Haiku is a separate product decision, and the adaptive-vs-legacy
+extended-thinking split that the tier swap works around is unchanged here.
+
+One parser change was required. AWS renders the Haiku 5.5 pricing widgets from a
+per-widget token set rather than the shared `bedrockfoundationmodels` set every
+previously published model uses, which the Claude source parser rejected
+outright. The token-set segment is now matched but not captured. Opus 5.5 and
+Sonnet 5.5 re-derive byte-identical rates through the widened parser, asserted by
+their existing source tests.
+
 ## Deployment defaults
 
 Basic mapping defaults to enabled in the gateway, webhook and agent-factory
