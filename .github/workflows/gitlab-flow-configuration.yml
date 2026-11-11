@@ -34,6 +34,10 @@ on:
         description: Apply the verified configuration; false performs read-only preflight
         type: boolean
         default: false
+      automation_registry:
+        description: Configure Product-managed repositories on an already enabled GitLab flow
+        type: boolean
+        default: false
 
 concurrency:
   group: gateway-release-${{ inputs.environment }}
@@ -88,10 +92,12 @@ jobs:
           WORKER_RUN: ${{ inputs.worker_run }}
           EXPECTED_ENVIRONMENT: ${{ inputs.expected_tick_environment_sha256 }}
           EXECUTE: ${{ inputs.execute }}
+          AUTOMATION_REGISTRY: ${{ inputs.automation_registry }}
         run: |
           set -euo pipefail
           args=()
           if [[ "$EXECUTE" == true ]]; then args+=(--execute); fi
+          if [[ "$AUTOMATION_REGISTRY" == true ]]; then args+=(--automation-registry); fi
           python3 modules/source-control/gitlab/delivery-flow/configure.py \
             --account "$TARGET_ACCOUNT" --region "$TARGET_REGION" --environment "$TARGET_ENVIRONMENT" \
             --repository "$GITHUB_REPOSITORY" --gateway-revision "$GATEWAY_REVISION" --worker-revision "$WORKER_REVISION" \

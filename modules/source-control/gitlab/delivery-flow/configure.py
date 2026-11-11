@@ -25,11 +25,17 @@ def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
 
-def desired_environment(before, environment):
+def desired_environment(before, environment, *, automation_registry=False):
     require(all(before.get(k) == 'true' for k in (
         'AGENT_AUTHORITY_ENABLED', 'ADP_WORK_CLAIMS_ENABLED', 'ADP_PRODUCT_STORY_DISPATCH_ENABLED',
     )), 'Protected Product dispatch must already be enabled')
     require(before.get('ADP_GITLAB_FLOW_ENABLED', 'false') in ('true', 'false'), 'Invalid GitLab rollout setting')
+    if automation_registry:
+        require(before.get('ADP_GITLAB_FLOW_ENABLED') == 'true' and before.get('FEATURE_GITLAB_ENABLED') == 'true',
+                'GitLab flow must already be enabled before registry configuration')
+        after = {**before, 'ADP_GITLAB_AUTOMATION_TABLE': f'adp-{environment}-gitlab-automation'}
+        require(sum(len(k.encode()) + len(v.encode()) for k, v in after.items()) <= 4096, 'Lambda environment exceeds its limit')
+        return after
     # Scheduled admission reuses the same Product-home check as native agents.
     after = {**before, 'ADP_GITLAB_FLOW_ENABLED': 'true', 'FEATURE_GITLAB_ENABLED': 'true',
              'ADP_MODEL_ROOT_BINDINGS_PARAMETER': f'/adp/{environment}/gateway/model-root-bindings'}
@@ -105,10 +111,12 @@ class Configuration:
                                                 for r in registry if isinstance(r, dict)), 'No registered GitLab Product project')
         flag = self.parameter('/gateway/gitlab-flow-enabled')
         require(flag['Type'] == 'String' and flag['Value'] in ('true', 'false'), 'Invalid Terraform-owned rollout parameter')
+        if args.automation_registry:
+            require(flag['Value'] == 'true', 'GitLab rollout parameter must already be enabled before registry configuration')
         before = self.ready_function(gateway_image)
         old = before['Environment']['Variables']
         require(digest(old) == args.expected_tick_environment_sha256, 'Tick environment changed since review')
-        desired = desired_environment(old, args.environment)
+        desired = desired_environment(old, args.environment, automation_registry=args.automation_registry)
         result = {'account': args.account, 'principal': identity['Arn'], 'gateway_image': gateway_image, 'worker_image': worker_image,
                   'before_environment_sha256': digest(old), 'after_environment_sha256': digest(desired),
                   'parameter_before': flag['Value'], 'parameter_after': 'true', 'executed': False,
@@ -152,6 +160,8 @@ def main():
     for name in ('gateway-run', 'worker-run'):
         parser.add_argument('--' + name, type=int, required=True)
     parser.add_argument('--execute', action='store_true')
+    parser.add_argument('--automation-registry', action='store_true',
+                        help='Configure Product-managed repository discovery on an already enabled GitLab flow')
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
     require(re.fullmatch(r'[0-9]{12}', args.account), 'Invalid account')

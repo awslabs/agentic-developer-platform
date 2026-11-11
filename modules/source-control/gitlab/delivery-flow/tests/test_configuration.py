@@ -19,7 +19,7 @@ class Runtime(module.Configuration):
     def __init__(self, *, execute=False):
         super().__init__(SimpleNamespace(account=ACCOUNT, region='us-east-1', environment='test', repository='acme/repo',
                                         gateway_revision='a' * 40, worker_revision='b' * 40, gateway_run=12, worker_run=13,
-                                        expected_tick_environment_sha256=module.digest(OLD), execute=execute))
+                                        expected_tick_environment_sha256=module.digest(OLD), execute=execute, automation_registry=False))
         self.variables = dict(OLD)
         self.flag = 'false'
         self.writes = []
@@ -128,3 +128,51 @@ def test_enabled_flow_repairs_missing_product_home_flag_without_releasing_again(
     assert runtime.variables['FEATURE_GITLAB_ENABLED'] == 'true'
     assert runtime.writes == ['tick_environment']
     assert result['next_gate'] == 'matching readiness, then native flow execution'
+
+
+def registry_runtime():
+    runtime = Runtime(execute=True)
+    runtime.args.automation_registry = True
+    runtime.flag = 'true'
+    runtime.variables.update(ADP_GITLAB_FLOW_ENABLED='true', FEATURE_GITLAB_ENABLED='true')
+    runtime.args.expected_tick_environment_sha256 = module.digest(runtime.variables)
+    return runtime
+
+
+def test_registry_configuration_only_adds_table_and_is_idempotent():
+    runtime = registry_runtime()
+    before = dict(runtime.variables)
+    result = runtime.run()
+    assert result['changed_keys'] == ['ADP_GITLAB_AUTOMATION_TABLE']
+    assert runtime.variables == {**before, 'ADP_GITLAB_AUTOMATION_TABLE': 'adp-test-gitlab-automation'}
+    assert runtime.writes == ['tick_environment']
+    runtime.writes.clear()
+    runtime.args.expected_tick_environment_sha256 = module.digest(runtime.variables)
+    assert runtime.run()['changed_keys'] == []
+    assert runtime.writes == []
+
+
+@pytest.mark.parametrize('key', ['ADP_GITLAB_FLOW_ENABLED', 'FEATURE_GITLAB_ENABLED'])
+def test_registry_configuration_cannot_enable_flow_flags(key):
+    runtime = registry_runtime()
+    runtime.variables[key] = 'false'
+    runtime.args.expected_tick_environment_sha256 = module.digest(runtime.variables)
+    with pytest.raises(ValueError, match='must already be enabled'):
+        runtime.run()
+    assert not runtime.writes
+
+
+def test_registry_configuration_requires_existing_rollout_choice():
+    runtime = registry_runtime()
+    runtime.flag = 'false'
+    with pytest.raises(ValueError, match='parameter must already be enabled'):
+        runtime.run()
+    assert not runtime.writes
+
+
+def test_registry_configuration_retains_release_gate():
+    runtime = registry_runtime()
+    runtime.complete_release = False
+    with pytest.raises(ValueError, match='deployment job'):
+        runtime.run()
+    assert not runtime.writes
