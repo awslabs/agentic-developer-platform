@@ -111,9 +111,11 @@ and credential-evidence consumers, exact workspace delegation, current identity
 and policy drift, conditional evidence writes, revocation during provider/audit
 I/O, and a valid minted session near its deadline. No test result here claims
 cloud provisioning, spend approval, deployed readiness or a working demo. The
-existing approval contract also requires a second distinct, genuine human with
-current authority; installing provider infrastructure cannot manufacture that
-approval.
+existing approval contract requires an explicit decision by a currently authorized
+human; installing provider infrastructure cannot manufacture that approval. A
+second person is required only when the installation selects
+`require_distinct_approver: true`; the default permits an authorized administrator
+to approve their own exact plan.
 
 ## Genuine user draft and enrollment sequence
 
@@ -136,7 +138,8 @@ steps needed by this lifecycle path.
 3. The protected owner reviews the actual provider/storage plans and selected
    installation, then applies only through their maintained state owners. Build,
    qualify and install the API/worker versions that understand the child boundary.
-   Configure the exact lifecycle target, opaque credential reference and boundary,
+   Configure the exact lifecycle target, opaque credential reference and boundary
+   through the [paused workspace policy extension](WORKSPACE-POLICY-EXTENSION.md),
    and conditionally enroll the authority using the original draft operation ID
    and its derived workspace ID. Complete the owner checks described above.
 4. In the beneficiary's genuine authenticated session, call
@@ -155,8 +158,8 @@ steps needed by this lifecycle path.
    not look for this handle in the personal credential list. Changing draft
    inputs generates a different request UUID and therefore a different workspace;
    stop and review a new authority scope instead of reusing the old enrollment.
-7. Review the returned plan and request approval. A second distinct, genuine
-   currently authorized human must approve that exact plan. Only then submit
+7. Review the returned plan and request approval. A currently authorized human
+   must approve that exact plan under the ticket's recorded distinct-approver policy. Only then submit
    **Create this workspace**, follow its durable operation and lifecycle proposal
    approvals, and verify live readiness. Enrollment, registration, successful
    preview and validation alone do not prove workspace creation or demo success.

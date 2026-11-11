@@ -1,5 +1,12 @@
 # Superplane authoritative design
 
+A new workspace can receive its own lifecycle policy through the maintained
+[paused installation extension](installation/WORKSPACE-POLICY-EXTENSION.md). The
+owner reviews one added workspace policy, a new immutable ConfigMap and exactly
+three runtime reference changes. Native locking, source/binding and retained-state
+checks surround each effect; actual serving pods must read the new policy before
+completion. Existing policies, images, admission and worker pause remain unchanged.
+
 Dedicated bootstrap reports substages through its existing generation-fenced
 journal row, in a separate observation column introduced by migration 059.
 Timestamps, elapsed time and completed access-item counts are observations
