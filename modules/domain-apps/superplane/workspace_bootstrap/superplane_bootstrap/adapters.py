@@ -554,11 +554,14 @@ class KubectlClusterAccess:
             )
         self._bound_target = target
         self._operation_binding = binding
+        # A failed rebind must not leave an older transport usable for the new
+        # target. Client selection is local and precedes even config inspection.
+        self.close()
+        self._kubectl_command = self._select_client(target)
         payload = self._verify_transport()
         import os
         from tempfile import TemporaryDirectory
 
-        self.close()
         self._transport_directory = TemporaryDirectory(
             prefix="adp-bootstrap-transport-"
         )
@@ -568,6 +571,52 @@ class KubectlClusterAccess:
         )
         with os.fdopen(descriptor, "w") as handle:
             json.dump(payload, handle)
+
+    def _select_client(self, target) -> tuple[str, ...]:
+        """Select a reviewed client using the fresh AWS-observed server minor."""
+        import re
+
+        version = getattr(target, "version", None)
+        if not isinstance(version, str) or not re.fullmatch(r"1\.[1-9][0-9]*", version):
+            raise BootstrapRefused("verified Kubernetes server version is required")
+        supported = ["1.31", "1.32", "1.33", "1.34", "1.35"]
+        if version not in supported:
+            raise BootstrapRefused("server version has no reviewed kubectl client")
+        result = self.runner.run(("kubectl", "version", "--client", "-o", "json"))
+        payload = _parse_json(
+            _require_success(result, "reading local Kubernetes client version"),
+            "local Kubernetes client version",
+        )
+        if not isinstance(payload, Mapping):
+            raise BootstrapRefused("Kubernetes client version metadata is unavailable")
+        client = payload.get("clientVersion")
+        revision = client.get("gitVersion") if isinstance(client, Mapping) else None
+        match = (
+            re.fullmatch(
+                r"v([0-9]+)\.([0-9]+)\.[0-9]+(?:[-+][A-Za-z0-9.+-]+)?", revision
+            )
+            if isinstance(revision, str)
+            else None
+        )
+        if match is None:
+            raise BootstrapRefused("Kubernetes client version metadata is unavailable")
+        if "adpClientSelector" in payload:
+            selector = payload["adpClientSelector"]
+            if (
+                not isinstance(selector, Mapping)
+                or set(selector) != {"version", "supportedServerMinors"}
+                or type(selector["version"]) is not int
+                or selector["version"] != 1
+                or selector["supportedServerMinors"] != supported
+                or match.groups() != ("1", "31")
+            ):
+                raise BootstrapRefused("kubectl selector differs from reviewed clients")
+            return "kubectl", f"--adp-server-version={version}"
+        if int(match[1]) != 1 or abs(int(match[2]) - int(version.split(".")[1])) > 1:
+            raise BootstrapRefused(
+                "kubectl client is outside supported server version skew"
+            )
+        return ("kubectl",)
 
     def close(self) -> None:
         directory = getattr(self, "_transport_directory", None)
@@ -584,7 +633,7 @@ class KubectlClusterAccess:
         _binding_identity(self._operation_binding)
         result = self.runner.run(
             (
-                "kubectl",
+                *self._kubectl_command,
                 "--kubeconfig",
                 str(self.kubeconfig),
                 "config",
@@ -630,7 +679,7 @@ class KubectlClusterAccess:
             # The caller's bootstrap journal fence remains held across retries.
             result = self.runner.run(
                 (
-                    "kubectl",
+                    *getattr(self, "_kubectl_command", ("kubectl",)),
                     "--kubeconfig",
                     str(getattr(self, "_transport_path", self.kubeconfig)),
                     f"--request-timeout={self.request_timeout}",

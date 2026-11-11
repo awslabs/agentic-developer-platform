@@ -303,6 +303,8 @@ class _FakeCluster:
             else:
                 self.rbac_applied.append(deepcopy(body))
             return self._ok(argv, body)
+        if joined == "version --client -o json":
+            return self._ok(argv, {"clientVersion": {"gitVersion": "v1.31.4"}})
         if joined == "config view --raw --minify -o json":
             return self._ok(
                 argv,

@@ -59,6 +59,7 @@ def test_a_matching_cluster_verifies_and_carries_the_bound_identity(
     assert target.region == REGION
     assert target.principal_arn == PRINCIPAL_ARN
     assert target.certificate_authority_data == CA_DATA
+    assert target.version == observed_cluster.version
     assert target.is_adopted is False
 
 
