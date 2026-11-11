@@ -26,6 +26,7 @@ from controller.fencing import (
 from controller.launch import inventory, ownership_tags, private_host_address
 from controller.storage import observed_volume
 from controller.state import retire_host_executors
+from controller.usage import snapshot as observed_snapshot, tags_for
 
 logger = logging.getLogger(__name__)
 
@@ -432,3 +433,143 @@ async def retire_superseded_instance(session_factory, ec2, instance_id, box_id):
         await db.commit()
     logger.info("dev-box superseded machine retired: box=%s generation=%s instance=%s", box_id, generation, provider_id)
     return True
+
+
+# The unbounded-storage ratchet: release_disk() above retains every snapshot of a released box
+# forever (no expiry, no cap, no reaper). The nightly DLM policy keeps 7 snapshots per volume,
+# so each released generation leaves a multi-thousand-GB permanent debt against the deployment
+# storage ceiling counted by capacity.py's `extra_disk` term -- deterministic, not bad luck
+# (incident measured 2026-11-11: a second release cycle always exhausted a 6000 GB quota).
+#
+# Policy: once a box is RELEASED *and* the specific EC2 volume a chain of snapshots was taken
+# from is itself `verified_deleted` (so the chain can no longer be used to roll an in-place disk
+# back), the chain is pure storage debt. Keep the newest SNAPSHOT_REAP_KEEP by `snapshot_created_at`
+# as manual recovery points -- e.g. #9683's deliberately-retained `snap-05e809ee15fb52ac9` -- and
+# reap the rest through the same ownership-verified deletion path usage.py's observer uses, so
+# `dev_box_resources` accounting stays truthful (deletion_state: present/deleting -> verified_deleted,
+# a `resource_reaped` event, no orphaned rows). SNAPSHOT_REAP_KEEP is deliberately >= 1: a
+# keep-newest-N policy can never drop a chain to zero recovery points, so the LAST remaining one
+# (the only row left once an operator has already hand-deleted the others, as happened in #9683)
+# is always the newest of its own chain and is never a reap candidate.
+#
+# A box's workspace_disk is only ever read here, never mutated or deleted: this function's own
+# candidate query and reap_snapshot()'s own recheck both require `resource_kind == "snapshot"`
+# and a box `status == "released"`, so a live box's nightly chain -- or its workspace disk -- is
+# structurally never a candidate, not merely by caller discipline.
+SNAPSHOT_REAP_KEEP = 2
+SNAPSHOT_REAP_BATCH = 8
+
+
+async def orphaned_snapshot_chains(db, deployment_id):
+    """Snapshot resource ids beyond the newest `SNAPSHOT_REAP_KEEP` of each released box's dead chain.
+
+    A snapshot is only ever a candidate once ITS OWN source workspace_disk (same box_id, same
+    machine_generation) is `verified_deleted`: a box released with `retention_choice="retain"`
+    keeps that generation's volume, so that generation's snapshots remain a live recovery path
+    and are never touched here, independent of the box's overall `status`.
+    """
+    deleted_disk_generations = {
+        (box_id, generation)
+        for box_id, generation in (await db.execute(
+            select(DevBoxResource.box_id, DevBoxResource.machine_generation).where(
+                DevBoxResource.deployment_id == deployment_id,
+                DevBoxResource.resource_kind == "workspace_disk",
+                DevBoxResource.deletion_state == "verified_deleted",
+            )
+        )).all()
+    }
+    candidates = (await db.execute(
+        select(DevBoxResource.id, DevBoxResource.box_id, DevBoxResource.machine_generation, DevBoxResource.snapshot_created_at)
+        .join(DevBox, DevBox.id == DevBoxResource.box_id)
+        .where(
+            DevBox.deployment_id == deployment_id,
+            DevBox.status == "released",
+            DevBoxResource.resource_kind == "snapshot",
+            DevBoxResource.deletion_state.in_(("present", "deleting")),
+            # Unknown age can never be safely ranked: a snapshot stays retained until a later
+            # inventory tick (usage.inventory_snapshots) backfills its creation time.
+            DevBoxResource.snapshot_created_at.is_not(None),
+        )
+    )).all()
+    chains = {}
+    for resource_id, box_id, generation, created_at in candidates:
+        if (box_id, generation) in deleted_disk_generations:
+            chains.setdefault(box_id, []).append((created_at, resource_id))
+    reapable = []
+    for rows in chains.values():
+        rows.sort(reverse=True)  # newest snapshot_created_at first
+        reapable.extend(resource_id for _, resource_id in rows[SNAPSHOT_REAP_KEEP:])
+    return reapable
+
+
+async def reap_snapshot(session_factory, ec2, resource_id):
+    """Delete one orphaned snapshot through the same ownership-verified path usage.py observes with."""
+    async with session_factory() as db:
+        resource = await db.get(DevBoxResource, resource_id)
+        if resource is None or resource.resource_kind != "snapshot" or resource.deletion_state == "verified_deleted":
+            await db.rollback()
+            return False
+        box = await db.get(DevBox, resource.box_id)
+        if box is None or box.status != "released":
+            await db.rollback()
+            return False
+        disk = await db.scalar(select(DevBoxResource).where(
+            DevBoxResource.box_id == resource.box_id, DevBoxResource.resource_kind == "workspace_disk",
+            DevBoxResource.machine_generation == resource.machine_generation,
+        ).order_by(DevBoxResource.id).limit(1))
+        if disk is None or disk.deletion_state != "verified_deleted":
+            await db.rollback()
+            return False
+        operation = await db.scalar(select(DevBoxOperation).where(
+            DevBoxOperation.box_id == box.id, DevBoxOperation.action == "release", DevBoxOperation.status == "succeeded",
+        ).order_by(DevBoxOperation.created_at.desc()).limit(1))
+        if operation is None:
+            await db.rollback()
+            return False
+        tags = tags_for(box, resource.machine_generation)
+        box_id, generation, snapshot_id = resource.box_id, resource.machine_generation, resource.provider_resource_id
+        operation_id = operation.id
+        already_deleting = resource.deletion_state == "deleting"
+        if not already_deleting:
+            resource.deletion_state = "deleting"
+        await db.commit()
+    try:
+        observed = await asyncio.to_thread(observed_snapshot, ec2, resource, tags)
+        if observed is not None:
+            await asyncio.to_thread(ec2.delete_snapshot, SnapshotId=snapshot_id)
+            observed = await asyncio.to_thread(observed_snapshot, ec2, resource, tags)
+        if observed is not None:
+            return False  # still there; a later tick retries
+    except ValueError:
+        logger.warning("dev-box orphaned snapshot not reaped: box=%s snapshot=%s reason=ownership_mismatch", box_id, snapshot_id)
+        return False
+    except (OSError, BotoCoreError, ClientError) as error:
+        logger.warning("dev-box orphaned snapshot not reaped: box=%s snapshot=%s reason=%s", box_id, snapshot_id, type(error).__name__)
+        return False
+    async with session_factory() as db:
+        recorded = await db.get(DevBoxResource, resource_id)
+        if recorded is None or recorded.provider_resource_id != snapshot_id or recorded.deletion_state == "verified_deleted":
+            await db.rollback()
+            return False
+        recorded.deletion_state = "verified_deleted"
+        recorded.retention_state = "deleted"
+        operation = await db.get(DevBoxOperation, operation_id)
+        await emit(db, operation, "resource_reaped", recorded.id)
+        await db.commit()
+    logger.info("dev-box orphaned snapshot reaped: box=%s generation=%s snapshot=%s", box_id, generation, snapshot_id)
+    return True
+
+
+async def reap_orphaned_snapshots(session_factory, ec2, deployment_id):
+    """Delete snapshots of released boxes beyond SNAPSHOT_REAP_KEEP, once their source volume is gone.
+
+    Returns the count successfully reaped. Idempotent and safe to call every tick: a resource
+    already `verified_deleted` is no longer a candidate, and a snapshot still protecting a live
+    volume, or belonging to a box that is not released, is never selected in the first place.
+    """
+    async with session_factory() as db:
+        resource_ids = (await orphaned_snapshot_chains(db, deployment_id))[:SNAPSHOT_REAP_BATCH]
+    acted = 0
+    for resource_id in resource_ids:
+        acted += 1 if await reap_snapshot(session_factory, ec2, resource_id) else 0
+    return acted
