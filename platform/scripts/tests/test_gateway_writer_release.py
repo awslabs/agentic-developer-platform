@@ -1070,7 +1070,9 @@ def test_workflow_uses_maintained_helper_and_pinned_digest_before_release_receip
     steps = backend["steps"]
     names = [s.get("name") for s in steps]
     load = next(s for s in steps if s.get("name") == "Load maintained deployment guards")
-    assert "$ADP_WORKFLOW_REVISION:modules/gateway/scripts/sync-gateway-writers.py" in load["run"]
+    assert "prepare-gateway-control.sh" in load["run"]
+    staging = (ROOT / "modules/gateway/scripts/prepare-gateway-control.sh").read_text()
+    assert "$ADP_WORKFLOW_REVISION:modules/gateway/scripts/sync-gateway-writers.py" in staging
     for name in ("Converge registered auxiliary gateway writers", "Verify every active gateway writer before release evidence"):
         step = next(s for s in steps if s.get("name") == name)
         assert "@${{ steps.release.outputs.digest }}" in step["env"]["WRITER_IMAGE"]

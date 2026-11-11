@@ -2,7 +2,7 @@ import type { SecurityFindingLocation, SecurityResult } from '@/services/l5Servi
 import './securityWorkspace.css';
 
 export const securityCapabilityName = (capability?: string) => capability === 'threat_model' ? 'Threat modeling'
-  : capability === 'code_review' ? 'Code scanning' : 'Security assessment';
+  : capability === 'vulnerability_remediation' ? 'Vulnerability remediation (AWS Continuum)' : capability === 'code_review' ? 'Code scanning' : 'Security assessment';
 
 export const securityDate = (value?: string) => {
   if (!value) return 'Not yet recorded';
@@ -14,6 +14,7 @@ export const securityDate = (value?: string) => {
 
 export const securityResultName = (result: SecurityResult) => {
   const ref = result.native_job_ref;
+  if (result.continuum) return 'Vulnerability remediation (AWS Continuum)';
   if (ref && 'threat_model_job_id' in ref || result.coverage_mode === 'documents') return 'Threat modeling';
   if (result.coverage_mode === 'full_snapshot') return 'Code scanning';
   const kind = ref && 'record_type' in ref ? ref.record_type : '';

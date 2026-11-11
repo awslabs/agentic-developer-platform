@@ -1,0 +1,20 @@
+ARG BASE_IMAGE
+FROM docker.io/library/node@sha256:c0a93797ee78814ae6d32fcca2561fdbbe423149c3f5389aad32d86e9fd85bd4 AS node
+FROM ${BASE_IMAGE}
+USER 0
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY wheelhouse /tmp/wheelhouse
+COPY wheelhouse.sha256 /tmp/wheelhouse.sha256
+COPY requirements.lock /tmp/requirements.lock
+COPY --chmod=0644 check-source.mjs /opt/transform-check-plugins/check-source.mjs
+COPY --chmod=0644 source-contract.json /opt/transform-check-plugins/source-contract.json
+RUN chmod 0755 /opt/transform-check-plugins \
+    && cd /tmp/wheelhouse \
+    && sha256sum --check /tmp/wheelhouse.sha256 \
+    && python -m pip install --no-cache-dir --no-index --find-links=/tmp/wheelhouse --require-hashes -r /tmp/requirements.lock \
+    && python -m pip check \
+    && node --input-type=module -e 'import fs from "node:fs"; import crypto from "node:crypto"; const c=JSON.parse(fs.readFileSync("/opt/transform-check-plugins/source-contract.json")); if (process.versions.node!==c.runtime.version || crypto.createHash("sha256").update(fs.readFileSync(process.execPath)).digest("hex")!==c.runtime.binary_sha256) process.exit(1)' \
+    && rm -rf /tmp/wheelhouse /tmp/wheelhouse.sha256 /tmp/requirements.lock
+ENV PIP_NO_INDEX=1 PIP_DISABLE_PIP_VERSION_CHECK=1
+USER 10000:10000
+RUN node -e 'const fs=require("node:fs"); for (const p of ["check-source.mjs", "source-contract.json"]) fs.accessSync("/opt/transform-check-plugins/"+p, fs.constants.R_OK)'

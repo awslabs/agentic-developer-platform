@@ -266,6 +266,7 @@ class AtomicAdmissionTests(unittest.IsolatedAsyncioTestCase):
                 legacy = deepcopy(envelope)
                 legacy["data"]["input"] = self.submission()[0]
                 legacy["data"]["admission"].pop("service_id")
+                legacy["data"]["admission"].pop("actor_type")
                 legacy["data"]["admission"].pop("native_agent_ref")
                 legacy["data"]["admission"].pop("billing_scope")
                 legacy["data"]["admission"].pop("provider_identity")
@@ -477,7 +478,7 @@ class AtomicAdmissionTests(unittest.IsolatedAsyncioTestCase):
         intent = adapter._intent(run, attempt)
         native = {key: intent[key] for key in ("tenant_id", "project_id", "executor_name", "attempt_token", "input_hash")}
         native.update(executor_uid="executor", native_id="session")
-        with patch("l5_services.adapters.transform.execution.compare_dependency_upgrade",
+        with patch("l5_services.adapters.transform.dependency_oracle.compare_dependency_upgrade",
                    wraps=compare_dependency_upgrade) as parser:
             result = (await adapter.collect(run, native, attempt, object())).result
         parser.assert_called_once_with(base, candidate, run.input["transform_input"]["goal"]["target"],

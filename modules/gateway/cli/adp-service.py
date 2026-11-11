@@ -42,11 +42,13 @@ def parser():
     command(groups, "evidence-register", target="request_id")
     command(groups, "evidence-receipt", target="receipt_id")
     config = groups.add_parser("config").add_subparsers(dest="verb", required=True, parser_class=common.Parser)
+    command(config, "select-provider", input_file=True)
     for name, opts in (("show", {}), ("history", {}), ("version", {"target": "revision"}),
                        ("update", {"input_file": True, "key": True, "match": True, "none_match": True}),
                        ("refresh", {"input_file": True, "key": True, "match": True})):
         command(config, name, **opts)
     binding = groups.add_parser("binding").add_subparsers(dest="verb", required=True, parser_class=common.Parser)
+    command(binding, "select-profile", input_file=True)
     for name, opts in (("list", {}), ("show", {"target": "binding_id"}),
                        ("status", {"target": "operation_id"}),
                        ("create", {"input_file": True, "key": True}), ("link", {"input_file": True, "key": True}),
@@ -86,6 +88,10 @@ def parser():
     publication = groups.add_parser("publication").add_subparsers(dest="verb", required=True, parser_class=common.Parser)
     command(publication, "show", target="publication_id")
     command(publication, "retry", target="publication_id", input_file=True, key=True)
+    remediation = groups.add_parser("remediation").add_subparsers(dest="verb", required=True, parser_class=common.Parser)
+    for name in ("prepare", "start", "verify"):
+        command(remediation, name, target="result_id", input_file=True)
+        remediation.choices[name].add_argument("--artifact-id", required=True)
     prevention = groups.add_parser("prevention").add_subparsers(dest="verb", required=True, parser_class=common.Parser)
     command(prevention, "status", target="binding_id")
     command(prevention, "configure", target="binding_id", input_file=True, key=True, match=True)
@@ -308,6 +314,36 @@ def download_artifact(args, client, path):
 def ensure_review_scope(args, payload):
     if args.service != "well_architected":
         return
+    if args.category == "config" and args.verb == "select-provider":
+        request = input_json(args.input)
+        connection = request.get("connection_ref") or {}
+        if payload.get("provider_contacted") is not True or payload.get("native_qualified") is not False:
+            raise common.CliError("The server returned an invalid provider selection.", "invalid_response", 5)
+        for field, kind, selected in (("execution_role_ref", "role", "execution_role_arn"),
+                                      ("source_store_ref", "artifact_store", "source_bucket")):
+            ref = payload.get(field)
+            if (not isinstance(ref, dict)
+                    or set(ref) != {"tenant_id", "project_id", "source_connection_id", "record_type", "record_id", "record_revision"}
+                    or any(not isinstance(value, str) or not value for value in ref.values())
+                    or ref["project_id"] != args.project or ref["record_type"] != kind
+                    or any(ref[key] != connection.get(key) for key in ("tenant_id", "project_id", "source_connection_id"))
+                    or ref["record_id"] != request.get(selected) or not re.fullmatch(r"[a-f0-9]{64}", ref["record_revision"])):
+                raise common.CliError("The server returned a mismatched Product provider selection.", "invalid_response", 5)
+        return
+    if args.category == "binding" and args.verb == "select-profile":
+        ref = payload.get("native_resource_ref") if isinstance(payload, dict) else None
+        request = input_json(args.input)
+        if (not isinstance(ref, dict)
+                or set(ref) != {"tenant_id", "project_id", "source_connection_id", "record_type", "record_id", "record_revision"}
+                or any(not isinstance(value, str) or not value for value in ref.values())
+                or ref["project_id"] != args.project or ref["record_type"] != "agent_profile"
+                or ref["record_id"] != request.get("profile_arn") or not re.fullmatch(r"[a-f0-9]{64}", ref["record_revision"])
+                or payload.get("configuration_revision") != request.get("configuration_revision")
+                or payload.get("provider_contacted") is not True
+                or payload.get("state") not in {"ready", "blocked"}
+                or not isinstance(payload.get("gaps"), list) or any(not isinstance(gap, str) for gap in payload["gaps"])):
+            raise common.CliError("The server returned a mismatched Product profile selection.", "invalid_response", 5)
+        return
     is_history = args.category == "config" and args.verb == "history"
     is_collection = args.category in {"runs", "results"} or is_history or (args.category == "binding" and args.verb == "list")
     is_detail = args.category in {"run", "status", "wait", "cancel", "reconcile", "result"} or (
@@ -349,7 +385,12 @@ def execute(args, client):
         method = "POST"
     elif args.category == "config":
         path += "/configuration"
-        if args.verb == "history":
+        if args.verb == "select-provider":
+            if args.service != "well_architected":
+                raise common.CliError("Provider selection requires --service well_architected.", "usage_error", 1)
+            path += "/provider-selection"
+            method, body = "POST", input_json(args.input)
+        elif args.verb == "history":
             path += "/versions"
         elif args.verb == "version":
             if not args.revision.isdecimal() or int(args.revision) < 1:
@@ -360,6 +401,42 @@ def execute(args, client):
         elif args.verb == "refresh":
             method, body = "POST", input_json(args.input)
             path += "/refresh"
+    elif args.category == "remediation":
+        if args.service != "security":
+            raise common.CliError("Continuum remediation requires --service security.", "usage_error", 2)
+        path += "/results/" + identifier(args.result_id) + "/continuum-patches/" + identifier(args.artifact_id)
+        method, body = "POST", input_json(args.input)
+        if args.verb == "start":
+            if hasattr(client, "last_etag"):
+                common.ensure_can_mutate("service.mutate", refresh=True, request=client.request, require_known=True)
+            prepared = client.request("POST", path + "/prepare", body,
+                                      extra_headers={"Idempotency-Key": f"continuum:{args.result_id}:{args.artifact_id}"})
+            if prepared["state"] == "delivery_limit_exceeded":
+                return common.envelope("failed", "service remediation start", prepared,
+                                       "Patch review retained. This patch exceeds four 256 KiB Task artifacts; download it for reviewed delivery.")
+            if prepared["state"] == "awaiting_artifacts":
+                artifact_ids = []
+                content = prepared["patch_upload"]["patch"].encode()
+                for part in prepared["patch_upload"]["parts"]:
+                    boundary = "adp-continuum-" + part["content_sha256"]
+                    metadata = {"schema_version": "1.0", "content_type": "text/plain", "content_sha256": part["content_sha256"],
+                                "content_length": part["content_length"]}
+                    multipart = (f'--{boundary}\r\nContent-Disposition: form-data; name="metadata"\r\n\r\n'.encode()
+                        + json.dumps(metadata).encode() + f'\r\n--{boundary}\r\n'.encode()
+                        + b'Content-Disposition: form-data; name="content"; filename="continuum.patch-part"\r\nContent-Type: text/plain\r\n\r\n'
+                        + content[part["offset"]:part["offset"] + part["content_length"]] + f'\r\n--{boundary}--\r\n'.encode())
+                    uploaded = client.request("POST", "/v1/task-artifacts", multipart,
+                                              extra_headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
+                    if uploaded.get("content_sha256") != part["content_sha256"]:
+                        raise common.CliError("Task artifact digest differs from reviewed patch.", "invalid_response", 5)
+                    artifact_ids.append(uploaded["artifact_id"])
+                prepared = client.request("POST", path + "/prepare", {**body, "artifact_ids": artifact_ids},
+                                          extra_headers={"Idempotency-Key": f"continuum:{args.result_id}:{args.artifact_id}"})
+            task = client.request("POST", "/v1/tasks", prepared["task_request"], extra_headers={"Idempotency-Key": prepared["idempotency_key"]})
+            path += "/verify"
+            body = {"task_id": task["task_id"]}
+        else:
+            path += "/" + args.verb
     elif args.category == "prevention":
         if args.service != "devops":
             raise common.CliError("Prevention requires --service devops.", "usage_error", 2)
@@ -428,7 +505,12 @@ def execute(args, client):
             if args.verb == "download":
                 return common.envelope("ok", "service artifact download", download_artifact(args, client, path))
     elif args.category == "binding":
-        if args.verb == "events":
+        if args.verb == "select-profile":
+            if args.service != "well_architected":
+                raise common.CliError("Profile selection requires --service well_architected.", "usage_error", 1)
+            path += "/configuration/profile-selection"
+            method, body = "POST", input_json(args.input)
+        elif args.verb == "events":
             path += "/bindings/" + identifier(args.binding_id) + "/events"
         elif args.verb in ("list", "show"):
             path += "/bindings"
@@ -445,12 +527,17 @@ def execute(args, client):
             if body.get("action") != args.verb:
                 raise common.CliError("Binding input action must match the command.", "usage_error", 1)
     request_headers = headers(args) if method != "GET" else None
+    if args.category == "remediation" and args.verb == "prepare":
+        request_headers["Idempotency-Key"] = f"continuum:{args.result_id}:{args.artifact_id}"
     effect = getattr(args, "observation_effect", None)
     if effect is not None:
         if re.fullmatch(r"[a-f0-9-]{36}", effect) is None:
             raise common.CliError("--observation-effect must name a prepared challenge.", "usage_error", 1)
         request_headers["X-ADP-Observation-Effect"] = effect
-    if hasattr(client, "last_etag") and method != "GET" and args.category not in {"check", "compare"}:
+    if (hasattr(client, "last_etag") and method != "GET" and args.category not in {"check", "compare"}
+            and not (args.category == "remediation" and args.verb == "start")
+            and not (args.category == "binding" and args.verb == "select-profile")
+            and not (args.category == "config" and args.verb == "select-provider")):
         common.ensure_can_mutate("service.mutate", refresh=True, request=client.request, require_known=True)
     result = (client.request(method, path, body, extra_headers=request_headers) if method != "GET" else
               client.request(method, path))
@@ -459,7 +546,7 @@ def execute(args, client):
     ensure_review_scope(args, result)
     etag = getattr(client, "last_etag", None)
     if hasattr(client, "last_etag") and (
-        args.category == "config" and args.verb != "history"
+        args.category == "config" and args.verb not in {"history", "select-provider"}
         or args.category == "binding" and args.verb == "show"
         or args.category == "triage"
     ) and not etag:

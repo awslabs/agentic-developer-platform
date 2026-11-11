@@ -117,7 +117,7 @@ async def issue_l5_work_delegation(
     grant_id = previous_id or str(uuid5(NAMESPACE_URL, ":".join(identity if binding.service_id == "security" else (*identity, template.service_id))))
     existing = await db.get(CredentialServiceDelegation, grant_id, populate_existing=True)
     required_until = datetime.now(UTC) + timedelta(seconds=deadline_seconds)
-    if existing is not None and binding.service_id == "security" and capability == "code_review":
+    if existing is not None and binding.service_id == "security" and capability in {"code_review", "vulnerability_remediation"}:
         preparation = await db.get(
             AdmissionPreparation,
             (

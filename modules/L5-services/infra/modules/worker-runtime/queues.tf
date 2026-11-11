@@ -11,7 +11,7 @@ resource "aws_sqs_queue" "dead_letter" {
 resource "aws_sqs_queue" "work" {
   name                       = "${local.name_prefix}-work"
   delay_seconds              = 0
-  visibility_timeout_seconds = var.service_id == "security" ? 5400 : (var.service_id == "devops" ? 720 : 180)
+  visibility_timeout_seconds = var.service_id == "security" ? 5400 : (var.service_id == "devops" ? 720 : (var.service_id == "transform" ? 6 * local.transform_worker_timeout_seconds : 180))
   message_retention_seconds  = 345600
   sqs_managed_sse_enabled    = true
   redrive_policy = jsonencode({

@@ -89,7 +89,12 @@ export class ApiClient {
     };
 
     if (body && method !== 'GET') {
-      config.body = JSON.stringify(body);
+      if (body instanceof FormData) {
+        delete requestHeaders['Content-Type'];
+        config.body = body;
+      } else {
+        config.body = JSON.stringify(body);
+      }
     }
 
     // nosemgrep: tmp.gitlab.nodejs_scan.javascript-ssrf-rule-node_ssrf — browser-side fetch of own API base; SSRF is not a client-side vulnerability

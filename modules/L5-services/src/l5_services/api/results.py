@@ -250,4 +250,29 @@ def create_results_router(backend_dependency):
         response.headers["Cache-Control"] = "no-store"
         return result
 
+    @router.post("/results/{result_id}/continuum-patches/{artifact_id}/prepare", operation_id="prepareContinuumRemediation")
+    async def prepare_continuum_remediation(product_id: str, project_id: str, service_id: str,
+                                            result_id: str, artifact_id: str, body: dict, response: Response,
+                                            idempotency_key: str = Header(..., alias="Idempotency-Key", min_length=1, max_length=255),
+                                            backend=Depends(backend_dependency)):
+        if service_id != "security":
+            raise HTTPException(404, detail={"code": "not_found"})
+        from l5_services.security_remediation import prepare
+        store = await scoped(backend, product_id, project_id, service_id)
+        response.headers["Cache-Control"] = "no-store"
+        return await prepare(store, result_id, artifact_id, body)
+
+    @router.post("/results/{result_id}/continuum-patches/{artifact_id}/verify", operation_id="verifyContinuumRemediation")
+    async def verify_continuum_remediation(product_id: str, project_id: str, service_id: str,
+                                           result_id: str, artifact_id: str, body: dict, response: Response,
+                                           backend=Depends(backend_dependency)):
+        if service_id != "security":
+            raise HTTPException(404, detail={"code": "not_found"})
+        if set(body) - {"task_id", "candidate_result_id"} or any(not isinstance(value, str) or not value for value in body.values()):
+            raise HTTPException(422, detail={"code": "validation_error"})
+        from l5_services.security_remediation import inspect
+        store = await scoped(backend, product_id, project_id, service_id)
+        response.headers["Cache-Control"] = "no-store"
+        return await inspect(store, result_id, artifact_id, **body)
+
     return router

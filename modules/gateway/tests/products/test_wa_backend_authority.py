@@ -47,6 +47,21 @@ async def installed_wa(test_client, test_engine, db_session, app, source_member,
     created = await test_client.post("/v1/products", json=REQUEST, headers=HEADERS)
     assert created.status_code == 201, created.text
     product_id, project_id = created.json()["product_id"], created.json()["project_id"]
+    profile_path = f"/v1/products/{product_id}/projects/{project_id}"
+    selected = await test_client.patch(
+        profile_path + "/configuration",
+        json={
+            "configuration": {
+                "selected_capabilities": [
+                    {"capability": "well_architected", "ownership_mode": "managed"},
+                    {"capability": "devops", "ownership_mode": "managed"},
+                ]
+            }
+        },
+        headers={"Idempotency-Key": "wa-product-capability-0001", "If-Profile-Revision": "1"},
+    )
+    assert selected.status_code == 200, selected.text
+    profile = (await test_client.get(profile_path)).json()
     tenant, owner = source_member.org_id, source_member.user_id
     now = datetime.now(UTC)
     account, region = "123456789012", "us-east-1"
@@ -137,7 +152,7 @@ async def installed_wa(test_client, test_engine, db_session, app, source_member,
         "capabilities": ["architecture_review"],
         "connection_ref": connection_ref,
         "source_refs": [source],
-        "profile_ref": source,
+        "profile_ref": {**source, "record_type": "product", "record_id": product_id, "record_revision": str(profile["revision"])},
         "triggers": [
             {
                 "trigger_id": "manual-review",

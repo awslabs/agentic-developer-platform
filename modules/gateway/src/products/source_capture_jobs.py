@@ -73,7 +73,7 @@ async def prepare_capture(client, body, binding, preparation, key):
         client.service_id != "security"
         or client.operation not in {"submit", "retry"}
         or not isinstance(client.run_input, dict)
-        or client.run_input.get("capability") != "code_review"
+        or client.run_input.get("capability") not in {"code_review", "vulnerability_remediation"}
         or client.operation == "retry"
         and not client.retry_context
     ):

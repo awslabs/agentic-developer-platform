@@ -360,10 +360,13 @@ def test_native_acceptance_recomputes_dependency_and_write_scope(failure):
 
     base, candidate, pins = inputs()
     modes = dict.fromkeys(base, "100644")
+    sources = [{"tenant_id": "tenant-a", "project_id": "project-a",
+                "source_connection_id": "repo-a", "record_type": "repository_commit",
+                "record_id": "123456789", "record_revision": "a" * 40}]
     run = SimpleNamespace(admission={"transform_artifact_hashes": pins,
         "transform_settings": {"write_paths": list(base), "excluded_paths": [".git"]}},
         manifest={"files": [{"path": path, "mode": "100644"} for path in base]},
-        input={"transform_input": {"goal": {"kind": "dependency_upgrade", "target": TARGET}}})
+        input={"sources": sources, "transform_input": {"goal": {"kind": "dependency_upgrade", "target": TARGET}}})
     result = {"source_trees": compare_source_trees(base, candidate, base_modes=modes, candidate_modes=modes),
               "scope_status": "passed", "dependency_comparison": {"status": "passed",
                   **compare_dependency_upgrade(base, candidate, TARGET, pins)}}

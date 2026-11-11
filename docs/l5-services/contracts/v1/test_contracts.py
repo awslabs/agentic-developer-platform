@@ -173,7 +173,7 @@ class ReviewContractChecks(unittest.TestCase):
         options = {"connections": [], "sources": [], "regions": [],
                    "capabilities": [unsupported], "unavailable_reasons": []}
         self.valid("Options", options, False)
-        self.assertEqual(self.schema["$defs"]["Capability"]["enum"], ["threat_model", "code_review"])
+        self.assertEqual(self.schema["$defs"]["Capability"]["enum"], ["threat_model", "code_review", "vulnerability_remediation"])
 
     def test_unknown_configuration_and_provider_fields_are_rejected(self):
         run = {"configuration_revision": 7, "binding_id": "binding-code",

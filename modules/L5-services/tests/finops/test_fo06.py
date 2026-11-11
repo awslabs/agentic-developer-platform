@@ -3,11 +3,13 @@
 import json
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta, timezone
+from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
 import pytest
 from fastapi import FastAPI, HTTPException
+from jsonschema import Draft202012Validator, FormatChecker
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -237,6 +239,7 @@ async def test_periodic_reports(tmp_path, monkeypatch):
                             "max_polls": 4, "concurrency": 1, "max_cost": "1.00",
                             "currency": "USD", "policy_ref": {"record_type": "policy",
                             "tenant_id": scope["tenant_id"], "project_id": scope["project_id"],
+                            "source_connection_id": "policy-example", "record_revision": "1",
                             "record_id": "budget-example"}}, "event_id": receipt.event_id}, None)
 
     async def budget_guard(session, limits, selected_scope, now, replay):
@@ -275,6 +278,14 @@ async def test_periodic_reports(tmp_path, monkeypatch):
             assert run.input == receipt.run_input
             assert run.input["query"]["start"] == "2026-02-01"
             assert run.admission["event_id"] == receipt.event_id
+            schema = json.loads((Path(__file__).parents[4] / "docs/l5-services/contracts/v1/schemas.json").read_text())
+            admission_schema = Draft202012Validator(
+                {"$ref": "#/$defs/FinopsAdmission", "$defs": schema["$defs"]}, format_checker=FormatChecker())
+            admission_schema.validate(run.admission)
+            for mutation in ({"actor_type": "human"}, {"event_kind": "manual"}):
+                assert not admission_schema.is_valid({**run.admission, **mutation})
+            missing_event = {key: value for key, value in run.admission.items() if key != "event_id"}
+            assert not admission_schema.is_valid(missing_event)
             assert len(published) == 1 and len(budget_calls) == 1
             assert await admit_source_receipt(session, sessions, receipt, verify_target, publish,
                                               now=tick + timedelta(hours=1), budget_guard=budget_guard) == run
@@ -420,6 +431,7 @@ async def test_periodic_snapshot_repair(tmp_path, monkeypatch):
                             "max_polls": 4, "concurrency": 1, "max_cost": "1.00",
                             "currency": "USD", "policy_ref": {"record_type": "policy",
                             "tenant_id": scope["tenant_id"], "project_id": scope["project_id"],
+                            "source_connection_id": "policy-example", "record_revision": "1",
                             "record_id": "budget-example"}}, "event_id": receipt.event_id}, None)
 
     async def budget_guard(session, limits, selected_scope, now, replay):

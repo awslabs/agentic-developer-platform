@@ -47,12 +47,22 @@ def _selection(settings, identity, scope):
         raise _denied() from None
 
 
-def setup_policy(settings, intent, identity, expires_at):
+def setup_policy(settings, intent, identity, expires_at, binding=None):
     selected, package = _selection(settings, identity, intent.scope)
+    action = intent.request.get("action")
     if (
         intent.service_id != "transform"
-        or intent.request.get("action") != "link"
-        or intent.request.get("native_resource_ref") != selected["definition_ref"]
+        or action not in {"link", "check", "update", "resume", "suspend", "unlink"}
+        or (action == "link" and intent.request.get("native_resource_ref") != selected["definition_ref"])
+        or (
+            action != "link"
+            and (
+                binding is None
+                or intent.request.get("binding_id") != binding.binding_id
+                or binding.native_resource_ref != selected["definition_ref"]
+                or binding.provider_identity != identity
+            )
+        )
     ):
         raise _denied()
     return _policy(package, selected["region"], expires_at, execute=False)

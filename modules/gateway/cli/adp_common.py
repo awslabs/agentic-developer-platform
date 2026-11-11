@@ -317,7 +317,8 @@ class Api:
         if extra_headers:
             headers.update(extra_headers)
         request = urllib.request.Request(
-            base + path, data=json.dumps(body).encode() if body is not None else None, headers=headers, method=method
+            base + path, data=body if isinstance(body, bytes) else json.dumps(body).encode() if body is not None else None,
+            headers=headers, method=method
         )
         try:
             with self.opener.open(request, timeout=timeout) as response:

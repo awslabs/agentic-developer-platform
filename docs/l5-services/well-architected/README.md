@@ -16,6 +16,8 @@ workers for any onboarded Product/project without redeployment per onboarding.
   migration graph and explicit exclusions at the inspected main revision.
 - [Verification and handoff](verification.md): checks, review state and remaining
   live prerequisites. Design publication is not implementation acceptance.
+- [Product integration](product-integration.md): source prerequisite deployment,
+  current UI/CLI setup, native triggering and required live result evidence.
 
 The [service proposal at PR #9080's extracted revision][proposal] and
 [POC evidence][poc] remain historical context. #7922/#7980 reported Support

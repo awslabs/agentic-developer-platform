@@ -16,7 +16,7 @@ SOURCE_TYPES = frozenset({"document", "repository", "repository_commit"})
 CHOICE_FIELDS = frozenset({
     "source_refs", "connection_ref", "region", "capabilities", "enabled",
     "visibility", "exclusions", "overrides", "triggers", "limits",
-    "purpose", "classification", "monitoring", "service_id", "devops", "finops", "well_architected", "transform",
+    "purpose", "classification", "monitoring", "continuum", "service_id", "devops", "finops", "well_architected", "transform",
 })
 
 
@@ -111,8 +111,8 @@ def configuration_options(profile: dict, available_sources: dict, service_id: st
                         if any(isinstance(selection, dict) and selection.get("capability") == capability
                                and selection.get("ownership_mode") != "not_applicable" for selection in selections)]
     else:
-        capabilities = [capability for capability in ("threat_model", "code_review")
-                        if any(isinstance(selection, dict) and selection.get("capability") == capability
+        capabilities = [capability for capability in ("threat_model", "code_review", "vulnerability_remediation")
+                        if any(isinstance(selection, dict) and selection.get("capability") == ("code_review" if capability == "vulnerability_remediation" else capability)
                                for selection in selections)]
     reasons = []
     if service_id == "well_architected":
@@ -344,6 +344,13 @@ def populate_settings(
                 inherited_fields.append(field)
         elif field != "source_refs":
             settings[field] = deepcopy(choices[field])
+    if "continuum" in choices:
+        from l5_services.run_input import ContinuumSettings
+        selected = ContinuumSettings.model_validate(choices["continuum"])
+        reference = selected.integration_ref.model_dump()
+        if service_id != "security" or not _scoped_ref(reference, tenant_id, project_id) or reference["source_connection_id"] != (connection or {}).get("source_connection_id"):
+            raise ValueError("Continuum integration must use the selected Product connection")
+        settings["continuum"] = selected.model_dump()
     for field in ("connection_ref", "region", "limits", "monitoring"):
         if field in choices:
             settings[field] = deepcopy(choices[field])

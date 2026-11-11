@@ -1,13 +1,29 @@
 """Render the actual deploy script's Deployment block without AWS/Kubernetes."""
+import json
 import os
 from pathlib import Path
 import shlex
+import shutil
 import subprocess
+import tempfile
 import unittest
 
 import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
+
+
+def run_deployment_render(script, cwd, env):
+    """Stage maintained workflow helpers as the real deployment job does."""
+    with tempfile.TemporaryDirectory() as directory:
+        control = Path(directory) / "adp-gateway-control"
+        control.mkdir()
+        for name in ("l5-archive-config.py", "l5-transform-config.py"):
+            source = ROOT / "modules/gateway/scripts" / name
+            if source.exists():
+                shutil.copyfile(source, control / name)
+        return subprocess.run(["/bin/bash", "-c", script], cwd=cwd,
+                              env={**env, "RUNNER_TEMP": directory}, text=True, capture_output=True)
 
 
 class DeploymentRenderTests(unittest.TestCase):
@@ -137,11 +153,12 @@ class CrewKeepaliveDeploymentRenderTests(unittest.TestCase):
         end = run.index("# Nullable schema expansion", start)
         return run[start:end].split('python3 "$RUNNER_TEMP/adp-gateway-control/render-capacity.py"', 1)[0]
 
-    def _render(self, renderer, keepalive):
+    def _render(self, renderer, keepalive, protected_transform=None):
         env = dict(os.environ, ROOT_DIR=str(ROOT), ENVIRONMENT="test", REGISTRY="example.test", IMAGE_TAG="release-sha",
                    KEEPALIVE=keepalive, GATEWAY_IMAGE="example.test/adp-gateway:release-sha",
                    PERSONA_MODEL_MAPPING_ENABLED="false", RELEASE_IMAGE="example.test/adp-gateway@sha256:0",
                    NAMESPACE="adp-gateway", GITHUB_OUTPUT=os.devnull)
+        env.update(protected_transform or {})
         # The stub answers the keepalive parameter from KEEPALIVE and every other
         # parameter with its default, exactly like an environment without overrides.
         stub = f'''[ "$1" != "{KEEPALIVE_PARAMETER}" ] && {{ echo "${{2:-}}"; return; }}; echo "$KEEPALIVE"; }}
@@ -167,12 +184,29 @@ trap 'rm -f "$RENDERED_DEPLOYMENT"' EXIT
 get_ssm() { ''' + stub
             script = prefix + block + '\ncat "$RENDERED_DEPLOYMENT"\n'
             cwd = ROOT
-        result = subprocess.run(["/bin/bash", "-c", script], cwd=cwd, env=env, text=True, capture_output=True)
+        result = run_deployment_render(script, cwd, env)
         self.assertEqual(result.returncode, 0, result.stderr)
         rendered = result.stdout[result.stdout.index("apiVersion:"):]
         self.assertNotRegex(rendered, r"__[A-Z_]+__")
         container = yaml.safe_load(rendered)["spec"]["template"]["spec"]["containers"][0]
         return {e["name"]: e.get("value") for e in container["env"]}
+
+    def test_protected_transform_references_survive_both_actual_renderers(self):
+        selected = {"ADP_L5_TRANSFORM_ARTIFACT_BUCKET": "example-private-transform-artifacts"}
+        for name, key in (
+            ("L5_TRANSFORM_QUALIFICATION_REF", "catalog.json"),
+            ("L5_TRANSFORM_OPERATOR_CANDIDATE_REF", "operator-candidate.json"),
+        ):
+            selected["ADP_" + name] = json.dumps({
+                "bucket": selected["ADP_L5_TRANSFORM_ARTIFACT_BUCKET"],
+                "key": "l5/transform/qualification/" + key, "version": "A.b+c/d==", "sha256": "a" * 64,
+            })
+        for renderer in ("deploy-all.sh", "gateway-deploy.yml"):
+            with self.subTest(renderer=renderer):
+                observed = self._render(renderer, "0", selected)
+                self.assertEqual(observed["L5_TRANSFORM_ARTIFACT_BUCKET"], selected["ADP_L5_TRANSFORM_ARTIFACT_BUCKET"])
+                for name in ("L5_TRANSFORM_QUALIFICATION_REF", "L5_TRANSFORM_OPERATOR_CANDIDATE_REF"):
+                    self.assertEqual(json.loads(observed[name]), json.loads(selected["ADP_" + name]))
 
     def test_a_positive_keepalive_renders_the_ping_interval_in_both_renderers(self):
         for renderer in ("deploy-all.sh", "gateway-deploy.yml"):
@@ -229,7 +263,7 @@ trap 'rm -f "$RENDERED_DEPLOYMENT"' EXIT
 get_ssm() { """ + stub
             script = prefix + block + '\ncat "$RENDERED_DEPLOYMENT"\n'
             cwd = ROOT
-        return subprocess.run(["/bin/bash", "-c", script], cwd=cwd, env=env, text=True, capture_output=True)
+        return run_deployment_render(script, cwd, env)
 
     def test_absent_and_configured_bucket_render_identically_in_both_paths(self):
         for renderer in ("deploy-all.sh", "gateway-deploy.yml"):

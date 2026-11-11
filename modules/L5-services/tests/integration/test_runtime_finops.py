@@ -172,6 +172,38 @@ async def test_finops_broker_checks_pinned_identity_and_current_work(monkeypatch
         await service.authorize(run, claim, "submit")
 
 
+async def test_finops_schedule_callback_uses_only_durable_key_and_checks_acknowledgement(monkeypatch):
+    import httpx
+    from fastapi import HTTPException
+
+    receipt = SimpleNamespace(service_id="finops", event_kind="schedule", tenant_id="tenant-example",
+        product_id="product-example", project_id="project-example", trigger_id="monthly-example",
+        event_id="schedule:2026-11-01T00:00:00Z")
+    result = {"event_id": receipt.event_id, "state": "admitted", "run_id": "run-example"}
+    gateway, _, _, _ = _mount(monkeypatch, SimpleNamespace(status_code=200, json=lambda: result))
+    monkeypatch.setattr(runtime_finops, "_private_executor", _executor)
+    monkeypatch.setattr(runtime_finops, "_independent_billing", _billing)
+    service = runtime_finops.factory()
+    assert await service.admit_event(receipt) == result
+    gateway.post.assert_awaited_once_with("/internal/v1/l5/finops/schedule-admissions", json={
+        field: getattr(receipt, field) for field in ("tenant_id", "product_id", "project_id", "trigger_id", "event_id")})
+    result["event_id"] = "another-event"
+    with pytest.raises(HTTPException) as failure:
+        await service.admit_event(receipt)
+    assert failure.value.detail == {"code": "schedule_admission_unverified"}
+    gateway.post.return_value = SimpleNamespace(status_code=409, json=lambda: {"detail": {"code": "finops_admissions_disabled"}})
+    with pytest.raises(HTTPException) as failure:
+        await service.admit_event(receipt)
+    assert failure.value.status_code == 409 and failure.value.detail == {"code": "finops_admissions_disabled"}
+    gateway.post.side_effect = httpx.ConnectError("unavailable")
+    with pytest.raises(HTTPException) as failure:
+        await service.admit_event(receipt)
+    assert failure.value.status_code == 503
+    receipt.service_id = "security"
+    with pytest.raises(ValueError, match="unrelated"):
+        await service.admit_event(receipt)
+
+
 @pytest.mark.parametrize("identity", (None, {}, {"account_id": "000000000000", "region": "us-east-1",
     "role_arn": "arn:aws:iam::000000000001:role/Foreign"}, {"account_id": "000000000000", "region": "us-east-1",
     "role_arn": "arn:aws:iam::000000000000:role/Example", "access_key_id": "must-not-be-persisted"}))

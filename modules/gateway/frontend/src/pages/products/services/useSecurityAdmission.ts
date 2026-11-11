@@ -35,13 +35,13 @@ function restore(key: string | null, tenant: string | undefined, project: string
     if (value.kind === 'submit') {
       const input = value.input;
       if (!input || !Number.isInteger(input.configuration_revision) || input.configuration_revision < 1 || typeof input.binding_id !== 'string' || !input.binding_id
-        || !['code_review', 'threat_model'].includes(input.capability) || !Array.isArray(input.sources) || !input.sources.length
+        || !['code_review', 'threat_model', 'vulnerability_remediation'].includes(input.capability) || !Array.isArray(input.sources) || !input.sources.length
         || input.sources.some(source => source.tenant_id !== tenant || source.project_id !== project
           || [source.source_connection_id, source.record_id, source.record_revision].some(part => typeof part !== 'string' || !part)
-          || source.record_type !== (input.capability === 'code_review' ? 'repository_commit' : 'document'))
+          || source.record_type !== (input.capability === 'threat_model' ? 'document' : 'repository_commit'))
         || (input.pr_base !== undefined && typeof input.pr_base !== 'string') || (input.pr_head !== undefined && typeof input.pr_head !== 'string')) throw new Error();
     } else if (value.kind !== 'retry' || typeof value.runId !== 'string' || !value.runId || typeof value.reason !== 'string' || !value.reason.trim()
-      || (value.capability !== undefined && !['code_review', 'threat_model'].includes(value.capability))) throw new Error();
+      || (value.capability !== undefined && !['code_review', 'threat_model', 'vulnerability_remediation'].includes(value.capability))) throw new Error();
     return { pending: value, error: '' };
   } catch { return { pending: null, error: 'The saved assessment receipt could not be read. Do not start another assessment; refresh assessment status and ask the platform administrator to recover the original request.' }; }
 }
@@ -118,7 +118,8 @@ export function useSecurityAdmission({ productId, projectId, configuration, sele
           }
           const label = typeof response.detail.stage === 'string' ? stages[response.detail.stage] : undefined;
           const stage = typeof label === 'string' ? label : '';
-          const codeReview = request.kind === 'submit' ? request.input.capability === 'code_review' : request.capability === 'code_review';
+          const capability = request.kind === 'submit' ? request.input.capability : request.capability;
+          const codeReview = capability === 'code_review' || capability === 'vulnerability_remediation';
           setPreparation({ stage, paused: !codeReview, ...(!codeReview ? { explanation: 'Refresh assessment status or retry the original receipt to check this request.' } : {}) });
           if (!codeReview) return;
           if (Date.now() >= deadline) { pause(); return; }

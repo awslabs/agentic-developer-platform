@@ -48,7 +48,8 @@
       "type": "string",
       "enum": [
         "threat_model",
-        "code_review"
+        "code_review",
+        "vulnerability_remediation"
       ]
     },
     "DevopsCapability": {
@@ -78,6 +79,7 @@
       "enum": [
         "threat_model",
         "code_review",
+        "vulnerability_remediation",
         "investigation",
         "release_readiness",
         "release_verification",
@@ -2038,6 +2040,9 @@
         },
         "well_architected": {
           "$ref": "#/$defs/WellArchitectedSettings"
+        },
+        "continuum": {
+          "$ref": "#/$defs/ContinuumSettings"
         }
       },
       "required": [
@@ -2219,6 +2224,27 @@
               "limits": {
                 "$ref": "#/$defs/Limits"
               }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "service_id"
+            ],
+            "properties": {
+              "service_id": {
+                "not": {
+                  "const": "security"
+                }
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "required": [
+                "continuum"
+              ]
             }
           }
         }
@@ -3715,6 +3741,54 @@
               }
             }
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "capability": {
+                "const": "vulnerability_remediation"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "sources"
+            ],
+            "properties": {
+              "sources": {
+                "minItems": 1,
+                "maxItems": 1,
+                "items": {
+                  "allOf": [
+                    {
+                      "$ref": "#/$defs/RepositorySourceRef"
+                    },
+                    {
+                      "properties": {
+                        "record_type": {
+                          "const": "repository_commit"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "pr_base"
+                  ]
+                },
+                {
+                  "required": [
+                    "pr_head"
+                  ]
+                }
+              ]
+            }
+          }
         }
       ]
     },
@@ -4990,9 +5064,35 @@
         "locations": {
           "type": "array",
           "items": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 1024
+            "oneOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "filePath": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 4096
+                  },
+                  "lineStart": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "lineEnd": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                },
+                "required": [
+                  "filePath"
+                ]
+              }
+            ]
           },
           "maxItems": 100
         },
@@ -5013,6 +5113,17 @@
             "maxLength": 2000
           },
           "maxItems": 100
+        },
+        "continuum": {
+          "type": "object",
+          "required": [
+            "remediation_state"
+          ],
+          "properties": {
+            "remediation_state": {
+              "const": "unfixed"
+            }
+          }
         }
       },
       "required": [
@@ -5410,6 +5521,9 @@
         },
         "evidence_ref": {
           "$ref": "#/$defs/ArtifactRef"
+        },
+        "continuum": {
+          "$ref": "#/$defs/ContinuumResult"
         }
       },
       "required": [
@@ -7974,6 +8088,16 @@
         },
         "billing_scope": {
           "$ref": "#/$defs/FinopsBillingScope"
+        },
+        "actor_type": {
+          "type": "string",
+          "enum": [
+            "human",
+            "service"
+          ]
+        },
+        "event_kind": {
+          "const": "schedule"
         }
       },
       "required": [
@@ -7998,6 +8122,44 @@
         "service_id",
         "native_agent_ref",
         "billing_scope"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "event_kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "actor_type",
+              "event_id"
+            ],
+            "properties": {
+              "actor_type": {
+                "const": "service"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "actor_type"
+            ],
+            "properties": {
+              "actor_type": {
+                "const": "service"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "event_kind",
+              "event_id"
+            ]
+          }
+        }
       ]
     },
     "LegacyAdmission": {
@@ -8097,6 +8259,9 @@
         },
         "verification": {
           "$ref": "#/$defs/VerificationObservation"
+        },
+        "continuum": {
+          "$ref": "#/$defs/ContinuumSettings"
         }
       },
       "required": [
@@ -8353,6 +8518,230 @@
         "provider_contacted",
         "readiness",
         "catalog_mapping"
+      ]
+    },
+    "ContinuumSettings": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "integration_ref": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/RecordRef"
+            },
+            {
+              "properties": {
+                "record_type": {
+                  "const": "continuum_integration"
+                }
+              }
+            }
+          ]
+        },
+        "source_bucket": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$"
+        }
+      },
+      "required": [
+        "integration_ref",
+        "source_bucket"
+      ]
+    },
+    "ContinuumResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "environment_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "scan_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "issues": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          },
+          "maxItems": 10000
+        },
+        "artifacts": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          },
+          "maxItems": 10000
+        },
+        "remediation_state": {
+          "type": "string",
+          "enum": [
+            "unfixed",
+            "review_required"
+          ]
+        },
+        "fixed": {
+          "const": false
+        }
+      },
+      "required": [
+        "environment_id",
+        "scan_id",
+        "issues",
+        "artifacts",
+        "remediation_state",
+        "fixed"
+      ]
+    },
+    "ContinuumRemediationInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "repository_alias": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+        },
+        "acceptance_criteria": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          },
+          "maxItems": 10,
+          "minItems": 1
+        },
+        "artifact_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "maxItems": 4,
+          "minItems": 1,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "repository_alias",
+        "acceptance_criteria"
+      ]
+    },
+    "ContinuumVerificationInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "task_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "candidate_result_id": {
+          "$ref": "#/$defs/Id"
+        }
+      },
+      "required": []
+    },
+    "ContinuumRemediationReceipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "reviewed",
+            "awaiting_artifacts",
+            "delivery_limit_exceeded",
+            "task_pending",
+            "awaiting_rescan",
+            "verified_in_revision",
+            "findings_remain"
+          ]
+        },
+        "task_request": {
+          "type": "object"
+        },
+        "patch_upload": {
+          "type": "object"
+        },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "fixed": {
+          "type": "boolean"
+        },
+        "task_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "task_observation": {
+          "type": "object"
+        },
+        "candidate_result_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "verified_revision": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Revision"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rescan_native_ref": {
+          "$ref": "#/$defs/RecordRef"
+        },
+        "deployment_verified": {
+          "const": false
+        },
+        "merge_verified": {
+          "const": false
+        }
+      },
+      "required": [
+        "state",
+        "task_request",
+        "idempotency_key",
+        "fixed"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "fixed": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "task_id",
+              "task_observation",
+              "candidate_result_id",
+              "verified_revision",
+              "rescan_native_ref",
+              "deployment_verified",
+              "merge_verified"
+            ],
+            "properties": {
+              "state": {
+                "const": "verified_in_revision"
+              },
+              "verified_revision": {
+                "$ref": "#/$defs/Revision"
+              }
+            }
+          }
+        }
       ]
     }
   }

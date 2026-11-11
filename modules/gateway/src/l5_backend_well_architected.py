@@ -9,6 +9,7 @@ from datetime import UTC
 import boto3
 import botocore.session
 import httpx
+from botocore.exceptions import ClientError
 from fastapi import HTTPException
 from l5_services import runtime_support
 from l5_services.adapters.well_architected.runtime_callbacks import PublicationClient
@@ -258,6 +259,16 @@ class WellArchitectedService:
         provider, identity = await self.selected_provider(credential, settings)
         try:
             return await run_in_threadpool(qualify_source_role, provider, settings, identity)
+        except ClientError as error:
+            if error.response.get("Error", {}).get("Code") == "SubscriptionRequiredException":
+                raise HTTPException(
+                    409,
+                    detail={
+                        "code": "provider_subscription_required",
+                        "message": "The selected AWS account requires an eligible AWS Support subscription for Well-Architected Agent.",
+                    },
+                ) from error
+            raise HTTPException(409, detail={"code": "provider_unqualified"}) from error
         except Exception as error:
             raise HTTPException(409, detail={"code": "provider_unqualified"}) from error
 

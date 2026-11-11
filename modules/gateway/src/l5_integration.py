@@ -42,7 +42,7 @@ from l5_services.models.publication import Publication
 from l5_services.models.receipt import RunReceipt
 from l5_services.models.run import Run
 from l5_services.models.setup import SetupIntent, SetupWork
-from l5_services.profile_handoff import link_configuration
+from l5_services.profile_handoff import link_configuration, product_capabilities
 from l5_services.publication.client import WellArchitectedConsumerClient
 from l5_services.run_access import RunStore
 from l5_services.security_registration import current_model, current_registration
@@ -65,10 +65,11 @@ from src.budget.utils import get_period_start_end
 from src.internal.sts_assume_service import assume_role
 from src.internal.tools_l5 import available_l5_catalogue, dispatch_l5, l5_http_request
 from src.l5_queue_registry import publisher as service_publisher
-from src.l5_readiness import project_readiness
+from src.l5_readiness import profile_input_gaps, project_readiness
 from src.l5_service_identity import worker_id
 from src.l5_setup_continuations import create_router as create_setup_continuation_router
 from src.l5_source_preflight import create_router as create_source_preflight_router
+from src.l5_transform_qualification import create_router as create_transform_qualification_router
 from src.l5_wa_provider_selection import create_provider_selection_router
 from src.l5_wa_qualification import create_router as create_wa_qualification_router
 from src.l5_wa_reuse_authorization import create_router as create_wa_reuse_router
@@ -1251,7 +1252,7 @@ class GatewayConfigurationBackend:
         except HTTPException:
             raise HTTPException(503, detail={"code": "selected_connection_unavailable"}) from None
         registration = None
-        if run_input["capability"] in {"code_review", "threat_model"}:
+        if run_input["capability"] in {"code_review", "threat_model", "vulnerability_remediation"}:
             identity = binding.provider_identity or {}
             native = binding.native_resource_ref or {}
             registration = current_registration(binding)
@@ -1270,6 +1271,11 @@ class GatewayConfigurationBackend:
                 or not native.get("record_id")
             ):
                 raise HTTPException(409, detail={"code": "source_readiness_unverified"})
+        if service_id == "security" and run_input["capability"] == "vulnerability_remediation":
+            from l5_services.security_registration import current_continuum
+
+            if current_continuum(binding, version.settings) is None:
+                raise HTTPException(409, detail={"code": "continuum_integration_unqualified"})
         grants = (
             await self.db.scalars(
                 select(CredentialServiceDelegation)
@@ -1346,13 +1352,18 @@ class GatewayConfigurationBackend:
             "causal_origin": "manual",
             "exclusions": settings.get("exclusions", []),
             "monitoring_policy": effective_monitoring(settings),
-            "max_bytes": REPOSITORY_MAX_BYTES if service_id == "security" and run_input["capability"] == "code_review" else 6 * 1024 * 1024,
-            "max_files": REPOSITORY_MAX_FILES if service_id == "security" and run_input["capability"] == "code_review" else 1000,
+            "max_bytes": REPOSITORY_MAX_BYTES
+            if service_id == "security" and run_input["capability"] in {"code_review", "vulnerability_remediation"}
+            else 6 * 1024 * 1024,
+            "max_files": REPOSITORY_MAX_FILES
+            if service_id == "security" and run_input["capability"] in {"code_review", "vulnerability_remediation"}
+            else 1000,
             **(
                 {
                     "native_space_ref": binding.native_resource_ref,
                     "provider_identity": binding.provider_identity,
                     "source_registration": registration,
+                    **({"continuum": settings["continuum"]} if run_input["capability"] == "vulnerability_remediation" else {}),
                     **({"native_model_ref": model} if model else {}),
                 }
                 if registration is not None
@@ -1394,8 +1405,17 @@ class GatewayConfigurationBackend:
 
     async def admission_authority(self, product_id, project_id, service_id, run_input=None):
         configuration, version = await self.current(product_id, project_id, service_id)
+        if service_id == "transform" and (
+            self.actor.account_type != "human" or configuration.owner_id != self.actor.user_id or configuration.handoff_state != "linked"
+        ):
+            raise HTTPException(404, detail={"code": "not_found"})
         if service_id in {"security", "well_architected"} and version.settings.get("enabled") is True:
             self._require_execution_inputs(version.settings, configuration)
+        # Current Product inputs authorize work, while setup and recovery may
+        # still inspect an older configuration through current/binding_authority.
+        gaps = await profile_input_gaps(self.db, configuration, version, service_id, await self.profile(product_id, project_id))
+        if gaps:
+            raise HTTPException(409, detail={"code": gaps[0], "gaps": gaps})
         if service_id == "security":
             return await self._security_work_target(configuration, version, run_input or {})
         if service_id == "well_architected":
@@ -1421,8 +1441,6 @@ class GatewayConfigurationBackend:
                 raise HTTPException(409, detail={"code": "native_unqualified"})
             return verified, source_client
         if service_id == "transform":
-            if self.actor.account_type != "human" or configuration.owner_id != self.actor.user_id or configuration.handoff_state != "linked":
-                raise HTTPException(404, detail={"code": "not_found"})
             if version.settings.get("enabled") is not True:
                 raise HTTPException(409, detail={"code": "configuration_disabled"})
             if not self.transform_submission_ready:
@@ -1922,6 +1940,25 @@ class GatewayConfigurationBackend:
             )
         ).all()
         reserved = Decimal(0)
+        # First-native operator candidates share the same hard budget lock and
+        # retain their allowance without pretending to be normal Product runs.
+        candidate_intents = (
+            await session.scalars(
+                select(SetupIntent).where(
+                    SetupIntent.tenant_id == scope["tenant_id"],
+                    SetupIntent.service_id == "transform",
+                    SetupIntent.request["action"].as_string() == "qualify_transform",
+                )
+            )
+        ).all()
+        for intent in candidate_intents:
+            try:
+                selected = intent.request
+                admitted_at = datetime.fromisoformat(selected["admitted_at"])
+                if selected["limits"]["policy_ref"]["record_id"] == budget.id and admitted_at.date() >= start:
+                    reserved += Decimal(selected["selection"]["max_cost"])
+            except (KeyError, ValueError, TypeError, InvalidOperation):
+                raise HTTPException(409, detail={"code": "execution_policy_unavailable"}) from None
         for run in existing:
             admission = run.admission
             # Manual investigations carry a planning estimate, not a budget reservation.
@@ -2313,6 +2350,11 @@ class GatewayConfigurationBackend:
                     return False
                 return True
 
+        async def security_remediation_task(run, task_id, request):
+            from src.l5_security_remediation import task_observation
+
+            return await task_observation(self.actor, run, task_id, request)
+
         return ResultStore(
             self.db,
             runs,
@@ -2321,6 +2363,7 @@ class GatewayConfigurationBackend:
             finops_answer_reader=self.finops_answer_reader if service_id == "finops" else None,
             contribution_authority=self.contribution_authority if service_id in {"devops", "finops", "transform"} else None,
             service_id=service_id,
+            security_remediation_task=security_remediation_task if service_id == "security" else None,
             wa_source_authority=wa_source_authority if service_id == "well_architected" else None,
             wa_context_client=consumers.get("product-context"),
             wa_insights_client=consumers.get("engineering-insights"),
@@ -2663,6 +2706,12 @@ class GatewayConfigurationBackend:
                 observation = await self.transform_qualification_reader(self.store.tenant_id, product_id, project_id, selected)
             except (TimeoutError, httpx.TransportError):
                 observation = None
+            except HTTPException as error:
+                # An unavailable or expired qualification is a readiness gap.
+                # Scope denials must still prevent disclosure to the caller.
+                if error.status_code not in {409, 503}:
+                    raise
+                observation = None
             if isinstance(observation, dict) and observation.get("status") == "qualified":
                 reference = observation.get("executor_binding_ref")
                 if (
@@ -2685,9 +2734,11 @@ class GatewayConfigurationBackend:
 
     async def transform_configuration_readiness(self, configuration, version, product_id, project_id):
         readiness = await self.transform_readiness(version.settings, product_id, project_id)
+        profile_gaps = await profile_input_gaps(self.db, configuration, version, "transform", await self.profile(product_id, project_id))
         gaps = list(
             dict.fromkeys(
-                [
+                profile_gaps
+                + [
                     gap
                     for gap in version.gaps
                     if gap
@@ -2700,6 +2751,41 @@ class GatewayConfigurationBackend:
                 + [gap["code"] for item in readiness for gap in item["gaps"]]
             )
         )
+        bindings = (
+            await self.db.scalars(
+                select(Binding).where(
+                    Binding.tenant_id == configuration.tenant_id,
+                    Binding.configuration_id == configuration.configuration_id,
+                    Binding.service_id == "transform",
+                )
+            )
+        ).all()
+        transform = version.settings.get("transform") or {}
+        current_bindings = {
+            binding.binding_id
+            for binding in bindings
+            if binding.state == "ready"
+            and not binding.gaps
+            and binding.scope == view(configuration, version)["scope"]
+            and binding.connection_ref == transform.get("connection_ref")
+            and binding.native_resource_ref == transform.get("definition_ref")
+        }
+        if not current_bindings:
+            gaps.append("binding_not_ready")
+        if not any(
+            trigger.get("enabled") is True
+            and trigger.get("binding_id") in current_bindings
+            and trigger.get("capability") in version.settings.get("capabilities", [])
+            for trigger in version.settings.get("triggers", [])
+        ):
+            gaps.append("trigger_not_configured")
+        try:
+            await self.binding_authority(product_id, project_id, "transform")
+        except HTTPException as error:
+            if error.status_code not in {403, 409, 503}:
+                raise
+            gaps.append("execution_delegation")
+        gaps = list(dict.fromkeys(gaps))
         return {
             "ready": (
                 version.settings.get("enabled") is True
@@ -2799,9 +2885,7 @@ class GatewayConfigurationBackend:
         return options
 
     async def handoff(self, configuration, version, product_id, project_id, idempotency_key):
-        product_capabilities = (
-            [configuration.service_id] if configuration.service_id in {"devops", "finops", "well_architected"} else version.settings["capabilities"]
-        )
+        selected_capabilities = product_capabilities(configuration.service_id, version.settings["capabilities"])
         relationship = await self.relationship(product_id, project_id)
         if relationship is None or configuration.relationship_revision != str(relationship.relationship_revision):
             raise HTTPException(404, detail={"code": "not_found"})
@@ -2828,7 +2912,7 @@ class GatewayConfigurationBackend:
                 product_id,
                 project_id,
                 reference,
-                product_capabilities,
+                selected_capabilities,
                 revision,
                 request_key,
             )
@@ -2839,7 +2923,7 @@ class GatewayConfigurationBackend:
                 read_profile,
                 patch_profile,
                 reference,
-                product_capabilities,
+                selected_capabilities,
                 key,
             )
         except ValueError:
@@ -3135,6 +3219,8 @@ def incident_work_backend():
 
 router = APIRouter()
 router.include_router(create_router(backend))
+
+router.include_router(create_transform_qualification_router(backend))
 router.include_router(create_provider_selection_router(backend))
 router.include_router(create_owner_delegation_router(backend))
 router.include_router(create_setup_continuation_router(backend))

@@ -107,7 +107,14 @@ EXPECTED_INTERNAL_ROUTES = {
     ("/internal/v1/l5/contribution-authority", "POST"),
     ("/internal/v1/l5/well-architected/schedule-admissions", "POST"),
     ("/internal/v1/l5/transform/schedule-admissions", "POST"),
+    # Verify a leased operator candidate and capture its permitted source only;
+    # neither route changes binding qualification or orchestration promotion.
+    ("/internal/v1/l5/transform/qualification-authority", "POST"),
+    ("/internal/v1/l5/transform/qualification-source", "POST"),
     ("/internal/v1/l5/security/schedule-admissions", "POST"),
+    # Current Product consent, billing scope and run budget only; the FinOps
+    # schedule path has no orchestration promotion model or state access.
+    ("/internal/v1/l5/finops/schedule-admissions", "POST"),
     # Captures a scoped setup document; it has no promotion-state mutation.
     ("/internal/v1/l5/security/setup-document", "POST"),
     ("/internal/v1/context/l5-contributions", "POST"),

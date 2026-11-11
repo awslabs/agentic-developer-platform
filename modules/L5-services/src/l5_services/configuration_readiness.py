@@ -6,7 +6,7 @@ from l5_services.well_architected_sources import repository_pin_missing
 from pydantic import ValidationError
 
 
-SOURCE_TYPE = {"threat_model": {"document"}, "code_review": {"repository", "repository_commit"}}
+SOURCE_TYPE = {"threat_model": {"document"}, "code_review": {"repository", "repository_commit"}, "vulnerability_remediation": {"repository_commit"}}
 MONITORING_DEFAULTS = {"poll_interval_seconds": 600, "poll_grace_seconds": 300}
 
 
@@ -115,7 +115,9 @@ def assess_readiness(
         for trigger in settings.get("triggers") or []:
             if trigger.get("kind") == "schedule":
                 next_tick(trigger.get("schedule"), datetime.now(UTC))
-        gaps = ["catalog_mapping_unresolved", "provider_unqualified"]
+        # Product catalog selection already resolves architecture_review. Native
+        # qualification remains a separate prerequisite, including for drafts.
+        gaps = ["provider_unqualified"]
         if repository_pin_missing(settings.get("source_refs") or []):
             gaps.append("repository_revision_unpinned")
         if settings.get("enabled"):
@@ -160,6 +162,12 @@ def assess_readiness(
     for capability in capabilities:
         if not any(source["record_type"] in SOURCE_TYPE[capability] for source in sources):
             gaps.append(f"source_refs.{capability}")
+    if "vulnerability_remediation" in capabilities:
+        from l5_services.run_input import ContinuumSettings
+        try:
+            ContinuumSettings.model_validate(settings.get("continuum") or {})
+        except ValidationError:
+            gaps.append("continuum.integration_ref")
     if not delegation_active:
         gaps.append("execution_delegation")
     available_bindings = {binding["binding_id"]: binding for binding in bindings}

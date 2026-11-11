@@ -104,11 +104,11 @@ async def repair_pending_events(service, *, now=None, limit=50):
                 # A permanent authorization denial stays actionable instead of
                 # retrying a nightly schedule forever; transport faults retry.
                 if error.status_code in {404, 409, 410, 422} or error.status_code == 403 and receipt.service_id in {
-                        "well_architected", "transform", "security"}:
+                        "well_architected", "transform", "security", "finops"}:
                     receipt.reason = code if isinstance(code, str) and len(code) <= 64 else "admission_rejected"
                     receipt.state = "rejected"
                 else:
-                    receipt.reason = (code if receipt.service_id in {"well_architected", "transform", "security"} and code in {
+                    receipt.reason = (code if receipt.service_id in {"well_architected", "transform", "security", "finops"} and code in {
                         "native_readback_unavailable", "schedule_gateway_unavailable", "work_queue_unavailable", "branch_resolution_unavailable",
                         "selected_connection_unavailable", "schedule_admission_unavailable", "schedule_admission_unverified",
                         "transform_qualification_unavailable", "transform_configuration_unavailable",

@@ -6,7 +6,7 @@ from sqlalchemy import MetaData, Table, create_engine, inspect, select, text
 from alembic.script import ScriptDirectory
 from src.shared.models.organization import Organization
 from tests.migrations.conftest_postgres import GATEWAY_ROOT, run_alembic, upgrade
-from tests.migrations.head_contract import GATEWAY_HEAD
+from tests.migrations.head_contract import GATEWAY_HEAD, HEAD_DOWNGRADE_REFUSAL
 
 
 def test_devlake_and_delivery_home_have_one_merge_head():
@@ -18,7 +18,8 @@ def test_devlake_and_delivery_home_have_one_merge_head():
 
 
 @pytest.mark.parametrize("initial", ["181_atlassian_forge", "182_product_delivery_home", "184_devlake_job_completed_at"])
-def test_postgres_upgrade_preserves_both_branches(pg_url, initial):
+@pytest.mark.parametrize("target_revision", ["185_merge_devlake_delivery_home", "head"])
+def test_postgres_upgrade_preserves_both_branches(pg_url, initial, target_revision):
     upgrade(pg_url, initial)
     engine = create_engine(pg_url)
     home = {"provider": "github", "repository": "example/product"} if initial == "182_product_delivery_home" else None
@@ -51,9 +52,10 @@ def test_postgres_upgrade_preserves_both_branches(pg_url, initial):
             )
             if initial == "184_devlake_job_completed_at":
                 connection.execute(text("UPDATE orchestration_completion_cursor SET plan_id = 'preserved-plan' WHERE id = 1"))
-        upgrade(pg_url)
+        upgrade(pg_url, target_revision)
+        expected_revision = GATEWAY_HEAD if target_revision == "head" else target_revision
         with engine.connect() as connection:
-            assert connection.scalars(text("SELECT version_num FROM alembic_version")).all() == [GATEWAY_HEAD]
+            assert connection.scalars(text("SELECT version_num FROM alembic_version")).all() == [expected_revision]
             products = Table("products", MetaData(), autoload_with=connection)
             product = connection.execute(select(products).where(products.c.id == "product")).mappings().one()
             assert product["name"] == "Preserved"
@@ -63,10 +65,18 @@ def test_postgres_upgrade_preserves_both_branches(pg_url, initial):
             cursor = connection.execute(text("SELECT id, plan_id FROM orchestration_completion_cursor")).one()
             assert cursor == (1, "preserved-plan" if initial == "184_devlake_job_completed_at" else None)
         rollback = run_alembic(pg_url, "downgrade", initial)
-        assert rollback.returncode == 0, rollback.stderr
-        upgrade(pg_url)
+        if target_revision == "head":
+            assert rollback.returncode != 0 and HEAD_DOWNGRADE_REFUSAL in rollback.stderr
+            with engine.connect() as connection:
+                assert connection.scalars(text("SELECT version_num FROM alembic_version")).all() == [expected_revision]
+                assert connection.execute(select(products).where(products.c.id == "product")).mappings().one() == product
+                assert connection.execute(text("SELECT id, plan_id FROM orchestration_completion_cursor")).one() == cursor
+        else:
+            assert rollback.returncode == 0, rollback.stderr
+        upgrade(pg_url, target_revision)
         with engine.connect() as connection:
-            assert connection.scalars(text("SELECT version_num FROM alembic_version")).all() == [GATEWAY_HEAD]
-            assert connection.scalar(text("SELECT name FROM products WHERE id = 'product'")) == "Preserved"
+            assert connection.scalars(text("SELECT version_num FROM alembic_version")).all() == [expected_revision]
+            assert connection.execute(select(products).where(products.c.id == "product")).mappings().one() == product
+            assert connection.execute(text("SELECT id, plan_id FROM orchestration_completion_cursor")).one() == cursor
     finally:
         engine.dispose()

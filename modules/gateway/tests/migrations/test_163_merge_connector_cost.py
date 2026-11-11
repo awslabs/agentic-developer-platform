@@ -89,6 +89,7 @@ def test_upgrade_plan_applies_only_missing_branch_revisions(previous_heads, pend
         "187_gitlab_flow_identity",
         "188_sonnet55_pricing",
         "189_haiku55_pricing",
+        "190_gitlab_automation",
         GATEWAY_HEAD,
     }
     revisions = list(scripts.iterate_revisions("head", previous_heads, implicit_base=True))

@@ -303,6 +303,7 @@ def test_ordinary_ci_uploads_use_s3_and_handoffs_remain_explicit():
             'devlake-closure-incomplete-${{ github.run_id }}-${{ github.run_attempt }}',
             'devlake-closure-${{ github.run_id }}-${{ github.run_attempt }}',
         },
+        'l5-well-architected-sources.yml': {'well-architected-source-prerequisite-receipts'},
         'product-context-evaluation.yml': {'product-context-evaluation'},
         'eval-claude-desktop-gateway.yml': {
             'adp-deployment-context-eval-claude-desktop-gateway.yml-${{ github.run_attempt }}',
@@ -325,6 +326,9 @@ def test_ordinary_ci_uploads_use_s3_and_handoffs_remain_explicit():
         'tools-platform-deploy.yml': {
             'atlassian-identity-${{ github.run_id }}-${{ github.run_attempt }}',
         },
+        # Protected source provisioning emits an operator receipt, not delivery
+        # acceptance evidence. Keep its finite archive explicit for review.
+        'l5-security-continuum.yml': {'security-continuum-prerequisite-receipts'},
     }
     actual = {}
     for path in (ROOT / '.github/workflows').glob('*.yml'):
@@ -350,6 +354,21 @@ def test_ordinary_ci_uploads_use_s3_and_handoffs_remain_explicit():
     assert action['runs']['steps'][0]['shell'] == 'bash'
 
 
+def test_continuum_source_receipts_exclude_private_inputs_and_terraform_state():
+    workflow = yaml.safe_load((ROOT / '.github/workflows/l5-security-continuum.yml').read_text())
+    job = workflow['jobs']['sources']
+    assert job['environment'] == 'adp-gateway-deploy-${{ inputs.environment }}'
+    assert job['env']['OPERATOR_ROLE'] == '${{ vars.ADP_L5_SOURCE_DEPLOY_ROLE_ARN }}'
+    uploads = [step for step in job['steps'] if step.get('uses', '').startswith('actions/upload-artifact@')]
+    assert len(uploads) == 1
+    assert uploads[0]['if'] == 'always()'
+    assert uploads[0]['with'] == {
+        'name': 'security-continuum-prerequisite-receipts',
+        'path': '${{ runner.temp }}/security-continuum/receipts/*receipt.json',
+        'if-no-files-found': 'warn', 'retention-days': 14,
+    }
+
+
 @pytest.mark.parametrize('workflow_name,artifact_name,condition', [
     ('devlake-poc-provider-profile.yml', 'devlake-provider-profile', None),
     ('devlake-poc-native-source.yml', 'devlake-native-readback', "inputs.criterion_id == ''"),
@@ -369,6 +388,7 @@ def test_devlake_intermediate_measurements_use_scoped_s3(workflow_name, artifact
     # native checks/PRs or uses its protected OIDC source role; pin each exact scope.
     assert workflow['permissions'] == {
         'devlake-poc-provider-profile.yml': {'contents': 'read'},
+        # The protected observer restores its pinned campaign from the checkpoint store.
         'devlake-poc-native-source.yml': {
             'contents': 'read', 'actions': 'read', 'checks': 'read',
             'pull-requests': 'read', 'id-token': 'write',

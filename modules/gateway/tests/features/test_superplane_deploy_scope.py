@@ -260,6 +260,13 @@ def harness(tmp_path):
         root / "modules/gateway/scripts/sync-gateway-engine.py",
         '#!/usr/bin/env python3\nprint("STUB-ENGINE-ALIGNMENT")\n',
     )
+    # L5 runtime selection and serving readback have dedicated deployment tests.
+    # This scope harness has no installed L5 resources or real Kubernetes objects.
+    for helper in ("l5-archive-config.py", "l5-transform-config.py"):
+        _write_exec(
+            root / "modules/gateway/scripts" / helper,
+            '#!/usr/bin/env python3\nimport sys\nprint("STUB-L5-READBACK" if sys.argv[1] == "verify" else "")\n',
+        )
     # This suite exercises deploy phase selection without cloud calls. The
     # retirement helper's queue, identity and drain guards have their own tests.
     _write_exec(

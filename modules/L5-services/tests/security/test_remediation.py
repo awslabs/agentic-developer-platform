@@ -1,0 +1,211 @@
+"""Reviewed Task handoff and independent published-revision rescan proof."""
+import json
+from copy import deepcopy
+from datetime import UTC, datetime
+from hashlib import sha256
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+from fastapi import HTTPException
+from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
+
+from l5_services.models.base import Base
+from l5_services import security_remediation as remediation
+
+NOW = datetime(2026, 1, 1, tzinfo=UTC)
+TASK = 'tsk_11111111-1111-4111-8111-111111111111'
+COMMIT = 'b' * 40
+
+
+@pytest.fixture
+async def store():
+    engine = create_async_engine('sqlite+aiosqlite:///:memory:')
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    source = dict(tenant_id='tenant', project_id='project', source_connection_id='git', record_type='repository_commit', record_id='repo', record_revision='a' * 40)
+    run = SimpleNamespace(tenant_id='tenant', product_id='product', project_id='project', service_id='security', run_id='original', state='succeeded',
+        input={'capability':'vulnerability_remediation', 'sources':[source]},
+        admission={'scope':{'owner_id':'owner'}, 'provider_identity':{'account_id':'000000000000','role_arn':'role','region':'us-east-1','verified_at':'old'},'continuum':{'selected':'one'},'exclusions':[]},
+        native_job_ref={'scan':'original'}, manifest={'sources':[source]})
+    candidate = deepcopy(run)
+    candidate.run_id = 'candidate'
+    candidate.input['sources'][0]['record_revision'] = COMMIT
+    candidate.manifest['sources'] = candidate.input['sources']
+    candidate.native_job_ref = {'scan':'new'}
+    candidate.admission['provider_identity']['verified_at'] = 'fresh'
+    original = {'run_id':'original','continuum':{'artifacts':[{'artifactId':'patch','artifactType':'PATCH','issue_id':'issue','body':{'patch':{'patch':'diff\n','patchSha256':sha256(b'diff\n').hexdigest()}}}]}}
+    results = {'original':original, 'candidate':{'run_id':'candidate','coverage':'complete','coverage_mode':'full_snapshot','finding_count':0}}
+    async with async_sessionmaker(engine, expire_on_commit=False)() as session:
+        async def get(result_id):
+            return results[result_id]
+        async def findings(_):
+            return []
+        async def observed(*_):
+            return {'validated_commit':COMMIT,'state':'completed'}
+        yield SimpleNamespace(session=session, actor_id='owner', runs={'original':run,'candidate':candidate}, get=get, findings=findings, security_remediation_task=observed, clock=lambda:NOW, results=results)
+    await engine.dispose()
+
+
+async def prepared(store):
+    return await remediation.prepare(store, 'original','patch', {'repository_alias':'product-repo','acceptance_criteria':['vulnerability regression passes']})
+
+
+async def test_review_durable_idempotent_task_handoff(store):
+    first = await prepared(store)
+    assert first == await prepared(store)
+    assert first['fixed'] is False and first['state'] == 'reviewed'
+    request = first['task_request']
+    assert request['persona'] == 'agent-task-gpt-developer'
+    assert request['product_id'] == 'product' and request['project_id'] == 'project'
+    assert request['inputs']['continuum_remediation']['source_ref']['record_revision'] == 'a' * 40
+    assert request['inputs']['continuum_remediation']['patch_sha256'] == sha256(b'diff\n').hexdigest()
+    assert await remediation.inspect(store,'original','patch') == first
+    with pytest.raises(HTTPException) as error:
+        await remediation.prepare(store,'original','patch',{'repository_alias':'changed','acceptance_criteria':['different']})
+    assert error.value.status_code == 409
+
+
+async def test_published_validated_revision_then_fresh_clean_rescan(store):
+    await prepared(store)
+    receipt = await remediation.inspect(store,'original','patch',task_id=TASK)
+    assert receipt['state'] == 'awaiting_rescan' and not receipt['fixed']
+    receipt = await remediation.inspect(store,'original','patch',candidate_result_id='candidate')
+    assert receipt['state'] == 'verified_in_revision' and receipt['fixed'] is True
+    assert receipt['verified_revision'] == COMMIT
+    assert receipt['merge_verified'] is False and receipt['deployment_verified'] is False
+    assert 'fixed' not in store.results['original']['continuum']
+
+
+@pytest.mark.parametrize('changed',['commit','scope','provider','coverage','state','native','exclusions','selection'])
+async def test_rescan_cannot_close_different_or_incomplete_scan(store, changed):
+    await prepared(store)
+    candidate = store.runs['candidate']
+    if changed == 'commit': candidate.input['sources'][0]['record_revision'] = 'c' * 40
+    if changed == 'scope': candidate.product_id = 'foreign'
+    if changed == 'provider': candidate.admission['provider_identity']['account_id'] = '999999999999'
+    if changed == 'coverage': store.results['candidate']['coverage'] = 'partial'
+    if changed == 'state': candidate.state = 'failed'
+    if changed == 'native': candidate.native_job_ref = store.runs['original'].native_job_ref
+    if changed == 'exclusions': candidate.admission['exclusions'] = ['vulnerable/**']
+    if changed == 'selection': candidate.admission['continuum'] = {'selected':'other'}
+    with pytest.raises(HTTPException) as error:
+        await remediation.inspect(store,'original','patch',task_id=TASK,candidate_result_id='candidate')
+    assert error.value.detail['code'] == 'remediation_rescan_scope_mismatch'
+
+
+async def test_unvalidated_or_remaining_findings_never_close(store):
+    await prepared(store)
+    async def unvalidated(*_): return {'state':'running','validated_commit':None}
+    store.security_remediation_task = unvalidated
+    with pytest.raises(HTTPException):
+        await remediation.inspect(store,'original','patch',task_id=TASK,candidate_result_id='candidate')
+    async def validated(*_): return {'state':'completed','validated_commit':COMMIT}
+    store.security_remediation_task = validated
+    store.results['candidate']['finding_count'] = 1
+    receipt = await remediation.inspect(store,'original','patch',task_id=TASK,candidate_result_id='candidate')
+    assert not receipt['fixed'] and receipt['state'] == 'findings_remain'
+
+
+@pytest.mark.parametrize('changed',[None,'foreign_task','different_request','other_repository','no_receipt','report_only','stale_attempt','unapproved_requirements','artifact_valid','artifact_digest','artifact_owner'])
+async def test_task_completion_uses_independent_receipt(monkeypatch, store, changed):
+    from src import l5_security_remediation as bridge
+    from src.tasks.records import payload_digest
+    from src.agentauth.task_completion_service import required_acceptance
+    request = (await prepared(store))['task_request']
+    binding = {'repository_id':'repo','connection_id':'git','validation_checks':[{'name':'security','argv':['/opt/adp-checks/security']}],
+        'acceptance_checks':{sha256(b'0\0vulnerability regression passes').hexdigest():'security'}}
+    artifact_row = None
+    if changed and changed.startswith('artifact_'):
+        request['artifact_ids'] = ['art_11111111-1111-4111-8111-111111111111']
+        request['inputs']['continuum_remediation']['patch_parts'] = [{'content_sha256':'a'*64,'content_length':5,'offset':0}]
+        artifact_row = {'content_sha256':'a'*64,'size_bytes':5,'content_type':'text/plain','binding_state':'bound',
+                        'scope':{'tenant':'tenant','canonical_principal':'human:owner'},'task_id':TASK}
+        if changed == 'artifact_digest': artifact_row['content_sha256'] = 'f'*64
+        if changed == 'artifact_owner': artifact_row['scope']['canonical_principal'] = 'human:other'
+    task = {'scope':{'tenant':'tenant','canonical_principal':'human:owner'},'persona':request['persona'],'product_id':'product','project_id':'project','input_payload':deepcopy(request),'invocation_id':'invocation','generation':1,'runtime_attempt_id':'attempt','state':'completed'}
+    proof = {'status':'verified','task_id':TASK,'local_head':COMMIT,'provider_head':COMMIT,'requirements':required_acceptance(binding,request['acceptance_criteria']),'operations_digest':payload_digest([])}
+    row = {'runtime_attempt_id':'attempt','result':proof,'receipt_id':payload_digest(proof)}
+    harness = {'snapshot':{'definition':json.dumps({'completionPolicy':'validated-change'})}}
+    if changed == 'foreign_task': task['scope']['canonical_principal'] = 'human:other'
+    if changed == 'different_request': task['input_payload']['inputs'] = {}
+    if changed == 'other_repository': binding['repository_id'] = 'other'
+    if changed == 'no_receipt': row = None
+    if changed == 'report_only': harness = None
+    if changed == 'stale_attempt': row['runtime_attempt_id'] = 'other'
+    if changed == 'unapproved_requirements': proof['requirements'] = {'self-authored':'test'}; row['receipt_id'] = payload_digest(proof)
+    class Repository:
+        table_name = 'tasks'
+        _client = SimpleNamespace(query=lambda **_: {'Items':[]})
+        def read_task(self, _): return task
+        def _get_authority(self, *_): return {'repository_binding':{'binding':binding},'harness':harness}
+        def _get(self, partition, _): return artifact_row if partition.startswith('TASK_ARTIFACT#') else row
+    monkeypatch.setattr(bridge,'TaskStore',Repository)
+    actor = SimpleNamespace(account_type='human',user_id='owner',org_id='tenant')
+    if changed and changed != "artifact_valid":
+        with pytest.raises(HTTPException):
+            await bridge.task_observation(actor,store.runs['original'],TASK,request)
+    else:
+        observed = await bridge.task_observation(actor,store.runs['original'],TASK,request)
+        assert observed['validated_commit'] == COMMIT and observed['completion_receipt'] == row['receipt_id']
+
+
+@pytest.mark.parametrize('length', [40000, 700000, 1048577])
+async def test_large_patch_handoff_is_durable_and_bounded(store, length):
+    patch = store.results['original']['continuum']['artifacts'][0]['body']['patch']
+    patch['patch'] = 'x' * length
+    patch['patchSha256'] = sha256(patch['patch'].encode()).hexdigest()
+    receipt = await prepared(store)
+    assert not receipt['fixed'] and len(json.dumps(receipt['task_request'])) < 30000
+    if length > 1048576:
+        assert receipt['state'] == 'delivery_limit_exceeded'
+        assert (await remediation.inspect(store,'original','patch'))['state'] == 'delivery_limit_exceeded'
+        return
+    assert receipt['state'] == 'awaiting_artifacts'
+    parts = receipt['patch_upload']['parts']
+    assert len(parts) <= 4 and sum(part['content_length'] for part in parts) == length
+    assert all(part['content_length'] <= 262144 for part in parts)
+    with pytest.raises(HTTPException):
+        await remediation.inspect(store,'original','patch',task_id=TASK)
+    ids = ['art_' + str(uuid4()) for _ in parts]
+    receipt = await remediation.prepare(store,'original','patch',{'repository_alias':'product-repo', 'acceptance_criteria':['vulnerability regression passes'], 'artifact_ids':ids})
+    assert receipt['state'] == 'reviewed' and receipt['task_request']['artifact_ids'] == ids
+    assert (await prepared(store)) == receipt
+    with pytest.raises(HTTPException):
+        await remediation.prepare(store,'original','patch',{'repository_alias':'product-repo', 'acceptance_criteria':['vulnerability regression passes'], 'artifact_ids':['art_' + str(uuid4()) for _ in parts]})
+
+
+async def test_public_prepare_and_verify_routes(store):
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+    from l5_services.api.results import create_results_router
+    async def result_store(*_): return store
+    app = FastAPI()
+    app.include_router(create_results_router(lambda:SimpleNamespace(result_store=result_store)),prefix='/v1/products/{product_id}/projects/{project_id}/services/{service_id}')
+    path = '/v1/products/product/projects/project/services/security/results/original/continuum-patches/patch'
+    async with AsyncClient(transport=ASGITransport(app=app),base_url='http://test') as client:
+        body = {'repository_alias':'product-repo','acceptance_criteria':['vulnerability regression passes']}
+        assert (await client.post(path+'/prepare',json=body)).status_code == 422
+        response = await client.post(path+'/prepare',json=body,headers={'Idempotency-Key':'reviewed-patch'})
+        assert response.status_code == 200 and response.headers['cache-control'] == 'no-store'
+        assert response.json()['fixed'] is False
+        assert (await client.post(path+'/verify',json={})).json() == response.json()
+        assert (await client.post(path+'/verify',json={'fixed':True})).status_code == 422
+        assert (await client.post(path.replace('/security/','/finops/')+'/prepare',json=body,headers={'Idempotency-Key':'same'})).status_code == 404
+
+
+async def test_proposal_gets_exact_platform_digest_before_handoff(store):
+    artifact = store.results['original']['continuum']['artifacts'][0]
+    artifact['artifactType'] = 'REMEDIATION_PROPOSAL'
+    artifact['body'] = {'remediationProposal':{'patch':'reviewed proposal'}}
+    receipt = await prepared(store)
+    assert receipt['task_request']['inputs']['continuum_remediation']['patch_sha256'] == sha256(b'reviewed proposal').hexdigest()
+
+
+async def test_unchanged_commit_cannot_be_reported_as_fixed(store):
+    await prepared(store)
+    async def unchanged(*_): return {'state':'completed','validated_commit':'a'*40}
+    store.security_remediation_task = unchanged
+    with pytest.raises(HTTPException) as error:
+        await remediation.inspect(store,'original','patch',task_id=TASK,candidate_result_id='candidate')
+    assert error.value.detail['code'] == 'validated_remediation_commit_required'

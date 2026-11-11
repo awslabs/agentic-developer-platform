@@ -62,6 +62,8 @@ def normalize_result(run, result_id, version, collected, now):
             "evidence": raw.get("evidence", []), "locations": raw.get("locations", []),
             "assumptions": raw.get("assumptions", []), "mitigations": raw.get("mitigations", []),
         }
+        if run.service_id == "security" and run.input.get("capability") == "vulnerability_remediation":
+            payload["continuum"] = raw["continuum"]
         key = (kind, native_id)
         if key in seen:
             if seen[key] != payload:
@@ -103,6 +105,11 @@ def normalize_result(run, result_id, version, collected, now):
         projection["admission"] = run.admission
         for key in ("scenarios", "deployment_ref", "source_ref", "independent_observations", "provider_outcome", "cleanup", "deployed_sha", "native_task_id"):
             projection[key] = collected[key]
+    if run.service_id == "security" and run.input.get("capability") == "vulnerability_remediation":
+        continuum = collected["continuum"]
+        if continuum.get("fixed") is not False or continuum.get("remediation_state") not in {"unfixed", "review_required"}:
+            raise ValueError("native patch creation cannot establish a fixed vulnerability")
+        projection["continuum"] = continuum
     for key in ("manifest_ref", "evidence_ref"):
         if key in collected:
             projection[key] = collected[key]
@@ -113,7 +120,7 @@ class ResultStore:
     def __init__(self, session, runs, *, actor_id=None, clock=None,
                  transform_artifact_store=None, artifact_authority=None, service_id=None,
                  wa_source_authority=None, wa_context_client=None, wa_insights_client=None,
-                 finops_answer_reader=None, contribution_authority=None, task_authority=None, wa_reuse_authority=None):
+                 finops_answer_reader=None, contribution_authority=None, task_authority=None, wa_reuse_authority=None, security_remediation_task=None):
         self.session = session
         self.runs = {run.run_id: run for run in runs}
         self.actor_id = actor_id
@@ -127,6 +134,7 @@ class ResultStore:
         self.wa_insights_client = wa_insights_client
         self.contribution_authority = contribution_authority
         self.task_authority = task_authority
+        self.security_remediation_task = security_remediation_task
         self.wa_reuse_authority = wa_reuse_authority
 
     async def _authorize_contribution(self, run, publication):

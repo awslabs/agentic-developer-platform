@@ -161,7 +161,8 @@
           "type": "string",
           "enum": [
             "threat_model",
-            "code_review"
+            "code_review",
+            "vulnerability_remediation"
           ]
         },
         "WellArchitectedCapability": {
@@ -184,6 +185,7 @@
           "enum": [
             "threat_model",
             "code_review",
+            "vulnerability_remediation",
             "investigation",
             "release_readiness",
             "release_verification",
@@ -1200,6 +1202,9 @@
             },
             "well_architected": {
               "$ref": "#/$defs/WellArchitectedSettings"
+            },
+            "continuum": {
+              "$ref": "#/$defs/ContinuumSettings"
             }
           },
           "required": [
@@ -1383,6 +1388,27 @@
                   }
                 }
               }
+            },
+            {
+              "if": {
+                "required": [
+                  "service_id"
+                ],
+                "properties": {
+                  "service_id": {
+                    "not": {
+                      "const": "security"
+                    }
+                  }
+                }
+              },
+              "then": {
+                "not": {
+                  "required": [
+                    "continuum"
+                  ]
+                }
+              }
             }
           ]
         },
@@ -1438,7 +1464,8 @@
           "type": "string",
           "enum": [
             "threat_model",
-            "code_review"
+            "code_review",
+            "vulnerability_remediation"
           ]
         },
         "WellArchitectedSourceRef": {
@@ -1496,6 +1523,34 @@
             "release_readiness",
             "release_verification",
             "prevention"
+          ]
+        },
+        "ContinuumSettings": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "integration_ref": {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/RecordRef"
+                },
+                {
+                  "properties": {
+                    "record_type": {
+                      "const": "continuum_integration"
+                    }
+                  }
+                }
+              ]
+            },
+            "source_bucket": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$"
+            }
+          },
+          "required": [
+            "integration_ref",
+            "source_bucket"
           ]
         },
         "WellArchitectedSettings": {
@@ -2388,6 +2443,7 @@
           "enum": [
             "threat_model",
             "code_review",
+            "vulnerability_remediation",
             "investigation",
             "release_readiness",
             "release_verification",
@@ -3460,6 +3516,9 @@
             },
             "well_architected": {
               "$ref": "#/$defs/WellArchitectedSettings"
+            },
+            "continuum": {
+              "$ref": "#/$defs/ContinuumSettings"
             }
           },
           "required": [
@@ -3643,6 +3702,27 @@
                   }
                 }
               }
+            },
+            {
+              "if": {
+                "required": [
+                  "service_id"
+                ],
+                "properties": {
+                  "service_id": {
+                    "not": {
+                      "const": "security"
+                    }
+                  }
+                }
+              },
+              "then": {
+                "not": {
+                  "required": [
+                    "continuum"
+                  ]
+                }
+              }
             }
           ]
         },
@@ -3698,7 +3778,8 @@
           "type": "string",
           "enum": [
             "threat_model",
-            "code_review"
+            "code_review",
+            "vulnerability_remediation"
           ]
         },
         "WellArchitectedSourceRef": {
@@ -3756,6 +3837,34 @@
             "release_readiness",
             "release_verification",
             "prevention"
+          ]
+        },
+        "ContinuumSettings": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "integration_ref": {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/RecordRef"
+                },
+                {
+                  "properties": {
+                    "record_type": {
+                      "const": "continuum_integration"
+                    }
+                  }
+                }
+              ]
+            },
+            "source_bucket": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$"
+            }
+          },
+          "required": [
+            "integration_ref",
+            "source_bucket"
           ]
         },
         "WellArchitectedSettings": {
@@ -4648,6 +4757,7 @@
           "enum": [
             "threat_model",
             "code_review",
+            "vulnerability_remediation",
             "investigation",
             "release_readiness",
             "release_verification",
@@ -5696,6 +5806,9 @@
             },
             "well_architected": {
               "$ref": "#/$defs/WellArchitectedSettings"
+            },
+            "continuum": {
+              "$ref": "#/$defs/ContinuumSettings"
             }
           },
           "required": [
@@ -5879,6 +5992,27 @@
                   }
                 }
               }
+            },
+            {
+              "if": {
+                "required": [
+                  "service_id"
+                ],
+                "properties": {
+                  "service_id": {
+                    "not": {
+                      "const": "security"
+                    }
+                  }
+                }
+              },
+              "then": {
+                "not": {
+                  "required": [
+                    "continuum"
+                  ]
+                }
+              }
             }
           ]
         },
@@ -5934,7 +6068,8 @@
           "type": "string",
           "enum": [
             "threat_model",
-            "code_review"
+            "code_review",
+            "vulnerability_remediation"
           ]
         },
         "WellArchitectedSourceRef": {
@@ -5992,6 +6127,34 @@
             "release_readiness",
             "release_verification",
             "prevention"
+          ]
+        },
+        "ContinuumSettings": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "integration_ref": {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/RecordRef"
+                },
+                {
+                  "properties": {
+                    "record_type": {
+                      "const": "continuum_integration"
+                    }
+                  }
+                }
+              ]
+            },
+            "source_bucket": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$"
+            }
+          },
+          "required": [
+            "integration_ref",
+            "source_bucket"
           ]
         },
         "WellArchitectedSettings": {
@@ -6884,6 +7047,7 @@
           "enum": [
             "threat_model",
             "code_review",
+            "vulnerability_remediation",
             "investigation",
             "release_readiness",
             "release_verification",
@@ -7837,6 +8001,9 @@
             },
             "well_architected": {
               "$ref": "#/$defs/WellArchitectedSettings"
+            },
+            "continuum": {
+              "$ref": "#/$defs/ContinuumSettings"
             }
           },
           "required": [
@@ -8020,6 +8187,27 @@
                   }
                 }
               }
+            },
+            {
+              "if": {
+                "required": [
+                  "service_id"
+                ],
+                "properties": {
+                  "service_id": {
+                    "not": {
+                      "const": "security"
+                    }
+                  }
+                }
+              },
+              "then": {
+                "not": {
+                  "required": [
+                    "continuum"
+                  ]
+                }
+              }
             }
           ]
         },
@@ -8075,7 +8263,8 @@
           "type": "string",
           "enum": [
             "threat_model",
-            "code_review"
+            "code_review",
+            "vulnerability_remediation"
           ]
         },
         "WellArchitectedSourceRef": {
@@ -8133,6 +8322,34 @@
             "release_readiness",
             "release_verification",
             "prevention"
+          ]
+        },
+        "ContinuumSettings": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "integration_ref": {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/RecordRef"
+                },
+                {
+                  "properties": {
+                    "record_type": {
+                      "const": "continuum_integration"
+                    }
+                  }
+                }
+              ]
+            },
+            "source_bucket": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$"
+            }
+          },
+          "required": [
+            "integration_ref",
+            "source_bucket"
           ]
         },
         "WellArchitectedSettings": {
@@ -9035,6 +9252,7 @@
           "enum": [
             "threat_model",
             "code_review",
+            "vulnerability_remediation",
             "investigation",
             "release_readiness",
             "release_verification",
@@ -10009,6 +10227,9 @@
             },
             "well_architected": {
               "$ref": "#/$defs/WellArchitectedSettings"
+            },
+            "continuum": {
+              "$ref": "#/$defs/ContinuumSettings"
             }
           },
           "required": [
@@ -10192,6 +10413,27 @@
                   }
                 }
               }
+            },
+            {
+              "if": {
+                "required": [
+                  "service_id"
+                ],
+                "properties": {
+                  "service_id": {
+                    "not": {
+                      "const": "security"
+                    }
+                  }
+                }
+              },
+              "then": {
+                "not": {
+                  "required": [
+                    "continuum"
+                  ]
+                }
+              }
             }
           ]
         },
@@ -10247,7 +10489,8 @@
           "type": "string",
           "enum": [
             "threat_model",
-            "code_review"
+            "code_review",
+            "vulnerability_remediation"
           ]
         },
         "WellArchitectedSourceRef": {
@@ -10305,6 +10548,34 @@
             "release_readiness",
             "release_verification",
             "prevention"
+          ]
+        },
+        "ContinuumSettings": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "integration_ref": {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/RecordRef"
+                },
+                {
+                  "properties": {
+                    "record_type": {
+                      "const": "continuum_integration"
+                    }
+                  }
+                }
+              ]
+            },
+            "source_bucket": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$"
+            }
+          },
+          "required": [
+            "integration_ref",
+            "source_bucket"
           ]
         },
         "WellArchitectedSettings": {
@@ -11197,6 +11468,7 @@
           "enum": [
             "threat_model",
             "code_review",
+            "vulnerability_remediation",
             "investigation",
             "release_readiness",
             "release_verification",
@@ -11621,7 +11893,8 @@
           "type": "string",
           "enum": [
             "threat_model",
-            "code_review"
+            "code_review",
+            "vulnerability_remediation"
           ]
         },
         "TransformCapability": {
@@ -11729,6 +12002,7 @@
           "enum": [
             "threat_model",
             "code_review",
+            "vulnerability_remediation",
             "investigation",
             "release_readiness",
             "release_verification",
@@ -12817,6 +13091,9 @@
             },
             "well_architected": {
               "$ref": "#/$defs/WellArchitectedSettings"
+            },
+            "continuum": {
+              "$ref": "#/$defs/ContinuumSettings"
             }
           },
           "required": [
@@ -13000,6 +13277,27 @@
                   }
                 }
               }
+            },
+            {
+              "if": {
+                "required": [
+                  "service_id"
+                ],
+                "properties": {
+                  "service_id": {
+                    "not": {
+                      "const": "security"
+                    }
+                  }
+                }
+              },
+              "then": {
+                "not": {
+                  "required": [
+                    "continuum"
+                  ]
+                }
+              }
             }
           ]
         },
@@ -13055,7 +13353,8 @@
           "type": "string",
           "enum": [
             "threat_model",
-            "code_review"
+            "code_review",
+            "vulnerability_remediation"
           ]
         },
         "WellArchitectedSourceRef": {
@@ -13113,6 +13412,34 @@
             "release_readiness",
             "release_verification",
             "prevention"
+          ]
+        },
+        "ContinuumSettings": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "integration_ref": {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/RecordRef"
+                },
+                {
+                  "properties": {
+                    "record_type": {
+                      "const": "continuum_integration"
+                    }
+                  }
+                }
+              ]
+            },
+            "source_bucket": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$"
+            }
+          },
+          "required": [
+            "integration_ref",
+            "source_bucket"
           ]
         },
         "WellArchitectedSettings": {
@@ -14005,6 +14332,7 @@
           "enum": [
             "threat_model",
             "code_review",
+            "vulnerability_remediation",
             "investigation",
             "release_readiness",
             "release_verification",
@@ -18103,6 +18431,54 @@
                   }
                 }
               }
+            },
+            {
+              "if": {
+                "properties": {
+                  "capability": {
+                    "const": "vulnerability_remediation"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "sources"
+                ],
+                "properties": {
+                  "sources": {
+                    "minItems": 1,
+                    "maxItems": 1,
+                    "items": {
+                      "allOf": [
+                        {
+                          "$ref": "#/$defs/RepositorySourceRef"
+                        },
+                        {
+                          "properties": {
+                            "record_type": {
+                              "const": "repository_commit"
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                },
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "pr_base"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "pr_head"
+                      ]
+                    }
+                  ]
+                }
+              }
             }
           ]
         },
@@ -18318,7 +18694,8 @@
           "type": "string",
           "enum": [
             "threat_model",
-            "code_review"
+            "code_review",
+            "vulnerability_remediation"
           ]
         },
         "WellArchitectedSourceRef": {
@@ -18365,6 +18742,7 @@
           "enum": [
             "threat_model",
             "code_review",
+            "vulnerability_remediation",
             "investigation",
             "release_readiness",
             "release_verification",
@@ -18811,6 +19189,9 @@
             },
             "verification": {
               "$ref": "#/$defs/VerificationObservation"
+            },
+            "continuum": {
+              "$ref": "#/$defs/ContinuumSettings"
             }
           },
           "required": [
@@ -19037,6 +19418,34 @@
             "currency"
           ],
           "description": "DevOps execution limits. Manual investigation costs are planning estimates; automated work still requires a budget policy at admission."
+        },
+        "ContinuumSettings": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "integration_ref": {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/RecordRef"
+                },
+                {
+                  "properties": {
+                    "record_type": {
+                      "const": "continuum_integration"
+                    }
+                  }
+                }
+              ]
+            },
+            "source_bucket": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$"
+            }
+          },
+          "required": [
+            "integration_ref",
+            "source_bucket"
+          ]
         },
         "VerificationObservation": {
           "type": "object",
@@ -19430,6 +19839,16 @@
             },
             "billing_scope": {
               "$ref": "#/$defs/FinopsBillingScope"
+            },
+            "actor_type": {
+              "type": "string",
+              "enum": [
+                "human",
+                "service"
+              ]
+            },
+            "event_kind": {
+              "const": "schedule"
             }
           },
           "required": [
@@ -19454,6 +19873,44 @@
             "service_id",
             "native_agent_ref",
             "billing_scope"
+          ],
+          "allOf": [
+            {
+              "if": {
+                "required": [
+                  "event_kind"
+                ]
+              },
+              "then": {
+                "required": [
+                  "actor_type",
+                  "event_id"
+                ],
+                "properties": {
+                  "actor_type": {
+                    "const": "service"
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "required": [
+                  "actor_type"
+                ],
+                "properties": {
+                  "actor_type": {
+                    "const": "service"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "event_kind",
+                  "event_id"
+                ]
+              }
+            }
           ]
         },
         "FinopsBillingScope": {
@@ -20471,6 +20928,54 @@
                   }
                 }
               }
+            },
+            {
+              "if": {
+                "properties": {
+                  "capability": {
+                    "const": "vulnerability_remediation"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "sources"
+                ],
+                "properties": {
+                  "sources": {
+                    "minItems": 1,
+                    "maxItems": 1,
+                    "items": {
+                      "allOf": [
+                        {
+                          "$ref": "#/$defs/RepositorySourceRef"
+                        },
+                        {
+                          "properties": {
+                            "record_type": {
+                              "const": "repository_commit"
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                },
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "pr_base"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "pr_head"
+                      ]
+                    }
+                  ]
+                }
+              }
             }
           ]
         },
@@ -20651,7 +21156,8 @@
           "type": "string",
           "enum": [
             "threat_model",
-            "code_review"
+            "code_review",
+            "vulnerability_remediation"
           ]
         },
         "WellArchitectedSourceRef": {
@@ -20688,6 +21194,7 @@
           "enum": [
             "threat_model",
             "code_review",
+            "vulnerability_remediation",
             "investigation",
             "release_readiness",
             "release_verification",
@@ -21357,6 +21864,9 @@
             },
             "verification": {
               "$ref": "#/$defs/VerificationObservation"
+            },
+            "continuum": {
+              "$ref": "#/$defs/ContinuumSettings"
             }
           },
           "required": [
@@ -21583,6 +22093,34 @@
             "currency"
           ],
           "description": "DevOps execution limits. Manual investigation costs are planning estimates; automated work still requires a budget policy at admission."
+        },
+        "ContinuumSettings": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "integration_ref": {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/RecordRef"
+                },
+                {
+                  "properties": {
+                    "record_type": {
+                      "const": "continuum_integration"
+                    }
+                  }
+                }
+              ]
+            },
+            "source_bucket": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$"
+            }
+          },
+          "required": [
+            "integration_ref",
+            "source_bucket"
+          ]
         },
         "VerificationObservation": {
           "type": "object",
@@ -21976,6 +22514,16 @@
             },
             "billing_scope": {
               "$ref": "#/$defs/FinopsBillingScope"
+            },
+            "actor_type": {
+              "type": "string",
+              "enum": [
+                "human",
+                "service"
+              ]
+            },
+            "event_kind": {
+              "const": "schedule"
             }
           },
           "required": [
@@ -22000,6 +22548,44 @@
             "service_id",
             "native_agent_ref",
             "billing_scope"
+          ],
+          "allOf": [
+            {
+              "if": {
+                "required": [
+                  "event_kind"
+                ]
+              },
+              "then": {
+                "required": [
+                  "actor_type",
+                  "event_id"
+                ],
+                "properties": {
+                  "actor_type": {
+                    "const": "service"
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "required": [
+                  "actor_type"
+                ],
+                "properties": {
+                  "actor_type": {
+                    "const": "service"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "event_kind",
+                  "event_id"
+                ]
+              }
+            }
           ]
         },
         "FinopsBillingScope": {
@@ -23017,6 +23603,54 @@
                   }
                 }
               }
+            },
+            {
+              "if": {
+                "properties": {
+                  "capability": {
+                    "const": "vulnerability_remediation"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "sources"
+                ],
+                "properties": {
+                  "sources": {
+                    "minItems": 1,
+                    "maxItems": 1,
+                    "items": {
+                      "allOf": [
+                        {
+                          "$ref": "#/$defs/RepositorySourceRef"
+                        },
+                        {
+                          "properties": {
+                            "record_type": {
+                              "const": "repository_commit"
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                },
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "pr_base"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "pr_head"
+                      ]
+                    }
+                  ]
+                }
+              }
             }
           ]
         },
@@ -23197,7 +23831,8 @@
           "type": "string",
           "enum": [
             "threat_model",
-            "code_review"
+            "code_review",
+            "vulnerability_remediation"
           ]
         },
         "WellArchitectedSourceRef": {
@@ -23234,6 +23869,7 @@
           "enum": [
             "threat_model",
             "code_review",
+            "vulnerability_remediation",
             "investigation",
             "release_readiness",
             "release_verification",
@@ -23878,6 +24514,9 @@
             },
             "verification": {
               "$ref": "#/$defs/VerificationObservation"
+            },
+            "continuum": {
+              "$ref": "#/$defs/ContinuumSettings"
             }
           },
           "required": [
@@ -24104,6 +24743,34 @@
             "currency"
           ],
           "description": "DevOps execution limits. Manual investigation costs are planning estimates; automated work still requires a budget policy at admission."
+        },
+        "ContinuumSettings": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "integration_ref": {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/RecordRef"
+                },
+                {
+                  "properties": {
+                    "record_type": {
+                      "const": "continuum_integration"
+                    }
+                  }
+                }
+              ]
+            },
+            "source_bucket": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$"
+            }
+          },
+          "required": [
+            "integration_ref",
+            "source_bucket"
+          ]
         },
         "VerificationObservation": {
           "type": "object",
@@ -24497,6 +25164,16 @@
             },
             "billing_scope": {
               "$ref": "#/$defs/FinopsBillingScope"
+            },
+            "actor_type": {
+              "type": "string",
+              "enum": [
+                "human",
+                "service"
+              ]
+            },
+            "event_kind": {
+              "const": "schedule"
             }
           },
           "required": [
@@ -24521,6 +25198,44 @@
             "service_id",
             "native_agent_ref",
             "billing_scope"
+          ],
+          "allOf": [
+            {
+              "if": {
+                "required": [
+                  "event_kind"
+                ]
+              },
+              "then": {
+                "required": [
+                  "actor_type",
+                  "event_id"
+                ],
+                "properties": {
+                  "actor_type": {
+                    "const": "service"
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "required": [
+                  "actor_type"
+                ],
+                "properties": {
+                  "actor_type": {
+                    "const": "service"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "event_kind",
+                  "event_id"
+                ]
+              }
+            }
           ]
         },
         "FinopsBillingScope": {
@@ -25538,6 +26253,54 @@
                   }
                 }
               }
+            },
+            {
+              "if": {
+                "properties": {
+                  "capability": {
+                    "const": "vulnerability_remediation"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "sources"
+                ],
+                "properties": {
+                  "sources": {
+                    "minItems": 1,
+                    "maxItems": 1,
+                    "items": {
+                      "allOf": [
+                        {
+                          "$ref": "#/$defs/RepositorySourceRef"
+                        },
+                        {
+                          "properties": {
+                            "record_type": {
+                              "const": "repository_commit"
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                },
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "pr_base"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "pr_head"
+                      ]
+                    }
+                  ]
+                }
+              }
             }
           ]
         },
@@ -25718,7 +26481,8 @@
           "type": "string",
           "enum": [
             "threat_model",
-            "code_review"
+            "code_review",
+            "vulnerability_remediation"
           ]
         },
         "WellArchitectedSourceRef": {
@@ -25755,6 +26519,7 @@
           "enum": [
             "threat_model",
             "code_review",
+            "vulnerability_remediation",
             "investigation",
             "release_readiness",
             "release_verification",
@@ -26425,6 +27190,9 @@
             },
             "verification": {
               "$ref": "#/$defs/VerificationObservation"
+            },
+            "continuum": {
+              "$ref": "#/$defs/ContinuumSettings"
             }
           },
           "required": [
@@ -26651,6 +27419,34 @@
             "currency"
           ],
           "description": "DevOps execution limits. Manual investigation costs are planning estimates; automated work still requires a budget policy at admission."
+        },
+        "ContinuumSettings": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "integration_ref": {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/RecordRef"
+                },
+                {
+                  "properties": {
+                    "record_type": {
+                      "const": "continuum_integration"
+                    }
+                  }
+                }
+              ]
+            },
+            "source_bucket": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$"
+            }
+          },
+          "required": [
+            "integration_ref",
+            "source_bucket"
+          ]
         },
         "VerificationObservation": {
           "type": "object",
@@ -27044,6 +27840,16 @@
             },
             "billing_scope": {
               "$ref": "#/$defs/FinopsBillingScope"
+            },
+            "actor_type": {
+              "type": "string",
+              "enum": [
+                "human",
+                "service"
+              ]
+            },
+            "event_kind": {
+              "const": "schedule"
             }
           },
           "required": [
@@ -27068,6 +27874,44 @@
             "service_id",
             "native_agent_ref",
             "billing_scope"
+          ],
+          "allOf": [
+            {
+              "if": {
+                "required": [
+                  "event_kind"
+                ]
+              },
+              "then": {
+                "required": [
+                  "actor_type",
+                  "event_id"
+                ],
+                "properties": {
+                  "actor_type": {
+                    "const": "service"
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "required": [
+                  "actor_type"
+                ],
+                "properties": {
+                  "actor_type": {
+                    "const": "service"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "event_kind",
+                  "event_id"
+                ]
+              }
+            }
           ]
         },
         "FinopsBillingScope": {
@@ -28085,6 +28929,54 @@
                   }
                 }
               }
+            },
+            {
+              "if": {
+                "properties": {
+                  "capability": {
+                    "const": "vulnerability_remediation"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "sources"
+                ],
+                "properties": {
+                  "sources": {
+                    "minItems": 1,
+                    "maxItems": 1,
+                    "items": {
+                      "allOf": [
+                        {
+                          "$ref": "#/$defs/RepositorySourceRef"
+                        },
+                        {
+                          "properties": {
+                            "record_type": {
+                              "const": "repository_commit"
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                },
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "pr_base"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "pr_head"
+                      ]
+                    }
+                  ]
+                }
+              }
             }
           ]
         },
@@ -28265,7 +29157,8 @@
           "type": "string",
           "enum": [
             "threat_model",
-            "code_review"
+            "code_review",
+            "vulnerability_remediation"
           ]
         },
         "WellArchitectedSourceRef": {
@@ -28302,6 +29195,7 @@
           "enum": [
             "threat_model",
             "code_review",
+            "vulnerability_remediation",
             "investigation",
             "release_readiness",
             "release_verification",
@@ -28972,6 +29866,9 @@
             },
             "verification": {
               "$ref": "#/$defs/VerificationObservation"
+            },
+            "continuum": {
+              "$ref": "#/$defs/ContinuumSettings"
             }
           },
           "required": [
@@ -29198,6 +30095,34 @@
             "currency"
           ],
           "description": "DevOps execution limits. Manual investigation costs are planning estimates; automated work still requires a budget policy at admission."
+        },
+        "ContinuumSettings": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "integration_ref": {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/RecordRef"
+                },
+                {
+                  "properties": {
+                    "record_type": {
+                      "const": "continuum_integration"
+                    }
+                  }
+                }
+              ]
+            },
+            "source_bucket": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$"
+            }
+          },
+          "required": [
+            "integration_ref",
+            "source_bucket"
+          ]
         },
         "VerificationObservation": {
           "type": "object",
@@ -29591,6 +30516,16 @@
             },
             "billing_scope": {
               "$ref": "#/$defs/FinopsBillingScope"
+            },
+            "actor_type": {
+              "type": "string",
+              "enum": [
+                "human",
+                "service"
+              ]
+            },
+            "event_kind": {
+              "const": "schedule"
             }
           },
           "required": [
@@ -29615,6 +30550,44 @@
             "service_id",
             "native_agent_ref",
             "billing_scope"
+          ],
+          "allOf": [
+            {
+              "if": {
+                "required": [
+                  "event_kind"
+                ]
+              },
+              "then": {
+                "required": [
+                  "actor_type",
+                  "event_id"
+                ],
+                "properties": {
+                  "actor_type": {
+                    "const": "service"
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "required": [
+                  "actor_type"
+                ],
+                "properties": {
+                  "actor_type": {
+                    "const": "service"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "event_kind",
+                  "event_id"
+                ]
+              }
+            }
           ]
         },
         "FinopsBillingScope": {
@@ -30632,6 +31605,54 @@
                   }
                 }
               }
+            },
+            {
+              "if": {
+                "properties": {
+                  "capability": {
+                    "const": "vulnerability_remediation"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "sources"
+                ],
+                "properties": {
+                  "sources": {
+                    "minItems": 1,
+                    "maxItems": 1,
+                    "items": {
+                      "allOf": [
+                        {
+                          "$ref": "#/$defs/RepositorySourceRef"
+                        },
+                        {
+                          "properties": {
+                            "record_type": {
+                              "const": "repository_commit"
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                },
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "pr_base"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "pr_head"
+                      ]
+                    }
+                  ]
+                }
+              }
             }
           ]
         },
@@ -30812,7 +31833,8 @@
           "type": "string",
           "enum": [
             "threat_model",
-            "code_review"
+            "code_review",
+            "vulnerability_remediation"
           ]
         },
         "WellArchitectedSourceRef": {
@@ -30849,6 +31871,7 @@
           "enum": [
             "threat_model",
             "code_review",
+            "vulnerability_remediation",
             "investigation",
             "release_readiness",
             "release_verification",
@@ -31519,6 +32542,9 @@
             },
             "verification": {
               "$ref": "#/$defs/VerificationObservation"
+            },
+            "continuum": {
+              "$ref": "#/$defs/ContinuumSettings"
             }
           },
           "required": [
@@ -31745,6 +32771,34 @@
             "currency"
           ],
           "description": "DevOps execution limits. Manual investigation costs are planning estimates; automated work still requires a budget policy at admission."
+        },
+        "ContinuumSettings": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "integration_ref": {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/RecordRef"
+                },
+                {
+                  "properties": {
+                    "record_type": {
+                      "const": "continuum_integration"
+                    }
+                  }
+                }
+              ]
+            },
+            "source_bucket": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$"
+            }
+          },
+          "required": [
+            "integration_ref",
+            "source_bucket"
+          ]
         },
         "VerificationObservation": {
           "type": "object",
@@ -32138,6 +33192,16 @@
             },
             "billing_scope": {
               "$ref": "#/$defs/FinopsBillingScope"
+            },
+            "actor_type": {
+              "type": "string",
+              "enum": [
+                "human",
+                "service"
+              ]
+            },
+            "event_kind": {
+              "const": "schedule"
             }
           },
           "required": [
@@ -32162,6 +33226,44 @@
             "service_id",
             "native_agent_ref",
             "billing_scope"
+          ],
+          "allOf": [
+            {
+              "if": {
+                "required": [
+                  "event_kind"
+                ]
+              },
+              "then": {
+                "required": [
+                  "actor_type",
+                  "event_id"
+                ],
+                "properties": {
+                  "actor_type": {
+                    "const": "service"
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "required": [
+                  "actor_type"
+                ],
+                "properties": {
+                  "actor_type": {
+                    "const": "service"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "event_kind",
+                  "event_id"
+                ]
+              }
+            }
           ]
         },
         "FinopsBillingScope": {
@@ -33179,6 +34281,54 @@
                   }
                 }
               }
+            },
+            {
+              "if": {
+                "properties": {
+                  "capability": {
+                    "const": "vulnerability_remediation"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "sources"
+                ],
+                "properties": {
+                  "sources": {
+                    "minItems": 1,
+                    "maxItems": 1,
+                    "items": {
+                      "allOf": [
+                        {
+                          "$ref": "#/$defs/RepositorySourceRef"
+                        },
+                        {
+                          "properties": {
+                            "record_type": {
+                              "const": "repository_commit"
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                },
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "pr_base"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "pr_head"
+                      ]
+                    }
+                  ]
+                }
+              }
             }
           ]
         },
@@ -33359,7 +34509,8 @@
           "type": "string",
           "enum": [
             "threat_model",
-            "code_review"
+            "code_review",
+            "vulnerability_remediation"
           ]
         },
         "WellArchitectedSourceRef": {
@@ -33396,6 +34547,7 @@
           "enum": [
             "threat_model",
             "code_review",
+            "vulnerability_remediation",
             "investigation",
             "release_readiness",
             "release_verification",
@@ -34433,6 +35585,9 @@
             },
             "evidence_ref": {
               "$ref": "#/$defs/ArtifactRef"
+            },
+            "continuum": {
+              "$ref": "#/$defs/ContinuumResult"
             }
           },
           "required": [
@@ -34718,6 +35873,54 @@
             }
           ]
         },
+        "ContinuumResult": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "environment_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "scan_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "issues": {
+              "type": "array",
+              "items": {
+                "type": "object"
+              },
+              "maxItems": 10000
+            },
+            "artifacts": {
+              "type": "array",
+              "items": {
+                "type": "object"
+              },
+              "maxItems": 10000
+            },
+            "remediation_state": {
+              "type": "string",
+              "enum": [
+                "unfixed",
+                "review_required"
+              ]
+            },
+            "fixed": {
+              "const": false
+            }
+          },
+          "required": [
+            "environment_id",
+            "scan_id",
+            "issues",
+            "artifacts",
+            "remediation_state",
+            "fixed"
+          ]
+        },
         "ArtifactRef": {
           "type": "object",
           "additionalProperties": false,
@@ -34940,6 +36143,16 @@
             },
             "billing_scope": {
               "$ref": "#/$defs/FinopsBillingScope"
+            },
+            "actor_type": {
+              "type": "string",
+              "enum": [
+                "human",
+                "service"
+              ]
+            },
+            "event_kind": {
+              "const": "schedule"
             }
           },
           "required": [
@@ -34964,6 +36177,44 @@
             "service_id",
             "native_agent_ref",
             "billing_scope"
+          ],
+          "allOf": [
+            {
+              "if": {
+                "required": [
+                  "event_kind"
+                ]
+              },
+              "then": {
+                "required": [
+                  "actor_type",
+                  "event_id"
+                ],
+                "properties": {
+                  "actor_type": {
+                    "const": "service"
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "required": [
+                  "actor_type"
+                ],
+                "properties": {
+                  "actor_type": {
+                    "const": "service"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "event_kind",
+                  "event_id"
+                ]
+              }
+            }
           ]
         },
         "FinopsBillingScope": {
@@ -35281,6 +36532,9 @@
             },
             "verification": {
               "$ref": "#/$defs/VerificationObservation"
+            },
+            "continuum": {
+              "$ref": "#/$defs/ContinuumSettings"
             }
           },
           "required": [
@@ -35410,6 +36664,34 @@
             "currency"
           ],
           "description": "DevOps execution limits. Manual investigation costs are planning estimates; automated work still requires a budget policy at admission."
+        },
+        "ContinuumSettings": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "integration_ref": {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/RecordRef"
+                },
+                {
+                  "properties": {
+                    "record_type": {
+                      "const": "continuum_integration"
+                    }
+                  }
+                }
+              ]
+            },
+            "source_bucket": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$"
+            }
+          },
+          "required": [
+            "integration_ref",
+            "source_bucket"
+          ]
         },
         "VerificationObservation": {
           "type": "object",
@@ -36455,6 +37737,9 @@
             },
             "evidence_ref": {
               "$ref": "#/$defs/ArtifactRef"
+            },
+            "continuum": {
+              "$ref": "#/$defs/ContinuumResult"
             }
           },
           "required": [
@@ -36740,6 +38025,54 @@
             }
           ]
         },
+        "ContinuumResult": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "environment_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "scan_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "issues": {
+              "type": "array",
+              "items": {
+                "type": "object"
+              },
+              "maxItems": 10000
+            },
+            "artifacts": {
+              "type": "array",
+              "items": {
+                "type": "object"
+              },
+              "maxItems": 10000
+            },
+            "remediation_state": {
+              "type": "string",
+              "enum": [
+                "unfixed",
+                "review_required"
+              ]
+            },
+            "fixed": {
+              "const": false
+            }
+          },
+          "required": [
+            "environment_id",
+            "scan_id",
+            "issues",
+            "artifacts",
+            "remediation_state",
+            "fixed"
+          ]
+        },
         "ArtifactRef": {
           "type": "object",
           "additionalProperties": false,
@@ -36962,6 +38295,16 @@
             },
             "billing_scope": {
               "$ref": "#/$defs/FinopsBillingScope"
+            },
+            "actor_type": {
+              "type": "string",
+              "enum": [
+                "human",
+                "service"
+              ]
+            },
+            "event_kind": {
+              "const": "schedule"
             }
           },
           "required": [
@@ -36986,6 +38329,44 @@
             "service_id",
             "native_agent_ref",
             "billing_scope"
+          ],
+          "allOf": [
+            {
+              "if": {
+                "required": [
+                  "event_kind"
+                ]
+              },
+              "then": {
+                "required": [
+                  "actor_type",
+                  "event_id"
+                ],
+                "properties": {
+                  "actor_type": {
+                    "const": "service"
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "required": [
+                  "actor_type"
+                ],
+                "properties": {
+                  "actor_type": {
+                    "const": "service"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "event_kind",
+                  "event_id"
+                ]
+              }
+            }
           ]
         },
         "FinopsBillingScope": {
@@ -37303,6 +38684,9 @@
             },
             "verification": {
               "$ref": "#/$defs/VerificationObservation"
+            },
+            "continuum": {
+              "$ref": "#/$defs/ContinuumSettings"
             }
           },
           "required": [
@@ -37432,6 +38816,34 @@
             "currency"
           ],
           "description": "DevOps execution limits. Manual investigation costs are planning estimates; automated work still requires a budget policy at admission."
+        },
+        "ContinuumSettings": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "integration_ref": {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/RecordRef"
+                },
+                {
+                  "properties": {
+                    "record_type": {
+                      "const": "continuum_integration"
+                    }
+                  }
+                }
+              ]
+            },
+            "source_bucket": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$"
+            }
+          },
+          "required": [
+            "integration_ref",
+            "source_bucket"
+          ]
         },
         "VerificationObservation": {
           "type": "object",
@@ -37922,9 +39334,35 @@
             "locations": {
               "type": "array",
               "items": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 1024
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "filePath": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 4096
+                      },
+                      "lineStart": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "lineEnd": {
+                        "type": "integer",
+                        "minimum": 1
+                      }
+                    },
+                    "required": [
+                      "filePath"
+                    ]
+                  }
+                ]
               },
               "maxItems": 100
             },
@@ -37945,6 +39383,17 @@
                 "maxLength": 2000
               },
               "maxItems": 100
+            },
+            "continuum": {
+              "type": "object",
+              "required": [
+                "remediation_state"
+              ],
+              "properties": {
+                "remediation_state": {
+                  "const": "unfixed"
+                }
+              }
             }
           },
           "required": [
@@ -38053,6 +39502,519 @@
       "destructiveHint": false
     },
     "x-http-operation": "listFindings"
+  },
+  {
+    "name": "l5___prepare_continuum_remediation",
+    "description": "Retain reviewed patch and authenticated Task handoff",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "product_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "project_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "service_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "result_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "artifact_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "input": {
+          "$ref": "#/$defs/ContinuumRemediationInput"
+        },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        }
+      },
+      "required": [
+        "product_id",
+        "project_id",
+        "service_id",
+        "result_id",
+        "artifact_id",
+        "input",
+        "idempotency_key"
+      ],
+      "$defs": {
+        "ContinuumRemediationInput": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "repository_alias": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+            },
+            "acceptance_criteria": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1000
+              },
+              "maxItems": 10,
+              "minItems": 1
+            },
+            "artifact_ids": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 255
+              },
+              "maxItems": 4,
+              "minItems": 1,
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "repository_alias",
+            "acceptance_criteria"
+          ]
+        }
+      }
+    },
+    "outputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "$ref": "#/$defs/ContinuumRemediationReceipt"
+        },
+        "http_status": {
+          "const": 200
+        },
+        "etag": {
+          "$ref": "#/$defs/ETag"
+        }
+      },
+      "required": [
+        "data",
+        "http_status"
+      ],
+      "$defs": {
+        "ETag": {
+          "type": "string",
+          "pattern": "^\"[!#-~]+\"$",
+          "maxLength": 128
+        },
+        "ContinuumRemediationReceipt": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "reviewed",
+                "awaiting_artifacts",
+                "delivery_limit_exceeded",
+                "task_pending",
+                "awaiting_rescan",
+                "verified_in_revision",
+                "findings_remain"
+              ]
+            },
+            "task_request": {
+              "type": "object"
+            },
+            "patch_upload": {
+              "type": "object"
+            },
+            "idempotency_key": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
+            },
+            "fixed": {
+              "type": "boolean"
+            },
+            "task_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
+            },
+            "task_observation": {
+              "type": "object"
+            },
+            "candidate_result_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "verified_revision": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/Revision"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "rescan_native_ref": {
+              "$ref": "#/$defs/RecordRef"
+            },
+            "deployment_verified": {
+              "const": false
+            },
+            "merge_verified": {
+              "const": false
+            }
+          },
+          "required": [
+            "state",
+            "task_request",
+            "idempotency_key",
+            "fixed"
+          ],
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "fixed": {
+                    "const": true
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "task_id",
+                  "task_observation",
+                  "candidate_result_id",
+                  "verified_revision",
+                  "rescan_native_ref",
+                  "deployment_verified",
+                  "merge_verified"
+                ],
+                "properties": {
+                  "state": {
+                    "const": "verified_in_revision"
+                  },
+                  "verified_revision": {
+                    "$ref": "#/$defs/Revision"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "Revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "not": {
+            "enum": [
+              "latest",
+              "null",
+              "HEAD"
+            ]
+          }
+        },
+        "RecordRef": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_revision": {
+              "$ref": "#/$defs/Revision"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
+          ]
+        },
+        "Id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        }
+      }
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false
+    },
+    "x-http-operation": "prepareContinuumRemediation"
+  },
+  {
+    "name": "l5___verify_continuum_remediation",
+    "description": "Observe validated Task publication and exact-revision rescan proof",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "product_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "project_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "service_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "result_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "artifact_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "input": {
+          "$ref": "#/$defs/ContinuumVerificationInput"
+        }
+      },
+      "required": [
+        "product_id",
+        "project_id",
+        "service_id",
+        "result_id",
+        "artifact_id",
+        "input"
+      ],
+      "$defs": {
+        "ContinuumVerificationInput": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "task_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
+            },
+            "candidate_result_id": {
+              "$ref": "#/$defs/Id"
+            }
+          },
+          "required": []
+        },
+        "Id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        }
+      }
+    },
+    "outputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "$ref": "#/$defs/ContinuumRemediationReceipt"
+        },
+        "http_status": {
+          "const": 200
+        },
+        "etag": {
+          "$ref": "#/$defs/ETag"
+        }
+      },
+      "required": [
+        "data",
+        "http_status"
+      ],
+      "$defs": {
+        "ETag": {
+          "type": "string",
+          "pattern": "^\"[!#-~]+\"$",
+          "maxLength": 128
+        },
+        "ContinuumRemediationReceipt": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "reviewed",
+                "awaiting_artifacts",
+                "delivery_limit_exceeded",
+                "task_pending",
+                "awaiting_rescan",
+                "verified_in_revision",
+                "findings_remain"
+              ]
+            },
+            "task_request": {
+              "type": "object"
+            },
+            "patch_upload": {
+              "type": "object"
+            },
+            "idempotency_key": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
+            },
+            "fixed": {
+              "type": "boolean"
+            },
+            "task_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
+            },
+            "task_observation": {
+              "type": "object"
+            },
+            "candidate_result_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "verified_revision": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/Revision"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "rescan_native_ref": {
+              "$ref": "#/$defs/RecordRef"
+            },
+            "deployment_verified": {
+              "const": false
+            },
+            "merge_verified": {
+              "const": false
+            }
+          },
+          "required": [
+            "state",
+            "task_request",
+            "idempotency_key",
+            "fixed"
+          ],
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "fixed": {
+                    "const": true
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "task_id",
+                  "task_observation",
+                  "candidate_result_id",
+                  "verified_revision",
+                  "rescan_native_ref",
+                  "deployment_verified",
+                  "merge_verified"
+                ],
+                "properties": {
+                  "state": {
+                    "const": "verified_in_revision"
+                  },
+                  "verified_revision": {
+                    "$ref": "#/$defs/Revision"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "Revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "not": {
+            "enum": [
+              "latest",
+              "null",
+              "HEAD"
+            ]
+          }
+        },
+        "RecordRef": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_revision": {
+              "$ref": "#/$defs/Revision"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
+          ]
+        },
+        "Id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        }
+      }
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false
+    },
+    "x-http-operation": "verifyContinuumRemediation"
   },
   {
     "name": "l5___set_triage",

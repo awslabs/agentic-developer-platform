@@ -46,6 +46,9 @@ async def periodic_transform(transform_gateway, db_session, app, source_member):
         }
     ]
     version.settings = settings
+    # This is the state returned by an ordinary save, before dynamic admission
+    # revalidates current qualification and owner consent.
+    version.state, version.gaps = "needs_input", ["executor_unqualified"]
     parent.visibility = settings["visibility"]
     scope = {
         field: deepcopy(getattr(parent, field))

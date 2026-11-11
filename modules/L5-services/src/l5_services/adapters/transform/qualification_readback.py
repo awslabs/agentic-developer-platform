@@ -5,7 +5,7 @@ import json
 from hashlib import sha256
 
 from l5_services.adapters.transform.provenance import _file_tree
-from l5_services.adapters.transform.dependency_oracle import compare_dependency_upgrade
+from l5_services.adapters.transform.runtime_oracle import compare_upgrade
 from l5_services.adapters.transform.scope_oracle import check_write_scope
 from l5_services.adapters.transform.qualification_source import TransformQualificationAuthority
 from l5_services.workers.execution import AuthorityRevoked
@@ -24,8 +24,8 @@ def verify_candidate_semantics(run, result, base_files, candidate, candidate_mod
     goal = run.input["transform_input"]["goal"]
     expected = {"status": "not_applicable"}
     if goal["kind"] == "dependency_upgrade":
-        expected = {"status": "passed", **compare_dependency_upgrade(
-            base_files, candidate, goal["target"], run.admission["transform_artifact_hashes"])}
+        expected = {"status": "passed", **compare_upgrade(
+            base_files, candidate, goal["target"], run.admission, run.input["sources"])}
     elif goal["kind"] != "refactor":
         raise ValueError("Retained Transform goal is outside original qualification")
     if result.get("dependency_comparison") != expected:

@@ -54,6 +54,7 @@ run "operator_bootstrap_is_scoped" {
       Version = "2012-10-17", Statement = [{
         Effect = "Allow", Action = ["s3:GetObjectVersion"], Resource = [
           "${aws_s3_bucket.executor["selected"].arn}/l5/transform/qualification/catalog.json",
+          "${aws_s3_bucket.executor["selected"].arn}/l5/transform/qualification/operator-candidate.json",
           "${aws_s3_bucket.executor["selected"].arn}/l5/transform/artifacts/*"
         ]
       }]
@@ -95,6 +96,7 @@ run "repository_only_before_images_exist" {
       length(kubernetes_manifest.isolated_node_class) == 0,
       length(kubernetes_manifest.isolated_node_pool) == 0,
       length(aws_vpc_endpoint.provider) == 0,
+      length(aws_iam_role_policy.provider_connection) == 0,
       length(aws_security_group.isolated_node_endpoint) == 0,
       length(aws_security_group.provider_endpoint) == 0,
       length(output.worker_environment) == 0,

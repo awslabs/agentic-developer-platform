@@ -259,7 +259,7 @@ def test_ac_03_shared_l5_validation():
     assert settings["well_architected"] == choices["well_architected"]
     assert assess_readiness(settings, "configuration-example", [], delegation_active=True,
                             service_id="well_architected")[:2] == (
-                                "disabled", ["catalog_mapping_unresolved", "provider_unqualified"])
+                                "disabled", ["provider_unqualified"])
     assert configuration_options(profile, available, "well_architected")["capabilities"] == []
     assert assess_readiness(settings | {"enabled": True}, "configuration-example", [],
                             delegation_active=True, service_id="well_architected")[0] == "needs_input"
@@ -350,7 +350,7 @@ def test_ac_03_operation_parity_and_catalog_block():
     tools = json.loads((contract / "mcp-tools.json").read_text())
     tool_operations = {tool["x-http-operation"]: tool for tool in tools}
     names = {entry["operation_id"] for entry in matrix}
-    assert len(names) == len(matrix) == 34
+    assert len(names) == len(matrix) == 36
     assert names == set(http_operations)
     assert names - {"launchNativeBrowser"} == set(tool_operations)
     for entry in matrix:
@@ -365,7 +365,8 @@ def test_ac_03_operation_parity_and_catalog_block():
         if entry["MCP"] != "-":
             assert tool_operations[entry["operation_id"]]["name"] == entry["MCP"]
     for operation_id in ("saveConfiguration", "submitRun", "getDevopsPrevention",
-                         "configureDevopsPrevention"):
+                         "configureDevopsPrevention", "prepareContinuumRemediation",
+                         "verifyContinuumRemediation"):
         assert operation_id in http_operations and operation_id in tool_operations
 
     text = QUALIFICATION.read_text()

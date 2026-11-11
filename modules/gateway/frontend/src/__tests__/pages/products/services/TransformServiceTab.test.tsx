@@ -87,7 +87,7 @@ describe('Transform configuration workspace', () => {
     expect(within(capabilities).getByRole('article', { name: 'Dependency upgrade' })).toHaveTextContent('Not enabled for this Product');
     const runs = await navigateTo('Runs & schedules');
     expect(within(runs).getByRole('button', { name: 'Start Transform run' })).toBeDisabled();
-    expect(within(runs).getByRole('complementary', { name: 'Scheduling availability' })).toHaveTextContent('Scheduled transformations: Not available yet');
+    expect(within(runs).getByText(/Manual and recurring runs use the linked/)).toBeInTheDocument();
     const results = await navigateTo('Results');
     expect(within(results).getByText(/Repository PR publication is unavailable/)).toBeInTheDocument();
     await navigateTo('Capabilities');
@@ -122,7 +122,7 @@ describe('Transform configuration workspace', () => {
     vi.mocked(saveTransformConfiguration).mockResolvedValue(configuration as never);
     render(<TransformServiceTab {...props} />);
     await showStatus();
-    expect(within(screen.getByRole('region', { name: 'Setup' })).getByText(/New Transform binding setup: Not available yet/)).toBeInTheDocument();
+    expect(within(screen.getByRole('region', { name: 'Setup' })).getByRole('button', { name: 'Link Transform definition' })).toBeDisabled();
     await navigateTo('Capabilities');
     await userEvent.selectOptions(screen.getByLabelText('Capability'), 'dependency_upgrade');
     await editSetup();

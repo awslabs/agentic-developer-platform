@@ -510,10 +510,18 @@ spec:
             # environment; the API resolves assistant_ui and crew_dashboard strictly.
             - name: FEATURE_CHAT_ENABLED
               value: "__FEATURE_CHAT_ENABLED__"
+            - name: L5_TRANSFORM_ARTIFACT_BUCKET
+              value: "__L5_TRANSFORM_ARTIFACT_BUCKET__"
+            - name: L5_TRANSFORM_QUALIFICATION_REF
+              value: '__L5_TRANSFORM_QUALIFICATION_REF__'
+            - name: L5_TRANSFORM_OPERATOR_CANDIDATE_REF
+              value: '__L5_TRANSFORM_OPERATOR_CANDIDATE_REF__'
             - name: L5_DEPLOYMENT_ENV
               value: "__L5_DEPLOYMENT_ENV__"
             - name: L5_WORK_QUEUE_URL
               value: "__L5_WORK_QUEUE_URL__"
+            - name: L5_ARCHIVE_BUCKET
+              value: "__L5_ARCHIVE_BUCKET__"
             - name: L5_FINOPS_ADMISSION_ENABLED
               value: "__L5_FINOPS_ADMISSION_ENABLED__"
             - name: L5_CONSUMER_TARGETS

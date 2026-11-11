@@ -36,7 +36,7 @@ FINOPS_AUTHORITY_FIELDS = frozenset({
     "binding_state", "connection_ref", "binding_connection_ref", "delegation_id",
     "delegation_version", "delegation_active", "native_qualified", "native_agent_ref",
     "native_agent_display_name", "provider_identity", "billing_scope", "profile_ref", "trigger", "adapter_revision", "visibility", "classification",
-    "causal_origin", "exclusions", "max_bytes", "max_files", "monitoring_policy", "limits", "event_id",
+    "causal_origin", "exclusions", "max_bytes", "max_files", "monitoring_policy", "limits", "event_id", "source_refs",
 })
 
 
@@ -122,7 +122,7 @@ def _exact_sources(run_input, scope):
         return []
     sources = run_input.get("sources")
     capability = run_input.get("capability")
-    source_type = {"threat_model": "document", "code_review": "repository_commit"}.get(capability)
+    source_type = {"threat_model": "document", "code_review": "repository_commit", "vulnerability_remediation": "repository_commit"}.get(capability)
     if run_input.get("service_id") == "transform":
         source_type = "repository_commit"
     if run_input.get("service_id") == "well_architected":
@@ -276,7 +276,7 @@ def _validate_target(run_input, verified):
         raise HTTPException(409, detail={"code": "binding_or_delegation_unavailable"})
     if verified.get("connection_ref") != verified.get("binding_connection_ref"):
         raise HTTPException(409, detail={"code": "binding_or_delegation_unavailable"})
-    if run_input.get("capability") in {"code_review", "threat_model"}:
+    if run_input.get("capability") in {"code_review", "threat_model", "vulnerability_remediation"}:
         space = verified.get("native_space_ref") or {}
         identity = verified.get("provider_identity") or {}
         registration = verified.get("source_registration") or {}
@@ -420,7 +420,7 @@ async def admit_run(
             raise HTTPException(422, detail={"code": "verification_description_too_large"}) from None
         require_qualified_test_profile()
     sources = _exact_sources(run_input, scope)
-    if service_id == "security" and run_input.get("capability") == "code_review":
+    if service_id == "security" and run_input.get("capability") in {"code_review", "vulnerability_remediation"}:
         from l5_services.source_archive import verify_review_selection
         from l5_services.source_manifest import SourceIntegrityError
 
@@ -515,6 +515,9 @@ async def admit_run(
                          generation_creator=verified["native_creator"])
     elif service_id == "finops":
         admission["service_id"] = "finops"
+        admission["actor_type"] = verified["actor_type"]
+        if verified.get("event_id") is not None:
+            admission["event_kind"] = verified["trigger"]["kind"]
         admission["provider_identity"] = verified["provider_identity"]
         admission["native_agent_ref"] = verified["native_agent_ref"]
         if "native_agent_display_name" in verified:
@@ -535,7 +538,9 @@ async def admit_run(
     elif service_id == "security":
         admission["native_space_ref"] = verified["native_space_ref"]
         admission["provider_identity"] = verified["provider_identity"]
-        if run_input["capability"] == "code_review":
+        if run_input["capability"] in {"code_review", "vulnerability_remediation"}:
+            if run_input["capability"] == "vulnerability_remediation":
+                admission["continuum"] = verified["continuum"]
             admission["source_registration"] = verified["source_registration"]
             admission["event_kind"] = verified["trigger"]["kind"]
             admission["event_source_ref"] = verified.get("event_source_ref")

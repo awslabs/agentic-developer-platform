@@ -6,7 +6,7 @@ import io
 import logging
 import zipfile
 from hashlib import sha256
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from l5_services.work_store import claim_work, finish_work
 from l5_services.workers.diagnostics import log_record_failure
@@ -48,25 +48,27 @@ class ExecutionService:
     """One provider action per claimed message, with SQL-owned follow-up work."""
 
     def __init__(self, sessions, source_client, adapter, publish, authorize,
-                 *, archive_store=None, clock=None, binding_authorize=None, knowledge_execute=None, verify_event_target=None,
+                 *, archive_store=None, clock=None, binding_authorize=None, knowledge_execute=None, transform_qualification_execute=None, verify_event_target=None,
                  context_client=None, verify_source_revocation=None, finops_adapter=None,
                  devops_context_client=None, devops_insights_client=None,
                  finops_context_client=None, finops_insights_client=None, budget_guard=None,
                  transform_adapter=None, transform_context_client=None, transform_insights_client=None,
                  well_architected_adapter=None, well_architected_verifier=None,
                  well_architected_context_client=None, well_architected_insights_client=None,
-                 security_threat_adapter=None, well_architected_preflight=None, service_id=None, admit_event=None):
+                 security_threat_adapter=None, security_continuum_adapter=None, well_architected_preflight=None, service_id=None, admit_event=None):
         self.service_id = service_id
         self.sessions = sessions
         self.source_client = source_client
         self.adapter = adapter
         self.security_threat_adapter = security_threat_adapter
+        self.security_continuum_adapter = security_continuum_adapter
         self.publish = publish
         self.authorize = authorize
         self.archive_store = archive_store
         self.clock = clock or (lambda: datetime.now(UTC))
         self.binding_authorize = binding_authorize
         self.knowledge_execute = knowledge_execute
+        self.transform_qualification_execute = transform_qualification_execute
         self.verify_event_target = verify_event_target
         self.admit_event = admit_event
         self.context_client = context_client
@@ -89,6 +91,10 @@ class ExecutionService:
         self.well_architected_insights_client = well_architected_insights_client
 
     def _adapter_for(self, run):
+        if run.service_id == "security" and run.input.get("capability") == "vulnerability_remediation":
+            if self.security_continuum_adapter is None:
+                raise AuthorityRevoked("installed Continuum adapter unavailable")
+            return self.security_continuum_adapter
         if run.service_id == "security" and run.input.get("capability") == "threat_model":
             if self.security_threat_adapter is None:
                 raise AuthorityRevoked("installed threat model adapter unavailable")
@@ -227,7 +233,8 @@ class ExecutionService:
                 if self.binding_authorize is None:
                     raise RuntimeError("setup work requires a scoped provider authority")
                 return await execute_setup_work(self.sessions, envelope, self.binding_authorize,
-                                                now=self.clock(), clock=self.clock, knowledge_execute=self.knowledge_execute)
+                                                now=self.clock(), clock=self.clock, knowledge_execute=self.knowledge_execute,
+                                                transform_qualification_execute=self.transform_qualification_execute)
         now = self.clock()
 
         active_claim = None
@@ -439,14 +446,14 @@ class ExecutionService:
                                             telemetry_refs=options["telemetry_refs"])
                     else:
                         try:
-                            if run.input.get("capability") == "code_review":
+                            if run.input.get("capability") in {"code_review", "vulnerability_remediation"}:
                                 from l5_services.source_archive import verify_review_selection
 
                                 verify_review_selection(run)
                             manifest, source_bytes = await materialize_inputs(run, claim, self.source_client,
                                                                              archive_store=self.archive_store, now=now)
                         except SourceIntegrityError:
-                            if run.input.get("capability") != "code_review":
+                            if run.input.get("capability") not in {"code_review", "vulnerability_remediation"}:
                                 raise
                             return {"state": "blocked", "provider_state": "not_started", "poll_error": {
                                 "code": "repository_snapshot_integrity_failed",
@@ -540,7 +547,7 @@ class ExecutionService:
                         else:
                             outcome = await adapter.reconcile_submit(run, attempt, provider_session)
                     except SourceIntegrityError:
-                        if run.input.get("capability") != "code_review" or not created:
+                        if run.input.get("capability") not in {"code_review", "vulnerability_remediation"} or not created:
                             raise
                         return {"state": "blocked", "provider_state": "not_started",
                                 "attempt_id": attempt.attempt_id, "attempt_status": "definitive_failure"}
@@ -757,6 +764,10 @@ class ExecutionService:
                         return {"state": run.state if finops_late else "collecting" if billing_ready else "partial",
                                 "provider_state": "completed", "provider_readback_ref": answer,
                                 **({"next_kind": "billing", "due_at": now} if billing_ready else {})}
+                    if run.service_id == "security" and run.input.get("capability") == "vulnerability_remediation" and outcome.classification == "running":
+                        return {"state": "collecting", "provider_state": "running", "next_kind": "collect",
+                                "due_at": now + timedelta(seconds=run.admission["monitoring_policy"]["poll_interval_seconds"]),
+                                "observation": outcome.observation}
                     if outcome.classification != "completed" or outcome.result is None:
                         raise ValueError("incomplete result collection")
                     if (outcome.result.get("native_job_ref") not in (None, claim.native_job_ref)
@@ -781,7 +792,9 @@ class ExecutionService:
                                     and run.input.get("capability") == "release_verification")
                     native_failed = verification and run.provider_state == "failed"
                     failed_scenarios = verification and (native_failed or outcome.result.get("provider_outcome") == "failed")
-                    return {"state": "failed" if failed_scenarios else "succeeded",
+                    continuum_partial = (run.service_id == "security" and run.input.get("capability") == "vulnerability_remediation"
+                                         and outcome.result.get("coverage") != "complete")
+                    return {"state": "failed" if failed_scenarios else "partial" if continuum_partial else "succeeded",
                             "provider_state": "failed" if native_failed else "completed", "observation": outcome.observation,
                             "result": outcome.result}
                 raise ValueError("unsupported work kind")
@@ -794,7 +807,7 @@ class ExecutionService:
             from l5_services.models.run import Run
             from l5_services.work_store import renew_work_lease
 
-            if (self.service_id == "security" and claim.run_input.get("capability") == "code_review"
+            if (self.service_id == "security" and claim.run_input.get("capability") in {"code_review", "vulnerability_remediation"}
                     and claim.kind in {"execute", "submit"}):
                 active_claim = claim
                 if not await renew_work_lease(self.sessions, claim, now=self.clock(), lease_seconds=960):
@@ -1419,4 +1432,8 @@ def lambda_handler(event, context, *, service=None):
         if selected.service_id != "transform" or not callable(probe):
             raise ValueError("Transform connectivity probe is unavailable in the selected worker")
         return {"service_id": selected.service_id, "connectivity": probe()}
+    from l5_services.workers.transform_candidate_dispatch import REQUEST_KEY as CANDIDATE_KEY, dispatch_candidate
+
+    if isinstance(event, dict) and CANDIDATE_KEY in event:
+        return asyncio.run(dispatch_candidate(event, selected, context))
     return asyncio.run(process_batch(event, selected, request_id=getattr(context, "aws_request_id", None)))

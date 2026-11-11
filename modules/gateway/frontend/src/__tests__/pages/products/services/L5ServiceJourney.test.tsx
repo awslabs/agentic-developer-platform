@@ -82,9 +82,9 @@ describe('shared service information', () => {
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
   });
 
-  it('does not imply that monthly FinOps templates are an installed scheduler', () => {
+  it('explains the FinOps monthly period and current execution prerequisites', () => {
     render(<ScheduleAvailability service="finops" />);
-    expect(screen.getByText(/Scheduled inquiries: Not available yet/)).toBeInTheDocument();
+    expect(screen.getByText(/Monthly inquiries cover the previous calendar month/)).toHaveTextContent('provider readiness, and owner consent');
     expect(screen.queryByText(/Existing backend schedules/)).not.toBeInTheDocument();
   });
   it('shows only the selected section while preserving drafts when sections or editors are closed', async () => {

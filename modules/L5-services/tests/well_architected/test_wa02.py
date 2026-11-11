@@ -121,7 +121,7 @@ async def test_configuration_choices_and_readiness(monkeypatch):
             assert old.settings["triggers"] == choices["triggers"]
             assert assess_readiness(old.settings | {"enabled": True}, configuration.configuration_id, [],
                                     delegation_active=True, service_id="well_architected")[1] == [
-                "catalog_mapping_unresolved", "provider_unqualified", "region", "classification", "limits",
+                "provider_unqualified", "region", "classification", "limits",
                 "well_architected.execution_role_ref", "well_architected.source_store_ref",
             ]
             newer = {**profile, "revision": 2, "configuration": {
@@ -1056,7 +1056,7 @@ async def test_ac_01(monkeypatch):
                 assert first_etag == f'"{created.json()["hash"]}"'
                 first_check = await client.post(f"{path}/check")
                 assert first_check.json() == {"ready": False,
-                                              "gaps": ["catalog_mapping_unresolved", "provider_unqualified"],
+                                              "gaps": ["provider_unqualified"],
                                               "provider_contacted": False}
                 retried = await client.post(f"{path}/handoff", headers={
                     "Idempotency-Key": "handoff-wa02-scn01-01", "If-Match": first_etag})
@@ -1089,7 +1089,7 @@ async def test_ac_01(monkeypatch):
                 assert enabled.json()["settings"]["source_refs"] == [document]
                 assert (await client.post(f"{path}/check")).json() == {
                     "ready": False, "provider_contacted": False,
-                    "gaps": ["catalog_mapping_unresolved", "provider_unqualified", "region", "classification", "limits",
+                    "gaps": ["provider_unqualified", "region", "classification", "limits",
                              "well_architected.execution_role_ref", "well_architected.source_store_ref",
                              "execution_delegation"]}
                 assert await session.scalar(select(func.count()).select_from(ConfigurationVersion)) == 3
@@ -1580,8 +1580,9 @@ async def test_ac_03(tmp_path):
 @pytest.mark.asyncio
 async def test_ac_04(tmp_path):
     from datetime import UTC, datetime, timedelta
-    from types import SimpleNamespace
     from unittest.mock import Mock
+
+    from gateway_fixture import product_actor, profile_ref
 
     import httpx
     from fastapi import FastAPI
@@ -1628,6 +1629,7 @@ async def test_ac_04(tmp_path):
     reference = {**source, "record_type": "agent_profile", "record_id": profile_arn,
                  "record_revision": pinned_hash}
     settings = {"enabled": True, "source_refs": [source], "connection_ref": connection_ref,
+                "profile_ref": profile_ref(scope),
                 "classification": "internal",
                 "limits": {"deadline_seconds": 3600, "max_provider_attempts": 1, "max_polls": 30, "concurrency": 1,
                            "max_cost": "1.00", "currency": "USD", "policy_ref": {
@@ -1675,6 +1677,7 @@ async def test_ac_04(tmp_path):
                     kind="execute", generation=1, step=0, due_at=datetime.now(UTC))
         return run, receipt, work
 
+    actor = await product_actor(engine, sessions, scope, user_id="owner-example")
     try:
         async with sessions() as session:
             session.add_all((configuration, version, binding))
@@ -1726,7 +1729,6 @@ async def test_ac_04(tmp_path):
                     for model in (Run, RunReceipt, Work)] == [1, 1, 1]
 
         async with sessions() as session:
-            actor = SimpleNamespace(org_id=tenant, user_id="owner-example", account_type="human")
             backend = GatewayConfigurationBackend(session, actor)
 
             async def current(*args):

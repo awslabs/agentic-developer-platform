@@ -196,6 +196,7 @@ function SecurityAssessments({ productId, projectId, configuration, onAccessDeni
   const currentCheck = check?.configuration === configuration && check.binding === binding && check.capability === capability ? check : null;
   const ready = Boolean(currentCheck?.result.ready && !currentCheck.result.gaps.length && currentCheck.expiresAt > Date.now() && !checking);
   const canSubmit = Boolean(configuration && settings?.enabled && capability && binding && selectedSources.length && trigger
+    && (capability !== 'vulnerability_remediation' || selectedSources.length === 1)
     && (capability !== 'code_review' || (!prBase && !prHead || Boolean(prBase && prHead)))
     && securityCapabilityReady(binding, capability) && !checking && (!currentCheck || ready || currentCheck.result.gaps.includes('readiness_expired')) && !error && !pending && !busy && !admission.blocked && !revoked.current && !runs.some(followingRun));
 
@@ -294,6 +295,7 @@ function SecurityAssessments({ productId, projectId, configuration, onAccessDeni
       <fieldset><legend>Sources from Setup</legend>{sources.map(item => <label className="block" key={referenceKey(item)}>
         <input type="checkbox" disabled={checking} checked={sourceKeys.includes(referenceKey(item))} onChange={event => setSourceKeys(current => event.target.checked ? [...current, referenceKey(item)] : current.filter(key => key !== referenceKey(item)))} /> {sourceName(item)} (revision {item.record_revision})
       </label>)}{!sources.length && <p>No pinned sources match this capability.</p>}</fieldset>
+      {capability === 'vulnerability_remediation' && <p>Choose exactly one saved repository revision for vulnerability remediation.</p>}
       {capability === 'code_review' && <ServiceDisclosure title="Limit to a pull request" hint="Optional — leave empty to scan the full repository"><div className="security-form-grid">
         <label className="block">Pull request base revision (optional) <input disabled={checking} value={prBase} onChange={event => setPrBase(event.target.value)} /></label>
         <label className="block">Pull request head revision (optional) <input disabled={checking} value={prHead} onChange={event => setPrHead(event.target.value)} /></label>

@@ -32,10 +32,19 @@ def aware(value):
 
 
 @pytest.fixture
-async def durable_review(capture_authority, db_session, monkeypatch):  # noqa: F811
+async def durable_review(capture_authority, db_session, test_client, monkeypatch):  # noqa: F811
     """Extend the existing real Product/consent fixture with a runnable binding."""
     selected = capture_authority
     grant, credential, configuration = selected.grant, selected.credential, selected.configuration
+    path = f"/v1/products/{grant.product_id}/projects/{grant.project_id}"
+    profile = (await test_client.get(path)).json()
+    selected_profile = await test_client.patch(
+        path + "/configuration",
+        json={"configuration": {"selected_capabilities": [{"capability": "code_review", "ownership_mode": "managed"}]}},
+        headers={"Idempotency-Key": "durable-review-product-selection-0001", "If-Profile-Revision": str(profile["revision"])},
+    )
+    assert selected_profile.status_code == 200, selected_profile.text
+    profile = (await test_client.get(path)).json()
     now = datetime.now(UTC)
     credential.service, credential.credential_type, credential.agent_consent = "aws", "aws_role", True
     credential.aws_external_id = "offline-external-id"
@@ -79,7 +88,13 @@ async def durable_review(capture_authority, db_session, monkeypatch):  # noqa: F
         "purpose": "Review the retained repository",
         "classification": "internal",
         "visibility": grant.visibility,
-        "profile_ref": selected.source,
+        "profile_ref": {
+            **selected.source,
+            "source_connection_id": selected.relationship.source_connection_id,
+            "record_type": "product",
+            "record_id": grant.product_id,
+            "record_revision": str(profile["revision"]),
+        },
         "triggers": [manual, scheduled],
         "limits": {
             "deadline_seconds": 3600,

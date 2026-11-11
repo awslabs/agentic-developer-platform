@@ -13357,6 +13357,193 @@
       "response": {"stdout": "envelope-json-or-text", "stderr": "errors", "exit_codes": [0, 1, 2, 3, 4, 5, 130], "stream": "single-json"},
       "required_capabilities": ["knowledge.configuration.write"],
       "tests": ["tests/cli/test_adp_knowledge.py"]
+    },
+    {
+      "command": "adp service config select-provider",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "service.read",
+      "flags": [
+        "--input",
+        "--json",
+        "--product",
+        "--project",
+        "--service"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "POST"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/configuration/provider-selection"
+        ],
+        "schema": "Well-Architected selection validated against native readback"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Scoped selection receipt; no configuration save or generation"
+      },
+      "required_capabilities": [
+        "service.read"
+      ],
+      "tests": [
+        "tests/cli/test_well_architected_service.py"
+      ]
+    },
+    {
+      "command": "adp service binding select-profile",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "service.read",
+      "flags": [
+        "--input",
+        "--json",
+        "--product",
+        "--project",
+        "--service"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "POST"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/configuration/profile-selection"
+        ],
+        "schema": "Well-Architected selection validated against native readback"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Scoped selection receipt; no configuration save or generation"
+      },
+      "required_capabilities": [
+        "service.read"
+      ],
+      "tests": [
+        "tests/cli/test_well_architected_service.py"
+      ]
+    },
+    {
+      "command": "adp service remediation prepare",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "service.mutate",
+      "flags": [
+        "--artifact-id",
+        "--input",
+        "--json",
+        "--product",
+        "--project",
+        "--result-id",
+        "--service"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "POST"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/prepare"
+        ],
+        "schema": "Reviewed Continuum patch, Task attachment and exact published-revision verification"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Retained remediation state; fixed requires validated Task and confirming rescan"
+      },
+      "required_capabilities": [
+        "service.mutate"
+      ],
+      "tests": [
+        "../L5-services/tests/security/test_continuum_delivery.py",
+        "tests/cli/test_command_manifest.py"
+      ]
+    },
+    {
+      "command": "adp service remediation start",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "service.mutate",
+      "flags": [
+        "--artifact-id",
+        "--input",
+        "--json",
+        "--product",
+        "--project",
+        "--result-id",
+        "--service"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "POST"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/prepare",
+          "/v1/task-artifacts",
+          "/v1/tasks",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/verify"
+        ],
+        "schema": "Reviewed Continuum patch, Task attachment and exact published-revision verification"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Retained remediation state; fixed requires validated Task and confirming rescan"
+      },
+      "required_capabilities": [
+        "service.mutate"
+      ],
+      "tests": [
+        "../L5-services/tests/security/test_continuum_delivery.py",
+        "tests/cli/test_command_manifest.py"
+      ]
+    },
+    {
+      "command": "adp service remediation verify",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "service.mutate",
+      "flags": [
+        "--artifact-id",
+        "--input",
+        "--json",
+        "--product",
+        "--project",
+        "--result-id",
+        "--service"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "POST"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/verify"
+        ],
+        "schema": "Reviewed Continuum patch, Task attachment and exact published-revision verification"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Retained remediation state; fixed requires validated Task and confirming rescan"
+      },
+      "required_capabilities": [
+        "service.mutate"
+      ],
+      "tests": [
+        "../L5-services/tests/security/test_continuum_delivery.py",
+        "tests/cli/test_command_manifest.py"
+      ]
     }
   ]
 }

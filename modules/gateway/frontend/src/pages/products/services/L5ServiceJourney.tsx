@@ -236,7 +236,7 @@ export function CapabilitySummary({ service, capabilities, selected = [], unavai
 export function ScheduleAvailability({ service }: { service: L5Service }) {
   return <aside className="l5-schedule-availability" aria-label="Scheduling availability">
     <h3>Scheduling</h3>
-    {service === 'finops' ? <p>Scheduled inquiries: Not available yet. FinOps currently supports manual inquiries only.</p>
+    {service === 'finops' ? <p>Monthly inquiries cover the previous calendar month. Configure them in Setup; each occurrence requires current billing access, provider readiness, and owner consent.</p>
       : service === 'security' ? <p>Daily UTC schedules use the selected source revisions. Each occurrence needs a current ready setup and execution authorization.</p>
       : service === 'transform' ? <p>Scheduled transformations: Not available yet. Use manual runs after completing setup.</p>
       : service === 'devops' ? <p>Scheduled investigations: Not available yet. Investigations currently use manual triggers. Existing prevention policies retain separate pause controls.</p>

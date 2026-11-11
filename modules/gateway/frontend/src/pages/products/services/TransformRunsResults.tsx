@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { ScheduleAvailability, ServiceSection } from './L5ServiceJourney';
+import { ServiceSection } from './L5ServiceJourney';
 import {
   checkTransformConfiguration, getTransformArtifact, getTransformResult, getTransformRun, listTransformBindings, listTransformResults, listTransformRuns,
   mutateTransformRun, readTransformPatch, submitTransformRun, type SecurityBinding, type SecurityScope,
@@ -171,8 +171,7 @@ export default function TransformRunsResults({ productId, projectId, tenantId, c
 
   return <div className="space-y-4" aria-label="Transform runs and evidence">
     <ServiceSection service="transform" step="runs" description="Start work from a saved configuration and follow its observed progress.">
-    <ScheduleAvailability service="transform" />
-    <p>Manual runs use an existing linked, qualified binding. New Transform binding setup: Not available yet. Saving executor references alone does not establish readiness.</p>
+    <p>Manual and recurring runs use the linked, qualified binding and saved trigger selections. Review current owner consent after each configuration change.</p>
     <button type="button" disabled={busy} onClick={() => void load()}>Refresh Transform status</button>
     {message && <p role="status">{message}</p>}
     {runError && <p role="alert">Runs: {runError}</p>}

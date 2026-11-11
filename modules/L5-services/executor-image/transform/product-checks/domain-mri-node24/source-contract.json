@@ -1,0 +1,76 @@
+{
+  "schema_version": 1,
+  "repository": "aws-e/adp",
+  "source_revision": "3e82fe1feb447247c43c1a53443964aeee29ab8e",
+  "source_root": "demos/domain-mri",
+  "baseline_files": {
+    "demos/domain-mri/README.md": "2780c9666cc23af85b5ae9acfe9b81c7650e062c439344efd555bb79710ba546",
+    "demos/domain-mri/fixtures/replay.json": "f27ea34e074dd75744f0f0c74c6a69d18faf9e0e8f5dacbf11aa7ef98c66ccc4",
+    "demos/domain-mri/fixtures/report.html": "f6a3b31294f076a8e9b6ddc20354d492bd70e97855e3032705dcc587a6b883f4",
+    "demos/domain-mri/package.json": "07b8d0010ed7ecc83a4a31a3eb325dcbc4f887b298444625fa96cbeb4a848813",
+    "demos/domain-mri/public/app.js": "7f14bdc258fb6f96a13dbb9b5d1a675e0dbd67bc8e6ce85c1817483fd019e46c",
+    "demos/domain-mri/public/index.html": "bd111a7568fb52434ab6ea69280f39c261ebacc6fdc591e4eed00a74c24d15b7",
+    "demos/domain-mri/public/styles.css": "ec88f20c555f41878be12373dc561e8b461b5316be7ac8526e5c4065145fa960",
+    "demos/domain-mri/server.mjs": "cababd1e912936b7c8284f773be8705648ec8f38a7c506463924a1fead15360a",
+    "demos/domain-mri/test/server.test.mjs": "4fd800cd2738086cd954f5e48ad8364153e0c93f5c2cb27f406226f48062a402"
+  },
+  "readonly_files": {
+    "fixtures/replay.json": "f27ea34e074dd75744f0f0c74c6a69d18faf9e0e8f5dacbf11aa7ef98c66ccc4",
+    "fixtures/report.html": "f6a3b31294f076a8e9b6ddc20354d492bd70e97855e3032705dcc587a6b883f4",
+    "public/app.js": "7f14bdc258fb6f96a13dbb9b5d1a675e0dbd67bc8e6ce85c1817483fd019e46c",
+    "public/index.html": "bd111a7568fb52434ab6ea69280f39c261ebacc6fdc591e4eed00a74c24d15b7",
+    "public/styles.css": "ec88f20c555f41878be12373dc561e8b461b5316be7ac8526e5c4065145fa960",
+    "test/server.test.mjs": "4fd800cd2738086cd954f5e48ad8364153e0c93f5c2cb27f406226f48062a402"
+  },
+  "baseline_package": {
+    "name": "adp-domain-mri-demo",
+    "private": true,
+    "type": "module",
+    "scripts": {
+      "start": "node server.mjs",
+      "test": "node --test test/*.test.mjs"
+    },
+    "engines": {
+      "node": ">=22"
+    }
+  },
+  "runtime": {
+    "version": "24.22.2",
+    "image": "docker.io/library/node@sha256:c0a93797ee78814ae6d32fcca2561fdbbe423149c3f5389aad32d86e9fd85bd4",
+    "binary_sha256": "904a6d3484241d466989f9df9ba3aab822b1496191bdb28230eb491a55c32a52"
+  },
+  "write_paths": [
+    "demos/domain-mri/package.json",
+    "demos/domain-mri/server.mjs",
+    "demos/domain-mri/README.md"
+  ],
+  "read_paths": [
+    "demos/domain-mri"
+  ],
+  "excluded_paths": [
+    ".git"
+  ],
+  "coverage": {
+    "selected_tests": 2,
+    "scope": "ADP Domain MRI demo only",
+    "native_aws": false,
+    "upstream_adp": "Original tests mock upstream HTTP responses",
+    "test_names": [
+      "domain input is constrained to public domain names",
+      "live submission preserves idempotency on uncertain delivery and verifies report bytes"
+    ],
+    "behaviors": [
+      "Public-domain validation",
+      "Idempotent retry after uncertain delivery",
+      "Active-run exclusion",
+      "CSRF rejection",
+      "Report digest and sandbox policy"
+    ],
+    "excluded": [
+      "Live ADP transport",
+      "Live AWS provider execution",
+      "Other ADP modules",
+      "Whole-platform regression"
+    ]
+  }
+}

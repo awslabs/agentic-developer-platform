@@ -253,7 +253,7 @@ def scope_readback(environment, account, worker, repair, observed, service="secu
         for consumer in (["context"] if service == "security" else ["context", "insights"])
         for method, suffix in (("POST", ""), ("POST", "/*/invalidate"), ("GET", "/*"))
     ]
-    if service in {"well_architected", "transform", "security"}:
+    if service in {"well_architected", "transform", "security", "finops"}:
         repair_contributions.append(f"{gateway_api}/*/POST/internal/v1/l5/{service.replace('_', '-')}/schedule-admissions")
     archive_arn = f"arn:aws:s3:::{bucket}/l5/{service}/work/*"
     network_actions = [

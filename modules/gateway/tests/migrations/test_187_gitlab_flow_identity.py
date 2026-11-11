@@ -6,6 +6,7 @@ import sqlalchemy as sa
 
 from src.orchestration.models import OrchestrationWorkClaim
 from tests.migrations.conftest_postgres import run_alembic
+from tests.migrations.head_contract import GATEWAY_HEAD, HEAD_DOWNGRADE_REFUSAL
 
 
 def insert_claim(cursor, identifier, **scope):
@@ -16,12 +17,16 @@ def insert_claim(cursor, identifier, **scope):
     cursor.execute(f"INSERT INTO orchestration_work_claims ({','.join(columns)}) VALUES ({','.join(['%s'] * len(values))})", values)
 
 
-def test_upgrade_preserves_old_claim_and_scopes_identical_provider_ids(pg_url):
+@pytest.mark.parametrize(
+    "target_revision, refusal_message",
+    [("187_gitlab_flow_identity", "GitLab delivery records require retention"), ("head", HEAD_DOWNGRADE_REFUSAL)],
+)
+def test_upgrade_preserves_old_claim_and_scopes_identical_provider_ids(pg_url, target_revision, refusal_message):
     before = run_alembic(pg_url, "upgrade", "186_join_campaign_smart")
     assert before.returncode == 0, before.stderr[-4000:]
     with psycopg2.connect(pg_url) as conn, conn.cursor() as cursor:
         insert_claim(cursor, "original-github")
-    after = run_alembic(pg_url, "upgrade", "head")
+    after = run_alembic(pg_url, "upgrade", target_revision)
     assert after.returncode == 0, after.stderr[-4000:]
     with psycopg2.connect(pg_url) as conn, conn.cursor() as cursor:
         cursor.execute("SELECT provider,provider_instance,owner_ref,generation FROM orchestration_work_claims WHERE id='original-github'")
@@ -44,21 +49,29 @@ def test_upgrade_preserves_old_claim_and_scopes_identical_provider_ids(pg_url):
         }
     finally:
         engine.dispose()
+    with psycopg2.connect(pg_url) as conn, conn.cursor() as cursor:
+        cursor.execute("SELECT * FROM orchestration_work_claims ORDER BY id")
+        retained = cursor.fetchall()
+        assert len(retained) == 3
     downgrade = run_alembic(pg_url, "downgrade", "186_join_campaign_smart")
     assert downgrade.returncode != 0
-    assert "GitLab delivery records require retention" in downgrade.stderr
+    assert refusal_message in downgrade.stderr
     with psycopg2.connect(pg_url) as conn, conn.cursor() as cursor:
-        cursor.execute("SELECT count(*) FROM orchestration_work_claims")
-        assert cursor.fetchone()[0] == 3
+        cursor.execute("SELECT version_num FROM alembic_version")
+        assert cursor.fetchone()[0] == (GATEWAY_HEAD if target_revision == "head" else target_revision)
+        cursor.execute("SELECT * FROM orchestration_work_claims ORDER BY id")
+        assert cursor.fetchall() == retained
 
 
 def test_github_only_downgrade_preserves_original_claim(pg_url):
-    result = run_alembic(pg_url, "upgrade", "head")
+    result = run_alembic(pg_url, "upgrade", "187_gitlab_flow_identity")
     assert result.returncode == 0, result.stderr[-4000:]
     with psycopg2.connect(pg_url) as conn, conn.cursor() as cursor:
         insert_claim(cursor, "retained-github")
     result = run_alembic(pg_url, "downgrade", "186_join_campaign_smart")
     assert result.returncode == 0, result.stderr[-4000:]
     with psycopg2.connect(pg_url) as conn, conn.cursor() as cursor:
+        cursor.execute("SELECT version_num FROM alembic_version")
+        assert cursor.fetchone()[0] == "186_join_campaign_smart"
         cursor.execute("SELECT owner_ref,generation FROM orchestration_work_claims WHERE id='retained-github'")
         assert cursor.fetchone() == ("retained-github", 1)

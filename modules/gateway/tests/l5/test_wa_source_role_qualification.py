@@ -138,3 +138,28 @@ def test_rejects_different_s3_region(source_role, location, region):
         qualify_source_role(provider, settings, identity)
     native.simulate_principal_policy.assert_not_called()
     native.describe_services.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "code, expected", [("SubscriptionRequiredException", "provider_subscription_required"), ("AccessDenied", "provider_unqualified")]
+)
+async def test_provider_qualification_distinguishes_subscription_from_permission_errors(source_role, code, expected):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from botocore.exceptions import ClientError
+    from fastapi import HTTPException
+
+    from src.l5_backend_well_architected import WellArchitectedService
+
+    provider, settings, identity, _ = source_role
+    provider.client.return_value.describe_services.side_effect = ClientError(
+        {"Error": {"Code": code, "Message": "private provider message"}}, "DescribeServices"
+    )
+    service = WellArchitectedService(SimpleNamespace())
+    service.selected_provider = AsyncMock(return_value=(provider, identity))
+    with pytest.raises(HTTPException) as error:
+        await service.qualify(None, settings)
+    assert error.value.detail["code"] == expected
+    assert "private provider message" not in str(error.value.detail)

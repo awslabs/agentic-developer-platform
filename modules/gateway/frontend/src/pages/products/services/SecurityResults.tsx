@@ -1,3 +1,4 @@
+import SecurityContinuumResults from "./SecurityContinuumResults";
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { compareSecurityResults, getSecurityPublication, getSecurityResult, listSecurityFindings, listSecurityResults, listSecurityTriage, retrySecurityPublication, setSecurityTriage, matchesSecurityScope, type SecurityComparison, type SecurityConfiguration, type SecurityFinding, type SecurityPublication, type SecurityResult, type SecurityTriage, type SecurityTriageInput, type Versioned } from '@/services/l5Services';
 import { productReceipt, type RecordReference } from '@/services/products';
@@ -224,6 +225,7 @@ export default function SecurityResults({ productId, projectId, configuration, o
           {result.publication_id && <div className="security-metric"><SecurityBadge value={publication?.state ?? 'unavailable'} /><span>Result delivery</span></div>}
         </div>
         <p className="security-note">{result.coverage === 'complete' ? 'Assessment coverage is complete. Findings are provider claims that need review; this is not a guarantee of security.' : 'Coverage is incomplete or unknown. Review the findings, but do not treat unchecked sources as clean.'}</p>
+        <SecurityContinuumResults key={result.result_id} productId={productId} projectId={projectId} result={result} />
         <ServiceDisclosure title="Assessment evidence and references" hint="Source revisions, run identifiers and publication receipt">
         <div className="security-technical">
         <p>Result {result.result_id}, revision {result.revision}; run {result.run_id}; native job {'record_type' in result.native_job_ref ? label(result.native_job_ref) : result.native_job_ref.threat_model_job_id}</p>

@@ -49,6 +49,7 @@ on:
       - 'modules/gateway/scripts/stage-contracts.sh'
       - 'modules/gateway/scripts/stage-l5-wheel.sh'
       - 'modules/gateway/scripts/stage-common-wheel.sh'
+      - 'modules/gateway/scripts/l5-archive-config.py'
       - 'modules/gateway/scripts/pricing-rollout.py'
       - 'modules/gateway/scripts/migrate-before-rollout.py'
       # Persona-catalogue lockstep (#5420, PMM-03). The gateway serves personas
@@ -199,6 +200,7 @@ on:
       - 'modules/gateway/scripts/stage-contracts.sh'
       - 'modules/gateway/scripts/stage-l5-wheel.sh'
       - 'modules/gateway/scripts/stage-common-wheel.sh'
+      - 'modules/gateway/scripts/l5-archive-config.py'
       - 'modules/gateway/scripts/pricing-rollout.py'
       - 'modules/gateway/scripts/migrate-before-rollout.py'
       # Persona-catalogue lockstep (#5420, PMM-03). The gateway serves personas

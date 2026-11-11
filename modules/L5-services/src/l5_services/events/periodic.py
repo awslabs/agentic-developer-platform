@@ -18,7 +18,7 @@ def _iso(value):
 
 
 async def produce_due_schedules(service, *, now, limit=50):
-    if getattr(service, "service_id", None) not in {"well_architected", "transform", "security"}:
+    if getattr(service, "service_id", None) not in {"well_architected", "transform", "security", "finops"}:
         return 0
     if not 1 <= limit <= 50:
         raise ValueError("repair limit must be between 1 and 50")

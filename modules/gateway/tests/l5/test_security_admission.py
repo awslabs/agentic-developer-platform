@@ -22,7 +22,7 @@ async def test_security_admission_authority(monkeypatch):
         source_refs=[source],
         connection_ref=connection,
         triggers=[trigger],
-        profile_ref=source,
+        profile_ref={**source, "record_type": "product", "record_id": "product", "record_revision": "1"},
         limits={
             "deadline_seconds": 3600,
             "max_provider_attempts": 3,
@@ -94,6 +94,12 @@ async def test_security_admission_authority(monkeypatch):
         db, Namespace(org_id="tenant", user_id="owner", account_type="human"), publish=AsyncMock(), security_source_client=client
     )
     backend.current = AsyncMock(return_value=(configuration, version))
+    backend.profile = AsyncMock(
+        return_value={
+            "revision": 1,
+            "configuration": {"selected_capabilities": [{"capability": "threat_model", "ownership_mode": "managed"}]},
+        }
+    )
     backend.source_rights = AsyncMock(return_value={("source", "document")})
     backend.binding_store = AsyncMock(return_value=Namespace(binding=AsyncMock(return_value=binding)))
     monkeypatch.setattr(l5_integration, "verified_connection_evidence", lambda credential: None)

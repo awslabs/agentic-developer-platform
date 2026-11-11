@@ -57,7 +57,7 @@ class RunInput(BaseModel):
     service_id: Literal["security"] = "security"
     configuration_revision: Annotated[int, Field(ge=1)]
     binding_id: Identifier
-    capability: Literal["threat_model", "code_review"]
+    capability: Literal["threat_model", "code_review", "vulnerability_remediation"]
     sources: Annotated[list[RecordRef], Field(min_length=1, max_length=100)]
     pr_base: Revision | None = None
     pr_head: Revision | None = None
@@ -77,8 +77,23 @@ class RunInput(BaseModel):
             raise ValueError("source type does not match capability")
         if (self.pr_base is None) != (self.pr_head is None):
             raise ValueError("both PR revisions are required")
-        if self.capability == "threat_model" and self.pr_base is not None:
+        if self.capability != "code_review" and self.pr_base is not None:
             raise ValueError("PR revisions require code_review")
+        if self.capability == "vulnerability_remediation" and len(self.sources) != 1:
+            raise ValueError("Continuum requires exactly one pinned repository revision")
+        return self
+
+
+class ContinuumSettings(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    integration_ref: RecordRef
+    source_bucket: Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$")]
+
+    @model_validator(mode="after")
+    def integration_type(self):
+        if self.integration_ref.record_type != "continuum_integration":
+            raise ValueError("a pinned Continuum integration is required")
         return self
 
 

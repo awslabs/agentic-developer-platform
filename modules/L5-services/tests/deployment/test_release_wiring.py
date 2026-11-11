@@ -45,6 +45,7 @@ def selected(patterns, path):
         "modules/L5-services/scripts/stage-gateway.sh",
         "modules/gateway/scripts/stage-l5-wheel.sh",
         "modules/gateway/scripts/stage-common-wheel.sh",
+        "modules/gateway/scripts/l5-archive-config.py",
         "libs/python/adp-common/src/adp_platform_common/l5_contributions/http.py",
         "docs/l5-services/contracts/v1/capabilities.tsv",
         "docs/l5-services/contracts/v1/schemas.json",

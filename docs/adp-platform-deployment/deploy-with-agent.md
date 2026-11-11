@@ -182,6 +182,7 @@ Use [deployment recovery](deployment-recovery.md) for retries and checkpoints.
 | 7b | Separate agent-factory infra, agent gateway and chat agent | `deploy-all.sh` factory stage | Full platform |
 | 7c | Agent context | `deploy-all.sh` context stage | Optional; enabled explicitly |
 | — | Finalize network policy and gateway reconciliation | `deploy-all.sh` finalize stage | Updates |
+| — | Selected Product source roles and connection policies | L5 [operator source installer](../l5-services/product-source-setup.md), `l5-sources` stage | Explicit `--l5-source-config` manifest |
 | 6 | Publish frontend and account-connection templates after module deployment | `modules/gateway/scripts/deploy-frontend.sh` | Gateway |
 | — | Verify deployed state and default model invocations | `deploy-all.sh`, then launcher verification | Selected scope |
 | 8b | Connect/install the GitHub App after deployment | **UI:** Settings → Connections → "Set up GitHub App". **CLI fallback:** `register-github-app.sh <org>` | GitHub agents |

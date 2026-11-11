@@ -25,6 +25,7 @@ from l5_services.source_retention import (RetentionError, pin_source_hold, relea
                                           source_cleanup_allowed)
 from l5_services.dispatcher import dispatch_work
 from l5_services.workers.execution import ExecutionService
+from gateway_fixture import product_actor, profile_ref
 
 
 NOW = datetime(2026, 10, 28, 12, tzinfo=UTC)
@@ -445,7 +446,9 @@ async def test_gateway_requires_matching_wa_authority_after_profile_readback(tmp
     verified = {"native_profile_ref": PROFILE, "profile_hash": "a" * 64,
                 "scope": SCOPE, "source_refs": [source],
                 "generation_scope": {"pillars": ["SECURITY"]}, "native_creator": "actor-example"}
-    version = SimpleNamespace(settings={"well_architected": {"pillars": ["SECURITY"]}})
+    actor = await product_actor(engine, sessions, SCOPE, user_id="actor-example")
+    version = SimpleNamespace(settings={"profile_ref": profile_ref(SCOPE),
+                                        "well_architected": {"pillars": ["SECURITY"]}})
 
     class SourceClient:
         async def pin_source(self, *args, **kwargs):
@@ -465,8 +468,7 @@ async def test_gateway_requires_matching_wa_authority_after_profile_readback(tmp
 
     try:
         async with sessions() as session:
-            backend = GatewayConfigurationBackend(session, SimpleNamespace(org_id=SCOPE["tenant_id"],
-                user_id="actor-example"), publish=publish, wa_authority=authority)
+            backend = GatewayConfigurationBackend(session, actor, publish=publish, wa_authority=authority)
             backend.current = current
             backend._wa_admission_readback = readback
             selected, client = await backend.admission_authority(
@@ -653,11 +655,12 @@ async def accepted_review_journey(tmp_path, monkeypatch):
 
     async def current(product_id, project_id, service_id):
         return SimpleNamespace(), SimpleNamespace(settings={
-            "well_architected": {"pillars": ["RESILIENCE"]}})
+            "profile_ref": profile_ref(SCOPE), "well_architected": {"pillars": ["RESILIENCE"]}})
 
     async def readback(configuration, version, run_input):
         return PROFILE, {"readiness": [{"snapshot_hash": PROFILE["record_revision"]}]}
 
+    actor = await product_actor(engine, sessions, SCOPE, user_id="actor-example")
     try:
         async with sessions() as session:
             session.add(Configuration(tenant_id=SCOPE["tenant_id"], configuration_id="configuration-example",
@@ -672,9 +675,7 @@ async def accepted_review_journey(tmp_path, monkeypatch):
                                 native_resource_ref=PROFILE, native_key="profile-example", readiness=[], gaps=[]))
             await session.commit()
         async with sessions() as session:
-            backend = GatewayConfigurationBackend(session, SimpleNamespace(
-                org_id=SCOPE["tenant_id"], user_id="actor-example", account_type="human"),
-                publish=publish, wa_authority=authority)
+            backend = GatewayConfigurationBackend(session, actor, publish=publish, wa_authority=authority)
             backend.current = current
             backend._wa_admission_readback = readback
             backend._require_devops_budget = budget

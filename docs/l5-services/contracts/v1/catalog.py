@@ -38,7 +38,7 @@ def schemas():
     definitions["Version"] = {"type": "integer", "minimum": 1}
     definitions["ETag"] = {"type": "string", "pattern": '^"[!#-~]+"$', "maxLength": 128}
     definitions["Visibility"] = enum("only_me", "product_team")
-    definitions["Capability"] = enum("threat_model", "code_review")
+    definitions["Capability"] = enum("threat_model", "code_review", "vulnerability_remediation")
     definitions["DevopsCapability"] = enum("investigation", "release_readiness", "release_verification", "prevention")
     definitions["TransformCapability"] = enum("refactor", "dependency_upgrade")
     definitions["WellArchitectedCapability"] = enum("architecture_review")
@@ -720,6 +720,15 @@ def schemas():
             "then": {"properties": {"limits": ref("DevopsLimits")}},
             "else": {"properties": {"limits": ref("Limits")}},
         })
+    # Retained historical admissions may predate actor_type. New schedule
+    # admissions always carry both their service actor and durable event ID.
+    definitions["FinopsAdmission"]["properties"].update(actor_type=enum("human", "service"), event_kind={"const": "schedule"})
+    definitions["FinopsAdmission"]["allOf"] = [
+        {"if": {"required": ["event_kind"]},
+         "then": {"required": ["actor_type", "event_id"], "properties": {"actor_type": {"const": "service"}}}},
+        {"if": {"required": ["actor_type"], "properties": {"actor_type": {"const": "service"}}},
+         "then": {"required": ["event_kind", "event_id"]}},
+    ]
     definitions["Admission"] = {"oneOf": [ref("LegacyAdmission"), ref("FinopsAdmission")]}
     definitions["Run"]["allOf"].append({
         "if": {"required": ["input"], "properties": {
@@ -742,6 +751,50 @@ def schemas():
                                                            "gaps": array(text(255))}),
                                          "catalog_mapping": ref("FinopsCatalogMapping")})
     definitions["Options"] = {"oneOf": [definitions["Options"], ref("FinopsOptions")]}
+    definitions["ContinuumSettings"] = obj({
+        "integration_ref": {"allOf": [ref("RecordRef"), {"properties": {"record_type": {"const": "continuum_integration"}}}]},
+        "source_bucket": {"type": "string", "pattern": "^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$"},
+    })
+    definitions["LegacyConfigurationInput"]["properties"]["continuum"] = ref("ContinuumSettings")
+    definitions["LegacyConfigurationInput"]["allOf"].append({
+        "if": {"required": ["service_id"], "properties": {"service_id": {"not": {"const": "security"}}}},
+        "then": {"not": {"required": ["continuum"]}},
+    })
+    definitions["LegacyAdmission"]["properties"]["continuum"] = ref("ContinuumSettings")
+    definitions["LegacyRunInput"]["allOf"].append({
+        "if": {"properties": {"capability": {"const": "vulnerability_remediation"}}},
+        "then": {"required": ["sources"], "properties": {"sources": {"minItems": 1, "maxItems": 1,
+            "items": {"allOf": [ref("RepositorySourceRef"), {"properties": {"record_type": {"const": "repository_commit"}}}]}}},
+            "not": {"anyOf": [{"required": ["pr_base"]}, {"required": ["pr_head"]}]}},
+    })
+    definitions["Finding"]["properties"]["continuum"] = {"type": "object", "required": ["remediation_state"],
+        "properties": {"remediation_state": {"const": "unfixed"}}}
+    definitions["Finding"]["properties"]["locations"]["items"] = {"oneOf": [text(1024), obj({
+        "filePath": text(4096), "lineStart": {"type": "integer", "minimum": 1},
+        "lineEnd": {"type": "integer", "minimum": 1}}, optional=("lineStart", "lineEnd"))]}
+    definitions["ContinuumResult"] = obj({"environment_id": text(64), "scan_id": text(64),
+        "issues": array({"type": "object"}, 10000), "artifacts": array({"type": "object"}, 10000),
+        "remediation_state": enum("unfixed", "review_required"), "fixed": {"const": False}})
+    definitions["LegacyResult"]["properties"]["continuum"] = ref("ContinuumResult")
+    definitions["ContinuumRemediationInput"] = obj({
+        "repository_alias": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}$"},
+        "acceptance_criteria": {**array(text(1000), 10), "minItems": 1},
+        "artifact_ids": {**array(text(255), 4), "minItems": 1, "uniqueItems": True},
+    }, optional=("artifact_ids",))
+    definitions["ContinuumVerificationInput"] = obj({"task_id": text(255), "candidate_result_id": ref("Id")},
+                                                       optional=("task_id", "candidate_result_id"))
+    definitions["ContinuumRemediationReceipt"] = obj({
+        "state": enum("reviewed", "awaiting_artifacts", "delivery_limit_exceeded", "task_pending", "awaiting_rescan", "verified_in_revision", "findings_remain"),
+        "task_request": {"type": "object"}, "patch_upload": {"type": "object"}, "idempotency_key": text(255), "fixed": {"type": "boolean"},
+        "task_id": text(255), "task_observation": {"type": "object"}, "candidate_result_id": ref("Id"),
+        "verified_revision": {"oneOf": [ref("Revision"), {"type": "null"}]}, "rescan_native_ref": ref("RecordRef"),
+        "deployment_verified": {"const": False}, "merge_verified": {"const": False},
+    }, optional=("task_id", "patch_upload", "task_observation", "candidate_result_id", "verified_revision", "rescan_native_ref", "deployment_verified", "merge_verified"))
+    definitions["ContinuumRemediationReceipt"]["allOf"] = [{
+        "if": {"properties": {"fixed": {"const": True}}},
+        "then": {"required": ["task_id", "task_observation", "candidate_result_id", "verified_revision", "rescan_native_ref", "deployment_verified", "merge_verified"],
+                 "properties": {"state": {"const": "verified_in_revision"}, "verified_revision": ref("Revision")}},
+    }]
     return {"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "https://example.org/adp/l5/v1/schemas.json", "$defs": definitions}
 
 
@@ -773,6 +826,8 @@ OPERATIONS = [
     ("getResult", "get", "/results/{result_id}", None, "Result", "read", "result show", "Result detail and coverage"),
     ("getResultPublicationStatus", "get", "/results/{result_id}/publication-status", None, "ResultPublicationStatus", "read", "result publication", "Publication debt and acknowledged consumer receipts for one result revision"),
     ("listFindings", "get", "/results/{result_id}/findings", None, "FindingList", "read", "findings", "Findings"),
+    ("prepareContinuumRemediation", "post", "/results/{result_id}/continuum-patches/{artifact_id}/prepare", "ContinuumRemediationInput", "ContinuumRemediationReceipt", "receipt", "remediation prepare", "Retain reviewed patch and authenticated Task handoff"),
+    ("verifyContinuumRemediation", "post", "/results/{result_id}/continuum-patches/{artifact_id}/verify", "ContinuumVerificationInput", "ContinuumRemediationReceipt", "read", "remediation verify", "Observe validated Task publication and exact-revision rescan proof"),
     ("setTriage", "put", "/results/{result_id}/findings/{finding_id}/triage", "TriageInput", "Triage", "conditional", "triage set", "Human triage"),
     ("listTriage", "get", "/results/{result_id}/findings/{finding_id}/triage", None, "TriageList", "read", "triage history", "Triage history"),
     ("compareResults", "post", "/comparisons", "ComparisonInput", "Comparison", "read", "compare", "Compare compatible results"),
@@ -819,7 +874,7 @@ def artifacts():
         status = "202" if effect in {"mutate", "binding"} else "200"
         operation = {"operationId": name, "summary": ui, "parameters": parameters, "x-effect": effect,
                      "responses": {status: {"description": "Durable accepted intent" if status == "202" else "Authorized result", "headers": {"ETag": {"schema": schema["$defs"]["ETag"], "description": "Opaque strong token copied verbatim into MCP etag. Required for Configuration, Binding, Triage and TriageList; triage history uses the current triage head, including its empty initial state."}}, "content": {"application/json": {"schema": {"$ref": f"./schemas.json#/$defs/{response}"}}}}}}
-        if name == "getResultPublicationStatus":
+        if name in {"getResultPublicationStatus", "prepareContinuumRemediation", "verifyContinuumRemediation"}:
             operation["responses"][status].pop("headers")
         if name == "saveConfiguration":
             operation["responses"]["201"] = operation["responses"]["200"]

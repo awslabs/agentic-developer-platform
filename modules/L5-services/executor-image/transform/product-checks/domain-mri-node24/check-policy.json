@@ -1,0 +1,21 @@
+{
+  "bundle_sha256": "35e96871b07fbaceedd832ee83aec3bee3b510956daa012b0f9c45736bdea336",
+  "lock_sha256": "03c7dfa9422f3c90ea00d9fec1b33b4b3f41ae923d09933d06b1e8cfcf872f6c",
+  "oracle_version": "domain-mri-node24-tap-v1",
+  "commands": [
+    {
+      "argv": [
+        "node",
+        "--import",
+        "/opt/transform-check-plugins/check-source.mjs",
+        "--test",
+        "--test-reporter=tap",
+        "test/server.test.mjs"
+      ],
+      "cwd": "demos/domain-mri",
+      "environment": {},
+      "minimum_test_count": 2,
+      "timeout_seconds": 120
+    }
+  ]
+}

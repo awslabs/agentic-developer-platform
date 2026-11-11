@@ -391,7 +391,7 @@ async def setup_provider_session(intent, claim, transport, sessions, provider_fa
             intent.tenant_id, intent.configuration_id, intent.request["configuration_revision"]))
         if version is None:
             raise AuthorityRevoked("setup configuration unavailable")
-        selected = version.settings.get("devops", {}) if service_id == "devops" else version.settings
+        selected = version.settings.get(service_id, {}) if service_id in {"devops", "transform"} else version.settings
         connection = selected.get("hosting_connection_ref" if service_id == "devops" else "connection_ref") or {}
     request = {"delegation_id": authority["delegation_id"],
                "delegation_revision": authority["delegation_revision"],
@@ -428,6 +428,13 @@ async def setup_provider_session(intent, claim, transport, sessions, provider_fa
         return result, verified, identity, deadline
 
     result, verified, identity, deadline = await verify()
+    # Transform adoption consumes independently retained qualification evidence
+    # from the broker; there is no public transform-custom SDK client. Never
+    # construct an ambient provider client just to consume that scoped evidence.
+    if client_name is None and allowed_clients is None:
+        if service_id != "transform":
+            raise AuthorityRevoked("evidence-only setup is not supported for this service")
+        return verified, identity, None
     try:
         provider = provider_factory(result, identity["region"])
     except (KeyError, TypeError, ValueError) as error:

@@ -265,7 +265,7 @@ class FakeAWS:
                             f"{base}/*/POST/{path}/*/invalidate",
                             f"{base}/*/GET/{path}/*",
                         ])
-                    if self.service in {"well_architected", "transform", "security"}:
+                    if self.service in {"well_architected", "transform", "security", "finops"}:
                         resources.append(f"{base}/*/POST/internal/v1/l5/{self.service.replace('_', '-')}/schedule-admissions")
                     if self.repair_policy_fault == "wide_path":
                         resources[0] = f"arn:aws:execute-api:{region}:{ACCOUNT}:testapi/*/*/internal/*"
@@ -701,6 +701,36 @@ def test_service_rollout_only_changes_its_workers(monkeypatch, tmp_path, service
     assert changed == [prefix + "-worker", prefix + "-repair", *fake.auxiliary]
     assert fake.mapping == "Disabled" and fake.rule == "DISABLED"
     assert receipt["service"] == service
+
+
+@pytest.mark.parametrize("route", ["current", "missing", "wildcard", "foreign_service"])
+def test_finops_rollout_requires_exact_monthly_admission_scope(monkeypatch, tmp_path, route):
+    fake = FakeAWS("finops")
+
+    def observed_policy(*args):
+        result = fake(*args)
+        if args[:2] == ("iam", "get-role-policy") and args[args.index("--role-name") + 1].endswith("-repair"):
+            resources = result["PolicyDocument"]["Statement"][-1]["Resource"]
+            expected = f"arn:aws:execute-api:us-east-1:{ACCOUNT}:testapi/*/POST/internal/v1/l5/finops/schedule-admissions"
+            assert resources[-1] == expected
+            if route == "missing":
+                resources.pop()
+            elif route == "wildcard":
+                resources[-1] = expected.replace("/finops/schedule-admissions", "/*")
+            elif route == "foreign_service":
+                resources[-1] = expected.replace("/finops/", "/security/")
+        return result
+
+    result, receipt = invoke(observed_policy, monkeypatch, tmp_path, "rollout", service="finops")
+    assert result == (0 if route == "current" else 1)
+    if route == "current":
+        assert receipt["observed"]["mapping_state"] == "Disabled"
+        assert receipt["observed"]["repair_state"] == "DISABLED"
+    else:
+        assert receipt["failure_stage"] == "installed_scope"
+        assert not any(call[:2] in {("lambda", "update-function-code"), ("lambda", "invoke"),
+                                   ("lambda", "update-event-source-mapping"), ("events", "enable-rule")}
+                       for call in fake.calls)
 
 
 def test_resume_keeps_consumers_paused_if_factory_owns_another_service(monkeypatch, tmp_path):

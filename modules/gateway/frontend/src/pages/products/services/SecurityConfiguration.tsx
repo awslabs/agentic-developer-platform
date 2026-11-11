@@ -1,3 +1,4 @@
+import SecurityContinuumFields from "./SecurityContinuumFields";
 import { SecurityBadge, securityCapabilityName } from './SecurityPresentation';
 import L5OwnerConsent from './L5OwnerConsent';
 import { useCallback, useEffect, useRef, useState, useId, type FormEvent, type ReactNode } from 'react';
@@ -32,6 +33,7 @@ const failure = (error: unknown) => {
 type ScheduleRow = { triggerId: string; enabled: boolean; time: string; binding: string; sources: string[] };
 
 const scheduleCapabilities: Capability[] = ['threat_model', 'code_review'];
+const assessmentCapabilities: Capability[] = [...scheduleCapabilities, 'vulnerability_remediation'];
 const emptySchedule = (): ScheduleRow => ({ triggerId: '', enabled: false, time: '', binding: '', sources: [] });
 // Schedules are plain daily UTC cron expressions; the saved trigger identity never changes.
 const utcTimeOf = (expression?: string) => {
@@ -54,6 +56,7 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
   const [capabilities, setCapabilities] = useState<Capability[]>([]);
   const [connection, setConnection] = useState('');
   const [region, setRegion] = useState('');
+  const [continuum, setContinuum] = useState<Configuration['settings']['continuum']>();
   const [sources, setSources] = useState<string[]>([]);
   const [sourceSelectionTouched, setSourceSelectionTouched] = useState(false);
   const [overrideReason, setOverrideReason] = useState('');
@@ -134,6 +137,7 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
       const selectedConnection = current?.value.settings.connection_ref;
       setConnection(selectedConnection ? String(choices.connections.findIndex(item => referenceKey(item) === referenceKey(selectedConnection))) : '');
       setRegion(current?.value.settings.region ?? '');
+      setContinuum(current?.value.settings.continuum);
       setVisibility(current?.value.settings.visibility ?? 'only_me');
       setEnabled(current?.value.settings.enabled ?? false);
       setLimits(limitsDraft(current?.value.settings.limits));
@@ -247,6 +251,7 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
       }
       const saved = await saveSecurityConfiguration(productId, projectId, {
         capabilities, enabled, visibility,
+        ...(continuum ? { continuum } : {}),
         exclusions: previous?.exclusions ?? [],
         overrides,
         triggers,
@@ -344,13 +349,14 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
         onInvalidCapture={event => { if (event.target instanceof Element && event.target.closest('dialog')) setPanel('advanced'); }}>
         <fieldset disabled={editingLocked} className="security-setup-steps">
           <section className="security-setup-step" aria-labelledby="security-activities-title">
-            <header><span className="security-step-number">1</span><div><h3 id="security-activities-title">What do you want to check?</h3><p>Choose one or both assessments.</p></div></header>
-            <div className="security-assessment-choices">{scheduleCapabilities.map(capability => <label key={capability} className="security-assessment-choice">
+            <header><span className="security-step-number">1</span><div><h3 id="security-activities-title">What do you want to check?</h3><p>Choose the assessments for this Product.</p></div></header>
+            <div className="security-assessment-choices">{assessmentCapabilities.map(capability => <label key={capability} className="security-assessment-choice">
               <input type="checkbox" aria-label={securityCapabilityName(capability)} checked={capabilities.includes(capability)} disabled={editingLocked || !options.capabilities.includes(capability)}
                 onChange={event => setCapabilities(current => event.target.checked ? [...current, capability] : current.filter(item => item !== capability))} />
               <span><strong>{securityCapabilityName(capability)}</strong><small>{capability === 'threat_model' ? 'Find risks in your architecture. Uses a design document.' : 'Find vulnerabilities in your code. Uses a saved repository revision.'}</small>
                 {!options.capabilities.includes(capability) && <small>Not enabled for this Product.</small>}</span>
             </label>)}</div>
+            {capabilities.includes("vulnerability_remediation") && <SecurityContinuumFields value={continuum} connection={options.connections[Number(connection)]} onChange={setContinuum} />}
             <p className="security-unavailable">Pen testing · Not available yet</p>
           </section>
           <section className="security-setup-step" aria-labelledby="security-inputs-title">

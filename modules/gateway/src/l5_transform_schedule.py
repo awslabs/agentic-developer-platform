@@ -8,7 +8,7 @@ from fastapi import HTTPException
 from l5_services.adapters.transform.baseline import pinned_test_policy
 from l5_services.api.configuration import view
 from l5_services.configuration_readiness import effective_monitoring
-from l5_services.events.schedules import schedule_window_reason
+from l5_services.events.schedules import schedule_window_reason, transform_configured
 from l5_services.events.sources import _verify_transform_schedule
 from l5_services.models.binding import Binding
 from l5_services.models.configuration import Configuration, ConfigurationVersion
@@ -24,10 +24,11 @@ from src.auth.l5_schedule_scope import schedule_product_scope, schedule_worker_i
 from src.auth.l5_transform_branch_scope import OCCURRENCE, consent_for_trigger, current_occurrence
 from src.internal.l5_transform_policy import run_policy
 from src.l5_backend_transform import read_qualification
+from src.l5_readiness import profile_input_gaps
 from src.l5_service_identity import worker_id
 from src.products.l5_admission_capture import GatewayAdmissionSourceClient
 from src.products.l5_branch_sources import branch_binding_identity, current_branch_binding, resolve_branch
-from src.products.models import ProductProjectBinding
+from src.products.models import Product, ProductProjectBinding, Project
 from src.products.source_routes import service_visible_bindings, source_ref_authorized
 from src.shared.models.vault import CredentialServiceDelegation, UserCredential
 
@@ -57,7 +58,7 @@ async def current_selection(backend, receipt, *, allow_unresolved=False):
     settings = version.settings
     triggers = [item for item in settings.get("triggers", []) if item.get("trigger_id") == receipt.trigger_id]
     if (
-        version.state != "ready"
+        not transform_configured(version)
         or settings.get("enabled") is not True
         or len(triggers) != 1
         or triggers[0].get("kind") != "schedule"
@@ -141,6 +142,14 @@ async def current_selection(backend, receipt, *, allow_unresolved=False):
     )
     if relationship is None or str(relationship.relationship_revision) != configuration.relationship_revision:
         raise denied
+    # Current Product inputs must precede branch resolution and native work.
+    product = await db.get(Product, (receipt.tenant_id, receipt.product_id), populate_existing=True)
+    project = await db.get(Project, (receipt.tenant_id, receipt.project_id), populate_existing=True)
+    if product is None or project is None or product.archived_at is not None or project.archived_at is not None:
+        raise denied
+    gaps = await profile_input_gaps(db, configuration, version, "transform", {"revision": product.revision, "configuration": project.configuration})
+    if gaps:
+        raise HTTPException(409, detail={"code": gaps[0], "gaps": gaps})
     if branch:
         if not consent_for_trigger(parent.execution_scope, trigger):
             raise HTTPException(
@@ -292,7 +301,7 @@ async def schedule_authority(backend, receipt):
     native_ref = deepcopy(binding.native_resource_ref)
     record = await read_qualification(receipt.tenant_id, receipt.product_id, receipt.project_id, verified["qualified_executor_ref"])
     transform = verified["transform_settings"]
-    if record.get("provider_identity") != verified["provider_identity"]:
+    if record.get("provider_identity") != verified["provider_identity"] or record.get("definition_ref") != transform.get("definition_ref"):
         raise HTTPException(409, detail={"code": "native_unqualified"})
     policy = record.get("transform_test_policy")
     try:

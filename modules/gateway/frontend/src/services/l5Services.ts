@@ -5,19 +5,20 @@ export interface SecurityOptions {
   connections: RecordReference[];
   sources: RecordReference[];
   regions: string[];
-  capabilities: ('threat_model' | 'code_review')[];
+  capabilities: ('threat_model' | 'code_review' | 'vulnerability_remediation')[];
   unavailable_reasons: string[];
 }
 
 export interface SecuritySettings {
   limits?: SecurityLimits;
+  continuum?: { integration_ref: RecordReference; source_bucket: string };
   purpose?: string;
   classification?: string;
   profile_ref: RecordReference;
   source_refs: RecordReference[];
   connection_ref?: RecordReference;
   region?: string;
-  capabilities: ('threat_model' | 'code_review')[];
+  capabilities: ('threat_model' | 'code_review' | 'vulnerability_remediation')[];
   enabled: boolean;
   visibility: 'only_me' | 'product_team';
   exclusions: string[];
@@ -126,6 +127,9 @@ export type TransformConfiguration = Omit<SecurityConfiguration, 'settings'> & {
     transform: TransformSettings;
   };
 };
+export type TransformTrigger = SecuritySettings['triggers'][number] & {
+  goal?: TransformSettings['goal_defaults']; source_policy?: 'pinned';
+};
 export const transformPath = (productId: string, projectId: string) =>
   `/v1/products/${encodeURIComponent(productId)}/projects/${encodeURIComponent(projectId)}/services/transform`;
 export const getTransformOptions = (productId: string, projectId: string) =>
@@ -138,7 +142,8 @@ export const getTransformConfigurationVersion = (productId: string, projectId: s
   apiClient.requestWithEtag<TransformConfiguration>(`${transformPath(productId, projectId)}/configuration/versions/${revision}`);
 export const saveTransformConfiguration = (
   productId: string, projectId: string, choices: { service_id: 'transform'; capabilities: TransformOptions['capabilities'];
-    enabled: boolean; transform: TransformSettings; source_refs?: RecordReference[]; overrides?: SecuritySettings['overrides'] },
+    enabled: boolean; transform: TransformSettings; source_refs?: RecordReference[]; overrides?: SecuritySettings['overrides'];
+    triggers?: TransformTrigger[] },
   etag?: string, receipt = productReceipt(),
 ) => apiClient.requestWithEtag<TransformConfiguration>(`${transformPath(productId, projectId)}/configuration`, {
   method: 'PUT', headers: { 'Idempotency-Key': receipt, ...(etag ? { 'If-Match': etag } : { 'If-None-Match': '*' }) }, body: choices,
@@ -162,6 +167,15 @@ export interface TransformResult {
 }
 export const listTransformBindings = (productId: string, projectId: string) =>
   apiClient.get<{ items: SecurityBinding[] }>(`${transformPath(productId, projectId)}/bindings`);
+export const getTransformBinding = (productId: string, projectId: string, bindingId: string) =>
+  apiClient.requestWithEtag<SecurityBinding>(`${transformPath(productId, projectId)}/bindings/${encodeURIComponent(bindingId)}`);
+export const startTransformBindingOperation = (
+  productId: string, projectId: string, request: BindingRequest, etag?: string, receipt = productReceipt(),
+) => apiClient.requestWithEtag<SecurityBindingOperation>(`${transformPath(productId, projectId)}/binding-operations`, {
+  method: 'POST', headers: { 'Idempotency-Key': receipt, ...(etag ? { 'If-Match': etag } : {}) }, body: request,
+});
+export const getTransformBindingOperation = (productId: string, projectId: string, operationId: string) =>
+  apiClient.get<SecurityBindingOperation>(`${transformPath(productId, projectId)}/binding-operations/${encodeURIComponent(operationId)}`);
 export const listTransformRuns = (productId: string, projectId: string, cursor?: string) =>
   apiClient.get<{ items: TransformRun[]; next_cursor?: string }>(`${transformPath(productId, projectId)}/runs${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`);
 export const getTransformRun = (productId: string, projectId: string, runId: string) =>
@@ -394,6 +408,7 @@ export interface SecurityReadinessEntry {
   kind?: string;
   observation?: Record<string, unknown>;
   registration?: { [key: string]: unknown };
+  selection?: SecuritySettings['continuum'];
   native_model_ref?: RecordReference;
   candidate_id?: string;
   observed_at?: string;
@@ -404,6 +419,7 @@ export interface SecurityReadinessEntry {
 
 const readinessKindLabels: { [kind: string]: string } = {
   code_review_source_registration: 'code review source registration',
+  continuum_integration: 'Continuum vulnerability remediation integration',
   threat_model: 'threat model',
   threat_model_outcome_unknown: 'threat model outcome unknown',
   threat_model_selection_required: 'threat model selection required',
@@ -529,7 +545,10 @@ export interface SecurityNativeJobReference {
   threat_model_job_id: string;
 }
 
+export interface ContinuumPatch { patch: string; patchSha256?: string; format?: string; delivery?: { status: string } }
+export interface ContinuumArtifact { artifactId: string; artifactType: string; issue_id: string; body?: { patch?: ContinuumPatch; remediationProposal?: ContinuumPatch } }
 export interface SecurityResult {
+  continuum?: { remediation_state: string; fixed: false; artifacts: ContinuumArtifact[] };
   scope: SecurityScope;
   result_id: string;
   run_id: string;
@@ -621,6 +640,7 @@ export type FinOpsBinding = SecurityBinding;
 export type FinOpsRun = SecurityRun;
 export interface FinOpsRunInput {
   service_id: 'finops'; capability: 'cost_inquiry'; configuration_revision: number; binding_id: string;
+  sources?: RecordReference[];
   question: string; query: {
     start: string; end: string; metric: 'UnblendedCost'; granularity: 'DAILY' | 'MONTHLY';
     group_by: ('SERVICE' | 'LINKED_ACCOUNT')[]; currency: string;
@@ -730,3 +750,41 @@ export const compareWellArchitectedResults = (productId: string, projectId: stri
     { baseline_result_id: baselineId, candidate_result_id: candidateId });
 export const getWellArchitectedPublicationStatus = (productId: string, projectId: string, resultId: string) =>
   apiClient.get<WellArchitectedPublicationStatus>(`${wellArchitectedPath(productId, projectId)}/results/${encodeURIComponent(resultId)}/publication-status`);
+
+export interface SecurityRemediationReceipt {
+  state: string; fixed: boolean; idempotency_key: string; task_request: Record<string, unknown>;
+  task_id?: string; verified_revision?: string;
+  patch_upload?: { patch: string; parts: { offset: number; content_length: number; content_sha256: string }[] };
+  task_observation?: { state: string; validated_commit?: string; publication_url?: string };
+}
+export const prepareContinuumRemediation = (productId: string, projectId: string, resultId: string, artifactId: string,
+  repositoryAlias: string, acceptanceCriteria: string[], artifactIds?: string[]) => apiClient.request<SecurityRemediationReceipt>(
+  `${securityPath(productId, projectId)}/results/${encodeURIComponent(resultId)}/continuum-patches/${encodeURIComponent(artifactId)}/prepare`,
+  { method: 'POST', body: { repository_alias: repositoryAlias, acceptance_criteria: acceptanceCriteria, ...(artifactIds ? { artifact_ids: artifactIds } : {}) },
+    headers: { 'Idempotency-Key': `continuum:${resultId}:${artifactId}` } });
+export const verifyContinuumRemediation = (productId: string, projectId: string, resultId: string, artifactId: string,
+  taskId?: string, candidateResultId?: string) => apiClient.post<SecurityRemediationReceipt>(
+  `${securityPath(productId, projectId)}/results/${encodeURIComponent(resultId)}/continuum-patches/${encodeURIComponent(artifactId)}/verify`,
+  { ...(taskId ? { task_id: taskId } : {}), ...(candidateResultId ? { candidate_result_id: candidateResultId } : {}) });
+export const startContinuumRemediationTask = (receipt: SecurityRemediationReceipt) => apiClient.request<{ task_id: string }>(
+  '/v1/tasks', { method: 'POST', body: receipt.task_request, headers: { 'Idempotency-Key': receipt.idempotency_key } });
+
+export async function uploadContinuumPatchArtifacts(productId: string, projectId: string, resultId: string,
+  artifactId: string, receipt: SecurityRemediationReceipt): Promise<SecurityRemediationReceipt> {
+  if (receipt.state !== 'awaiting_artifacts') return receipt;
+  if (!receipt.patch_upload) throw new Error('Retained patch bytes are unavailable');
+  const content = new TextEncoder().encode(receipt.patch_upload.patch);
+  const artifactIds: string[] = [];
+  for (const [index, part] of receipt.patch_upload.parts.entries()) {
+    const form = new FormData();
+    form.append('metadata', JSON.stringify({ schema_version: '1.0', content_type: 'text/plain',
+      content_sha256: part.content_sha256, content_length: part.content_length, filename: `continuum-${index}.patch-part` }));
+    form.append('content', new Blob([content.slice(part.offset, part.offset + part.content_length)], { type: 'text/plain' }), `continuum-${index}.patch-part`);
+    const uploaded = await apiClient.request<{ artifact_id: string; content_sha256: string }>('/v1/task-artifacts', { method: 'POST', body: form });
+    if (uploaded.content_sha256 !== part.content_sha256) throw new Error('Patch upload digest differs');
+    artifactIds.push(uploaded.artifact_id);
+  }
+  const inputs = receipt.task_request.inputs as { repository_binding: string };
+  return prepareContinuumRemediation(productId, projectId, resultId, artifactId, inputs.repository_binding,
+    receipt.task_request.acceptance_criteria as string[], artifactIds);
+}
