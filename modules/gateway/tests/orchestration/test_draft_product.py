@@ -71,19 +71,23 @@ async def test_product_binding_preserves_security_contract_and_replays(session, 
     assert (await session.get(OrchestrationFlow, original.flow_id)).product_id == binding(original).product_id
     assert {n.id: (n.state, n.attempts) for n in await repo.list_nodes(org_id=reg.ORG_A, flow_id=original.flow_id)} == snapshot
 
-    # Product repair cannot become a backdoor for changing a machine contract.
+    # A separate operator draft preview may clarify the title after Product
+    # repair. It still writes nothing and preserves every machine contract.
     altered = LoopProposal.model_validate(raw).model_copy(update={"title": "Other edit", "product_id": binding(original).product_id})
-    with pytest.raises(revision.ProposalRejectedError, match="evaluation acceptance"):
-        await revision.preview_draft_revision(
-            session,
-            original.flow_id,
-            revision.DraftRevisionRequest(
-                proposal=altered,
-                expected_plan_version=2,
-                expected_plan_hash=result["plan_hash"],
-            ),
-            operator,
-        )
+    preview = await revision.preview_draft_revision(
+        session,
+        original.flow_id,
+        revision.DraftRevisionRequest(
+            proposal=altered,
+            expected_plan_version=2,
+            expected_plan_hash=result["plan_hash"],
+        ),
+        operator,
+    )
+    assert preview["wrote_nothing"] and not preview["execution_authorized"]
+    assert preview["proposal"]["execution_policy"] is None
+    assert {n["address"]: n.get("evaluation") for n in preview["proposal"]["nodes"]} == {n["address"]: n.get("evaluation") for n in after["nodes"]}
+    assert len((await records(session, original.flow_id))[0]) == 2
 
 
 @pytest.mark.parametrize("case", ["unknown", "archived", "foreign_tenant", "foreign_owner"])
