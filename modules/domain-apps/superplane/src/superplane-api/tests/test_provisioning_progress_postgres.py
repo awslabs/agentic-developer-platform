@@ -22,14 +22,14 @@ async def test_read_progress_scopes_journals_and_matches_only_current_claim(tmp_
             CREATE TEMP TABLE workspace_bootstrap_authority (org_id text, workspace_id text, operation_id text, claim text, observation_json text);
             CREATE TEMP TABLE workspace_bootstrap_reservations (workspace_id text, state text, identity_json text, attempt_token text);
             CREATE TEMP TABLE harness_operations (org_id text, workspace_id text, operation_id text, state text);
-            CREATE TEMP TABLE harness_operation_leases (operation_id text, expires_at timestamptz);
+            CREATE TEMP TABLE harness_operation_leases (operation_id text, expires_at timestamptz, closed_at timestamptz);
         """)
         now = datetime.now(UTC)
         await connection.execute(
             "INSERT INTO harness_operations VALUES ('org', 'workspace', 'operation', 'running')"
         )
         await connection.execute(
-            "INSERT INTO harness_operation_leases VALUES ('operation', $1)",
+            "INSERT INTO harness_operation_leases (operation_id, expires_at) VALUES ('operation', $1)",
             now + timedelta(minutes=5),
         )
         await connection.execute(
@@ -77,20 +77,36 @@ async def test_read_progress_scopes_journals_and_matches_only_current_claim(tmp_
         async def connect():
             yield connection
 
-        value = await read_progress(
-            SimpleNamespace(domain_connect=connect, operation_connect=connect),
-            SimpleNamespace(
-                org_id="org",
-                id="workspace",
-                status="Provisioning",
-                cluster_id=None,
-                provisioning_operation_id="operation",
-            ),
+        composition = SimpleNamespace(domain_connect=connect, operation_connect=connect)
+        workspace = SimpleNamespace(
+            org_id="org",
+            id="workspace",
+            status="Provisioning",
+            cluster_id=None,
+            provisioning_operation_id="operation",
         )
+        value = await read_progress(composition, workspace)
         assert value["bootstrap_attempt"] == "current"
         assert value["current_substep"] == "3.2"
         assert value["steps"][3]["substeps"][1]["completed_items"] == 3
         assert "current-synthetic-claim" not in json.dumps(value)
+
+        await connection.execute(
+            "UPDATE harness_operations SET state='unknown' WHERE operation_id='operation'"
+        )
+        await connection.execute(
+            "UPDATE harness_operation_leases SET expires_at=NULL, closed_at=$1 "
+            "WHERE operation_id='operation'",
+            now,
+        )
+        recovered = await read_progress(composition, workspace)
+        assert recovered["completed"] == 3
+        assert recovered["steps"][3]["state"] == "paused"
+        assert recovered["steps"][3]["substeps"][1]["state"] == "paused"
+        assert recovered["execution_expires_at"] is None
+        assert recovered["message"] == (
+            "Deployment is paused for recovery. Completed steps are retained."
+        )
     finally:
         await connection.close()
         server.cleanup()
