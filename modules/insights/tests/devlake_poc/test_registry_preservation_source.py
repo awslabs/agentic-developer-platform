@@ -68,6 +68,19 @@ class RegistryPreservationTests(CleanupFixture):
                          {"unchanged"})
         self.assertEqual(self.shared.cleanup_outcome(observed), "not-run")
 
+    def test_remaining_or_replaced_owned_artifact_cannot_supply_finalized_evidence(self):
+        self.artifacts.run("manual", "failure")
+        owned_tag = self.revision + "-api"
+        foreign = {"another-release": "sha256:" + "f" * 64}
+        for observed_digest in (self.digest, "sha256:" + "e" * 64):
+            self.images["api"].update({**foreign, owned_tag: observed_digest})
+            with self.subTest(observed_digest=observed_digest), self.assertRaisesRegex(
+                    ValueError, "readback|artifact|image"):
+                self.observed()
+            self.images["api"].pop(owned_tag)
+        self.assertEqual(self.observed()["states"], {"api": "absent"})
+        self.assertEqual(self.images["api"]["another-release"], foreign["another-release"])
+
     def test_lost_baseline_acknowledgement_cannot_recapture_changed_history(self):
         original = self.finalize.save
 
@@ -173,10 +186,31 @@ class RegistryPreservationTests(CleanupFixture):
         self.assertEqual(self.shared.cleanup_outcome(restored["measured"]), "fail")
 
     def test_registry_failure_reaches_pinned_closure_and_rejects_altered_outcomes(self):
-        from modules.insights.tests.devlake_poc.test_closure_campaign import ClosureReceiptTests, VERIFY, SOURCE
-
         self.artifacts.run("manual", "failure")
         self.images["api"].pop("previous-good")
+        self.assert_registry_failure_reaches_closure()
+
+    def test_copied_owned_digest_reaches_pinned_closure_as_failure(self):
+        self.artifacts.run("manual", "failure")
+        self.images["api"]["unaccounted-copy"] = self.digest
+        self.assertEqual(self.observed()["foreign_registry_tags"]["repositories"]["api"]["status"], "changed")
+        self.assert_registry_failure_reaches_closure()
+
+    def test_untagged_owned_digest_reaches_pinned_closure_as_failure(self):
+        self.artifacts.run("manual", "failure")
+        self.untagged["api"] = [self.digest]
+        observed = self.observed()
+        self.assertEqual(observed["untagged_digests"]["repositories"]["api"]["status"], "present")
+        self.assertEqual(self.shared.cleanup_outcome(observed), "fail")
+        self.assert_registry_failure_reaches_closure()
+
+    def assert_registry_failure_reaches_closure(self):
+        from modules.insights.tests.devlake_poc.test_closure_campaign import (
+            SOURCE,
+            VERIFY,
+            ClosureReceiptTests,
+        )
+
         closure = ClosureReceiptTests()
         closure.setUp()
         self.addCleanup(closure.doCleanups)

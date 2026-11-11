@@ -123,7 +123,7 @@ class SharedCleanupTests(CampaignFixture):
         self.assertEqual(cleanup["shared_state"]["definitions_status"], "unchanged")
         self.assertEqual(cleanup["shared_state"]["sequences_status"], "unchanged")
         self.assertEqual(cleanup["shared_state"]["programs_status"], "unchanged")
-        self.assertEqual(source.cleanup_outcome(cleanup), "not-run")
+        self.assertEqual(source.cleanup_outcome(cleanup), "pass")
         self.assertEqual(len(self.observations), 2)
         self.assertNotIn("private-fixture-token", json.dumps(cleanup))
         self.assertNotIn("shared_fixture", json.dumps(cleanup))
@@ -150,12 +150,12 @@ class SharedCleanupTests(CampaignFixture):
         self.assertEqual(cleanup["shared_state"]["table_coverage"], "selected-tables-only")
         self.assertEqual(source.cleanup_outcome(cleanup), "fail")
 
-    def test_catalog_coverage_does_not_promote_partial_or_complete_table_selection_to_full_cleanup(self):
+    def test_complete_table_and_owned_digest_absence_earn_cleanup_but_partial_coverage_does_not(self):
         self.run_cleanup()
         cleanup = self.observed()["observations"]["cleanup"]
         self.assertEqual(cleanup["shared_state"]["catalog_status"], "unchanged")
         self.assertEqual(cleanup["shared_state"]["table_coverage"], "all-tables-selected")
-        self.assertEqual(source.cleanup_outcome(cleanup), "not-run")
+        self.assertEqual(source.cleanup_outcome(cleanup), "pass")
         self.state["catalog"]["table_count"] = 2
         key = (self.campaign_id, self.source_revision, source.STAGE)
         baseline = json.loads(self.private.objects[key])
@@ -166,6 +166,19 @@ class SharedCleanupTests(CampaignFixture):
         self.assertEqual(cleanup["shared_state"]["catalog_status"], "unchanged")
         self.assertEqual(cleanup["shared_state"]["table_coverage"], "selected-tables-only")
         self.assertEqual(source.cleanup_outcome(cleanup), "not-run")
+
+    def test_remaining_untagged_image_or_unavailable_digest_readback_prevents_full_cleanup(self):
+        self.run_cleanup()
+        self.untagged["api"] = [self.digest]
+        measured = self.observed()["observations"]["cleanup"]
+        self.assertEqual(measured["untagged_digests"]["repositories"]["api"]["status"], "present")
+        self.assertEqual(source.cleanup_outcome(measured), "fail")
+        self.untagged["api"] = []
+        with mock.patch.object(infrastructure_source.finalize_artifacts, "untagged_inventory",
+                               side_effect=OSError("registry unavailable")):
+            measured = self.observed()["observations"]["cleanup"]
+        self.assertEqual(measured["untagged_digests"]["repositories"]["api"]["status"], "unavailable")
+        self.assertEqual(source.cleanup_outcome(measured), "not-run")
 
     def test_legacy_snapshot_cannot_gain_catalog_coverage_after_cleanup(self):
         self.run_cleanup()

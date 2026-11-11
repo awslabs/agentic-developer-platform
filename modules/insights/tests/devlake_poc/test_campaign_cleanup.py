@@ -1,6 +1,7 @@
 """Controlled sealed-campaign expiry handoff to the protected artifact finalizer."""
 
 import base64
+import copy
 import datetime
 import hashlib
 import importlib
@@ -78,6 +79,66 @@ class CampaignExpiryTests(CampaignFixture):
         self.assertEqual(self.record["finalization_requested"]["reason"], "expiry")
         self.assertEqual(self.record["artifacts"]["api"]["receipt"]["outcome"], "absent")
         self.assertEqual(self.deletions, [("api", self.revision + "-api")])
+
+    def test_failed_pilot_recovers_lost_request_and_delete_after_worker_restart(self):
+        import infrastructure_source
+        import shared_state_source
+
+        self.record["closure_state"] = "fail"
+        self.record["expires_at"] = (datetime.datetime.now(datetime.timezone.utc) +
+                                      datetime.timedelta(days=1)).isoformat()
+        self.launch["expires_at"] = self.record["expires_at"]
+        self.record["campaign"]["launch_sha256"] = hashlib.sha256(json.dumps(self.launch).encode()).hexdigest()
+        store, _ = self.store()
+        absent_plan = Path(self.temporary.name) / "unavailable-pilot.json"
+        save = self.finalize.save
+
+        def lost_request_ack(scope, previous, record):
+            save(scope, previous, record)
+            if record.get("finalization_requested") and not record.get("foreign_registry_baseline"):
+                raise OSError("request acknowledgement lost")
+
+        with mock.patch.dict(os.environ, {"GITHUB_EVENT_NAME": "workflow_dispatch",
+                                           "GITHUB_ACTOR": self.record["operator"]}), \
+                mock.patch.object(self.cleanup.source_reader, "completed_pilot",
+                                  side_effect=AssertionError("failed pilot was reread")):
+            with mock.patch.object(self.finalize, "save", side_effect=lost_request_ack), \
+                    self.assertRaisesRegex(OSError, "acknowledgement lost"):
+                self.cleanup.handoff(store, self.campaign_id, self.source_revision, absent_plan,
+                                     mode="manual", action="failure")
+            request = copy.deepcopy(self.record["finalization_requested"])
+            self.assertEqual(request["reason"], "failure")
+            self.assertEqual(self.deletions, [])
+            self.interrupted = 1
+            with self.assertRaisesRegex(ValueError, "response lost"):
+                self.cleanup.handoff(store, self.campaign_id, self.source_revision, absent_plan,
+                                     mode="manual", action="probe")
+            self.assertNotIn("finalization_complete", self.record)
+            self.assertNotIn("receipt", self.record["artifacts"]["api"])
+
+            restarted = CampaignFixture()
+            restarted.setUp()
+            self.addCleanup(restarted.doCleanups)
+            restarted.record = copy.deepcopy(self.record)
+            restarted.images = copy.deepcopy(self.images)
+            restarted.launch = copy.deepcopy(self.launch)
+            restarted.manifest = copy.deepcopy(self.manifest)
+            restarted.frozen = copy.deepcopy(self.frozen)
+            restarted.limits = copy.deepcopy(self.limits)
+            restarted.campaign_id, restarted.source_revision = self.campaign_id, self.source_revision
+            restarted_store, _ = restarted.store()
+            restarted.cleanup.handoff(restarted_store, restarted.campaign_id, restarted.source_revision,
+                                      absent_plan, mode="manual", action="probe")
+            self.assertEqual(restarted.record["finalization_requested"], request)
+            self.assertEqual(restarted.record["closure_state"], "fail")
+            self.assertEqual(restarted.deletions, [])
+            self.assertEqual(restarted.record["artifacts"]["api"]["receipt"]["outcome"], "absent")
+            measured = infrastructure_source.finalized_cleanup(
+                restarted.revision, read=restarted.finalize.get_registered,
+                inspect=restarted.artifacts.inspect_image)
+            self.assertEqual(measured["owned_inventory"]["artifacts"]["api"]["state"], "absent")
+            self.assertEqual(shared_state_source.cleanup_outcome(measured), "not-run")
+            self.assertEqual(restarted.images["api"], {"previous-good": "sha256:" + "d" * 64})
 
     def test_binding_and_source_changes_refuse_before_image_effects(self):
         store, client = self.store()

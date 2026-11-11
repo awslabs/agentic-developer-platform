@@ -160,7 +160,7 @@ def lineage(config, read=s3_document, *, include_documents=False):
 
 
 def finalized_cleanup(revision, read=finalize.get_registered, inspect=finalize_artifacts.inspect_image, optional=None,
-                      execution_request=None):
+                      execution_request=None, tool_inspect=None, tool_readers=None, tool_read=None):
     scope, _, record = read("finalizer", allow_expired=True)
     if (record.get("finalizer_revision") != revision or
             not record.get("finalization_requested") or not record.get("finalization_complete")):
@@ -195,10 +195,18 @@ def finalized_cleanup(revision, read=finalize.get_registered, inspect=finalize_a
             raise ValueError("registered artifact cleanup differs from independent ECR readback")
     result = {"scope": "registered-artifacts-only", "states": states,
               "pilot_id": scope[0], "account_id": scope[2], "region": scope[3]}
+    if record.get("tool_sources") is not None:
+        import tool_sources
+        intent = record["tool_sources"]
+        observer = tool_inspect if tool_inspect is not None else tool_sources.Kubernetes(intent).inspect
+        result["tool_sources"] = tool_sources.observe_finalized(
+            intent, record, observer, readers=tool_readers, read=tool_read)
     if "foreign_registry_baseline" in record:
         import registry_preservation_source
         result[registry_preservation_source.MEASUREMENT] = registry_preservation_source.observe(
             scope, record, datetime.now(timezone.utc), finalize_artifacts.registry_inventory)
+        result["untagged_digests"] = registry_preservation_source.untagged_digests(
+            scope, record, finalize_artifacts.untagged_inventory)
     recovery = finalize_artifacts.deletion_recovery(scope, record)
     if recovery is not None:
         result["artifact_deletion_recovery"] = recovery
@@ -227,6 +235,15 @@ def finalized_cleanup(revision, read=finalize.get_registered, inspect=finalize_a
                 receipt["intent_sha256"]: receipt.get("removal_history") for receipt in optional_receipts}}
             result["optional_removal_execution"] = optional_resource_cleanup.observe_execution(
                 store, record, optional_receipts, request=execution_request)
+    result["owned_inventory"] = {
+        "scope": "independently-read-owned-inventory",
+        "artifacts": {component: {"repository_uri": artifact["repository_uri"],
+                                  "tag": artifact["tag"], "digest": artifact["digest"],
+                                  "state": states[component]}
+                      for component, artifact in record["artifacts"].items()},
+        "optional_resources": optional_receipts or [],
+        "tool_resources": result.get("tool_sources", {}).get("owned", []),
+    }
     return result
 
 
@@ -516,6 +533,33 @@ def cleanup_criterion(manifest, measurement):
     return {**pins, "criterion_id": "S08-AC-03", "scenario_id": "SCN-03",
             "observer": "independent-cleanup-source", "evidence_ref": row["scenario_reference"],
             "outcome": shared_state_source.cleanup_outcome(cleanup),
+            "observations": {"cleanup_measurement": measurement}}
+
+
+def tool_cleanup_criterion(manifest, measurement):
+    pins = verify_campaign._pilot_pins(manifest)
+    mapping = publish.ROOT / "docs/engineering-insights/devlake-poc/delivery-flow/acceptance-mapping.json"
+    raw = mapping.read_bytes()
+    if (manifest.get("acceptance_mapping_sha256") != hashlib.sha256(raw).hexdigest() or
+            pins["source_revision"] != measurement.get("source_revision")):
+        raise ValueError("S14 cleanup source differs from accepted inventory")
+    row = verify_campaign.required_closure_criteria(json.loads(raw))["S14-AC-04"]
+    if (row.get("scenario_id") != "SCN-04" or row.get("scenario_reference") !=
+            "modules/insights/tests/devlake_poc/test_s14_tool_sources.py"):
+        raise ValueError("S14 tool cleanup source differs from frozen criterion")
+    proof = measurement.get("observations", {}).get("cleanup", {}).get("tool_sources")
+    if (measurement.get("scope") != "live-source-measurement" or
+            measurement.get("phase") != "finalized" or proof is not None and (
+                not isinstance(proof, dict) or
+                proof.get("scope") != "independent-tool-owned-absence" or proof.get("status") != "absent" or
+                not isinstance(proof.get("owned"), list) or not proof["owned"] or
+                len(set(proof["owned"])) != len(proof["owned"]) or
+                not isinstance(proof.get("unavailable_sources"), list) or
+                not isinstance(proof.get("unverified_sources"), list))):
+        raise ValueError("S14 cleanup lacks independent owned absence")
+    return {**pins, "criterion_id": "S14-AC-04", "scenario_id": "SCN-04",
+            "observer": "independent-tool-cleanup-source", "evidence_ref": row["scenario_reference"],
+            "outcome": "not-run" if proof is None or proof["unverified_sources"] else "pass",
             "observations": {"cleanup_measurement": measurement}}
 
 
@@ -909,7 +953,8 @@ def collect(config, revision, phase):
     elif phase == "s02-mode":
         observations = {"s02_mode": s02_mode_readback(config.get("s02_mode"))}
     elif phase == "finalized":
-        observations = {"cleanup": finalized_cleanup(revision, optional=config.get("optional_cleanup"))}
+        observations = {"cleanup": finalized_cleanup(revision, optional=config.get("optional_cleanup"),
+                                                    tool_readers=config.get("tool_source_readers"))}
     elif phase == "publication":
         if (not isinstance(config.get("publication"), dict) or
                 not isinstance(config["publication"].get("publisher_artifacts"), dict) or
@@ -943,6 +988,7 @@ def main(argv=None):
     parser.add_argument("--phase", required=True, choices=("active", "finalized", "publication", "s02-mode", "s02-criterion"))
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--criterion-output", type=Path)
+    parser.add_argument("--tool-criterion-output", type=Path)
     parser.add_argument("--criterion-id")
     args = parser.parse_args(argv)
     try:
@@ -951,6 +997,9 @@ def main(argv=None):
             raise ValueError("campaign manifest differs from source revision")
         if args.criterion_output and (args.phase != "finalized" or args.criterion_output == args.output):
             raise ValueError("S08 criterion requires a distinct finalized source output")
+        if args.tool_criterion_output and (args.phase != "finalized" or
+                args.tool_criterion_output in (args.output, args.criterion_output)):
+            raise ValueError("S14 criterion requires a distinct finalized source output")
         config = private_json(args.config)
         if args.phase == "s02-criterion":
             if not args.criterion_id or args.criterion_output:
@@ -965,11 +1014,15 @@ def main(argv=None):
             if args.phase == "publication":
                 result = publication_criterion(manifest, result)
         criterion = cleanup_criterion(manifest, result) if args.criterion_output else None
+        tool_criterion = tool_cleanup_criterion(manifest, result) if args.tool_criterion_output else None
         with os.fdopen(os.open(args.output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as output:
             json.dump(result, output, sort_keys=True)
         if criterion is not None:
             with os.fdopen(os.open(args.criterion_output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as output:
                 json.dump(criterion, output, sort_keys=True)
+        if tool_criterion is not None:
+            with os.fdopen(os.open(args.tool_criterion_output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as output:
+                json.dump(tool_criterion, output, sort_keys=True)
     except (ValueError, OSError, KeyError, TypeError) as error:
         print(f"FAIL infrastructure source: {error if isinstance(error, ValueError) else 'source unavailable or invalid'}",
               file=sys.stderr)

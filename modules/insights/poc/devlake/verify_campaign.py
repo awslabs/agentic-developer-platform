@@ -872,6 +872,7 @@ def _criterion_document(manifest, required, read_receipt, phase, cleanup_measure
     if read_receipt is None:
         raise ValueError(f"independent {phase} observations are required before acceptance")
     results = {}
+    reviewed = {}
     for criterion_id, row in required.items():
         reference = criteria[criterion_id]
         if (not isinstance(reference, dict) or not isinstance(reference.get("ref"), str) or
@@ -930,8 +931,21 @@ def _criterion_document(manifest, required, read_receipt, phase, cleanup_measure
                 if observation["outcome"] != shared_state_source.cleanup_outcome(
                         measured.get("observations", {}).get("cleanup", {})):
                     raise ValueError("S08 cleanup criterion differs from independent readback")
-            if observation["outcome"] == "pass":
-                raise ValueError("S08 cleanup criterion lacks full live proof")
+        if criterion_id == "S14-AC-04" and observation["observer"] == "independent-tool-cleanup-source":
+            import infrastructure_source
+            measured = observation.get("observations", {}).get("cleanup_measurement") if isinstance(
+                observation.get("observations"), dict) else None
+            if (observation["evidence_ref"] != row.get("scenario_reference") or
+                    cleanup_measurement is None or measured != cleanup_measurement or
+                    observation["outcome"] != infrastructure_source.tool_cleanup_criterion(
+                        manifest, measured)["outcome"]):
+                raise ValueError("S14 tool cleanup differs from independent readback")
+        if criterion_id in ("S08-AC-01", "S08-AC-02") and (
+                observation["observer"] == "independent-recommendation-review-source" or
+                "recommendations" in observation.get("observations", {})):
+            import recommendation_source
+            reviewed[criterion_id] = observation["observations"]["recommendations"]
+            recommendation_source.validate_receipt(observation, row, manifest, {"criteria": list(required.values())})
         if criterion_id == "S09-AC-01" and observation["observer"] != "controlled-scenario-runner":
             _s09_clean_build_receipt(observation, row)
         if criterion_id == "S09-AC-03" and (observation["observer"] == "independent-failed-build-retry-source" or
@@ -1026,11 +1040,17 @@ def _criterion_document(manifest, required, read_receipt, phase, cleanup_measure
                            observation["observer"] == "independent-normalized-collection-source")
         supplement_pass = (criterion_id == "S14-AC-05" and
                            observation["observer"] == "independent-seven-provider-supplement-source")
+        tool_cleanup_pass = (criterion_id == "S14-AC-04" and
+                             observation["observer"] == "independent-tool-cleanup-source")
+        cleanup_pass = (criterion_id == "S08-AC-03" and
+                        observation["observer"] == "independent-cleanup-source")
+        recommendation_pass = (criterion_id in ("S08-AC-01", "S08-AC-02") and
+                               observation["observer"] == "independent-recommendation-review-source")
         result_pass = (criterion_id.startswith("S06-AC-") and
                        observation["observer"] == "independent-result-projection-source")
         policy_pass = (criterion_id.startswith("S13-AC-") and
                        observation["observer"] == "independent-current-policy-source")
-        if observation["outcome"] == "pass" and not operating_pass and not recovery_pass and not profile_pass and not normalized_pass and not supplement_pass and not result_pass and not policy_pass and not (criterion_id.startswith("S02-AC-") and observation["observer"] == "independent-cell-iam-source") and criterion_id not in ("S01-AC-01", "S01-AC-03", "S09-AC-01", "S09-AC-02", "S09-AC-03", "S12-AC-01", "S12-AC-02", "S12-AC-03"):
+        if observation["outcome"] == "pass" and not operating_pass and not recovery_pass and not profile_pass and not normalized_pass and not supplement_pass and not tool_cleanup_pass and not cleanup_pass and not recommendation_pass and not result_pass and not policy_pass and not (criterion_id.startswith("S02-AC-") and observation["observer"] == "independent-cell-iam-source") and criterion_id not in ("S01-AC-01", "S01-AC-03", "S09-AC-01", "S09-AC-02", "S09-AC-03", "S12-AC-01", "S12-AC-02", "S12-AC-03"):
             raise ValueError(f"criterion {criterion_id} has no independent live pass oracle")
         if observation["outcome"] == "pass" and criterion_id == "S09-AC-02" and observation["observer"] != "independent-publication-source":
             raise ValueError("S09 publication criterion has no independent live pass oracle")
@@ -1038,6 +1058,11 @@ def _criterion_document(manifest, required, read_receipt, phase, cleanup_measure
             raise ValueError("S09 failed-build criterion has no independent live pass oracle")
         results[criterion_id] = {"outcome": observation["outcome"], "scenario_id": row["scenario_id"],
                                  "evidence_ref": observation["evidence_ref"]}
+    if reviewed:
+        if set(reviewed) != {"S08-AC-01", "S08-AC-02"} or reviewed["S08-AC-01"] != reviewed["S08-AC-02"] or any(
+                item["outcome"] != results[criterion_id]["outcome"] for criterion_id, item in
+                reviewed["S08-AC-01"]["criteria"].items()):
+            raise ValueError("reviewed recommendations differ from independently checked criterion results")
     counts = {outcome: sum(value["outcome"] == outcome for value in results.values())
               for outcome in ("pass", "fail", "skipped", "not-run")}
     summary = {"scope": "offline-evidence-evaluation", "phase": phase,
@@ -1049,9 +1074,49 @@ def _criterion_document(manifest, required, read_receipt, phase, cleanup_measure
     return summary
 
 
+def _cleanup_readback(manifest, read_receipt, source_revision):
+    """Verify the separately pinned finalized measurement in either consumer phase."""
+    reference = manifest.get("delivery_cleanup_receipt")
+    if (not isinstance(reference, dict) or not isinstance(reference.get("ref"), str) or
+            not reference["ref"] or not isinstance(reference.get("sha256"), str) or
+            read_receipt is None):
+        raise ValueError("independent S08 cleanup readback is missing")
+    try:
+        raw = read_receipt(reference["ref"])
+    except (KeyError, OSError) as error:
+        raise ValueError("independent S08 cleanup readback is missing") from error
+    if not isinstance(raw, bytes) or hashlib.sha256(raw).hexdigest() != reference["sha256"]:
+        raise ValueError("independent S08 cleanup readback differs")
+    try:
+        cleanup = json.loads(raw)
+    except (UnicodeError, json.JSONDecodeError) as error:
+        raise ValueError("independent S08 cleanup readback is invalid") from error
+    observed = cleanup.get("observations") if isinstance(cleanup, dict) else None
+    artifact_cleanup = observed.get("cleanup") if isinstance(observed, dict) else None
+    if (not isinstance(artifact_cleanup, dict) or
+            cleanup.get("scope") != "live-source-measurement" or
+            cleanup.get("phase") != "finalized" or
+            artifact_cleanup.get("scope") != "registered-artifacts-only" or
+            not isinstance(artifact_cleanup.get("states"), dict) or not artifact_cleanup["states"] or
+            any(state not in ("absent", "held") for state in artifact_cleanup["states"].values()) or
+            not isinstance(artifact_cleanup.get("pilot_id"), str) or not artifact_cleanup["pilot_id"] or
+            not isinstance(artifact_cleanup.get("account_id"), str) or not re.fullmatch(r"[0-9]{12}", artifact_cleanup["account_id"]) or
+            not isinstance(artifact_cleanup.get("region"), str) or not re.fullmatch(r"[a-z]{2}-[a-z]+-[0-9]", artifact_cleanup["region"]) or
+            cleanup.get("source_revision") != source_revision):
+        raise ValueError("independent S08 cleanup readback lacks finalized artifacts")
+    try:
+        _instant(cleanup.get("observed_at"))
+    except ValueError as error:
+        raise ValueError("independent S08 cleanup readback lacks finalized artifacts") from error
+    return cleanup
+
+
 def pilot_document(manifest, plan, read_receipt=None):
     """Evaluate exact external readbacks; this offline result is never live attestation."""
-    summary = _criterion_document(manifest, required_pilot_criteria(plan), read_receipt, "pilot")
+    cleanup = (_cleanup_readback(manifest, read_receipt, manifest.get("source_revision"))
+               if "delivery_cleanup_receipt" in manifest else None)
+    summary = _criterion_document(manifest, required_pilot_criteria(plan), read_receipt, "pilot",
+                                  cleanup_measurement=cleanup)
     from jsonschema import Draft202012Validator
     schema = json.loads(Path(__file__).with_name("campaign.schema.json").read_text())
     if not Draft202012Validator({"$defs": schema["$defs"], "$ref": "#/$defs/pilot_summary"}).is_valid(summary):
@@ -1128,38 +1193,8 @@ def closure_document(manifest, plan, read_receipt=None, native_snapshot=None, au
     if len(identities) != 3:
         raise ValueError("closure, pilot and S08 workflow attempts must be distinct")
     pilot_digest = _closure_pilot_readback(manifest, plan, read_receipt, predecessors["pilot"])
-    reference = manifest.get("delivery_cleanup_receipt")
-    if (not isinstance(reference, dict) or not isinstance(reference.get("ref"), str) or
-            not reference["ref"] or not isinstance(reference.get("sha256"), str) or
-            read_receipt is None):
-        raise ValueError("independent S08 cleanup readback is missing")
-    try:
-        raw = read_receipt(reference["ref"])
-    except (KeyError, OSError) as error:
-        raise ValueError("independent S08 cleanup readback is missing") from error
-    if not isinstance(raw, bytes) or hashlib.sha256(raw).hexdigest() != reference["sha256"]:
-        raise ValueError("independent S08 cleanup readback differs")
-    try:
-        cleanup = json.loads(raw)
-    except (UnicodeError, json.JSONDecodeError) as error:
-        raise ValueError("independent S08 cleanup readback is invalid") from error
-    observed = cleanup.get("observations") if isinstance(cleanup, dict) else None
-    artifact_cleanup = observed.get("cleanup") if isinstance(observed, dict) else None
-    if (not isinstance(artifact_cleanup, dict) or
-            cleanup.get("scope") != "live-source-measurement" or
-            cleanup.get("phase") != "finalized" or
-            artifact_cleanup.get("scope") != "registered-artifacts-only" or
-            not isinstance(artifact_cleanup.get("states"), dict) or not artifact_cleanup["states"] or
-            any(state not in ("absent", "held") for state in artifact_cleanup["states"].values()) or
-            not isinstance(artifact_cleanup.get("pilot_id"), str) or not artifact_cleanup["pilot_id"] or
-            not isinstance(artifact_cleanup.get("account_id"), str) or not re.fullmatch(r"[0-9]{12}", artifact_cleanup["account_id"]) or
-            not isinstance(artifact_cleanup.get("region"), str) or not re.fullmatch(r"[a-z]{2}-[a-z]+-[0-9]", artifact_cleanup["region"]) or
-            cleanup.get("source_revision") != predecessors["pilot"]["source_revision"]):
-        raise ValueError("independent S08 cleanup readback lacks finalized artifacts")
-    try:
-        _instant(cleanup.get("observed_at"))
-    except ValueError as error:
-        raise ValueError("independent S08 cleanup readback lacks finalized artifacts") from error
+    cleanup = _cleanup_readback(manifest, read_receipt, predecessors["pilot"]["source_revision"])
+    artifact_cleanup = cleanup["observations"]["cleanup"]
     if not isinstance(manifest.get("criteria"), dict) or set(manifest["criteria"]) != set(required):
         raise ValueError("closure evidence inventory differs from original criteria")
     evaluated = _criterion_document(manifest, required, read_receipt, "closure", cleanup_measurement=cleanup)

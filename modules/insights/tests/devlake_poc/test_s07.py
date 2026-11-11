@@ -3357,7 +3357,9 @@ class InfrastructureSourceTests(unittest.TestCase):
                     collect.assert_not_called()
 
     def test_cleanup_is_read_only_and_rejects_missing_or_incomplete_terminal_state(self):
-        artifact = {"state": "cleaned", "receipt": {"outcome": "absent"}, "digest": "sha256:" + "b" * 64}
+        artifact = {"state": "cleaned", "receipt": {"outcome": "absent"}, "digest": "sha256:" + "b" * 64,
+                    "repository_uri": "123456789012.dkr.ecr.us-east-1.amazonaws.com/devlake-poc/api",
+                    "tag": self.revision + "-api"}
         record = {"finalizer_revision": self.revision, "finalization_requested": {"reason": "failure"},
                   "finalization_complete": {"at": "2026-11-01T00:00:00Z"}, "artifacts": {"api": artifact}}
         def read(role, allow_expired=False):
@@ -3366,7 +3368,12 @@ class InfrastructureSourceTests(unittest.TestCase):
         self.assertEqual(self.module.finalized_cleanup(self.revision, read, lambda *args: None),
                          {"scope": "registered-artifacts-only", "states": {"api": "absent"},
                           "pilot_id": "devlake-" + self.revision,
-                          "account_id": "123456789012", "region": "us-east-1"})
+                          "account_id": "123456789012", "region": "us-east-1",
+                          "owned_inventory": {"scope": "independently-read-owned-inventory",
+                                              "artifacts": {"api": {"repository_uri": artifact["repository_uri"],
+                                                                    "tag": artifact["tag"], "digest": artifact["digest"],
+                                                                    "state": "absent"}},
+                                              "optional_resources": [], "tool_resources": []}})
         for change in (lambda item: item.pop("finalization_complete"),
                        lambda item: item.update(optional_resources={"worker": "pending"}),
                        lambda item: item["artifacts"]["api"].update(state="accepted")):

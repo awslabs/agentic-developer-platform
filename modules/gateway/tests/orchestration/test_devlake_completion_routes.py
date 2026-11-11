@@ -573,6 +573,77 @@ async def test_service_completion_requires_exact_opt_in_accepted_plan(binding, m
 
 
 @pytest.mark.asyncio
+async def test_release_successor_targets_follow_accepted_dependency_and_body_revision(binding, monkeypatch):
+    node, plan, _, _, _, _, session = binding
+    source = Path(__file__).resolve().parents[4] / "docs/engineering-insights/devlake-poc/delivery-flow/proposal.authored.json"
+    proposal = json.loads(source.read_text())
+    proposal["org_id"] = "tenant"
+    release = next(row for row in proposal["nodes"] if row["address"].endswith("/release-and-qualify"))
+    pilot = next(row for row in proposal["nodes"] if row["address"].endswith("/pilot-evidence"))
+    closure = next(row for row in proposal["nodes"] if row["address"].endswith("/closure-evidence"))
+    previous = release["address"]
+    release["address"] = previous.replace("release-and-qualify", "release-and-qualify-successor")
+    for edge in proposal["edges"]:
+        for field in ("from_address", "to_address"):
+            if edge[field] == previous:
+                edge[field] = release["address"]
+    for row in (release, pilot):
+        row["requirement_revision"] = "d" * 64
+    proposal["post_verdict_completion"] = {
+        "kind": "devlake_post_verdict_issue_completion",
+        "closure_address": closure["address"],
+        "targets": [
+            {
+                "address": row["address"],
+                "repository": row["repository_identity"],
+                "provider_repository_id": row["provider_repository_id"],
+                "issue_number": int(row["issue_ref"]),
+                "requirement_revision": row["requirement_revision"],
+            }
+            for row in (release, pilot)
+        ],
+    }
+    accepted = LoopProposal.model_validate(proposal)
+    plan.plan_document = proposal
+    plan.plan_hash = accepted_plan_hash(accepted)
+    plan.accepted_by_decision_id = "approved"
+    plan.superseded_at = None
+    specification = completion.accepted_evaluation.return_value[1]
+    monkeypatch.setattr(routes, "accepted_evaluation", AsyncMock(return_value=(plan, specification, closure["address"])))
+    targets = await routes.accepted_completion_targets(session, node, plan.plan_hash, require_service=True)
+    assert {target["issue_number"] for target in targets} == {8894, 9111}
+    assert all(target["requirement_revision"] == "d" * 64 for target in targets)
+    assert all(target["accepted_plan_revision"] != plan.plan_hash for target in targets)
+    for fault in ("missing-edge", "wrong-revision", "stale-body", "unrelated-issue", "arbitrary-target", "foreign-repository"):
+        altered = copy.deepcopy(proposal)
+        if fault == "missing-edge":
+            altered["edges"] = [
+                edge for edge in altered["edges"] if not (edge["from_address"] == release["address"] and edge["to_address"] == pilot["address"])
+            ]
+        elif fault == "wrong-revision":
+            altered["post_verdict_completion"]["targets"][0]["requirement_revision"] = "e" * 64
+        elif fault == "stale-body":
+            next(row for row in altered["nodes"] if row["address"] == release["address"])["requirement_revision"] = "e" * 64
+        elif fault == "unrelated-issue":
+            altered["post_verdict_completion"]["targets"][0]["issue_number"] = 9730
+        elif fault == "arbitrary-target":
+            altered["post_verdict_completion"]["targets"][0]["address"] = previous
+        else:
+            altered["nodes"] = [row for row in altered["nodes"] if row["address"] != release["address"]] + [
+                {**release, "repository_identity": "foreign/repo"}
+            ]
+        with pytest.raises(ValueError, match="post-verdict"):
+            LoopProposal.model_validate(altered)
+        plan.plan_document = altered
+        with pytest.raises(ValueError):
+            await routes.accepted_completion_targets(session, node, plan.plan_hash, require_service=True)
+    plan.plan_document = proposal
+    plan.superseded_at = "superseded"
+    with pytest.raises(ValueError, match="plan has changed"):
+        await routes.accepted_completion_targets(session, node, plan.plan_hash, require_service=True)
+
+
+@pytest.mark.asyncio
 async def test_protected_preview_checks_native_ledger_and_original_44_with_scoped_transport(binding, monkeypatch, tmp_path):
     node, plan, selected, _, receipt, decision, session = binding
     mapping_path = Path(__file__).resolve().parents[4] / "docs/engineering-insights/devlake-poc/delivery-flow/acceptance-mapping.json"

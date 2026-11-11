@@ -308,6 +308,24 @@ def approved_reader(manifest, plan, bindings, request=_github, *, phase="pilot")
                             "job": "observe",
                             "artifact": "devlake-infrastructure-S08-AC-03-{run_id}-{run_attempt}"}):
                     raise ValueError("S08 cleanup criterion requires a dedicated finalized source artifact")
+                if "S14-AC-04" in matching and document.get("observer") == "independent-tool-cleanup-source" and (
+                        len(matching) != 1 or
+                        {key: value for key, value in bindings["S14-AC-04"].items()
+                         if key != "dispatch_revision"} != {
+                            "workflow": ".github/workflows/devlake-poc-infrastructure-source.yml",
+                            "job": "observe", "artifact": "devlake-infrastructure-S14-AC-04-{run_id}-{run_attempt}"}):
+                    raise ValueError("S14 tool cleanup requires a dedicated finalized source artifact")
+                if any(criterion_id in ("S08-AC-01", "S08-AC-02") for criterion_id in matching) and (
+                        document.get("observer") == "independent-recommendation-review-source" or
+                        "recommendations" in document["observations"]):
+                    criterion_id = matching[0]
+                    if (len(matching) != 1 or criterion_id not in ("S08-AC-01", "S08-AC-02") or
+                            {key: value for key, value in bindings[criterion_id].items()
+                             if key != "dispatch_revision"} != {
+                                "workflow": ".github/workflows/devlake-poc-native-source.yml",
+                                "job": "observe", "artifact": "devlake-criterion-" + criterion_id +
+                                "-{run_id}-{run_attempt}"}):
+                        raise ValueError("S08 recommendations require a dedicated native source artifact")
                 if "S07-AC-01" in matching and document.get("observer") == "independent-operating-criterion-source" and (
                         {key: value for key, value in bindings["S07-AC-01"].items() if key != "dispatch_revision"} != {
                             "workflow": ".github/workflows/devlake-poc-operating-source.yml", "job": "observe",

@@ -30,6 +30,11 @@ def registry_inventory(scope, component):
                         "--repository-name", "devlake-poc/" + component, "--filter", "tagStatus=TAGGED")
 
 
+def untagged_inventory(scope, component):
+    return finalize.aws(scope[6], "ecr", "list-images", "--region", scope[3], "--registry-id", scope[2],
+                        "--repository-name", "devlake-poc/" + component, "--filter", "tagStatus=UNTAGGED")
+
+
 def inspect_image(scope, component, artifact):
     _, _, account, region, _, _, label = scope
     repository = "devlake-poc/" + component

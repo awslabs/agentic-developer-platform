@@ -586,6 +586,11 @@ def main(argv=None):
                 result = result_criterion_source.observe_projection(manifest, row, config.get("result_projection"))
             elif args.criterion_id.startswith("S13-AC-"):
                 result = result_criterion_source.observe_policy(manifest, row, config.get("current_policy"))
+            elif args.criterion_id in ("S08-AC-01", "S08-AC-02"):
+                import recommendation_source
+                result = next(item for item in recommendation_source.observe(
+                    manifest, plan, config.get("recommendations"))
+                    if item["criterion_id"] == args.criterion_id)
             else:
                 raise ValueError("protected criterion source is unavailable")
         else:

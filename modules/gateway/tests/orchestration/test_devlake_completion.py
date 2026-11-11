@@ -36,7 +36,7 @@ def binding(monkeypatch):
         state="passed",
         attempts=3,
     )
-    plan = SimpleNamespace(plan_hash="a" * 64, version=2)
+    plan = SimpleNamespace(plan_hash="a" * 64, version=2, plan_document=proposal)
     workflow = {
         **selected,
         "criterion_id": "closure.workflow",
@@ -76,7 +76,7 @@ def binding(monkeypatch):
     monkeypatch.setattr(
         completion,
         "accepted_evaluation",
-        AsyncMock(return_value=(plan, spec, "closure")),
+        AsyncMock(return_value=(plan, spec, closure["address"])),
     )
     monkeypatch.setattr(
         completion,
@@ -114,6 +114,59 @@ async def test_read_machine_verdict_requires_exact_current_receipt(binding):
         "receipt_sha256": hashlib.sha256(canonical(receipt).encode()).hexdigest(),
     }
     assert "orchestration_decisions.org_id =" in str(session.scalar.call_args.args[0])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "fault",
+    [
+        None,
+        "missing-supplement",
+        "missing-closure-criterion",
+        "wrong-pointer",
+        "wrong-value",
+        "wrong-original",
+        "wrong-authority",
+        "failed-s14",
+        "extra-predicate",
+    ],
+)
+async def test_current_native_contract_checks_s14_and_all_legacy_predicates(binding, fault):
+    node, plan, selected, _, receipt, decision, session = binding
+    closure = next(item for item in plan.plan_document["nodes"] if item["address"].endswith("/closure-evidence"))
+    new_ids = [f"S14-AC-{number:02}" for number in range(1, 6)] + ["EC-11"]
+    closure["criteria"].extend(new_ids)
+    predicates = closure["evaluation"]["workflows"][0]["artifacts"][0]["predicates"]
+    predicates.extend({"criterion_id": key, "pointer": f"/criteria/{key}/outcome", "operation": "equals", "expected": "pass"} for key in new_ids)
+    if fault == "missing-supplement":
+        predicates.pop()
+    elif fault == "missing-closure-criterion":
+        closure["criteria"].pop()
+    elif fault == "wrong-pointer":
+        predicates[-1]["pointer"] = "/criteria/EC-10/outcome"
+    elif fault == "wrong-value":
+        predicates[-1]["expected"] = "not-run"
+    elif fault == "wrong-original":
+        predicates[0]["pointer"] = "/criteria/S08-AC-02/outcome"
+    elif fault == "wrong-authority":
+        next(item for item in predicates if item["criterion_id"] == "closure.authority_snapshot_valid")["expected"] = False
+    elif fault == "extra-predicate":
+        predicates.append({"criterion_id": "unrelated", "pointer": "/status", "operation": "equals", "expected": "pass"})
+    specification = native_specification(closure["evaluation"])
+    completion.accepted_evaluation.return_value = (plan, specification, closure["address"])
+    approval, _, policy = completion.accepted_contract.return_value
+    completion.accepted_contract.return_value = (approval, specification, policy)
+    receipt["specification_hash"] = hashlib.sha256(canonical(specification.model_dump(mode="json")).encode()).hexdigest()
+    receipt["workflows"][0]["criteria"].extend({"criterion_id": key, "passed": True} for key in new_ids)
+    if fault == "failed-s14":
+        receipt["workflows"][0]["criteria"][-2]["passed"] = False
+    decision.reason = json.dumps({"action": "repository_evaluation", "receipt": receipt})
+    if fault is None:
+        result = await completion.read_machine_verdict(session, node, decision_id="decision", plan_hash=plan.plan_hash, selected=selected)
+        assert result["status"] == "passed"
+    else:
+        with pytest.raises(ValueError, match="native closure criteria|native predicates|closure predicates|protected closure verdict"):
+            await completion.read_machine_verdict(session, node, decision_id="decision", plan_hash=plan.plan_hash, selected=selected)
 
 
 @pytest.mark.asyncio

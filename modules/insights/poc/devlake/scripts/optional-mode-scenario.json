@@ -13,11 +13,11 @@
     "collection_installer": "99f4c2c3b91edf1980c28e3c48e8e2719ec98c9e29449fe18f69df539e659c57",
     "connector_installer": "9c7f7f69a5fe223bb230d41a94486ba77066aa46f2434904b1291ad8c9d03fff",
     "intent_ledger": "e81dde64824371accffa580225509c01f1da8eae041be11a6b1f30201e5778d9",
-    "artifact_finalizer": "8c0189388c781054c71cae67e2e70f4c73dca3c8a35fa26c533c0f1f933fd9d2",
+    "artifact_finalizer": "1cab20d96405b1230863053d040df29dc0840c9dbeb8056a2afca77fd2a790a0",
     "ordinary_deploy": "f250025e0ff756400c44814eacc75546d5deea9ad662b434c956d81a826305fb",
     "mode_tests": "1549f204316cbe9f90073be5c69513a869529760bdbca0880f919e9ab95f37be",
     "intent_tests": "c7ebb478024005fb2275ac81a4f660d8a240664f52fc3806f5ba5716dd288f75",
-    "artifact_tests": "372326495bbc77e62a7f8595760e39d91c7bd479f5b2afe2fb5409369186dbb5",
+    "artifact_tests": "5fd0c24a068692e32c5ec58b5e014773d2f0bd8fb990e5031bb61ce921cff565",
     "finalizer_fixture": "a840dc65557e3293c29427c9667b3fb0244960253f9d07ca09a0a120a4904d1b",
     "ordinary_tests": "148c43d2aa3ad652bcc42722a634b89cb797d43fd28ab9020a9472691e4337f0"
   },

@@ -541,11 +541,83 @@ def cleanup_outcome(cleanup):
     import retained_read_source
     import disabled_mode_source
     import optional_resource_cleanup
+    import optional_retention
     import registry_preservation_source
 
     finalize_artifacts.validate_recovery_measurement(cleanup)
     finalizer_execution.validate_measurement(cleanup)
     optional_resource_cleanup.validate_recovery_measurement(cleanup)
+    inventory = cleanup.get("owned_inventory")
+    if inventory is not None:
+        artifacts = inventory.get("artifacts") if isinstance(inventory, dict) else None
+        optional = inventory.get("optional_resources") if isinstance(inventory, dict) else None
+        tools = inventory.get("tool_resources") if isinstance(inventory, dict) else None
+        tool_proof = cleanup.get("tool_sources")
+        expected_tools = tool_proof.get("owned", []) if isinstance(tool_proof, dict) else []
+        optional_proof = cleanup.get("optional_owned_resources")
+        retained = any(isinstance(item, dict) and item.get("outcome") == "retained" for item in optional) if isinstance(optional, list) else False
+        if (not isinstance(inventory, dict) or
+                set(inventory) != {"scope", "artifacts", "optional_resources", "tool_resources"} or
+                inventory["scope"] != "independently-read-owned-inventory" or
+                not isinstance(artifacts, dict) or not artifacts or
+                set(artifacts) != set(cleanup.get("states", {})) or
+                any(not isinstance(item, dict) or set(item) != {"repository_uri", "tag", "digest", "state"} or
+                    not all(isinstance(item[key], str) and item[key] for key in item) or
+                    item["state"] != cleanup["states"][component]
+                    for component, item in artifacts.items()) or
+                not isinstance(optional, list) or
+                (optional_proof is None and bool(optional)) or
+                (optional_proof is not None and (
+                    not isinstance(optional_proof, dict) or len(optional) != optional_proof.get("count") or
+                    digest(optional) != optional_proof.get("receipts_sha256") or
+                    optional_proof.get("scope") != ("independent-owned-resource-disposition" if retained else
+                                                     "independent-owned-resource-absence") or
+                    optional_proof.get("remaining_cost") != ("shared database cost unverified" if retained else None))) or
+                any(not isinstance(item, dict) or
+                    not isinstance(item.get("resources"), dict) or not item["resources"] or
+                    item.get("outcome") not in ("absent", "retained") or
+                    not isinstance(item.get("intent_sha256"), str) or
+                    not DIGEST.fullmatch(item["intent_sha256"])
+                    for item in optional) or
+                any(item.get("outcome") == "retained" and (
+                    not isinstance(item.get("retention"), dict) or
+                    not isinstance(item["retention"].get("policy"), dict) or
+                    item["retention"]["policy"].get("remaining_cost") != optional_retention.COST or
+                    item["retention"]["policy"].get("intent_sha256") != item.get("intent_sha256") or
+                    item["retention"]["policy"].get("namespace") != item.get("resources", {}).get("kubernetes_namespace") or
+                    not isinstance(item["retention"].get("acceptance"), dict) or
+                    set(item["retention"]["acceptance"]) != {
+                        "document_sha256", "accepted_plan_hash", "accepted_plan_version", "flow_id_sha256",
+                        "accepted_decision_sha256", "requirement_revision", "accepted_at", "record_sha256"} or
+                    type(item["retention"]["acceptance"].get("accepted_plan_version")) is not int or
+                    item["retention"]["acceptance"]["accepted_plan_version"] < 1 or
+                    any(not isinstance(value, str) or not DIGEST.fullmatch(value)
+                        for key, value in item["retention"]["acceptance"].items()
+                        if key not in ("accepted_at", "accepted_plan_version")))
+                    for item in optional if isinstance(item, dict)) or
+                not isinstance(tools, list) or tools != expected_tools):
+            raise ValueError("owned cleanup inventory differs from independent readback")
+
+    untagged = registry_preservation_source.untagged_outcome(cleanup)
     outcomes = (shared_outcome(cleanup), retained_read_source.cleanup_outcome(cleanup),
-                disabled_mode_source.cleanup_outcome(cleanup), registry_preservation_source.outcome(cleanup))
-    return "fail" if "fail" in outcomes else "not-run"
+                disabled_mode_source.cleanup_outcome(cleanup), registry_preservation_source.outcome(cleanup), untagged)
+    if "fail" in outcomes:
+        return "fail"
+    shared = cleanup.get(KEY, {})
+    if (inventory is None or not isinstance(shared, dict) or shared.get("status") != "unchanged" or
+            shared.get("table_coverage") != "all-tables-selected" or
+            any(shared.get(field) != "unchanged" for field in (
+                "authorization_status", "definitions_status", "sequences_status", "catalog_status", "programs_status")) or
+            untagged != "pass" or registry_preservation_source.MEASUREMENT not in cleanup or
+            any(row["status"] != "unchanged" for row in cleanup[registry_preservation_source.MEASUREMENT]["repositories"].values()) or
+            any(state != "absent" for state in cleanup["states"].values()) or
+            any(item["outcome"] != "absent" for item in inventory["optional_resources"]) or
+            ("finalizer_execution" in cleanup and cleanup["finalizer_execution"]["status"] != "complete") or
+            ("optional_removal_execution" in cleanup and cleanup["optional_removal_execution"]["status"] != "complete") or
+            ("retained_reads" in cleanup and cleanup["retained_reads"]["status"] != "verified") or
+            ("disabled_mode" in cleanup and any(cleanup["disabled_mode"][phase]["status"] != "disabled"
+                                                   for phase in ("before", "after"))) or
+            ("tool_sources" in cleanup and (cleanup["tool_sources"].get("status") != "absent" or
+                                           cleanup["tool_sources"].get("unverified_sources")))):
+        return "not-run"
+    return "pass"

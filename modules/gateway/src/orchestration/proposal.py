@@ -681,8 +681,8 @@ class LoopProposal(BaseModel):
             or runner.get("repository_id") != closure.provider_repository_id
         ):
             raise ValueError("post-verdict operation needs the accepted machine closure evaluation")
-        prefix = completion.closure_address[: -len(suffix)]
-        expected = {prefix + "/w02-pilot/release-and-qualify": "story", prefix + "/w02-pilot/pilot-evidence": "eval"}
+        release, pilot = self.completion_issue_nodes(completion.closure_address)
+        expected = {release.address: "story", pilot.address: "eval"}
         if {target.address for target in completion.targets} != set(expected):
             raise ValueError("post-verdict operation must bind the two accepted issues")
         for target in completion.targets:
@@ -699,6 +699,48 @@ class LoopProposal(BaseModel):
             ):
                 raise ValueError("post-verdict target differs from accepted issue and body revision")
         return self
+
+    def completion_issue_nodes(self, closure_address):
+        suffix = "/w03-closure/closure-evidence"
+        if not closure_address.endswith(suffix):
+            raise ValueError("post-verdict operation must name the closure evaluation")
+        prefix = closure_address[: -len(suffix)]
+        nodes = {node.address: node for node in self.nodes}
+        closure = nodes.get(closure_address)
+        pilot = nodes.get(prefix + "/w02-pilot/pilot-evidence")
+        pilot_evaluation = pilot.evaluation if pilot is not None and isinstance(pilot.evaluation, dict) else {}
+        pilot_runner = pilot_evaluation.get("runner")
+        s08 = prefix + "/w03-closure/s08"
+        finalizer = prefix + "/w03-closure/finalize"
+        edges = {(edge.from_address, edge.to_address) for edge in self.edges}
+        releases = [
+            node
+            for node in self.nodes
+            if node.address.startswith(prefix + "/w02-pilot/")
+            and node.kind == "story"
+            and node.operational_release_binding is not None
+            and pilot is not None
+            and (node.address, pilot.address) in edges
+        ]
+        if (
+            closure is None
+            or pilot is None
+            or pilot.kind != "eval"
+            or len(releases) != 1
+            or pilot_evaluation.get("acceptance_mode") != "machine"
+            or pilot_evaluation.get("evidence_schema") != "repository-evaluation/v1"
+            or not isinstance(pilot_runner, dict)
+            or pilot_runner.get("repository") != closure.repository_identity
+            or pilot_runner.get("repository_id") != closure.provider_repository_id
+            or releases[0].operational_release_binding.repository != closure.repository_identity
+            or (pilot.address, s08) not in edges
+            or (s08, closure_address) not in edges
+            or (finalizer, closure_address) not in edges
+            or any(nodes.get(address) is None or nodes[address].kind != "story" for address in (s08, finalizer))
+            or any(not node.issue_ref or not node.issue_ref.isdecimal() or int(node.issue_ref) < 1 for node in (pilot, *releases))
+        ):
+            raise ValueError("post-verdict release and pilot must follow accepted same-flow dependencies")
+        return releases[0], pilot
 
     @model_validator(mode="after")
     def _tracker_addresses(self):

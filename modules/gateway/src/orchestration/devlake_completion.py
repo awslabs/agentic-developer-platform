@@ -13,6 +13,23 @@ from .repository_evaluation import receipt_model
 from .repository_evaluation_contract import canonical
 from .repository_evaluation_diagnostics import ACTOR
 
+BASE_OUTCOMES = {f"S08-AC-{number:02}" for number in range(1, 4)} | {f"EC-{number:02}" for number in range(1, 11)}
+SUPPLEMENT_OUTCOMES = {f"S14-AC-{number:02}" for number in range(1, 6)} | {"EC-11"}
+REQUIRED_FIELDS = {
+    "closure.phase": ("phase", "closure"),
+    "closure.independent_verification": ("independent_verification", "confirmed"),
+    "closure.required_failed": ("required_failed", 0),
+    "closure.required_skipped": ("required_skipped", 0),
+    "closure.required_not_run": ("required_not_run", 0),
+    "closure.unresolved_operations": ("unresolved_operations", []),
+    "closure.authority_snapshot_valid": ("authority_snapshot_valid", True),
+    "closure.requirements_snapshot_matches": ("requirements_snapshot_matches", True),
+    "closure.human_interventions": ("human_interventions", 0),
+    "closure.disposition": ("cleanup_status", "confirmed"),
+    "closure.decisions": ("decision_authority", "accepted-rubric-delegated-review"),
+    "closure.business-adoption": ("business_adoption_authorized", False),
+}
+
 
 async def read_machine_verdict(session, node, *, decision_id, plan_hash, selected, verify_artifact=None):
     if node.kind != "eval" or node.state != "passed" or node.attempts < 1:
@@ -20,7 +37,7 @@ async def read_machine_verdict(session, node, *, decision_id, plan_hash, selecte
     accepted = await accepted_evaluation(session, node)
     if accepted is None:
         raise ValueError("accepted closure evaluation is unavailable")
-    plan, specification, _ = accepted
+    plan, specification, address = accepted
     if (
         plan.plan_hash != plan_hash
         or specification.evidence_schema != "repository-evaluation/v1"
@@ -36,10 +53,34 @@ async def read_machine_verdict(session, node, *, decision_id, plan_hash, selecte
         or len(accepted_workflow.artifacts) != 1
     ):
         raise ValueError("accepted closure workflow differs")
-    accepted_ids = [
-        predicate.criterion_id for workflow in specification.workflows for artifact in workflow.artifacts for predicate in artifact.predicates
-    ]
-    if len(accepted_ids) != 25 or len(set(accepted_ids)) != 25:
+    document = plan.plan_document
+    if not isinstance(document, dict) or not isinstance(document.get("nodes"), list):
+        raise ValueError("accepted native closure node differs")
+    closure_nodes = [row for row in document["nodes"] if isinstance(row, dict) and row.get("address") == address]
+    if len(closure_nodes) != 1 or closure_nodes[0].get("kind") != "eval":
+        raise ValueError("accepted native closure node differs")
+    closure_criteria = closure_nodes[0].get("criteria")
+    if not isinstance(closure_criteria, list) or any(not isinstance(key, str) for key in closure_criteria):
+        raise ValueError("accepted native closure criteria differ")
+    outcomes = BASE_OUTCOMES | (SUPPLEMENT_OUTCOMES if set(closure_criteria) == BASE_OUTCOMES | SUPPLEMENT_OUTCOMES else set())
+    if len(closure_criteria) != len(outcomes) or set(closure_criteria) != outcomes:
+        raise ValueError("accepted native closure criteria differ")
+    expected = {key: (f"/criteria/{key}/outcome", "pass") for key in outcomes}
+    expected.update({key: ("/" + field, value) for key, (field, value) in REQUIRED_FIELDS.items()})
+    predicates = accepted_workflow.artifacts[0].predicates
+    accepted_ids = [predicate.criterion_id for predicate in predicates]
+    if (
+        len(accepted_ids) != len(expected)
+        or set(accepted_ids) != set(expected)
+        or not accepted_workflow.artifacts[0].bind_workflow_provenance
+        or any(
+            predicate.operation != "equals"
+            or predicate.pointer != expected[predicate.criterion_id][0]
+            or type(predicate.expected) is not type(expected[predicate.criterion_id][1])
+            or predicate.expected != expected[predicate.criterion_id][1]
+            for predicate in predicates
+        )
+    ):
         raise ValueError("accepted native closure predicates differ")
     approval = await accepted_contract(session, node=node, plan=plan)
     inputs, _ = await evaluation_inputs(session, org_id=node.org_id, flow_id=node.flow_id)

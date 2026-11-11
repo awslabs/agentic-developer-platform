@@ -83,7 +83,7 @@ class ClosureWrite(ClosurePreview):
 
 
 async def verified_original_inventory(provider, binding, selected, artifact):
-    """Re-read the exact native artifact; a 25-predicate verdict cannot stand for the original 44."""
+    """Re-read the exact native artifact; selected predicates cannot replace the original criterion inventory."""
     artifact_id = artifact.artifact_id
     name = f"devlake-closure-{selected['run_id']}-{selected['run_attempt']}"
     metadata = (await provider.request(binding, "GET", f"/repos/{binding.repo}/actions/artifacts/{artifact_id}")).json()
@@ -142,27 +142,21 @@ async def accepted_completion_targets(session, node, plan_hash, *, require_servi
         raise ValueError("accepted completion plan is unavailable")
     plan, specification, address = accepted
     suffix = "/w03-closure/closure-evidence"
-    if (
-        plan.plan_hash != plan_hash
-        or plan.superseded_at is not None
-        or not address.endswith(suffix)
-        or not plan.accepted_by_decision_id
-        or accepted_plan_hash(LoopProposal.model_validate(plan.plan_document)) != plan.plan_hash
-    ):
+    if plan.plan_hash != plan_hash or plan.superseded_at is not None or not address.endswith(suffix) or not plan.accepted_by_decision_id:
+        raise ValueError("accepted completion plan has changed")
+    proposal = LoopProposal.model_validate(plan.plan_document)
+    if accepted_plan_hash(proposal) != plan.plan_hash:
         raise ValueError("accepted completion plan has changed")
     if require_service:
-        completion = LoopProposal.model_validate(plan.plan_document).post_verdict_completion
+        completion = proposal.post_verdict_completion
         if completion is None or completion.closure_address != address:
             raise ValueError("post-verdict service operation is not accepted")
         authorized = {
             (target.address, target.repository, target.provider_repository_id, target.issue_number, target.requirement_revision)
             for target in completion.targets
         }
-    prefix = address[: -len(suffix)]
-    expected = {
-        prefix + "/w02-pilot/release-and-qualify": "story",
-        prefix + "/w02-pilot/pilot-evidence": "eval",
-    }
+    release, pilot = proposal.completion_issue_nodes(address)
+    expected = {release.address: "story", pilot.address: "eval"}
     nodes = (plan.plan_document or {}).get("nodes")
     if not isinstance(nodes, list) or len(nodes) > 200:
         raise ValueError("accepted completion issue inventory is unavailable")

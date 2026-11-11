@@ -682,6 +682,8 @@ class OptionalResourceCampaignTests(campaign_tests.CampaignFixture):
                 {"campaign_store": self.config, "campaign_sources": source_path},
                 execution_request=native_read if execution else None)
             self.assertEqual(observed["optional_owned_resources"]["count"], 1)
+            self.assertEqual(observed["owned_inventory"]["optional_resources"], self.record["optional_cleanup"])
+            self.assertEqual(observed["owned_inventory"]["artifacts"]["api"]["state"], "absent")
             histories = observed["optional_removal_recovery"]["histories"]
             self.assertEqual(len(histories), 1)
             self.assertEqual(next(iter(histories.values())), self.record["optional_cleanup"][0]["removal_history"])

@@ -64,16 +64,26 @@ def plan(config, record, capacity, now=None):
     if not all(("Deployment", "s14-" + tool, namespace) in seen for tool in TOOLS):
         raise ValueError("all three owned tools require pinned deployments")
     bindings = config.get("bindings")
-    if not isinstance(bindings, dict) or set(bindings) != set(TOOLS + EXTERNAL) or any(
-            value is not None and (not isinstance(value, dict) or
-                                   set(value) != ({"scope_id", "reader_ref", "consent_ref", "bootstrap_ref"}
-                                                  if provider in TOOLS else
-                                                  ({"scope_id", "reader_ref", "consent_ref", "owner_ref"}
-                                                   if provider == "gitlab" else
-                                                   {"scope_id", "reader_ref", "consent_ref"})) or
-                                   any(not isinstance(field, str) or not field for field in value.values()))
-            for provider, value in bindings.items()):
+    if not isinstance(bindings, dict) or set(bindings) != set(TOOLS + EXTERNAL):
         raise ValueError("external source requires a selected scope, reader and consent")
+    for provider, binding in bindings.items():
+        if binding is None:
+            continue
+        fields = {"scope_id", "reader_ref", "consent_ref"}
+        if provider in TOOLS:
+            fields.add("bootstrap_ref")
+        elif provider == "gitlab":
+            fields.add("owner_ref")
+        if (not isinstance(binding, dict) or
+                set(binding) not in (fields, fields | ({"preservation"} if provider in EXTERNAL else set())) or
+                any(not isinstance(binding[field], str) or not binding[field] for field in fields)):
+            raise ValueError("external source requires a selected scope, reader and consent")
+        if "preservation" in binding:
+            preservation = binding["preservation"]
+            if (not isinstance(preservation, dict) or set(preservation) != {"url", "namespace", "response_sha256"} or
+                    any(not isinstance(value, str) or not value for value in preservation.values()) or
+                    not re.fullmatch(r"[a-f0-9]{64}", preservation["response_sha256"])):
+                raise ValueError("external preservation requires a pinned native baseline")
     return {"pilot_id": record["pilot_id"], "revision": record["finalizer_revision"],
             "expires_at": record["expires_at"], "operator": record["operator"],
             "account": record["account"], "region": record["region"],
@@ -314,6 +324,64 @@ def cleanup(intent, inspect, delete, save, empty):
 
 def complete(intent):
     return set(intent["receipts"]) == {identity(intent, item) for item in intent["resources"]}
+
+
+def preserved_source(provider, binding, readers, read):
+    import provider_profile_source
+
+    preservation = binding.get("preservation")
+    access = readers.get(binding["reader_ref"])
+    if preservation is None or not isinstance(access, dict):
+        return None
+    hosts = access.get("allowed_hosts")
+    if (not isinstance(hosts, list) or not hosts or
+            any(not isinstance(host, str) or not host for host in hosts)):
+        return None
+    try:
+        url, authorization = preservation["url"], access.get("authorization")
+        provider_profile_source.validate_access(url, authorization, hosts)
+        query = ({"body": {"query": "query { team(id: " + json.dumps(binding["scope_id"]) + ") { id name } }"}}
+                 if provider == "linear" else {})
+        document, digest = (read or provider_profile_source.read_json)(url, authorization, hosts, **query)
+        native_id, name = provider_profile_source.upstream_identity(provider, document)
+        if (str(native_id) != binding["scope_id"] or not isinstance(name, str) or not name or
+                not provider_profile_source.upstream_namespace(provider, document, preservation["namespace"]) or
+                digest != preservation["response_sha256"]):
+            return None
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
+    return {"status": "preserved", "response_sha256": digest}
+
+
+def observe_finalized(intent, record, inspect, readers=None, read=None):
+    if record.get("tool_sources") != intent:
+        raise ValueError("tool source ledger changed")
+    validate(intent, record)
+    if not record.get("finalization_complete") or not complete(intent):
+        raise ValueError("tool source finalization is incomplete")
+    for resource in intent["resources"]:
+        if inspect(resource) is not None:
+            raise ValueError("owned tool resource remains after finalization")
+    if readers is not None and not isinstance(readers, dict):
+        raise ValueError("tool source readers must be explicitly selected")
+    verified = {}
+    unverified = []
+    for provider, binding in intent["bindings"].items():
+        if binding is None:
+            continue
+        proof = ({"status": "absent"} if provider in TOOLS else
+                 preserved_source(provider, binding, readers or {}, read))
+        if proof is None:
+            unverified.append(provider)
+        else:
+            verified[provider] = {**proof, "binding_sha256": hashlib.sha256(json.dumps(
+                binding, sort_keys=True, separators=(",", ":")).encode()).hexdigest()}
+    return {"scope": "independent-tool-owned-absence", "status": "absent",
+            "owned": sorted(intent["receipts"]),
+            "verified_sources": verified,
+            "unavailable_sources": sorted(provider for provider, binding in intent["bindings"].items()
+                                          if binding is None),
+            "unverified_sources": sorted(unverified)}
 
 
 def finalize_owned():

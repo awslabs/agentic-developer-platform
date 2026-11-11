@@ -1,0 +1,550 @@
+{
+  "version": 2,
+  "issue": 9730,
+  "updated_at": "2026-11-11T17:16:01.284Z",
+  "node_address": "devlake-poc-8887/epic-8887/w02-pilot/closure-evidence-integration",
+  "flow_id": "77273271-7f72-4388-a118-366d2c154cc5",
+  "scope_hash": "e0388177923d906cee4c8c7dc90518dc223d5d161f2fbc0215e42d7c202badf4",
+  "plan": [
+    {
+      "id": "closure",
+      "title": "Evaluate recommendations and provider evidence in closure",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "cleanup",
+      "title": "Require independent evidence before declaring cleanup complete",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c2",
+        "AC-01-t2"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "native",
+      "title": "Bind native completion to the current accepted contract",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c3",
+        "AC-01-c-wire",
+        "AC-01-t3"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "refusal",
+      "title": "Refuse false closure without losing the cleanup path",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "AC-02-t4"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "handoff",
+      "title": "Preserve the full acceptance mapping and publish verified code",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "provider-disposition",
+      "title": "Let verified provider cleanup reach closure without accepting unresolved evidence",
+      "status": "done",
+      "taskIds": [
+        "F1-c1",
+        "F1-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "ci-format",
+      "title": "Pass the required Gateway lint check without changing behavior",
+      "status": "done",
+      "taskIds": [
+        "CI-lint-c1",
+        "CI-lint-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "ci-inventory",
+      "title": "Keep readiness expectations aligned with implemented cleanup paths",
+      "status": "done",
+      "taskIds": [
+        "CI-inventory-t1"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect recommendation and S14 provider evidence to the closure campaign",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Inherited completion at 124d1414a and d3e4d31d5 preserved; unchanged in this repair.",
+      "planStep": {
+        "id": "closure",
+        "title": "Evaluate recommendations and provider evidence in closure"
+      },
+      "commits": [
+        "124d141",
+        "d3e4d31"
+      ],
+      "started_at": "2026-11-11T12:20:40.703Z",
+      "finished_at": "2026-11-11T12:33:11.481Z",
+      "run_id": "orch:71ed824c-f96c-5359-9097-c8d8ffe766f1",
+      "attempt": 1,
+      "checkpoint_note": "Inherited completion at 124d1414a and d3e4d31d5 preserved; unchanged in this repair."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run controlled S08 and S14 source/consumer scenario tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Prior 86-pass, three-skip result preserved. This repair additionally verified the protected-reader S14 pilot regression.",
+      "planStep": {
+        "id": "closure",
+        "title": "Evaluate recommendations and provider evidence in closure"
+      },
+      "started_at": "2026-11-11T12:33:11.481Z",
+      "finished_at": "2026-11-11T12:33:11.481Z",
+      "run_id": "orch:71ed824c-f96c-5359-9097-c8d8ffe766f1",
+      "attempt": 1,
+      "checkpoint_note": "Prior 86-pass, three-skip result preserved. This repair additionally verified the protected-reader S14 pilot regression."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Verify complete owned inventory and independent cleanup absence through finalization",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Inherited completion at 055009a9a preserved; unchanged.",
+      "planStep": {
+        "id": "cleanup",
+        "title": "Require independent evidence before declaring cleanup complete"
+      },
+      "commits": [
+        "055009a"
+      ],
+      "started_at": "2026-11-11T12:33:11.481Z",
+      "finished_at": "2026-11-11T12:39:59.788Z",
+      "run_id": "orch:71ed824c-f96c-5359-9097-c8d8ffe766f1",
+      "attempt": 1,
+      "checkpoint_note": "Inherited completion at 055009a9a preserved; unchanged."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run controlled closure and cleanup entry-point tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [],
+      "note": "Inherited completion and prior closure/cleanup evidence preserved; full suites were not rerun for this expectation-only correction.",
+      "planStep": {
+        "id": "cleanup",
+        "title": "Require independent evidence before declaring cleanup complete"
+      },
+      "started_at": "2026-11-11T12:39:59.788Z",
+      "finished_at": "2026-11-11T12:39:59.788Z",
+      "run_id": "orch:71ed824c-f96c-5359-9097-c8d8ffe766f1",
+      "attempt": 1,
+      "checkpoint_note": "Inherited completion and prior closure/cleanup evidence preserved; full suites were not rerun for this expectation-only correction."
+    },
+    {
+      "id": "AC-01-c3",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Validate the exact accepted native predicate contract and evidence",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Inherited implementation at faa698c36 and formatting repair preserved; unchanged.",
+      "planStep": {
+        "id": "native",
+        "title": "Bind native completion to the current accepted contract"
+      },
+      "commits": [
+        "faa698c"
+      ],
+      "started_at": "2026-11-11T12:39:59.788Z",
+      "finished_at": "2026-11-11T12:46:43.306Z",
+      "run_id": "orch:71ed824c-f96c-5359-9097-c8d8ffe766f1",
+      "attempt": 1,
+      "checkpoint_note": "Inherited implementation at faa698c36 and formatting repair preserved; unchanged."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Resolve release targets from accepted plan relationships across proposal and completion",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Inherited implementation at faa698c36 preserved; unchanged.",
+      "planStep": {
+        "id": "native",
+        "title": "Bind native completion to the current accepted contract"
+      },
+      "commits": [
+        "faa698c"
+      ],
+      "started_at": "2026-11-11T12:46:43.306Z",
+      "finished_at": "2026-11-11T12:46:43.306Z",
+      "run_id": "orch:71ed824c-f96c-5359-9097-c8d8ffe766f1",
+      "attempt": 1,
+      "checkpoint_note": "Inherited implementation at faa698c36 preserved; unchanged."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run accepted legacy/successor proposal and native completion tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c3",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Prior 160-test Gateway result preserved as inherited evidence; not rerun in this repair.",
+      "planStep": {
+        "id": "native",
+        "title": "Bind native completion to the current accepted contract"
+      },
+      "started_at": "2026-11-11T12:46:43.306Z",
+      "finished_at": "2026-11-11T12:46:43.306Z",
+      "run_id": "orch:71ed824c-f96c-5359-9097-c8d8ffe766f1",
+      "attempt": 1,
+      "checkpoint_note": "Prior 160-test Gateway result preserved as inherited evidence; not rerun in this repair."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Leave closure incomplete on failed evidence while keeping cleanup reachable",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Inherited completion at d9294fb55 and c362ea1fd preserved; unchanged.",
+      "planStep": {
+        "id": "refusal",
+        "title": "Refuse false closure without losing the cleanup path"
+      },
+      "commits": [
+        "d9294fb"
+      ],
+      "started_at": "2026-11-11T12:46:43.306Z",
+      "finished_at": "2026-11-11T12:52:30.442Z",
+      "run_id": "orch:71ed824c-f96c-5359-9097-c8d8ffe766f1",
+      "attempt": 1,
+      "checkpoint_note": "Inherited completion at d9294fb55 and c362ea1fd preserved; unchanged."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject remaining resources and replaced or foreign ownership in controlled transports",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Inherited completion and prior ownership-refusal results preserved; not rerun in this repair.",
+      "planStep": {
+        "id": "refusal",
+        "title": "Refuse false closure without losing the cleanup path"
+      },
+      "commits": [
+        "d9294fb"
+      ],
+      "started_at": "2026-11-11T12:52:30.442Z",
+      "finished_at": "2026-11-11T12:52:30.442Z",
+      "run_id": "orch:71ed824c-f96c-5359-9097-c8d8ffe766f1",
+      "attempt": 1,
+      "checkpoint_note": "Inherited completion and prior ownership-refusal results preserved; not rerun in this repair."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject unapproved retention and unaccounted copies or cost in closure tests",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Inherited completion and prior closure results preserved, including their three PostgreSQL-dependent skips.",
+      "planStep": {
+        "id": "refusal",
+        "title": "Refuse false closure without losing the cleanup path"
+      },
+      "commits": [
+        "c362ea1"
+      ],
+      "started_at": "2026-11-11T12:52:30.442Z",
+      "finished_at": "2026-11-11T12:55:44.431Z",
+      "run_id": "orch:71ed824c-f96c-5359-9097-c8d8ffe766f1",
+      "attempt": 1,
+      "checkpoint_note": "Inherited completion and prior closure results preserved, including their three PostgreSQL-dependent skips."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Prove failed pilot, interrupted cleanup and acknowledgement loss remain recoverable",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Inherited completion and prior 114-test S09 result preserved; not rerun for this unrelated test-expectation correction.",
+      "planStep": {
+        "id": "refusal",
+        "title": "Refuse false closure without losing the cleanup path"
+      },
+      "commits": [
+        "2db84d9"
+      ],
+      "started_at": "2026-11-11T12:55:44.431Z",
+      "finished_at": "2026-11-11T12:57:56.841Z",
+      "run_id": "orch:71ed824c-f96c-5359-9097-c8d8ffe766f1",
+      "attempt": 1,
+      "checkpoint_note": "Inherited completion and prior 114-test S09 result preserved; not rerun for this unrelated test-expectation correction."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject missing recommendations and stale or unrelated completion targets",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Inherited completion preserved; Gateway completion-target tests were not rerun.",
+      "planStep": {
+        "id": "refusal",
+        "title": "Refuse false closure without losing the cleanup path"
+      },
+      "commits": [
+        "a678ea1"
+      ],
+      "started_at": "2026-11-11T12:57:56.841Z",
+      "finished_at": "2026-11-11T12:59:58.742Z",
+      "run_id": "orch:71ed824c-f96c-5359-9097-c8d8ffe766f1",
+      "attempt": 1,
+      "checkpoint_note": "Inherited completion preserved; Gateway completion-target tests were not rerun."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Reconcile all original and S14 predicates without claiming live acceptance",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/criterion_inventory.py",
+        "modules/insights/poc/devlake/shared_state_source.py",
+        "modules/insights/poc/devlake/registry_preservation_source.py"
+      ],
+      "note": "Inherited implementation preserved. The inventory preservation test passed again; all 49 criteria and unrelated missing-evidence states remain intact.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Preserve the full acceptance mapping and publish verified code"
+      },
+      "commits": [
+        "46e10da"
+      ],
+      "started_at": "2026-11-11T12:59:58.742Z",
+      "finished_at": "2026-11-11T13:23:49.529Z",
+      "run_id": "orch:71ed824c-f96c-5359-9097-c8d8ffe766f1",
+      "attempt": 1,
+      "checkpoint_note": "Inherited implementation preserved. The inventory preservation test passed again; all 49 criteria and unrelated missing-evidence states remain intact."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run inventory mapping, required POC/provider/Gateway suites and public-doc check if needed",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/insights/poc/devlake/scripts/optional-mode-scenario.json",
+        "modules/insights/poc/devlake/scripts/restart-scenario.json"
+      ],
+      "note": "Inherited completion and limits preserved. This repair passed 47 operating-batch tests, the protected-reader pilot regression and the inventory preservation test. Full required CI remains controller-owned; Gateway/provider/public-doc checks were not rerun.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Preserve the full acceptance mapping and publish verified code"
+      },
+      "commits": [
+        "047a64a",
+        "46e10da"
+      ],
+      "started_at": "2026-11-11T13:23:49.529Z",
+      "finished_at": "2026-11-11T13:23:49.529Z",
+      "run_id": "orch:71ed824c-f96c-5359-9097-c8d8ffe766f1",
+      "attempt": 1,
+      "checkpoint_note": "Inherited completion and limits preserved. This repair passed 47 operating-batch tests, the protected-reader pilot regression and the inventory preservation test. Full required CI remains controller-owned; Gateway/provider/public-doc checks were not rerun."
+    },
+    {
+      "id": "F1-c1",
+      "kind": "code",
+      "criterion": "AC-01, AC-02",
+      "title": "Resolve configured provider cleanup from authoritative disposition evidence",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/tool_sources.py",
+        "modules/insights/poc/devlake/infrastructure_source.py",
+        "modules/insights/poc/devlake/tool-source-operations.md"
+      ],
+      "note": "Inherited repair at 854e4ba6f3ac9c9b23a3861569991955a73f6915 preserved; unchanged.",
+      "planStep": {
+        "id": "provider-disposition",
+        "title": "Let verified provider cleanup reach closure without accepting unresolved evidence"
+      },
+      "started_at": "2026-11-11T13:50:37.668Z",
+      "finished_at": "2026-11-11T13:50:37.668Z",
+      "run_id": "cc319c4f-67f5-5cbb-886d-d4e0ae4d9b21",
+      "attempt": 1,
+      "checkpoint_note": "Inherited repair at 854e4ba6f3ac9c9b23a3861569991955a73f6915 preserved; unchanged."
+    },
+    {
+      "id": "F1-t1",
+      "kind": "test",
+      "criterion": "AC-01, AC-02",
+      "title": "Verify configured-provider success and refusal through finalization and closure",
+      "status": "done",
+      "covers": [
+        "F1-c1"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s14_tool_sources.py",
+        "modules/insights/tests/devlake_poc/test_closure_campaign.py"
+      ],
+      "note": "Inherited completion preserved. The protected-reader pilot regression passed again, verifying matching cleanup evidence and refusal of invalid evidence without claiming overall pilot acceptance.",
+      "planStep": {
+        "id": "provider-disposition",
+        "title": "Let verified provider cleanup reach closure without accepting unresolved evidence"
+      },
+      "started_at": "2026-11-11T13:50:37.668Z",
+      "finished_at": "2026-11-11T13:50:37.668Z",
+      "run_id": "cc319c4f-67f5-5cbb-886d-d4e0ae4d9b21",
+      "attempt": 1,
+      "checkpoint_note": "Inherited completion preserved. The protected-reader pilot regression passed again, verifying matching cleanup evidence and refusal of invalid evidence without claiming overall pilot acceptance."
+    },
+    {
+      "id": "CI-lint-c1",
+      "kind": "code",
+      "criterion": "Required Gateway CI",
+      "title": "Correct formatting rejected by the required Gateway lint check",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/devlake_completion.py",
+        "modules/gateway/src/orchestration/devlake_completion_service.py",
+        "modules/gateway/src/orchestration/proposal.py",
+        "modules/gateway/tests/orchestration/test_devlake_completion.py",
+        "modules/gateway/tests/orchestration/test_devlake_completion_routes.py"
+      ],
+      "note": "Inherited formatting repair at 66e834e23cb50a3d4a6c7df03adcae894ae217b6 preserved; unchanged.",
+      "planStep": {
+        "id": "ci-format",
+        "title": "Pass the required Gateway lint check without changing behavior"
+      },
+      "started_at": "2026-11-11T13:57:46.230Z",
+      "finished_at": "2026-11-11T13:57:46.230Z",
+      "run_id": "cc319c4f-67f5-5cbb-886d-d4e0ae4d9b21",
+      "attempt": 1,
+      "checkpoint_note": "Inherited formatting repair at 66e834e23cb50a3d4a6c7df03adcae894ae217b6 preserved; unchanged."
+    },
+    {
+      "id": "CI-lint-t1",
+      "kind": "test",
+      "criterion": "Required Gateway CI",
+      "title": "Verify the exact lint step and affected completion/proposal behavior",
+      "status": "done",
+      "covers": [
+        "CI-lint-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_devlake_completion.py",
+        "modules/gateway/tests/orchestration/test_devlake_completion_routes.py",
+        "modules/gateway/tests/orchestration/test_devlake_completion_pass.py",
+        "modules/gateway/tests/orchestration/test_proposal.py"
+      ],
+      "note": "Prior Ruff and 160-test results preserved as inherited evidence; not rerun. Current patch passes git diff --check.",
+      "planStep": {
+        "id": "ci-format",
+        "title": "Pass the required Gateway lint check without changing behavior"
+      },
+      "started_at": "2026-11-11T13:57:46.230Z",
+      "finished_at": "2026-11-11T13:57:46.230Z",
+      "run_id": "cc319c4f-67f5-5cbb-886d-d4e0ae4d9b21",
+      "attempt": 1,
+      "checkpoint_note": "Prior Ruff and 160-test results preserved as inherited evidence; not rerun. Current patch passes git diff --check."
+    },
+    {
+      "id": "CI-inventory-t1",
+      "kind": "test",
+      "criterion": "AC-03; required contracts and collection-contracts CI",
+      "title": "Correct stale operating-batch inventory expectations and verify protected-reader behavior",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_operating_batch_source.py"
+      ],
+      "note": "Reproduced the exact current-head assertion failure. Updated only missing counts and the implemented criterion set. All 47 operating-batch tests, the existing protected-reader pilot regression and the inventory preservation test passed without skips. Repair is local and uncommitted for controller publication.",
+      "planStep": {
+        "id": "ci-inventory",
+        "title": "Keep readiness expectations aligned with implemented cleanup paths"
+      },
+      "started_at": "2026-11-11T17:16:01.284Z",
+      "finished_at": "2026-11-11T17:16:01.284Z",
+      "run_id": "401c365f-0d55-53a6-a361-ce8cc462cbdc",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced the exact current-head assertion failure. Updated only missing counts and the implemented criterion set. All 47 operating-batch tests, the existing protected-reader pilot regression and the inventory preservation test passed without skips. Repair is local and uncommitted for controller publication."
+    }
+  ]
+}

@@ -164,6 +164,23 @@ S12_POLICY_CONTRACT = {
     "artifact_reader": "modules/insights/poc/devlake/source_reader.py",
 }
 
+S08_RECOMMENDATION_CONTRACT = {
+    "source_workflow": ".github/workflows/devlake-poc-native-source.yml",
+    "source_producer": "modules/insights/poc/devlake/native_source.py",
+    "review_oracle": "modules/insights/poc/devlake/recommendation_source.py",
+    "artifact_reader": "modules/insights/poc/devlake/source_reader.py",
+    "closure_consumer": "modules/insights/poc/devlake/verify_campaign.py",
+}
+
+S14_CLEANUP_CONTRACT = {
+    "source_workflow": ".github/workflows/devlake-poc-infrastructure-source.yml",
+    "source_producer": "modules/insights/poc/devlake/infrastructure_source.py",
+    "tool_observer": "modules/insights/poc/devlake/tool_sources.py",
+    "artifact_reader": "modules/insights/poc/devlake/source_reader.py",
+    "pilot_consumer": "modules/insights/poc/devlake/verify_campaign.py",
+    "closure_consumer": "modules/insights/poc/devlake/verify_campaign.py",
+}
+
 S08_CLEANUP_CONTRACT = {
     "source_workflow": ".github/workflows/devlake-poc-infrastructure-source.yml",
     "artifact_observer": "modules/insights/poc/devlake/infrastructure_source.py",
@@ -178,6 +195,7 @@ S08_CLEANUP_CONTRACT = {
     "retention_definition": "modules/insights/poc/devlake/evaluation_contract.py",
     "shared_data_observer": "modules/insights/poc/devlake/shared_state_source.py",
     "registry_preservation_observer": "modules/insights/poc/devlake/registry_preservation_source.py",
+    "owned_untagged_digest_observer": "modules/insights/poc/devlake/registry_preservation_source.py",
     "retained_read_observer": "modules/insights/poc/devlake/retained_read_source.py",
     "disabled_mode_observer": "modules/insights/poc/devlake/disabled_mode_source.py",
 }
@@ -247,6 +265,9 @@ def inventory(mapping, revision, digest):
         protected_current_policy = story == "S13"
         two_provider_execution = row["criterion_id"] == "S10-AC-01"
         protected_profile = row["criterion_id"] in ("S14-AC-01", "S14-AC-05")
+        protected_recommendation = row["criterion_id"] in ("S08-AC-01", "S08-AC-02")
+        protected_cleanup = row["criterion_id"] == "S08-AC-03"
+        protected_tool_cleanup = row["criterion_id"] == "S14-AC-04"
         protected_cell = story == "S02"
         if protected_cell and (row.get("scenario_kind") != "automatic-e2e" or
                                row.get("issue") != 8889 or reference !=
@@ -300,7 +321,8 @@ def inventory(mapping, revision, digest):
                 "offline_consumer": "verify_campaign.pilot_document"
                 if story != "S08"
                 else "verify_campaign.closure_document",
-                "pilot_consumer": (S02_CELL_CONTRACT["pilot_consumer"] if protected_cell else
+                "pilot_consumer": (S14_CLEANUP_CONTRACT["pilot_consumer"] if protected_tool_cleanup else
+                                   S02_CELL_CONTRACT["pilot_consumer"] if protected_cell else
                                    COLLECTION_CONTRACT["pilot_consumer"] if original_collection or normalized_provider else
                                    definition_contract["pilot_consumer"] if protected_definition else
                                    S06_RESULT_CONTRACT["pilot_consumer"] if protected_result else
@@ -313,7 +335,10 @@ def inventory(mapping, revision, digest):
                                    S09_RETRY_CONTRACT["pilot_consumer"] if protected_retry else
                                    S09_PUBLICATION_CONTRACT["pilot_consumer"] if protected_publication else
                                    S12_POLICY_CONTRACT["consumer"] if protected_policy else None),
-                "live_producer": (S02_CELL_CONTRACT["source_workflow"] if protected_cell else
+                "live_producer": (S08_RECOMMENDATION_CONTRACT["source_workflow"] if protected_recommendation else
+                                  S08_CLEANUP_CONTRACT["source_workflow"] if protected_cleanup else
+                                  S14_CLEANUP_CONTRACT["source_workflow"] if protected_tool_cleanup else
+                                  S02_CELL_CONTRACT["source_workflow"] if protected_cell else
                                   COLLECTION_CONTRACT["source_workflow"] if normalized_provider else
                                   definition_contract["source_workflow"] if protected_definition else
                                   S06_RESULT_CONTRACT["source_workflow"] if protected_result else
@@ -328,7 +353,10 @@ def inventory(mapping, revision, digest):
                                   S12_POLICY_CONTRACT["source_workflow"] if protected_policy else None),
                 # S02 readers supply partial observations; the complete original
                 # criterion oracles are still missing and must block readiness.
-                "independent_live_oracle": (None if protected_cell else
+                "independent_live_oracle": (S08_RECOMMENDATION_CONTRACT["review_oracle"] if protected_recommendation else
+                                            S08_CLEANUP_CONTRACT["shared_data_observer"] if protected_cleanup else
+                                            S14_CLEANUP_CONTRACT["source_producer"] if protected_tool_cleanup else
+                                            None if protected_cell else
                                             COLLECTION_CONTRACT["source_producer"] if normalized_provider else
                                             definition_contract["definition_oracle"] if protected_definition else
                                             S06_RESULT_CONTRACT["result_oracle"] if protected_result else
@@ -340,7 +368,10 @@ def inventory(mapping, revision, digest):
                                             S09_RETRY_CONTRACT["build_entrypoint"] if protected_retry else
                                             S09_PUBLICATION_CONTRACT["image_inspector"] if protected_publication else
                                             S12_POLICY_CONTRACT["policy_oracle"] if protected_policy else None),
-                "closure_consumer": (S02_CELL_CONTRACT["closure_consumer"] if protected_cell else
+                "closure_consumer": (S08_RECOMMENDATION_CONTRACT["closure_consumer"] if protected_recommendation else
+                                     S08_CLEANUP_CONTRACT["closure_consumer"] if protected_cleanup else
+                                     S14_CLEANUP_CONTRACT["closure_consumer"] if protected_tool_cleanup else
+                                     S02_CELL_CONTRACT["closure_consumer"] if protected_cell else
                                      COLLECTION_CONTRACT["closure_consumer"] if original_collection or normalized_provider else
                                      definition_contract["pilot_consumer"] if protected_definition else
                                      S06_RESULT_CONTRACT["closure_consumer"] if protected_result else
@@ -371,7 +402,9 @@ def inventory(mapping, revision, digest):
                     S09_RETRY_CONTRACT if protected_retry else
                     S09_PUBLICATION_CONTRACT if protected_publication else
                     S12_POLICY_CONTRACT if protected_policy else
-                    S08_CLEANUP_CONTRACT if row["criterion_id"] == "S08-AC-03" else None
+                    S08_RECOMMENDATION_CONTRACT if protected_recommendation else
+                    S14_CLEANUP_CONTRACT if protected_tool_cleanup else
+                    S08_CLEANUP_CONTRACT if protected_cleanup else None
                 ),
             }
         )
@@ -491,7 +524,9 @@ def pinned_inventory(repository=REPOSITORY, run=subprocess.run):
                             ("protected result projection", S06_RESULT_CONTRACT),
                             ("protected current source policy", S13_POLICY_CONTRACT),
                             ("controlled normalized collection", COLLECTION_CONTRACT),
-                            ("controlled S02", S02_CELL_CONTRACT)):
+                            ("controlled S02", S02_CELL_CONTRACT),
+                            ("controlled recommendations", S08_RECOMMENDATION_CONTRACT),
+                            ("controlled tool cleanup", S14_CLEANUP_CONTRACT)):
         for path in contract.values():
             try:
                 local = (repository / path).read_bytes()

@@ -23,6 +23,7 @@ class CleanupFixture(FinalizerFixture):
         self.addCleanup(replacement.stop)
         self.images = {"api": {self.revision + "-api": self.digest,
                                "previous-good": "sha256:" + "d" * 64}, "worker": {}}
+        self.untagged = {"api": [], "worker": []}
         self.deletions = []
         self.interrupted = 0
         self.denied = 0
@@ -45,6 +46,8 @@ class CleanupFixture(FinalizerFixture):
             return {"images": [{"registryId": self.account, "repositoryName": "devlake-poc/" + component,
                                 "imageId": {"imageTag": tag, "imageDigest": images[tag]}}], "failures": []}
         if operation == "list-images":
+            if "tagStatus=UNTAGGED" in arguments:
+                return {"imageIds": [{"imageDigest": value} for value in self.untagged[component]]}
             inventory = [{"imageTag": name, "imageDigest": digest} for name, digest in images.items()]
             if self.wrong_inventory and tag in images:
                 inventory = [{"imageTag": name, "imageDigest": "sha256:" + "e" * 64 if name == tag else digest}

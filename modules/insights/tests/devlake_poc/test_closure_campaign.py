@@ -1151,6 +1151,231 @@ class ClosureReceiptTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "accepted inventory"):
             infrastructure_source.cleanup_criterion(self.manifest, cleanup)
 
+    def test_independent_s14_tool_absence_reaches_closure_without_earning_other_criteria(self):
+        import infrastructure_source
+
+        self.manifest["acceptance_mapping_sha256"] = hashlib.sha256(
+            (SOURCE.parents[4] / "docs/engineering-insights/devlake-poc/delivery-flow/acceptance-mapping.json").read_bytes()
+        ).hexdigest()
+        cleanup = json.loads(self.by_artifact["4999"])
+        self.assertEqual(infrastructure_source.tool_cleanup_criterion(
+            self.manifest, cleanup)["outcome"], "not-run")
+        cleanup["observations"]["cleanup"]["tool_sources"] = {
+            "scope": "independent-tool-owned-absence", "status": "absent",
+            "owned": ["Deployment/s14-fixture/s14-jenkins"], "unavailable_sources": ["gitlab"],
+            "unverified_sources": []}
+        raw = json.dumps(cleanup, sort_keys=True).encode()
+        self.by_artifact["4999"] = raw
+        self.manifest["delivery_cleanup_receipt"]["sha256"] = hashlib.sha256(raw).hexdigest()
+        self.manifest["criteria"]["S14-AC-04"]["ref"] = "4997"
+        self.bindings["S14-AC-04"] = self.binding(
+            "devlake-infrastructure-S14-AC-04-{run_id}-{run_attempt}")
+
+        def replace(receipt):
+            observed = json.dumps(receipt, sort_keys=True).encode()
+            self.by_artifact["4997"] = observed
+            self.manifest["criteria"]["S14-AC-04"]["sha256"] = hashlib.sha256(observed).hexdigest()
+
+        criterion = infrastructure_source.tool_cleanup_criterion(self.manifest, cleanup)
+        unverified = copy.deepcopy(cleanup)
+        unverified["observations"]["cleanup"]["tool_sources"]["unverified_sources"] = ["gitlab"]
+        self.assertEqual(infrastructure_source.tool_cleanup_criterion(
+            self.manifest, unverified)["outcome"], "not-run")
+        replace(criterion)
+        receipt = VERIFY.closure_document(self.manifest, self.plan, self.reader())
+        self.assertEqual(receipt["criteria"]["S14-AC-04"]["outcome"], "pass")
+        self.assertEqual((receipt["status"], receipt["required_passed"]), ("incomplete", 1))
+        replace({**criterion, "observations": {"cleanup_measurement": {
+            **cleanup, "observed_at": "2026-11-03T00:00:00+00:00"}}})
+        with self.assertRaisesRegex(ValueError, "S14 tool cleanup differs"):
+            VERIFY.closure_document(self.manifest, self.plan, self.reader())
+        replace(criterion)
+        self.bindings["S14-AC-04"] = self.binding("unrelated-{run_id}-{run_attempt}")
+        with self.assertRaisesRegex(ValueError, "dedicated finalized source artifact"):
+            VERIFY.closure_document(self.manifest, self.plan, self.reader())
+
+    def test_s14_pilot_requires_matching_protected_cleanup_readback(self):
+        import infrastructure_source
+
+        self.manifest["acceptance_mapping_sha256"] = hashlib.sha256(
+            (SOURCE.parents[4] / "docs/engineering-insights/devlake-poc/delivery-flow/acceptance-mapping.json").read_bytes()
+        ).hexdigest()
+        self.manifest["criteria"] = {key: value for key, value in self.manifest["criteria"].items()
+                                     if not key.startswith("S08-")}
+        self.bindings = {key: value for key, value in self.bindings.items() if not key.startswith("S08-")}
+        self.manifest["criteria"]["S14-AC-04"]["ref"] = "4997"
+        self.bindings["S14-AC-04"] = self.binding("devlake-infrastructure-S14-AC-04-{run_id}-{run_attempt}")
+        cleanup = json.loads(self.by_artifact["4999"])
+        cleanup["observations"]["cleanup"]["tool_sources"] = {
+            "scope": "independent-tool-owned-absence", "status": "absent",
+            "owned": ["Deployment/s14-fixture/s14-jenkins"], "unavailable_sources": ["gitlab"],
+            "unverified_sources": []}
+
+        def pin(reference, document):
+            raw = json.dumps(document, sort_keys=True).encode()
+            self.by_artifact[reference["ref"]] = raw
+            reference["sha256"] = hashlib.sha256(raw).hexdigest()
+
+        def evaluate():
+            reader = self.reader_module.approved_reader(
+                self.manifest, self.plan, self.bindings, self.github, phase="pilot")
+            return VERIFY.pilot_document(self.manifest, self.plan, reader)
+
+        criterion = infrastructure_source.tool_cleanup_criterion(self.manifest, cleanup)
+        pin(self.manifest["delivery_cleanup_receipt"], cleanup)
+        pin(self.manifest["criteria"]["S14-AC-04"], criterion)
+        summary = evaluate()
+        self.assertEqual(summary["criteria"]["S14-AC-04"]["outcome"], "pass")
+        self.assertEqual((summary["required_passed"], summary["required_not_run"]), (1, 45))
+        self.assertNotEqual(summary["status"], "pass")
+
+        reference = self.manifest.pop("delivery_cleanup_receipt")
+        binding = self.bindings.pop("delivery_cleanup")
+        with self.assertRaisesRegex(ValueError, "S14 tool cleanup differs"):
+            evaluate()
+        self.manifest["delivery_cleanup_receipt"], self.bindings["delivery_cleanup"] = reference, binding
+        reference["sha256"] = "0" * 64
+        with self.assertRaisesRegex(ValueError, "cleanup readback differs"):
+            evaluate()
+        pin(reference, cleanup)
+
+        for change in ({"source_revision": "0" * 40}, {"phase": "active"}, {"observed_at": "invalid"}):
+            with self.subTest(change=change):
+                pin(reference, {**cleanup, **change})
+                with self.assertRaisesRegex(ValueError, "cleanup readback lacks finalized artifacts"):
+                    evaluate()
+        pin(reference, cleanup)
+        altered = copy.deepcopy(criterion)
+        altered["observations"]["cleanup_measurement"]["observed_at"] = "2026-11-03T00:00:00+00:00"
+        pin(self.manifest["criteria"]["S14-AC-04"], altered)
+        with self.assertRaisesRegex(ValueError, "S14 tool cleanup differs"):
+            evaluate()
+        pin(self.manifest["criteria"]["S14-AC-04"], criterion)
+        self.bindings["S14-AC-04"] = self.binding("unrelated-{run_id}-{run_attempt}")
+        with self.assertRaisesRegex(ValueError, "dedicated finalized source artifact"):
+            evaluate()
+
+    def test_configured_providers_reach_cleanup_and_protected_closure(self):
+        import infrastructure_source
+        import provider_profile_source
+        from modules.insights.tests.devlake_poc.test_shared_state_source import SharedCleanupTests
+        from modules.insights.tests.devlake_poc.test_s14_tool_sources import ToolSourceLifecycleTest
+
+        tools = ToolSourceLifecycleTest()
+        tools.setUp()
+        self.addCleanup(tools.doCleanups)
+        fixture = SharedCleanupTests()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        tools.configure_providers()
+        tools.config.update({key: fixture.record[key] for key in ("expires_at", "operator", "account", "region")})
+        intent = tools.tools.plan(tools.config, fixture.record, tools.capacity)
+        fixture.record["tool_sources"] = intent
+        for resource in intent["resources"]:
+            tools.create(tools.manifest(intent, resource))
+        original_documents = copy.deepcopy(tools.provider_documents)
+        client = type("ToolClient", (), {})()
+        client.inspect, client.delete, client.empty = tools.inspect, tools.delete, lambda _: None
+        with patch.object(tools.tools, "Kubernetes", return_value=client), \
+                patch.object(tools.tools, "finalize", fixture.finalize):
+            fixture.run_cleanup()
+        self.assertEqual(tools.objects, {})
+        self.assertEqual(tools.provider_documents, original_documents)
+        self.assertEqual(len(tools.deleted), len(intent["resources"]))
+
+        self.manifest["acceptance_mapping_sha256"] = hashlib.sha256(
+            (SOURCE.parents[4] / "docs/engineering-insights/devlake-poc/delivery-flow/acceptance-mapping.json").read_bytes()
+        ).hexdigest()
+        for criterion_id, artifact_id in (("S08-AC-03", "4998"), ("S14-AC-04", "4997")):
+            self.manifest["criteria"][criterion_id]["ref"] = artifact_id
+            self.bindings[criterion_id] = self.binding("devlake-infrastructure-" + criterion_id + "-{run_id}-{run_attempt}")
+
+        def observe(readers, read):
+            with patch.object(infrastructure_source.finalize, "revision", return_value=fixture.revision), \
+                    patch.object(infrastructure_source.finalize, "aws", fixture.aws), \
+                    patch.object(fixture.checkpoint_store, "Store", return_value=fixture.private), \
+                    patch.object(tools.tools, "Kubernetes", return_value=client), \
+                    patch.object(provider_profile_source, "read_json", side_effect=read):
+                return infrastructure_source.collect({"source_revision": fixture.revision,
+                    "tool_source_readers": readers, "optional_cleanup": {
+                        "campaign_sources": str(Path(fixture.temporary.name) / "sources.json"),
+                        "campaign_store": str(fixture.config)}}, fixture.revision, "finalized")
+
+        def consume(measured, expected):
+            raw = json.dumps(measured, sort_keys=True).encode()
+            self.by_artifact["4999"] = raw
+            self.manifest["delivery_cleanup_receipt"]["sha256"] = hashlib.sha256(raw).hexdigest()
+            for criterion_id, producer in (("S08-AC-03", infrastructure_source.cleanup_criterion),
+                                          ("S14-AC-04", infrastructure_source.tool_cleanup_criterion)):
+                criterion = producer(self.manifest, measured)
+                self.assertEqual(criterion["outcome"], expected)
+                raw = json.dumps(criterion, sort_keys=True).encode()
+                reference = self.manifest["criteria"][criterion_id]
+                self.by_artifact[reference["ref"]] = raw
+                reference["sha256"] = hashlib.sha256(raw).hexdigest()
+            receipt = VERIFY.closure_document(self.manifest, self.plan, self.reader())
+            self.assertEqual(receipt["criteria"]["S08-AC-03"]["outcome"], expected)
+            self.assertEqual(receipt["criteria"]["S14-AC-04"]["outcome"], expected)
+            self.assertEqual(receipt["status"], "incomplete")
+            self.assertIn("accepted-pilot-verdict", receipt["missing_live_proof"])
+
+        consume(observe(tools.provider_readers, tools.read_provider), "pass")
+        consume(observe({}, tools.read_provider), "not-run")
+        consume(observe(tools.provider_readers, OSError("native source unavailable")), "not-run")
+        for provider in tools.tools.EXTERNAL:
+            with self.subTest(provider=provider):
+                tools.provider_documents[provider]["unrelated_change"] = True
+                measured = observe(tools.provider_readers, tools.read_provider)
+                self.assertEqual(measured["observations"]["cleanup"]["tool_sources"]["unverified_sources"], [provider])
+                consume(measured, "not-run")
+                tools.provider_documents = copy.deepcopy(original_documents)
+        legacy = fixture.record["tool_sources"]["bindings"]["gitlab"].pop("preservation")
+        consume(observe(tools.provider_readers, tools.read_provider), "not-run")
+        fixture.record["tool_sources"]["bindings"]["gitlab"]["preservation"] = legacy
+        resource = intent["resources"][0]
+        tools.create(tools.manifest(intent, resource))
+        with self.assertRaisesRegex(ValueError, "remains after finalization"):
+            observe(tools.provider_readers, tools.read_provider)
+
+    def test_complete_owned_absence_reaches_pinned_s08_criterion_without_pilot_acceptance(self):
+        import infrastructure_source
+        from modules.insights.tests.devlake_poc.test_shared_state_source import SharedCleanupTests
+
+        fixture = SharedCleanupTests()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        fixture.run_cleanup()
+        measured = fixture.observed()
+        self.manifest["acceptance_mapping_sha256"] = hashlib.sha256(
+            (SOURCE.parents[4] / "docs/engineering-insights/devlake-poc/delivery-flow/acceptance-mapping.json").read_bytes()
+        ).hexdigest()
+        self.manifest["criteria"]["S08-AC-03"]["ref"] = "4998"
+        self.bindings["S08-AC-03"] = self.binding("devlake-infrastructure-S08-AC-03-{run_id}-{run_attempt}")
+
+        def bind(cleanup, outcome=None):
+            raw = json.dumps(cleanup, sort_keys=True).encode()
+            self.by_artifact["4999"] = raw
+            self.manifest["delivery_cleanup_receipt"]["sha256"] = hashlib.sha256(raw).hexdigest()
+            criterion = infrastructure_source.cleanup_criterion(self.manifest, cleanup)
+            raw = json.dumps({**criterion, **({"outcome": outcome} if outcome is not None else {})}, sort_keys=True).encode()
+            self.by_artifact["4998"] = raw
+            self.manifest["criteria"]["S08-AC-03"]["sha256"] = hashlib.sha256(raw).hexdigest()
+            return criterion
+
+        self.assertEqual(bind(measured)["outcome"], "pass")
+        receipt = VERIFY.closure_document(self.manifest, self.plan, self.reader())
+        self.assertEqual((receipt["status"], receipt["required_passed"], receipt["criteria"]["S08-AC-03"]["outcome"]),
+                         ("incomplete", 1, "pass"))
+        self.assertIn("accepted-pilot-verdict", receipt["missing_live_proof"])
+        missing = copy.deepcopy(measured)
+        del missing["observations"]["cleanup"]["untagged_digests"]
+        self.assertEqual(bind(missing)["outcome"], "not-run")
+        receipt = VERIFY.closure_document(self.manifest, self.plan, self.reader())
+        self.assertIn("full-s08-cleanup", receipt["missing_live_proof"])
+        bind(missing, "pass")
+        with self.assertRaisesRegex(ValueError, "S08 cleanup criterion"):
+            VERIFY.closure_document(self.manifest, self.plan, self.reader())
+
     def test_artifact_deletion_recovery_reaches_closure_without_earning_full_s08_pass(self):
         import infrastructure_source
         from modules.insights.tests.devlake_poc.test_s09_cleanup import ArtifactRecoveryTest
@@ -1173,6 +1398,7 @@ class ClosureReceiptTests(unittest.TestCase):
         ).hexdigest()
         criterion = infrastructure_source.cleanup_criterion(self.manifest, cleanup)
         self.assertEqual(criterion["outcome"], "not-run")
+        self.assertEqual(observed["owned_inventory"]["artifacts"]["api"]["state"], "absent")
         self.manifest["criteria"]["S08-AC-03"]["ref"] = "4998"
         self.bindings["S08-AC-03"] = self.binding("devlake-infrastructure-S08-AC-03-{run_id}-{run_attempt}")
         for outcome in ("pass", "not-run"):
@@ -1183,6 +1409,28 @@ class ClosureReceiptTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "cleanup criterion"):
                     VERIFY.closure_document(self.manifest, self.plan, self.reader())
         self.assert_incomplete_closure_cli_and_private_readback()
+        for alteration in (
+            lambda proof: proof["artifacts"].pop("api"),
+            lambda proof: proof["artifacts"]["api"].update(state="held"),
+            lambda proof: proof.update(optional_resources=[{"intent_sha256": "a" * 64,
+                                                            "resources": {"iam_role": {}}, "outcome": "absent"}]),
+        ):
+            changed = copy.deepcopy(cleanup)
+            alteration(changed["observations"]["cleanup"]["owned_inventory"])
+            with self.assertRaisesRegex(ValueError, "owned cleanup inventory"):
+                infrastructure_source.cleanup_criterion(self.manifest, changed)
+            updated = json.dumps(changed, sort_keys=True).encode()
+            self.by_artifact["4999"] = updated
+            self.manifest["delivery_cleanup_receipt"]["sha256"] = hashlib.sha256(updated).hexdigest()
+            forged = {**criterion, "observations": {"cleanup_measurement": changed}}
+            raw = json.dumps(forged, sort_keys=True).encode()
+            self.by_artifact["4998"] = raw
+            self.manifest["criteria"]["S08-AC-03"]["sha256"] = hashlib.sha256(raw).hexdigest()
+            with self.assertRaisesRegex(ValueError, "owned cleanup inventory"):
+                VERIFY.closure_document(self.manifest, self.plan, self.reader())
+        raw = json.dumps(cleanup, sort_keys=True).encode()
+        self.by_artifact["4999"] = raw
+        self.manifest["delivery_cleanup_receipt"]["sha256"] = hashlib.sha256(raw).hexdigest()
         for field, value in (("failure_count", 0), ("failure_count", 3), ("failure_count", True),
                              ("recovered_components", ["api", "api"]), ("recovered_components", ["foreign"]),
                              ("pilot_id", "foreign"), ("account_id", "000000000001"), ("region", "us-west-2"),
@@ -1318,6 +1566,77 @@ class ClosureReceiptTests(unittest.TestCase):
 
     def test_retained_access_violation_survives_pinned_closure_readback(self):
         self.retained_failure_closure(binding_loss=False)
+
+    def test_retention_and_unknown_cost_cannot_be_forged_into_cleanup_closure(self):
+        import infrastructure_source
+        import shared_state_source
+        from modules.insights.tests.devlake_poc.test_optional_retention_cleanup import RetentionTests
+
+        fixture = RetentionTests()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        receipt = fixture.retire()
+        self.assertEqual(receipt["retention"]["policy"]["remaining_cost"]["shared_database"], "unverified")
+        self.manifest["acceptance_mapping_sha256"] = hashlib.sha256(
+            (SOURCE.parents[4] / "docs/engineering-insights/devlake-poc/delivery-flow/acceptance-mapping.json").read_bytes()
+        ).hexdigest()
+        cleanup = json.loads(self.by_artifact["4999"])
+        observation = cleanup["observations"]["cleanup"]
+        observation["owned_inventory"] = {
+            "scope": "independently-read-owned-inventory",
+            "artifacts": {"api": {"repository_uri": "registry.example.test/api", "tag": "fixture",
+                                  "digest": "sha256:" + "a" * 64, "state": "absent"}},
+            "optional_resources": [receipt], "tool_resources": []}
+        observation["optional_owned_resources"] = {
+            "scope": "independent-owned-resource-disposition", "count": 1,
+            "receipts_sha256": shared_state_source.digest([receipt]),
+            "remaining_cost": "shared database cost unverified"}
+
+        def bind(measurement, outcome="not-run"):
+            raw = json.dumps(measurement, sort_keys=True).encode()
+            self.by_artifact["4999"] = raw
+            self.manifest["delivery_cleanup_receipt"]["sha256"] = hashlib.sha256(raw).hexdigest()
+            criterion = infrastructure_source.cleanup_criterion(self.manifest, measurement)
+            self.manifest["criteria"]["S08-AC-03"]["ref"] = "4998"
+            self.bindings["S08-AC-03"] = self.binding("devlake-infrastructure-S08-AC-03-{run_id}-{run_attempt}")
+            raw = json.dumps({**criterion, "outcome": outcome}, sort_keys=True).encode()
+            self.by_artifact["4998"] = raw
+            self.manifest["criteria"]["S08-AC-03"]["sha256"] = hashlib.sha256(raw).hexdigest()
+
+        bind(cleanup)
+        result = VERIFY.closure_document(self.manifest, self.plan, self.reader())
+        self.assertEqual((result["status"], result["criteria"]["S08-AC-03"]["outcome"]),
+                         ("incomplete", "not-run"))
+        self.assert_incomplete_closure_cli_and_private_readback()
+        bind(cleanup, outcome="pass")
+        with self.assertRaisesRegex(ValueError, "cleanup criterion"):
+            VERIFY.closure_document(self.manifest, self.plan, self.reader())
+        for change in (
+            lambda observed: observed["owned_inventory"]["optional_resources"][0]["retention"].update(acceptance={}),
+            lambda observed: observed["owned_inventory"]["optional_resources"][0]["retention"]
+                ["acceptance"].update(accepted_plan_version=0),
+            lambda observed: observed["owned_inventory"]["optional_resources"][0]["retention"]
+                ["policy"].update(namespace={"name": "foreign", "uid": "foreign"}),
+            lambda observed: observed["owned_inventory"]["optional_resources"][0]["retention"]["policy"]
+                ["remaining_cost"].update(shared_database="zero"),
+            lambda observed: observed["optional_owned_resources"].update(remaining_cost="zero"),
+            lambda observed: observed["optional_owned_resources"].pop("remaining_cost"),
+        ):
+            changed = copy.deepcopy(cleanup)
+            changed_observation = changed["observations"]["cleanup"]
+            change(changed_observation)
+            changed_observation["optional_owned_resources"]["receipts_sha256"] = shared_state_source.digest(
+                changed_observation["owned_inventory"]["optional_resources"])
+            raw = json.dumps(changed, sort_keys=True).encode()
+            self.by_artifact["4999"] = raw
+            self.manifest["delivery_cleanup_receipt"]["sha256"] = hashlib.sha256(raw).hexdigest()
+            forged = {**infrastructure_source.cleanup_criterion(self.manifest, cleanup),
+                      "observations": {"cleanup_measurement": changed}}
+            raw = json.dumps(forged, sort_keys=True).encode()
+            self.by_artifact["4998"] = raw
+            self.manifest["criteria"]["S08-AC-03"]["sha256"] = hashlib.sha256(raw).hexdigest()
+            with self.assertRaisesRegex(ValueError, "owned cleanup inventory"):
+                VERIFY.closure_document(self.manifest, self.plan, self.reader())
 
     def test_shared_authorization_failure_survives_closure_cli_and_private_persistence(self):
         self.shared_state_failure_closure("authorization")

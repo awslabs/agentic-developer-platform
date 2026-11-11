@@ -120,11 +120,62 @@ def observe(scope, record, moment, read):
             except (ValueError, OSError):
                 pass
         state = "unavailable" if observed is None else (
-            "unchanged" if all(observed.get(tag) == value for tag, value in expected.items()) else "changed")
+            "unchanged" if all(observed.get(tag) == value for tag, value in expected.items()) and
+            artifact["digest"] not in observed.values() else "changed")
         observations[component] = {"status": state, "baseline_count": len(expected) if expected is not None else None,
                                    "readback_sha256": digest(observed) if observed is not None else None}
     return {"scope": SCOPE, "pilot_id": scope[0], "account_id": scope[2], "region": scope[3],
             "baseline_sha256": digest(baseline), "repositories": observations}
+
+
+def untagged_digests(scope, record, read):
+    observations = {}
+    for component, artifact in record["artifacts"].items():
+        status, readback_sha256 = "unavailable", None
+        try:
+            def inventory():
+                document = read(scope, component)
+                rows = document.get("imageIds") if isinstance(document, dict) else None
+                if (not isinstance(rows, list) or len(rows) > MAX_TAGS or document.get("nextToken") or
+                        any(not isinstance(row, dict) or set(row) != {"imageDigest"} or
+                            not isinstance(row["imageDigest"], str) or
+                            not IMAGE_DIGEST.fullmatch(row["imageDigest"]) for row in rows)):
+                    raise ValueError("untagged registry inventory is missing or truncated")
+                return rows
+
+            rows = inventory()
+            if inventory() != rows:
+                raise ValueError("untagged registry inventory changed during observation")
+            status = "present" if any(row["imageDigest"] == artifact["digest"] for row in rows) else "absent"
+            readback_sha256 = digest(rows)
+        except (ValueError, OSError):
+            pass
+        observations[component] = {"status": status, "readback_sha256": readback_sha256}
+    return {"scope": "independent-owned-untagged-digest-absence", "pilot_id": scope[0],
+            "account_id": scope[2], "region": scope[3], "repositories": observations}
+
+
+def untagged_outcome(cleanup):
+    proof = cleanup.get("untagged_digests")
+    if proof is None:
+        return "not-run"
+    if (not isinstance(proof, dict) or set(proof) != {"scope", "pilot_id", "account_id", "region", "repositories"} or
+            proof["scope"] != "independent-owned-untagged-digest-absence" or
+            any(proof.get(field) != cleanup.get(field) for field in ("pilot_id", "account_id", "region")) or
+            not isinstance(proof["repositories"], dict) or
+            set(proof["repositories"]) != set(cleanup.get("states", {}))):
+        raise ValueError("untagged digest readback differs from owned inventory")
+    statuses = []
+    for measured in proof["repositories"].values():
+        if (not isinstance(measured, dict) or set(measured) != {"status", "readback_sha256"} or
+                measured["status"] not in ("present", "absent", "unavailable") or
+                (measured["status"] == "unavailable") != (measured["readback_sha256"] is None) or
+                measured["readback_sha256"] is not None and (
+                    not isinstance(measured["readback_sha256"], str) or
+                    not DIGEST.fullmatch(measured["readback_sha256"]))):
+            raise ValueError("untagged digest readback is invalid")
+        statuses.append(measured["status"])
+    return "fail" if "present" in statuses else "pass" if all(status == "absent" for status in statuses) else "not-run"
 
 
 def outcome(cleanup):

@@ -82,7 +82,8 @@ jobs:
           extra=()
           if [[ "$SOURCE_PHASE" == "finalized" ]]; then
             mkdir -p "$RUNNER_TEMP/cleanup-criterion"
-            extra=(--criterion-output "$RUNNER_TEMP/cleanup-criterion/observation.json")
+            mkdir -p "$RUNNER_TEMP/tool-criterion"
+            extra=(--criterion-output "$RUNNER_TEMP/cleanup-criterion/observation.json" --tool-criterion-output "$RUNNER_TEMP/tool-criterion/observation.json")
           fi
           if [[ "$SOURCE_PHASE" == "s02-criterion" ]]; then
             [[ "$SOURCE_CRITERION" =~ ^S02-AC-0[1-5]$ ]]
@@ -133,6 +134,13 @@ jobs:
         with:
           name: devlake-infrastructure-S08-AC-03-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/cleanup-criterion/observation.json
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: inputs.phase == 'finalized'
+        with:
+          name: devlake-infrastructure-S14-AC-04-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/tool-criterion/observation.json
           if-no-files-found: error
           retention-days: 7
       - uses: actions/upload-artifact@v4
