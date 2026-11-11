@@ -73,6 +73,49 @@ it('labels previous attempts without highlighting them as current work', () => {
   expect(screen.getByText('Prepare workspace access').closest('li')).not.toHaveAttribute('aria-current');
 });
 
+it('identifies a silent worker even while the workspace API keeps responding', () => {
+  const value = detailed();
+  value.last_progress_at = new Date(Date.now() - 120_000).toISOString();
+  render(<ProvisioningSteps progress={value} />);
+  expect(screen.getByText('No new substage progress for 2m 0s. Last reported stage: Prepare workspace access.')).toBeInTheDocument();
+  expect(screen.getByText('Last completed substage: Start worker and check cluster.')).toBeInTheDocument();
+  expect(screen.getByText('The worker has not reported completion or failure for this stage.')).toBeInTheDocument();
+  expect(screen.queryByText(/Live progress updates are unavailable/)).not.toBeInTheDocument();
+});
+
+it('clears the silent-worker warning when a durable progress update arrives', () => {
+  const value = detailed();
+  value.last_progress_at = new Date(Date.now() - 120_000).toISOString();
+  const view = render(<ProvisioningSteps progress={value} />);
+  expect(screen.getByText(/No new substage progress/)).toBeInTheDocument();
+  view.rerender(<ProvisioningSteps progress={{ ...value, last_progress_at: new Date().toISOString() }} />);
+  expect(screen.queryByText(/No new substage progress/)).not.toBeInTheDocument();
+});
+
+it.each(['previous', 'expired', 'failed'] as const)('does not describe %s work as an unresponsive current worker', (state) => {
+  const value = detailed();
+  value.last_progress_at = new Date(Date.now() - 120_000).toISOString();
+  if (state === 'previous') value.bootstrap_attempt = 'previous';
+  if (state === 'expired') value.execution_expires_at = new Date(Date.now() - 1).toISOString();
+  if (state === 'failed') value.steps[2].substeps![1].state = 'failed';
+  render(<ProvisioningSteps progress={value} />);
+  expect(screen.queryByText(/No new substage progress/)).not.toBeInTheDocument();
+});
+
+it('shows recorded start and end timestamps alongside the retained failure reason', () => {
+  const value = detailed();
+  const child = value.steps[2].substeps![1];
+  child.state = 'failed';
+  child.started_at = '2026-11-11T17:00:00Z';
+  child.completed_at = '2026-11-11T17:01:12Z';
+  child.detail = 'A required operation was denied. Review the access failure before continuing.';
+  render(<ProvisioningSteps progress={value} />);
+  expect(screen.getByText(child.detail)).toBeInTheDocument();
+  expect(screen.getByTitle(child.started_at)).toHaveAttribute('datetime', child.started_at);
+  expect(screen.getByTitle(child.completed_at)).toHaveAttribute('datetime', child.completed_at);
+  expect(screen.getByText('Elapsed 1m 12s')).toBeInTheDocument();
+});
+
 it('does not display running after the execution authority has expired', () => {
   render(<ProvisioningSteps progress={{ ...detailed(), execution_expires_at: new Date(Date.now() - 1000).toISOString() }} />);
   expect(screen.queryByText('In progress')).not.toBeInTheDocument();
