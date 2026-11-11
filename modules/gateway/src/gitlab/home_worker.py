@@ -11,7 +11,7 @@ from sqlalchemy import select, text
 
 from src.gitlab.admin_client import GitlabAdmin, ProvisioningError
 from src.gitlab.config import discover_url, environment, region
-from src.gitlab.home_models import ProductGitlabHome
+from src.gitlab.home_models import ProductGitlabAutomation, ProductGitlabHome
 from src.gitlab.homes import desired_members, enabled, membership_digest
 from src.products.models import Product
 from src.shared.database import get_session_factory
@@ -20,7 +20,7 @@ from src.shared.models.base import utcnow
 logger = logging.getLogger(__name__)
 
 
-async def reconcile_product(db, admin, product, url, developer_bindings=()):
+async def reconcile_product(db, admin, product, url, developer_bindings=(), automation=None):
     home = await db.get(ProductGitlabHome, (product.tenant_id, product.id))
     if home is None:
         home = ProductGitlabHome(tenant_id=product.tenant_id, product_id=product.id, instance_url=url)
@@ -49,6 +49,14 @@ async def reconcile_product(db, admin, product, url, developer_bindings=()):
     retained = {native_id: desired[uid]["access_level"] for uid, native_id in (home.members or {}).items() if uid in desired}
     await admin.memberships("groups", group["id"], retained)
     await admin.descendants(group["id"])
+    if automation is not None:
+        from src.gitlab.automation_registry import merge
+
+        prepared = await automation.prepare(db, admin, product, home)
+        # A disabled automatic repository must not preserve an adopted static bot.
+        developer_bindings = merge(
+            [binding for binding in developer_bindings if (binding.instance, binding.project_id) not in automation.managed_ids], prepared
+        )
     bots = {
         b.project_id: {"user_id": b.agent_user_id, "repo": b.repo}
         for b in developer_bindings
@@ -78,10 +86,12 @@ async def reconcile_product(db, admin, product, url, developer_bindings=()):
     home.error_code = None
     home.checked_at = utcnow()
     await db.flush()
+    if automation is not None:
+        await automation.activate()
     return home
 
 
-async def reconcile_once(factory=None, admin=None, url=None, developer_bindings=()):
+async def reconcile_once(factory=None, admin=None, url=None, developer_bindings=(), automation=None):
     if not enabled():
         return
     url = url or await asyncio.to_thread(discover_url)
@@ -98,7 +108,14 @@ async def reconcile_once(factory=None, admin=None, url=None, developer_bindings=
         secret_id = os.getenv("ADP_GITLAB_ADMIN_SECRET", f"adp/{environment()}/gitlab-admin-token")
         response = await asyncio.to_thread(boto3.client("secretsmanager", region_name=region()).get_secret_value, SecretId=secret_id)
         async with GitlabAdmin(url, response["SecretString"]) as client:
-            return await reconcile_once(factory, client, url, developer_bindings)
+            if os.getenv("ADP_GITLAB_AUTOMATION_TABLE"):
+                from src.gitlab.automation_credentials import CredentialStore, renew_admin
+                from src.gitlab.automation_worker import RepositoryAutomation
+
+                store = CredentialStore()
+                await renew_admin(client, store, secret_id)
+                automation = RepositoryAutomation(developer_bindings, store)
+            return await reconcile_once(factory, client, url, developer_bindings, automation)
     async with factory() as db:
         product_ids = (
             await db.execute(
@@ -114,12 +131,12 @@ async def reconcile_once(factory=None, admin=None, url=None, developer_bindings=
             # a slow/failing later Product must not hide already-completed syncs.
             if db.bind.dialect.name == "postgresql" and not await db.scalar(text("SELECT pg_try_advisory_xact_lock(37173777)")):
                 return
-            product = await db.get(Product, tuple(product_key))
+            product = await db.scalar(select(Product).where(Product.tenant_id == product_key[0], Product.id == product_key[1]).with_for_update())
             if product is None:
                 continue
             try:
                 async with asyncio.timeout(60):
-                    await reconcile_product(db, admin, product, url, developer_bindings)
+                    await reconcile_product(db, admin, product, url, developer_bindings, automation)
             except Exception as error:
                 # Provider mutations may already have succeeded. Keep IDs and retry
                 # by immutable namespace/identity rather than losing the binding.
@@ -128,6 +145,11 @@ async def reconcile_once(factory=None, admin=None, url=None, developer_bindings=
                     home.status = "error"
                     home.error_code = str(error) if isinstance(error, ProvisioningError) else "provisioning_unavailable"
                     home.checked_at = utcnow()
+                config = await db.get(ProductGitlabAutomation, tuple(product_key))
+                if config is not None and config.enabled:
+                    config.status = "error"
+                    config.error_code = home.error_code if home else "provisioning_unavailable"
+                    config.checked_at = utcnow()
                 logger.warning(
                     "GitLab home reconciliation incomplete",
                     extra={"product_id": product.id, "error_code": home.error_code if home else "provisioning_unavailable"},
@@ -137,7 +159,12 @@ async def reconcile_once(factory=None, admin=None, url=None, developer_bindings=
 
 async def main(once=False):
     while True:
-        await reconcile_once()
+        try:
+            await reconcile_once()
+        except Exception:
+            logger.warning("GitLab reconciler unavailable; retrying without exposing provider credentials")
+            if once:
+                raise
         if once:
             return
         await asyncio.sleep(30)

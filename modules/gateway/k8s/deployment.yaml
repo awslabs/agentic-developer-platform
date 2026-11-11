@@ -200,6 +200,12 @@ spec:
                   name: adp-gitlab-runtime
                   key: FEATURE_GITLAB_ENABLED
                   optional: true
+            - name: ADP_GITLAB_AUTOMATION_TABLE
+              valueFrom:
+                configMapKeyRef:
+                  name: adp-gitlab-runtime
+                  key: ADP_GITLAB_AUTOMATION_TABLE
+                  optional: true
             # Published through protected Knowledge deployment configuration.
             # The default configuration leaves the mediator disabled; its private
             # provenance proof never belongs in the public/default ConfigMap.

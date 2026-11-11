@@ -24,6 +24,17 @@ state = load('release_state', 'upgrade-state.py')
 
 
 class ConfigTests(unittest.TestCase):
+    def test_gitlab_automation_survives_source_and_portable_upgrades(self):
+        for portable in ('true', 'false'):
+            for module, saved in (
+                ('gateway', {'gitlab_automation_table': 'fixture-gitlab-registry'}),
+                ('webhook-ingress', {'gitlab_automation_table': 'fixture-gitlab-registry',
+                                    'gitlab_automation_instance': 'https://gitlab.example.test'}),
+            ):
+                with self.subTest(portable=portable, module=module), patch.dict(os.environ, ADP_PORTABLE_RELEASE_CONFIG=portable):
+                    fixture = {'resources': [], 'outputs': {'release_configuration': {'value': saved}}}
+                    self.assertEqual(state.release_settings(fixture, module), saved)
+
     def test_real_bundled_dev_settings_are_replaced_and_pass_foreign_account_gate(self):
         for account, environment, region in (('925091290508', 'dev', 'us-east-1'),
                                               ('111122223333', 'staging', 'eu-west-1')):

@@ -316,6 +316,11 @@ variable "gitlab_flow_enabled" {
   default     = false
 }
 
+variable "gitlab_automation_table" {
+  type    = string
+  default = ""
+}
+
 variable "model_root_bindings_parameter" {
   description = "Deployment-owned GitLab Product registrations; read only when GitLab flow dispatch is enabled."
   type        = string

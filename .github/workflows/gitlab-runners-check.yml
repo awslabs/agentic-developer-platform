@@ -5,6 +5,7 @@ on:
     paths:
       - 'modules/source-control/gitlab/runners/**'
       - 'modules/source-control/gitlab/deployment/**'
+      - 'modules/source-control/gitlab/automation/**'
       - 'modules/source-control/gitlab/infra/**'
       - 'modules/source-control/gitlab/tests/acceptance/**'
       - 'modules/source-control/gitlab/scripts/runner-stack-*.py'
@@ -52,6 +53,10 @@ jobs:
           terraform -chdir=modules/source-control/gitlab/infra init -backend=false -input=false
           terraform -chdir=modules/source-control/gitlab/infra validate
           terraform -chdir=modules/source-control/gitlab/infra test
+          terraform fmt -check -recursive modules/source-control/gitlab/automation/infra
+          terraform -chdir=modules/source-control/gitlab/automation/infra init -backend=false -input=false
+          terraform -chdir=modules/source-control/gitlab/automation/infra validate
+          terraform -chdir=modules/source-control/gitlab/automation/infra test
           terraform fmt -check -recursive modules/source-control/gitlab/deployment/infra
           terraform -chdir=modules/source-control/gitlab/deployment/infra init -backend=false -input=false
           terraform -chdir=modules/source-control/gitlab/deployment/infra validate

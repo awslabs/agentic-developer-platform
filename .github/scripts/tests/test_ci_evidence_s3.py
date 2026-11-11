@@ -248,6 +248,7 @@ DEVLAKE_INFRASTRUCTURE_HANDOFFS = {
     's02-mode': ('s02-mode', 'observation.json'),
     'finalized': ('finalized', 'observation.json'),
     'S08-AC-03': ('finalized', 'cleanup-criterion/observation.json'),
+    'S14-AC-04': ('finalized', 'tool-criterion/observation.json'),
     'publication': ('publication', 'observation.json'),
 }
 

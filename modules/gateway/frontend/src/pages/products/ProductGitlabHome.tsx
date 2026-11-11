@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { apiClient } from '@/services/api';
 import { validateGitlabDestination } from '@/services/gitlabSso';
 import { Button } from '@/components/ui';
+import ProductGitlabAutomation from './ProductGitlabAutomation';
 
 interface Home {
   status: 'disabled' | 'preparing' | 'ready' | 'error' | 'unavailable' | 'archived';
@@ -52,6 +53,7 @@ export default function ProductGitlabHome({ productId }: { productId: string }) 
   if (home?.status === 'disabled') return null;
   return <section className="blueprint-card product-card space-y-3" aria-label="Product GitLab home">
     <h2>GitLab home</h2>
+    <ProductGitlabAutomation key={productId} productId={productId} />
     <p className="product-muted">{home?.message ?? 'Checking your Product’s GitLab home…'}</p>
     {error && <p role="alert">{error}</p>}
     <Button disabled={opening || home?.status !== 'ready'} onClick={() => void open()}>

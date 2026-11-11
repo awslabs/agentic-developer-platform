@@ -15,7 +15,7 @@ from sqlalchemy import select
 from src.agentauth.bootstrap import BootstrapRefusedError
 from src.agentauth.chat_authority import tenant_member_principal
 from src.agentauth.grants import AUTHORITY_GATE_DECISION, AUTHORITY_GITLAB_EVENT
-from src.gitlab.home_models import ProductGitlabHome
+from src.gitlab.home_models import ProductGitlabAutomation, ProductGitlabHome
 from src.gitlab.homes import desired_members, home_view
 from src.products.models import Product, ProductProjectBinding, Project, ProjectRun
 
@@ -48,6 +48,10 @@ async def resolve_project(db, binding, *, lock=True):
     )
     if product is None or project is None or project.archived_at or relation is None:
         raise BootstrapRefusedError("GitLab Product project unavailable")
+    if binding.managed:
+        automation = await db.get(ProductGitlabAutomation, (binding.tenant_id, binding.product_id), populate_existing=True)
+        if automation is None or not automation.enabled or not binding.personas <= set(automation.personas):
+            raise BootstrapRefusedError("GitLab Product automation disabled or changed")
     view = await home_view(db, product, binding.instance)
     home = await db.get(ProductGitlabHome, (binding.tenant_id, binding.product_id), populate_existing=True)
     if view["status"] != "ready" or home is None or not binding.repo.startswith(home.full_path + "/"):
@@ -149,14 +153,55 @@ async def validate_product_execution(db, execution: dict, grant) -> dict:
             and execution.get("orchestration_node_id") == {"S": context.get("node_id")}
             and execution.get("orchestration_node_attempt") == {"N": str(context.get("node_attempt"))}
         )
-        if binding not in root_bindings() or not (rooted or governed):
+        current_bindings = root_bindings()
+        current = binding if binding in current_bindings else None
+        if current is None and binding.managed:
+            # Changing the allowed selection need not interrupt another persona's
+            # running job. Credential, identity and any operations scope stay exact.
+            identity_fields = tuple(key for key in RootBinding.model_fields if key != "personas")
+            matches = [
+                candidate for candidate in current_bindings if all(getattr(candidate, key) == getattr(binding, key) for key in identity_fields)
+            ]
+            if len(matches) == 1:
+                current = matches[0]
+        if current is None and not binding.managed:
+            from src.agentauth.root_bindings import _registered_document
+
+            # Adoption retains the original bot/token for already signed runs.
+            # Only a still-registered static context can use this transition;
+            # all current Product and persona controls use the managed binding.
+            if binding in root_bindings(_registered_document()):
+                identity_fields = (
+                    "source",
+                    "producer_role",
+                    "tenant_id",
+                    "instance",
+                    "project_id",
+                    "repo",
+                    "product_id",
+                    "adp_project_id",
+                    "agent_user_id",
+                )
+                matches = [
+                    candidate
+                    for candidate in current_bindings
+                    if candidate.managed and all(getattr(candidate, key) == getattr(binding, key) for key in identity_fields)
+                ]
+                if len(matches) == 1:
+                    current = matches[0]
+        if current is None or not (rooted or governed):
             raise ValueError()
         persona = execution.get("persona", {}).get("S")
-        if persona not in GITLAB_PERSONAS or persona not in binding.personas or persona != context.get("persona", "agent-codex-developer"):
+        if (
+            persona not in GITLAB_PERSONAS
+            or persona not in binding.personas
+            or persona not in current.personas
+            or persona != context.get("persona", "agent-codex-developer")
+        ):
             raise ValueError()
         if grant.tenant_id != binding.tenant_id or grant.repo_scope != frozenset({binding.repo}):
             raise ValueError()
-        _, relation, human = await resolve_product(db, binding, context["subject"])
+        _, relation, human = await resolve_product(db, current, context["subject"])
         if human.id != context["human_id"] or relation.relationship_revision != context["relationship_revision"]:
             raise ValueError()
         run = await db.get(ProjectRun, (binding.tenant_id, execution["invocation_id"]["S"]))

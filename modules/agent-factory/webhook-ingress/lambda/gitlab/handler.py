@@ -268,7 +268,19 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     except (ValueError, TypeError, AttributeError):
         return _response(401, {"error": "Invalid webhook authentication configuration"})
     registrations = mixed[1] if mixed is not None else []
-    registration = (
+    automatic = None
+    if os.environ.get("ADP_GITLAB_AUTOMATION_TABLE"):
+        from automation import authenticate
+
+        if not isinstance(headers.get("x-gitlab-token", ""), str):
+            return _response(401, {"error": "Invalid or missing token"})
+        try:
+            automatic = authenticate(headers)
+        except Exception:
+            return _response(503, {"error": "GitLab registration temporarily unavailable"})
+        if headers.get("x-gitlab-token", "").startswith("adp1.") and automatic is None:
+            return _response(401, {"error": "Invalid or missing token"})
+    registration = automatic or (
         _registered_project(headers, registrations)
         if mixed is not None
         else _registered_project(headers)
@@ -301,6 +313,14 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     project = payload.get("project", {})
     if not isinstance(project, dict):
         return _response(400, {"error": "Invalid webhook project"})
+    if automatic is None and os.environ.get("ADP_GITLAB_AUTOMATION_TABLE"):
+        from automation import project as automatic_project
+
+        try:
+            if automatic_project(project.get("id")) is not None:
+                return _response(403, {"error": "Project requires its registered webhook token"})
+        except Exception:
+            return _response(503, {"error": "GitLab registration temporarily unavailable"})
     if (mixed is not None or protected) and (
         type(project.get("id")) is not int or project["id"] < 1
     ):

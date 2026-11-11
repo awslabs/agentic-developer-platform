@@ -30,6 +30,7 @@ class RootBinding(BaseModel):
     adp_project_id: str = ""
     credential_secret_arn: str = ""
     agent_user_id: int = Field(default=0, ge=0)
+    managed: bool = False
     personas: frozenset[str]
     operations: GitlabOperationsScope | None = None
 
@@ -75,6 +76,14 @@ def root_bindings(document: str | None = None) -> list[RootBinding]:
         value = json.loads(raw)
         if not isinstance(value, list):
             raise ValueError()
-        return [RootBinding.model_validate(row) for row in value]
+        parsed = [RootBinding.model_validate(row) for row in value]
+        if document is None and os.getenv("ADP_GITLAB_AUTOMATION_TABLE"):
+            from src.gitlab.automation_registry import registered_roots
+
+            try:
+                parsed = registered_roots(parsed)
+            except Exception:
+                raise HTTPException(503, "GitLab automation registration unavailable") from None
+        return parsed
     except (ValueError, TypeError):
         raise HTTPException(503, "model root registration unavailable") from None

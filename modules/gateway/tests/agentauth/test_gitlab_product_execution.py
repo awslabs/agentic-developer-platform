@@ -117,6 +117,30 @@ async def test_admission_is_product_attributed_idempotent_and_revocable(product_
         await validate_execution(db_session, execution, grant)
 
 
+async def test_automation_adoption_preserves_signed_run_but_obeys_current_controls(product_root, root_client, store, db_session, monkeypatch):
+    from src.agentauth.root_bindings import root_bindings
+    from src.gitlab.home_models import ProductGitlabAutomation
+
+    document, _ = product_root
+    assert (await post(root_client, document)).status_code == 200
+    old = next(binding for binding in root_bindings() if binding.source == "gitlab")
+    current = old.model_copy(update={"managed": True, "credential_secret_arn": old.credential_secret_arn + "-automatic"})
+    monkeypatch.setenv("ADP_GITLAB_AUTOMATION_TABLE", "fixture-table")
+    monkeypatch.setattr("src.gitlab.automation_registry.registered_roots", lambda static: [current])
+    config = ProductGitlabAutomation(
+        tenant_id="tenant", product_id="product", default_project_id="project", enabled=True, personas=sorted(current.personas), updated_by="human"
+    )
+    db_session.add(config)
+    await db_session.commit()
+    execution = store._read("TENANT#tenant", "EXEC#root-a")
+    grant = store.live_grant(invocation_id="root-a", tenant_id="tenant", attempt=1, now=datetime.now(UTC))
+    assert (await validate_execution(db_session, execution, grant))["credential_secret_arn"] == old.credential_secret_arn
+    config.enabled = False
+    await db_session.commit()
+    with pytest.raises(BootstrapRefusedError):
+        await validate_execution(db_session, execution, grant)
+
+
 @pytest.mark.parametrize("change", ["foreign_repo", "foreign_human", "viewer", "archived", "unbound"])
 async def test_unauthorized_product_event_never_creates_authority(product_root, root_client, store, db_session, change):
     document, table = product_root
