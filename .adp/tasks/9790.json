@@ -1,0 +1,429 @@
+{
+  "version": 2,
+  "issue": 9790,
+  "updated_at": "2026-11-11T14:31:31.647Z",
+  "node_address": "adp-8149/epic-8149/w1/s11",
+  "flow_id": "483b74aa-8da8-462e-a73b-395c91eb4558",
+  "scope_hash": "7265a3f679f1d7c57e5f7750edc7af005242a943a0b53ca3ee88ae01fc58dc1d",
+  "plan": [
+    {
+      "id": "fixture",
+      "title": "Prove evaluation runs use fresh owned fixtures and clean them independently",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t1",
+        "AC-01-c-wire",
+        "AC-01-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "validation",
+      "title": "Fail closed when expected checks or cleanup evidence are absent",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "comparison",
+      "title": "Compare reproducible baselines and record why an engine is chosen",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-c-wire",
+        "AC-03-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "oracles",
+      "title": "Judge task evidence rather than answer wording or asserted capability",
+      "status": "done",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Create fresh owned evaluation fixtures and observe independent cleanup",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-context/eval/product_context/targets.py"
+      ],
+      "note": "Prior completion and F1 repair retained; unchanged in this batch.",
+      "planStep": {
+        "id": "fixture",
+        "title": "Prove evaluation runs use fresh owned fixtures and clean them independently"
+      },
+      "commits": [
+        "565ea21"
+      ],
+      "started_at": "2026-11-11T13:34:44.973Z",
+      "finished_at": "2026-11-11T13:36:14.489Z",
+      "run_id": "orch:8ff280c4-122d-551d-9d76-a9e2013c2582",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion and F1 repair retained; unchanged in this batch."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run isolated fixture lifecycle integration tests for two successive namespaces",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/agent-context/tests/eval/test_product_context_evaluator.py"
+      ],
+      "note": "Fresh-namespace and child-operation journal controls pass in the 127-test evaluator run.",
+      "planStep": {
+        "id": "fixture",
+        "title": "Prove evaluation runs use fresh owned fixtures and clean them independently"
+      },
+      "commits": [
+        "7d53c72"
+      ],
+      "started_at": "2026-11-11T13:36:14.489Z",
+      "finished_at": "2026-11-11T13:36:14.489Z",
+      "run_id": "orch:8ff280c4-122d-551d-9d76-a9e2013c2582",
+      "attempt": 1,
+      "checkpoint_note": "Fresh-namespace and child-operation journal controls pass in the 127-test evaluator run."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire fixture and cleanup evidence into wave execution and report provenance",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-context/eval/product_context/runner.py"
+      ],
+      "note": "Prior completion retained; runner unchanged.",
+      "planStep": {
+        "id": "fixture",
+        "title": "Prove evaluation runs use fresh owned fixtures and clean them independently"
+      },
+      "commits": [
+        "67de45f"
+      ],
+      "started_at": "2026-11-11T13:36:14.489Z",
+      "finished_at": "2026-11-11T13:37:43.990Z",
+      "run_id": "orch:8ff280c4-122d-551d-9d76-a9e2013c2582",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; runner unchanged."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run transport identity and wrong-Product, citation, revision control tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/agent-context/tests/eval/test_product_context_evaluator.py"
+      ],
+      "note": "Local transport and fault controls pass. Deployed qualification remains with S12.",
+      "planStep": {
+        "id": "fixture",
+        "title": "Prove evaluation runs use fresh owned fixtures and clean them independently"
+      },
+      "started_at": "2026-11-11T13:37:43.990Z",
+      "finished_at": "2026-11-11T13:37:43.990Z",
+      "run_id": "orch:8ff280c4-122d-551d-9d76-a9e2013c2582",
+      "attempt": 1,
+      "checkpoint_note": "Local transport and fault controls pass. Deployed qualification remains with S12."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Reject incomplete reports and count only independently proven passes",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-context/eval/product_context/runner.py",
+        "modules/agent-context/eval/product_context/report.schema.json",
+        "modules/agent-context/scripts/product-context-ci.py"
+      ],
+      "note": "Prior completion and F2 repair retained; unchanged in this batch.",
+      "planStep": {
+        "id": "validation",
+        "title": "Fail closed when expected checks or cleanup evidence are absent"
+      },
+      "commits": [
+        "cf3513b"
+      ],
+      "started_at": "2026-11-11T13:37:43.990Z",
+      "finished_at": "2026-11-11T13:38:35.318Z",
+      "run_id": "orch:8ff280c4-122d-551d-9d76-a9e2013c2582",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion and F2 repair retained; unchanged in this batch."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run negative integration test for missing required assertion",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/agent-context/tests/eval/test_product_context_evaluator.py",
+        "modules/agent-context/tests/eval/test_product_context_ci_report.py"
+      ],
+      "note": "Missing, false, substituted, and non-boolean baseline assertion controls pass.",
+      "planStep": {
+        "id": "validation",
+        "title": "Fail closed when expected checks or cleanup evidence are absent"
+      },
+      "started_at": "2026-11-11T13:38:35.318Z",
+      "finished_at": "2026-11-11T13:38:35.318Z",
+      "run_id": "orch:8ff280c4-122d-551d-9d76-a9e2013c2582",
+      "attempt": 1,
+      "checkpoint_note": "Missing, false, substituted, and non-boolean baseline assertion controls pass."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run negative integration test for skipped or blocked required selector",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/agent-context/tests/eval/test_product_context_evaluator.py"
+      ],
+      "note": "Existing skipped and blocked selector controls pass.",
+      "planStep": {
+        "id": "validation",
+        "title": "Fail closed when expected checks or cleanup evidence are absent"
+      },
+      "started_at": "2026-11-11T13:38:35.318Z",
+      "finished_at": "2026-11-11T13:38:35.318Z",
+      "run_id": "orch:8ff280c4-122d-551d-9d76-a9e2013c2582",
+      "attempt": 1,
+      "checkpoint_note": "Existing skipped and blocked selector controls pass."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run negative integration test for failed independent cleanup",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/agent-context/tests/eval/test_product_context_evaluator.py"
+      ],
+      "note": "Journal failure and independent owned-cleanup controls pass.",
+      "planStep": {
+        "id": "validation",
+        "title": "Fail closed when expected checks or cleanup evidence are absent"
+      },
+      "started_at": "2026-11-11T13:38:35.318Z",
+      "finished_at": "2026-11-11T13:38:35.318Z",
+      "run_id": "orch:8ff280c4-122d-551d-9d76-a9e2013c2582",
+      "attempt": 1,
+      "checkpoint_note": "Journal failure and independent owned-cleanup controls pass."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Record pinned direct and current baselines with bounded optional-engine decisions",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-context/eval/product_context/engines.py",
+        "modules/agent-context/eval/product_context/baseline-tasks.json",
+        "docs/product-context/engine-decisions.md"
+      ],
+      "note": "Prior completion retained; baseline producer, pins, and documentation unchanged.",
+      "planStep": {
+        "id": "comparison",
+        "title": "Compare reproducible baselines and record why an engine is chosen"
+      },
+      "commits": [
+        "c650e4f",
+        "19a87d9",
+        "7cfddd5"
+      ],
+      "started_at": "2026-11-11T13:38:35.318Z",
+      "finished_at": "2026-11-11T13:42:15.633Z",
+      "run_id": "orch:8ff280c4-122d-551d-9d76-a9e2013c2582",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; baseline producer, pins, and documentation unchanged."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run pinned-task comparison and decision provenance integration tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/agent-context/tests/eval/test_product_context_evaluator.py"
+      ],
+      "note": "Local comparison, source-digest, and fallback controls pass. No live comparison performed.",
+      "planStep": {
+        "id": "comparison",
+        "title": "Compare reproducible baselines and record why an engine is chosen"
+      },
+      "started_at": "2026-11-11T13:42:15.633Z",
+      "finished_at": "2026-11-11T13:42:15.633Z",
+      "run_id": "orch:8ff280c4-122d-551d-9d76-a9e2013c2582",
+      "attempt": 1,
+      "checkpoint_note": "Local comparison, source-digest, and fallback controls pass. No live comparison performed."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Produce deduplicated wave evidence only for an immutable reviewed source",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/product-context-evaluation.yml",
+        ".github/workflows/product-context-evaluation-dispatch.yml",
+        "modules/agent-context/scripts/product-context-ci.py"
+      ],
+      "note": "Prior completion and F3 repair retained; workflows and validator unchanged.",
+      "planStep": {
+        "id": "comparison",
+        "title": "Compare reproducible baselines and record why an engine is chosen"
+      },
+      "commits": [
+        "522fd75"
+      ],
+      "started_at": "2026-11-11T13:42:15.633Z",
+      "finished_at": "2026-11-11T13:45:37.090Z",
+      "run_id": "orch:8ff280c4-122d-551d-9d76-a9e2013c2582",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion and F3 repair retained; workflows and validator unchanged."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run CI evidence source-binding and duplicate-dispatch tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/agent-context/tests/eval/test_product_context_ci_report.py"
+      ],
+      "note": "Local citation-pin, source-binding, and dispatch controls pass. Hosted CI remains controller-owned.",
+      "planStep": {
+        "id": "comparison",
+        "title": "Compare reproducible baselines and record why an engine is chosen"
+      },
+      "started_at": "2026-11-11T13:45:37.090Z",
+      "finished_at": "2026-11-11T13:45:37.090Z",
+      "run_id": "orch:8ff280c4-122d-551d-9d76-a9e2013c2582",
+      "attempt": 1,
+      "checkpoint_note": "Local citation-pin, source-binding, and dispatch controls pass. Hosted CI remains controller-owned."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Score supported facts and citations without accepting unavailable capabilities",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-context/eval/product_context/oracles.py",
+        "modules/agent-context/eval/product_context/answer-facts.json",
+        "modules/agent-context/eval/product_context/runner.py"
+      ],
+      "note": "F5 repaired: bounded negation matching targets declared fact anchors rather than negative words anywhere in the sentence. Other capability and evidence checks remain unchanged.",
+      "planStep": {
+        "id": "oracles",
+        "title": "Judge task evidence rather than answer wording or asserted capability"
+      },
+      "commits": [
+        "bbeca47",
+        "ebee338"
+      ],
+      "started_at": "2026-11-11T13:45:37.090Z",
+      "finished_at": "2026-11-11T13:50:54.888Z",
+      "run_id": "orch:8ff280c4-122d-551d-9d76-a9e2013c2582",
+      "attempt": 1,
+      "checkpoint_note": "F5 repaired: bounded negation matching targets declared fact anchors rather than negative words anywhere in the sentence. Other capability and evidence checks remain unchanged."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run negative unavailable-capability integration test",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/agent-context/tests/eval/test_product_context_evaluator.py"
+      ],
+      "note": "Unavailable-capability controls continue to pass.",
+      "planStep": {
+        "id": "oracles",
+        "title": "Judge task evidence rather than answer wording or asserted capability"
+      },
+      "started_at": "2026-11-11T13:50:54.888Z",
+      "finished_at": "2026-11-11T13:50:54.888Z",
+      "run_id": "orch:8ff280c4-122d-551d-9d76-a9e2013c2582",
+      "attempt": 1,
+      "checkpoint_note": "Unavailable-capability controls continue to pass."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run equivalent-wording independent fact and citation oracle tests",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/agent-context/tests/eval/test_product_context_evaluator.py"
+      ],
+      "note": "All 13 affirmative wording controls and 14 denial/contradiction controls pass. Twelve affirmative variants reproduced F5 before repair. Full evaluator suite: 127 passed.",
+      "planStep": {
+        "id": "oracles",
+        "title": "Judge task evidence rather than answer wording or asserted capability"
+      },
+      "started_at": "2026-11-11T13:50:54.888Z",
+      "finished_at": "2026-11-11T13:50:54.888Z",
+      "run_id": "orch:8ff280c4-122d-551d-9d76-a9e2013c2582",
+      "attempt": 1,
+      "checkpoint_note": "All 13 affirmative wording controls and 14 denial/contradiction controls pass. Twelve affirmative variants reproduced F5 before repair. Full evaluator suite: 127 passed."
+    }
+  ]
+}

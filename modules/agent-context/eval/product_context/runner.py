@@ -14,6 +14,7 @@ import time
 import xml.etree.ElementTree as ET
 
 from oracles import digest, evidence_assertions, finalize, normalized, result
+from engines import evaluate as evaluate_baselines
 from targets import Target, Unavailable, unpack, write_private
 
 HERE = Path(__file__).resolve().parent
@@ -54,7 +55,9 @@ def fault_controls(items, fixture, source, raw):
     checks["skipped_selector"] = not finalize(required, [result("control", {}, status="skipped")], good)["accepted"]
     checks["failed_cleanup"] = not finalize(required, [result("control", {"fact": True, "scope": True})],
                                           {"status": "failed", "assertions": {"owned": False}})["accepted"]
-    checks["missing_capability"] = not finalize(required, [], good)["accepted"]
+    checks["missing_capability"] = not finalize({**required, "future_capability": ["supported_fact"]},
+                                                [result("control", {"fact": True, "scope": True}),
+                                                 result("future_capability", {}, status="blocked")], good)["accepted"]
     return checks
 
 
@@ -72,7 +75,7 @@ def mcp_items(payload):
     return items
 
 
-def qualify(target, record):
+def authenticate_target(target):
     owner = target.login("owner")
     foreign = target.login("nonmember")
     expected = target.config["expected_identities"]
@@ -80,11 +83,15 @@ def qualify(target, record):
                 "foreign_bound": all(foreign.get(k) == v for k, v in expected["nonmember"].items()),
                 "ordinary_users": owner.get("is_admin") is False and foreign.get("is_admin") is False,
                 "different_tenants": owner.get("org_id") != foreign.get("org_id")}
-    record("identity", identity)
     if not all(identity.values()):
         raise Unavailable("fixture_identity_mismatch")
     for actor in ("owner", "nonmember"):
         target.clients(actor)
+    return identity
+
+
+def qualify(target, record):
+    record("identity", authenticate_target(target))
     target.setup(SOURCES)
     for name, source in SOURCES.items():
         print("Observing owned fixture: " + name, flush=True)
@@ -141,7 +148,15 @@ def selected_cases(wave):
             if order.index(case["wave"]) <= order.index(wave)]
 
 
-def execute_case(case, directory, config, mode):
+def fixture_provenance(target):
+    return {"run_id": target.journal["run_id"],
+            "source_pins": target.journal["source_pins"],
+            "products": {name: {"product_id": owned["response"]["product_id"],
+                                 "asset_id": owned["asset"]["id"]}
+                         for name, owned in target.journal["products"].items()}}
+
+
+def execute_case(case, directory, config, mode, fixture_directory=None):
     """Run the published exact selector. Missing, skipped or empty tests fail.
 
     Future cases must be implemented in the named tests. This adapter supplies
@@ -153,6 +168,8 @@ def execute_case(case, directory, config, mode):
     junit = directory / (case["id"] + ".xml")
     import os
     env = dict(os.environ, ADP_CONTEXT_TARGET_CONFIG=str(config), ADP_CONTEXT_EVAL_MODE=mode)
+    if fixture_directory is not None:
+        env["ADP_CONTEXT_FIXTURE_JOURNAL"] = str(fixture_directory / "fixtures.json")
     command = [sys.executable, "-m", "pytest", "-o", "addopts=", selector,
                "--junitxml=" + str(junit), "-q"]
     with (directory / (case["id"] + ".log")).open("w") as log:
@@ -195,21 +212,33 @@ def main(argv=None):
         if args.mode == "qualify":
             target = Target(args.target_config, directory)
             qualify(target, record)
+            report["fixture"] = fixture_provenance(target)
         else:
+            target = Target(args.target_config, directory)
+            report["fixture_identity"] = authenticate_target(target)
+            target.setup(SOURCES)
+            report["fixture"] = fixture_provenance(target)
             for case in selected_cases(args.wave):
-                assertions, status, evidence = execute_case(case, directory, args.target_config, args.mode)
+                assertions, status, evidence = execute_case(case, directory, args.target_config, args.mode,
+                                                            target.directory)
                 record(case["id"], assertions, status=status, evidence=evidence)
-            # Wave fixtures must supply a real cleanup observer before acceptance.
-            # Until S11 completes that binding, these modes remain incomplete.
-            report["incomplete_reason"] = "wave_fixture_cleanup_observer_not_yet_implemented"
+            report["baselines"] = evaluate_baselines(target)
+            if not report["baselines"]["complete"]:
+                report["incomplete_reason"] = "pinned_baseline_incomplete"
     except Exception as exc:
         report["incomplete_reason"] = str(exc) if isinstance(exc, Unavailable) else type(exc).__name__
     finally:
         if target is not None:
-            cleanup = target.cleanup()
+            report["fixture_run_id"] = target.journal["run_id"]
+            try:
+                cleanup = target.cleanup()
+            except Exception as exc:
+                report["incomplete_reason"] = "cleanup_observer_failed:" + type(exc).__name__
         report["cleanup"] = cleanup
         report["elapsed_seconds"] = round(time.monotonic() - start, 3)
         report.update(finalize(required, report["results"], cleanup))
+        if report.get("incomplete_reason"):
+            report["accepted"] = False
         write_private(args.output, report)
     print(json.dumps({k: report[k] for k in ("accepted", "counts", "elapsed_seconds")}))
     return 0 if report["accepted"] else 1

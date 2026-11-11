@@ -64,14 +64,30 @@ class Target:
         if not self.base.startswith("https://"):
             raise Unavailable("https_target_required")
         self.journal_path = directory / "fixtures.json"
+        fresh = not self.journal_path.exists()
         self.journal = ({"run_id": str(uuid4()), "products": {}}
-                        if not self.journal_path.exists()
+                        if fresh
                         else json.loads(self.journal_path.read_text()))
         self.sessions = {}
         self.environments = {}
-        operation_path = directory / "operations.json"
-        self.operations = json.loads(operation_path.read_text()) if operation_path.exists() else []
+        self.operation_path = directory / "operations.json"
+        if fresh:
+            write_private(self.operation_path, [])
+        self.operations = self.read_operations()
         self.save()
+
+    def read_operations(self):
+        try:
+            recorded = json.loads(self.operation_path.read_text())
+            if not isinstance(recorded, list) or any(
+                not isinstance(row, list) or len(row) != 2 or
+                any(not isinstance(value, str) or not value for value in row)
+                for row in recorded
+            ):
+                raise Unavailable("invalid_execution_journal")
+            return recorded
+        except (OSError, ValueError) as exc:
+            raise Unavailable("invalid_execution_journal") from exc
 
     def save(self):
         write_private(self.journal_path, self.journal)
@@ -144,12 +160,18 @@ class Target:
         self.environments[actor] = env
 
     def setup(self, sources):
+        pins = {name: {key: source[key] for key in ("url", "sha256", "revision")}
+                for name, source in sources.items()}
+        if self.journal.get("source_pins", pins) != pins:
+            raise Unavailable("fixture_source_pins_changed")
+        self.journal["source_pins"] = pins
+        self.save()
         for name, source in sources.items():
             owned = self.journal["products"].setdefault(name, {})
             if owned.get("cleaned"):
                 raise Unavailable("fresh_namespace_required")
             if "response" not in owned:
-                body = {"name": f"Context 8149 qualifier {self.journal['run_id'][:8]} {name}",
+                body = {"name": f"Context 8149 evaluator {self.journal['run_id'][:8]} {name}",
                         "purpose": "Owned temporary Product Context evaluator qualification fixture.",
                         "intended_users": ["Context evaluators"], "starting_point": "idea",
                         "project": {"mode": "create"}}
@@ -250,7 +272,15 @@ class Target:
 
     def cleanup(self):
         assertions = {}
-        for actor, reference in self.operations:
+        operations = list(self.operations)
+        try:
+            recorded = self.read_operations()
+            if any(actor not in self.sessions for actor, _reference in recorded):
+                raise Unavailable("invalid_execution_journal")
+            operations.extend(recorded)
+        except Unavailable:
+            assertions["execution_journal_valid"] = False
+        for actor, reference in dict.fromkeys(tuple(row) for row in operations):
             try:
                 _, receipt = self.mcp("adp___execution_close", {"operation_ref": reference}, actor=actor)
                 assertions["execution:" + reference] = (receipt.get("state") == "closed"
@@ -286,7 +316,10 @@ class Target:
                 self.save()
             except Exception:
                 assertions[name + ":cleanup_completed"] = False
-        if not self.operations and not self.journal["products"]:
+        if not operations and not self.journal["products"]:
             assertions["empty_owned_set"] = True
-        return {"status": "passed" if all(assertions.values()) else "failed", "assertions": assertions,
-                "boundary": "Owned assets soft-removed, owned Products archived; physical retention unchanged."}
+        outcome = {"status": "passed" if all(assertions.values()) else "failed", "assertions": assertions,
+                   "boundary": "Owned assets soft-removed, owned Products archived; physical retention unchanged."}
+        self.journal.setdefault("cleanup_attempts", []).append(outcome)
+        self.save()
+        return outcome

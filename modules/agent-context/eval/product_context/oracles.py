@@ -42,6 +42,47 @@ def evidence_assertions(items: list, fixture: dict, source: dict, raw: bytes) ->
     }
 
 
+def answer_fact_assertions(answer: str, items: list, fixture: dict, source: dict,
+                           raw: bytes, facts: list) -> dict:
+    """Score independently specified fact anchors and their actual source span."""
+    checks = evidence_assertions(items, fixture, source, raw)
+    expected_asset = fixture["asset"]["id"]
+    citations = [item for item in items if item.get("asset", {}).get("id") == expected_asset]
+    excerpt = normalized(citations[0].get("excerpt", "")).casefold() if len(citations) == 1 else ""
+    valid_answer = isinstance(answer, str) and 0 < len(answer) <= 8192
+    sentences = re.split(r"[.!?]+\s*", normalized(answer).casefold()) if valid_answer else []
+
+    def contains(text, aliases):
+        return any(isinstance(alias, str) and alias and
+                   re.search(r"(?<!\w)" + re.escape(normalized(alias).casefold()) + r"(?!\w)", text)
+                   for alias in aliases)
+
+    def negates_fact(sentence, term_groups):
+        prefix = (r"\b(?:not(?!\s+only\b)|never|no|cannot|without|\w+n['’]t)\s+"
+                  r"(?:(?:\w+ly|be|been|being|to|for|using|with|a|an|the)\s+)*")
+        for clause in re.split(r";|\b(?:but|yet|however)\b", sentence):
+            if not all(contains(clause, terms) for terms in term_groups):
+                continue
+            if any(re.search(prefix + re.escape(normalized(alias).casefold()) + r"(?!\w)", clause)
+                   for terms in term_groups for alias in terms if isinstance(alias, str) and alias):
+                return True
+        return False
+
+    checks["fact_oracle_present"] = bool(facts) and all(
+        isinstance(fact, dict) and isinstance(fact.get("id"), str) and fact.get("terms")
+        and all(isinstance(terms, list) and terms for terms in fact["terms"]) for fact in facts)
+    if checks["fact_oracle_present"]:
+        checks["fact_oracle_present"] = len({fact["id"] for fact in facts}) == len(facts)
+        for fact in facts:
+            checks["source_fact:" + fact["id"]] = all(contains(excerpt, terms) for terms in fact["terms"])
+            fact_sentences = [sentence for sentence in sentences
+                              if all(contains(sentence, terms) for terms in fact["terms"])]
+            checks["answer_fact:" + fact["id"]] = bool(fact_sentences) and not any(
+                negates_fact(sentence, fact["terms"])
+                for sentence in fact_sentences)
+    return checks
+
+
 def result(case_id: str, assertions: dict, *, status: str | None = None, evidence=None):
     passed = bool(assertions) and all(value is True for value in assertions.values())
     return {"case_id": case_id, "attempt": 1,

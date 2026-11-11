@@ -11,7 +11,92 @@ import re
 import subprocess
 import sys
 
-import boto3
+def verify_source(source, revision, *, reviewed=True):
+    if not re.fullmatch(r"[0-9a-f]{40}", revision):
+        raise ValueError("immutable_source_required")
+    if reviewed:
+        kind = subprocess.check_output(["git", "cat-file", "-t", revision], cwd=source, text=True).strip()
+        if kind != "commit" or subprocess.run(["git", "merge-base", "--is-ancestor", revision,
+                                                "origin/main"], cwd=source, check=False).returncode:
+            raise ValueError("reviewed_main_source_required")
+    else:
+        actual = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=source, text=True).strip()
+        if actual != revision:
+            raise ValueError("evaluated_checkout_mismatch")
+
+
+def should_dispatch(runs, revision, mode, wave):
+    title = f"Product Context {mode} {wave} at {revision}"
+    return not any(row.get("displayTitle") == title and
+                   (row.get("status") != "completed" or row.get("conclusion") == "success")
+                   for row in runs)
+
+
+def validate_baselines(report):
+    harness = Path(__file__).resolve().parents[1] / "eval/product_context"
+    manifest = (harness / "baseline-tasks.json").read_bytes()
+    tasks = json.loads(manifest)["cases"]
+    sources = json.loads((harness / "sources.json").read_text())
+    baseline = report.get("baselines") or {}
+    rows = baseline.get("tasks") or []
+    if (baseline.get("schema_version") != 1 or baseline.get("tasks_sha256") != hashlib.sha256(manifest).hexdigest()
+            or baseline.get("complete") is not True or len(rows) != len(tasks)):
+        return False
+    for expected, row in zip(tasks, rows):
+        direct, current, decision = (row.get("direct") or {}, row.get("current") or {},
+                                     row.get("decision") or {})
+        assertions = direct.get("assertions") or {}
+        keys = {"fact", "citation_span"} | ({"edge_tokens"} if "edge" in expected["expected"] else set())
+        citation = direct.get("citation") or {}
+        registered = bool(expected.get("source_name"))
+        source = sources[expected["source_name"]] if registered else expected.get("source", {})
+        if (row.get("id") != expected["id"] or row.get("kind") != expected["kind"]
+                or direct.get("status") != "passed" or set(assertions) != keys
+                or not all(value is True for value in assertions.values())
+                or citation.get("span") != expected["expected"]["span"]
+                or (source.get("sha256") and citation.get("sha256") != source["sha256"])
+                or (source.get("revision") and citation.get("revision") != source["revision"])):
+            return False
+        if registered:
+            pins = {"source": source["url"], "revision": source["revision"], "sha256": source["sha256"]}
+            if any((observation.get("citation") or {}).get(key) != value
+                   for observation in (direct, current) for key, value in pins.items()):
+                return False
+        if current.get("status") not in (("passed", "failed") if registered else ("unavailable",)):
+            return False
+        chosen = "current_context" if current.get("status") == "passed" else "direct_repository_search"
+        if (decision.get("engine") != chosen or decision.get("observation") !=
+                ("current" if chosen == "current_context" else "direct")):
+            return False
+        current_assertions = current.get("assertions") or {}
+        current_keys = {"pinned_bytes", "expected_asset_once", "product_isolation",
+                        "source_revision", "citation_span", "expected_fact"}
+        if chosen == "current_context" and (set(current_assertions) != current_keys or
+                                            not all(value is True for value in current_assertions.values())):
+            return False
+        if (source.get("git_revision") == "evaluated_source" and
+                citation.get("revision") != report.get("revisions", {}).get("source")):
+            return False
+    return True
+
+
+def validate_fixture(report, journal):
+    fixture = report.get("fixture") or {}
+    products = journal.get("products") or {}
+    source_file = Path(__file__).resolve().parents[1] / "eval/product_context/sources.json"
+    expected = json.loads(source_file.read_text())
+    pins = {name: {key: source[key] for key in ("url", "sha256", "revision")}
+            for name, source in expected.items()}
+    return (set(products) == set(pins) and journal.get("source_pins") == pins
+            and report.get("fixture_run_id") == fixture.get("run_id") == journal.get("run_id")
+            and fixture.get("source_pins") == journal.get("source_pins")
+            and fixture.get("products") == {name: {"product_id": row["response"]["product_id"],
+                                                   "asset_id": row["asset"]["id"]}
+                                               for name, row in products.items() if "asset" in row and "response" in row}
+            and all(row.get("cleaned") is True and "asset" in row and "response" in row
+                    for row in products.values())
+            and bool(journal.get("cleanup_attempts"))
+            and journal["cleanup_attempts"][-1] == report.get("cleanup"))
 
 
 def validate_report(report, mode, wave):
@@ -28,7 +113,9 @@ def validate_report(report, mode, wave):
     result["accepted"] = (result["accepted"] and report.get("mode") == mode
                           and report.get("wave") == wave
                           and report.get("required_case_ids") == list(required)
-                          and report.get("required_assertions") == required)
+                          and report.get("required_assertions") == required
+                          and not report.get("incomplete_reason")
+                          and (mode == "qualify" or validate_baselines(report)))
     return result, required
 
 
@@ -41,17 +128,37 @@ def private_json(path, value):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("setup", "summarize"))
+    parser.add_argument("action", choices=("preflight", "dispatch", "setup", "summarize"))
     parser.add_argument("--directory", type=Path, required=True)
     parser.add_argument("--source", type=Path, required=True)
     args = parser.parse_args()
     source = args.source.resolve()
     directory = args.directory.resolve()
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=source, text=True).strip()
-    if not re.fullmatch(r"[0-9a-f]{40}", revision):
-        raise ValueError("immutable_source_required")
+    revision = os.environ["PRODUCT_CONTEXT_REVISION"]
+    if args.action in ("preflight", "dispatch"):
+        verify_source(source, revision)
+        if args.action == "preflight":
+            print("Immutable reviewed-main source verified without protected credentials.")
+            return
+        mode, wave = os.environ["PRODUCT_CONTEXT_MODE"], os.environ["PRODUCT_CONTEXT_WAVE"]
+        if mode != "integration" or wave not in ("w1", "w2"):
+            raise ValueError("unapproved_automatic_wave")
+        listed = subprocess.run(["gh", "run", "list", "--workflow", "product-context-evaluation.yml",
+                                 "--branch", "main", "--limit", "100", "--json",
+                                 "displayTitle,status,conclusion"], check=True, capture_output=True, text=True)
+        if should_dispatch(json.loads(listed.stdout), revision, mode, wave):
+            subprocess.run(["gh", "workflow", "run", "product-context-evaluation.yml", "--ref", "main",
+                            "-f", f"source_revision={revision}", "-f", f"mode={mode}",
+                            "-f", f"wave={wave}"], check=True, capture_output=True, text=True)
+            print("Exact-source wave evaluation dispatched; failed attempts retained.")
+        else:
+            print("Active or successful exact-source wave evaluation already exists.")
+        return
+    verify_source(source, revision, reviewed=False)
     if args.action == "setup":
+        import boto3
+
         region = os.environ["PRODUCT_CONTEXT_REGION"]
         role = os.environ["PRODUCT_CONTEXT_CHECKS_ROLE"]
         account = boto3.client("sts", region_name=region).get_caller_identity()["Account"]
@@ -102,18 +209,28 @@ def main():
         raw = report_path.read_bytes()
         report = json.loads(raw)
         verdict, required = validate_report(report, mode, wave)
+        journal_path = directory / f"run-{index}/fixtures.json"
+        journal = json.loads(journal_path.read_text()) if journal_path.is_file() else {}
         verdict["accepted"] = (verdict["accepted"] and report.get("revisions", {}).get("source") == revision
-                               and report.get("revisions", {}).get("harness_sha256") == expected_harness)
+                               and report.get("revisions", {}).get("harness_sha256") == expected_harness
+                               and validate_fixture(report, journal))
         reports.append({
             "report_sha256": hashlib.sha256(raw).hexdigest(), "accepted": verdict["accepted"],
             "counts": verdict["counts"], "cleanup_status": report.get("cleanup", {}).get("status"),
             "harness_sha256": report.get("revisions", {}).get("harness_sha256"),
+            "fixture_run_sha256": hashlib.sha256(str(report.get("fixture_run_id", "")).encode()).hexdigest(),
+            "baselines": [{"id": row.get("id"), "direct_status": row.get("direct", {}).get("status"),
+                           "current_status": row.get("current", {}).get("status"),
+                           "selected": row.get("decision", {}).get("engine")}
+                          for row in report.get("baselines", {}).get("tasks", [])],
             "results": [{"case_id": row["case_id"], "status": row["status"] if row.get("status") in
                          {"passed", "failed", "blocked", "skipped", "not_run"} else "failed",
                          "assertions": {key: row.get("assertions", {}).get(key) is True for key in required[row["case_id"]]}}
                         for row in report.get("results", []) if row.get("case_id") in required],
         })
-    passed = (len(reports) == expected_runs and all(r["accepted"] and r["cleanup_status"] == "passed" for r in reports))
+    passed = (len(reports) == expected_runs and
+              len({row["fixture_run_sha256"] for row in reports}) == expected_runs and
+              all(r["accepted"] and r["cleanup_status"] == "passed" for r in reports))
     public = {"schema_version": 1, "mode": mode, "wave": wave, "accepted": passed,
               "source_revision": revision, "definition_revision": os.environ["GITHUB_WORKFLOW_SHA"],
               "run_id": int(os.environ["GITHUB_RUN_ID"]), "run_attempt": int(os.environ["GITHUB_RUN_ATTEMPT"]),

@@ -133,6 +133,14 @@
     "accepted": {
       "type": "boolean"
     },
+    "incomplete_reason": {
+      "type": "string",
+      "minLength": 1
+    },
+    "baselines": {
+      "type": "object",
+      "required": ["schema_version", "tasks_sha256", "tasks", "candidates", "complete"]
+    },
     "revisions": {
       "type": "object"
     },

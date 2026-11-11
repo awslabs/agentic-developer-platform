@@ -1,9 +1,10 @@
 # Product Context evaluation
 
-The preparatory runner for [S11 #9790](https://github.com/aws-e/adp/issues/9790)
+The evaluator for [S11 #9790](https://github.com/aws-e/adp/issues/9790)
 is `modules/agent-context/eval/product_context/runner.py`. Qualification tests
-existing installed behavior. It does not claim the proposed understanding
-features or engine comparisons are implemented.
+existing installed behavior; wave runs also record pinned direct/current baseline
+comparisons. Neither mode claims the proposed understanding features or final
+enhanced engine comparison already pass.
 
 ```sh
 python3 modules/agent-context/eval/product_context/runner.py \
@@ -57,6 +58,14 @@ Fault controls corrupt Product scope, citation text and source revision. Report
 controls remove an assertion, skip a selector, fail cleanup and omit a capability.
 All must be rejected. These are evaluator checks, not Product feature successes.
 
+`answer-facts.json` defines independent fact anchors for the existing pinned
+Click document. The oracle requires those anchors in an actual scoped, revisioned
+source excerpt and in one sentence of the answer. Equivalent phrasing can use
+declared aliases; a model judge or exact answer string is not used. This small
+control does not certify arbitrary generated answers, graph relationships or
+the absence of every unsupported claim. A still-unavailable feature remains
+blocked even when the document fact checks pass.
+
 The report's `accepted` field is computed from the exact required case/assertion
 manifest. Missing, duplicated, blocked and skipped cases cannot pass. JSON schema
 validity alone is not acceptance. The runner records observed embedding usage;
@@ -68,6 +77,9 @@ Every owned MCP execution must return confirmed closure. Owned Context assets
 are soft-removed and absent from reads/search; owned Products are archived and
 read back. Existing physical-retention rules remain in force. Cleanup failure
 keeps the run incomplete. The private journal is the recovery/ownership record.
+Wave selectors may open MCP executions in subprocesses; independent parent
+cleanup reads their private operation journal before closing them and fails
+closed if it cannot verify that journal.
 
 ## CI entry point
 
@@ -88,23 +100,38 @@ checks EKS access entry. Applying this additional access grant retains the
 existing target/access authorization boundary; it is not implied by merging the
 file. It grants no Secret access or mutation and restarts no workload.
 
+An unprotected job checks that the requested immutable commit is in reviewed
+`main` history before the protected evaluation job receives credentials. An
+unprotected wave dispatcher accepts only an exact revision and Wave 1 or Wave 2;
+it reuses a recent active/successful source-and-wave run and permits retries of
+failed runs without replacing their evidence. Its `main` reference selects the
+workflow definition only; the evaluated source is always the verified commit SHA.
+Wave 3 production evaluation remains an explicit S12 action.
+
 The workflow reads the existing protected Product fixture secret and records the
 actual account and cluster binding privately. Source code is checked out by SHA;
 unmerged commits are refused before private fixture setup. Its summary recomputes
 acceptance against the workflow revision's case/assertion manifest and verifies
-the source and harness digests. Raw reports and ownership journals go to private
-CI evidence storage; only the sanitized `product-context-evaluation/report.json`
+the source and harness digests, baseline task pins and the private fixture journal.
+Raw reports and ownership journals go to private CI evidence storage; only the
+sanitized `product-context-evaluation/report.json`
 artifact is published to GitHub. Credentials and client stores are excluded.
 
-Remaining wave integration belongs to S11. The final source for each wave must
-produce the matching workflow report before its machine evaluation can accept
+Wave modes now create fresh owned fixtures using the same genuine scoped identity
+check as qualification; they pass a private fixture journal to exact selectors and
+clean the owned assets and Products independently of the selectors. The runner
+persists cleanup observations, rejects incomplete reports and leaves unavailable
+selectors blocked. Its bounded baseline task set and optional-engine decisions are
+described in [engine decisions](engine-decisions.md). This does not qualify
+future code, graph or native L5 features.
+
+The final source for each wave must produce the matching workflow report before
+its machine evaluation can accept
 the wave. A passing preparatory qualification report cannot stand in for an
 integration or final live report.
 
 `cases.json` maps all 52 published scenarios to their proposed selectors. Wave 2
 includes Wave 1 regression, and Wave 3 includes all scenarios. Integration/live
 modes execute exact selectors and reject missing tests, skipped tests, process
-failures and absent JUnit evidence. Their wave-specific fixture cleanup binding
-remains explicit S11 work; until implemented those modes stay incomplete. S11
-also owns the direct/current/enhanced task baselines, engine decisions and wave
-CI integration. S12 owns the final installed qualification and bounded recovery.
+failures and absent JUnit evidence. S12 owns the final enhanced comparison,
+installed qualification and bounded recovery.

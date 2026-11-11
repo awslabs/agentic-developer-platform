@@ -19,17 +19,40 @@ on:
 
 permissions:
   contents: read
-  id-token: write
 
 concurrency:
-  group: product-context-evaluation-dev
+  group: product-context-evaluation-${{ inputs.source_revision }}-${{ inputs.mode }}-${{ inputs.wave }}
   cancel-in-progress: false
   queue: max
 
 jobs:
+  verify-source:
+    name: Verify immutable reviewed source
+    if: github.ref == 'refs/heads/main'
+    runs-on: arc-runner-org
+    timeout-minutes: 5
+    env:
+      PRODUCT_CONTEXT_REVISION: ${{ inputs.source_revision }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Require a reviewed main commit before protected access
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 modules/agent-context/scripts/product-context-ci.py preflight \
+            --source . --directory "$RUNNER_TEMP/product-context-source-check"
+
   evaluate:
     name: Evaluate Product Context
+    needs: verify-source
     if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      id-token: write
     runs-on: arc-runner-org
     timeout-minutes: 45
     environment: adp-gateway-deploy-dev
@@ -57,18 +80,13 @@ jobs:
           ref: ${{ github.workflow_sha }}
           persist-credentials: false
           fetch-depth: 0
-      - name: Require a reviewed main source
-        shell: bash
-        run: |
-          set -euo pipefail
-          [[ "$PRODUCT_CONTEXT_REVISION" =~ ^[0-9a-f]{40}$ ]]
-          git cat-file -e "$PRODUCT_CONTEXT_REVISION^{commit}"
-          git merge-base --is-ancestor "$PRODUCT_CONTEXT_REVISION" origin/main
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.source_revision }}
           path: evaluated-source
           persist-credentials: false
+      - name: Require exact evaluated checkout
+        run: test "$(git -C evaluated-source rev-parse HEAD)" = "$PRODUCT_CONTEXT_REVISION"
       - uses: ./.github/actions/setup-gateway-python
       - uses: actions/setup-node@v6
         with:
@@ -94,12 +112,14 @@ jobs:
           set -euo pipefail
           count=1
           if [ "$PRODUCT_CONTEXT_MODE" = qualify ]; then count=2; fi
+          failed=0
           for attempt in $(seq 1 "$count"); do
             python3 evaluated-source/modules/agent-context/eval/product_context/runner.py \
               --mode "$PRODUCT_CONTEXT_MODE" --wave "$PRODUCT_CONTEXT_WAVE" \
               --target-config "$CONTEXT_EVALUATION_DIR/target.json" \
-              --output "$CONTEXT_EVALUATION_DIR/run-$attempt.json"
+              --output "$CONTEXT_EVALUATION_DIR/run-$attempt.json" || failed=1
           done
+          exit "$failed"
       - name: Summarize actual reports without runtime identities
         if: always()
         run: python3 modules/agent-context/scripts/product-context-ci.py summarize --source evaluated-source --directory "$CONTEXT_EVALUATION_DIR"
