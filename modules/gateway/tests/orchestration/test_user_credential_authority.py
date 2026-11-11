@@ -9,7 +9,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import httpx
 import pytest
 from fastapi import FastAPI
-from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from sqlalchemy import delete, select
 
@@ -170,38 +169,40 @@ async def broker(session, assignment, monkeypatch):
     app.dependency_overrides[get_db] = lambda: session
     app.dependency_overrides[credential_routes.get_secrets_manager] = lambda: sm
     app.dependency_overrides[assume_role_routes.get_secrets_manager] = lambda: sm
-    return SimpleNamespace(
-        client=TestClient(app),
-        db=session,
-        cred=cred,
-        plan=plan,
-        assignment=assignment,
-        runtime=runtime,
-        settings=settings,
-        identity=identity,
-        sm=sm,
-        headers={
-            "X-Caller-Identity": "worker",
-            "X-Adp-Edge-Provenance": "authority-edge-provenance",
-            "X-Adp-Run-Credential": "proof",
-            "X-Adp-Workload-Token": "pod",
-            "X-Agent-Scopes": "credential:raw-read,credential:materialize",
-        },
-        body={
-            "user_id": APPROVER,
-            "invocation_id": "worker",
-            "service": "fixture",
-            "label": "deployment",
-            "agent_id": "developer",
-            "task_id": "work",
-        },
-    )
+    # Share the fixture loop with its async SQL and Redis clients.
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
+        yield SimpleNamespace(
+            client=client,
+            db=session,
+            cred=cred,
+            plan=plan,
+            assignment=assignment,
+            runtime=runtime,
+            settings=settings,
+            identity=identity,
+            sm=sm,
+            headers={
+                "X-Caller-Identity": "worker",
+                "X-Adp-Edge-Provenance": "authority-edge-provenance",
+                "X-Adp-Run-Credential": "proof",
+                "X-Adp-Workload-Token": "pod",
+                "X-Agent-Scopes": "credential:raw-read,credential:materialize",
+            },
+            body={
+                "user_id": APPROVER,
+                "invocation_id": "worker",
+                "service": "fixture",
+                "label": "deployment",
+                "agent_id": "developer",
+                "task_id": "work",
+            },
+        )
 
 
 async def test_raw_key_rotation_and_audit_use_approved_provider_permissions(broker):
     broker.sm.get_secret.side_effect = ["first-key", "rotated-key"]
     for key in ("first-key", "rotated-key"):
-        response = broker.client.post("/internal/v1/credential-raw-read", json=broker.body, headers=broker.headers)
+        response = await broker.client.post("/internal/v1/credential-raw-read", json=broker.body, headers=broker.headers)
         assert response.status_code == 200, response.text
         assert response.json()["value"] == key
     logs = (await broker.db.scalars(select(AuditLog))).all()
@@ -213,7 +214,7 @@ async def test_raw_key_rotation_and_audit_use_approved_provider_permissions(brok
 async def test_accepted_plan_cannot_replace_personal_agent_consent(broker):
     broker.cred.agent_consent = False
     await broker.db.commit()
-    response = broker.client.post("/internal/v1/credential-raw-read", json=broker.body, headers=broker.headers)
+    response = await broker.client.post("/internal/v1/credential-raw-read", json=broker.body, headers=broker.headers)
     assert response.status_code == 403, response.text
     assert response.json()["detail"]["error"] == "not_consented"
     broker.sm.get_secret.assert_not_called()
@@ -261,7 +262,7 @@ async def test_refusal_precedes_secret_access(broker, reason):
         broker.identity.credential_scopes = []
     broker.plan.plan_document = {**broker.plan.plan_document, "execution_policy": raw}
     await broker.db.commit()
-    response = broker.client.post("/internal/v1/credential-raw-read", json=broker.body, headers=broker.headers)
+    response = await broker.client.post("/internal/v1/credential-raw-read", json=broker.body, headers=broker.headers)
     assert response.status_code in (403, 404), response.text
     broker.sm.get_secret.assert_not_called()
 
@@ -272,7 +273,7 @@ async def test_cancellation_during_secret_read_prevents_delivery(broker):
         return "not-delivered-key"
 
     broker.sm.get_secret.side_effect = revoke
-    response = broker.client.post("/internal/v1/credential-raw-read", json=broker.body, headers=broker.headers)
+    response = await broker.client.post("/internal/v1/credential-raw-read", json=broker.body, headers=broker.headers)
     assert response.status_code == 404 and "not-delivered-key" not in response.text
 
 
@@ -285,12 +286,12 @@ async def test_proxy_uses_approved_key_with_existing_destination_rules(broker):
         patch("src.internal.credential_routes.socket.getaddrinfo", return_value=[(2, 1, 6, "", ("93.184.216.34", 443))]),
         patch("src.internal.credential_routes.httpx.AsyncClient", return_value=context),
     ):
-        response = broker.client.post(
+        response = await broker.client.post(
             "/internal/v1/proxy-request", json={**broker.body, "method": "POST", "url": "https://api.example.test/deploy"}, headers=broker.headers
         )
         assert response.status_code == 200, response.text
         assert upstream.request.await_args.kwargs["headers"]["Authorization"] == "ApiKey provider-key"
-        refused = broker.client.post(
+        refused = await broker.client.post(
             "/internal/v1/proxy-request", json={**broker.body, "method": "POST", "url": "https://outside.test/deploy"}, headers=broker.headers
         )
         assert refused.status_code == 403
@@ -302,7 +303,7 @@ async def test_file_materialization_refuses_before_provider_value_fetch_or_uploa
     await broker.db.commit()
     with patch("boto3.client") as aws:
         aws.return_value.generate_presigned_url.return_value = "https://fixture.s3.amazonaws.com/file"
-        response = broker.client.post("/internal/v1/credential-materialize", json=broker.body, headers=broker.headers)
+        response = await broker.client.post("/internal/v1/credential-materialize", json=broker.body, headers=broker.headers)
         assert response.status_code == 503, response.text
         assert response.json()["detail"]["error"] == "credential_materialization_cleanup_unavailable"
         aws.assert_not_called()
@@ -335,7 +336,7 @@ async def test_saved_role_caps_duration_and_preserves_permissions_external_id_ta
                 "Expiration": expiry,
             }
         }
-        response = broker.client.post("/internal/v1/credential-assume-role", json=broker.body, headers=broker.headers)
+        response = await broker.client.post("/internal/v1/credential-assume-role", json=broker.body, headers=broker.headers)
         assert response.status_code == 200, response.text
         call = aws.return_value.assume_role.call_args.kwargs
         assert call["RoleArn"] == ROLE and call["ExternalId"] == "customer-external-id"
@@ -353,7 +354,7 @@ async def test_direct_sdk_source_is_limited_to_accepted_role_targets(broker):
         "Expiration": (datetime.now(UTC) + timedelta(minutes=30)).isoformat(),
     }
     with patch("src.internal.task_credentials.issue_task_session", return_value=value) as issue:
-        response = broker.client.post(
+        response = await broker.client.post(
             "/internal/v1/worker-task-credentials", json={"user_id": APPROVER, "invocation_id": "worker"}, headers=broker.headers
         )
         assert response.status_code == 200, response.text
@@ -415,7 +416,7 @@ async def test_policy_removal_never_reopens_old_worker_access_but_legacy_still_w
     else:
         broker.plan.plan_document = {**broker.plan.plan_document, "execution_policy": None}
     await broker.db.commit()
-    response = broker.client.post("/internal/v1/credential-raw-read", json=broker.body, headers=broker.headers)
+    response = await broker.client.post("/internal/v1/credential-raw-read", json=broker.body, headers=broker.headers)
     assert response.status_code == (404 if removed else 200), response.text
     if removed:
         broker.sm.get_secret.assert_not_called()
@@ -439,7 +440,9 @@ async def test_metadata_contains_only_selected_credentials_without_secret_refere
         )
     )
     await broker.db.commit()
-    response = broker.client.get("/internal/v1/user-credentials", params={"user_id": APPROVER, "invocation_id": "worker"}, headers=broker.headers)
+    response = await broker.client.get(
+        "/internal/v1/user-credentials", params={"user_id": APPROVER, "invocation_id": "worker"}, headers=broker.headers
+    )
     assert response.status_code == 200, response.text
     assert [row["id"] for row in response.json()] == ["approved-key"]
     assert "secret_arn" not in response.text and "fixture-secret" not in response.text
@@ -456,7 +459,7 @@ async def test_proxy_cancellation_during_secret_lookup_prevents_provider_effect(
         patch("src.internal.credential_routes.socket.getaddrinfo", return_value=[(2, 1, 6, "", ("93.184.216.34", 443))]),
         patch("src.internal.credential_routes.httpx.AsyncClient") as provider,
     ):
-        response = broker.client.post(
+        response = await broker.client.post(
             "/internal/v1/proxy-request", json={**broker.body, "method": "POST", "url": "https://api.example.test/deploy"}, headers=broker.headers
         )
         assert response.status_code == 404
@@ -485,7 +488,7 @@ async def test_saved_role_cancellation_during_sts_prevents_session_delivery(brok
 
     with patch("src.internal.sts_assume_service.boto3.client") as aws:
         aws.return_value.assume_role.side_effect = revoke
-        response = broker.client.post("/internal/v1/credential-assume-role", json=broker.body, headers=broker.headers)
+        response = await broker.client.post("/internal/v1/credential-assume-role", json=broker.body, headers=broker.headers)
     assert response.status_code == 404 and "never-delivered" not in response.text
 
 
@@ -500,7 +503,7 @@ async def test_direct_source_refresh_requires_current_authority(broker, change):
     }
     body = {"user_id": APPROVER, "invocation_id": "worker"}
     with patch("src.internal.task_credentials.issue_task_session", return_value=value) as issue:
-        assert broker.client.post("/internal/v1/worker-task-credentials", json=body, headers=broker.headers).status_code == 200
+        assert (await broker.client.post("/internal/v1/worker-task-credentials", json=body, headers=broker.headers)).status_code == 200
         raw = dict(broker.plan.plan_document["execution_policy"])
         if change == "revoked":
             broker.assignment.grant = replace(broker.assignment.grant, revoked=True)
@@ -510,7 +513,7 @@ async def test_direct_source_refresh_requires_current_authority(broker, change):
             raw["expires_at"] = (datetime.now(UTC) - timedelta(seconds=1)).isoformat()
         broker.plan.plan_document = {**broker.plan.plan_document, "execution_policy": raw}
         await broker.db.commit()
-        response = broker.client.post("/internal/v1/worker-task-credentials", json=body, headers=broker.headers)
+        response = await broker.client.post("/internal/v1/worker-task-credentials", json=body, headers=broker.headers)
         assert response.status_code == 404 and "source-secret" not in response.text
         issue.assert_called_once()
 
@@ -559,7 +562,9 @@ def test_summary_cannot_mutate_accepted_credential_authority():
 async def test_metadata_hides_expired_selected_credentials(broker):
     broker.cred.expires_at = datetime.now(UTC) - timedelta(seconds=1)
     await broker.db.commit()
-    response = broker.client.get("/internal/v1/user-credentials", params={"user_id": APPROVER, "invocation_id": "worker"}, headers=broker.headers)
+    response = await broker.client.get(
+        "/internal/v1/user-credentials", params={"user_id": APPROVER, "invocation_id": "worker"}, headers=broker.headers
+    )
     assert response.status_code == 404
     broker.sm.get_secret.assert_not_called()
 

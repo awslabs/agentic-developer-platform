@@ -131,7 +131,9 @@ def decision_api(monkeypatch):
     app.dependency_overrides[routes.require_agent_transport] = verified_transport
     app.dependency_overrides[routes.get_agent_runtime] = lambda: runtime
     app.dependency_overrides[get_db] = lambda: db
-    return TestClient(app), runtime, read, policy, budget, db
+    # Keep pooled async resources on one loop across this test's requests.
+    with TestClient(app) as client:
+        yield client, runtime, read, policy, budget, db
 
 
 def owned_connector(provider="slack", scopes=None, **changes):

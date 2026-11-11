@@ -27,6 +27,9 @@ dependencies = [
     "httpcore==1.0.9",
     "urllib3==2.8.0",
     "redis==5.2.1",
+    # Long-running flow meters contain tens of thousands of fields. Use redis-py's
+    # native RESP parser so repeated admission reads fit the tick's I/O deadline.
+    "hiredis==3.3.0",
     "prometheus-client==0.22.0",
     "passlib[bcrypt]==1.7.4",
     "PyJWT[crypto]==2.14.0",

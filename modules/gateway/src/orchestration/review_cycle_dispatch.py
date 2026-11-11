@@ -9,7 +9,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
+import time
+import traceback
 import uuid
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -608,12 +611,16 @@ class ReviewCycleServices:
         return CycleObservation(ObservationKind.READY, operation_key=action.operation_key, snapshot={"replay": dict(action.detail)})
 
     async def dispatch(self, context, effect):
+        started = time.monotonic()
+        stage = "prepare"
         try:
             finite_receipt = None
             envelope, grant, metadata = await self.prepare(context, effect)
+            stage = "provision"
             await asyncio.to_thread(self.provision, envelope, grant, metadata)
             # Recheck SQL assignment and current grant after provisioning, before
             # publication. An old durable intent cannot outlive revoked authority.
+            stage = "recheck"
             async with self.factory() as session:
                 node = await session.get(OrchestrationNode, context.identity.node_id)
                 raw = await self.protected(context.identity.org_id, envelope["message_id"])
@@ -692,8 +699,25 @@ class ReviewCycleServices:
                     MessageDeduplicationId=envelope["message_id"],
                 )
 
+            stage = "publish"
             await asyncio.to_thread(publish)
             return EffectResult(EffectOutcome.SUCCEEDED, receipt_ref=f"dispatch:{envelope['message_id']}")
+        except asyncio.CancelledError as error:
+            # The runner's deadline cancels this coroutine. Preserve the wait site
+            # before unwinding; the durable action remains uncertain for replay.
+            # Log code locations only, never locals, exception text or credentials.
+            path = " > ".join(
+                f"{os.path.basename(frame.filename)}:{frame.name}:{frame.lineno}" for frame in traceback.extract_tb(error.__traceback__)
+            )
+            logging.getLogger(__name__).warning(
+                "Review dispatch cancelled node=%s execution=%s stage=%s elapsed_seconds=%.3f wait_path=%s",
+                context.identity.node_id,
+                context.execution.id,
+                stage,
+                time.monotonic() - started,
+                path,
+            )
+            raise
         except CycleBlockedError as error:
             # A replay can refuse on every tick without observe seeing the refusal.
             # Persist the budget hold while retaining this same recoverable intent.
