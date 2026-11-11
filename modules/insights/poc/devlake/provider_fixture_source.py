@@ -9,6 +9,7 @@ import subprocess
 from pathlib import Path
 
 import criterion_producers
+import provider_evidence
 import provider_profile_source
 import source_reader
 import verify_campaign
@@ -22,6 +23,7 @@ MISSING = ["complete-native-field-comparison", "complete-capability-and-auth-pat
 EXECUTION_OBSERVER = "independent-jenkins-execution-source"
 TWO_PROVIDER_OBSERVER = "independent-two-provider-execution-source"
 PROFILE_OBSERVER = "independent-seven-provider-profile-source"
+SUPPLEMENT_OBSERVER = "independent-seven-provider-supplement-source"
 EXECUTION_MISSING = ["unchanged-two-provider-reuse-oracle", "github-jira-extracted-execution", "complete-live-S10-acceptance"]
 
 
@@ -151,6 +153,65 @@ def observe_profile(manifest, mapping, config, read=None):
     return receipt
 
 
+def observe_supplement(manifest, mapping, config, read=None):
+    row = verify_campaign.required_pilot_criteria(mapping)["S14-AC-05"]
+    selection = manifest.get("provider_selection")
+    digest = provider_evidence.selection_digest(selection, manifest["source_revision"])
+    measured = provider_profile_source.collect_campaign(
+        config, manifest, manifest["source_revision"], read=read, selection=selection)
+    if measured.get("provider_selection_digest") != digest:
+        raise ValueError("S14 provider supplement differs from current selection")
+    return {**verify_campaign._pilot_pins(manifest), "criterion_id": "S14-AC-05",
+            "scenario_id": row["scenario_id"], "observer": SUPPLEMENT_OBSERVER,
+            "evidence_ref": row["scenario_reference"], "outcome": "pass",
+            "observations": {"provider_profile": measured}}
+
+
+def validate_supplement_receipt(receipt, row, manifest, read_receipt):
+    pins = verify_campaign._pilot_pins(manifest)
+    measured = receipt.get("observations", {}).get("provider_profile") if isinstance(receipt, dict) else None
+    criterion_ref = manifest.get("criteria", {}).get("S14-AC-05", {}).get("ref")
+    provider_ref = manifest.get("provider_receipt", {}).get("ref")
+    provider_digest = manifest.get("provider_receipt", {}).get("sha256")
+    if (row.get("criterion_id") != "S14-AC-05" or row.get("issue") != 9449 or
+            row.get("scenario_id") != "SCN-05" or
+            not isinstance(receipt, dict) or set(receipt) != set(pins) |
+            {"criterion_id", "scenario_id", "observer", "evidence_ref", "outcome", "observations"} or
+            receipt.get("criterion_id") != row["criterion_id"] or
+            receipt.get("scenario_id") != row["scenario_id"] or
+            receipt.get("observer") != SUPPLEMENT_OBSERVER or
+            receipt.get("evidence_ref") != row.get("scenario_reference") or
+            receipt.get("outcome") != "pass" or
+            any(receipt.get(field) != value for field, value in pins.items()) or
+            not isinstance(receipt.get("observations"), dict) or
+            set(receipt["observations"]) != {"provider_profile"} or
+            not isinstance(measured, dict) or set(measured) != set(pins) |
+            {"scope", "observed_at", "observations", "provider_selection_digest"} or
+            any(measured.get(field) != value for field, value in pins.items()) or
+            not isinstance(criterion_ref, str) or not criterion_ref.isdecimal() or
+            not isinstance(provider_ref, str) or not provider_ref.isdecimal() or
+            criterion_ref == provider_ref or not isinstance(provider_digest, str)):
+        raise ValueError("S14 supplement differs from protected provider proof")
+    verify_campaign._instant(measured["observed_at"])
+    primary = read_receipt(provider_ref)
+    if not isinstance(primary, bytes) or hashlib.sha256(primary).hexdigest() != provider_digest:
+        raise ValueError("S14 independent provider proof digest differs")
+    primary_measurement = json.loads(primary)
+    if (not isinstance(primary_measurement, dict) or
+            any(primary_measurement.get(field) != value for field, value in pins.items()) or
+            not isinstance(primary_measurement.get("observed_at"), str)):
+        raise ValueError("S14 independent provider proof differs from selected campaign")
+    verify_campaign._instant(primary_measurement["observed_at"])
+    selection = manifest.get("provider_selection")
+    source_revision = pins["source_revision"]
+    provider_evidence.from_measurement(
+        json.dumps(measured), criterion_ref, selection, source_revision, pins["run_id"], pins["run_attempt"])
+    provider_evidence.from_measurement(
+        primary, provider_ref, selection, source_revision, pins["run_id"], pins["run_attempt"])
+    if measured["observations"] != primary_measurement["observations"]:
+        raise ValueError("S14 supplement differs from independent current provider readback")
+
+
 def validate_receipt(receipt, row, manifest):
     pins = verify_campaign._pilot_pins(manifest)
     proof = receipt.get("observations") if isinstance(receipt, dict) else None
@@ -201,7 +262,7 @@ def main(argv=None):
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--criterion-id", choices=("S01-AC-02", "S10-AC-01", "S14-AC-01"), default="S01-AC-02")
+    parser.add_argument("--criterion-id", choices=("S01-AC-02", "S10-AC-01", "S14-AC-01", "S14-AC-05"), default="S01-AC-02")
     args = parser.parse_args(argv)
     if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("GITHUB_REPOSITORY") != source_reader.REPOSITORY:
         raise ValueError("protected provider fixture source workflow context is required")
@@ -213,12 +274,12 @@ def main(argv=None):
             os.environ.get("SOURCE_REVISION") != revision or mapping_raw != pinned or
             manifest.get("acceptance_mapping_sha256") != hashlib.sha256(mapping_raw).hexdigest()):
         raise ValueError("provider fixture source or mapping differs from accepted checkout")
-    if args.criterion_id == "S14-AC-01":
+    if args.criterion_id in ("S14-AC-01", "S14-AC-05"):
         protected_selection = json.loads(os.environ.get("ADP_DEVLAKE_PROVIDER_SELECTION", "null"))
         if manifest.get("provider_selection") is None or manifest["provider_selection"] != protected_selection:
             raise ValueError("S14 protected provider selection differs from selected campaign")
     producer = {"S01-AC-02": observe, "S10-AC-01": observe_execution,
-                "S14-AC-01": observe_profile}[args.criterion_id]
+                "S14-AC-01": observe_profile, "S14-AC-05": observe_supplement}[args.criterion_id]
     receipt = producer(manifest, json.loads(mapping_raw), config)
     descriptor = os.open(args.output, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
     with os.fdopen(descriptor, "w") as output:

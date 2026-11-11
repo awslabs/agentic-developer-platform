@@ -14,6 +14,16 @@ The original predicate lists below remain lineage, not a claim that #9725 suppli
 
 The reviewed #9726 implementation supplies runnable installation and partial S02 readbacks. Its consumers deliberately return `not-run` for the original criteria: service-registration observation, attributed deployed restart, all-client IAM/TLS renewal and fixture-to-registration integration still need code/integration under #9437 before the live campaign can pass. These are not satisfied by merging or deploying #9726. The bounded code story can close with its installation/readback checks; the original acceptance obligations remain open.
 
+## November 11 code recovery
+
+#9728 now follows the same bounded code/live split: reviewed S06/S13/provider
+integration may merge while S05's unimplemented shared admission remains an
+explicit integrated-acceptance blocker. Its revised [story design](lineage-results-policy-evidence.md)
+and [recovery decision](../recovery-20261111.md) supersede the table's earlier
+all-nine-path code completion expectation. All 49 original/supplemental criteria
+remain required. #9729/#9730 must not inherit shared-service implementation or
+claim live readiness from this merge.
+
 ## Delivery order and ownership
 
 | Order | Native story | Bounded outcome | Original predicates contributed |

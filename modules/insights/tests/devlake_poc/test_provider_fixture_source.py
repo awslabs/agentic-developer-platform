@@ -46,12 +46,165 @@ class ProviderFixtureSourceTests(unittest.TestCase):
         self.manifest["acceptance_mapping_sha256"] = hashlib.sha256(MAPPING.read_bytes()).hexdigest()
         self.calls = []
 
-    def read(self, url, authorization, hosts):
+    def read(self, url, authorization, hosts, **kwargs):
         self.calls.append(url)
         return copy.deepcopy(self.responses[url]), "f" * 64
 
     def observe(self):
         return self.source.observe(self.manifest, self.plan, self.config, read=self.read)
+
+    def supplement(self):
+        return self.source.observe_supplement(self.manifest, self.plan, self.config, read=self.read)
+
+    def select_seven_providers(self):
+        selection = self.provider.expanded()
+        self.config, self.responses, self.connections, self.board = self.provider.shared_jira_fixture()
+        self.manifest["provider_selection"] = selection
+        return selection
+
+    def test_s14_supplement_measures_complete_selected_providers(self):
+        selection = self.select_seven_providers()
+        receipt = self.supplement()
+        from modules.insights.poc.devlake.provider_evidence import selection_digest
+
+        self.assertEqual((receipt["criterion_id"], receipt["outcome"]), ("S14-AC-05", "pass"))
+        measured = receipt["observations"]["provider_profile"]
+        self.assertEqual(set(measured["observations"]), set(selection["providers"]) | {"github", "jira", "profile"})
+        self.assertEqual(measured["provider_selection_digest"],
+                         selection_digest(selection, self.manifest["source_revision"]))
+
+    def test_s14_supplement_refuses_missing_provider_source(self):
+        self.select_seven_providers()
+        self.config["providers"].pop("slack")
+        with self.assertRaisesRegex(ValueError, "approved provider sources"):
+            self.supplement()
+        self.assertEqual(self.calls, [])
+
+        self.manifest.pop("provider_selection")
+        with self.assertRaisesRegex(ValueError, "seven current provider selections"):
+            self.supplement()
+        self.assertEqual(self.calls, [])
+
+    def test_s14_supplement_refuses_stale_provider_binding(self):
+        selection = self.select_seven_providers()
+        selection["providers"]["linear"]["binding_revision"] += 1
+        with self.assertRaisesRegex(ValueError, "readbacks differ"):
+            self.supplement()
+        self.manifest["source_revision"] = "b" * 40
+        self.calls.clear()
+        with self.assertRaisesRegex(ValueError, "seven current provider selections"):
+            self.supplement()
+        self.assertEqual(self.calls, [])
+
+    def test_s14_supplement_protected_readback_enters_pilot_and_closure(self):
+        self.select_seven_providers()
+        receipt = self.supplement()
+        measured = self.source.provider_profile_source.collect_campaign(
+            self.config, self.manifest, self.manifest["source_revision"],
+            read=self.read, selection=self.manifest["provider_selection"])
+        row = next(row for row in self.plan["criteria"] if row["criterion_id"] == "S14-AC-05")
+        reference = self.manifest["criteria"]["S14-AC-05"]
+        provider_ref = "4980"
+        raw = json.dumps(receipt, sort_keys=True).encode()
+        provider_raw = json.dumps(measured, sort_keys=True).encode()
+        self.manifest["provider_receipt"] = {
+            "ref": provider_ref, "sha256": hashlib.sha256(provider_raw).hexdigest()}
+        reference["sha256"] = hashlib.sha256(raw).hexdigest()
+        self.closure.by_artifact[reference["ref"]] = raw
+        self.closure.by_artifact[provider_ref] = provider_raw
+        self.closure.bindings["S14-AC-05"] = {
+            "workflow": ".github/workflows/devlake-poc-provider-fixture-source.yml",
+            "job": "observe", "artifact": "devlake-s14-ac05-{run_id}-{run_attempt}",
+            "dispatch_revision": "c" * 40}
+
+        def github(path):
+            prefix = "repos/aws-e/adp/actions/"
+            artifacts = {reference["ref"]: (903, "devlake-s14-ac05-903-1",
+                                            ".github/workflows/devlake-poc-provider-fixture-source.yml"),
+                         provider_ref: (904, "devlake-provider-profile-904-1",
+                                        ".github/workflows/devlake-poc-provider-profile.yml")}
+            for artifact_id, (run_id, artifact_name, workflow) in artifacts.items():
+                if path == prefix + "artifacts/" + artifact_id + "/zip":
+                    archive = io.BytesIO()
+                    with zipfile.ZipFile(archive, "w") as bundle:
+                        bundle.writestr("observation.json", self.closure.by_artifact[artifact_id])
+                    return archive.getvalue()
+                if path == prefix + "artifacts/" + artifact_id:
+                    return json.dumps({"workflow_run": {"id": run_id, "head_sha": "c" * 40},
+                                       "expired": False, "name": artifact_name}).encode()
+                if path == prefix + f"runs/{run_id}":
+                    return json.dumps({"id": run_id, "run_attempt": 1, "head_sha": "c" * 40,
+                                       "event": "workflow_dispatch", "conclusion": "success",
+                                       "path": workflow}).encode()
+                if path == prefix + f"runs/{run_id}/attempts/1/jobs?per_page=100":
+                    return json.dumps({"total_count": 1, "jobs": [{"name": "observe",
+                                       "conclusion": "success", "run_id": run_id,
+                                       "runner_name": "controlled-runner"}]}).encode()
+            return self.closure.github(path)
+
+        for phase in ("pilot", "closure"):
+            bindings = {name: binding for name, binding in self.closure.bindings.items()
+                        if phase == "closure" or not name.startswith("S08-")}
+            reader = self.reader.approved_reader(self.manifest, self.plan, bindings, github, phase=phase)
+            result = self.verify._criterion_document(self.manifest, {"S14-AC-05": row}, reader, phase)
+            self.assertEqual(result["criteria"]["S14-AC-05"]["outcome"], "pass")
+            self.assertEqual(result["required_passed"], 1)
+            campaign = (self.verify.pilot_document(self.manifest, self.plan, reader)
+                        if phase == "pilot" else
+                        self.verify.closure_document(self.manifest, self.plan, reader))
+            self.assertEqual(campaign["criteria"]["S14-AC-05"]["outcome"], "pass")
+            incorrect = dict(bindings)
+            incorrect["S14-AC-05"] = self.closure.binding("controlled-S14-AC-05-{run_id}-{run_attempt}")
+            with self.assertRaisesRegex(ValueError, "independent source job or artifact"):
+                self.reader.approved_reader(self.manifest, self.plan, incorrect, github, phase=phase)(reference["ref"])
+
+        stale = copy.deepcopy(receipt)
+        stale["observations"]["provider_profile"]["observations"]["slack"]["response_sha256"] = "0" * 64
+        bare = {**receipt, "observations": {"claim": "pass"}}
+        for changed, rejection in ((stale, "independent current provider readback"),
+                                   (bare, "protected provider proof")):
+            altered = json.dumps(changed, sort_keys=True).encode()
+            reference["sha256"] = hashlib.sha256(altered).hexdigest()
+            self.closure.by_artifact[reference["ref"]] = altered
+            for phase in ("pilot", "closure"):
+                bindings = {name: binding for name, binding in self.closure.bindings.items()
+                            if phase == "closure" or not name.startswith("S08-")}
+                reader = self.reader.approved_reader(self.manifest, self.plan, bindings, github, phase=phase)
+                with self.assertRaisesRegex(ValueError, rejection):
+                    self.verify._criterion_document(self.manifest, {"S14-AC-05": row}, reader, phase)
+
+    def test_s14_supplement_cli_requires_protected_selection(self):
+        self.select_seven_providers()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            manifest, config, output = (root / name for name in
+                                        ("manifest.json", "config.json", "observation.json"))
+            manifest.write_text(json.dumps(self.manifest))
+            config.write_text(json.dumps(self.config))
+            manifest.chmod(0o600)
+            config.chmod(0o600)
+            command = ["--manifest", str(manifest), "--config", str(config),
+                       "--output", str(output), "--criterion-id", "S14-AC-05"]
+            environment = {"GITHUB_ACTIONS": "true", "GITHUB_REPOSITORY": "aws-e/adp",
+                           "SOURCE_REVISION": self.manifest["source_revision"],
+                           "ADP_DEVLAKE_PROVIDER_SELECTION": json.dumps(self.manifest["provider_selection"])}
+            with patch.dict(os.environ, environment), \
+                    patch.object(self.source.subprocess, "check_output", side_effect=[
+                        self.manifest["source_revision"] + "\n", MAPPING.read_bytes()]), \
+                    patch.object(self.source.provider_profile_source, "read_json", side_effect=self.read):
+                self.source.main(command)
+            self.assertEqual(json.loads(output.read_text())["criterion_id"], "S14-AC-05")
+            output.unlink()
+            environment["ADP_DEVLAKE_PROVIDER_SELECTION"] = "{}"
+            with patch.dict(os.environ, environment), \
+                    patch.object(self.source.subprocess, "check_output", side_effect=[
+                        self.manifest["source_revision"] + "\n", MAPPING.read_bytes()]):
+                with self.assertRaisesRegex(ValueError, "protected provider selection"):
+                    self.source.main(command)
+            self.assertFalse(output.exists())
+        workflow = (ROOT / ".github/workflows/devlake-poc-provider-fixture-source.yml").read_text()
+        self.assertIn("- S14-AC-05", workflow)
+        self.assertIn("devlake-s14-ac05-${{ github.run_id }}-${{ github.run_attempt }}", workflow)
 
     def install_artifact(self, receipt):
         reference = self.manifest["criteria"]["S01-AC-02"]

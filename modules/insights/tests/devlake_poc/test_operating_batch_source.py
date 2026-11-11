@@ -1039,14 +1039,15 @@ class OperatingBatchSourceTests(unittest.TestCase):
         self.assertEqual(observed["missing_sources"], [])
         self.assertEqual(observed["missing_pilot"], sorted(report["missing_pilot"]))
         self.assertEqual(observed["missing_closure"], sorted(report["missing_closure"]))
-        self.assertEqual((len(observed["missing_pilot"]), len(observed["missing_closure"])), (37, 40))
+        self.assertEqual((len(observed["missing_pilot"]), len(observed["missing_closure"])), (29, 32))
         self.assertEqual((sum(not criterion.startswith("S14-") for criterion in observed["missing_pilot"]),
                           sum(not criterion.startswith("S14-") for criterion in observed["missing_closure"])),
-                         (33, 36))
+                         (27, 30))
         self.assertEqual(
             {row["criterion_id"] for row in report["criteria"]} - set(observed["missing_closure"]),
             {"S01-AC-01", "S01-AC-03", "S07-AC-01", "S09-AC-01", "S09-AC-02",
-             "S12-AC-01", "S12-AC-02", "S12-AC-03", "S14-AC-03"},
+             "S12-AC-01", "S12-AC-02", "S12-AC-03", "S14-AC-01", "S14-AC-03", "S14-AC-05"} |
+            {f"{story}-AC-{number:02}" for story in ("S06", "S13") for number in range(1, 4)},
         )
         self.assertEqual(observed["status"], "incomplete")
         self.assertNotIn("private-", json.dumps(observed))

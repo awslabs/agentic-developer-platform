@@ -83,6 +83,25 @@ S14_PROFILE_CONTRACT = {
     "closure_consumer": "modules/insights/poc/devlake/verify_campaign.py",
 }
 
+S06_RESULT_CONTRACT = {
+    "source_workflow": ".github/workflows/devlake-poc-native-source.yml",
+    "source_producer": "modules/insights/poc/devlake/result_criterion_source.py",
+    "publication_reader": "modules/insights/poc/devlake/infrastructure_source.py",
+    "result_oracle": "modules/insights/poc/devlake/served_result_source.py",
+    "artifact_reader": "modules/insights/poc/devlake/source_reader.py",
+    "pilot_consumer": "modules/insights/poc/devlake/verify_campaign.py",
+    "closure_consumer": "modules/insights/poc/devlake/verify_campaign.py",
+}
+
+S13_POLICY_CONTRACT = {
+    "source_workflow": ".github/workflows/devlake-poc-native-source.yml",
+    "source_producer": "modules/insights/poc/devlake/result_criterion_source.py",
+    "policy_oracle": "modules/insights/poc/devlake/served_result_source.py",
+    "artifact_reader": "modules/insights/poc/devlake/source_reader.py",
+    "pilot_consumer": "modules/insights/poc/devlake/verify_campaign.py",
+    "closure_consumer": "modules/insights/poc/devlake/verify_campaign.py",
+}
+
 COLLECTION_CONTRACT = {
     "source_workflow": ".github/workflows/devlake-poc-collection-source.yml",
     "source_producer": "modules/insights/poc/devlake/collection_result_source.py",
@@ -195,6 +214,10 @@ def inventory(mapping, revision, digest):
         ):
             raise ValueError("controlled operating source differs from frozen criterion")
         protected_build = row["criterion_id"] == "S09-AC-01"
+        protected_result = story == "S06"
+        protected_current_policy = story == "S13"
+        two_provider_execution = row["criterion_id"] == "S10-AC-01"
+        protected_profile = row["criterion_id"] in ("S14-AC-01", "S14-AC-05")
         protected_cell = story == "S02"
         if protected_cell and (row.get("scenario_kind") != "automatic-e2e" or
                                row.get("issue") != 8889 or reference !=
@@ -251,6 +274,10 @@ def inventory(mapping, revision, digest):
                 "pilot_consumer": (S02_CELL_CONTRACT["pilot_consumer"] if protected_cell else
                                    COLLECTION_CONTRACT["pilot_consumer"] if original_collection or normalized_provider else
                                    definition_contract["pilot_consumer"] if protected_definition else
+                                   S06_RESULT_CONTRACT["pilot_consumer"] if protected_result else
+                                   S13_POLICY_CONTRACT["pilot_consumer"] if protected_current_policy else
+                                   S10_EXECUTION_CONTRACT["pilot_consumer"] if two_provider_execution else
+                                   S14_PROFILE_CONTRACT["pilot_consumer"] if protected_profile else
                                    S07_OPERATING_CONTRACT["bounds_consumer"] if protected_operating else
                                    S09_BUILD_CONTRACT["pilot_consumer"] if protected_build else
                                    S09_PUBLICATION_CONTRACT["pilot_consumer"] if protected_publication else
@@ -258,6 +285,10 @@ def inventory(mapping, revision, digest):
                 "live_producer": (S02_CELL_CONTRACT["source_workflow"] if protected_cell else
                                   COLLECTION_CONTRACT["source_workflow"] if normalized_provider else
                                   definition_contract["source_workflow"] if protected_definition else
+                                  S06_RESULT_CONTRACT["source_workflow"] if protected_result else
+                                  S13_POLICY_CONTRACT["source_workflow"] if protected_current_policy else
+                                  S10_EXECUTION_CONTRACT["source_workflow"] if two_provider_execution else
+                                  S14_PROFILE_CONTRACT["source_workflow"] if protected_profile else
                                   S07_OPERATING_CONTRACT["criterion_workflow"] if protected_operating else
                                   S09_BUILD_CONTRACT["source_workflow"] if protected_build else
                                   S09_PUBLICATION_CONTRACT["source_workflow"] if protected_publication else
@@ -267,6 +298,9 @@ def inventory(mapping, revision, digest):
                 "independent_live_oracle": (None if protected_cell else
                                             COLLECTION_CONTRACT["source_producer"] if normalized_provider else
                                             definition_contract["definition_oracle"] if protected_definition else
+                                            S06_RESULT_CONTRACT["result_oracle"] if protected_result else
+                                            S13_POLICY_CONTRACT["policy_oracle"] if protected_current_policy else
+                                            S14_PROFILE_CONTRACT["profile_oracle"] if protected_profile else
                                             S07_OPERATING_CONTRACT["bounds_consumer"] if protected_operating else
                                             S09_BUILD_CONTRACT["binary_oracle"] if protected_build else
                                             S09_PUBLICATION_CONTRACT["image_inspector"] if protected_publication else
@@ -274,12 +308,17 @@ def inventory(mapping, revision, digest):
                 "closure_consumer": (S02_CELL_CONTRACT["closure_consumer"] if protected_cell else
                                      COLLECTION_CONTRACT["closure_consumer"] if original_collection or normalized_provider else
                                      definition_contract["pilot_consumer"] if protected_definition else
+                                     S06_RESULT_CONTRACT["closure_consumer"] if protected_result else
+                                     S13_POLICY_CONTRACT["closure_consumer"] if protected_current_policy else
+                                     S10_EXECUTION_CONTRACT["closure_consumer"] if two_provider_execution else
+                                     S14_PROFILE_CONTRACT["closure_consumer"] if protected_profile else
                                      S07_OPERATING_CONTRACT["bounds_consumer"] if protected_operating else
                                      S09_BUILD_CONTRACT["pilot_consumer"] if protected_build else
                                      S09_PUBLICATION_CONTRACT["pilot_consumer"] if protected_publication else
                                      S12_POLICY_CONTRACT["consumer"] if protected_policy else None),
                 "partial_live_contract": (S02_CELL_CONTRACT if protected_cell else
                                           COLLECTION_CONTRACT if original_collection else
+                                          S10_EXECUTION_CONTRACT if two_provider_execution else
                                           S01_PARTIAL_PROVIDER_CONTRACT if row["criterion_id"] == "S01-AC-02" else None),
                 "controlled_source_contract": (
                     S02_CELL_CONTRACT if protected_cell else
@@ -287,7 +326,9 @@ def inventory(mapping, revision, digest):
                     definition_contract if protected_definition else
                     S07_OPERATING_CONTRACT if protected_operating else
                     S10_EXECUTION_CONTRACT if row["criterion_id"] == "S10-AC-01" else
-                    S14_PROFILE_CONTRACT if row["criterion_id"] == "S14-AC-01" else
+                    S14_PROFILE_CONTRACT if protected_profile else
+                    S06_RESULT_CONTRACT if protected_result else
+                    S13_POLICY_CONTRACT if protected_current_policy else
                     S09_BUILD_CONTRACT if row["criterion_id"] == "S09-AC-01" else
                     S09_PUBLICATION_CONTRACT if protected_publication else
                     S12_POLICY_CONTRACT if protected_policy else
@@ -406,6 +447,8 @@ def pinned_inventory(repository=REPOSITORY, run=subprocess.run):
                             ("controlled publication", S09_PUBLICATION_CONTRACT),
                             ("controlled two-provider execution", S10_EXECUTION_CONTRACT),
                             ("controlled seven-provider Profile", S14_PROFILE_CONTRACT),
+                            ("protected result projection", S06_RESULT_CONTRACT),
+                            ("protected current source policy", S13_POLICY_CONTRACT),
                             ("controlled normalized collection", COLLECTION_CONTRACT),
                             ("controlled S02", S02_CELL_CONTRACT)):
         for path in contract.values():

@@ -433,6 +433,12 @@ The existing S04 export is source-side only. Durable Insights admission, authori
 readback, controlled CI and dev receipts, and a named assessor are still required
 before a live S05 evidence chain can be evaluated.
 
+The protected native-source workflow does not expose S05 capture or policy
+readback until shared durable admission and its authorized reader exist. The
+original three S05 criteria remain required and cannot earn a live pass from
+an offline chain or a caller-supplied report. See the
+[bounded code recovery](../../../../doc/engineering-insights/devlake-poc/recovery-20261111.md).
+
 For a GitHub-backed controlled Story, `map_github_requirement_revision` takes
 source-owned, immutable issue JSON bytes, an exact snapshot reference and an
 explicit event identity. It maps the named criterion from that revision's
@@ -487,6 +493,18 @@ attest the publisher's actual IAM session or the later S02 runtime cleanup.
 A controlled fixture pass is not a protected-runner execution or live acceptance.
 
 ## Work-and-cost publication scope (S06)
+
+The optional protected criterion mode accepts S06-AC-01/02/03 and
+S13-AC-01/02/03. For S06, the private selection names an
+authorized immutable S3 publication, the selected dataset and (where
+needed) historical dataset, and the gateway and CLI sessions used for separate
+reads. The source returns snapshot, quality and pointer bytes, **not** a pass
+claim or a ready-made API/CLI projection. For S13, private stage selections
+identify the current source-policy conditions; the producer performs new API
+and CLI requests for the authorized, refused and restored states. An unavailable
+publication reader, CLI session or policy fixture prevents a protected receipt
+from being produced. The controlled transport tests do not establish that these
+private selections or live grant transitions have been provisioned.
 
 `dataset.py` selects one logical work/charge revision at the requested cutoff.
 Because superseded revisions are not retained in that candidate, the snapshot

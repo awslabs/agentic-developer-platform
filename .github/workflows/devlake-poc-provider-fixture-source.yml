@@ -19,6 +19,7 @@ on:
           - S01-AC-02
           - S10-AC-01
           - S14-AC-01
+          - S14-AC-05
 permissions:
   contents: read
 jobs:
@@ -74,6 +75,13 @@ jobs:
         if: inputs.criterion_id == 'S14-AC-01'
         with:
           name: devlake-s14-ac01-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/observation.json
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: inputs.criterion_id == 'S14-AC-05'
+        with:
+          name: devlake-s14-ac05-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/observation.json
           if-no-files-found: error
           retention-days: 7

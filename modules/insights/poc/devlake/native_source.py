@@ -522,13 +522,29 @@ def main(argv=None):
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--revision", required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--criterion-id")
+    parser.add_argument("--plan", type=Path)
     args = parser.parse_args(argv)
     try:
         manifest = private_json(args.manifest)
         config = private_json(args.config)
         if config.get("observer_revision") != args.revision or not SHA.fullmatch(args.revision):
             raise ValueError("native observer differs from selected revision")
-        result = collect(manifest, config, args.root, args.manifest)
+        if args.criterion_id:
+            import result_criterion_source
+            if args.plan is None or manifest.get("acceptance_mapping_sha256") != hashlib.sha256(
+                    args.plan.read_bytes()).hexdigest():
+                raise ValueError("criterion inventory differs from selected source")
+            plan = json.loads(args.plan.read_text())
+            row = next((row for row in plan["criteria"] if row["criterion_id"] == args.criterion_id), None)
+            if args.criterion_id.startswith("S06-AC-"):
+                result = result_criterion_source.observe_projection(manifest, row, config.get("result_projection"))
+            elif args.criterion_id.startswith("S13-AC-"):
+                result = result_criterion_source.observe_policy(manifest, row, config.get("current_policy"))
+            else:
+                raise ValueError("protected criterion source is unavailable")
+        else:
+            result = collect(manifest, config, args.root, args.manifest)
         with os.fdopen(os.open(args.output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as output:
             json.dump(result, output, sort_keys=True)
     except (ValueError, OSError, KeyError, TypeError) as error:

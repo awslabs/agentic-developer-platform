@@ -2141,6 +2141,82 @@ class SourceWorkflowReadbackTests(unittest.TestCase):
     def test_s05_offline_scenario_cannot_earn_live_pilot_pass(self):
         self._assert_offline_scenario_does_not_qualify_pilot("S05-AC-01")
 
+    def test_result_and_policy_proofs_refuse_generic_artifact_bindings(self):
+        for story, observer, proof_key in (
+                ("S06", "independent-result-projection-source", "result_projection"),
+                ("S13", "independent-current-policy-source", "current_policy")):
+            for number in range(1, 4):
+                criterion_id = f"{story}-AC-{number:02}"
+                artifact_id = self.manifest["criteria"][criterion_id]["ref"]
+                receipt = json.loads(self.by_artifact[artifact_id])
+                receipt.update(observer=observer, outcome="pass", observations={proof_key: {}})
+                raw = json.dumps(receipt).encode()
+                self.by_artifact[artifact_id] = raw
+                self.manifest["criteria"][criterion_id]["sha256"] = hashlib.sha256(raw).hexdigest()
+                reader = self.reader_module.approved_reader(self.manifest, self.plan, self.bindings, self.github)
+                with self.subTest(criterion_id=criterion_id), self.assertRaisesRegex(
+                        ValueError, "protected criterion source"):
+                    reader(artifact_id)
+
+    def test_unimplemented_lineage_producer_cannot_earn_live_acceptance(self):
+        for number in range(1, 4):
+            criterion_id = f"S05-AC-{number:02}"
+            row = next(row for row in self.plan["criteria"] if row["criterion_id"] == criterion_id)
+            artifact_id = self.manifest["criteria"][criterion_id]["ref"]
+            receipt = {**VERIFY._pilot_pins(self.manifest), "criterion_id": criterion_id,
+                       "scenario_id": row["scenario_id"], "evidence_ref": row["scenario_reference"],
+                       "observer": "independent-lineage-source", "outcome": "pass",
+                       "observations": {"lineage": {"revisions": ["synthetic"]}}}
+            raw = json.dumps(receipt).encode()
+            self.manifest["criteria"][criterion_id]["sha256"] = hashlib.sha256(raw).hexdigest()
+            for phase in ("pilot", "closure"):
+                with self.subTest(criterion=criterion_id, phase=phase), self.assertRaisesRegex(
+                        ValueError, "no independent live pass oracle"):
+                    VERIFY._criterion_document(self.manifest, {criterion_id: row}, lambda reference: raw, phase)
+
+    def test_results_and_policy_receipts_require_protected_source_in_both_phases(self):
+        for story, observer, key in (("S06", "independent-result-projection-source", "result_projection"),
+                                     ("S13", "independent-current-policy-source", "current_policy")):
+            criterion_id = f"{story}-AC-01"
+            row = next(row for row in self.plan["criteria"] if row["criterion_id"] == criterion_id)
+            artifact_id = self.manifest["criteria"][criterion_id]["ref"]
+            receipt = {**VERIFY._pilot_pins(self.manifest), "criterion_id": criterion_id,
+                       "scenario_id": row["scenario_id"], "evidence_ref": row["scenario_reference"],
+                       "observer": observer, "outcome": "not-run", "observations": {key: {}}}
+            raw = json.dumps(receipt).encode()
+            self.by_artifact[artifact_id] = raw
+            self.manifest["criteria"][criterion_id]["sha256"] = hashlib.sha256(raw).hexdigest()
+            previous = self.bindings[criterion_id]
+
+            def github(path):
+                if path == f"repos/aws-e/adp/actions/artifacts/{artifact_id}":
+                    metadata = json.loads(self.github(path))
+                    metadata["name"] = f"devlake-criterion-{criterion_id}-203-1"
+                    metadata["workflow_run"]["id"] = 203
+                    return json.dumps(metadata).encode()
+                if path == "repos/aws-e/adp/actions/runs/203":
+                    return json.dumps({"id": 203, "head_sha": "c" * 40, "conclusion": "success",
+                                       "event": "workflow_dispatch", "run_attempt": 1,
+                                       "path": ".github/workflows/devlake-poc-native-source.yml@refs/heads/main"}).encode()
+                if path == "repos/aws-e/adp/actions/runs/203/attempts/1/jobs?per_page=100":
+                    return json.dumps({"total_count": 1, "jobs": [{"name": "observe", "conclusion": "success",
+                                            "run_id": 203, "runner_name": "protected-runner"}]}).encode()
+                return self.github(path)
+
+            for phase in ("pilot", "closure"):
+                reader = self.reader_module.approved_reader(self.manifest, self.plan, self.bindings, self.github)
+                with self.assertRaisesRegex(ValueError, "protected criterion source"):
+                    reader(artifact_id)
+            self.bindings[criterion_id] = {
+                "workflow": ".github/workflows/devlake-poc-native-source.yml", "job": "observe",
+                "artifact": "devlake-criterion-" + criterion_id + "-{run_id}-{run_attempt}",
+                "dispatch_revision": "c" * 40}
+            for phase in ("pilot", "closure"):
+                reader = self.reader_module.approved_reader(self.manifest, self.plan, self.bindings, github)
+                self.assertEqual(VERIFY._criterion_document(self.manifest, {criterion_id: row}, reader, phase)[
+                    "criteria"][criterion_id]["outcome"], "not-run")
+            self.bindings[criterion_id] = previous
+
     def test_bound_source_artifacts_match_native_envelope_in_synthetic_contract(self):
         from provider_evidence import selection_digest
 
@@ -4103,8 +4179,50 @@ class NativeSourceTests(unittest.TestCase):
         self.assertIn("environment: adp-devlake-campaign", text)
         self.assertIn("devlake-native-readback-${{ github.run_id }}-${{ github.run_attempt }}", text)
         self.assertIn("uses: ./.github/actions/upload-ci-evidence-s3", text)
-        self.assertNotIn("actions/upload-artifact@", text)
+        self.assertIn("if: inputs.criterion_id == ''", text)
+        self.assertIn("if: inputs.criterion_id != ''", text)
+        self.assertIn("devlake-criterion-${{ inputs.criterion_id }}-${{ github.run_id }}-${{ github.run_attempt }}", text)
         self.assertIn("if-no-files-found: error", text)
+
+    def test_protected_criterion_dispatch_keeps_original_ids_and_pinned_inventory(self):
+        from unittest.mock import patch
+        import result_criterion_source
+
+        plan = SOURCE.parents[4] / "docs/engineering-insights/devlake-poc/delivery-flow/acceptance-mapping.json"
+        manifest = {"source_revision": "a" * 40,
+                    "acceptance_mapping_sha256": hashlib.sha256(plan.read_bytes()).hexdigest()}
+        config = {"observer_revision": "c" * 40, "lineage": {"kind": "lineage"},
+                  "result_projection": {"kind": "results"}, "current_policy": {"kind": "policy"}}
+        received = []
+
+        def emit(manifest, row, selection):
+            received.append((row["criterion_id"], selection["kind"]))
+            return {"criterion_id": row["criterion_id"], "outcome": "not-run"}
+
+        with tempfile.TemporaryDirectory() as temporary, \
+                patch.object(self.module, "private_json", side_effect=lambda path: manifest if path.name == "manifest.json" else config), \
+                patch.object(result_criterion_source, "observe_projection", side_effect=emit), \
+                patch.object(result_criterion_source, "observe_policy", side_effect=emit):
+            for story in ("S06", "S13"):
+                for number in range(1, 4):
+                    criterion_id = f"{story}-AC-{number:02}"
+                    output = Path(temporary) / (criterion_id + ".json")
+                    self.assertEqual(self.module.main([
+                        "--manifest", "/protected/manifest.json", "--config", "/protected/config.json",
+                        "--root", temporary, "--revision", "c" * 40,
+                        "--plan", str(plan), "--criterion-id", criterion_id,
+                        "--output", str(output)]), 0)
+                    self.assertEqual(json.loads(output.read_text()), {
+                        "criterion_id": criterion_id, "outcome": "not-run"})
+            output = Path(temporary) / "unavailable-lineage.json"
+            self.assertEqual(self.module.main([
+                "--manifest", "/protected/manifest.json", "--config", "/protected/config.json",
+                "--root", temporary, "--revision", "c" * 40, "--plan", str(plan),
+                "--criterion-id", "S05-AC-01", "--output", str(output)]), 1)
+            self.assertFalse(output.exists())
+        self.assertEqual(received, [(f"{story}-AC-{number:02}", kind)
+                                    for story, kind in (("S06", "results"), ("S13", "policy"))
+                                    for number in range(1, 4)])
 
 
 class GenericDeliveryTests(unittest.TestCase):

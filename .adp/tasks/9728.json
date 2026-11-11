@@ -1,0 +1,654 @@
+{
+  "version": 2,
+  "issue": 9728,
+  "updated_at": "2026-11-11T10:06:28.586Z",
+  "node_address": "devlake-poc-8887/epic-8887/w02-pilot/lineage-results-policy-evidence",
+  "flow_id": "77273271-7f72-4388-a118-366d2c154cc5",
+  "scope_hash": "4a85f10aa1c15630570fb57fb65f8929a036825f139223e673307cbdd0063dc3",
+  "plan": [
+    {
+      "id": "lineage",
+      "title": "Integrate available result and current-policy evidence; retain missing lineage explicitly",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t1",
+        "AC-01-c2",
+        "AC-01-t2",
+        "AC-01-c3",
+        "AC-01-t3",
+        "AC-01-c-wire",
+        "AC-01-t4"
+      ],
+      "completed": 8,
+      "total": 8
+    },
+    {
+      "id": "refusal",
+      "title": "Keep plausible wrong results from satisfying acceptance",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "AC-02-t4",
+        "AC-02-t5"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "providers",
+      "title": "Qualify the seven-provider supplement in both campaign phases",
+      "status": "done",
+      "taskIds": [
+        "S14-AC-05-c1",
+        "S14-AC-05-c-wire",
+        "S14-AC-05-t1",
+        "S14-AC-05-t2",
+        "S14-AC-05-t3"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "handoff",
+      "title": "Verify original coverage and hand off a reviewable code change",
+      "status": "in_progress",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-c2",
+        "AC-03-t2",
+        "AC-03-t-evidence-storage"
+      ],
+      "completed": 3,
+      "total": 5
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Keep original S05 acceptance unavailable until its shared reader exists",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; no S05 live producer was added.",
+      "planStep": {
+        "id": "lineage",
+        "title": "Integrate available result and current-policy evidence; retain missing lineage explicitly"
+      },
+      "commits": [
+        "31e6852"
+      ],
+      "started_at": "2026-11-10T14:57:48.771Z",
+      "finished_at": "2026-11-11T07:25:25.742245+00:00",
+      "run_id": "orch:7e59dbe7-f387-5c89-aead-b4920d6f59ed",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; no S05 live producer was added."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify unavailable S05 cannot pass pilot or closure",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Prior passing evidence retained; not rerun in this test-only repair.",
+      "planStep": {
+        "id": "lineage",
+        "title": "Integrate available result and current-policy evidence; retain missing lineage explicitly"
+      },
+      "started_at": "2026-11-10T15:03:55.214Z",
+      "finished_at": "2026-11-11T07:25:25.742245+00:00",
+      "run_id": "orch:7e59dbe7-f387-5c89-aead-b4920d6f59ed",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained; not rerun in this test-only repair."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect S06 API and CLI result projections to campaign acceptance",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/served_result_source.py"
+      ],
+      "note": "Prior R1/R2 repairs retained unchanged.",
+      "planStep": {
+        "id": "lineage",
+        "title": "Integrate available result and current-policy evidence; retain missing lineage explicitly"
+      },
+      "commits": [
+        "9b96538"
+      ],
+      "started_at": "2026-11-10T15:03:55.214Z",
+      "finished_at": "2026-11-10T15:09:47.001Z",
+      "run_id": "orch:7e59dbe7-f387-5c89-aead-b4920d6f59ed",
+      "attempt": 1,
+      "checkpoint_note": "Prior R1/R2 repairs retained unchanged."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run S06 projection and campaign-consumer tests with fixed revisions",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s06.py"
+      ],
+      "note": "Prior 22-test passing result retained; not rerun in this batch.",
+      "planStep": {
+        "id": "lineage",
+        "title": "Integrate available result and current-policy evidence; retain missing lineage explicitly"
+      },
+      "started_at": "2026-11-10T15:09:47.001Z",
+      "finished_at": "2026-11-10T15:09:47.001Z",
+      "run_id": "orch:7e59dbe7-f387-5c89-aead-b4920d6f59ed",
+      "attempt": 1,
+      "checkpoint_note": "Prior 22-test passing result retained; not rerun in this batch."
+    },
+    {
+      "id": "AC-01-c3",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect S13 current source policy to result reads and campaign acceptance",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing selected-binding implementation retained unchanged.",
+      "planStep": {
+        "id": "lineage",
+        "title": "Integrate available result and current-policy evidence; retain missing lineage explicitly"
+      },
+      "commits": [
+        "db430b6",
+        "9c6797a"
+      ],
+      "started_at": "2026-11-10T16:03:45.079Z",
+      "finished_at": "2026-11-10T16:35:40.797Z",
+      "run_id": "orch:7e59dbe7-f387-5c89-aead-b4920d6f59ed",
+      "attempt": 2,
+      "checkpoint_note": "Existing selected-binding implementation retained unchanged."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run S13 Gateway, CLI and campaign-consumer tests with fixed grants",
+      "status": "done",
+      "covers": [
+        "AC-01-c3"
+      ],
+      "files": [],
+      "note": "Prior controlled-test evidence retained; no live grants exercised.",
+      "planStep": {
+        "id": "lineage",
+        "title": "Integrate available result and current-policy evidence; retain missing lineage explicitly"
+      },
+      "started_at": "2026-11-10T16:35:40.797Z",
+      "finished_at": "2026-11-10T16:35:40.797Z",
+      "run_id": "orch:7e59dbe7-f387-5c89-aead-b4920d6f59ed",
+      "attempt": 2,
+      "checkpoint_note": "Prior controlled-test evidence retained; no live grants exercised."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire available S06/S13 source receipts through both consumers",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing integration retained; native archive transport expectations now match its workflow.",
+      "planStep": {
+        "id": "lineage",
+        "title": "Integrate available result and current-policy evidence; retain missing lineage explicitly"
+      },
+      "commits": [
+        "b5ff8d4",
+        "8c51654",
+        "aa082b6",
+        "1f7b6ea"
+      ],
+      "started_at": "2026-11-10T16:35:40.797Z",
+      "finished_at": "2026-11-11T07:25:25.742245+00:00",
+      "run_id": "orch:7e59dbe7-f387-5c89-aead-b4920d6f59ed",
+      "attempt": 2,
+      "checkpoint_note": "Existing integration retained; native archive transport expectations now match its workflow."
+    },
+    {
+      "id": "AC-01-t4",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify available S06/S13 integration and unsupported S05 refusal",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s06.py"
+      ],
+      "note": "Prior integration-test evidence retained; live acceptance remains unverified.",
+      "planStep": {
+        "id": "lineage",
+        "title": "Integrate available result and current-policy evidence; retain missing lineage explicitly"
+      },
+      "started_at": "2026-11-10T15:44:17.241Z",
+      "finished_at": "2026-11-11T07:25:25.742245+00:00",
+      "run_id": "orch:7e59dbe7-f387-5c89-aead-b4920d6f59ed",
+      "attempt": 1,
+      "checkpoint_note": "Prior integration-test evidence retained; live acceptance remains unverified."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Refuse stale, broken or foreign evidence at the original scenario entry points",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/served_result_source.py"
+      ],
+      "note": "Prior refusal implementation retained unchanged.",
+      "planStep": {
+        "id": "refusal",
+        "title": "Keep plausible wrong results from satisfying acceptance"
+      },
+      "commits": [
+        "4c375e9",
+        "7fb3a66",
+        "926363c",
+        "191efbf",
+        "30387b8",
+        "42a61b4",
+        "c0639be",
+        "f37fe39",
+        "8d44de2",
+        "fa8e671",
+        "d76bb77",
+        "2560f80",
+        "9881976",
+        "149aa5a",
+        "651d3f8",
+        "0cea71e",
+        "f1d30de",
+        "a18ed72",
+        "b7b1afd"
+      ],
+      "started_at": "2026-11-10T16:03:45.079Z",
+      "finished_at": "2026-11-10T16:53:40.685Z",
+      "run_id": "orch:7e59dbe7-f387-5c89-aead-b4920d6f59ed",
+      "attempt": 2,
+      "checkpoint_note": "Prior refusal implementation retained unchanged."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run wrong-revision regression with selected requirement fixture",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Prior passing evidence retained.",
+      "planStep": {
+        "id": "refusal",
+        "title": "Keep plausible wrong results from satisfying acceptance"
+      },
+      "started_at": "2026-11-10T15:52:03.384Z",
+      "finished_at": "2026-11-10T15:52:03.384Z",
+      "run_id": "orch:7e59dbe7-f387-5c89-aead-b4920d6f59ed",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run missing-chain-link regression with partial source receipt",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Prior offline passing evidence retained; no live lineage acceptance claimed.",
+      "planStep": {
+        "id": "refusal",
+        "title": "Keep plausible wrong results from satisfying acceptance"
+      },
+      "started_at": "2026-11-10T15:52:03.384Z",
+      "finished_at": "2026-11-10T15:52:03.384Z",
+      "run_id": "orch:7e59dbe7-f387-5c89-aead-b4920d6f59ed",
+      "attempt": 1,
+      "checkpoint_note": "Prior offline passing evidence retained; no live lineage acceptance claimed."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run foreign-result regression with cross-scope result fixture",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s06.py"
+      ],
+      "note": "Prior foreign-result and wrong-projection passing evidence retained.",
+      "planStep": {
+        "id": "refusal",
+        "title": "Keep plausible wrong results from satisfying acceptance"
+      },
+      "started_at": "2026-11-10T15:52:03.384Z",
+      "finished_at": "2026-11-10T15:52:03.384Z",
+      "run_id": "orch:7e59dbe7-f387-5c89-aead-b4920d6f59ed",
+      "attempt": 1,
+      "checkpoint_note": "Prior foreign-result and wrong-projection passing evidence retained."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run stale-grant regression through the result reader",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Prior controlled-test evidence retained.",
+      "planStep": {
+        "id": "refusal",
+        "title": "Keep plausible wrong results from satisfying acceptance"
+      },
+      "commits": [
+        "926363c",
+        "30387b8",
+        "42a61b4",
+        "c0639be",
+        "f37fe39",
+        "8d44de2",
+        "fa8e671",
+        "d76bb77",
+        "2560f80",
+        "9881976",
+        "149aa5a",
+        "651d3f8",
+        "0cea71e",
+        "f1d30de",
+        "a18ed72",
+        "b7b1afd"
+      ],
+      "started_at": "2026-11-10T16:53:40.685Z",
+      "finished_at": "2026-11-10T16:53:40.685Z",
+      "run_id": "orch:7e59dbe7-f387-5c89-aead-b4920d6f59ed",
+      "attempt": 2,
+      "checkpoint_note": "Prior controlled-test evidence retained."
+    },
+    {
+      "id": "AC-02-t5",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run revoked-source regression through API and CLI reads",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Prior controlled-test evidence retained.",
+      "planStep": {
+        "id": "refusal",
+        "title": "Keep plausible wrong results from satisfying acceptance"
+      },
+      "commits": [
+        "926363c",
+        "30387b8",
+        "42a61b4",
+        "c0639be",
+        "f37fe39",
+        "8d44de2",
+        "fa8e671",
+        "d76bb77",
+        "2560f80",
+        "9881976",
+        "149aa5a",
+        "651d3f8",
+        "0cea71e",
+        "f1d30de",
+        "a18ed72",
+        "b7b1afd"
+      ],
+      "started_at": "2026-11-10T16:53:40.685Z",
+      "finished_at": "2026-11-10T16:53:40.685Z",
+      "run_id": "orch:7e59dbe7-f387-5c89-aead-b4920d6f59ed",
+      "attempt": 2,
+      "checkpoint_note": "Prior controlled-test evidence retained."
+    },
+    {
+      "id": "S14-AC-05-c1",
+      "kind": "code",
+      "criterion": "S14-AC-05",
+      "title": "Bind seven-provider completeness and current revision to protected proof",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing provider implementation retained unchanged.",
+      "planStep": {
+        "id": "providers",
+        "title": "Qualify the seven-provider supplement in both campaign phases"
+      },
+      "commits": [
+        "e44eb4b"
+      ],
+      "started_at": "2026-11-10T15:52:03.384Z",
+      "finished_at": "2026-11-10T15:56:03.240Z",
+      "run_id": "orch:7e59dbe7-f387-5c89-aead-b4920d6f59ed",
+      "attempt": 1,
+      "checkpoint_note": "Existing provider implementation retained unchanged."
+    },
+    {
+      "id": "S14-AC-05-c-wire",
+      "kind": "code",
+      "criterion": "S14-AC-05",
+      "title": "Wire provider proof into pilot and closure outcomes",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing integration retained; its exact archive is now covered by evidence-storage tests.",
+      "planStep": {
+        "id": "providers",
+        "title": "Qualify the seven-provider supplement in both campaign phases"
+      },
+      "commits": [
+        "13712d6"
+      ],
+      "started_at": "2026-11-10T15:56:03.240Z",
+      "finished_at": "2026-11-10T16:03:45.079Z",
+      "run_id": "orch:7e59dbe7-f387-5c89-aead-b4920d6f59ed",
+      "attempt": 1,
+      "checkpoint_note": "Existing integration retained; its exact archive is now covered by evidence-storage tests."
+    },
+    {
+      "id": "S14-AC-05-t1",
+      "kind": "test",
+      "criterion": "S14-AC-05",
+      "title": "Run pilot and closure tests for complete provider proof with fixed revisions",
+      "status": "done",
+      "covers": [
+        "S14-AC-05-c1",
+        "S14-AC-05-c-wire"
+      ],
+      "files": [],
+      "note": "Prior passing evidence retained.",
+      "planStep": {
+        "id": "providers",
+        "title": "Qualify the seven-provider supplement in both campaign phases"
+      },
+      "started_at": "2026-11-10T16:03:45.079Z",
+      "finished_at": "2026-11-10T16:03:45.079Z",
+      "run_id": "orch:7e59dbe7-f387-5c89-aead-b4920d6f59ed",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained."
+    },
+    {
+      "id": "S14-AC-05-t2",
+      "kind": "test",
+      "criterion": "S14-AC-05",
+      "title": "Run missing-provider regression with protected source fixture",
+      "status": "done",
+      "covers": [
+        "S14-AC-05-c1"
+      ],
+      "files": [],
+      "note": "Prior passing evidence retained.",
+      "planStep": {
+        "id": "providers",
+        "title": "Qualify the seven-provider supplement in both campaign phases"
+      },
+      "started_at": "2026-11-10T15:56:03.240Z",
+      "finished_at": "2026-11-10T15:56:03.240Z",
+      "run_id": "orch:7e59dbe7-f387-5c89-aead-b4920d6f59ed",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained."
+    },
+    {
+      "id": "S14-AC-05-t3",
+      "kind": "test",
+      "criterion": "S14-AC-05",
+      "title": "Run stale-provider regression with changed source revision fixture",
+      "status": "done",
+      "covers": [
+        "S14-AC-05-c1"
+      ],
+      "files": [],
+      "note": "Prior passing evidence retained.",
+      "planStep": {
+        "id": "providers",
+        "title": "Qualify the seven-provider supplement in both campaign phases"
+      },
+      "started_at": "2026-11-10T15:56:03.240Z",
+      "finished_at": "2026-11-10T15:56:03.240Z",
+      "run_id": "orch:7e59dbe7-f387-5c89-aead-b4920d6f59ed",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Reconcile nine original scenario mappings without claiming unrelated producers",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; this test-only repair does not change criterion mappings.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Verify original coverage and hand off a reviewable code change"
+      },
+      "commits": [
+        "13a32d8"
+      ],
+      "started_at": "2026-11-10T16:53:40.685Z",
+      "finished_at": "2026-11-10T17:18:53.713Z",
+      "run_id": "orch:7e59dbe7-f387-5c89-aead-b4920d6f59ed",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; this test-only repair does not change criterion mappings."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run criterion inventory and full affected DevLake POC suites",
+      "status": "in_progress",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Existing pending verification retained. Inventory and full DevLake suites were not rerun for this bounded evidence-test repair.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Verify original coverage and hand off a reviewable code change"
+      },
+      "started_at": "2026-11-11T10:02:35.522Z",
+      "finished_at": null,
+      "run_id": "30fb2722-ecdd-5409-9c5c-a55616c89a98",
+      "attempt": 2,
+      "checkpoint_note": "Existing pending verification retained. Inventory and full DevLake suites were not rerun for this bounded evidence-test repair."
+    },
+    {
+      "id": "AC-03-c2",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Publish bounded code PR with original-ID evidence and remaining live gaps",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing PR retained from supplied context. This new test-only repair awaits controller publication.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Verify original coverage and hand off a reviewable code change"
+      },
+      "started_at": null,
+      "finished_at": "2026-11-11T07:25:25.742245+00:00",
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Existing PR retained from supplied context. This new test-only repair awaits controller publication."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify reviewed PR head and required checks",
+      "status": "in_progress",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Local evidence-storage checks pass. Required current-head CI, independent inspection and merge remain controller-owned.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Verify original coverage and hand off a reviewable code change"
+      },
+      "started_at": "2026-11-11T10:02:35.522Z",
+      "finished_at": null,
+      "run_id": "30fb2722-ecdd-5409-9c5c-a55616c89a98",
+      "attempt": 1,
+      "checkpoint_note": "Local evidence-storage checks pass. Required current-head CI, independent inspection and merge remain controller-owned."
+    },
+    {
+      "id": "AC-03-t-evidence-storage",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Reconcile evidence-storage checks with protected native and provider handoffs",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire",
+        "S14-AC-05-c-wire"
+      ],
+      "files": [
+        ".github/scripts/tests/test_ci_evidence_s3.py"
+      ],
+      "note": "Reproduced two failures, repaired exact handoff expectations without weakening the allowlist or infrastructure checks, and verified 35 focused tests plus CI’s 53-test evidence/receipt command and separate screenshot test.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Verify original coverage and hand off a reviewable code change"
+      },
+      "started_at": "2026-11-11T10:06:28.586Z",
+      "finished_at": "2026-11-11T10:06:28.586Z",
+      "run_id": "30fb2722-ecdd-5409-9c5c-a55616c89a98",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced two failures, repaired exact handoff expectations without weakening the allowlist or infrastructure checks, and verified 35 focused tests plus CI’s 53-test evidence/receipt command and separate screenshot test."
+    }
+  ]
+}

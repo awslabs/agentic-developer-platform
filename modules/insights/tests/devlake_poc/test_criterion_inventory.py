@@ -41,23 +41,23 @@ class CriterionInventoryTests(unittest.TestCase):
         )
         self.assertEqual((report["original_pilot_criterion_count"], report["original_closure_criterion_count"]),
                          (41, 44))
-        self.assertEqual((len(report["missing_pilot"]), len(report["missing_closure"])), (37, 40))
-        self.assertEqual(len([criterion for criterion in report["missing_pilot"] if not criterion.startswith("S14-")]), 33)
-        self.assertEqual(len([criterion for criterion in report["missing_closure"] if not criterion.startswith("S14-")]), 36)
+        self.assertEqual((len(report["missing_pilot"]), len(report["missing_closure"])), (29, 32))
+        self.assertEqual(len([criterion for criterion in report["missing_pilot"] if not criterion.startswith("S14-")]), 27)
+        self.assertEqual(len([criterion for criterion in report["missing_closure"] if not criterion.startswith("S14-")]), 30)
         self.assertEqual({criterion for criterion in report["missing_pilot"] if criterion.startswith("S14-")},
-                         {f"S14-AC-{number:02}" for number in (1, 2, 4, 5)})
+                         {"S14-AC-02", "S14-AC-04"})
         self.assertEqual(report["status"], "incomplete")
         self.assertEqual(
             report["missing_pilot"],
             [
                 row["criterion_id"]
                 for row in self.mapping["criteria"]
-                if row["story"] != "S08" and row["criterion_id"] not in ("S01-AC-01", "S01-AC-03", "S07-AC-01", "S09-AC-01", "S09-AC-02", "S12-AC-01", "S12-AC-02", "S12-AC-03", "S14-AC-03")
+                if row["story"] != "S08" and row["criterion_id"] not in ("S01-AC-01", "S01-AC-03", "S07-AC-01", "S09-AC-01", "S09-AC-02", "S12-AC-01", "S12-AC-02", "S12-AC-03", "S14-AC-01", "S14-AC-03", "S14-AC-05") and row["story"] not in ("S06", "S13")
             ],
         )
         self.assertEqual(
             report["missing_closure"],
-            [row["criterion_id"] for row in self.mapping["criteria"] if row["criterion_id"] not in ("S01-AC-01", "S01-AC-03", "S07-AC-01", "S09-AC-01", "S09-AC-02", "S12-AC-01", "S12-AC-02", "S12-AC-03", "S14-AC-03")],
+            [row["criterion_id"] for row in self.mapping["criteria"] if row["criterion_id"] not in ("S01-AC-01", "S01-AC-03", "S07-AC-01", "S09-AC-01", "S09-AC-02", "S12-AC-01", "S12-AC-02", "S12-AC-03", "S14-AC-01", "S14-AC-03", "S14-AC-05") and row["story"] not in ("S06", "S13")],
         )
         self.assertEqual(
             report["source_revision"],
@@ -124,6 +124,24 @@ class CriterionInventoryTests(unittest.TestCase):
                     self.assertEqual(entry["independent_live_oracle"], contract["source_producer"])
                     self.assertEqual(entry["pilot_consumer"], contract["pilot_consumer"])
                     self.assertEqual(entry["closure_consumer"], contract["closure_consumer"])
+                elif entry["story"] in ("S06", "S13"):
+                    contract = self.module.S06_RESULT_CONTRACT if entry["story"] == "S06" else self.module.S13_POLICY_CONTRACT
+                    self.assertEqual(entry["live_producer"], contract["source_workflow"])
+                    self.assertEqual(entry["independent_live_oracle"], contract[
+                        "result_oracle" if entry["story"] == "S06" else "policy_oracle"])
+                    self.assertEqual(entry["pilot_consumer"], contract["pilot_consumer"])
+                    self.assertEqual(entry["closure_consumer"], contract["closure_consumer"])
+                    self.assertEqual(entry["missing_pilot_links"], [])
+                    self.assertEqual(entry["missing_closure_links"], [])
+                elif entry["criterion_id"] in ("S10-AC-01", "S14-AC-01", "S14-AC-05"):
+                    incomplete = entry["criterion_id"] == "S10-AC-01"
+                    contract = self.module.S10_EXECUTION_CONTRACT if incomplete else self.module.S14_PROFILE_CONTRACT
+                    self.assertEqual(entry["live_producer"], contract["source_workflow"])
+                    self.assertEqual(entry["independent_live_oracle"], None if incomplete else contract["profile_oracle"])
+                    self.assertEqual(entry["pilot_consumer"], contract["pilot_consumer"])
+                    self.assertEqual(entry["closure_consumer"], contract["closure_consumer"])
+                    self.assertEqual(entry["missing_pilot_links"], ["independent_live_oracle"] if incomplete else [])
+                    self.assertEqual(entry["missing_closure_links"], ["independent_live_oracle"] if incomplete else [])
                 elif entry["story"] in ("S03", "S04"):
                     contract = self.module.COLLECTION_CONTRACT
                     self.assertIsNone(entry["live_producer"])
@@ -140,6 +158,7 @@ class CriterionInventoryTests(unittest.TestCase):
                 self.assertEqual(entry["partial_live_contract"],
                                  self.module.S02_CELL_CONTRACT if entry["story"] == "S02" else
                                  self.module.COLLECTION_CONTRACT if entry["story"] in ("S03", "S04") else
+                                 self.module.S10_EXECUTION_CONTRACT if entry["criterion_id"] == "S10-AC-01" else
                                  self.module.S01_PARTIAL_PROVIDER_CONTRACT
                                  if entry["criterion_id"] == "S01-AC-02" else None)
                 self.assertEqual(
@@ -149,7 +168,9 @@ class CriterionInventoryTests(unittest.TestCase):
                      self.module.S01_MEASUREMENT_CONTRACT if entry["criterion_id"] == "S01-AC-03" else
                      self.module.S07_OPERATING_CONTRACT if entry["criterion_id"] == "S07-AC-01" else
                      self.module.S10_EXECUTION_CONTRACT if entry["criterion_id"] == "S10-AC-01" else
-                     self.module.S14_PROFILE_CONTRACT if entry["criterion_id"] == "S14-AC-01" else
+                     self.module.S14_PROFILE_CONTRACT if entry["criterion_id"] in ("S14-AC-01", "S14-AC-05") else
+                     self.module.S06_RESULT_CONTRACT if entry["story"] == "S06" else
+                     self.module.S13_POLICY_CONTRACT if entry["story"] == "S13" else
                      self.module.COLLECTION_CONTRACT if entry["story"] in ("S03", "S04") or entry["criterion_id"] == "S14-AC-03" else
                      self.module.S09_BUILD_CONTRACT if entry["criterion_id"] == "S09-AC-01" else
                      self.module.S09_PUBLICATION_CONTRACT if entry["criterion_id"] == "S09-AC-02" else
@@ -175,7 +196,7 @@ class CriterionInventoryTests(unittest.TestCase):
 
     def test_measurement_definition_adds_only_one_supported_row(self):
         report = self.module.inventory(self.mapping, "a" * 40, hashlib.sha256(MAPPING.read_bytes()).hexdigest())
-        self.assertEqual((len(report["missing_pilot"]), len(report["missing_closure"])), (37, 40))
+        self.assertEqual((len(report["missing_pilot"]), len(report["missing_closure"])), (29, 32))
         entry = next(entry for entry in report["criteria"] if entry["criterion_id"] == "S01-AC-03")
         self.assertEqual(entry["missing_pilot_links"], [])
         self.assertEqual(entry["missing_closure_links"], [])
@@ -199,7 +220,8 @@ class CriterionInventoryTests(unittest.TestCase):
         self.assertEqual(supplement["controlled_source_contract"], self.module.COLLECTION_CONTRACT)
         self.assertEqual(supplement["missing_pilot_links"], [])
         self.assertEqual(supplement["missing_closure_links"], [])
-        self.assertTrue({"S14-AC-01", "S14-AC-02", "S14-AC-04", "S14-AC-05"} <= set(report["missing_pilot"]))
+        self.assertEqual({criterion for criterion in report["missing_pilot"] if criterion.startswith("S14-")},
+                         {"S14-AC-02", "S14-AC-04"})
         self.assertEqual(report["status"], "incomplete")
 
     def test_evaluation_contract_has_a_distinct_producer_and_definition_oracle(self):
@@ -223,7 +245,7 @@ class CriterionInventoryTests(unittest.TestCase):
         self.assertEqual(entry["missing_closure_links"], [])
         self.assertTrue((ROOT / contract["estimate_oracle"]).is_file())
         readiness = self.module.readiness(report, "a" * 40)
-        self.assertEqual((len(readiness["missing_pilot"]), len(readiness["missing_closure"])), (37, 40))
+        self.assertEqual((len(readiness["missing_pilot"]), len(readiness["missing_closure"])), (29, 32))
         self.assertIn("S08-AC-03", readiness["missing_closure"])
         self.assertEqual(report["status"], "incomplete")
 
@@ -243,24 +265,40 @@ class CriterionInventoryTests(unittest.TestCase):
         self.assertIsNotNone(entries["S09-AC-01"]["offline_producer"])
         self.assertIsNotNone(entries["S08-AC-03"]["offline_producer"])
 
-    def test_two_provider_and_profile_contracts_do_not_claim_live_qualification(self):
+    def test_two_provider_contract_keeps_missing_pass_oracle_visible(self):
         report = self.module.pinned_inventory()
         rows = {row["criterion_id"]: row for row in report["criteria"]}
-        for criterion_id, contract in (("S10-AC-01", self.module.S10_EXECUTION_CONTRACT),
-                                       ("S14-AC-01", self.module.S14_PROFILE_CONTRACT)):
-            with self.subTest(criterion_id=criterion_id):
-                row = rows[criterion_id]
-                self.assertEqual(row["scenario_id"], "SCN-01")
-                self.assertEqual(row["scenario_reference"], next(original["scenario_reference"]
-                                 for original in self.mapping["criteria"] if original["criterion_id"] == criterion_id))
-                self.assertEqual(row["controlled_source_contract"], contract)
-                self.assertEqual(row["missing_pilot_links"],
-                                 ["live_producer", "independent_live_oracle", "pilot_consumer"])
-                self.assertEqual(row["missing_closure_links"],
-                                 ["live_producer", "independent_live_oracle", "closure_consumer"])
-                self.assertIn(criterion_id, report["missing_pilot"])
-                self.assertIn(criterion_id, report["missing_closure"])
-                self.assertTrue(all((ROOT / path).is_file() for path in contract.values()))
+        row = rows["S10-AC-01"]
+        contract = self.module.S10_EXECUTION_CONTRACT
+        self.assertEqual((row["scenario_id"], row["scenario_reference"]),
+                         ("SCN-01", next(original["scenario_reference"] for original in self.mapping["criteria"]
+                                         if original["criterion_id"] == "S10-AC-01")))
+        self.assertEqual(row["controlled_source_contract"], contract)
+        self.assertEqual(row["missing_pilot_links"], ["independent_live_oracle"])
+        self.assertEqual(row["missing_closure_links"], ["independent_live_oracle"])
+        self.assertIn("S10-AC-01", report["missing_pilot"])
+        self.assertIn("S10-AC-01", report["missing_closure"])
+        self.assertTrue(all((ROOT / path).is_file() for path in contract.values()))
+
+    def test_reconciled_links_cannot_conceal_unimplemented_sources(self):
+        report = self.module.inventory(self.mapping, "a" * 40, hashlib.sha256(MAPPING.read_bytes()).hexdigest())
+        rows = {row["criterion_id"]: row for row in report["criteria"]}
+        for criterion_id in ("S05-AC-01", "S05-AC-02", "S05-AC-03"):
+            self.assertIsNone(rows[criterion_id]["live_producer"])
+            self.assertIsNone(rows[criterion_id]["independent_live_oracle"])
+            self.assertIn(criterion_id, report["missing_pilot"])
+            self.assertIn(criterion_id, report["missing_closure"])
+        for criterion_id in ("S10-AC-01", "S11-AC-01", "S14-AC-02", "S14-AC-04"):
+            self.assertIn(criterion_id, report["missing_pilot"])
+            self.assertIn(criterion_id, report["missing_closure"])
+        self.assertEqual(report["status"], "incomplete")
+        for criterion_id, field in (("S05-AC-01", "live_producer"),
+                                    ("S10-AC-01", "independent_live_oracle")):
+            forged = copy.deepcopy(report)
+            entry = next(row for row in forged["criteria"] if row["criterion_id"] == criterion_id)
+            entry[field] = "unimplemented-source"
+            with self.subTest(criterion_id=criterion_id), self.assertRaisesRegex(ValueError, "conceals missing"):
+                self.module.readiness(forged, "a" * 40)
         self.assertIsNone(rows["S14-AC-02"]["controlled_source_contract"])
         self.assertIsNone(rows["S10-AC-02"]["controlled_source_contract"])
         self.assertEqual(report["status"], "incomplete")

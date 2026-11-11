@@ -103,7 +103,7 @@ def s3_document(source, key, version, limit, broker=publish.broker):
     return document, hashlib.sha256(raw).hexdigest()
 
 
-def lineage(config, read=s3_document):
+def lineage(config, read=s3_document, *, include_documents=False):
     required = ("account", "role", "label", "region", "bucket", "tenant_id", "project_id",
                 "dataset_version", "pointer_version", "snapshot_version", "policy_version", "quality_version")
     if not isinstance(config, dict) or any(not config.get(field) for field in required):
@@ -152,6 +152,8 @@ def lineage(config, read=s3_document):
             policy.get("snapshot_sha256") != snapshot_digest or
             not set(results.snapshot_references(snapshot)) <= dependencies):
         raise ValueError("published lineage does not include qualified source dependencies")
+    if include_documents:
+        return {"pointer": pointer, "snapshot": snapshot, "policy": policy, "quality": quality}
     return {"pointer_version_sha256": hashlib.sha256(config["pointer_version"].encode()).hexdigest(),
             "snapshot_sha256": pointer["snapshot_sha256"], "policy_sha256": pointer["policy_sha256"],
             "quality_sha256": pointer["quality_sha256"], "dependency_count": len(dependencies)}

@@ -278,6 +278,9 @@ def test_ordinary_ci_uploads_use_s3_and_handoffs_remain_explicit():
         },
         'devlake-poc-evaluation-contract-source.yml': {'devlake-s01-ac01-${{ github.run_id }}-${{ github.run_attempt }}'},
         'devlake-poc-measurement-plan-source.yml': {'devlake-s01-ac03-${{ github.run_id }}-${{ github.run_attempt }}'},
+        'devlake-poc-native-source.yml': {
+            'devlake-criterion-${{ inputs.criterion_id }}-${{ github.run_id }}-${{ github.run_attempt }}',
+        },
         'devlake-poc-operating-source.yml': {'devlake-s07-ac01-${{ github.run_id }}-${{ github.run_attempt }}'},
         'devlake-poc-policy-realm-source.yml': {
             'devlake-policy-${{ inputs.criterion_id }}-${{ github.run_id }}-${{ github.run_attempt }}',
@@ -286,6 +289,7 @@ def test_ordinary_ci_uploads_use_s3_and_handoffs_remain_explicit():
             'devlake-s01-ac02-${{ github.run_id }}-${{ github.run_attempt }}',
             'devlake-s10-ac01-${{ github.run_id }}-${{ github.run_attempt }}',
             'devlake-s14-ac01-${{ github.run_id }}-${{ github.run_attempt }}',
+            'devlake-s14-ac05-${{ github.run_id }}-${{ github.run_attempt }}',
         },
         'devlake-poc-s09-build-source.yml': {'devlake-s09-ac01-${{ github.run_id }}-${{ github.run_attempt }}'},
         'devlake-poc-scenario-source.yml': {'devlake-offline-${{ inputs.criterion_id }}-${{ github.run_id }}-${{ github.run_attempt }}'},
@@ -344,7 +348,7 @@ def test_ordinary_ci_uploads_use_s3_and_handoffs_remain_explicit():
 
 @pytest.mark.parametrize('workflow_name,artifact_name,condition', [
     ('devlake-poc-provider-profile.yml', 'devlake-provider-profile', None),
-    ('devlake-poc-native-source.yml', 'devlake-native-readback', None),
+    ('devlake-poc-native-source.yml', 'devlake-native-readback', "inputs.criterion_id == ''"),
     ('devlake-poc-infrastructure-source.yml', 'devlake-infrastructure-active', "inputs.phase == 'active'"),
 ])
 def test_devlake_intermediate_measurements_use_scoped_s3(workflow_name, artifact_name, condition):
@@ -365,7 +369,16 @@ def test_devlake_intermediate_measurements_use_scoped_s3(workflow_name, artifact
         'devlake-poc-infrastructure-source.yml': {'contents': 'read', 'actions': 'read', 'id-token': 'write'},
     }[workflow_name]
     github_uploads = [step for step in job['steps'] if step.get('uses', '').startswith('actions/upload-artifact@')]
-    if condition:
+    if workflow_name == 'devlake-poc-native-source.yml':
+        assert len(github_uploads) == 1
+        handoff = github_uploads[0]
+        assert handoff['if'] == "inputs.criterion_id != ''" and not handoff.get('continue-on-error')
+        assert handoff['with'] == {
+            'name': 'devlake-criterion-${{ inputs.criterion_id }}-${{ github.run_id }}-${{ github.run_attempt }}',
+            'path': '${{ runner.temp }}/observation.json', 'if-no-files-found': 'error', 'retention-days': 7,
+        }
+        assert job['environment'] == 'adp-devlake-campaign'
+    elif workflow_name == 'devlake-poc-infrastructure-source.yml':
         expected = {
             'devlake-infrastructure-' + suffix + '-${{ github.run_id }}-${{ github.run_attempt }}': {
                 'if': f"inputs.phase == '{phase}'",
@@ -383,6 +396,21 @@ def test_devlake_intermediate_measurements_use_scoped_s3(workflow_name, artifact
         assert job['environment'] == "${{ inputs.phase == 'finalized' && 'adp-devlake-finalizer' || 'adp-devlake-campaign' }}"
     else:
         assert github_uploads == []
+
+
+def test_devlake_seven_provider_handoff_keeps_protected_archive():
+    workflow = yaml.safe_load((ROOT / '.github/workflows/devlake-poc-provider-fixture-source.yml').read_text())
+    job = workflow['jobs']['observe']
+    assert job['runs-on'] == 'arc-runner-org' and job['environment'] == 'adp-devlake-campaign'
+    handoffs = [step for step in job['steps'] if step.get('uses', '').startswith('actions/upload-artifact@')
+                and step['with']['name'] == 'devlake-s14-ac05-${{ github.run_id }}-${{ github.run_attempt }}']
+    assert len(handoffs) == 1
+    handoff = handoffs[0]
+    assert handoff['if'] == "inputs.criterion_id == 'S14-AC-05'" and not handoff.get('continue-on-error')
+    assert handoff['with'] == {
+        'name': 'devlake-s14-ac05-${{ github.run_id }}-${{ github.run_attempt }}',
+        'path': '${{ runner.temp }}/observation.json', 'if-no-files-found': 'error', 'retention-days': 7,
+    }
 
 
 def test_devlake_retained_handoffs_match_the_authenticated_reader_contracts():

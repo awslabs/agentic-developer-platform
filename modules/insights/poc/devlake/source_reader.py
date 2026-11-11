@@ -12,6 +12,10 @@ import zipfile
 REPOSITORY = "aws-e/adp"
 MAX_ARCHIVE_BYTES = 4 * 1024 * 1024
 MAX_RECEIPT_BYTES = 1024 * 1024
+SCENARIO_PROOFS = {
+    "S06": ("independent-result-projection-source", "result_projection"),
+    "S13": ("independent-current-policy-source", "current_policy"),
+}
 
 
 def _github(path):
@@ -184,6 +188,20 @@ def approved_reader(manifest, plan, bindings, request=_github, *, phase="pilot")
                 if (not isinstance(document, dict) or not isinstance(document.get("observations"), dict) or
                         not document["observations"]):
                     raise ValueError("independent source has no observed measurements")
+                for criterion_id in matching:
+                    proof = SCENARIO_PROOFS.get(criterion_id.split("-", 1)[0])
+                    if proof and (document.get("observer") == proof[0] or
+                                  proof[1] in document["observations"]):
+                        if (len(matching) != 1 or document.get("criterion_id") != criterion_id or
+                                document.get("evidence_ref") != next(
+                                    (row.get("scenario_reference") for row in plan["criteria"]
+                                     if row["criterion_id"] == criterion_id), None) or
+                                {key: value for key, value in bindings[criterion_id].items()
+                                 if key != "dispatch_revision"} != {
+                                    "workflow": ".github/workflows/devlake-poc-native-source.yml",
+                                    "job": "observe", "artifact": "devlake-criterion-" + criterion_id +
+                                    "-{run_id}-{run_attempt}"}):
+                            raise ValueError("S05/S06/S13 proof requires its protected criterion source")
                 if matching[0].startswith("s02-"):
                     selected = matching[0].removeprefix("s02-")
                     expected_phase = "active" if selected in ("before", "after") else "s02-mode"
@@ -235,6 +253,15 @@ def approved_reader(manifest, plan, bindings, request=_github, *, phase="pilot")
                             "workflow": ".github/workflows/devlake-poc-provider-fixture-source.yml", "job": "observe",
                             "artifact": "devlake-s14-ac01-{run_id}-{run_attempt}"}):
                     raise ValueError("S14 provider/Profile result requires its protected source workflow")
+                if "S14-AC-05" in matching and (
+                        document.get("observer") == "independent-seven-provider-supplement-source" or
+                        "provider_profile" in document["observations"]) and (
+                        len(matching) != 1 or
+                        {key: value for key, value in bindings["S14-AC-05"].items()
+                         if key != "dispatch_revision"} != {
+                            "workflow": ".github/workflows/devlake-poc-provider-fixture-source.yml",
+                            "job": "observe", "artifact": "devlake-s14-ac05-{run_id}-{run_attempt}"}):
+                    raise ValueError("S14 supplement requires its protected provider source workflow")
                 if "S14-AC-03" in matching and (document.get("observer") ==
                         "independent-normalized-collection-source" or
                         "normalized_collection" in document["observations"]) and (

@@ -1,62 +1,67 @@
 ## The problem in plain terms
 
-The POC has working connector code but cannot yet demonstrate the remaining acceptance behavior. One oversized repair has repeatedly stalled.
+Working result, source-policy and provider integrations are waiting behind a shared lineage service that does not yet exist. Repeated development attempts cannot complete that dependency within this code story.
 
-**The fix in one line:** Make the nine existing lineage/results/current-policy scenarios establish their original assertions in campaign evidence.
+**The fix in one line:** Deliver the implemented result and provider evidence paths while keeping missing lineage acceptance explicitly unfulfilled.
 
 ## Description
 
-Native issue: [9728](https://github.com/aws-e/adp/issues/9728). Bounded successor work for #9437 under [POC epic #8887](https://github.com/aws-e/adp/issues/8887). Delivery owner: the flow-assigned developer, with the requesting Codex coordinator owning integration and consolidated review findings. Completion means **merged implementation**. The existing operations owner runs live #8894; #9111/#9112 retain live acceptance.
+Bounded code recovery for [#9728](https://github.com/aws-e/adp/issues/9728), under [#8887](https://github.com/aws-e/adp/issues/8887). Completion means reviewed, merged implementation. The requesting Codex coordinator owns integration and recovery; native review/merge verifies the submitted revision. Existing operations and acceptance owners #8894/#9111/#9112 own the live campaign.
 
 | Field | Value |
 |---|---|
 | Kind | story |
-| Project reference | Registered project of #8887; coordinator retains the private reference |
+| Project reference | Existing registered project of #8887; private reference retained by coordinator |
 | Parent epic | https://github.com/aws-e/adp/issues/8887 |
-| Module IDs | Inherit existing DevLake POC mappings; coordinator resolves catalog gaps |
-| Feature IDs | Existing POC only; no new product scope |
+| Module IDs | Existing DevLake POC mappings; unresolved catalog IDs remain coordinator-owned |
+| Feature IDs | Existing POC only |
 
-Original acceptance ownership stays with S01–S13. This slice contributes: S05-AC-01, S05-AC-02, S05-AC-03, S06-AC-01, S06-AC-02, S06-AC-03, S13-AC-01, S13-AC-02, S13-AC-03. The recovery index maps every outstanding predicate once; no original ID is retired.
+**Requirement revision, 11 November:** AC-01 and AC-03 now describe the bounded code contribution below. The prior requirement that all nine S05/S06/S13 live paths exist before this code merge is superseded. The original POC criteria are unchanged: all 44 original plus five S14 criteria remain required. No previous test or merge automatically accepts this revised code story. Details and retained owners: [recovery decision](../recovery-20261111.md).
 
 ## Impact analysis
 
-Existing connectors, campaign consumers and evidence boundaries change only as needed for this outcome. Missing evidence remains `not-run` or failed. Code tests use isolated transports; no cloud or provider mutation. Use the accepted flow budget; do not reset spend/attempts or request a new run for each small finding. No new framework, service, store, per-criterion workflow or dashboard.
+The existing protected native-source workflow collects S06 result projections and S13 policy observations; existing provider proof feeds both campaign phases. Remove the unavailable S05 live-source dispatch. Existing offline S05 checks remain; S05 live pass claims continue to fail. Private inputs, unavailable readers and failed restoration remain explicit errors. No new framework, service, store, per-criterion workflow, dashboard or cloud/provider mutation belongs here.
+
+Use the existing budget. Preserve attempts, checkpoints and passed nodes. Reuse the saved developer branch rather than reimplementing providers or restarting an unchanged blocked task.
 
 ## Design
 
-Starting point: [#9439](https://github.com/aws-e/adp/pull/9439) at `70c47b059c1c3d357cfb810c24df7a83292cc67b` is unmerged; [#9605](https://github.com/aws-e/adp/pull/9605) is merged. Paths introduced by #9439 become available only after the foundation merge; do not assume they exist on current main.
+Reuse `result_criterion_source.py`, `served_result_source.py`, the existing S3 publication reader, native API/CLI result routes, provider proof and protected artifact reader. Bind source, definition, dispatch and requirement revisions separately. Current source authorization must be checked after unlink and after restoration on the same selected binding; changing the reader alone is not a revocation test. Both pilot and closure consumers compare observations against independent expected outcomes and refuse plausible wrong results.
 
-Reuse existing evidence-chain and result API/CLI projection paths. Observe source -> normalized record -> admitted evidence -> selected requirement revision -> projected result, including attempts/gaps. Re-read current source policy for API/CLI reads and revocation; prior ingestion authorization is not current read authorization. Keep tenant/project/cell boundaries and publication policy. Prefer shared observation snapshots for related assertions; no new dashboard or SSO scope.
+Retain `S14-AC-05` integration: complete, missing and stale seven-provider proof must be checked against the selected source revision. Reuse merged provider code; this story adds no provider implementation.
 
-**Existing provider supplement integration:** This slice also owns `S14-AC-05` from the already accepted S14 scope. The combined foundation currently refuses S14 pass outcomes; restoring its producer/oracle/consumer integration belongs here. Connect complete/missing/stale seven-provider evidence and current revision checks through both pilot and closure consumers. Reuse the existing protected provider proof and source reader; a bare pass claim or old binding cannot qualify. Reuse merged #9449/#9605; do not reimplement providers or reset that passed node. This is code integration followed by the existing live qualification obligation.
+S05 retains its original offline capture and exact-chain selectors. Remove the always-failing proposed live reader and its dispatch route. Do not expose a fictional endpoint, advertise a live producer, or accept a supplied lineage pass. The unchanged criterion mapping and its inventory retain the missing S05 integration.
 
-**Owned files / existing entry points** (related fixes allowed when needed for the stated behavior):
+| Prerequisite | Status and owner | Blocks |
+|---|---|---|
+| #9727 shared consumer revision | Merged; reused by this branch | Already satisfied for code |
+| #8374 shared durable admission/current-authority reader | Unimplemented; coordinator and owning Insights work | Integrated S05 acceptance, not this revised code merge |
+| #8373 catalog provenance | Unimplemented; owning Product/Insights work | Its dependent shared admission path |
+| Native sources, sessions, optional installation and finalizer | Coordinator-owned, separately verified | Live campaign |
 
-- `modules/insights/poc/devlake/evidence_chain.py`
-- `modules/insights/poc/devlake/native_source.py`
-- `modules/insights/tests/devlake_poc/test_s05.py`
-- `modules/insights/tests/devlake_poc/test_s06.py`
-- `modules/insights/tests/devlake_poc/test_s13.py`
-- `modules/gateway/src/insights_results/routes.py`
-- `.github/workflows/devlake-poc-native-source.yml`
-- `modules/insights/poc/devlake/criterion_inventory.py`
-- `modules/insights/poc/devlake/verify_campaign.py`
-- `modules/insights/poc/devlake/source_reader.py`
-
-Reuse the existing receipt shape, `_pilot_pins`, scenario references, protected source workflows, artifact reader and `verify_campaign` pilot/closure consumers. Keep source, dispatch, definition and requirement revisions distinct. Fixed clocks/identities and external transport doubles may prove code behavior; they never earn a live result. Write a meaningful positive path before extending its negative matrix. A refused input, inventory row or helper unit test alone is not completed behavior.
-
-Prerequisites: [#9727](https://github.com/aws-e/adp/issues/9727) must merge before implementation; it supplies the preceding shared consumer revision. All acceptance owners and successors are listed in the recovery index. Source/definition bindings, registered target, protected connection and finalizer readiness remain coordinator-owned, unverified prerequisites for **live launch**, not code implementation.
+Changes stay in existing POC source/consumer modules and affected tests, the two existing protected source workflows, and `doc/engineering-insights/` recovery documentation. Gateway product behavior is reused. Original acceptance and scenario IDs, tenant/project/cell boundaries and default-off modes remain.
 
 ## Deployment
 
-No deployment in this story. Merge does not prove deployed behavior. Retain optional default-off connector infrastructure, separately optional collection, IAM-only PostgreSQL/TLS, tenant/project/cell isolation and existing cleanup/deletion gates. The coordinator serializes edits to shared consumers and hands merged revisions to one release/campaign after all required producers are ready. Existing operators own fixtures, recovery and final cleanup.
+No deployment in this story. Merge contributes code and does not establish live acceptance. Keep IAM-only PostgreSQL/TLS, optional infrastructure and existing source/data/deletion gates. #9729/#9730 continue their bounded code work after this reviewed merge; neither inherits the shared-lineage service implementation. #9437/#8894 retain integrated readiness, including unresolved S05.
 
 ## Validation
 
 | ID | Action | Expected result | Evidence / phase / owner |
 |---|---|---|---|
-| AC-01 | Drive existing S05/S06/S13 entry points, produce source-bound results and independently compare API/CLI projection and current policy through both consumers. | Every listed predicate has an executable path with its actual assertion and valid result | Existing affected scenario/source/consumer tests, current revision; pre-merge developer/reviewer |
-| AC-02 | Wrong requirement revision, missing chain link, foreign result, stale grant or revoked source must fail the relevant scenario rather than be hidden in aggregate counts. | The plausible wrong result is refused through the same entry point and consumers | Negative/regression tests, current revision; pre-merge developer/reviewer |
-| AC-03 | Reconcile coverage and handoff against the original mapping | Merged nine-criterion integration with independent expected outcomes; live remains unaccepted. No unrelated missing producer is claimed implemented or silently removed | Criterion inventory, AC-to-evidence PR table and required CI; coordinator/reviewer |
+| AC-01 | Drive S06/S13 producers through controlled publication, API/CLI and current-source transports; pass their protected receipts through pilot and closure. Exercise S14-AC-05 complete/current provider proof. | Executable existing-source paths match independent projections and policy outcomes in both phases. | Affected S06/S13/provider/consumer tests; pre-merge developer and reviewer |
+| AC-02 | Supply wrong revisions, foreign results, stale/revoked sources, incomplete providers and an S05 live pass claim without its producer. | Wrong results and unsupported live claims are refused; existing S05 artifact/attempt negatives remain covered. | Existing scenario tests plus consumer regressions; pre-merge developer and reviewer |
+| AC-03 | Reconcile inventory and review the PR's code/live evidence table. | All original 49 criteria remain; S05 has no claimed live producer or pass. Reviewed implementation is merged; original live obligations stay open. | Inventory tests, unchanged mapping, PR checks and merge; coordinator/reviewer |
 
-Run affected existing tests under `modules/insights/tests/devlake_poc` and the listed scenario suites, plus required `DevLake POC / verify` and provider/Gateway checks when affected. The developer resolves all current-scope findings in the same PR. Handoff reports code pass/fail and live `not-run` separately. Use `Refs #9437`, never auto-close the umbrella or original live issues from a code merge.
+Scenario mapping (original source IDs are retained in the acceptance mapping):
+
+| Scenario | Local AC | Case contract and controls | Verification / existing test / state |
+|---|---|---|---|
+| S06/S13 original scenarios | AC-01, AC-02 | Given pinned publication and scoped reader fixtures; when actual producers feed both consumers; then independently specified projections and policy decisions match, and changed/foreign/revoked inputs fail. Fixed revisions, clocks and isolated transport doubles. | automatic-integration; `test_s06.py::test_protected_projection_producer_reads_publication_api_and_cli_for_both_consumers` and `test_s13.py::test_protected_current_policy_producer_reads_live_shape_for_both_consumers`; implemented |
+| S14-AC-05 / SCN-05 | AC-01, AC-02 | Given all seven selected provider fixtures; when protected proof is consumed in pilot and closure; then complete/current proof qualifies and missing/stale proof fails. Pinned source/selection and separate receipt references. | automatic-integration; `test_provider_fixture_source.py` supplement scenarios; implemented |
+| S05 original scenarios | AC-02, AC-03 | Given no implemented admission reader; when a supplied live pass reaches either consumer or S05 is requested from native CLI; then it is rejected and CLI writes no observation. Offline lineage selectors remain. | automatic-integration; `test_s07.py` unsupported-lineage regressions and existing `test_s05.py`; implemented |
+| Coverage and handoff | AC-03 | Given the tested PR head; coordinator/reviewer compares inventory to unchanged 49-criterion mapping and verifies checks/merge; missing live acceptance remains open. | manual PR review plus `test_criterion_inventory.py`; manual/implemented |
+
+These controlled scenarios prove code behavior only. The original live scenario IDs and owners remain in the unchanged acceptance mapping.
+
+Run affected `modules/insights/tests/devlake_poc` checks and required DevLake POC CI; run provider/Gateway checks when their code is affected. Use `Refs #9437` and `Refs #9728` until native recovery verifies code completion. Never auto-close the original live acceptance issues from this merge.
