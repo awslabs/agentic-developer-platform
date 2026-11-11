@@ -91,7 +91,7 @@ variable "max_running_boxes" {
   default = 1
 }
 variable "max_storage_gb" {
-  description = "Organization and deployment storage ceiling in GB; defaults to max_live_boxes * max_disk_gb * 2 (a retained disk per box)."
+  description = "Organization and deployment storage ceiling in GB; defaults to max_live_boxes * max_disk_gb * (1 + snapshot_retention_count): each live-box slot budgets its own workspace disk plus a full nightly DLM chain (controller/cleanup.py's reaper caps a released box's chain far below this once its source volume is verified deleted, so this is the live-box worst case, not the released one)."
   type        = number
   default     = 0
 }
@@ -191,7 +191,16 @@ locals {
   instance_hour_rates          = { for size in local.fallback_sizes : size => lookup(var.instance_hour_rates_usd, size, var.instance_hour_rate_usd) }
   private_subnets              = [for id in local.launch_subnet_ids : { subnet_id = id, availability_zone = data.aws_subnet.launch[id].availability_zone }]
   max_disk_gb                  = var.max_disk_gb > 0 ? var.max_disk_gb : var.workspace_disk_gb
-  max_storage_gb               = var.max_storage_gb > 0 ? var.max_storage_gb : var.max_live_boxes * local.max_disk_gb * 2
+  # The unbounded-storage ratchet: "a retained disk per box" (the old `* 2`) budgeted nothing for
+  # the nightly DLM chain (main.tf's `snapshot_retention_count`, default 7), which EC2 accrues on
+  # every live box's volume regardless of release -- capacity.py's extra_disk term counts every
+  # snapshot resource, not only released ones. Each live-box slot is now sized for its own disk
+  # plus a full nightly chain; a released box's chain converges far below this once
+  # controller/cleanup.py's reaper (SNAPSHOT_REAP_KEEP, run every controller tick) deletes it down
+  # to its two newest recovery points, so this formula -- not a bigger constant -- is what keeps
+  # the ceiling meaningful. Raising the ceiling alone, without the reaper, would only delay the
+  # same exhaustion: the chain still grows one more snapshot every night, forever.
+  max_storage_gb = var.max_storage_gb > 0 ? var.max_storage_gb : var.max_live_boxes * local.max_disk_gb * (1 + var.snapshot_retention_count)
   policy_spec = {
     org_id                    = var.policy_org_id
     deployment_id             = var.deployment_id

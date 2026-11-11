@@ -295,8 +295,8 @@ run "self_managed_controller_runtime" {
     error_message = "The renderers read the deployment identity and bounds from /adp/<env>/dev-box/*."
   }
   assert {
-    condition     = length(output.policy_spec.allowed_sizes) == 1 && output.policy_spec.allowed_sizes[0] == "t3.small" && output.policy_spec.max_disk_gb == 40 && output.policy_spec.max_storage_gb == 160 && output.policy_spec.template.image_ref == var.image_id
-    error_message = "Policy defaults derive from the instance size and workspace disk."
+    condition     = length(output.policy_spec.allowed_sizes) == 1 && output.policy_spec.allowed_sizes[0] == "t3.small" && output.policy_spec.max_disk_gb == 40 && output.policy_spec.max_storage_gb == 640 && output.policy_spec.template.image_ref == var.image_id
+    error_message = "Policy defaults derive from the instance size, workspace disk and a full nightly snapshot chain (2 boxes * 40 GB * (1 + 7) = 640)."
   }
 }
 

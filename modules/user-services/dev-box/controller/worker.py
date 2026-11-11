@@ -29,7 +29,7 @@ from src.shared.models.dev_box import (
 )
 from src.shared.models.onboarding import TenantMembership
 
-from controller.cleanup import reconcile_release, retire_superseded_instances
+from controller.cleanup import reap_orphaned_snapshots, reconcile_release, retire_superseded_instances
 from controller.identity import (
     reconcile_enrollment,
     reconcile_expired_enrollment,
@@ -374,6 +374,11 @@ async def scan_once(
             .values(sealed_enrollment=None)
         )
         await db.commit()
+    # The unbounded-storage ratchet: a released box's snapshot chain is otherwise kept forever
+    # once its own source volume is verified gone (cleanup.reap_orphaned_snapshots). Runs every
+    # tick, independent of run_store, so it still fires for deployments without a crew host-run
+    # registry.
+    await reap_orphaned_snapshots(session_factory, ec2, deployment_id)
     if run_store is None:
         return len(operations)
     # A started box whose generation the owner already approved gets its host run back from
