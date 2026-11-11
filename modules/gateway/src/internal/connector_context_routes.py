@@ -123,7 +123,9 @@ async def transition_module(
     if service_tenant(request, tenant_id, "connector:module:transition") != tenant_id:
         raise HTTPException(403, detail={"code": "tenant_not_entitled"})
     admission = await _lock_module(db, tenant_id)
-    if body.enabled and not _flags_enabled():
+    # Module admission also serves database-free Profile discovery. Collection
+    # has its own flag and is checked when admitting collection work below.
+    if body.enabled and os.getenv("FEATURE_DEVLAKE_CONNECTORS_ENABLED", "").lower() != "true":
         raise HTTPException(503, detail={"code": "feature_disabled"})
     generation = await _set_module_enabled(db, tenant_id, admission, body.enabled)
     return {"enabled": body.enabled, "generation": generation}
