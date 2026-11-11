@@ -24,34 +24,25 @@ L5 services already publish scoped results, but those receipts do not yet provid
 
 Catalog: `tests/regression/catalog.json` (existing families).
 
+**Size: Medium** — five envelope variants through existing durable consumers and supported reads, not five new integrations.
+
 ## Impact analysis
 
 Replicated service state or permissive reads can produce stale findings, duplicate spending or expanded authority. AC-02–04 cover failure/boundary cases. Existing scope and configured limits apply.
 
 ## Design
 
-Follow the [central architecture](https://github.com/aws-e/adp/blob/1e0ebd1a793867e2dc10e19137cdec30b9760df1/docs/product-context/architecture.md). Existing reuse, inspected at `1e0ebd1a7`: `modules/agent-context/door/l5_contributions.py`, `libs/python/adp-common/src/adp_platform_common/l5_contributions/http.py`, `modules/gateway/src/products/l5_consumer_routes.py`, `modules/L5-services/src/l5_services/devops/context.py`.
+### Reviewed / Approved Design
 
-1. Consume existing admitted Security, DevOps, FinOps, Transform and Well-Architected projections; preserve native contribution/result revision, destination, scope and causal identity. Extend Context projection indexing through S1, not service execution or business Contribution schemas. Native receiver statuses are 200/202; reconcile older 201 documentation rather than changing clients blindly.
+Reviewed against `922a8fcbc`; design approval here is not flow acceptance. Existing entry points: `modules/agent-context/door/l5_contributions.py`, `libs/python/adp-common/src/adp_platform_common/l5_contributions/http.py`, `modules/gateway/src/products/l5_consumer_routes.py`, `modules/L5-services/src/l5_services/devops/context.py`.
 
-2. Maintain a per-service capability matrix for published summary, detailed read, artifact export and unavailable opaque context. Additional reads use the owning service's supported API and genuine caller/service authority; Context never reads a peer database. The existing human-only Product receipt route is not an agent authorization bypass.
+Reuse the existing five-kind L5 envelope, durable Context receiver, current-authority and usage-receipt clients. Translate admitted summaries/native evidence into S1 projections; do not recreate l5_contribution_records, queues, provider SDKs or publication recovery. Record a capability matrix for summary/detail/export; unverified opaque memory is unavailable. Existing receiver responses are 200/202, not a new 201 protocol.
 
-3. Deduplicate a projection and a service read only when their qualified native revision matches. Preserve contradictions, native confidence and unavailable DevOps topology/memory. Replayed publication, tombstones and current-grant checks must reach indexes, cache entries, artifacts and composed answers.
+Use supported owning-service reads only under genuine caller/task authority; never peer databases or the human-only receipt route as an agent bypass. Matching qualified native revisions deduplicate; distinct revisions/confidence/conflicts remain attributable. Tombstones prevent replay resurrection in projections, cache/read release and task usage. Return normalized evidence, native links, revisions/times and coverage to S3.
 
-4. Expose S3 with one normalized read adapter interface: source identities, evidence items, coverage/status, observed/analyzed times and native detail links. Record a later authorized task's usage receipt and independently demonstrate its cited decision consumed the prior result. A receipt alone is not proof of benefit.
+Five-kind replay/invalidation is pre-merge contract coverage. A controlled later-consumer verifies adapter receipts locally; S16/S12 own actual later task consumption of one real prior result with zero new assessments in W3. Do not block this merge on that future runtime. Preserve #8693/#8879 producer ownership.
 
-5. Keep #8693/#8879 producer ownership and native hierarchy; reuse their durable recovery and invalidation implementation. All five kinds need contract replay coverage; at least one existing real result must pass result -> Context -> later task readback with zero new assessment submissions.
-
-### Planned files
-
-Advisory paths relative to each directory. [Interface/lifecycle details][b].
-
-| Group / directory | Create (proposed) | Modify / predecessor-created |
-|---|---|---|
-| Context service adapters<br>`modules/agent-context/` | `agent_context/understanding/l5_adapters.py`<br>`door/service_context.py` | `door/l5_contributions.py` |
-| Authority mediation<br>`modules/gateway/src/` |  | `internal/l5_consumer_routes.py`<br>`l5_consumer_authority.py` |
-| Capability documentation<br>`docs/product-context/` | `l5-capabilities.md` |  |
-| Validation | `modules/agent-context/tests/integration/test_product_l5_context.py` | `libs/python/adp-common/tests/test_l5_durable_consumers.py`<br>`modules/gateway/tests/products/test_l5_consumer_task_authority.py` |
+[Detailed wire/storage/authority decisions and evidence][r]. Advisory create/modify groups: [file groups](https://github.com/aws-e/adp/blob/agent/issue-8149/docs/delivery-flow/plans/adp-8149/file-groups.json), key `s10`; behavior, not paths, bounds implementation.
 
 ## Deployment
 
@@ -77,9 +68,11 @@ Test references are relative to `modules/agent-context/tests/integration/`; all 
 | SCN-03 | AC-03 | Given: AC-03 setup; When: action; Then: predicate; Controls: shared | automatic-integration | `test_product_l5_context.py::test_invalidation_and_task_scope` | planned |
 | SCN-04 | AC-04 | Given: AC-04 setup; When: action; Then: predicate; Controls: shared | automatic-integration | `test_product_l5_context.py::test_existing_result_to_later_task` | planned |
 
-**Execution:** `python3 -m pytest modules/agent-context/tests/integration/test_product_l5_context.py -q` with real fixtures/client checks. [Wave/live checks][t]; skips are incomplete.
+**Proposed execution (selectors must be delivered by this story):** `python3 -m pytest modules/agent-context/tests/integration/test_product_l5_context.py -q` using pinned two-Product/two-tenant fixtures, personal compatibility, independent expected facts/spans, fixed clock/config and owned cleanup; see [controls][t]. [Wave/live checks][t]; skips are incomplete.
 
 **Report:** AC/SCN -> attempt/assertions/evidence/revisions/cleanup. S10 fixes in-scope findings; S12 integrates. Preserve IDs.
 
-[b]: https://github.com/aws-e/adp/blob/6e365b0e7b96bb143e12a05effbac7ed2ae1e48e/docs/delivery-flow/plans/adp-8149/design-boundaries.md
-[t]: https://github.com/aws-e/adp/blob/6e365b0e7b96bb143e12a05effbac7ed2ae1e48e/docs/delivery-flow/plans/adp-8149/test-strategy.md
+[b]: https://github.com/aws-e/adp/blob/agent/issue-8149/docs/product-context/review-8149/design-review.md
+[t]: https://github.com/aws-e/adp/blob/agent/issue-8149/docs/product-context/review-8149/design-review.md#independent-tests-and-evaluation-reconciliation
+
+[r]: https://github.com/aws-e/adp/blob/agent/issue-8149/docs/product-context/review-8149/design-review.md

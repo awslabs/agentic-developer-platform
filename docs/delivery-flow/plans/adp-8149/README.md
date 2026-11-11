@@ -1,74 +1,98 @@
-# Product Context #8149 — delivery backlog
+# Product Context #8149 — refined delivery backlog
 
-**Status:** confirmed backlog published on 2026-11-10. All 13 implementation stories and three evaluations are native children of #8149. The S12 hold is merged and S11 has two passing preparatory qualification runs; autonomous registration awaits their final workflow/financial bindings; no flow has been registered or accepted.
+**Status: revised flow saved and verified; execution remains paused and unaccepted.**
+The 2026-11-11 review corrects thirteen original core stories and three evaluations,
+adding answer clients [S15 #9831](https://github.com/aws-e/adp/issues/9831) and task
+consumption [S16 #9832](https://github.com/aws-e/adp/issues/9832). The existing registered graph has now been revised to match these stories.
+No flow/gate was accepted or resumed.
 
-Reuse [epic #8149](https://github.com/aws-e/adp/issues/8149): **13 implementation stories, three wave evaluations, one epic amendment**. Optional S13 remains deferred. Existing #8238 retains its ownership and acceptance outside this flow; completing this flow does not by itself close the whole epic.
+The [source-backed design and size review](../../../product-context/review-8149/design-review.md)
+contains wire/storage/authority decisions, focused Context build/deployment findings, simplifications and independent verification contracts.
+Product/Profile and native L5 ownership remains intact. Retained #8238 remains
+separately owned and required for epic closure. S13 stays deferred.
 
-The [confirmed intent](intent.md) carries the approved outcome, three-wave sequence, $2,000 combined preparation/delivery ceiling, at most $300/run, five concurrent actions and a 14-day window. Preparation spend/reservations reduce the eventual flow allowance. One grouped backend/worker rollout is preferred, at most two including live recovery activations; normal Gateway/frontend delivery continues.
+## Executable stories
 
-## Numbered backlog
+All rows are **Medium**, including integration/tests, for the bounded reasons in
+the review. Evaluations are **Small run-only** work. Live access does not block
+independent code/integration; S12 owns installed acceptance.
 
-Every story has the six canonical sections, concrete design/entry points, advisory create/modify file groups, four stable ACs and four scenario mappings. Dependencies below describe capability/merge order; the wave evaluation joins all required outcomes. Predecessor tests use controlled contract adapters where downstream code does not yet exist.
+| Story | Wave | Depends on | Outcome / stop boundary |
+|---|---|---|---|
+| [S1 #9789](https://github.com/aws-e/adp/issues/9789) | W1 | Existing contracts | Two relations, wire contracts, admission and corrections; no new source authority. |
+| [S11 #9790](https://github.com/aws-e/adp/issues/9790) | W1 | Existing contracts | Qualified fixture/cleanup/CI plumbing and baseline decisions; feature owners supply selectors. |
+| [S14 #9791](https://github.com/aws-e/adp/issues/9791) | W1 | S1 | One configuration with existing Setup/API/CLI/tool adapters. |
+| [S9 #9793](https://github.com/aws-e/adp/issues/9793) | W1 | S1, S14 | Existing queue/stages, shared snapshot/recovery and frozen index-request receiver. |
+| [S2 #9794](https://github.com/aws-e/adp/issues/9794) | W1 | S1, S9, S11 | One structural adapter and graph-disabled Product-safe reads. |
+| [S6 #9795](https://github.com/aws-e/adp/issues/9795) | W1 | S1, S9, S11 | One documentation adapter, scoped sections and simple guide clients. |
+| [S10 #9792](https://github.com/aws-e/adp/issues/9792) | W1 | S1 | Five-kind normalization and supported reads, not five provider integrations. |
+| [S3 #9796](https://github.com/aws-e/adp/issues/9796) | W1 | S1, S10, S2, S6 | Evidence-bound answer API; no client rollout. |
+| [S15 #9831](https://github.com/aws-e/adp/issues/9831) | W1 | S3 | Actual Ask/Chat/MCP/CLI and citation UI. |
+| [S4 #9797](https://github.com/aws-e/adp/issues/9797) | W2 | S2, S3; W1 evaluation | Supported trace traversal, no runtime discovery. |
+| [S5 #9798](https://github.com/aws-e/adp/issues/9798) | W2 | S2, S3; W1 evaluation | Map and accessible list-first Explore, no viewer framework. |
+| [S7 #9799](https://github.com/aws-e/adp/issues/9799) | W2 | S2, S3; W1 evaluation | Pinned diff/test relevance and read-only panel. |
+| [S8 #9800](https://github.com/aws-e/adp/issues/9800) | W2 | S3, S10; after S4/S5/S7 | Bounded package API/evidence, not runtime injection. |
+| [S16 #9832](https://github.com/aws-e/adp/issues/9832) | W2 | S8 | Existing task artifacts, host/SDK consumption and human inspection. |
+| [S12 #9801](https://github.com/aws-e/adp/issues/9801) | W3 | S4, S5, S7, S8, S16; W2 and existing deployment gate | Exact release, enhanced comparison, installed proof and cleanup. |
 
-| # | Story | Wave | Requires | Artifact groups |
-|---|---|---|---|---|
-| 1 | [S1 — Admit versioned Product understanding with evidence and scoped storage](https://github.com/aws-e/adp/issues/9789) | W1 | Existing contracts | Contracts; Context storage; Authority integration; Validation |
-| 2 | [S11 — Qualify engines and the Product Context evaluation harness](https://github.com/aws-e/adp/issues/9790) | W1 | Existing contracts | Harness; Evaluation CI; Controls and methodology |
-| 3 | [S14 — Configure Product Context through UI, API and CLI](https://github.com/aws-e/adp/issues/9791) | W1 | S1 | Configuration API and storage; Setup UI; CLI; Validation |
-| 4 | [S9 — Execute shared indexing and recover Product refresh work](https://github.com/aws-e/adp/issues/9793) | W1 | S1, S14 | Gateway scheduling; Worker stages and recovery; Validation |
-| 5 | [S2 — Index and retrieve Product-scoped code structure without Neptune](https://github.com/aws-e/adp/issues/9794) | W1 | S1, S9, S11 | Structural producer; Product structural reads; Validation |
-| 6 | [S6 — Maintain source-backed Product guides and onboarding sections](https://github.com/aws-e/adp/issues/9795) | W1 | S1, S9, S11 | Guide producer; Guide reads and clients; Validation |
-| 7 | [S10 — Reuse admitted L5 findings and supported service reads](https://github.com/aws-e/adp/issues/9792) | W1 | S1 | Context service adapters; Authority mediation; Capability documentation; Validation |
-| 8 | [S3 — Answer Product questions across sources with verifiable citations](https://github.com/aws-e/adp/issues/9796) | W1 | S1, S10, S2, S6 | Retrieval and explanation; API and tool mediation; Ask and citations; Validation |
-| 9 | [S4 — Trace supported Product features across components](https://github.com/aws-e/adp/issues/9797) | W2 | S2, S3 | Trace read model; Clients and authority; Validation |
-| 10 | [S5 — Explore Product architecture with evidence drill-down](https://github.com/aws-e/adp/issues/9798) | W2 | S2, S3 | Map read model; Explore UI; Validation |
-| 11 | [S7 — Explain diff impact and recommend relevant tests](https://github.com/aws-e/adp/issues/9799) | W2 | S2, S3 | Diff analysis; API and CLI; Validation |
-| 12 | [S8 — Prepare bounded evidence for an agent task](https://github.com/aws-e/adp/issues/9800) | W2 | S3, S10; integration after S4, S5, S7 | Task context assembly; Task bootstrap integration; Validation |
-| 13 | [S12 — Control grouped rollout and qualify the complete Product experience](https://github.com/aws-e/adp/issues/9801) | W3 | S4, S5, S7, S8 | Promotion and build control; Rollout and recovery; Qualification |
+## Cases and ownership
 
-## Wave boundaries and evaluations
+[W1 #9802](https://github.com/aws-e/adp/issues/9802) evaluates S15's complete source;
+[W2 #9803](https://github.com/aws-e/adp/issues/9803) evaluates S16's complete source;
+[W3 #9804](https://github.com/aws-e/adp/issues/9804) evaluates S12's installed release.
+The [proposed manifest](cases.refinement.proposed.json) derives cumulative 35/54/58
+cases. Original IDs remain; [subclaim moves](acceptance-moves.json) explain the
+splits without silent renumbering. Runtime selectors are not implemented here.
 
-| Wave | Boundary | Evaluation |
-|---|---|---|
-| W1 — Configure and query | Merged and integration-tested configuration, indexing/refresh, guides, structural data, L5 adapters and cited queries. | [W1 evaluation](https://github.com/aws-e/adp/issues/9802) |
-| W2 — Understand and prepare changes | Merged and integration-tested traces/maps, diff/test impact and task packages, plus selected W1 regression. | [W2 evaluation](https://github.com/aws-e/adp/issues/9803) |
-| W3 — Install and qualify | Compatible grouped release, installed human/agent journeys, final comparison and recovery/cleanup. | [W3 evaluation](https://github.com/aws-e/adp/issues/9804) |
+See [test strategy](test-strategy.md), [boundaries](design-boundaries.md),
+[EC mapping](criterion-mapping.json), [advisory file groups](file-groups.json) and
+[issue snapshots](issues). Each feature supplies its selectors; S11 supplies
+fixtures/cleanup/evidence production; S12 supplies final enhanced/live comparison.
+Missing/blocked/skipped checks remain incomplete.
 
-No recurring human wave evaluation is proposed. S11 qualifies the machine harness before registration; final execution still retains initial owner acceptance and actual target/deployment/deletion authorization. No authoring action approves those gates.
+## Inert revision and coordinator handoff
 
-## Preparation and shared ownership
+[backlog.json](backlog.json) is corrected and unaccepted;
+[story-mapping.json](story-mapping.json) records issue body readback.
+[proposal.refinement.review.json](proposal.refinement.review.json) is the exact
+**sanitized review-only** graph: 19 authored nodes, 53 edges. Policy, expiry,
+existing gates and private bindings remain unchanged. [flow-refinement.json](flow-refinement.json)
+records the delta/hash and coordinator action. Never submit public placeholders.
 
-S11 first qualifies the evaluator on current supported paths and faulty controls. S12 makes Context promotion control effective with its own bootstrap merge, before other affected merges can trigger deployment. These are partial deliverables of the same open issues, not duplicated story nodes. S11 finishes engine/baseline work in W1; S12 remains final integration/rollout owner in W3.
+The coordinator saved **version 2: 20 registered nodes and 55 edges**, including
+the same initial acceptance gate. Live preview, save and readback match the
+reviewed graph, 35/54/58 case sets and S15/S16/S12 terminal sources. Product,
+Project, repository bindings, proposed policy, expiry and pause are preserved;
+no runs exist. Receipts and exact runtime identifiers stay in `.private/`.
+No recurring checkpoint is added. Target/deployment/deletion authority remains.
 
-S9 owns configuration-to-stage execution and adapter registration; S14 owns persisted configuration. S3 integrates common query/Chat surfaces after structural/guide producers. S12 coordinates shared-file merges. The file list is informational, not a file-locking or execution-permission mechanism.
+## Preserved historical evidence
 
-- [Epic amendment](issues/epic-8149.md)
-- [Implementation boundaries](design-boundaries.md): retained imports, exact-version checkpoints, mutation authority, transport limits and preparation accounting.
-- [Evaluation strategy](test-strategy.md): fixture/oracle, report and live/integration contracts.
-- [Existing-work reconciliation](overlap-review.md): retain native hierarchy and consume existing capability deltas.
-- [Confirmed published backlog](backlog.json) and [publication ledger](story-mapping.json): real issue identities and verified body hashes. The original reviewed snapshot remains in [backlog.draft.json](backlog.draft.json).
-- [Full EC → qualified AC mapping](criterion-mapping.json).
-- [Flow-node file groups](file-groups.json): full repository-relative create/modify/modify-after paths in the existing display schema.
+PR #9806 merged the original plan. [proposal.review.json](proposal.review.json),
+[backlog.draft.json](backlog.draft.json), [publication.json](publication.json) and
+[validation.json](validation.json) retain the **prior** registration/preview,
+not validation of this refinement. Recorded engine readback was 18 nodes/50 edges,
+including its initial acceptance gate. The initial revision preview exposed an
+editor limitation, corrected by
+[PR #9837](https://github.com/aws-e/adp/pull/9837). The subsequent preview/save
+succeeded; see the [revision check](../../../product-context/review-8149/verification.md#coordinator-revision-check-2026-11-11).
+`emission.py` now prepares the explicit reviewed refinement using an existing
+private plan readback. It preserves the stored Product/Project/repository bindings
+and proposed bounds, and writes only the private executable proposal. It does
+not submit or approve anything:
 
-## Publication and registration handoff
+```bash
+python3 docs/delivery-flow/plans/adp-8149/emission.py \
+  --plans-readback docs/delivery-flow/plans/adp-8149/.private/revision-plans-before.json
+```
 
-[Plan PR #9806](https://github.com/aws-e/adp/pull/9806) records this backlog. [Merged preparation PR #9807](https://github.com/aws-e/adp/pull/9807) implements the S12 hold/build-selection portion. Merged evaluator PR #9812 and follow-up fixes passed [actual GitHub CI](https://github.com/aws-e/adp/actions/runs/42852313290): two fresh 14/14 runs, real OIDC and cleanup. See [preparation status](preparation-status.md) for exact completed checks and remaining prerequisites.
+S12 hold and S11 baseline qualification are already merged; see
+[preparation status](preparation-status.md) and successful GitHub run
+[42852313290](https://github.com/aws-e/adp/actions/runs/42852313290). Baseline
+qualification does not accept future features.
 
-Publication is complete: GitHub bodies were read back, dependency/criterion links resolved and native children verified. Existing #8238 remains under #8149; #8149 remains under #5411. All bodies retain the canonical sections and fit the 8 KiB limit. Detailed files remain advisory.
-
-The emission adapter preserves machine evaluations and advisory file groups that the stock writer omits. Local validation and live Gateway preview passed: 17 nodes, 48 edges, bounded execution, no violations. The separate financial supplement/readback remains an activation step; draft registration alone cannot apply the run/chain limits.
-
-The owner confirmed intent and backlog granularity/dependencies before publication. Baseline preparation is complete. The flow is registered inert, with execution paused and no agent dispatched.
-
-
-## Emitted plan
-
-[Machine evidence binding](evaluation-binding.md) and [budget allocation](budget-handoff.md)
-reconcile preparation with remaining work. [proposal.review.json](proposal.review.json)
-is a sanitized **review-only** copy: Product/Project/installation values are placeholders.
-Never submit it. `emission.py` uses the installed skill writer and verified private
-facts to produce `.private/proposal.authored.json`; executable facts and submission
-receipts are excluded from Git. Story file groups use the existing advisory display
-schema and do not constrain implementation paths.
-
-Registered readback: **18 nodes and 50 edges**, including the engine-added initial acceptance gate. The budget UI exposes the proposed $1,700 limit, concurrency five and expiry. All 13 story cards retain their advisory file groups. Initial owner acceptance and the separate financial-limit readback precede resuming execution. The existing W3 deployment checkpoint remains. Exact flow/gate identities and plan hash are retained privately in `.private/submission.json`.
+Review is charged within the existing $2,000 total. [Budget handoff](budget-handoff.md)
+records the refreshed preparation ledger and outstanding settlement. Reconcile
+final preparation costs before owner acceptance, reducing proposed delivery
+bounds if needed to remain within $2,000. The $300/run financial supplement is
+still pending acceptance; concurrency five and the original expiry are preserved.

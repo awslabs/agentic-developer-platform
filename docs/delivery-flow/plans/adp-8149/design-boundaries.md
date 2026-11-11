@@ -1,6 +1,6 @@
 # Product Context implementation boundaries
 
-Status: confirmed published story design; confirmed intent is in [intent.md](intent.md). The central [Product Context architecture](../../../product-context/architecture.md) remains authoritative. These details resolve concrete interfaces found during backlog review.
+Status: refined 2026-11-11; the registered flow remains paused and unaccepted. The central [architecture](../../../product-context/architecture.md) and [source-backed approved contracts](../../../product-context/review-8149/design-review.md) govern this revision. S1 uses two additive relations and already packaged Gateway/Door paths, not one table or service per noun.
 
 ## Source lifecycle and retained imports
 
@@ -20,7 +20,7 @@ Current `knowledge/ingestion_storage.py:object_command` does not supply the requ
 
 S1 owns proposed artifact-reference/read admission and S9 the resume consumer. Add server-resolved operations through the existing signed ingestion-control API: admit an artifact reference with digest/S3 VersionId; read its exact version; and restore a compatible prior checkpoint. Resolve immutable object key/version from an admitted record, never a caller-selected Product prefix. For prior-attempt reads verify the same authorized asset/binding generation, compatible source/producer/configuration and a current attempt grant, then permit only the enumerated object version. Keep ordinary writes confined to the current attempt. Test forged versions, another asset's checkpoint, incompatible configuration, removed Context entry and stale callback grants.
 
-S1 also owns a proposed authenticated human correction API: POST/GET `/agent-context/products/{product_id}/items/{item_id}/corrections`. Product owner/platform admin may create a shared correction using expected record revision and evidence references; ordinary authorized readers may inspect it. Record actor/time and immutable original source attachment; return 409 on stale revision and never rewrite native source facts. S3 owns correction/source-owner navigation.
+S1 also owns a proposed authenticated human correction API: POST/GET `/agent-context/products/{product_id}/items/{item_id}/corrections`. Product owner/platform admin may create a shared correction using expected record revision and evidence references; ordinary authorized readers may inspect it. Record actor/time and immutable original source attachment; return 409 on stale revision and never rewrite native source facts. S15 owns correction/source-owner navigation.
 
 ## S14 configuration sources and mutation authority
 
@@ -32,21 +32,21 @@ For agents, expose proposed `knowledge___configuration` read and `knowledge___co
 
 ## S3–S8 client and transport ownership
 
-- S3 wires the existing Chat generation/tool path (`agentauth/chat_tools.py` / `chat_platform_tools.py`) to scoped retrieval, beyond displaying AnswerEvidence. Assert the actual Chat request invokes the pipeline under its server-bound Product and existing model budget. It registers the shared understanding router.
+- S3 owns retrieval and the answer API/router; S15 #9831 wires existing Chat generation/tools, Ask, MCP and CLI. Assert the actual Chat request invokes retrieval under server-bound Product and model budget, not just an evidence renderer. S15 owns correction/source navigation.
 - S4/S8 extend both Product operation admission and `internal/tools_knowledge.py:require_read_admission` for trace/prepare, with authenticated discovery/call tests. Unsupported operations remain denied.
 - S5 implements the CLI's map view as well as UI and MCP. S7 owns a concrete `ProductImpactPanel.tsx` in Context that renders the same impact/test-recommendation contract.
 - S7 inline diffs are limited to 32 KiB, with the complete native tool envelope below the existing 65,536-byte limit. Larger inputs are rejected with guidance; a larger artifact-input extension is outside this first contract. Test the maximum valid and oversized requests through the actual MCP mediator, not just HTTP.
-- S8's 64-KiB package is transferred as an authenticated, task/attempt-bound artifact, not embedded inside the already 64-KiB NDJSON bootstrap frame. Add a small digest/byte-count/version/expiry reference to the frozen bootstrap protocol; preserve input_digest. `task_host.py` verifies/fetches it through the task-authorized route and supplies it as evidence to the harness. Repository archive staging is not an existing context-package store. No arbitrary download URL, Product override or new tool/repository grant is accepted. Test maximum package plus normal bootstrap envelope, digest mismatch and another task's reference.
+- S8 produces the package; S16 #9832 reuses existing task artifact API and `task_host._input_artifacts`. The protocol already carries four digest-bound references and supports 256-KiB artifact reads outside the 64-KiB control frame. Bind before freezing input; never append to a frozen assignment or replace transport schema `1.0`. No new NDJSON protocol or artifact endpoint. If no slot is free, omit optional enrichment. Reauthorize source access/expiry at consumption and human inspection; deny an invalid immutable package rather than changing its digest. Test actual host/SDK consumption, maximum package, foreign refs and revoked evidence.
 
 ## Dependency and shared-file handoffs
 
-S14 merge acceptance proves immutable configuration and unchanged source lifecycle; S9 proves actual scheduling suppression. S9 merge acceptance uses deterministic contract producer adapters; S2/S6 provide real producers, joined in W1 evaluation. S10 merge acceptance uses a controlled later-consumer adapter and current-authority checks; combined query proof follows S3 in W1 and actual task-startup reuse follows S8 in W3.
+S14 merge acceptance proves immutable configuration and unchanged source lifecycle; S9 proves actual scheduling suppression. S9 merge acceptance uses deterministic contract producer adapters; S2/S6 provide real producers, joined in W1 evaluation. S10 merge acceptance uses a controlled later-consumer adapter and current-authority checks; combined client proof follows S15 in W1 and actual task-startup reuse follows S16 in W3. S1 defines frozen Profile index-request/receipt schemas; S9 implements the receiver/status using existing Product operations and runs. #8266 retains its separate deferred Profile facade until receiver qualification.
 
 S9 owns `capability_plan.py` and integrates S2/S6 adapter registrations. S2/S6 supply their implementations; integrate registration changes in S2 then S6 order through the existing merge queue, without turning the advisory file plan into locks or failure rules. S3 integrates shared Door/Product admission and human query wiring after S2/S6; S14 owns configuration routes. S12 is the cross-story integration role. Each issue still has a single owner for its behavioral contract.
 
 ## Preparation, financial envelope and release recovery
 
-S12's hold must take effect atomically with the first merge that installs it, because changing the build workflow itself starts all-image builds. Test that bootstrap event and later unrelated builds. No blanket hold is imposed on normal Gateway/frontend pipelines. Candidate builds may continue while promotion is held.
+S12's hold and bootstrap-event preparation are already merged. Revalidate later unrelated-build controls; do not recreate preparation. Gateway/frontend autos continue. The [Context build/deployment paths](../../../product-context/review-8149/deployment-entrypoints.md) identify relevant packaging dependencies. S12 binds the final release and checks changes affecting those artifacts; no repository-wide inventory is required.
 
 Every live Context activation, including rollback/restoration, counts toward the two-rollout ceiling. Rehearse destructive recovery against isolated fixtures; do not plan a deploy/rollback/redeploy sequence that consumes three live promotions. Reserve the second live activation for correction or safe restoration if needed. Further live rollout requires an explicit revised plan; restored old behavior is not falsely accepted as the new capability.
 

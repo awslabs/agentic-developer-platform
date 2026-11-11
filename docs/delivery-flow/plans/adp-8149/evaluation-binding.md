@@ -1,5 +1,12 @@
 # Machine evaluation binding
 
+**2026-11-11 refinement:** This document describes the proposed binding after
+the source-backed review. The registered flow still holds the old 32/48/52
+binding. [Exact inert revision](proposal.refinement.review.json),
+[case manifest](cases.refinement.proposed.json) and
+[coordinator reconciliation](flow-refinement.json) must move together; no
+registered state was changed by this review.
+
 The flow uses the existing `repository-evaluation/v1` reader with machine
 acceptance. It verifies accepted story merges, GitHub App checks and a successful
 workflow's report. It grants no workflow-dispatch or deployment authority.
@@ -12,12 +19,14 @@ Its `qualify` report cannot satisfy any delivery evaluation below.
 
 | Evaluation | Complete source | Required report | Cases |
 |---|---|---|---|
-| W1 | S3's accepted merge, containing every W1 predecessor | `integration`, `w1` | 32 |
-| W2 | S8's accepted merge, containing W1 and S4/S5/S7 | `integration`, `w2` | 48, including W1 regression |
-| W3 | S12's accepted release source, containing W1/W2 | `live`, `w3` | 52 |
+| W1 | S15's accepted merge, containing every W1 predecessor | `integration`, `w1` | 35 |
+| W2 | S16's accepted merge, containing W1 and S4/S5/S7/S8 | `integration`, `w2` | 54, including W1 regression |
+| W3 | S12's accepted release source, containing W1/W2 | `live`, `w3` | 58 |
 
-S8 therefore follows S4, S5 and S7 within W2. These are integration-order edges;
-they add no story or acceptance criterion. S4/S5/S7 remain parallel. The native
+S8 follows S4, S5 and S7 within W2; S16 follows S8. S15/S16 add three independently
+specified cases each; original IDs remain with explicit subclaim moves in
+[acceptance-moves.json](acceptance-moves.json). Counts are derived from those
+cases, not a quota. S4/S5/S7 remain parallel. The native
 reader verifies that every direct story predecessor is an ancestor of the tested
 revision, so accepting an arbitrarily earlier W2 merge would be incorrect.
 
@@ -39,8 +48,9 @@ independent `validate_report`/`finalize` checks remain mandatory; a supplied
 ## S11's remaining CI integration
 
 S11 extends the existing evaluator; it does not recreate the qualified baseline.
-It owns isolated integration fixtures, all wave selectors, comparison automation
-and the merge-to-evidence producer. CI must automatically produce the W1/W2 report
+It owns isolated integration fixtures, cleanup, direct/current baseline comparison
+and the merge-to-evidence producer. Feature owners implement their own selectors;
+S12 owns the final enhanced comparison and installed selectors. CI must automatically produce the W1/W2 report
 after the terminal merge, and S12 invokes the same producer after authorized
 grouped rollout for W3. No evaluation depends on a person manually dispatching CI.
 
@@ -61,5 +71,5 @@ Context backend/worker images. W3 independently checks installed artifacts and
 all existing deployment, target and cleanup restrictions.
 
 The baseline qualification is complete. The future-feature selectors and automatic
-wave production above remain S11/S12 deliverables, and cannot pass before those
+wave production above remain their named owners' deliverables, and cannot pass before those
 deliverables exist.

@@ -24,31 +24,23 @@ Humans have no Product-wide map that explains component responsibilities and let
 
 Catalog: `tests/regression/catalog.json` (existing families).
 
+**Size: Medium** — one grouping endpoint and accessible list-first Explore view; no viewer framework.
+
 ## Impact analysis
 
 A visually convincing map can imply false relationships or leak a previous Product's state. AC-02–04 cover failure/boundary cases. Existing scope and configured limits apply.
 
 ## Design
 
-Follow the [central architecture](https://github.com/aws-e/adp/blob/1e0ebd1a793867e2dc10e19137cdec30b9760df1/docs/product-context/architecture.md). Existing reuse, inspected at `1e0ebd1a7`: `modules/gateway/frontend/src/pages/Knowledge.tsx`, `modules/gateway/frontend/src/components/knowledge/AssetTypeIcon.tsx`, `modules/gateway/frontend/src/components/ui/LineIcon.tsx`.
+### Reviewed / Approved Design
 
-1. Propose GET /agent-context/products/{product_id}/map using S2 qualified entities/relationships and S3 evidence summaries. Return stable component IDs, group/repository identity, supported edges, analyzed revisions and coverage. Add matching CLI output and a compatible view=map variant to Product understand; keep existing target/definitions behavior unchanged.
+Reviewed against `922a8fcbc`; design approval here is not flow acceptance. Existing entry points: `modules/gateway/frontend/src/pages/Knowledge.tsx`, `modules/gateway/frontend/src/components/knowledge/AssetTypeIcon.tsx`, `modules/gateway/frontend/src/components/ui/LineIcon.tsx`.
 
-2. Add Explore within the existing Product Context route. Show grouped responsibilities and dependencies, with keyboard-operable selection, a list alternative, source/citation drill-down and optional S4 trace expansion. Product switching resets prior selection and in-flight results.
+GET .../map and understand view=map return bounded qualified components/groups, supported edges, source/evidence revisions and coverage from S2/S3. Preserve target/definitions semantics; CLI uses the same contract. Server owns joins and summaries. No separate graph store or Graphify viewer is required.
 
-3. Use existing Card/Tabs/Badge/Alert and LineIcon/ProviderIcon/AssetTypeIcon conventions. Show stale/partial/unavailable status without declaring the Product empty; map layout or graph completeness must not become a task prerequisite.
+Explore remains in existing Product Knowledge, initially list-first with shared Cards/Tabs/Badge/Alert/icons, keyboard selection and evidence drill-down. S4 trace expansion is optional. Reset selection and discard delayed responses on Product switch. Mixed/stale/partial/truncated data is visible, not an observed empty architecture. Test real component navigation/switch behavior separately from map API identity/hidden-source tests. Same-name sources stay separate; Neptune is not required.
 
-4. Map joins and summaries are server-owned, authorized and bounded. Same-name entities remain distinct; truncation is explicit. Optional graph acceleration cannot change the returned identity or visibility contract.
-
-### Planned files
-
-Advisory paths relative to each directory. [Interface/lifecycle details][b].
-
-| Group / directory | Create (proposed) | Modify / predecessor-created |
-|---|---|---|
-| Map read model<br>`modules/` | `agent-context/door/product_map.py` | `agent-context/door/server.py`<br>`gateway/cli/adp-knowledge.py`<br>`gateway/src/knowledge/understanding_routes.py` (after S3) |
-| Explore UI<br>`modules/gateway/frontend/src/` | `components/knowledge/ProductExplore.tsx` | `pages/Knowledge.tsx`<br>`pages/products/productWorkspaceNavigation.ts`<br>`services/productUnderstanding.ts` (after S3) |
-| Validation<br>`modules/` | `agent-context/tests/integration/test_product_map.py`<br>`gateway/frontend/src/__tests__/components/knowledge/ProductExplore.test.tsx` | `gateway/frontend/src/__tests__/pages/products/ProductKnowledge.test.tsx` |
+[Detailed wire/storage/authority decisions and evidence][r]. Advisory create/modify groups: [file groups](https://github.com/aws-e/adp/blob/agent/issue-8149/docs/delivery-flow/plans/adp-8149/file-groups.json), key `s5`; behavior, not paths, bounds implementation.
 
 ## Deployment
 
@@ -74,9 +66,11 @@ Test references are relative to `modules/agent-context/tests/integration/`; all 
 | SCN-03 | AC-03 | Given: AC-03 setup; When: action; Then: predicate; Controls: shared | automatic-integration | `test_product_map.py::test_graph_disabled_partial_and_truncated_map` | planned |
 | SCN-04 | AC-04 | Given: AC-04 setup; When: action; Then: predicate; Controls: shared | automatic-integration | `test_product_map.py::test_qualified_joins_and_hidden_sources` | planned |
 
-**Execution:** `python3 -m pytest modules/agent-context/tests/integration/test_product_map.py -q` with real fixtures/client checks. [Wave/live checks][t]; skips are incomplete.
+**Proposed execution (selectors must be delivered by this story):** `python3 -m pytest modules/agent-context/tests/integration/test_product_map.py -q` using pinned two-Product/two-tenant fixtures, personal compatibility, independent expected facts/spans, fixed clock/config and owned cleanup; see [controls][t]. [Wave/live checks][t]; skips are incomplete.
 
 **Report:** AC/SCN -> attempt/assertions/evidence/revisions/cleanup. S5 fixes in-scope findings; S12 integrates. Preserve IDs.
 
-[b]: https://github.com/aws-e/adp/blob/6e365b0e7b96bb143e12a05effbac7ed2ae1e48e/docs/delivery-flow/plans/adp-8149/design-boundaries.md
-[t]: https://github.com/aws-e/adp/blob/6e365b0e7b96bb143e12a05effbac7ed2ae1e48e/docs/delivery-flow/plans/adp-8149/test-strategy.md
+[b]: https://github.com/aws-e/adp/blob/agent/issue-8149/docs/product-context/review-8149/design-review.md
+[t]: https://github.com/aws-e/adp/blob/agent/issue-8149/docs/product-context/review-8149/design-review.md#independent-tests-and-evaluation-reconciliation
+
+[r]: https://github.com/aws-e/adp/blob/agent/issue-8149/docs/product-context/review-8149/design-review.md

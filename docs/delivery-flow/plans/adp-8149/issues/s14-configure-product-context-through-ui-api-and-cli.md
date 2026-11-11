@@ -24,32 +24,25 @@ Product users can choose sources and refresh settings but cannot select the unde
 
 Catalog: `tests/regression/catalog.json` (existing families).
 
+**Size: Medium** — one configuration history relation, existing Setup forms and thin client adapters; no engine-management service.
+
 ## Impact analysis
 
 Configuration drift or copied source credentials would break execution and Product isolation. AC-02–04 cover failure/boundary cases. Existing scope and configured limits apply.
 
 ## Design
 
-Follow the [central architecture](https://github.com/aws-e/adp/blob/1e0ebd1a793867e2dc10e19137cdec30b9760df1/docs/product-context/architecture.md). Existing reuse, inspected at `1e0ebd1a7`: `modules/gateway/src/knowledge/product_source_routes.py`, `modules/gateway/src/knowledge/product_storage_routes.py`, `modules/gateway/frontend/src/components/knowledge/ProductSourcesPanel.tsx`.
+### Reviewed / Approved Design
 
-1. Propose GET/PUT /agent-context/products/{product_id}/configuration. PUT requires expected revision, qualified source selectors (existing binding or registered asset ID, including documents/URLs/uploads), requested capability keys, qualified engine/version/options, refresh policy and bounded execution settings. Return revision, requested/effective capabilities, dependency reasons, availability and readiness separately. Stale writes return 409; invalid selections return 422; unauthorized writes have no effect.
+Reviewed against `922a8fcbc`; design approval here is not flow acceptance. Existing entry points: `modules/gateway/src/knowledge/product_source_routes.py`, `modules/gateway/src/knowledge/product_storage_routes.py`, `modules/gateway/frontend/src/components/knowledge/ProductSourcesPanel.tsx`.
 
-2. Persist configuration in Context-owned product_context_configuration through an additive migration. GET requires Product read access; shared PUT requires Product owner/platform admin and current access, not membership alone; reference Profile source/L5/storage IDs instead of copying credentials or native service settings. S9 consumes the immutable revision and owns run/stage status.
+GET/PUT /agent-context/products/{product_id}/configuration stores schema_version=1, expected_revision on writes, selected Profile bindings or registered Context assets, capabilities, supported engine versions, refresh and existing resource ceilings. Return requested/effective settings, dependency reasons, availability and revision, separately from execution progress. Unknown engines/sources are 422/denied; stale revision is 409. Impact implies structure. Disable updates configuration, never deletes imports.
 
-3. Capability keys are source_search, guides, structure, impact and completed_work. impact implies structure; default choices preserve current source search without enabling all engines. Unsupported engines remain explicit unavailable choices and cannot silently fall back to a paid alternative.
+Use one Context configuration history relation and existing owner/platform-admin management authority; membership alone cannot write. Agent configuration/configure descriptors use the existing mediated path with distinct explicit write delegation, never require_read_admission. Same service serves API/CLI/tool clients; CLI configuration show/set has JSON output and nonzero errors. No new credential store or auto-installation.
 
-4. Add Product Context Setup within the existing Product Knowledge route; keep personal /knowledge behavior and existing source/storage panels. Reuse platform Tabs, forms, LineIcon/AssetTypeIcon and accessible controls. CLI adds proposed adp knowledge configuration show/set using the same API; update command discovery/help, and add explicitly delegated knowledge___configuration/configure access with separate read/write admission; discovery never grants mutation.
+Setup stays inside the existing Product Knowledge route with shared forms/icons and source/storage panels; preserve personal /knowledge. Show loading, saved, conflict, unavailable and partial states; cancel stale Product requests. Own real frontend keyboard/switch tests plus backend/client parity. S9 separately consumes configuration revisions.
 
-### Planned files
-
-Advisory paths relative to each directory. [Interface/lifecycle details][b].
-
-| Group / directory | Create (proposed) | Modify / predecessor-created |
-|---|---|---|
-| Configuration API and storage<br>`modules/` | `gateway/src/knowledge/capability_configuration.py`<br>`gateway/src/knowledge/capability_routes.py`<br>`agent-context/alembic/versions/020_product_context_configuration.py`<br>`gateway/src/internal/tools_context_configuration.py` | `gateway/src/knowledge/routes.py`<br>`gateway/src/internal/tools_knowledge.py`<br>`gateway/src/agentauth/product_knowledge.py` |
-| Setup UI<br>`modules/gateway/frontend/src/` | `components/knowledge/ProductContextSetup.tsx` | `pages/Knowledge.tsx` |
-| CLI<br>`modules/gateway/cli/` |  | `adp-knowledge.py`<br>`command-manifest.json` |
-| Validation<br>`modules/gateway/` | `tests/knowledge/test_capability_configuration.py`<br>`frontend/src/__tests__/components/knowledge/ProductContextSetup.test.tsx` | `tests/cli/test_adp_knowledge.py` |
+[Detailed wire/storage/authority decisions and evidence][r]. Advisory create/modify groups: [file groups](https://github.com/aws-e/adp/blob/agent/issue-8149/docs/delivery-flow/plans/adp-8149/file-groups.json), key `s14`; behavior, not paths, bounds implementation.
 
 ## Deployment
 
@@ -75,9 +68,11 @@ Test references are relative to `modules/gateway/tests/knowledge/`; all are prop
 | SCN-03 | AC-03 | Given: AC-03 setup; When: action; Then: predicate; Controls: shared | automatic-integration | `test_capability_configuration.py::test_disable_is_not_source_deletion` | planned |
 | SCN-04 | AC-04 | Given: AC-04 setup; When: action; Then: predicate; Controls: shared | automatic-integration | `test_capability_configuration.py::test_product_switch_and_legacy_compatibility` | planned |
 
-**Execution:** `python3 -m pytest modules/gateway/tests/knowledge/test_capability_configuration.py -q` with real fixtures/client checks. [Wave/live checks][t]; skips are incomplete.
+**Proposed execution (selectors must be delivered by this story):** `python3 -m pytest modules/gateway/tests/knowledge/test_capability_configuration.py -q` using pinned two-Product/two-tenant fixtures, personal compatibility, independent expected facts/spans, fixed clock/config and owned cleanup; see [controls][t]. [Wave/live checks][t]; skips are incomplete.
 
 **Report:** AC/SCN -> attempt/assertions/evidence/revisions/cleanup. S14 fixes in-scope findings; S12 integrates. Preserve IDs.
 
-[b]: https://github.com/aws-e/adp/blob/6e365b0e7b96bb143e12a05effbac7ed2ae1e48e/docs/delivery-flow/plans/adp-8149/design-boundaries.md
-[t]: https://github.com/aws-e/adp/blob/6e365b0e7b96bb143e12a05effbac7ed2ae1e48e/docs/delivery-flow/plans/adp-8149/test-strategy.md
+[b]: https://github.com/aws-e/adp/blob/agent/issue-8149/docs/product-context/review-8149/design-review.md
+[t]: https://github.com/aws-e/adp/blob/agent/issue-8149/docs/product-context/review-8149/design-review.md#independent-tests-and-evaluation-reconciliation
+
+[r]: https://github.com/aws-e/adp/blob/agent/issue-8149/docs/product-context/review-8149/design-review.md

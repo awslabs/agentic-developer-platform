@@ -1,5 +1,13 @@
 # Product Context — confirmed intent
 
+**Historical confirmation record.** Scope and financial ceilings below remain
+binding. The owner-requested 2026-11-11 refinement changes granularity and evidence
+ownership to fifteen core stories; see [current backlog](README.md) and
+[inert revision](flow-refinement.json). The original graph tables and access
+observations below are retained as history, not current registration/readiness
+claims. A flow is now registered, paused and unaccepted; this review does not
+accept it or renew expiry.
+
 Status: intent confirmed on 2026-11-10 by the owner's “yes, to all.” The owner
 accepted the scope, three waves, financial/concurrency/duration limits and
 preparatory evaluation qualification. Backlog granularity/edges were confirmed with “proceed”; publication is complete. No flow is registered or accepted by this note.
@@ -63,7 +71,7 @@ The exact fixtures, case oracles, selectors and integration owner are story
 authoring deliverables. The owner accepted this comparison policy without an
 invented numeric improvement threshold.
 
-## Confirmed delivery waves
+## Original confirmed delivery waves
 
 | Wave | Core aliases | Completion boundary |
 | --- | --- | --- |

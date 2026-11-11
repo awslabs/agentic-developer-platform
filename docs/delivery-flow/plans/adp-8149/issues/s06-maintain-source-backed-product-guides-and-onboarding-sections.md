@@ -24,31 +24,23 @@ Existing wiki publishing is repository-global and does not carry Product asset/a
 
 Catalog: `tests/regression/catalog.json` (existing families).
 
+**Size: Medium** — one documentation adapter, scoped sections and simple list/read clients; reuse common recovery.
+
 ## Impact analysis
 
 Global wiki keys, stale explanations or unsanitized content could mislead users or disclose another Product's material. AC-02–04 cover failure/boundary cases. Existing scope and configured limits apply.
 
 ## Design
 
-Follow the [central architecture](https://github.com/aws-e/adp/blob/1e0ebd1a793867e2dc10e19137cdec30b9760df1/docs/product-context/architecture.md). Existing reuse, inspected at `1e0ebd1a7`: `modules/agent-context/images/ingestion/wiki_store.py`, `modules/agent-context/images/ingestion/ingest-repo.py`, `modules/gateway/frontend/src/pages/Knowledge.tsx`.
+### Reviewed / Approved Design
 
-1. Use S11's OpenWiki/DeepWiki comparison to select the initial adapter; retain an explicit availability/alternative decision. Reuse section chunking and existing worker packaging, but replace repository-global wiki keys for Product work with S1/S9 publication identity, source provenance and current grants.
+Reviewed against `922a8fcbc`; design approval here is not flow acceptance. Existing entry points: `modules/agent-context/images/ingestion/wiki_store.py`, `modules/agent-context/images/ingestion/ingest-repo.py`, `modules/gateway/frontend/src/pages/Knowledge.tsx`.
 
-2. Persist pages/checkpoints and producer/model/configuration versions under the Product asset/attempt boundary. Resume uses S1/S9 server-authorized exact-version checkpoint reads, not a widened Product prefix grant. Restore compatible incremental state in ephemeral workers; a body-only source change invalidates dependent prose even if symbol signatures are unchanged.
+Use one existing DeepWiki-compatible documentation adapter by default; S11 may justify a bounded alternative without making it mandatory. Generate ordered guide sections as S1 items from S9 snapshots, with exact source/producer/config revisions and evidence. Reuse S9 checkpoint lifecycle; do not build another incremental scheduler or tour engine. Body-only edits refresh affected prose, and never commit generated content to source repositories.
 
-3. Propose GET /agent-context/products/{product_id}/guides and GET .../guides/{guide_id} with source/role/objective filters and explicit analyzed revision. Return ordered sections, evidence references, uncertainty and coverage. UI adds a Guides panel using shared components; CLI adds matching list/read operations through the same API.
+GET .../guides and .../guides/{guide_id} supports source/role/objective filters and returns sections, citations, analyzed revision and coverage. Simple Guides panel and CLI list/read use that API, including empty/loading/partial/stale states. Tours are ordered admitted sections; missing map/trace is optional. Generated/source text is untrusted display data. Own frontend tests separately from Python store assertions; S3 consumes sections without being a producer prerequisite.
 
-4. Guide sections become searchable S1 items for S3, without depending on S3's answer generator. Tours use admitted sections and optional maps/traces; missing enrichment yields a partial guide. Treat source/generated text as untrusted display data and keep generated instructions advisory; no automatic source-repository modification.
-
-### Planned files
-
-Advisory paths relative to each directory. [Interface/lifecycle details][b].
-
-| Group / directory | Create (proposed) | Modify / predecessor-created |
-|---|---|---|
-| Guide producer<br>`modules/agent-context/images/ingestion/` | `guide_adapters.py` | `wiki_store.py`<br>`capability_plan.py` (after S9) |
-| Guide reads and clients<br>`modules/gateway/` | `src/knowledge/guide_routes.py`<br>`frontend/src/components/knowledge/ProductGuidesPanel.tsx` | `frontend/src/pages/Knowledge.tsx`<br>`cli/adp-knowledge.py` |
-| Validation<br>`modules/` | `agent-context/tests/integration/test_product_guides.py`<br>`gateway/frontend/src/__tests__/components/knowledge/ProductGuidesPanel.test.tsx` | `agent-context/tests/unit/test_wiki_store.py` |
+[Detailed wire/storage/authority decisions and evidence][r]. Advisory create/modify groups: [file groups](https://github.com/aws-e/adp/blob/agent/issue-8149/docs/delivery-flow/plans/adp-8149/file-groups.json), key `s6`; behavior, not paths, bounds implementation.
 
 ## Deployment
 
@@ -74,9 +66,11 @@ Test references are relative to `modules/agent-context/tests/integration/`; all 
 | SCN-03 | AC-03 | Given: AC-03 setup; When: action; Then: predicate; Controls: shared | automatic-integration | `test_product_guides.py::test_body_only_refresh_updates_explanations` | planned |
 | SCN-04 | AC-04 | Given: AC-04 setup; When: action; Then: predicate; Controls: shared | automatic-integration | `test_product_guides.py::test_partial_engine_failure_and_untrusted_content` | planned |
 
-**Execution:** `python3 -m pytest modules/agent-context/tests/integration/test_product_guides.py -q` with real fixtures/client checks. [Wave/live checks][t]; skips are incomplete.
+**Proposed execution (selectors must be delivered by this story):** `python3 -m pytest modules/agent-context/tests/integration/test_product_guides.py -q` using pinned two-Product/two-tenant fixtures, personal compatibility, independent expected facts/spans, fixed clock/config and owned cleanup; see [controls][t]. [Wave/live checks][t]; skips are incomplete.
 
 **Report:** AC/SCN -> attempt/assertions/evidence/revisions/cleanup. S6 fixes in-scope findings; S12 integrates. Preserve IDs.
 
-[b]: https://github.com/aws-e/adp/blob/6e365b0e7b96bb143e12a05effbac7ed2ae1e48e/docs/delivery-flow/plans/adp-8149/design-boundaries.md
-[t]: https://github.com/aws-e/adp/blob/6e365b0e7b96bb143e12a05effbac7ed2ae1e48e/docs/delivery-flow/plans/adp-8149/test-strategy.md
+[b]: https://github.com/aws-e/adp/blob/agent/issue-8149/docs/product-context/review-8149/design-review.md
+[t]: https://github.com/aws-e/adp/blob/agent/issue-8149/docs/product-context/review-8149/design-review.md#independent-tests-and-evaluation-reconciliation
+
+[r]: https://github.com/aws-e/adp/blob/agent/issue-8149/docs/product-context/review-8149/design-review.md

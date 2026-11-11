@@ -8,7 +8,7 @@ Baseline preparation is complete. It does not accept the remaining S11/S12 work.
 - All four owned Products were archived, assets invalidated and MCP executions closed. Raw evidence and target identities remain private.
 - No IAM/trust, deployment or native admission gates were changed by qualification.
 
-[Sanitized receipt](qualification-receipts.json) records the exact source, reports and observations. S11 still owns candidate comparisons, wave fixtures/selectors, isolated integration and automatic evidence production. S12 still owns the exact grouped release, installed acceptance and recovery. Both remain open.
+[Sanitized receipt](qualification-receipts.json) records the exact source, reports and observations. S11 still owns bounded baseline/engine decisions, wave fixtures/cleanup, isolated integration and automatic evidence production. Feature owners supply their own selectors; S12 owns final enhanced comparison, exact grouped release, installed acceptance and recovery. Both remain open.
 
 [Evaluation binding](evaluation-binding.md) defines the existing native machine reader and S11/S12 evidence producers. [Budget handoff](budget-handoff.md) distinguishes recorded preparation, proposed flow allocation and the separate run/chain limit API.
 

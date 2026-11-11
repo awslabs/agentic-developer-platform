@@ -24,32 +24,25 @@ Repository extractors and service contributors cannot yet publish one Product-qu
 
 Catalog: `tests/regression/catalog.json` (existing families).
 
+**Size: Medium** — two additive relations and bounded admission/correction operations; existing source/run authority is reused.
+
 ## Impact analysis
 
 False joins, premature publication or stale authority corrupt every dependent feature. AC-02–04 cover failure/boundary cases. Existing scope and configured limits apply.
 
 ## Design
 
-Follow the [central architecture](https://github.com/aws-e/adp/blob/1e0ebd1a793867e2dc10e19137cdec30b9760df1/docs/product-context/architecture.md). Existing reuse, inspected at `1e0ebd1a7`: `modules/gateway/src/knowledge/ingestion_authority.py`, `modules/agent-context/alembic/versions/015_product_knowledge.py`, `libs/python/adp-common/src/adp_platform_common/l5_contributions/contract.py`.
+### Reviewed / Approved Design
 
-1. Add schema_version=1 understanding records separately from the existing business Context model and L5 v1 envelope. Scope comes from the authenticated source/attempt authority. Preserve native record_ref, originating Project, asset/binding generation, analyzed revision/hash, producer/version/configuration, artifact version and source spans.
+Reviewed against `922a8fcbc`; design approval here is not flow acceptance. Existing entry points: `modules/gateway/src/knowledge/ingestion_authority.py`, `modules/agent-context/alembic/versions/015_product_knowledge.py`, `libs/python/adp-common/src/adp_platform_common/l5_contributions/contract.py`.
 
-2. Define proposed Context-owned snapshot/entity/relationship/item/publication/annotation tables. Qualify identity by tenant, Product and native source; equal display names never merge. Directed edge type and origin distinguish extracted/observed/inferred claims. Preserve original confidence labels, conflicts and correction history.
+Reuse knowledge_assets, index_runs/stages, Product storage/encryption and l5_contribution_records. Add only understanding_publications and typed understanding_records, not a table/framework per noun. S1 owns schema_version=1 snapshot/entity/edge/item/annotation types, exact artifact admission and append-only corrections. Scope/native identity, source hash/revision, producer/version, configuration, origin and evidence spans are required; names never join records.
 
-3. Publication identity is source snapshot + producer version + configuration revision. Validate referenced S3 object version/digest before atomically admitting metadata; pending uploads stay invisible. Replays return the original receipt; a late attempt cannot replace a newer active generation. Reuse attempt-confined S3 grants and selected Product encryption.
+Gateway knowledge mutations use the existing Context DB dependency; Door readers live under door/understanding, shared wire types under adp-common. New migrations extend the actual head. Validate exact S3 VersionId/digest before atomic visibility; idempotent replay returns the original publication receipt, late attempts cannot replace active generations. Current authority governs every read. Keep disconnected imports distinct from removed entries/L5 invalidation. Restore only server-enumerated compatible prior checkpoints; never widen grants.
 
-4. Apply Context-entry/read-authority and L5 invalidation distinctly from connection loss; retained imports follow existing Product membership. Add exact-version artifact/checkpoint admission through ingestion_storage.py, with only server-resolved compatible object versions. Optional absent evidence yields explicit coverage, while wrong-scope or revoked evidence is denied. S10 translates admitted L5 envelopes through this model without coercing extraction into an L5 result kind.
+POST/GET .../items/{item_id}/corrections uses owner/admin write and current Product read authority, expected record revision (409 conflict), actor/time and preserved originals. S1 also defines the frozen index-request/receipt envelope for S9 and #8266; it does not enable the deferred Profile facade. Two-relation constraints and API fields are fixed in the reviewed contract below.
 
-### Planned files
-
-Advisory paths relative to each directory. [Interface/lifecycle details][b].
-
-| Group / directory | Create (proposed) | Modify / predecessor-created |
-|---|---|---|
-| Contracts<br>`libs/python/adp-common/src/adp_platform_common/product_understanding/` | `__init__.py`<br>`contract.py`<br>`validation.py` |  |
-| Context storage<br>`modules/agent-context/` | `agent_context/understanding/__init__.py`<br>`agent_context/understanding/store.py`<br>`alembic/versions/019_product_understanding.py` |  |
-| Authority integration<br>`modules/gateway/src/` | `knowledge/correction_routes.py` | `knowledge/ingestion_authority.py`<br>`internal/ingestion_control_routes.py`<br>`knowledge/ingestion_storage.py`<br>`knowledge/routes.py` |
-| Validation | `libs/python/adp-common/tests/test_product_understanding_contract.py`<br>`modules/agent-context/tests/integration/test_product_understanding_store.py` | `modules/agent-context/tests/test_migrations.py`<br>`modules/gateway/tests/internal/test_ingestion_control_postgres.py` |
+[Detailed wire/storage/authority decisions and evidence][r]. Advisory create/modify groups: [file groups](https://github.com/aws-e/adp/blob/agent/issue-8149/docs/delivery-flow/plans/adp-8149/file-groups.json), key `s1`; behavior, not paths, bounds implementation.
 
 ## Deployment
 
@@ -75,9 +68,11 @@ Test references are relative to `modules/agent-context/tests/integration/`; all 
 | SCN-03 | AC-03 | Given: AC-03 setup; When: action; Then: predicate; Controls: shared | automatic-integration | `test_product_understanding_store.py::test_revocation_and_cross_product_reads` | planned |
 | SCN-04 | AC-04 | Given: AC-04 setup; When: action; Then: predicate; Controls: shared | automatic-integration | `test_product_understanding_store.py::test_corrections_survive_refresh` | planned |
 
-**Execution:** `python3 -m pytest modules/agent-context/tests/integration/test_product_understanding_store.py -q` with real fixtures/client checks. [Wave/live checks][t]; skips are incomplete.
+**Proposed execution (selectors must be delivered by this story):** `python3 -m pytest modules/agent-context/tests/integration/test_product_understanding_store.py -q` using pinned two-Product/two-tenant fixtures, personal compatibility, independent expected facts/spans, fixed clock/config and owned cleanup; see [controls][t]. [Wave/live checks][t]; skips are incomplete.
 
 **Report:** AC/SCN -> attempt/assertions/evidence/revisions/cleanup. S1 fixes in-scope findings; S12 integrates. Preserve IDs.
 
-[b]: https://github.com/aws-e/adp/blob/6e365b0e7b96bb143e12a05effbac7ed2ae1e48e/docs/delivery-flow/plans/adp-8149/design-boundaries.md
-[t]: https://github.com/aws-e/adp/blob/6e365b0e7b96bb143e12a05effbac7ed2ae1e48e/docs/delivery-flow/plans/adp-8149/test-strategy.md
+[b]: https://github.com/aws-e/adp/blob/agent/issue-8149/docs/product-context/review-8149/design-review.md
+[t]: https://github.com/aws-e/adp/blob/agent/issue-8149/docs/product-context/review-8149/design-review.md#independent-tests-and-evaluation-reconciliation
+
+[r]: https://github.com/aws-e/adp/blob/agent/issue-8149/docs/product-context/review-8149/design-review.md

@@ -1,0 +1,585 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {
+      "id": "s1-SCN-01",
+      "story": "s1",
+      "ac": "AC-01",
+      "wave": "w1",
+      "selector": "modules/agent-context/tests/integration/test_product_understanding_store.py::test_qualified_identity_and_evidence",
+      "phase": "automatic-integration",
+      "implementation_owner": "s1",
+      "state": "planned-feature-selector"
+    },
+    {
+      "id": "s1-SCN-02",
+      "story": "s1",
+      "ac": "AC-02",
+      "wave": "w1",
+      "selector": "modules/agent-context/tests/integration/test_product_understanding_store.py::test_replay_late_attempt_and_pending_artifact",
+      "phase": "automatic-integration",
+      "implementation_owner": "s1",
+      "state": "planned-feature-selector"
+    },
+    {
+      "id": "s1-SCN-03",
+      "story": "s1",
+      "ac": "AC-03",
+      "wave": "w1",
+      "selector": "modules/agent-context/tests/integration/test_product_understanding_store.py::test_revocation_and_cross_product_reads",
+      "phase": "automatic-integration",
+      "implementation_owner": "s1",
+      "state": "planned-feature-selector"
+    },
+    {
+      "id": "s1-SCN-04",
+      "story": "s1",
+      "ac": "AC-04",
+      "wave": "w1",
+      "selector": "modules/agent-context/tests/integration/test_product_understanding_store.py::test_corrections_survive_refresh",
+      "phase": "automatic-integration",
+      "implementation_owner": "s1",
+      "state": "planned-feature-selector"
+    },
+    {
+      "id": "s11-SCN-01",
+      "story": "s11",
+      "ac": "AC-01",
+      "wave": "w1",
+      "selector": "modules/agent-context/tests/eval/test_product_context_evaluator.py::test_qualified_transport_and_fault_controls",
+      "phase": "automatic-e2e",
+      "implementation_owner": "s11",
+      "state": "planned-feature-selector"
+    },
+    {
+      "id": "s11-SCN-02",
+      "story": "s11",
+      "ac": "AC-02",
+      "wave": "w1",
+      "selector": "modules/agent-context/tests/eval/test_product_context_evaluator.py::test_missing_assertion_and_cleanup_fail_closed",
+      "phase": "automatic-integration",
+      "implementation_owner": "s11",
+      "state": "planned-feature-selector"
+    },
+    {
+      "id": "s11-SCN-03",
+      "story": "s11",
+      "ac": "AC-03",
+      "wave": "w1",
+      "selector": "modules/agent-context/tests/eval/test_product_context_evaluator.py::test_comparison_provenance_and_engine_decisions",
+      "phase": "automatic-integration",
+      "implementation_owner": "s11",
+      "state": "planned-feature-selector"
+    },
+    {
+      "id": "s11-SCN-04",
+      "story": "s11",
+      "ac": "AC-04",
+      "wave": "w1",
+      "selector": "modules/agent-context/tests/eval/test_product_context_evaluator.py::test_missing_capability_and_semantic_oracles",
+      "phase": "automatic-integration",
+      "implementation_owner": "s11",
+      "state": "planned-feature-selector"
+    },
+    {
+      "id": "s14-SCN-01",
+      "story": "s14",
+      "ac": "AC-01",
+      "wave": "w1",
+      "selector": "modules/gateway/tests/knowledge/test_capability_configuration.py::test_client_parity_and_effective_dependencies",
+      "phase": "automatic-integration",
+      "implementation_owner": "s14",
+      "state": "planned-feature-selector"
+    },
+    {
+      "id": "s14-SCN-02",
+      "story": "s14",
+      "ac": "AC-02",
+      "wave": "w1",
+      "selector": "modules/gateway/tests/knowledge/test_capability_configuration.py::test_conflict_invalid_engine_and_source_scope",
+      "phase": "automatic-integration",
+      "implementation_owner": "s14",
+      "state": "planned-feature-selector"
+    },
+    {
+      "id": "s14-SCN-03",
+      "story": "s14",
+      "ac": "AC-03",
+      "wave": "w1",
+      "selector": "modules/gateway/tests/knowledge/test_capability_configuration.py::test_disable_is_not_source_deletion",
+      "phase": "automatic-integration",
+      "implementation_owner": "s14",
+      "state": "planned-feature-selector"
+    },
+    {
+      "id": "s14-SCN-04",
+      "story": "s14",
+      "ac": "AC-04",
+      "wave": "w1",
+      "selector": "modules/gateway/tests/knowledge/test_capability_configuration.py::test_product_switch_and_legacy_compatibility",
+      "phase": "automatic-integration",
+      "implementation_owner": "s14",
+      "state": "planned-feature-selector"
+    },
+    {
+      "id": "s9-SCN-01",
+      "story": "s9",
+      "ac": "AC-01",
+      "wave": "w1",
+      "selector": "modules/agent-context/tests/integration/test_product_context_refresh.py::test_shared_snapshot_and_deduplicated_work",
+      "phase": "automatic-integration",
+      "implementation_owner": "s9",
+      "state": "planned-feature-selector"
+    },
+    {
+      "id": "s9-SCN-02",
+      "story": "s9",
+      "ac": "AC-02",
+      "wave": "w1",
+      "selector": "modules/agent-context/tests/integration/test_product_context_refresh.py::test_worker_loss_and_late_attempt",
+      "phase": "automatic-integration",
+      "implementation_owner": "s9",
+      "state": "planned-feature-selector"
+    },
+    {
+      "id": "s9-SCN-03",
+      "story": "s9",
+      "ac": "AC-03",
+      "wave": "w1",
+      "selector": "modules/agent-context/tests/integration/test_product_context_refresh.py::test_body_only_and_configuration_invalidation",
+      "phase": "automatic-integration",
+      "implementation_owner": "s9",
+      "state": "planned-feature-selector"
+    },
+    {
+      "id": "s9-SCN-04",
+      "story": "s9",
+      "ac": "AC-04",
+      "wave": "w1",
+      "selector": "modules/agent-context/tests/integration/test_product_context_refresh.py::test_partial_failure_revocation_and_disable",
+      "phase": "automatic-integration",
+      "implementation_owner": "s9",
+      "state": "planned-feature-selector"
+    },
+    {
+      "id": "s2-SCN-01",
+      "story": "s2",
+      "ac": "AC-01",
+      "wave": "w1",
+      "selector": "modules/agent-context/tests/integration/test_product_structure.py::test_known_structure_without_neptune",
+      "phase": "automatic-integration",
+      "implementation_owner": "s2",
+      "state": "planned-feature-selector"
+    },
+    {
+      "id": "s2-SCN-02",
+      "story": "s2",
+      "ac": "AC-02",
+      "wave": "w1",
+      "selector": "modules/agent-context/tests/integration/test_product_structure.py::test_independent_registrations",
+      "phase": "automatic-integration",
+      "implementation_owner": "s2",
+      "state": "planned-feature-selector"
+    },
+    {
+      "id": "s2-SCN-03",
+      "story": "s2",
+      "ac": "AC-03",
+      "wave": "w1",
+      "selector": "modules/agent-context/tests/integration/test_product_structure.py::test_no_legacy_fallback_on_missing_or_revoked_source",
+      "phase": "automatic-integration",
+      "implementation_owner": "s2",
+      "state": "planned-feature-selector"
+    },
+    {
+      "id": "s2-SCN-04",
+      "story": "s2",
+      "ac": "AC-04",
+      "wave": "w1",
+      "selector": "modules/agent-context/tests/integration/test_product_structure.py::test_disambiguation_bounds_and_compatibility",
+      "phase": "automatic-integration",
+      "implementation_owner": "s2",
+      "state": "planned-feature-selector"
+    },
+    {
+      "id": "s6-SCN-01",
+      "story": "s6",
+      "ac": "AC-01",
+      "wave": "w1",
+      "selector": "modules/agent-context/tests/integration/test_product_guides.py::test_scoped_sections_and_clients",
+      "phase": "automatic-integration",
+      "implementation_owner": "s6",
+      "state": "planned-feature-selector"
+    },
+    {
+      "id": "s6-SCN-02",
+      "story": "s6",
+      "ac": "AC-02",
+      "wave": "w1",
+      "selector": "modules/agent-context/tests/integration/test_product_guides.py::test_incremental_resume_without_repo_write",
+      "phase": "automatic-integration",
+      "implementation_owner": "s6",
+      "state": "planned-feature-selector"
+    },
+    {
+      "id": "s6-SCN-03",
+      "story": "s6",
+      "ac": "AC-03",
+      "wave": "w1",
+      "selector": "modules/agent-context/tests/integration/test_product_guides.py::test_body_only_refresh_updates_explanations",
+      "phase": "automatic-integration",
+      "implementation_owner": "s6",
+      "state": "planned-feature-selector"
+    },
+    {
+      "id": "s6-SCN-04",
+      "story": "s6",
+      "ac": "AC-04",
+      "wave": "w1",
+      "selector": "modules/agent-context/tests/integration/test_product_guides.py::test_partial_engine_failure_and_untrusted_content",
+      "phase": "automatic-integration",
+      "implementation_owner": "s6",
+      "state": "planned-feature-selector"
+    },
+    {
+      "id": "s10-SCN-01",
+      "story": "s10",
+      "ac": "AC-01",
+      "wave": "w1",
+      "selector": "modules/agent-context/tests/integration/test_product_l5_context.py::test_five_kind_replay_and_lineage",
+      "phase": "automatic-integration",
+      "implementation_owner": "s10",
+      "state": "planned-feature-selector"
+    },
+    {
+      "id": "s10-SCN-02",
+      "story": "s10",
+      "ac": "AC-02",
+      "wave": "w1",
+      "selector": "modules/agent-context/tests/integration/test_product_l5_context.py::test_read_deduplication_and_unavailable_exports",
+      "phase": "automatic-integration",
+      "implementation_owner": "s10",
+      "state": "planned-feature-selector"
+    },
+    {
+      "id": "s10-SCN-03",
+      "story": "s10",
+      "ac": "AC-03",
+      "wave": "w1",
+      "selector": "modules/agent-context/tests/integration/test_product_l5_context.py::test_invalidation_and_task_scope",
+      "phase": "automatic-integration",
+      "implementation_owner": "s10",
+      "state": "planned-feature-selector"
+    },
+    {
+      "id": "s10-SCN-04",
+      "story": "s10",
+      "ac": "AC-04",
+      "wave": "w1",
+      "selector": "modules/agent-context/tests/integration/test_product_l5_context.py::test_existing_result_to_later_task",
+      "phase": "automatic-integration",
+      "implementation_owner": "s10",
+      "state": "planned-feature-selector"
+    },
+    {
+      "id": "s3-SCN-01",
+      "story": "s3",
+      "ac": "AC-01",
+      "wave": "w1",
+      "selector": "modules/agent-context/tests/integration/test_product_explain.py::test_multi_source_answer_api",
+      "phase": "automatic-integration",
+      "implementation_owner": "s3",
+      "state": "planned-feature-selector"
+    },
+    {
+      "id": "s3-SCN-02",
+      "story": "s3",
+      "ac": "AC-02",
+      "wave": "w1",
+      "selector": "modules/agent-context/tests/integration/test_product_explain.py::test_revocation_during_answer_and_cache_isolation",
+      "phase": "automatic-integration",
+      "implementation_owner": "s3",
+      "state": "planned-feature-selector"
+    },
+    {
+      "id": "s3-SCN-03",
+      "story": "s3",
+      "ac": "AC-03",
+      "wave": "w1",
+      "selector": "modules/agent-context/tests/integration/test_product_explain.py::test_conflicts_missing_provider_and_citation_validation",
+      "phase": "automatic-integration",
+      "implementation_owner": "s3",
+      "state": "planned-feature-selector"
+    },
+    {
+      "id": "s3-SCN-04",
+      "story": "s3",
+      "ac": "AC-04",
+      "wave": "w1",
+      "selector": "modules/agent-context/tests/integration/test_product_explain.py::test_bounds_billing_and_legacy_compatibility",
+      "phase": "automatic-integration",
+      "implementation_owner": "s3",
+      "state": "planned-feature-selector"
+    },
+    {
+      "id": "s4-SCN-01",
+      "story": "s4",
+      "ac": "AC-01",
+      "wave": "w2",
+      "selector": "modules/agent-context/tests/integration/test_product_trace.py::test_known_feature_path",
+      "phase": "automatic-integration",
+      "implementation_owner": "s4",
+      "state": "planned-feature-selector"
+    },
+    {
+      "id": "s4-SCN-02",
+      "story": "s4",
+      "ac": "AC-02",
+      "wave": "w2",
+      "selector": "modules/agent-context/tests/integration/test_product_trace.py::test_ambiguous_and_inferred_edges",
+      "phase": "automatic-integration",
+      "implementation_owner": "s4",
+      "state": "planned-feature-selector"
+    },
+    {
+      "id": "s4-SCN-03",
+      "story": "s4",
+      "ac": "AC-03",
+      "wave": "w2",
+      "selector": "modules/agent-context/tests/integration/test_product_trace.py::test_missing_and_revoked_transition",
+      "phase": "automatic-integration",
+      "implementation_owner": "s4",
+      "state": "planned-feature-selector"
+    },
+    {
+      "id": "s4-SCN-04",
+      "story": "s4",
+      "ac": "AC-04",
+      "wave": "w2",
+      "selector": "modules/agent-context/tests/integration/test_product_trace.py::test_cycle_limits_and_client_parity",
+      "phase": "automatic-integration",
+      "implementation_owner": "s4",
+      "state": "planned-feature-selector"
+    },
+    {
+      "id": "s5-SCN-01",
+      "story": "s5",
+      "ac": "AC-01",
+      "wave": "w2",
+      "selector": "modules/agent-context/tests/integration/test_product_map.py::test_ui_and_agent_share_map_identity",
+      "phase": "automatic-integration",
+      "implementation_owner": "s5",
+      "state": "planned-feature-selector"
+    },
+    {
+      "id": "s5-SCN-02",
+      "story": "s5",
+      "ac": "AC-02",
+      "wave": "w2",
+      "selector": "modules/agent-context/tests/integration/test_product_map.py::test_accessible_navigation_and_product_switch",
+      "phase": "automatic-integration",
+      "implementation_owner": "s5",
+      "state": "planned-feature-selector"
+    },
+    {
+      "id": "s5-SCN-03",
+      "story": "s5",
+      "ac": "AC-03",
+      "wave": "w2",
+      "selector": "modules/agent-context/tests/integration/test_product_map.py::test_graph_disabled_partial_and_truncated_map",
+      "phase": "automatic-integration",
+      "implementation_owner": "s5",
+      "state": "planned-feature-selector"
+    },
+    {
+      "id": "s5-SCN-04",
+      "story": "s5",
+      "ac": "AC-04",
+      "wave": "w2",
+      "selector": "modules/agent-context/tests/integration/test_product_map.py::test_qualified_joins_and_hidden_sources",
+      "phase": "automatic-integration",
+      "implementation_owner": "s5",
+      "state": "planned-feature-selector"
+    },
+    {
+      "id": "s7-SCN-01",
+      "story": "s7",
+      "ac": "AC-01",
+      "wave": "w2",
+      "selector": "modules/agent-context/tests/integration/test_product_diff_impact.py::test_known_diff_dependents_and_tests",
+      "phase": "automatic-integration",
+      "implementation_owner": "s7",
+      "state": "planned-feature-selector"
+    },
+    {
+      "id": "s7-SCN-02",
+      "story": "s7",
+      "ac": "AC-02",
+      "wave": "w2",
+      "selector": "modules/agent-context/tests/integration/test_product_diff_impact.py::test_unresolved_changes_and_incomplete_coverage",
+      "phase": "automatic-integration",
+      "implementation_owner": "s7",
+      "state": "planned-feature-selector"
+    },
+    {
+      "id": "s7-SCN-03",
+      "story": "s7",
+      "ac": "AC-03",
+      "wave": "w2",
+      "selector": "modules/agent-context/tests/integration/test_product_diff_impact.py::test_scope_and_false_cross_repo_edges",
+      "phase": "automatic-integration",
+      "implementation_owner": "s7",
+      "state": "planned-feature-selector"
+    },
+    {
+      "id": "s7-SCN-04",
+      "story": "s7",
+      "ac": "AC-04",
+      "wave": "w2",
+      "selector": "modules/agent-context/tests/integration/test_product_diff_impact.py::test_bounds_legacy_and_advisory_only",
+      "phase": "automatic-integration",
+      "implementation_owner": "s7",
+      "state": "planned-feature-selector"
+    },
+    {
+      "id": "s8-SCN-01",
+      "story": "s8",
+      "ac": "AC-01",
+      "wave": "w2",
+      "selector": "modules/agent-context/tests/integration/test_product_prepare.py::test_bounded_package_and_evidence",
+      "phase": "automatic-integration",
+      "implementation_owner": "s8",
+      "state": "planned-feature-selector"
+    },
+    {
+      "id": "s8-SCN-02",
+      "story": "s8",
+      "ac": "AC-02",
+      "wave": "w2",
+      "selector": "modules/agent-context/tests/integration/test_product_prepare.py::test_frozen_grants_and_untrusted_context",
+      "phase": "automatic-integration",
+      "implementation_owner": "s8",
+      "state": "planned-feature-selector"
+    },
+    {
+      "id": "s8-SCN-03",
+      "story": "s8",
+      "ac": "AC-03",
+      "wave": "w2",
+      "selector": "modules/agent-context/tests/integration/test_product_prepare.py::test_revalidation_at_package_read",
+      "phase": "automatic-integration",
+      "implementation_owner": "s8",
+      "state": "planned-feature-selector"
+    },
+    {
+      "id": "s8-SCN-04",
+      "story": "s8",
+      "ac": "AC-04",
+      "wave": "w2",
+      "selector": "modules/agent-context/tests/integration/test_product_prepare.py::test_optional_failure_and_output_limits",
+      "phase": "automatic-integration",
+      "implementation_owner": "s8",
+      "state": "planned-feature-selector"
+    },
+    {
+      "id": "s12-SCN-01",
+      "story": "s12",
+      "ac": "AC-01",
+      "wave": "w3",
+      "selector": "modules/agent-context/tests/test_product_context_release.py::test_batch_hold_and_later_builds",
+      "phase": "automatic-integration",
+      "implementation_owner": "s12",
+      "state": "planned-feature-selector"
+    },
+    {
+      "id": "s12-SCN-02",
+      "story": "s12",
+      "ac": "AC-02",
+      "wave": "w3",
+      "selector": "modules/agent-context/tests/test_product_context_release.py::test_dependency_coverage_and_exact_release",
+      "phase": "automatic-integration",
+      "implementation_owner": "s12",
+      "state": "planned-feature-selector"
+    },
+    {
+      "id": "s12-SCN-03",
+      "story": "s12",
+      "ac": "AC-03",
+      "wave": "w3",
+      "selector": "modules/agent-context/tests/test_product_context_release.py::test_installed_product_journeys",
+      "phase": "automatic-e2e",
+      "implementation_owner": "s12",
+      "state": "planned-feature-selector"
+    },
+    {
+      "id": "s12-SCN-04",
+      "story": "s12",
+      "ac": "AC-04",
+      "wave": "w3",
+      "selector": "modules/agent-context/tests/test_product_context_release.py::test_recovery_and_owned_cleanup",
+      "phase": "automatic-integration",
+      "implementation_owner": "s12",
+      "state": "planned-feature-selector"
+    },
+    {
+      "id": "s15-SCN-01",
+      "story": "s15",
+      "ac": "AC-01",
+      "wave": "w1",
+      "selector": "modules/gateway/tests/knowledge/test_product_answer_clients.py::test_real_client_parity",
+      "phase": "automatic-integration",
+      "implementation_owner": "s15",
+      "state": "planned-feature-selector"
+    },
+    {
+      "id": "s15-SCN-02",
+      "story": "s15",
+      "ac": "AC-02",
+      "wave": "w1",
+      "selector": "modules/gateway/tests/knowledge/test_product_answer_clients.py::test_chat_release_and_product_switch",
+      "phase": "automatic-integration",
+      "implementation_owner": "s15",
+      "state": "planned-feature-selector"
+    },
+    {
+      "id": "s15-SCN-03",
+      "story": "s15",
+      "ac": "AC-03",
+      "wave": "w1",
+      "selector": "modules/gateway/tests/knowledge/test_product_answer_clients.py::test_bounds_accessibility_and_legacy",
+      "phase": "automatic-integration",
+      "implementation_owner": "s15",
+      "state": "planned-feature-selector"
+    },
+    {
+      "id": "s16-SCN-01",
+      "story": "s16",
+      "ac": "AC-01",
+      "wave": "w2",
+      "selector": "modules/gateway/tests/tasks/test_product_context_consumption.py::test_bound_artifact_consumption",
+      "phase": "automatic-integration",
+      "implementation_owner": "s16",
+      "state": "planned-feature-selector"
+    },
+    {
+      "id": "s16-SCN-02",
+      "story": "s16",
+      "ac": "AC-02",
+      "wave": "w2",
+      "selector": "modules/gateway/tests/tasks/test_product_context_consumption.py::test_current_authority_and_frozen_grants",
+      "phase": "automatic-integration",
+      "implementation_owner": "s16",
+      "state": "planned-feature-selector"
+    },
+    {
+      "id": "s16-SCN-03",
+      "story": "s16",
+      "ac": "AC-03",
+      "wave": "w2",
+      "selector": "modules/gateway/tests/tasks/test_product_context_consumption.py::test_optional_omission_and_retry",
+      "phase": "automatic-integration",
+      "implementation_owner": "s16",
+      "state": "planned-feature-selector"
+    }
+  ]
+}

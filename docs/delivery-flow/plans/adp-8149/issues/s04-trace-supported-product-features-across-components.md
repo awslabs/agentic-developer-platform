@@ -24,31 +24,23 @@ Users can inspect individual definitions but cannot follow a supported feature t
 
 Catalog: `tests/regression/catalog.json` (existing families).
 
+**Size: Medium** — bounded traversal over admitted facts and thin client adapters, not runtime discovery.
+
 ## Impact analysis
 
 Inferred or name-matched paths can misdirect incident analysis and code changes. AC-02–04 cover failure/boundary cases. Existing scope and configured limits apply.
 
 ## Design
 
-Follow the [central architecture](https://github.com/aws-e/adp/blob/1e0ebd1a793867e2dc10e19137cdec30b9760df1/docs/product-context/architecture.md). Existing reuse, inspected at `1e0ebd1a7`: `modules/agent-context/door/structural_backend.py`, `modules/agent-context/images/ingestion/iac_terraform_parser.py`, `modules/gateway/src/agentauth/product_knowledge.py`.
+### Reviewed / Approved Design
 
-1. Propose knowledge___trace and POST /agent-context/products/{product_id}/trace. Input is a qualified entity/endpoint target, optional source-binding filters and bounded depth/node limits. Start with default depth 3 (maximum 8), at most 200 returned entities; invalid limits return 422. Preserve edge direction/type, source spans, analyzed revision and extracted/inferred/observed origin.
+Reviewed against `922a8fcbc`; design approval here is not flow acceptance. Existing entry points: `modules/agent-context/door/structural_backend.py`, `modules/agent-context/images/ingestion/iac_terraform_parser.py`, `modules/gateway/src/agentauth/product_knowledge.py`.
 
-2. Compose S2 admitted relationships into ordered paths. Reuse supported existing code/IaC extraction, and add only narrow missing adapters required by the declared fixture path. A name match is not a join; an unavailable intermediate transition terminates with an explicit gap rather than guessing.
+POST .../trace and knowledge___trace take qualified target/source filters and depth 3/maximum 8, maximum 200 entities (invalid bounds 422). Compose S2 typed directed relationships with evidence/origin/revision; use the graph-disabled reader. Missing transition ends with a gap; same names never imply a join. Deduplicate cycles, sort qualified IDs and expose truncation.
 
-3. Use the graph-disabled S2 reader, rechecking authorization for every returned entity/edge and source. No path may traverse hidden records and then reveal them in summaries. Deduplicate cycles and report truncation/coverage.
+Recheck every source/edge and do not traverse hidden intermediates into revealing summaries. Use existing supported extraction; no new framework-route epic, topology collector or query-time parsing. Own API/MCP/CLI discovery/admission parity through existing S3 plumbing; S5 owns optional visualization. Keep door/tracing.py for OpenTelemetry unchanged. Actual transport and independently authored expected paths are required tests.
 
-4. Own trace assembly and its API/tool/CLI descriptor wiring; S5 owns visual rendering. Reuse S3's common route/response plumbing once available, without moving extraction into a query handler. Preserve the separate OpenTelemetry door/tracing.py module.
-
-### Planned files
-
-Advisory paths relative to each directory. [Interface/lifecycle details][b].
-
-| Group / directory | Create (proposed) | Modify / predecessor-created |
-|---|---|---|
-| Trace read model<br>`modules/agent-context/door/` | `trace_backend.py` | `server.py` |
-| Clients and authority<br>`modules/gateway/` |  | `src/agentauth/product_knowledge.py`<br>`cli/adp-knowledge.py`<br>`src/internal/tools_knowledge.py`<br>`src/knowledge/understanding_routes.py` (after S3) |
-| Validation<br>`modules/agent-context/tests/` | `integration/test_product_trace.py` | `unit/test_structural_security_boundary.py` |
+[Detailed wire/storage/authority decisions and evidence][r]. Advisory create/modify groups: [file groups](https://github.com/aws-e/adp/blob/agent/issue-8149/docs/delivery-flow/plans/adp-8149/file-groups.json), key `s4`; behavior, not paths, bounds implementation.
 
 ## Deployment
 
@@ -74,9 +66,11 @@ Test references are relative to `modules/agent-context/tests/integration/`; all 
 | SCN-03 | AC-03 | Given: AC-03 setup; When: action; Then: predicate; Controls: shared | automatic-integration | `test_product_trace.py::test_missing_and_revoked_transition` | planned |
 | SCN-04 | AC-04 | Given: AC-04 setup; When: action; Then: predicate; Controls: shared | automatic-integration | `test_product_trace.py::test_cycle_limits_and_client_parity` | planned |
 
-**Execution:** `python3 -m pytest modules/agent-context/tests/integration/test_product_trace.py -q` with real fixtures/client checks. [Wave/live checks][t]; skips are incomplete.
+**Proposed execution (selectors must be delivered by this story):** `python3 -m pytest modules/agent-context/tests/integration/test_product_trace.py -q` using pinned two-Product/two-tenant fixtures, personal compatibility, independent expected facts/spans, fixed clock/config and owned cleanup; see [controls][t]. [Wave/live checks][t]; skips are incomplete.
 
 **Report:** AC/SCN -> attempt/assertions/evidence/revisions/cleanup. S4 fixes in-scope findings; S12 integrates. Preserve IDs.
 
-[b]: https://github.com/aws-e/adp/blob/6e365b0e7b96bb143e12a05effbac7ed2ae1e48e/docs/delivery-flow/plans/adp-8149/design-boundaries.md
-[t]: https://github.com/aws-e/adp/blob/6e365b0e7b96bb143e12a05effbac7ed2ae1e48e/docs/delivery-flow/plans/adp-8149/test-strategy.md
+[b]: https://github.com/aws-e/adp/blob/agent/issue-8149/docs/product-context/review-8149/design-review.md
+[t]: https://github.com/aws-e/adp/blob/agent/issue-8149/docs/product-context/review-8149/design-review.md#independent-tests-and-evaluation-reconciliation
+
+[r]: https://github.com/aws-e/adp/blob/agent/issue-8149/docs/product-context/review-8149/design-review.md

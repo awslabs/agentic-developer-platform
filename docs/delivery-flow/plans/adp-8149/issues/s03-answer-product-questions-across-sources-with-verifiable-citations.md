@@ -8,7 +8,7 @@ Current search returns excerpts without a combined, cited answer across Product 
 
 - **Delivery owner:** S3 implementation owner (role); S12 owns integrated closure.
 - **Completion boundary:** Merged implementation with passing scoped integration checks; S12 owns deployed qualification.
-- **In scope:** Common retrieval/answer assembly, claim-level evidence, supported service-read composition, Ask/Chat integration and new explain operation.
+- **In scope:** Common retrieval/answer API, claim evidence and service-read composition. [S15 #9831](https://github.com/aws-e/adp/issues/9831) owns client/Chat delivery.
 - **Out of scope:** Natural-language reinterpretation of structural understand, new chat runtime, specialist assessment submission and copying source authority into prompt text.
 - **Dependencies:** https://github.com/aws-e/adp/issues/9789, https://github.com/aws-e/adp/issues/9792, https://github.com/aws-e/adp/issues/9794, https://github.com/aws-e/adp/issues/9795. Contributes EC-02, EC-04, EC-05, EC-08.
 
@@ -24,34 +24,25 @@ Current search returns excerpts without a combined, cited answer across Product 
 
 Catalog: `tests/regression/catalog.json` (existing families).
 
+**Size: Medium** — one retrieval/answer API; client rollout is split into S15.
+
 ## Impact analysis
 
 A plausible combined answer can hide unsupported claims, stale evidence or cross-scope cache leakage. AC-02–04 cover failure/boundary cases. Existing scope and configured limits apply.
 
 ## Design
 
-Follow the [central architecture](https://github.com/aws-e/adp/blob/1e0ebd1a793867e2dc10e19137cdec30b9760df1/docs/product-context/architecture.md). Existing reuse, inspected at `1e0ebd1a7`: `modules/gateway/src/knowledge/search.py`, `modules/gateway/src/agentauth/chat_answer_evidence.py`, `modules/gateway/frontend/src/pages/AgentChat.tsx`, `modules/tools/facade/tools_facade/server.py`.
+### Reviewed / Approved Design
 
-1. Create one retrieval pipeline over current authorized S1 source/guide items and S10 service evidence. Optional S2 expansion adds qualified relationships; lack of graph/guides returns explicit partial coverage. Revalidate source/attempt visibility before snippets, answers and cache release; keys include applicable authority and source versions.
+Reviewed against `922a8fcbc`; design approval here is not flow acceptance. Existing entry points: `modules/gateway/src/knowledge/search.py`, `modules/gateway/src/agentauth/chat_answer_evidence.py`, `modules/gateway/frontend/src/pages/AgentChat.tsx`, `modules/tools/facade/tools_facade/server.py`.
 
-2. Propose POST /agent-context/products/{product_id}/explain with question, optional source-binding filters, max_items (default 20, maximum 50), max_tokens (default 4000, maximum 16000) and freshness policy. Return answer sections, claim-to-evidence references, source/native/analyzed revisions, conflicts, coverage and truncation. Invalid bounds return 422; unavailable evidence never becomes an invented fact.
+Own common retrieval and evidence-bound answer assembly over authorized S1 sources/guides and S10 evidence, optionally S2 relationships. Use existing search and model/budget admission, no new cache or chat runtime. Filter before ranking/model input and recheck authority before release. Missing optional enrichment yields partial coverage; revoked content never returns.
 
-3. Preserve knowledge___search/understand and legacy personal behavior. Add knowledge___explain through actual Gateway/facade/private-mediator/Door transport with matching operation allowlists and discoverable schemas. CLI adds adp knowledge explain against the same authorized surface; existing asset search remains compatible.
+POST /agent-context/products/{product_id}/explain accepts question, source filters, max_items 20/50, max_tokens 4000/16000 and freshness policy. Return sections, claim evidence, native/analyzed revisions, corrections/conflicts, coverage and truncation. Invalid bounds 422, unavailable required capability 503. Unsupported citations are rejected; stale evidence requires explicit policy/current authority. Register the human-authorized API router; do not infer authority from request text.
 
-4. Wire existing Chat generation/tool execution to this retrieval pipeline; assert it is actually invoked. Ask reuses /chat?product=...&project=... and its server-bound session. Extend AnswerEvidence/ChatMessageRenderer for claim citations and source-owner corrections; prompt/URL fields cannot grant authority.
+S15 owns MCP/CLI/Ask/Chat wiring and real client parity. S3 supplies contract fixtures and API integration tests without waiting for S15. Keep existing search/target-based understand semantics and personal behavior. Original AC-01/04 client subclaims move to S15 AC-01; revocation during actual Chat delivery moves to S15 AC-02. Original IDs remain for backend predicates.
 
-5. Use existing model/budget admission and bounded service reads. Cite only admitted evidence. Stale serving needs explicit reader policy and current authority; show mixed analyzed revisions.
-
-### Planned files
-
-Advisory paths relative to each directory. [Interface/lifecycle details][b].
-
-| Group / directory | Create (proposed) | Modify / predecessor-created |
-|---|---|---|
-| Retrieval and explanation<br>`modules/agent-context/door/` | `retrieval.py`<br>`explain_backend.py` | `server.py` |
-| API and tool mediation<br>`modules/gateway/` | `src/knowledge/understanding_routes.py` | `src/agentauth/product_knowledge.py`<br>`src/internal/tools_knowledge.py`<br>`src/agentauth/chat_answer_evidence.py`<br>`cli/adp-knowledge.py`<br>`src/knowledge/routes.py`<br>`src/agentauth/chat_tools.py`<br>`src/agentauth/chat_platform_tools.py` |
-| Ask and citations<br>`modules/gateway/frontend/src/` | `services/productUnderstanding.ts` | `pages/Knowledge.tsx`<br>`pages/AgentChat.tsx`<br>`components/chat/ChatMessageRenderer.tsx`<br>`types/chat.ts` |
-| Validation<br>`modules/` | `agent-context/tests/integration/test_product_explain.py` | `gateway/tests/knowledge/test_content_search.py`<br>`gateway/tests/internal/test_tools_knowledge.py`<br>`gateway/frontend/src/__tests__/pages/Knowledge.test.tsx` |
+[Detailed wire/storage/authority decisions and evidence][r]. Advisory create/modify groups: [file groups](https://github.com/aws-e/adp/blob/agent/issue-8149/docs/delivery-flow/plans/adp-8149/file-groups.json), key `s3`; behavior, not paths, bounds implementation.
 
 ## Deployment
 
@@ -61,7 +52,7 @@ Existing units; S12 owns compatible migrations, rollout and recovery. S12 contro
 
 | ID | Setup and action | Expected result / failure condition | Required evidence | Phase and owner |
 |---|---|---|---|---|
-| AC-01 | Given scoped fixture, when: Ask a fixture question requiring known facts from two repositories, a document and one admitted L5 result through API/MCP/CLI and Product Chat. | Returned claims cite the independently known supporting evidence and revisions; interfaces use the same scoped answer contract and disclose missing optional sources. | Assertions | Pre-merge / S3; live / S12 |
+| AC-01 | Given scoped fixture, when: Ask a fixture question requiring known facts from two repositories, a document and one admitted L5 result through the real human-authorized API; S15 owns the client subclaim. | Returned claims cite the independently known supporting evidence and revisions; the API uses the scoped answer contract and disclose missing optional sources. | Assertions | Pre-merge / S3; live / S12 |
 | AC-02 | Given scoped fixture, when: Remove a cited Context entry/revoke caller or contribution read access during generation; repeat from another Product/role. | Protected snippets, answer claims and citations are removed or the request is denied before release; no cached cross-scope disclosure occurs. | Assertions | Pre-merge / S3; live / S12 |
 | AC-03 | Given scoped fixture, when: Provide conflicting native revisions, an unavailable service and a generated unsupported claim. | Conflicts/mixed revisions and partial coverage are explicit; unsupported claim citations are rejected; no new service assessment is created. | Assertions | Pre-merge / S3; live / S12 |
 | AC-04 | Given scoped fixture, when: Exceed request bounds, inspect a truncated answer and then use existing personal search/target-based understand. | Invalid bounds yield 422; valid output stays bounded and reports omissions; legacy callers keep their existing semantics and budget accounting. | Assertions | Pre-merge / S3; live / S12 |
@@ -72,14 +63,16 @@ Test references are relative to `modules/agent-context/tests/integration/`; all 
 
 | Scenario ID | Acceptance IDs | Case contract | Verification | Test reference | State |
 |---|---|---|---|---|---|
-| SCN-01 | AC-01 | Given: AC-01 setup; When: action; Then: predicate; Controls: shared | automatic-integration | `test_product_explain.py::test_multi_source_answer_and_client_parity` | planned |
+| SCN-01 | AC-01 | Given: AC-01 setup; When: action; Then: predicate; Controls: shared | automatic-integration | `test_product_explain.py::test_multi_source_answer_api` | planned |
 | SCN-02 | AC-02 | Given: AC-02 setup; When: action; Then: predicate; Controls: shared | automatic-integration | `test_product_explain.py::test_revocation_during_answer_and_cache_isolation` | planned |
 | SCN-03 | AC-03 | Given: AC-03 setup; When: action; Then: predicate; Controls: shared | automatic-integration | `test_product_explain.py::test_conflicts_missing_provider_and_citation_validation` | planned |
 | SCN-04 | AC-04 | Given: AC-04 setup; When: action; Then: predicate; Controls: shared | automatic-integration | `test_product_explain.py::test_bounds_billing_and_legacy_compatibility` | planned |
 
-**Execution:** `python3 -m pytest modules/agent-context/tests/integration/test_product_explain.py -q` with real fixtures/client checks. [Wave/live checks][t]; skips are incomplete.
+**Proposed execution (selectors must be delivered by this story):** `python3 -m pytest modules/agent-context/tests/integration/test_product_explain.py -q` using pinned two-Product/two-tenant fixtures, personal compatibility, independent expected facts/spans, fixed clock/config and owned cleanup; see [controls][t]. [Wave/live checks][t]; skips are incomplete.
 
 **Report:** AC/SCN -> attempt/assertions/evidence/revisions/cleanup. S3 fixes in-scope findings; S12 integrates. Preserve IDs.
 
-[b]: https://github.com/aws-e/adp/blob/6e365b0e7b96bb143e12a05effbac7ed2ae1e48e/docs/delivery-flow/plans/adp-8149/design-boundaries.md
-[t]: https://github.com/aws-e/adp/blob/6e365b0e7b96bb143e12a05effbac7ed2ae1e48e/docs/delivery-flow/plans/adp-8149/test-strategy.md
+[b]: https://github.com/aws-e/adp/blob/agent/issue-8149/docs/product-context/review-8149/design-review.md
+[t]: https://github.com/aws-e/adp/blob/agent/issue-8149/docs/product-context/review-8149/design-review.md#independent-tests-and-evaluation-reconciliation
+
+[r]: https://github.com/aws-e/adp/blob/agent/issue-8149/docs/product-context/review-8149/design-review.md

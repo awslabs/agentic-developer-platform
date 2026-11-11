@@ -24,31 +24,23 @@ The existing impact verb accepts a symbol/file target. Agents reviewing a change
 
 Catalog: `tests/regression/catalog.json` (existing families).
 
+**Size: Medium** — pinned diff mapping and a read-only impact panel, using existing traversal.
+
 ## Impact analysis
 
 Incomplete impact presented as certainty can omit necessary tests or point agents at unrelated files. AC-02–04 cover failure/boundary cases. Existing scope and configured limits apply.
 
 ## Design
 
-Follow the [central architecture](https://github.com/aws-e/adp/blob/1e0ebd1a793867e2dc10e19137cdec30b9760df1/docs/product-context/architecture.md). Existing reuse, inspected at `1e0ebd1a7`: `modules/agent-context/door/structural_backend.py`, `modules/agent-context/tests/unit/test_cross_repo_impact.py`, `modules/gateway/src/agentauth/product_knowledge.py`.
+### Reviewed / Approved Design
 
-1. Extend knowledge___impact and propose POST /agent-context/products/{product_id}/impact. Accept either the existing target form or a diff form with source_binding_id, base_revision, head_revision and diff text (maximum 32 KiB; complete MCP envelope below 65,536 bytes), plus bounded traversal settings. Reject ambiguous mixed forms and unqualified/out-of-scope sources with 422/authorization denial.
+Reviewed against `922a8fcbc`; design approval here is not flow acceptance. Existing entry points: `modules/agent-context/door/structural_backend.py`, `modules/agent-context/tests/unit/test_cross_repo_impact.py`, `modules/gateway/src/agentauth/product_knowledge.py`.
 
-2. Map changed spans, including body-only edits, deletions and supported renames, to S2 entities at the specified revisions. Traverse admitted dependency edges and optionally S4 trace evidence; unrelated same-name symbols are excluded. Never fetch an unqualified latest graph as a substitute for the specified revision.
+Extend impact with either existing target or qualified diff (source_binding_id, base_revision, head_revision, UTF-8 diff up to 32 KiB), never both. Preserve the complete MCP envelope under 65,536 bytes and traversal limits; invalid input 422, current authority still required. Resolve body edits/deletions/supported renames only against exact S2 revisions; missing indexed revision is explicit, never latest fallback.
 
-3. Return affected components/features and candidate tests with the evidence/reason for each recommendation, source revisions, unresolved changes and coverage. Direct test dependencies and heuristic filename conventions have distinct labels. Missing edges or unsupported language cannot yield an authoritative no-impact verdict.
+Return affected entities/components and advisory candidate tests, each with edge/span/reason and revisions. Direct dependencies and filename heuristics have distinct labels; incomplete coverage is not proof of no impact. Reuse S3 routes and graph-disabled traversal; optional traces do not block. Add a small read-only Impact panel and thin API/MCP/CLI parity. No command, edit or test executes. Own actual UI/payload/legacy regressions and false-name/cross-source denial checks.
 
-4. Preserve legacy target-based impact response behavior. Add ProductImpactPanel in Context to inspect affected components and test reasons; MCP/CLI return the same qualified data. Recommendations remain advisory and confer no permission to run commands or edit files.
-
-### Planned files
-
-Advisory paths relative to each directory. [Interface/lifecycle details][b].
-
-| Group / directory | Create (proposed) | Modify / predecessor-created |
-|---|---|---|
-| Diff analysis<br>`modules/agent-context/door/` | `diff_impact.py` | `server.py` |
-| API and CLI<br>`modules/gateway/` | `frontend/src/components/knowledge/ProductImpactPanel.tsx` | `src/agentauth/product_knowledge.py`<br>`cli/adp-knowledge.py`<br>`frontend/src/pages/Knowledge.tsx`<br>`src/knowledge/understanding_routes.py` (after S3) |
-| Validation<br>`modules/agent-context/tests/` | `integration/test_product_diff_impact.py` | `unit/test_cross_repo_impact.py`<br>`unit/test_structural_backend.py` |
+[Detailed wire/storage/authority decisions and evidence][r]. Advisory create/modify groups: [file groups](https://github.com/aws-e/adp/blob/agent/issue-8149/docs/delivery-flow/plans/adp-8149/file-groups.json), key `s7`; behavior, not paths, bounds implementation.
 
 ## Deployment
 
@@ -74,9 +66,11 @@ Test references are relative to `modules/agent-context/tests/integration/`; all 
 | SCN-03 | AC-03 | Given: AC-03 setup; When: action; Then: predicate; Controls: shared | automatic-integration | `test_product_diff_impact.py::test_scope_and_false_cross_repo_edges` | planned |
 | SCN-04 | AC-04 | Given: AC-04 setup; When: action; Then: predicate; Controls: shared | automatic-integration | `test_product_diff_impact.py::test_bounds_legacy_and_advisory_only` | planned |
 
-**Execution:** `python3 -m pytest modules/agent-context/tests/integration/test_product_diff_impact.py -q` with real fixtures/client checks. [Wave/live checks][t]; skips are incomplete.
+**Proposed execution (selectors must be delivered by this story):** `python3 -m pytest modules/agent-context/tests/integration/test_product_diff_impact.py -q` using pinned two-Product/two-tenant fixtures, personal compatibility, independent expected facts/spans, fixed clock/config and owned cleanup; see [controls][t]. [Wave/live checks][t]; skips are incomplete.
 
 **Report:** AC/SCN -> attempt/assertions/evidence/revisions/cleanup. S7 fixes in-scope findings; S12 integrates. Preserve IDs.
 
-[b]: https://github.com/aws-e/adp/blob/6e365b0e7b96bb143e12a05effbac7ed2ae1e48e/docs/delivery-flow/plans/adp-8149/design-boundaries.md
-[t]: https://github.com/aws-e/adp/blob/6e365b0e7b96bb143e12a05effbac7ed2ae1e48e/docs/delivery-flow/plans/adp-8149/test-strategy.md
+[b]: https://github.com/aws-e/adp/blob/agent/issue-8149/docs/product-context/review-8149/design-review.md
+[t]: https://github.com/aws-e/adp/blob/agent/issue-8149/docs/product-context/review-8149/design-review.md#independent-tests-and-evaluation-reconciliation
+
+[r]: https://github.com/aws-e/adp/blob/agent/issue-8149/docs/product-context/review-8149/design-review.md

@@ -357,30 +357,35 @@ actual human/agent task usefulness. Preserve original artifacts for evaluation.
 
 ## 11. Delivery alignment and remaining design choices
 
-The [story proposal](../understand-anything/story-proposal/README.md) retains 12
-core stories and one optional adapter. This document updates their shared
-direction; it does not create new issues, approve issue designs or change
-delivery-flow state.
+The [refined backlog](../delivery-flow/plans/adp-8149/README.md) contains fifteen
+bounded core stories and three run-only evaluations. The original proposal is
+historical; S13 remains deferred. The [source-backed design review](review-8149/design-review.md)
+specifies the approved implementation contracts and relevant Context build/deployment paths.
+The revised delivery graph is inert and still requires coordinator reconciliation;
+neither this document nor issue edits accept or resume the registered flow.
 
 | Existing stories | Architecture work to carry into their detailed designs |
 | --- | --- |
 | S1 — Evidence and versions | Normalize contribution/query records, entity references and evidence while reconciling existing Product and L5 contracts. |
 | S2 — Structure; S4 — Trace; S7 — Impact | Qualify structural adapters, cross-source joins and bounded traversal with graph-disabled support. |
-| S3 — Search/explain; S8 — Task context | Combine indexed evidence, graph expansion and supported service reads through the same authorized retrieval contract. |
-| S5 — Explore; S6 — Onboarding | Provide Product setup/health and the human Ask, map and guide experiences with CLI/API parity owned alongside their backend contracts. |
-| S9 — Refresh | Own effective capability configuration, stage dependencies, shared snapshots, incremental maintenance, budgets and recovery. |
+| S3 — Answer API; S8 — Task packages | Combine indexed evidence and supported service reads; produce bounded evidence packages without changing task runtime authority. |
+| S15 — Answer clients; S16 — Task consumption | Wire existing Ask/Chat/MCP/CLI and existing digest-bound task artifact transport; revalidate current source authority at consumption. |
+| S5 — Explore; S6 — Onboarding | Provide accessible maps and scoped guides with thin API/CLI clients, without mandatory viewers or a separate tours engine. |
+| S14 — Setup; S9 — Refresh | S14 owns persisted configuration; S9 owns execution, stage dependencies, shared snapshots, checkpoints, bounded recovery and Profile receiver/readback. |
 | S10 — Learn from work | Extend existing L5 publications and service-read adapters; preserve authority, invalidation and native lineage. |
 | S11 — Evaluation; S12 — Qualification | Compare candidates, verify integrated human/agent paths and perform grouped rollouts using existing deployment units. |
 | S13 — Optional REA adapter | Add selected investigation execution only when its concrete scope and supported evidence are defined. |
 
-Choose versioned contracts before integrating dependent contributors. Remaining
-implementation decisions are the exact configuration and record schemas, adapter
-interfaces, selected engine/version per capability, supported L5 read/export
-matrix and measured operational limits. Reconcile these in the existing stories;
-no extra human approval checkpoint is introduced by this document.
+The reviewed contract fixes versioned record/configuration fields, adapter inputs,
+API shapes, ownership and errors. S1 implements two additive understanding
+relations rather than one table per conceptual record type. Native source and
+L5 stores remain authoritative. Runtime qualification still determines optional
+engine availability, supported extra L5 exports and measured operational limits;
+the existing engines are sufficient defaults. No extra human gate is introduced.
 
 Keep backend/worker rollouts grouped where compatible; the existing proposal aims
-for two grouped rollouts, subject to actual migration and reader/writer ordering.
+for one grouped rollout, at most two including recovery, with explicit migration
+and reader/writer ordering.
 Gateway and frontend can continue through their normal pipelines. Engine
 availability, file suggestions and optional enrichment must not become unrelated
 delivery-node blockers. Existing deployment/data-deletion gates remain unchanged.

@@ -23,7 +23,7 @@ No existing sibling issue is reparented into #8149. Existing issue titles/bodies
 - S1 defines normalized records/admission; S14 alone owns capability configuration persistence/API. S9 consumes that configuration and owns worker/scheduler progress.
 - S2/S6 implement structural/documentation producers. S3 composes admitted outputs; absence of an optional producer remains explicit coverage. First-wave evaluation joins all completed producers and clients.
 - S10 owns supported service-read adapters and published L5 normalization. S3 owns combined retrieval. No story rebuilds an L5 assessment engine or treats unavailable memory as exported context.
-- S4 owns trace assembly; S5 owns map read model/rendering; S7 owns diff/test recommendations; S8 owns prepared task context and frozen-bootstrap integration.
+- S4 owns trace assembly; S5 owns map read model/rendering; S7 owns diff/test recommendations; S8 owns prepared task context. S15 #9831 owns answer client/Chat integration and S16 #9832 reuses existing task artifacts for consumption without changing the bootstrap protocol.
 - Existing shared files such as Door dispatch, Product authority checks, CLI and Knowledge page have multiple planned editors. Dependency handoffs and normal merge/review coordinate them; the file list is not a locking scheme or execution allowlist.
 
 ## Preparation and registration constraints

@@ -1,42 +1,55 @@
-> Part of https://github.com/aws-e/adp/issues/8149. Run-only evaluation after [S1](https://github.com/aws-e/adp/issues/9789), [S11](https://github.com/aws-e/adp/issues/9790), [S14](https://github.com/aws-e/adp/issues/9791), [S9](https://github.com/aws-e/adp/issues/9793), [S2](https://github.com/aws-e/adp/issues/9794), [S6](https://github.com/aws-e/adp/issues/9795), [S10](https://github.com/aws-e/adp/issues/9792), [S3](https://github.com/aws-e/adp/issues/9796) are merged and available in the isolated integration target.
+## The problem in plain terms
+
+Merged code alone does not show that the wave's Product understanding works through its real interfaces.
+
+**The fix in one line:** Independently evaluate W1 at its exact complete source and declared environment boundary.
 
 ## Description
 
-Independently evaluate W1 using S11's qualified harness and the exact merged/released source revision. This establishes code/integration acceptance; it does not claim a backend deployment. Use one evaluation for this wave. The evaluator runs existing checks; missing/incorrect harness implementation is owned by S11 or the responsible story.
+- **Delivery owner:** independent wave evaluator; feature owner repairs; S12 integrates.
+- **Size: Small** — run the existing qualified harness and assess its report; implement no tests or product behavior here.
+- **Completion boundary:** One complete passing integration report, independently verified assertions/provenance and owned cleanup. Integration does not claim deployed acceptance.
+- **Depends on:** [S1](https://github.com/aws-e/adp/issues/9789), [S11](https://github.com/aws-e/adp/issues/9790), [S14](https://github.com/aws-e/adp/issues/9791), [S9](https://github.com/aws-e/adp/issues/9793), [S2](https://github.com/aws-e/adp/issues/9794), [S6](https://github.com/aws-e/adp/issues/9795), [S10](https://github.com/aws-e/adp/issues/9792), [S3](https://github.com/aws-e/adp/issues/9796), [S15](https://github.com/aws-e/adp/issues/9831); terminal source is S15's accepted merge. W3 also requires the existing authorized deployment checkpoint and exact installed release.
+- **Lineage:** native child of https://github.com/aws-e/adp/issues/8149; MOD-027/MOD-017, existing Product understanding feature families. Retain native links and epic EC-01–08 mappings.
 
-## Checks (all required cases must execute and pass)
+## Impact analysis
 
-1. Run the proposed qualified entry point:
+False-green or wrong-source evidence can accept missing/unauthorized behavior. Existing total/run/concurrency/expiry limits apply. No gate approval, workflow authority or deployment authority is granted by this issue.
 
-   `python3 modules/agent-context/eval/product_context/runner.py --mode integration --wave w1 --target-config "$ADP_CONTEXT_TARGET_CONFIG" --output "$ADP_CONTEXT_REPORT_DIR/w1.json"`
+## Design
 
-   Expected: exit 0 only when every case in the versioned required-case manifest executed and passed, with successful owned cleanup. Harness/fixture/requirements/source/target revisions must match the invocation. Baseline runner exists; future wave selectors and integration remain S11 deliverables.
+### Reviewed / Approved Design
 
-2. Inspect the structured report using the declared report contract:
+Use the existing runner/report validator and proposed revised case manifest. Keep original scenario IDs; include the S15 client and S16 consumption subclaims at their wave. Cumulative W1 coverage derives to 35 cases, not a case-count target. Required IDs/predicates must agree; counters alone never establish coverage.
 
-   `jq -e '.wave == "w1" and .mode == "integration" and .counts.required > 0 and .counts.passed == .counts.required and .counts.failed == 0 and .counts.blocked == 0 and .counts.skipped == 0 and .counts.not_run == 0 and .cleanup.status == "passed"' "$ADP_CONTEXT_REPORT_DIR/w1.json"`
+S11 owns shared fixture/cleanup/evidence plumbing; every feature implements its own selectors; S12 owns final installed selectors and enhanced comparison. The baseline qualify report cannot satisfy this evaluation. Missing selectors/observers are implementation defects, not skipped passes. Keep graph-disabled, isolation/revocation, partial provider, replay/refresh, actual client and zero-new-assessment cases at their assigned phase.
 
-   Expected: exit 0. The runner independently verifies all manifest case IDs and assertions; these counters alone cannot replace that verification.
+The registered flow still binds the prior graph/manifests. Coordinator must reconcile the exact inert revision before owner acceptance, without resuming it. [Design, test controls and acceptance moves][r].
 
-3. Required behavior coverage:
-   - S1 AC-01–04: qualified identities/evidence, replay, current authority and preserved corrections.
-   - S14 AC-01–04 / S9 AC-01–04: UI/API/CLI configuration parity, selected stages, actual worker recovery, body-only refresh and read-invalidating events versus connection loss/retained imports.
-   - S2/S6 AC-01–04: graph-disabled supported structure and scoped generated guides/checkpoints.
-   - S10 AC-01–04 / S3 AC-01–04: five-kind adapter/authority checks and combined answers after S3; actual S8 task-startup reuse is required in W3. Include cited answers, denied/cached reads and compatibility.
-   - S11 AC-01–04: qualified evaluator/failure controls, pinned baselines/engine decisions and no fabricated future-feature passes.
+## Deployment
 
-4. For every frontend/backend interaction, compare actual response fields with the shared contract and frontend consumers using the runner's versioned assertions. Expected: required consumer fields exist; fixtures use supported fields; private/revoked data is absent. Use isolated real API/UI services; label stubs and defer provider/live claims to W3.
+No deployment in W1/W2: isolated real API/Door/PostgreSQL/browser/CLI fixtures, labelled provider stubs. W3 uses genuinely installed services and existing target/deletion authority. S11 automatically produces exact-source W1/W2 CI evidence; S12 invokes the same producer after grouped rollout. No recurring human dispatch checkpoint. Cleanup deletes only owned fixtures and must be independently observed.
 
-Source: the named story AC/scenario tables and [versioned test strategy](https://github.com/aws-e/adp/blob/6e365b0e7b96bb143e12a05effbac7ed2ae1e48e/docs/delivery-flow/plans/adp-8149/test-strategy.md). Future selectors are implemented and qualified before this evaluation is eligible; no skipped case satisfies acceptance.
+## Validation
 
-## Defect protocol
+| ID | Setup and action | Expected result / failure condition | Required evidence | Phase and owner |
+|---|---|---|---|---|
+| AC-01 | Invoke the runner below at S15's accepted source with the versioned required case set. | Every required ID/assertion passes, matching source/requirements/fixtures; no failed/blocked/skipped/not-run case. | Structured report and independent source/CI readback | Post-merge integration; wave evaluator |
+| AC-02 | Verify fixture identity, current scope and cleanup; compare report to case manifest, not just counts. | Actual owned cleanup succeeds; wrong Product/citation/revision/missing assertion is rejected. W3 additionally verifies installed digests and assessment delta zero. | Case/attempt assertions and cleanup observer | Same run; wave evaluator |
 
-Record the exact failing case/command, expected predicate, observed result and tested revision without credentials/private target details. The owning story's delivery owner repairs in-scope work; substantial new work becomes a linked defect under #8149 using the repository defect template. Reuse an existing matching defect. This run-only issue performs no implementation and filing does not dispatch anything. Re-run after the corrected compatible build; retain all attempts. Close only after one complete passing run and required cleanup.
+### Scenario mapping
 
-## Evaluation report
+| Scenario ID | Acceptance IDs | Case contract | Verification | Test reference | State |
+|---|---|---|---|---|---|
+| SCN-01 | AC-01 | All IDs in the proposed W1 manifest; independent fixture oracles, fixed revisions/clock/config and bounded polling | automatic-integration | `cases.refinement.proposed.json`; feature selectors planned | planned |
+| SCN-02 | AC-02 | Wrong-scope/evidence controls and independent cleanup; private target only for W3 | automatic-integration | existing runner validation; wave cleanup observer still to deliver | planned |
 
-State readiness for this wave's declared boundary; include required/passed/failed/blocked/skipped/not-run counts, source/requirements/harness/fixture/target revisions, evidence references, usage and cleanup. Distinguish integration from live observations. Keep private configuration and evidence in protected storage; publish a redacted summary and authorized evidence references. Machine acceptance uses the verified harness binding under the owner's accepted policy.
+**Execution:** From repository root, with private configuration and output paths set by the authorized evaluator:
 
-Story criteria: [S1](https://github.com/aws-e/adp/issues/9789), [S11](https://github.com/aws-e/adp/issues/9790), [S14](https://github.com/aws-e/adp/issues/9791), [S9](https://github.com/aws-e/adp/issues/9793), [S2](https://github.com/aws-e/adp/issues/9794), [S6](https://github.com/aws-e/adp/issues/9795), [S10](https://github.com/aws-e/adp/issues/9792), [S3](https://github.com/aws-e/adp/issues/9796).
+```bash
+python3 modules/agent-context/eval/product_context/runner.py --mode integration --wave w1 --target-config "$ADP_CONTEXT_TARGET_CONFIG" --output "$ADP_CONTEXT_REPORT_DIR/w1.json"
+```
 
-Binding: [native machine evidence contract](https://github.com/aws-e/adp/blob/main/docs/delivery-flow/plans/adp-8149/evaluation-binding.md). CI produces exact-source reports automatically; baseline `qualify` cannot satisfy this wave.
+The command exists; revised selectors/cleanup do not yet. Exit 0 is required only after all assertions and cleanup pass. Current missing integration/live cleanup must remain nonzero/incomplete. Record source/harness/requirements/fixture/target versions, attempts, usage and cleanup. Keep operational evidence private. On failure, owning story repairs the exact predicate, then rerun at the corrected compatible revision, retaining failed attempts; reuse matching defects and never dispatch from issue comments.
+
+[r]: https://github.com/aws-e/adp/blob/agent/issue-8149/docs/product-context/review-8149/design-review.md

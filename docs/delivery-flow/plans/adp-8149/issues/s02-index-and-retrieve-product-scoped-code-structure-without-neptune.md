@@ -24,31 +24,23 @@ Product registrations have no independently scoped structural index, and their s
 
 Catalog: `tests/regression/catalog.json` (existing families).
 
+**Size: Medium** — one existing-parser adapter and qualified graph-disabled reader, not a new parser or graph service.
+
 ## Impact analysis
 
 Removing current guards before Product-safe storage exists can leak global structural data. AC-02–04 cover failure/boundary cases. Existing scope and configured limits apply.
 
 ## Design
 
-Follow the [central architecture](https://github.com/aws-e/adp/blob/1e0ebd1a793867e2dc10e19137cdec30b9760df1/docs/product-context/architecture.md). Existing reuse, inspected at `1e0ebd1a7`: `modules/agent-context/images/ingestion/scip_indexer.py`, `modules/agent-context/images/ingestion/scip_ingester.py`, `modules/agent-context/door/structural_backend.py`, `modules/gateway/src/agentauth/product_knowledge.py`.
+### Reviewed / Approved Design
 
-1. Consume S11's qualified structural decision through an adapter contract; reuse isolated parser/SCIP components where suitable. Run against S9's pinned snapshot and convert parser output to S1 entities/relationships. Initial supported languages are Python and TS/JS; unknown/dynamic relationships carry explicit coverage limits.
+Reviewed against `922a8fcbc`; design approval here is not flow acceptance. Existing entry points: `modules/agent-context/images/ingestion/scip_indexer.py`, `modules/agent-context/images/ingestion/scip_ingester.py`, `modules/agent-context/door/structural_backend.py`, `modules/gateway/src/agentauth/product_knowledge.py`.
 
-2. Publish immutable graph/index artifacts using asset/attempt-confined Product grants and S1 admission. Preserve native symbol/file identities, spans, analyzed revision and producer version. Never write the legacy repository-global code-index key or substitute name-based ACL identity.
+Use existing isolated Python/TS-JS parser/SCIP output against S9 snapshots. Publish S1 files/symbols/imports/statically supported calls with qualified identities, spans and analyzed/producer revisions. Unknown dynamic calls stay unknown. Existing default can proceed without installing an optional candidate; S11 provides qualified comparisons, not a dependency on all engines.
 
-3. Add a Product-safe structural reader that resolves current registry/read/attempt authority before loading an exact admitted object version. Support bounded traversal without Neptune. Optional accelerated queries must have equivalent identity/filter semantics; no fallback from a failed Product lookup to legacy shared storage.
+Read exact admitted Product artifacts only after current registry/source checks; bounded traversal works without Neptune. Never write/read the repository-global code-index key for Product requests. Target-based understand takes Product plus binding/asset disambiguator; ambiguity/truncation/coverage is explicit. Relax Gateway/Door allowlists together only after safe storage and tests exist; preserve legacy personal behavior. S2 owns actual MCP structural transport checks and producer integration; other derived views stay in S4/S5/S7.
 
-4. Extend target-based understand with Product scope and a source-binding/asset disambiguator. Return definitions/relationships, citations, analyzed versions and coverage without changing legacy target semantics. Update Product operation admission in Gateway and Door together only after this safe path exists; retain denial of unsupported paths.
-
-### Planned files
-
-Advisory paths relative to each directory. [Interface/lifecycle details][b].
-
-| Group / directory | Create (proposed) | Modify / predecessor-created |
-|---|---|---|
-| Structural producer<br>`modules/agent-context/images/ingestion/` | `structural_adapters.py` | `scip_ingester.py`<br>`capability_plan.py` (after S9) |
-| Product structural reads<br>`modules/` | `agent-context/door/product_structural.py` | `agent-context/door/server.py`<br>`gateway/src/agentauth/product_knowledge.py` |
-| Validation<br>`modules/` | `agent-context/tests/integration/test_product_structure.py` | `agent-context/tests/unit/test_structural_security_boundary.py`<br>`agent-context/tests/unit/test_product_knowledge_retrieval.py`<br>`gateway/tests/agentauth/test_product_knowledge.py` |
+[Detailed wire/storage/authority decisions and evidence][r]. Advisory create/modify groups: [file groups](https://github.com/aws-e/adp/blob/agent/issue-8149/docs/delivery-flow/plans/adp-8149/file-groups.json), key `s2`; behavior, not paths, bounds implementation.
 
 ## Deployment
 
@@ -74,9 +66,11 @@ Test references are relative to `modules/agent-context/tests/integration/`; all 
 | SCN-03 | AC-03 | Given: AC-03 setup; When: action; Then: predicate; Controls: shared | automatic-integration | `test_product_structure.py::test_no_legacy_fallback_on_missing_or_revoked_source` | planned |
 | SCN-04 | AC-04 | Given: AC-04 setup; When: action; Then: predicate; Controls: shared | automatic-integration | `test_product_structure.py::test_disambiguation_bounds_and_compatibility` | planned |
 
-**Execution:** `python3 -m pytest modules/agent-context/tests/integration/test_product_structure.py -q` with real fixtures/client checks. [Wave/live checks][t]; skips are incomplete.
+**Proposed execution (selectors must be delivered by this story):** `python3 -m pytest modules/agent-context/tests/integration/test_product_structure.py -q` using pinned two-Product/two-tenant fixtures, personal compatibility, independent expected facts/spans, fixed clock/config and owned cleanup; see [controls][t]. [Wave/live checks][t]; skips are incomplete.
 
 **Report:** AC/SCN -> attempt/assertions/evidence/revisions/cleanup. S2 fixes in-scope findings; S12 integrates. Preserve IDs.
 
-[b]: https://github.com/aws-e/adp/blob/6e365b0e7b96bb143e12a05effbac7ed2ae1e48e/docs/delivery-flow/plans/adp-8149/design-boundaries.md
-[t]: https://github.com/aws-e/adp/blob/6e365b0e7b96bb143e12a05effbac7ed2ae1e48e/docs/delivery-flow/plans/adp-8149/test-strategy.md
+[b]: https://github.com/aws-e/adp/blob/agent/issue-8149/docs/product-context/review-8149/design-review.md
+[t]: https://github.com/aws-e/adp/blob/agent/issue-8149/docs/product-context/review-8149/design-review.md#independent-tests-and-evaluation-reconciliation
+
+[r]: https://github.com/aws-e/adp/blob/agent/issue-8149/docs/product-context/review-8149/design-review.md

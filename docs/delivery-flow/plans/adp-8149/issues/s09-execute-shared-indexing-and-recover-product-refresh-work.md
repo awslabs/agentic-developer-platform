@@ -24,33 +24,25 @@ Registered Product ingestion currently clones and embeds only. Per-engine jobs c
 
 Catalog: `tests/regression/catalog.json` (existing families).
 
+**Size: Medium** — existing queue/stage executor plus bounded receiver and recovery; algorithms remain S2/S6.
+
 ## Impact analysis
 
 Stale or duplicate work can consume budget, misreport freshness and resurrect revoked content. AC-02–04 cover failure/boundary cases. Existing scope and configured limits apply.
 
 ## Design
 
-Follow the [central architecture](https://github.com/aws-e/adp/blob/1e0ebd1a793867e2dc10e19137cdec30b9760df1/docs/product-context/architecture.md). Existing reuse, inspected at `1e0ebd1a7`: `modules/gateway/src/knowledge/dispatch.py`, `modules/agent-context/images/ingestion/queue-refresh.py`, `modules/agent-context/images/ingestion/sqs-worker.py`, `modules/agent-context/images/ingestion/stage_tracker.py`.
+### Reviewed / Approved Design
 
-1. Resolve S14 configuration plus current Product/source/attempt grants in Gateway control operations. Extend the actual queue-refresh.py -> internal refresh route -> dispatch_ingestion -> sqs-worker path; do not rely on the legacy refresh-repos.py loop. Reuse index_runs/index_run_stages and the existing publication uncertainty semantics.
+Reviewed against `922a8fcbc`; design approval here is not flow acceptance. Existing entry points: `modules/gateway/src/knowledge/dispatch.py`, `modules/agent-context/images/ingestion/queue-refresh.py`, `modules/agent-context/images/ingestion/sqs-worker.py`, `modules/agent-context/images/ingestion/stage_tracker.py`.
 
-2. Create one pinned source snapshot per eligible attempt and share it across compatible S2/S6 stages. Work identity includes binding generation, source hash/revision, configuration revision and producer/version. A signature-preserving body edit invalidates dependent explanations; stage/commit skip alone is insufficient.
+Extend queue-refresh.py -> internal refresh -> dispatch_ingestion -> sqs-worker, not legacy refresh-repos. Resolve S14 config and current grants, materialize one source snapshot, call producers with snapshot/config/version/budget/checkpoint refs, and retain index_runs/stages as progress authority. Test deterministic contract producers first; S2/S6 integrate real adapters later.
 
-3. Persist stage checkpoints/artifact manifests under the existing asset/attempt S3 grant and S1 admission state. S1 supplies exact-version checkpoint reads; S9 authorizes compatible prior-attempt references, verifies receipts and restores completed work without widening prefix grants. Late attempts cannot publish over a current generation; concurrent/replayed events do not duplicate accepted publications.
+Work identity includes binding generation, source hash, producer and config revision. S1 admits exact versioned checkpoints; resume validates compatibility/current authority, reuses receipts and rejects late-generation publication. Optional stage failures do not stop independent work. Body-only changes invalidate dependent prose. Disable stops new scheduling; disconnection preserves authorized imports; removal/read revocation invalidates reads. Never retry an L5 assessment.
 
-4. Expose per-source/capability queued/running/partial/complete/failed/disabled state and analyzed revision through existing status APIs, separately from configured readiness. Optional stage failure permits independent eligible stages. Honor saved compute/model/concurrency limits, retain actionable error/retry state, and stop affected work when a grant changes.
+Implement proposed versioned POST/GET .../index-requests and its frozen Product/Project/profile/config/source contract from S1, reusing Product operations and per-source runs. Acknowledgement is 202 plus operation/status refs; replay returns original receipt; conflicts 409. Independently authorized GET returns frozen revisions and per-source states. #8266 owns the separate Profile facade, which stays deferred until this receiver is qualified. Package shared wire types into ingestion and add its build-selector coverage if imported; do not invent a new service.
 
-5. Refresh disable stops future scheduling. Connection loss blocks new ingestion but retains membership-governed imported reads; Context-entry removal/caller or L5 read revocation invalidates affected reads. Retries are indexing/publication retries and never resubmit an L5 execution.
-
-### Planned files
-
-Advisory paths relative to each directory. [Interface/lifecycle details][b].
-
-| Group / directory | Create (proposed) | Modify / predecessor-created |
-|---|---|---|
-| Gateway scheduling<br>`modules/gateway/src/` |  | `knowledge/dispatch.py`<br>`knowledge/product_sources.py`<br>`internal/ingestion_control_routes.py`<br>`internal/ingestion_refresh_routes.py`<br>`knowledge/ingestion_storage.py` |
-| Worker stages and recovery<br>`modules/agent-context/images/ingestion/` | `capability_plan.py`<br>`refresh_state.py` | `ingest-repo.py`<br>`sqs-worker.py`<br>`queue-refresh.py`<br>`stage_tracker.py` |
-| Validation<br>`modules/` | `agent-context/tests/integration/test_product_context_refresh.py` | `agent-context/tests/unit/test_product_ingestion.py`<br>`gateway/tests/knowledge/test_product_sources_postgres.py` |
+[Detailed wire/storage/authority decisions and evidence][r]. Advisory create/modify groups: [file groups](https://github.com/aws-e/adp/blob/agent/issue-8149/docs/delivery-flow/plans/adp-8149/file-groups.json), key `s9`; behavior, not paths, bounds implementation.
 
 ## Deployment
 
@@ -76,9 +68,11 @@ Test references are relative to `modules/agent-context/tests/integration/`; all 
 | SCN-03 | AC-03 | Given: AC-03 setup; When: action; Then: predicate; Controls: shared | automatic-integration | `test_product_context_refresh.py::test_body_only_and_configuration_invalidation` | planned |
 | SCN-04 | AC-04 | Given: AC-04 setup; When: action; Then: predicate; Controls: shared | automatic-integration | `test_product_context_refresh.py::test_partial_failure_revocation_and_disable` | planned |
 
-**Execution:** `python3 -m pytest modules/agent-context/tests/integration/test_product_context_refresh.py -q` with real fixtures/client checks. [Wave/live checks][t]; skips are incomplete.
+**Proposed execution (selectors must be delivered by this story):** `python3 -m pytest modules/agent-context/tests/integration/test_product_context_refresh.py -q` using pinned two-Product/two-tenant fixtures, personal compatibility, independent expected facts/spans, fixed clock/config and owned cleanup; see [controls][t]. [Wave/live checks][t]; skips are incomplete.
 
 **Report:** AC/SCN -> attempt/assertions/evidence/revisions/cleanup. S9 fixes in-scope findings; S12 integrates. Preserve IDs.
 
-[b]: https://github.com/aws-e/adp/blob/6e365b0e7b96bb143e12a05effbac7ed2ae1e48e/docs/delivery-flow/plans/adp-8149/design-boundaries.md
-[t]: https://github.com/aws-e/adp/blob/6e365b0e7b96bb143e12a05effbac7ed2ae1e48e/docs/delivery-flow/plans/adp-8149/test-strategy.md
+[b]: https://github.com/aws-e/adp/blob/agent/issue-8149/docs/product-context/review-8149/design-review.md
+[t]: https://github.com/aws-e/adp/blob/agent/issue-8149/docs/product-context/review-8149/design-review.md#independent-tests-and-evaluation-reconciliation
+
+[r]: https://github.com/aws-e/adp/blob/agent/issue-8149/docs/product-context/review-8149/design-review.md

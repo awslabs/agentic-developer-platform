@@ -1,6 +1,6 @@
 # Product Context acceptance strategy
 
-Status: confirmed published backlog design; intent and backlog confirmed 2026-11-10. No new scenario is claimed implemented or passed.
+Status: refined backlog design, 2026-11-11; registered flow remains paused and unaccepted. No new scenario is claimed implemented or passed.
 
 The canonical architecture is [Product Context](../../../product-context/architecture.md). These procedures elaborate its acceptance; they do not create new source authority or replace the repository issue-authoring contract.
 
@@ -18,7 +18,7 @@ Lifecycle, transport and dependency details: [design-boundaries.md](design-bound
 
 ## Execution contract
 
-S11 creates the proposed runner at `modules/agent-context/eval/product_context/runner.py` and its versioned case/report schemas. The same runner supports:
+S11 extends the existing runner at `modules/agent-context/eval/product_context/runner.py` and its versioned case/report schemas. Baseline qualification exists; integration/live cleanup remains incomplete. The same runner supports:
 
 - `--mode qualify`: prove real transport/observer/cleanup binding on existing supported behavior and deliberately faulty controls. Missing future capabilities must be accurately reported as failed/incomplete, never forged as positive observations.
 - `--mode integration --wave w1|w2`: run the exact source revision against isolated services/worker fixtures and the selected wave's required cases. Include real HTTP/UI/CLI serialization, PostgreSQL and controlled dependency adapters. Contract stubs are labelled; these runs do not claim deployed provider behavior.
@@ -32,7 +32,7 @@ The proposed JSON report has `schema_version`, `wave`, `mode`, `required_case_id
 
 ## Preparation and delivery order
 
-Before autonomous flow registration, S11 qualifies the evaluator on current supported installed paths and its failure controls. S12 first implements and verifies scoped promotion control before affected code merges. These are partial deliverables of the existing S11/S12 issues, recorded as preparation receipts; no duplicate story node is created and neither issue is prematurely closed.
+Baseline qualification and scoped promotion control are already merged with preparation receipts. Retain them; do not repeat them as a new prerequisite or close S11/S12 prematurely. S11 owns fixture/cleanup/CI plumbing, feature owners own their selectors, and S12 owns final enhanced comparison/live proof.
 
 S11's candidate decisions and baseline reports finish in Wave 1. S12 remains the final rollout/recovery owner in Wave 3. Full future feature scenarios are required to pass only after their implementation; the preparation receipt proves the evaluator honestly observes their success or failure.
 
@@ -47,4 +47,4 @@ Wait for an observable asynchronous condition within a recorded deadline; no arb
 S12 verifies actual installed component digests/schema against the selected release. Completion evidence maps EC -> story AC -> scenario/test -> run/attempt -> assertion/result -> code/requirements/target revision. No invented improvement percentage is a gate; report measured comparative outcomes and satisfy the independently specified behavioral predicates.
 
 
-The baseline is now qualified by actual GitHub CI; see [preparation status](preparation-status.md). [Machine evidence binding](evaluation-binding.md) fixes W1/W2/W3 report requirements at 32/48/52 cases, respectively. S8 follows S4/S5/S7 so W2 has a complete tested source. Automatic wave production and remaining feature selectors are S11/S12 deliverables.
+The baseline is qualified by GitHub CI; see [preparation status](preparation-status.md). The proposed [machine evidence binding](evaluation-binding.md) derives W1/W2/W3 coverage of 35/54/58 from preserved cases and S15/S16 additions. Terminal sources become S15 and S16, respectively. The registered 32/48/52 binding remains unchanged until coordinator reconciliation. See the [source-backed review](../../../product-context/review-8149/design-review.md#independent-tests-and-evaluation-reconciliation) for concrete commands, fixtures and independent client/host assertions.
