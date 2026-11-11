@@ -15,11 +15,7 @@ spec.loader.exec_module(migration)
 
 
 def test_frozen_seed_matches_audited_gpt61_snapshot():
-    expected = {
-        r.variant_key: r
-        for r in load_snapshot("2026-11-11.2").rates
-        if r.model_id in ("openai.gpt-6.1-sol", "openai.gpt-6.1-terra")
-    }
+    expected = {r.variant_key: r for r in load_snapshot("2026-11-11.2").rates if r.model_id in ("openai.gpt-6.1-sol", "openai.gpt-6.1-terra")}
     actual = migration._seed_candidate()
     assert len(actual) == 152 and actual.keys() == expected.keys()
     for key, row in actual.items():
