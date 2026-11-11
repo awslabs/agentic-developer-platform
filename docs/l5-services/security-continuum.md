@@ -58,13 +58,37 @@ Continuum capability. Select a saved repository commit, then trigger vulnerabili
 remediation through the Product Security UI or the ordinary `adp service run`
 command with `capability: vulnerability_remediation`. Pull-request base/head pairs
 are not accepted for this capability. Each admitted run stages an isolated source
-prefix and creates one native environment and manual scan. ADP explicitly sets
-the native scan frequency to `PT0H` and verifies it on readback, so AWS's default
-daily schedule cannot start additional scans outside the admitted run.
+prefix and creates one native environment. AWS automatically starts its initial
+scan, including when the scan frequency is `PT0H` (Manual only). ADP adopts that
+single `SCHEDULED` scan and never calls `CreateCodeScan`, which would start another
+billable scan. It explicitly sets and verifies `PT0H` to disable later recurrence.
+
+The environment uses the run's exact code prefix and an explicit empty context
+prefix nested inside it. Before adoption and on every observation, ADP verifies
+that the prefix contains only the sealed `source.zip` and hashes its current bytes.
+It also verifies the unchanged environment's creation time, source, account,
+integration and policy, and requires one matching initial scan within the run's
+admission and deadline. Modified environments, foreign scans or ambiguous scan
+history keep native identity uncertain. A proven run-owned job whose context or archive fails validation can
+still be monitored, but its results are ineligible for collection and publication.
+The run retains an explicit `continuum_result_eligibility` verdict tied to the
+native identity and sealed manifest. A definite rejection remains rejected even
+if the mutable source is later restored; unavailable reads remain retryable.
+
+`SUCCEEDED` or `FAILED` scan status alone does not establish that paid native work
+has finished. After persisting the native reference, a subsequent credential
+session scoped to that environment reads complete finding and issue inventories.
+ADP verifies finding scope, unique identities, issue ARNs and exact linked issue
+membership. Pending validation or remediation keeps the run active; missing,
+extra, ambiguous or unavailable inventory stays unresolved. The durable
+`continuum_work_quiescence` proof retains only status and counts. Rejected sources
+never authorize finding details, issue details or artifacts. Admission releases
+the reserved allowance only after the original accepted attempt matches a native
+job with settled follow-on work; actual cost remains unknown.
 
 Read the normal run, result and finding views. The result retains provider issue
 status, validation evidence, patch bodies and digest evidence. Native validation or
-remediation still in progress keeps ADP collecting. Failed native issue processing
+remediation still in progress keeps ADP monitoring the native job. Failed native issue processing
 produces partial coverage.
 
 For each proposed patch, review the diff, supply an enrolled repository alias and
@@ -89,9 +113,26 @@ used as proof of a fix.
 
 ## Recovery and bounds
 
+- New Continuum runs share the saved service configuration's concurrency limit.
+  Admission serializes the check with the run/receipt/work commit, including
+  requests from different configuration revisions. An unresolved native effect
+  blocks another paid scan even after local cancellation, expiry or grant
+  revocation. Reading or replaying the original run remains supported.
+- Each admission retains its positive USD `max_cost` allowance and policy
+  reference. Denial diagnostics sum the allowances still tied to active or
+  uncertain runs. These are estimates, not measured AWS charges, a provider cap,
+  or an aggregate service budget. This configuration has no aggregate budget
+  amount or period; revocation and expiry do not erase prior allowances.
 - Uncertain native submission is reconciled by reads. Neither the worker nor the
-  SDK automatically repeats `CreateCodeScan`. A created environment with no uniquely
-  identifiable manual scan remains uncertain.
+  SDK repeats `CreateEnvironment`, and neither calls `CreateCodeScan`. A created
+  environment with no uniquely identifiable initial scan remains uncertain.
+- Native identity/status tracking is independent from result eligibility. An
+  environment using a different context prefix, including AWS's default
+  `context/`, can be tracked only after ordinary reads prove its exact run-owned
+  identity, original attempt, unique initial scan and nonrecurring policy. Its
+  source remains rejected. Once native follow-on work is also settled, native success records ADP `failed` with provider
+  `completed`, a source-validation reason and no result, findings or publication.
+  This does not prove source scope, a clean scan, a vulnerability fix or cancellation.
 - Continuum has no documented scan-cancellation API. ADP does not delete an
   environment or its findings to manufacture cancellation.
 - Large patches use the existing Task artifact API: at most four parts of 256 KiB,
@@ -107,3 +148,4 @@ used as proof of a fix.
   delegated execution and successful result/finding publication have been verified.
 
 AWS reference: [Continuum for code vulnerabilities general availability](https://aws.amazon.com/blogs/aws/aws-continuum-for-code-vulnerabilities-is-now-generally-available/).
+Initial scan behavior: [Triggering a scan](https://docs.aws.amazon.com/continuum/latest/userguide/cv-triggering-scan.html).

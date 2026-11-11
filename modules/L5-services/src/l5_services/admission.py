@@ -45,6 +45,10 @@ async def persist_admission(session: AsyncSession, run: Run, receipt: RunReceipt
             and run.run_id == receipt.run_id == work.run_id):
         raise ValueError("run, receipt and work must describe the same scoped admission")
     try:
+        if run.service_id == "security" and run.input.get("capability") == "vulnerability_remediation":
+            from l5_services.continuum_admission import require_continuum_admission
+
+            await require_continuum_admission(session, run, receipt)
         if run.service_id == "well_architected":
             locked = await session.execute(update(Configuration).where(
                 Configuration.tenant_id == run.tenant_id,

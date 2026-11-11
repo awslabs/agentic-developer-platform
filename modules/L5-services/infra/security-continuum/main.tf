@@ -77,7 +77,7 @@ resource "aws_iam_role_policy" "connection" {
     Statement = [
       { Effect = "Allow", Action = ["continuum:CreateEnvironment", "continuum:ListEnvironments"], Resource = "*", Condition = local.region },
       { Effect = "Allow", Action = ["continuum:GetIntegration"], Resource = "${local.regional}:integrations/*", Condition = local.region },
-      { Effect = "Allow", Action = ["continuum:GetEnvironment", "continuum:CreateCodeScan", "continuum:GetCodeScan", "continuum:ListCodeScans", "continuum:ListCodeFindings", "continuum:GetCodeFinding", "continuum:ListCodeIssues", "continuum:GetCodeIssue", "continuum:ListCodeIssueArtifacts", "continuum:GetCodeIssueArtifact"], Resource = ["${local.regional}:environments/*"], Condition = local.region },
+      { Effect = "Allow", Action = ["continuum:GetEnvironment", "continuum:GetCodeScan", "continuum:ListCodeScans", "continuum:ListCodeFindings", "continuum:GetCodeFinding", "continuum:ListCodeIssues", "continuum:GetCodeIssue", "continuum:ListCodeIssueArtifacts", "continuum:GetCodeIssueArtifact"], Resource = ["${local.regional}:environments/*"], Condition = local.region },
       { Effect = "Allow", Action = ["s3:PutObject", "s3:GetObject", "s3:GetObjectVersion"], Resource = "${local.bucket}/${local.source_prefix}*" },
       { Effect = "Allow", Action = ["s3:ListBucket"], Resource = local.bucket, Condition = { StringLike = { "s3:prefix" = "${local.source_prefix}*" } } }
     ]

@@ -26,21 +26,18 @@ def run_policy(run, expires_at, *, work_kind):
     if environment_id is not None and not re.fullmatch(r"[a-z0-9]{1,64}", environment_id):
         raise ValueError("invalid Continuum environment identity")
     resource = f"{regional}:environments/{environment_id or '*'}"
-    actions = ["continuum:GetEnvironment", "continuum:GetCodeScan"]
-    if work_kind == "submit":
-        actions += ["continuum:CreateCodeScan"]
-    elif work_kind == "reconcile":
-        actions += ["continuum:ListCodeScans"]
-    elif work_kind == "collect":
+    actions = ["continuum:GetEnvironment", "continuum:GetCodeScan", "continuum:ListCodeScans"]
+    if environment_id is not None and work_kind in {"poll", "collect", "cancel"}:
+        actions += ["continuum:ListCodeFindings", "continuum:ListCodeIssues"]
+    if work_kind == "collect" and environment_id is not None:
         actions += [
-            "continuum:ListCodeFindings",
             "continuum:GetCodeFinding",
             "continuum:GetCodeIssue",
             "continuum:ListCodeIssueArtifacts",
             "continuum:GetCodeIssueArtifact",
         ]
     statements = [{"Effect": "Allow", "Action": actions, "Resource": [resource, f"{resource}/*"], "Condition": condition}]
-    if work_kind in {"submit", "reconcile"}:
+    if work_kind in {"submit", "reconcile"} or work_kind == "cancel" and environment_id is None:
         statements.append(
             {
                 "Effect": "Allow",
@@ -50,21 +47,21 @@ def run_policy(run, expires_at, *, work_kind):
             }
         )
     if work_kind == "submit":
-        statements.extend(
-            [
-                integration_policy(selected, identity, expires_at),
-                {
-                    "Effect": "Allow",
-                    "Action": ["s3:PutObject", "s3:GetObject", "s3:GetObjectVersion"],
-                    "Resource": f"arn:aws:s3:::{selected['source_bucket']}/{source_prefix(run)}source.zip",
-                    "Condition": condition,
-                },
-                {
-                    "Effect": "Allow",
-                    "Action": ["s3:ListBucket"],
-                    "Resource": f"arn:aws:s3:::{selected['source_bucket']}",
-                    "Condition": {**condition, "StringEquals": {**condition["StringEquals"], "s3:prefix": source_prefix(run)}},
-                },
-            ]
-        )
+        statements.append(integration_policy(selected, identity, expires_at))
+    statements.extend(
+        [
+            {
+                "Effect": "Allow",
+                "Action": ["s3:GetObject", "s3:GetObjectVersion"] + (["s3:PutObject"] if work_kind == "submit" else []),
+                "Resource": f"arn:aws:s3:::{selected['source_bucket']}/{source_prefix(run)}source.zip",
+                "Condition": condition,
+            },
+            {
+                "Effect": "Allow",
+                "Action": ["s3:ListBucket"],
+                "Resource": f"arn:aws:s3:::{selected['source_bucket']}",
+                "Condition": {**condition, "StringEquals": {**condition["StringEquals"], "s3:prefix": source_prefix(run)}},
+            },
+        ]
+    )
     return json.dumps({"Version": "2012-10-17", "Statement": statements}, separators=(",", ":"))

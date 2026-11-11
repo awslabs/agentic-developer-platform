@@ -100,6 +100,39 @@ async def finish_work(sessions, claim, *, state, provider_state=None, next_kind=
         if provider_readback_ref is not None and run.provider_readback_ref is not None:
             await session.rollback()
             return None
+        from l5_services.continuum_eligibility import (
+            FIELD, WORK_FIELD, is_continuum, merge_eligibility, require_result_eligibility, validate_quiescence, work_outcome,
+        )
+
+        eligibility, quiescence = None, None
+        if is_continuum(run):
+            if observation is not None and "result_eligibility" in observation:
+                eligibility = merge_eligibility(run, native_job_ref or run.native_job_ref, observation["result_eligibility"], now=now)
+                observation = {**observation, "result_eligibility": eligibility}
+            if observation is not None and "work_quiescence" in observation:
+                quiescence = validate_quiescence(run, native_job_ref or run.native_job_ref, observation["work_quiescence"], now=now)
+                if (observation.get("outcome") != work_outcome(quiescence)
+                        or observation.get("native_status") != quiescence["scan_status"]
+                        or provider_state is not None and provider_state != work_outcome(quiescence)):
+                    raise ValueError("Continuum work and provider outcomes differ")
+            if provider_state in {"completed", "failed"} and (native_job_ref or run.native_job_ref) and (
+                    (quiescence or {}).get("state") != "settled"):
+                prior_work = (run.monitoring or {}).get(WORK_FIELD) if observation is None else None
+                if (validate_quiescence(run, run.native_job_ref, prior_work, now=now)["state"] != "settled"
+                        or provider_state != work_outcome(prior_work)):
+                    raise ValueError("Continuum terminal native work requires settled follow-on inventory")
+            if next_kind == "collect" and ((eligibility or {}).get("state") != "verified"
+                                            or (quiescence or {}).get("state") != "settled"):
+                raise ValueError("Continuum collection requires a verified source observation")
+            if result is not None:
+                if ((eligibility or {}).get("state") != "verified" or result.get("result_eligibility") != eligibility
+                        or result.get("work_quiescence") != quiescence):
+                    raise ValueError("Continuum result differs from current source eligibility")
+                require_result_eligibility(run, result, now=now)
+            elif state in {"succeeded", "partial"} and not (
+                    state == run.state and observation is None and provider_state is None and next_kind is None
+                    and native_job_ref is None and attempt_status is None):
+                raise ValueError("Continuum success requires an eligible result")
         finished = await session.execute(update(Work).where(
             Work.tenant_id == claim.tenant_id, Work.work_id == claim.work_id,
             Work.generation == claim.generation, Work.fence == claim.fence,
@@ -175,6 +208,12 @@ async def finish_work(sessions, claim, *, state, provider_state=None, next_kind=
                 monitoring["state"] = "recovery_pending"
             elif state in {"succeeded", "partial", "failed", "cancelled", "expired", "blocked", "outcome_unknown"} and poll_error is None:
                 monitoring["state"] = "finished"
+            if eligibility is not None:
+                monitoring[FIELD] = eligibility
+            if quiescence is not None:
+                monitoring[WORK_FIELD] = quiescence
+            if is_continuum(run) and eligibility is not None:
+                monitoring["latest_observation"] = observation
             values["monitoring"] = monitoring
         if provider_state is not None:
             if provider_state not in {"not_started", "running", "stopped", "completed", "failed", "unknown"}:
@@ -199,11 +238,14 @@ async def finish_work(sessions, claim, *, state, provider_state=None, next_kind=
             await session.rollback()
             return None
         if attempt_status is not None:
+            attempt_values = {"status": attempt_status}
+            if native_job_ref is not None or not is_continuum(run):
+                attempt_values["native_job_ref"] = native_job_ref
             changed_attempt = await session.execute(update(WorkerAttempt).where(
                 WorkerAttempt.tenant_id == claim.tenant_id,
                 WorkerAttempt.run_id == claim.run_id,
                 WorkerAttempt.attempt_id == attempt_id,
-            ).values(status=attempt_status, native_job_ref=native_job_ref),
+            ).values(**attempt_values),
                 execution_options={"synchronize_session": False})
             if changed_attempt.rowcount != 1:
                 await session.rollback()

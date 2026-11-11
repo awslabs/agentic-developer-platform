@@ -462,8 +462,28 @@ def schemas():
     definitions["MonitoringError"]["anyOf"] = [{"required": ["code"]}, {"required": ["message"]}]
     definitions["PhaseObservation"] = obj({"name": text(128), "native_status": text(128), "provider_updated_at": ref("Instant")}, optional=("native_status", "provider_updated_at"))
     definitions["TaskSummary"] = obj({key: {"type": "integer", "minimum": 0} for key in ("running", "completed", "failed", "stopped", "unknown")})
+    definitions["ContinuumResultEligibility"] = obj({
+        "state": enum("verified", "rejected", "unknown"),
+        "code": enum("continuum_source_verified", "continuum_context_unselected", "continuum_archive_unverified", "continuum_source_readback_unavailable"),
+        "observed_at": ref("Instant"), "native_job_ref": ref("RecordRef"), "manifest_sha256": ref("Hash"),
+    })
     definitions["ProviderObservation"] = obj({"observed_at": ref("Instant"), "native_job_ref": ref("RecordRef"), "native_status": text(128), "outcome": enum("running", "completed", "failed", "stopped", "unknown"), "provider_updated_at": ref("Instant"), "execution_started_at": ref("Instant"), "execution_ended_at": ref("Instant"), "phases": array(ref("PhaseObservation"), 20), "tasks": ref("TaskSummary"), "progress_coverage": enum("complete", "partial", "unavailable"), "progress_fingerprint": ref("Hash"), "error": ref("MonitoringError"), "details_ref": ref("ArtifactRef")}, optional=("native_status", "provider_updated_at", "execution_started_at", "execution_ended_at", "phases", "tasks", "progress_fingerprint", "error", "details_ref"))
     definitions["RunMonitoring"] = obj({"state": enum("not_started", "current", "overdue", "degraded", "finished", "recovery_pending"), "progress_state": enum("unknown", "observed", "suspected_stalled"), "poll_attempts": {"type": "integer", "minimum": 0}, "consecutive_poll_errors": {"type": "integer", "minimum": 0}, "last_poll_attempt_at": ref("Instant"), "last_successful_poll_at": ref("Instant"), "last_progress_at": ref("Instant"), "next_poll_at": ref("Instant"), "last_poll_error": ref("MonitoringError"), "latest_observation": ref("ProviderObservation")}, optional=("last_poll_attempt_at", "last_successful_poll_at", "last_progress_at", "next_poll_at", "last_poll_error", "latest_observation"))
+    definitions["ProviderObservation"]["properties"]["result_eligibility"] = ref("ContinuumResultEligibility")
+    definitions["RunMonitoring"]["properties"]["continuum_result_eligibility"] = ref("ContinuumResultEligibility")
+    definitions["ContinuumWorkQuiescence"] = obj({
+        "state": enum("settled", "pending", "unknown"),
+        "code": enum("continuum_work_settled", "continuum_work_pending", "continuum_work_scope_pending",
+                     "continuum_work_readback_unavailable", "continuum_work_inventory_unverified"),
+        "observed_at": ref("Instant"), "native_job_ref": ref("RecordRef"), "manifest_sha256": ref("Hash"),
+        "scan_status": text(128), "inventory_complete": {"type": "boolean"},
+        "finding_counts": {"anyOf": [obj({state: {"type": "integer", "minimum": 0} for state in
+                                        ("SUBMITTED", "VALIDATING", "CONFIRMED", "DISCARDED")}), {"type": "null"}]},
+        "issue_counts": {"anyOf": [obj({state: {"type": "integer", "minimum": 0} for state in
+                                      ("CREATED", "IN_PROGRESS", "COMPLETED", "FAILED")}), {"type": "null"}]},
+    })
+    definitions["ProviderObservation"]["properties"]["work_quiescence"] = ref("ContinuumWorkQuiescence")
+    definitions["RunMonitoring"]["properties"]["continuum_work_quiescence"] = ref("ContinuumWorkQuiescence")
     definitions["Run"]["properties"]["monitoring"] = ref("RunMonitoring")
     definitions["RunMonitoring"]["properties"]["manual_recovery_attempts"] = {"type": "integer", "minimum": 0}
     definitions["RunMonitoring"]["properties"]["progress_baseline_at"] = ref("Instant")

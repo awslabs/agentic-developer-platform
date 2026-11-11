@@ -32,6 +32,9 @@ def _findings_bytes(findings):
 
 
 def normalize_result(run, result_id, version, collected, now):
+    from l5_services.continuum_eligibility import require_result_eligibility
+
+    require_result_eligibility(run, collected, now=now)
     if run.service_id == "devops" and run.input.get("capability") == "investigation":
         from l5_services.devops.results import normalize_investigation_result
 

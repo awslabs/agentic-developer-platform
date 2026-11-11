@@ -46,17 +46,28 @@ def test_broker_grants_stay_finite_and_fit_sts(operation):
     assert len(encoded) <= 2048
     statements = json.loads(encoded)["Statement"]
     actions = {action for row in statements for action in row["Action"]}
-    assert ("continuum:CreateCodeScan" in actions) == (operation == "submit")
+    assert "continuum:CreateCodeScan" not in actions
+    assert "continuum:ListCodeScans" in actions
+    assert ("continuum:ListCodeFindings" in actions) == (operation in {"poll", "collect", "cancel"})
+    assert ("continuum:ListCodeIssues" in actions) == (operation in {"poll", "collect", "cancel"})
+    assert ("continuum:GetCodeFinding" in actions) == (operation == "collect")
+    assert ("continuum:GetCodeIssue" in actions) == (operation == "collect")
+    assert ("continuum:CreateEnvironment" in actions) == (operation == "submit")
     assert ("s3:PutObject" in actions) == (operation == "submit")
     assert not any(
         "Delete" in value or value.startswith("iam:") or "*" in value
         for value in actions
     )
     assert all("DateLessThan" in row["Condition"] for row in statements)
-    if operation == "collect":
+    if operation in {"collect", "poll", "cancel"}:
         assert all(
-            "e" * 64 in resource for row in statements for resource in row["Resource"]
+            "e" * 64 in resource for row in statements if any(action.startswith("continuum:") for action in row["Action"])
+            for resource in row["Resource"]
         )
+    source_rows = [row for row in statements if "s3:GetObject" in row["Action"]]
+    assert len(source_rows) == 1 and source_rows[0]["Resource"].endswith('/' + run.run_id + '/code/source.zip')
+    lists = [row for row in statements if "s3:ListBucket" in row["Action"]]
+    assert len(lists) == 1 and lists[0]["Condition"]["StringEquals"]["s3:prefix"].endswith('/' + run.run_id + '/code/')
 
 
 def test_source_root_guard_and_bucket_readiness():

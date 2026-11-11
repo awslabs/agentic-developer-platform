@@ -20096,6 +20096,12 @@
             "latest_observation": {
               "$ref": "#/$defs/ProviderObservation"
             },
+            "continuum_result_eligibility": {
+              "$ref": "#/$defs/ContinuumResultEligibility"
+            },
+            "continuum_work_quiescence": {
+              "$ref": "#/$defs/ContinuumWorkQuiescence"
+            },
             "manual_recovery_attempts": {
               "type": "integer",
               "minimum": 0
@@ -20109,6 +20115,167 @@
             "progress_state",
             "poll_attempts",
             "consecutive_poll_errors"
+          ]
+        },
+        "ContinuumWorkQuiescence": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "settled",
+                "pending",
+                "unknown"
+              ]
+            },
+            "code": {
+              "type": "string",
+              "enum": [
+                "continuum_work_settled",
+                "continuum_work_pending",
+                "continuum_work_scope_pending",
+                "continuum_work_readback_unavailable",
+                "continuum_work_inventory_unverified"
+              ]
+            },
+            "observed_at": {
+              "$ref": "#/$defs/Instant"
+            },
+            "native_job_ref": {
+              "$ref": "#/$defs/RecordRef"
+            },
+            "manifest_sha256": {
+              "$ref": "#/$defs/Hash"
+            },
+            "scan_status": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "inventory_complete": {
+              "type": "boolean"
+            },
+            "finding_counts": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "SUBMITTED": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "VALIDATING": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "CONFIRMED": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "DISCARDED": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "SUBMITTED",
+                    "VALIDATING",
+                    "CONFIRMED",
+                    "DISCARDED"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "issue_counts": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "CREATED": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "IN_PROGRESS": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "COMPLETED": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "FAILED": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "CREATED",
+                    "IN_PROGRESS",
+                    "COMPLETED",
+                    "FAILED"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "state",
+            "code",
+            "observed_at",
+            "native_job_ref",
+            "manifest_sha256",
+            "scan_status",
+            "inventory_complete",
+            "finding_counts",
+            "issue_counts"
+          ]
+        },
+        "ContinuumResultEligibility": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "verified",
+                "rejected",
+                "unknown"
+              ]
+            },
+            "code": {
+              "type": "string",
+              "enum": [
+                "continuum_source_verified",
+                "continuum_context_unselected",
+                "continuum_archive_unverified",
+                "continuum_source_readback_unavailable"
+              ]
+            },
+            "observed_at": {
+              "$ref": "#/$defs/Instant"
+            },
+            "native_job_ref": {
+              "$ref": "#/$defs/RecordRef"
+            },
+            "manifest_sha256": {
+              "$ref": "#/$defs/Hash"
+            }
+          },
+          "required": [
+            "state",
+            "code",
+            "observed_at",
+            "native_job_ref",
+            "manifest_sha256"
           ]
         },
         "ProviderObservation": {
@@ -20171,6 +20338,12 @@
             },
             "details_ref": {
               "$ref": "#/$defs/ArtifactRef"
+            },
+            "result_eligibility": {
+              "$ref": "#/$defs/ContinuumResultEligibility"
+            },
+            "work_quiescence": {
+              "$ref": "#/$defs/ContinuumWorkQuiescence"
             }
           },
           "required": [
@@ -22771,6 +22944,12 @@
             "latest_observation": {
               "$ref": "#/$defs/ProviderObservation"
             },
+            "continuum_result_eligibility": {
+              "$ref": "#/$defs/ContinuumResultEligibility"
+            },
+            "continuum_work_quiescence": {
+              "$ref": "#/$defs/ContinuumWorkQuiescence"
+            },
             "manual_recovery_attempts": {
               "type": "integer",
               "minimum": 0
@@ -22784,6 +22963,167 @@
             "progress_state",
             "poll_attempts",
             "consecutive_poll_errors"
+          ]
+        },
+        "ContinuumWorkQuiescence": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "settled",
+                "pending",
+                "unknown"
+              ]
+            },
+            "code": {
+              "type": "string",
+              "enum": [
+                "continuum_work_settled",
+                "continuum_work_pending",
+                "continuum_work_scope_pending",
+                "continuum_work_readback_unavailable",
+                "continuum_work_inventory_unverified"
+              ]
+            },
+            "observed_at": {
+              "$ref": "#/$defs/Instant"
+            },
+            "native_job_ref": {
+              "$ref": "#/$defs/RecordRef"
+            },
+            "manifest_sha256": {
+              "$ref": "#/$defs/Hash"
+            },
+            "scan_status": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "inventory_complete": {
+              "type": "boolean"
+            },
+            "finding_counts": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "SUBMITTED": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "VALIDATING": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "CONFIRMED": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "DISCARDED": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "SUBMITTED",
+                    "VALIDATING",
+                    "CONFIRMED",
+                    "DISCARDED"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "issue_counts": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "CREATED": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "IN_PROGRESS": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "COMPLETED": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "FAILED": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "CREATED",
+                    "IN_PROGRESS",
+                    "COMPLETED",
+                    "FAILED"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "state",
+            "code",
+            "observed_at",
+            "native_job_ref",
+            "manifest_sha256",
+            "scan_status",
+            "inventory_complete",
+            "finding_counts",
+            "issue_counts"
+          ]
+        },
+        "ContinuumResultEligibility": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "verified",
+                "rejected",
+                "unknown"
+              ]
+            },
+            "code": {
+              "type": "string",
+              "enum": [
+                "continuum_source_verified",
+                "continuum_context_unselected",
+                "continuum_archive_unverified",
+                "continuum_source_readback_unavailable"
+              ]
+            },
+            "observed_at": {
+              "$ref": "#/$defs/Instant"
+            },
+            "native_job_ref": {
+              "$ref": "#/$defs/RecordRef"
+            },
+            "manifest_sha256": {
+              "$ref": "#/$defs/Hash"
+            }
+          },
+          "required": [
+            "state",
+            "code",
+            "observed_at",
+            "native_job_ref",
+            "manifest_sha256"
           ]
         },
         "ProviderObservation": {
@@ -22846,6 +23186,12 @@
             },
             "details_ref": {
               "$ref": "#/$defs/ArtifactRef"
+            },
+            "result_eligibility": {
+              "$ref": "#/$defs/ContinuumResultEligibility"
+            },
+            "work_quiescence": {
+              "$ref": "#/$defs/ContinuumWorkQuiescence"
             }
           },
           "required": [
@@ -25421,6 +25767,12 @@
             "latest_observation": {
               "$ref": "#/$defs/ProviderObservation"
             },
+            "continuum_result_eligibility": {
+              "$ref": "#/$defs/ContinuumResultEligibility"
+            },
+            "continuum_work_quiescence": {
+              "$ref": "#/$defs/ContinuumWorkQuiescence"
+            },
             "manual_recovery_attempts": {
               "type": "integer",
               "minimum": 0
@@ -25434,6 +25786,167 @@
             "progress_state",
             "poll_attempts",
             "consecutive_poll_errors"
+          ]
+        },
+        "ContinuumWorkQuiescence": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "settled",
+                "pending",
+                "unknown"
+              ]
+            },
+            "code": {
+              "type": "string",
+              "enum": [
+                "continuum_work_settled",
+                "continuum_work_pending",
+                "continuum_work_scope_pending",
+                "continuum_work_readback_unavailable",
+                "continuum_work_inventory_unverified"
+              ]
+            },
+            "observed_at": {
+              "$ref": "#/$defs/Instant"
+            },
+            "native_job_ref": {
+              "$ref": "#/$defs/RecordRef"
+            },
+            "manifest_sha256": {
+              "$ref": "#/$defs/Hash"
+            },
+            "scan_status": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "inventory_complete": {
+              "type": "boolean"
+            },
+            "finding_counts": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "SUBMITTED": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "VALIDATING": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "CONFIRMED": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "DISCARDED": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "SUBMITTED",
+                    "VALIDATING",
+                    "CONFIRMED",
+                    "DISCARDED"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "issue_counts": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "CREATED": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "IN_PROGRESS": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "COMPLETED": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "FAILED": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "CREATED",
+                    "IN_PROGRESS",
+                    "COMPLETED",
+                    "FAILED"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "state",
+            "code",
+            "observed_at",
+            "native_job_ref",
+            "manifest_sha256",
+            "scan_status",
+            "inventory_complete",
+            "finding_counts",
+            "issue_counts"
+          ]
+        },
+        "ContinuumResultEligibility": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "verified",
+                "rejected",
+                "unknown"
+              ]
+            },
+            "code": {
+              "type": "string",
+              "enum": [
+                "continuum_source_verified",
+                "continuum_context_unselected",
+                "continuum_archive_unverified",
+                "continuum_source_readback_unavailable"
+              ]
+            },
+            "observed_at": {
+              "$ref": "#/$defs/Instant"
+            },
+            "native_job_ref": {
+              "$ref": "#/$defs/RecordRef"
+            },
+            "manifest_sha256": {
+              "$ref": "#/$defs/Hash"
+            }
+          },
+          "required": [
+            "state",
+            "code",
+            "observed_at",
+            "native_job_ref",
+            "manifest_sha256"
           ]
         },
         "ProviderObservation": {
@@ -25496,6 +26009,12 @@
             },
             "details_ref": {
               "$ref": "#/$defs/ArtifactRef"
+            },
+            "result_eligibility": {
+              "$ref": "#/$defs/ContinuumResultEligibility"
+            },
+            "work_quiescence": {
+              "$ref": "#/$defs/ContinuumWorkQuiescence"
             }
           },
           "required": [
@@ -28097,6 +28616,12 @@
             "latest_observation": {
               "$ref": "#/$defs/ProviderObservation"
             },
+            "continuum_result_eligibility": {
+              "$ref": "#/$defs/ContinuumResultEligibility"
+            },
+            "continuum_work_quiescence": {
+              "$ref": "#/$defs/ContinuumWorkQuiescence"
+            },
             "manual_recovery_attempts": {
               "type": "integer",
               "minimum": 0
@@ -28110,6 +28635,167 @@
             "progress_state",
             "poll_attempts",
             "consecutive_poll_errors"
+          ]
+        },
+        "ContinuumWorkQuiescence": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "settled",
+                "pending",
+                "unknown"
+              ]
+            },
+            "code": {
+              "type": "string",
+              "enum": [
+                "continuum_work_settled",
+                "continuum_work_pending",
+                "continuum_work_scope_pending",
+                "continuum_work_readback_unavailable",
+                "continuum_work_inventory_unverified"
+              ]
+            },
+            "observed_at": {
+              "$ref": "#/$defs/Instant"
+            },
+            "native_job_ref": {
+              "$ref": "#/$defs/RecordRef"
+            },
+            "manifest_sha256": {
+              "$ref": "#/$defs/Hash"
+            },
+            "scan_status": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "inventory_complete": {
+              "type": "boolean"
+            },
+            "finding_counts": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "SUBMITTED": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "VALIDATING": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "CONFIRMED": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "DISCARDED": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "SUBMITTED",
+                    "VALIDATING",
+                    "CONFIRMED",
+                    "DISCARDED"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "issue_counts": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "CREATED": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "IN_PROGRESS": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "COMPLETED": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "FAILED": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "CREATED",
+                    "IN_PROGRESS",
+                    "COMPLETED",
+                    "FAILED"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "state",
+            "code",
+            "observed_at",
+            "native_job_ref",
+            "manifest_sha256",
+            "scan_status",
+            "inventory_complete",
+            "finding_counts",
+            "issue_counts"
+          ]
+        },
+        "ContinuumResultEligibility": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "verified",
+                "rejected",
+                "unknown"
+              ]
+            },
+            "code": {
+              "type": "string",
+              "enum": [
+                "continuum_source_verified",
+                "continuum_context_unselected",
+                "continuum_archive_unverified",
+                "continuum_source_readback_unavailable"
+              ]
+            },
+            "observed_at": {
+              "$ref": "#/$defs/Instant"
+            },
+            "native_job_ref": {
+              "$ref": "#/$defs/RecordRef"
+            },
+            "manifest_sha256": {
+              "$ref": "#/$defs/Hash"
+            }
+          },
+          "required": [
+            "state",
+            "code",
+            "observed_at",
+            "native_job_ref",
+            "manifest_sha256"
           ]
         },
         "ProviderObservation": {
@@ -28172,6 +28858,12 @@
             },
             "details_ref": {
               "$ref": "#/$defs/ArtifactRef"
+            },
+            "result_eligibility": {
+              "$ref": "#/$defs/ContinuumResultEligibility"
+            },
+            "work_quiescence": {
+              "$ref": "#/$defs/ContinuumWorkQuiescence"
             }
           },
           "required": [
@@ -30773,6 +31465,12 @@
             "latest_observation": {
               "$ref": "#/$defs/ProviderObservation"
             },
+            "continuum_result_eligibility": {
+              "$ref": "#/$defs/ContinuumResultEligibility"
+            },
+            "continuum_work_quiescence": {
+              "$ref": "#/$defs/ContinuumWorkQuiescence"
+            },
             "manual_recovery_attempts": {
               "type": "integer",
               "minimum": 0
@@ -30786,6 +31484,167 @@
             "progress_state",
             "poll_attempts",
             "consecutive_poll_errors"
+          ]
+        },
+        "ContinuumWorkQuiescence": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "settled",
+                "pending",
+                "unknown"
+              ]
+            },
+            "code": {
+              "type": "string",
+              "enum": [
+                "continuum_work_settled",
+                "continuum_work_pending",
+                "continuum_work_scope_pending",
+                "continuum_work_readback_unavailable",
+                "continuum_work_inventory_unverified"
+              ]
+            },
+            "observed_at": {
+              "$ref": "#/$defs/Instant"
+            },
+            "native_job_ref": {
+              "$ref": "#/$defs/RecordRef"
+            },
+            "manifest_sha256": {
+              "$ref": "#/$defs/Hash"
+            },
+            "scan_status": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "inventory_complete": {
+              "type": "boolean"
+            },
+            "finding_counts": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "SUBMITTED": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "VALIDATING": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "CONFIRMED": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "DISCARDED": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "SUBMITTED",
+                    "VALIDATING",
+                    "CONFIRMED",
+                    "DISCARDED"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "issue_counts": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "CREATED": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "IN_PROGRESS": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "COMPLETED": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "FAILED": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "CREATED",
+                    "IN_PROGRESS",
+                    "COMPLETED",
+                    "FAILED"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "state",
+            "code",
+            "observed_at",
+            "native_job_ref",
+            "manifest_sha256",
+            "scan_status",
+            "inventory_complete",
+            "finding_counts",
+            "issue_counts"
+          ]
+        },
+        "ContinuumResultEligibility": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "verified",
+                "rejected",
+                "unknown"
+              ]
+            },
+            "code": {
+              "type": "string",
+              "enum": [
+                "continuum_source_verified",
+                "continuum_context_unselected",
+                "continuum_archive_unverified",
+                "continuum_source_readback_unavailable"
+              ]
+            },
+            "observed_at": {
+              "$ref": "#/$defs/Instant"
+            },
+            "native_job_ref": {
+              "$ref": "#/$defs/RecordRef"
+            },
+            "manifest_sha256": {
+              "$ref": "#/$defs/Hash"
+            }
+          },
+          "required": [
+            "state",
+            "code",
+            "observed_at",
+            "native_job_ref",
+            "manifest_sha256"
           ]
         },
         "ProviderObservation": {
@@ -30848,6 +31707,12 @@
             },
             "details_ref": {
               "$ref": "#/$defs/ArtifactRef"
+            },
+            "result_eligibility": {
+              "$ref": "#/$defs/ContinuumResultEligibility"
+            },
+            "work_quiescence": {
+              "$ref": "#/$defs/ContinuumWorkQuiescence"
             }
           },
           "required": [
@@ -33449,6 +34314,12 @@
             "latest_observation": {
               "$ref": "#/$defs/ProviderObservation"
             },
+            "continuum_result_eligibility": {
+              "$ref": "#/$defs/ContinuumResultEligibility"
+            },
+            "continuum_work_quiescence": {
+              "$ref": "#/$defs/ContinuumWorkQuiescence"
+            },
             "manual_recovery_attempts": {
               "type": "integer",
               "minimum": 0
@@ -33462,6 +34333,167 @@
             "progress_state",
             "poll_attempts",
             "consecutive_poll_errors"
+          ]
+        },
+        "ContinuumWorkQuiescence": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "settled",
+                "pending",
+                "unknown"
+              ]
+            },
+            "code": {
+              "type": "string",
+              "enum": [
+                "continuum_work_settled",
+                "continuum_work_pending",
+                "continuum_work_scope_pending",
+                "continuum_work_readback_unavailable",
+                "continuum_work_inventory_unverified"
+              ]
+            },
+            "observed_at": {
+              "$ref": "#/$defs/Instant"
+            },
+            "native_job_ref": {
+              "$ref": "#/$defs/RecordRef"
+            },
+            "manifest_sha256": {
+              "$ref": "#/$defs/Hash"
+            },
+            "scan_status": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "inventory_complete": {
+              "type": "boolean"
+            },
+            "finding_counts": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "SUBMITTED": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "VALIDATING": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "CONFIRMED": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "DISCARDED": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "SUBMITTED",
+                    "VALIDATING",
+                    "CONFIRMED",
+                    "DISCARDED"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "issue_counts": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "CREATED": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "IN_PROGRESS": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "COMPLETED": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "FAILED": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "CREATED",
+                    "IN_PROGRESS",
+                    "COMPLETED",
+                    "FAILED"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "state",
+            "code",
+            "observed_at",
+            "native_job_ref",
+            "manifest_sha256",
+            "scan_status",
+            "inventory_complete",
+            "finding_counts",
+            "issue_counts"
+          ]
+        },
+        "ContinuumResultEligibility": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "verified",
+                "rejected",
+                "unknown"
+              ]
+            },
+            "code": {
+              "type": "string",
+              "enum": [
+                "continuum_source_verified",
+                "continuum_context_unselected",
+                "continuum_archive_unverified",
+                "continuum_source_readback_unavailable"
+              ]
+            },
+            "observed_at": {
+              "$ref": "#/$defs/Instant"
+            },
+            "native_job_ref": {
+              "$ref": "#/$defs/RecordRef"
+            },
+            "manifest_sha256": {
+              "$ref": "#/$defs/Hash"
+            }
+          },
+          "required": [
+            "state",
+            "code",
+            "observed_at",
+            "native_job_ref",
+            "manifest_sha256"
           ]
         },
         "ProviderObservation": {
@@ -33524,6 +34556,12 @@
             },
             "details_ref": {
               "$ref": "#/$defs/ArtifactRef"
+            },
+            "result_eligibility": {
+              "$ref": "#/$defs/ContinuumResultEligibility"
+            },
+            "work_quiescence": {
+              "$ref": "#/$defs/ContinuumWorkQuiescence"
             }
           },
           "required": [

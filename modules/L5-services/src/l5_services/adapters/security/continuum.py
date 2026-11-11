@@ -1,8 +1,8 @@
 """Continuum scans of one sealed Product revision, with reviewable patch evidence.
 
 Native scan success and patch delivery never establish that source code was fixed.
-The durable worker calls submit once; reconciliation performs reads only because
-CreateCodeScan's client token is not atomic after partial provider failures.
+Creating an environment starts its initial scan, including with PT0H. The durable
+worker creates once and reconciles using reads; it never requests a second scan.
 """
 
 import asyncio
@@ -15,7 +15,10 @@ from botocore.exceptions import BotoCoreError, ClientError
 from botocore.config import Config
 
 from l5_services.adapters.protocol import AdapterOutcome
-from l5_services.adapters.security.code_review import _pages, _stage_archive, source_location_path
+from l5_services.adapters.security.code_review import _pages, _stage_archive, _verify_staged_archive, source_location_path
+from l5_services.continuum_eligibility import (
+    FIELD, FINDING_STATES, ISSUE_STATES, manifest_digest, merge_eligibility, require_result_eligibility,
+)
 from l5_services.source_archive import verify_review_selection
 from l5_services.source_manifest import SourceIntegrityError, verify_archive_file
 
@@ -27,6 +30,14 @@ DEFINITIVE_ERRORS = {"AccessDeniedException", "ValidationException", "ResourceNo
 
 def json_value(value):
     return json.loads(json.dumps(value, default=lambda item: item.isoformat() if isinstance(item, datetime) else None))
+
+
+def inventory_signature(findings, issues):
+    """Ephemeral identity/status comparison; never retain finding descriptions."""
+    def rows(items, fields):
+        return sorted(json.dumps({field: item.get(field) for field in fields}, sort_keys=True) for item in items)
+    return (rows(findings, ("findingId", "findingArn", "environmentId", "scanRunId", "status", "createdIssueId", "duplicateOfIssueId")),
+            rows(issues, ("issueId", "issueArn", "status")))
 
 
 def source_prefix(run):
@@ -41,9 +52,10 @@ def environment_configuration(run):
     selected = run.admission["continuum"]
     return {"codeConfiguration": {
         "sourceConfiguration": {"s3Sources": [{"integrationId": selected["integration_ref"]["record_id"],
-                                               "codePrefix": source_prefix(run)}]},
-        # AWS defaults to P1D. Each ADP run authorizes only its explicit scan;
-        # the native environment must never schedule later paid scans itself.
+                                               "codePrefix": source_prefix(run),
+                                               "contextPrefix": source_prefix(run) + ".adp-empty-context/"}]},
+        # Creation starts one scan even with PT0H. Disable all later recurrence;
+        # never follow creation with CreateCodeScan (a second billable scan).
         "environmentConfiguration": {"patchCreationPolicy": "ENABLED", "scanFrequency": "PT0H"},
     }}
 
@@ -85,8 +97,8 @@ class ContinuumAdapter:
                 or run.admission["continuum"]["integration_ref"]["source_connection_id"]
                 != run.admission["connection_ref"]["source_connection_id"]):
             raise SourceIntegrityError("Continuum scan does not match sealed Product source")
-        # CreateCodeScan's token is not atomic. The durable worker owns retries;
-        # SDK transport retries must never replay a native mutation underneath it.
+        # CreateEnvironment has no idempotency token. Only the durable worker
+        # may create; transport retries and reconciliation must remain read-only.
         return provider.client("continuum", config=Config(retries={"total_max_attempts": 1}))
 
     @staticmethod
@@ -107,17 +119,165 @@ class ContinuumAdapter:
         native = client.get_environment(environmentId=environment_id)
         expected = environment_configuration(run)["codeConfiguration"]
         actual = (native.get("configuration") or {}).get("codeConfiguration") or {}
+        sources = actual.get("sourceConfiguration") or {}
+        selected = expected["sourceConfiguration"]["s3Sources"][0]
+        actual_sources = sources.get("s3Sources")
         if (native.get("environmentId") != environment_id or native.get("name") != f"adp-{run.run_id}"
                 or native.get("environmentArn") != f"arn:aws:continuum:{run.admission['provider_identity']['region']}:{run.admission['provider_identity']['account_id']}:environments/{environment_id}"
-                or native.get("status") != "ACTIVE" or actual.get("sourceConfiguration") != expected["sourceConfiguration"]
+                or native.get("status") != "ACTIVE" or set(sources) != {"s3Sources"}
+                or not isinstance(actual_sources, list) or len(actual_sources) != 1
+                or set(actual_sources[0]) - {"integrationId", "codePrefix", "contextPrefix"}
+                or any(actual_sources[0].get(field) != selected[field] for field in ("integrationId", "codePrefix"))
                 or actual.get("environmentConfiguration") != expected["environmentConfiguration"]
                 or actual.get("collectorDetails")):
             raise SourceIntegrityError("Continuum environment no longer matches sealed run")
         return native
 
+    @staticmethod
+    def _source(run, provider):
+        """The exact code prefix contains only the sealed archive and no context."""
+        s3 = provider.client("s3")
+        bucket, key = run.admission["continuum"]["source_bucket"], source_prefix(run) + "source.zip"
+        owner = run.admission["provider_identity"]["account_id"]
+
+        class OwnedBucket:
+            def __getattr__(self, name):
+                method = getattr(s3, name)
+                return lambda **kwargs: method(**kwargs, ExpectedBucketOwner=owner)
+
+        def verify_prefix():
+            objects = s3.list_objects_v2(Bucket=bucket, Prefix=source_prefix(run), MaxKeys=2, ExpectedBucketOwner=owner)
+            if objects.get("IsTruncated") or [item.get("Key") for item in objects.get("Contents", [])] != [key]:
+                raise SourceIntegrityError("Continuum source or context contains unselected objects")
+
+        verify_prefix()
+        _verify_staged_archive(OwnedBucket(), bucket, key, run.manifest["archive"])
+        verify_prefix()
+
+    async def _initial_scan(self, client, run, provider, environment_id, *, started_at=None):
+        native = await asyncio.to_thread(self._environment, client, run, environment_id)
+        created = native.get("createdAt")
+        admitted = datetime.fromisoformat(run.admission["admitted_at"].replace("Z", "+00:00"))
+        deadline = run.deadline_at.replace(tzinfo=run.deadline_at.tzinfo or UTC)
+        observed_until = min(deadline, self.clock())
+        if (not isinstance(created, datetime) or created.tzinfo is None
+                or not admitted <= created <= observed_until
+                or native.get("updatedAt") != created
+                or started_at is not None and created < started_at):
+            raise SourceIntegrityError("Continuum environment creation or mutation history unverified")
+        scans = await asyncio.to_thread(lambda: list(_pages(client.list_code_scans, "scans", environmentId=environment_id, maxResults=100)))
+        if len(scans) != 1:
+            return None
+        initial = scans[0]
+        latest = (native.get("configuration", {}).get("codeConfiguration", {}).get("latestScan"))
+        if latest is not None and any(latest.get(field) != initial.get(field)
+                                      for field in ("scanRunId", "origin", "createdAt")):
+            return None
+        scan_time = initial.get("createdAt")
+        if (initial.get("origin") != "SCHEDULED" or not initial.get("scanRunId")
+                or not isinstance(scan_time, datetime) or scan_time.tzinfo is None
+                or not created <= scan_time <= min(deadline, self.clock())):
+            return None
+        scan = (await asyncio.to_thread(client.get_code_scan, environmentId=environment_id,
+                                       scanRunId=initial["scanRunId"])).get("scan") or {}
+        if any(scan.get(field) != initial.get(field) for field in ("scanRunId", "origin", "createdAt")):
+            return None
+        return scan, native
+
+    async def _work_quiescence(self, run, provider, native, scan, *, scoped=False):
+        status = scan.get("status") if isinstance(scan.get("status"), str) else "UNKNOWN"
+        work = {"native_job_ref": native, "manifest_sha256": manifest_digest(run),
+                "scan_status": status, "inventory_complete": False, "finding_counts": None, "issue_counts": None,
+                "state": "pending", "code": "continuum_work_pending"}
+        if status in {"SUCCEEDED", "FAILED"}:
+            work.update(state="unknown", code="continuum_work_scope_pending")
+            # Submit/reconcile credentials can see wildcard environment metadata.
+            # Read finding/issue summaries only on a later exact-env scoped claim.
+            if scoped and run.native_job_ref == native:
+                try:
+                    client, environment_id = self._selection(run, provider), native["record_revision"]
+                    findings = await asyncio.to_thread(lambda: list(_pages(client.list_code_findings, "items", environmentId=environment_id, maxResults=100)))
+                    issues = await asyncio.to_thread(lambda: list(_pages(client.list_code_issues, "items", environmentId=environment_id, maxResults=100)))
+                    prefix = f"arn:aws:continuum:{provider.region}:{provider.account_id}:environments/{environment_id}"
+                    finding_ids, issue_ids, linked = set(), set(), set()
+                    finding_counts, issue_counts = dict.fromkeys(FINDING_STATES, 0), dict.fromkeys(ISSUE_STATES, 0)
+                    for item in findings:
+                        finding_id = item.get("findingId") if isinstance(item, dict) else None
+                        if (not isinstance(finding_id, str) or not re.fullmatch(r"[a-z0-9]{1,64}", finding_id)
+                                or finding_id in finding_ids or item.get("environmentId") != environment_id
+                                or item.get("scanRunId") != native["record_id"]
+                                or item.get("findingArn") != f"{prefix}/code-findings/{finding_id}"
+                                or item.get("status") not in FINDING_STATES):
+                            raise ValueError("unverified finding inventory")
+                        finding_ids.add(finding_id)
+                        finding_counts[item["status"]] += 1
+                        for field in ("createdIssueId", "duplicateOfIssueId"):
+                            if item.get(field) is not None:
+                                if not isinstance(item[field], str) or not re.fullmatch(r"[a-z0-9]{1,64}", item[field]):
+                                    raise ValueError("unverified linked issue")
+                                linked.add(item[field])
+                    for item in issues:
+                        issue_id = item.get("issueId") if isinstance(item, dict) else None
+                        if (not isinstance(issue_id, str) or not re.fullmatch(r"[a-z0-9]{1,64}", issue_id)
+                                or issue_id in issue_ids or item.get("issueArn") != f"{prefix}/code-issues/{issue_id}"
+                                or item.get("status") not in ISSUE_STATES):
+                            raise ValueError("unverified issue inventory")
+                        issue_ids.add(issue_id)
+                        issue_counts[item["status"]] += 1
+                    if linked != issue_ids:
+                        raise ValueError("finding and issue inventories differ")
+                    pending = any(finding_counts[key] for key in {"SUBMITTED", "VALIDATING"}) or any(
+                        issue_counts[key] for key in {"CREATED", "IN_PROGRESS"})
+                    work.update(state="pending" if pending else "settled",
+                                code="continuum_work_pending" if pending else "continuum_work_settled",
+                                inventory_complete=True, finding_counts=finding_counts, issue_counts=issue_counts)
+                except (BotoCoreError, ClientError, ConnectionError, TimeoutError):
+                    work.update(state="unknown", code="continuum_work_readback_unavailable")
+                except (ValueError, TypeError, KeyError):
+                    work.update(state="unknown", code="continuum_work_inventory_unverified")
+        elif status not in {"SUBMITTED", "WAITING_FOR_BUILD", "BUILDING", "WAITING_FOR_SCAN", "SCANNING"}:
+            work.update(state="unknown", code="continuum_work_inventory_unverified")
+        return {**work, "observed_at": self.clock().astimezone(UTC).isoformat().replace("+00:00", "Z")}
+
+    async def _qualified_observation(self, run, provider, native, scan, environment, *, scoped=False):
+        previous = (getattr(run, "monitoring", None) or {}).get(FIELD)
+        state, code = "verified", "continuum_source_verified"
+        if previous is not None and previous.get("state") == "rejected":
+            verdict = merge_eligibility(run, native, previous, now=self.clock())
+        else:
+            source = environment["configuration"]["codeConfiguration"]["sourceConfiguration"]["s3Sources"][0]
+            if source.get("contextPrefix") != source_prefix(run) + ".adp-empty-context/":
+                state, code = "rejected", "continuum_context_unselected"
+            else:
+                try:
+                    await asyncio.to_thread(self._source, run, provider)
+                except SourceIntegrityError:
+                    state, code = "rejected", "continuum_archive_unverified"
+                except (BotoCoreError, ClientError, ConnectionError, TimeoutError):
+                    state, code = "unknown", "continuum_source_readback_unavailable"
+            verdict = merge_eligibility(run, native, {
+                "state": state, "code": code, "observed_at": self.clock().astimezone(UTC).isoformat().replace("+00:00", "Z"),
+                "native_job_ref": native, "manifest_sha256": manifest_digest(run),
+            }, now=self.clock())
+        status = scan.get("status") if isinstance(scan.get("status"), str) else "UNKNOWN"
+        work = await self._work_quiescence(run, provider, native, scan, scoped=scoped)
+        classification = ("completed" if status == "SUCCEEDED" else "failed") if work["state"] == "settled" else (
+            "running" if work["state"] == "pending" else "unknown")
+        return {"native_job_ref": native, "native_status": status,
+                "observed_at": self.clock().astimezone(UTC).isoformat().replace("+00:00", "Z"), "outcome": classification,
+                "progress_coverage": "complete" if work["state"] != "unknown" else "unavailable", "result_eligibility": verdict,
+                "work_quiescence": work,
+                "progress_fingerprint": sha256(json.dumps({k: v for k, v in work.items() if k != "observed_at"}, sort_keys=True).encode()).hexdigest()}
+
+    def _unknown(self, code, native=None):
+        observation = {"code": code}
+        if native is not None:
+            observation.update(native_job_ref=native, outcome="unknown", observed_at=self.clock().astimezone(UTC).isoformat().replace("+00:00", "Z"))
+        return AdapterOutcome("unknown", observation=observation)
+
     async def submit(self, run, manifest, attempt, provider):
         client = self._selection(run, provider)
-        token = self._attempt(run, attempt)
+        self._attempt(run, attempt)
         if manifest != run.manifest:
             raise SourceIntegrityError("Continuum archive differs from the sealed manifest")
         await asyncio.to_thread(verify_integration, client, run.admission["continuum"],
@@ -150,19 +310,20 @@ class ContinuumAdapter:
         environment_id = created.get("environmentId")
         if not environment_id:
             return AdapterOutcome("unknown")
-        # From here every failure is an uncertain multi-step submission. Never
-        # claim no effect after environment creation or replay CreateCodeScan.
+        # AWS starts the initial scan during creation, even with Manual only.
+        # Read until that unique scan is visible; never request another scan.
         try:
-            await asyncio.to_thread(self._environment, client, run, environment_id)
-            response = await asyncio.to_thread(client.create_code_scan, environmentId=environment_id, clientToken=token)
-            scan_id = (response.get("scan") or {}).get("scanRunId")
-            if not scan_id:
-                return AdapterOutcome("unknown")
-            native = self._reference(run, environment_id, scan_id)
-            observed = await self.observe(run, native, attempt, provider)
-            return AdapterOutcome("accepted", native_job_ref=native) if observed.classification != "unknown" else AdapterOutcome("unknown")
-        except (BotoCoreError, ClientError, ConnectionError, TimeoutError, SourceIntegrityError):
-            return AdapterOutcome("unknown")
+            initial = await self._initial_scan(client, run, provider, environment_id, started_at=attempt.started_at)
+            if initial is None:
+                return self._unknown("continuum_initial_scan_unverified")
+            scan, environment = initial
+            native = self._reference(run, environment_id, scan["scanRunId"])
+            return AdapterOutcome("accepted", native_job_ref=native,
+                                  observation=await self._qualified_observation(run, provider, native, scan, environment))
+        except SourceIntegrityError:
+            return self._unknown("continuum_environment_source_unverified")
+        except (BotoCoreError, ClientError, ConnectionError, TimeoutError):
+            return self._unknown("continuum_initial_scan_readback_unavailable")
 
     async def reconcile_submit(self, run, attempt, provider):
         client = self._selection(run, provider)
@@ -172,40 +333,64 @@ class ContinuumAdapter:
         if len(matches) != 1:
             return AdapterOutcome("unknown")
         environment_id = matches[0]["environmentId"]
-        await asyncio.to_thread(self._environment, client, run, environment_id)
-        scans = await asyncio.to_thread(lambda: list(_pages(client.list_code_scans, "scans", environmentId=environment_id, maxResults=100)))
-        if len(scans) != 1 or scans[0].get("origin") != "MANUAL" or not scans[0].get("scanRunId"):
-            return AdapterOutcome("unknown")
-        return AdapterOutcome("accepted", native_job_ref=self._reference(run, environment_id, scans[0]["scanRunId"]))
+        try:
+            initial = await self._initial_scan(client, run, provider, environment_id, started_at=attempt.started_at)
+            if initial is None:
+                return self._unknown("continuum_initial_scan_unverified")
+            scan, environment = initial
+            native = self._reference(run, environment_id, scan["scanRunId"])
+            return AdapterOutcome("accepted", native_job_ref=native,
+                                  observation=await self._qualified_observation(run, provider, native, scan, environment))
+        except SourceIntegrityError:
+            return self._unknown("continuum_environment_source_unverified")
+        except (BotoCoreError, ClientError, ConnectionError, TimeoutError):
+            return self._unknown("continuum_initial_scan_readback_unavailable")
 
     async def observe(self, run, native, attempt, provider):
         client = self._selection(run, provider)
         if native != self._reference(run, native["record_revision"], native["record_id"]):
             raise SourceIntegrityError("Continuum scan belongs to another Product")
-        await asyncio.to_thread(self._environment, client, run, native["record_revision"])
-        scan = (await asyncio.to_thread(client.get_code_scan, environmentId=native["record_revision"], scanRunId=native["record_id"])).get("scan") or {}
-        if scan.get("scanRunId") != native["record_id"] or scan.get("origin") != "MANUAL":
-            return AdapterOutcome("unknown")
-        status = scan.get("status")
-        classification = ("completed" if status == "SUCCEEDED" else "failed" if status == "FAILED" else "running"
-                          if status in {"SUBMITTED", "WAITING_FOR_BUILD", "BUILDING", "WAITING_FOR_SCAN", "SCANNING"} else "unknown")
-        return AdapterOutcome(classification, observation={"native_job_ref": native, "status": status,
-                              "observed_at": self.clock().isoformat(), "outcome": classification,
-                              "failure_stage": scan.get("failureStage"), "progress_coverage": "complete",
-                              "progress_fingerprint": sha256(str(status).encode()).hexdigest()})
+        # Poll/collect receive a WorkClaim, not the original submit attempt.
+        # The persisted native ref was qualified during submit/reconciliation.
+        try:
+            initial = await self._initial_scan(client, run, provider, native["record_revision"])
+        except SourceIntegrityError:
+            return self._unknown("continuum_environment_source_unverified", native)
+        except (BotoCoreError, ClientError, ConnectionError, TimeoutError):
+            return self._unknown("continuum_initial_scan_readback_unavailable", native)
+        if not initial or initial[0]["scanRunId"] != native["record_id"]:
+            return self._unknown("continuum_initial_scan_unverified", native)
+        observation = await self._qualified_observation(run, provider, native, *initial, scoped=True)
+        return AdapterOutcome(observation["outcome"], observation=observation)
+
+    def _inventory_changed(self, observation):
+        work = {**observation["work_quiescence"], "state": "unknown", "code": "continuum_work_inventory_unverified",
+                "inventory_complete": False, "finding_counts": None, "issue_counts": None,
+                "observed_at": self.clock().astimezone(UTC).isoformat().replace("+00:00", "Z")}
+        return AdapterOutcome("unknown", observation={**observation, "outcome": "unknown",
+                                                      "work_quiescence": work, "observed_at": self.clock().astimezone(UTC).isoformat().replace("+00:00", "Z")})
 
     async def collect(self, run, native, attempt, provider):
         observed = await self.observe(run, native, attempt, provider)
         if observed.classification != "completed":
             return observed
+        eligibility = (observed.observation or {}).get("result_eligibility")
+        try:
+            require_result_eligibility(run, {"native_job_ref": native, "result_eligibility": eligibility,
+                                            "work_quiescence": observed.observation["work_quiescence"]}, now=self.clock())
+        except ValueError:
+            return observed
         client, environment_id = self._selection(run, provider), native["record_revision"]
-        summaries = await asyncio.to_thread(lambda: list(_pages(client.list_code_findings, "items", environmentId=environment_id, maxResults=100)))
+        try:
+            summaries = await asyncio.to_thread(lambda: list(_pages(client.list_code_findings, "items", environmentId=environment_id, maxResults=100)))
+        except (ValueError, BotoCoreError, ClientError, ConnectionError, TimeoutError):
+            return self._inventory_changed(observed.observation)
         if any(item.get("environmentId") != environment_id or item.get("scanRunId") != native["record_id"] for item in summaries):
             raise SourceIntegrityError("Continuum findings contain another scan")
         if len({item.get("findingId") for item in summaries}) != len(summaries):
             raise SourceIntegrityError("duplicate Continuum findings")
         if any(item.get("status") in {"SUBMITTED", "VALIDATING"} for item in summaries):
-            return AdapterOutcome("running", observation={**observed.observation, "status": "VALIDATING", "outcome": "running"})
+            return self._inventory_changed(observed.observation)
         if any(item.get("status") not in {"CONFIRMED", "DISCARDED"} for item in summaries):
             return AdapterOutcome("unknown")
         files = {entry["path"]: entry["source_ref"] for entry in run.manifest["files"]}
@@ -216,9 +401,12 @@ class ContinuumAdapter:
                     or finding.get("scanRunId") != native["record_id"]):
                 raise SourceIntegrityError("Continuum finding identity changed")
             if finding.get("status") in {"SUBMITTED", "VALIDATING"}:
-                return AdapterOutcome("running", observation={**observed.observation, "status": "VALIDATING", "outcome": "running"})
+                return self._inventory_changed(observed.observation)
             if finding.get("status") not in {"CONFIRMED", "DISCARDED"}:
-                return AdapterOutcome("unknown")
+                return self._inventory_changed(observed.observation)
+            if (finding.get("status") != summary.get("status")
+                    or any(finding.get(field) != summary.get(field) for field in ("createdIssueId", "duplicateOfIssueId"))):
+                return self._inventory_changed(observed.observation)
             path = source_location_path(finding["filePath"], files) if finding.get("filePath") is not None else None
             location = {"filePath": path} if path else {}
             for source, target in (("lineNumber", "lineStart"), ("endLine", "lineEnd")):
@@ -266,9 +454,32 @@ class ContinuumAdapter:
                     artifacts.append({"issue_id": issue_id, **json_value(artifact)})
         # A SUCCEEDED scan may still have native validation/remediation work.
         if any(issue.get("status") in {"CREATED", "IN_PROGRESS"} for issue in issues.values()):
-            return AdapterOutcome("running", observation={**observed.observation, "status": "REMEDIATING", "outcome": "running"})
+            return self._inventory_changed(observed.observation)
+        if any(issue.get("status") not in {"COMPLETED", "FAILED"} for issue in issues.values()):
+            return self._inventory_changed(observed.observation)
         complete = not any(issue.get("status") != "COMPLETED" for issue in issues.values())
-        result = {"native_job_ref": native, "findings": findings, "finding_count": len(findings),
+        # Recheck source and full inventories after fetching mutable detail/artifacts.
+        observed = await self.observe(run, native, attempt, provider)
+        if observed.classification != "completed":
+            return observed
+        eligibility = observed.observation["result_eligibility"]
+        try:
+            require_result_eligibility(run, {"native_job_ref": native, "result_eligibility": eligibility,
+                                            "work_quiescence": observed.observation["work_quiescence"]}, now=self.clock())
+        except ValueError:
+            return observed
+        try:
+            final_findings = await asyncio.to_thread(lambda: list(_pages(client.list_code_findings, "items", environmentId=environment_id, maxResults=100)))
+            final_issues = await asyncio.to_thread(lambda: list(_pages(client.list_code_issues, "items", environmentId=environment_id, maxResults=100)))
+            proof = observed.observation["work_quiescence"]
+            if (inventory_signature(final_findings, final_issues) != inventory_signature(summaries, list(issues.values()))
+                    or proof["finding_counts"] != {state: sum(item.get("status") == state for item in final_findings) for state in FINDING_STATES}
+                    or proof["issue_counts"] != {state: sum(item.get("status") == state for item in final_issues) for state in ISSUE_STATES}):
+                return self._inventory_changed(observed.observation)
+        except (ValueError, TypeError, AttributeError, BotoCoreError, ClientError, ConnectionError, TimeoutError):
+            return self._inventory_changed(observed.observation)
+        result = {"native_job_ref": native, "result_eligibility": eligibility, "work_quiescence": observed.observation["work_quiescence"],
+                  "findings": findings, "finding_count": len(findings),
                   "coverage": "complete" if complete else "partial", "coverage_mode": "full_snapshot",
                   "continuum": {"environment_id": environment_id, "scan_id": native["record_id"],
                                 "issues": list(issues.values()), "artifacts": artifacts,

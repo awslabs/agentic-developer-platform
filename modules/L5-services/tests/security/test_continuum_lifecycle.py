@@ -1,0 +1,299 @@
+"""Real SQL worker transitions keep identity, result eligibility and paid effects separate."""
+from copy import deepcopy
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+from l5_services.adapters.protocol import AdapterOutcome
+from l5_services.continuum_eligibility import FIELD, WORK_FIELD, FINDING_STATES, ISSUE_STATES, manifest_digest
+from l5_services.models import AssessmentResult, Configuration, ConfigurationVersion, Finding, Publication, Run, Work, WorkerAttempt
+from l5_services.models.base import Base
+from l5_services.security_recovery import request_recovery
+from l5_services.work_store import claim_work, finish_work
+from l5_services.workers.execution import ExecutionService
+
+NOW = datetime(2026, 1, 1, tzinfo=UTC)
+NATIVE = dict(tenant_id='tenant', project_id='project', source_connection_id='connection',
+              record_type='continuum_scan', record_id='scan', record_revision='environment')
+
+
+def observation(run, *, source='verified', work='settled', scan='SUCCEEDED', now=NOW):
+    eligibility = dict(state=source, code={'verified': 'continuum_source_verified', 'rejected': 'continuum_context_unselected',
+        'unknown': 'continuum_source_readback_unavailable'}[source], observed_at=now.isoformat(),
+        native_job_ref=NATIVE, manifest_sha256=manifest_digest(run))
+    quiescence = dict(state=work, code={'settled': 'continuum_work_settled', 'pending': 'continuum_work_pending',
+        'unknown': 'continuum_work_scope_pending'}[work], observed_at=now.isoformat(), native_job_ref=NATIVE,
+        manifest_sha256=manifest_digest(run), scan_status=scan, inventory_complete=work == 'settled',
+        finding_counts=dict.fromkeys(FINDING_STATES, 0) if work == 'settled' else None,
+        issue_counts=dict.fromkeys(ISSUE_STATES, 0) if work == 'settled' else None)
+    outcome = ('completed' if scan == 'SUCCEEDED' else 'failed') if work == 'settled' else ('running' if work == 'pending' else 'unknown')
+    return dict(native_job_ref=NATIVE, native_status=scan, outcome=outcome, observed_at=now.isoformat(),
+                progress_coverage='complete', result_eligibility=eligibility, work_quiescence=quiescence)
+
+
+def result(obs):
+    return dict(native_job_ref=NATIVE, result_eligibility=obs['result_eligibility'], work_quiescence=obs['work_quiescence'],
+                findings=[], finding_count=0, coverage='complete', continuum={'fixed': False, 'remediation_state': 'unfixed', 'issues': [], 'artifacts': []})
+
+
+@pytest.fixture
+async def db(tmp_path):
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'lifecycle.db'}")
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    async with sessions() as session:
+        session.add(Configuration(tenant_id='tenant', configuration_id='configuration', product_id='product', project_id='project',
+            service_id='security', relationship_revision='1', owner_id='owner', current_revision=1, handoff_state='linked'))
+        session.add(ConfigurationVersion(tenant_id='tenant', configuration_id='configuration', revision=1, settings={},
+            inherited_fields=[], gaps=[], state='ready', hash='f' * 64))
+        run = Run(tenant_id='tenant', run_id='run', product_id='product', project_id='project', service_id='security',
+            configuration_id='configuration', configuration_revision=1, binding_id='binding', trigger_id='manual', binding_generation=1,
+            state='running', provider_state='running', native_job_ref=NATIVE, input={'capability': 'vulnerability_remediation', 'sources': []},
+            admission={'admitted_at': (NOW - timedelta(hours=1)).isoformat(), 'configuration_hash': 'f' * 64,
+                'limits': {'max_polls': 100, 'max_provider_attempts': 1},
+                'monitoring_policy': {'poll_interval_seconds': 60, 'poll_grace_seconds': 300},
+                'scope': dict(tenant_id='tenant', product_id='product', project_id='project', owner_id='owner', visibility='only_me', relationship_revision='1')},
+            manifest={'archive': {'sha256': 'a' * 64, 'bytes': 10}}, deadline_at=NOW + timedelta(hours=1))
+        session.add(run)
+        session.add(Work(tenant_id='tenant', work_id='work', run_id='run', kind='poll', generation=1, step=0, due_at=NOW))
+        await session.commit()
+    yield sessions
+    await engine.dispose()
+
+
+async def current(db):
+    async with db() as session:
+        return await session.get(Run, ('tenant', 'run'))
+
+
+async def owed(db):
+    async with db() as session:
+        item = (await session.scalars(select(Work).where(Work.completed_at.is_(None)))).one()
+        return {'schema_version': '1.0', 'work_id': item.work_id, 'generation': item.generation}, item
+
+
+async def no_result(db):
+    async with db() as session:
+        assert [await session.scalar(select(func.count()).select_from(model)) for model in (AssessmentResult, Finding, Publication)] == [0, 0, 0]
+
+
+def service(db, adapter, clock=lambda: NOW):
+    return ExecutionService(db, None, None, AsyncMock(), AsyncMock(return_value=SimpleNamespace()), security_continuum_adapter=adapter, clock=clock)
+
+
+@pytest.mark.parametrize('scan', ['SUCCEEDED', 'FAILED'])
+async def test_rejected_source_waits_for_follow_on_then_fails_without_results(db, scan):
+    run = await current(db)
+    reply = observation(run, source='rejected', work='pending', scan=scan)
+    adapter = SimpleNamespace(observe=AsyncMock(side_effect=lambda *_: AdapterOutcome(reply['outcome'], observation=reply)))
+    worker = service(db, adapter)
+    assert await worker.execute((await owed(db))[0])
+    stored = await current(db)
+    assert stored.state == 'running' and stored.provider_state == 'running'
+    assert stored.monitoring[FIELD]['state'] == 'rejected'
+    assert stored.monitoring['latest_observation']['native_status'] == scan
+    await no_result(db)
+    # A later repaired source cannot undo the definite rejection.
+    reply = observation(stored, source='verified', work='settled', scan=scan, now=NOW + timedelta(seconds=60))
+    worker.clock = lambda: NOW + timedelta(seconds=60)
+    assert await worker.execute((await owed(db))[0])
+    stored = await current(db)
+    assert stored.state == 'failed' and stored.provider_state == ('completed' if scan == 'SUCCEEDED' else 'failed')
+    assert stored.native_job_ref == NATIVE and stored.monitoring[FIELD]['state'] == 'rejected'
+    assert stored.monitoring[WORK_FIELD]['state'] == 'settled'
+    assert stored.monitoring['last_poll_error']['code'] == 'continuum_context_unselected'
+    await no_result(db)
+
+
+async def test_uncertain_source_then_verified_collect_registers_result_and_publication(db):
+    run = await current(db)
+    reply = observation(run, source='unknown')
+    adapter = SimpleNamespace(observe=AsyncMock(side_effect=lambda *_: AdapterOutcome(reply['outcome'], observation=reply)),
+        collect=AsyncMock(side_effect=lambda *_: AdapterOutcome('completed', observation=reply, result=result(reply))))
+    worker = service(db, adapter)
+    assert await worker.execute((await owed(db))[0])
+    assert (await owed(db))[1].kind == 'poll'
+    await no_result(db)
+    reply = observation(run, now=NOW + timedelta(seconds=60))
+    worker.clock = lambda: NOW + timedelta(seconds=60)
+    assert await worker.execute((await owed(db))[0])
+    assert (await owed(db))[1].kind == 'collect'
+    assert await worker.execute((await owed(db))[0])
+    assert (await current(db)).state == 'succeeded'
+    async with db() as session:
+        assert await session.scalar(select(func.count()).select_from(AssessmentResult)) == 1
+        assert await session.scalar(select(func.count()).select_from(Publication)) == 1
+
+
+@pytest.mark.parametrize('source', ['rejected', 'unknown'])
+async def test_store_rejects_stale_verified_result_against_current_source_atomically(db, source):
+    run = await current(db)
+    good = observation(run)
+    async with db() as session:
+        row = await session.get(Run, ('tenant', 'run'))
+        row.monitoring = {FIELD: good['result_eligibility'], WORK_FIELD: good['work_quiescence']}
+        await session.commit()
+    claim = await claim_work(db, 'work', 1, now=NOW)
+    with pytest.raises(ValueError):
+        await finish_work(db, claim, state='succeeded', provider_state='completed', observation=observation(run, source=source), result=result(good), now=NOW)
+    assert (await current(db)).revision == run.revision
+    await no_result(db)
+    assert (await owed(db))[1].completed_at is None
+
+
+@pytest.mark.parametrize('change', ['future', 'pre_admission', 'missing', 'unsettled', 'no_result'])
+async def test_store_requires_fresh_bound_eligibility_and_quiescence(db, change):
+    run = await current(db)
+    obs = observation(run)
+    async with db() as session:
+        row = await session.get(Run, ('tenant', 'run'))
+        row.monitoring = {FIELD: obs['result_eligibility'], WORK_FIELD: obs['work_quiescence']}
+        await session.commit()
+    payload = result(deepcopy(obs))
+    if change in {'future', 'pre_admission'}:
+        obs['result_eligibility']['observed_at'] = (NOW + timedelta(seconds=1) if change == 'future' else NOW - timedelta(hours=2)).isoformat()
+        payload['result_eligibility'] = obs['result_eligibility']
+    elif change == 'missing':
+        obs.pop('result_eligibility')
+    elif change == 'unsettled':
+        obs['work_quiescence'] = observation(run, work='pending')['work_quiescence']
+    else:
+        payload = None
+    claim = await claim_work(db, 'work', 1, now=NOW)
+    with pytest.raises(ValueError):
+        await finish_work(db, claim, state='succeeded', provider_state='completed', observation=obs, result=payload, now=NOW)
+    await no_result(db)
+
+
+@pytest.mark.parametrize('revoked', [False, True])
+async def test_lost_claim_cannot_persist_source_verdict_or_result(db, revoked):
+    run = await current(db)
+    claim = await claim_work(db, 'work', 1, now=NOW)
+    if revoked:
+        async with db() as session:
+            row = await session.get(Run, ('tenant', 'run'))
+            row.revision += 1
+            await session.commit()
+    answer = await finish_work(db, claim, state='failed', provider_state='completed',
+        observation=observation(run, source='rejected'), now=NOW if revoked else NOW + timedelta(seconds=61))
+    assert answer is None
+    assert FIELD not in ((await current(db)).monitoring or {})
+    await no_result(db)
+
+
+async def test_submit_adopts_identity_and_defers_terminal_scan_to_scoped_poll_with_fresh_clock(db):
+    async with db() as session:
+        run = await session.get(Run, ('tenant', 'run'))
+        run.state, run.native_job_ref, run.provider_state = 'queued', None, 'not_started'
+        run.deadline_at = NOW + timedelta(seconds=20)
+        (await session.get(Work, ('tenant', 'work'))).kind = 'submit'
+        await session.commit()
+    instant = NOW
+    async def submit(run, *_):
+        nonlocal instant
+        instant += timedelta(seconds=2)
+        return AdapterOutcome('accepted', native_job_ref=NATIVE, observation=observation(run, source='rejected', work='unknown', now=instant))
+    worker = service(db, SimpleNamespace(submit=submit), clock=lambda: instant)
+    assert await worker.execute((await owed(db))[0])
+    run = await current(db)
+    assert run.native_job_ref == NATIVE and run.state == 'running' and run.provider_state == 'unknown'
+    assert run.monitoring[FIELD]['state'] == 'rejected' and run.monitoring[WORK_FIELD]['state'] == 'unknown'
+    assert (await owed(db))[1].due_at.replace(tzinfo=UTC) == NOW + timedelta(seconds=20)
+    async with db() as session:
+        attempt = (await session.scalars(select(WorkerAttempt))).one()
+        assert attempt.status == 'accepted' and attempt.native_job_ref == NATIVE
+    await no_result(db)
+
+
+@pytest.mark.parametrize('recovery', [False, True])
+async def test_expiry_requires_existing_owner_recovery_and_never_collects_rejected_source(db, recovery):
+    async with db() as session:
+        run = await session.get(Run, ('tenant', 'run'))
+        run.state = 'expired'
+        run.deadline_at = NOW - timedelta(minutes=1)
+        if recovery:
+            run.monitoring = request_recovery(run, NOW)
+        await session.commit()
+    run = await current(db)
+    obs = observation(run, source='rejected')
+    adapter = SimpleNamespace(observe=AsyncMock(return_value=AdapterOutcome('completed', observation=obs)))
+    worker = service(db, adapter)
+    assert await worker.execute((await owed(db))[0])
+    assert (await current(db)).state == ('failed' if recovery else 'expired')
+    assert adapter.observe.await_count == int(recovery)
+    await no_result(db)
+
+
+async def test_cancel_reads_existing_job_without_native_cancellation(db):
+    async with db() as session:
+        run = await session.get(Run, ('tenant', 'run'))
+        run.state = 'cancel_requested'
+        (await session.get(Work, ('tenant', 'work'))).kind = 'cancel'
+        await session.commit()
+    obs = observation(await current(db), source='rejected', work='pending')
+    adapter = SimpleNamespace(observe=AsyncMock(return_value=AdapterOutcome('running', observation=obs)),
+                              cancel=AsyncMock(side_effect=AssertionError('No native cancellation API')))
+    worker = service(db, adapter)
+    assert await worker.execute((await owed(db))[0])
+    run = await current(db)
+    assert run.state == 'cancel_requested' and run.provider_state == 'running'
+    assert (await owed(db))[1].kind == 'poll'
+    adapter.cancel.assert_not_awaited()
+    assert worker.authorize.await_args.args[2] == 'observe'
+    await no_result(db)
+
+
+async def test_existing_success_reconcile_noop_does_not_require_new_result(db):
+    async with db() as session:
+        run = await session.get(Run, ('tenant', 'run'))
+        run.state, run.provider_state = 'succeeded', 'completed'
+        (await session.get(Work, ('tenant', 'work'))).kind = 'reconcile'
+        await session.commit()
+    worker = service(db, SimpleNamespace())
+    assert await worker.execute((await owed(db))[0])
+    assert (await current(db)).state == 'succeeded'
+    worker.authorize.assert_not_awaited()
+    await no_result(db)
+
+
+@pytest.mark.parametrize('kind', ['reconcile', 'cancel', 'deadline'])
+async def test_uncertain_original_attempt_can_be_identified_without_repeating_effect(db, kind):
+    async with db() as session:
+        run = await session.get(Run, ('tenant', 'run'))
+        run.state = 'cancel_requested' if kind == 'cancel' else 'outcome_unknown'
+        run.native_job_ref, run.provider_state = None, 'unknown'
+        if kind == 'deadline':
+            run.deadline_at = NOW - timedelta(seconds=1)
+        (await session.get(Work, ('tenant', 'work'))).kind = 'cancel' if kind == 'cancel' else 'reconcile'
+        session.add(WorkerAttempt(tenant_id='tenant', attempt_id='original', run_id='run', operation='submit',
+            first_work_id='original-work', first_fence=1, idempotency_token='a' * 64, input_hash=manifest_digest(run),
+            started_at=NOW - timedelta(minutes=1), status='outcome_unknown'))
+        await session.commit()
+    async def reconcile(run, attempt, *_):
+        assert attempt.attempt_id == 'original'
+        return AdapterOutcome('accepted', native_job_ref=NATIVE,
+                              observation=observation(run, source='rejected', work='unknown'))
+    adapter = SimpleNamespace(reconcile_submit=AsyncMock(side_effect=reconcile),
+        submit=AsyncMock(side_effect=AssertionError('Do not repeat the effect')),
+        cancel=AsyncMock(side_effect=AssertionError('No native cancellation API')))
+    worker = service(db, adapter)
+    assert await worker.execute((await owed(db))[0])
+    run = await current(db)
+    assert adapter.reconcile_submit.await_count == int(kind != 'deadline')
+    if kind == 'deadline':
+        assert run.state == 'expired' and run.native_job_ref is None and run.provider_state == 'unknown'
+        worker.authorize.assert_not_awaited()
+    else:
+        assert run.native_job_ref == NATIVE and run.provider_state == 'unknown'
+        assert run.state == ('cancel_requested' if kind == 'cancel' else 'running')
+        assert run.monitoring[FIELD]['state'] == 'rejected' and (await owed(db))[1].kind == 'poll'
+    async with db() as session:
+        attempts = (await session.scalars(select(WorkerAttempt))).all()
+        assert len(attempts) == 1 and attempts[0].attempt_id == 'original'
+        assert attempts[0].native_job_ref == run.native_job_ref
+    await no_result(db)

@@ -13,6 +13,7 @@ from adp_platform_common.l5_contributions.engine import Consumer, Unavailable
 from adp_platform_common.l5_contributions.stores import S3Store
 from l5_services.models import Publication, Run, Work
 from l5_services.models.base import Base
+from l5_services.models.evidence import AssessmentResult
 from l5_services.publication.installed import (
     KINDS,
     installed_publication_client,
@@ -102,6 +103,15 @@ async def installed(request, tmp_path, monkeypatch):
                 native_job_ref={"id": "native-original"},
                 provider_readback_ref={"artifact": "original"},
                 deadline_at=datetime.now(UTC) + timedelta(days=1),
+            )
+        )
+        db.add(
+            AssessmentResult(
+                tenant_id="tenant",
+                result_id="result",
+                run_id="run",
+                version=2,
+                payload=payload["result"],
             )
         )
         db.add(

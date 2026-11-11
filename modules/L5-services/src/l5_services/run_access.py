@@ -253,6 +253,10 @@ class RunStore:
                 raise HTTPException(409, detail={"code": "work_pending"})
             instant = now or datetime.now(UTC)
             if attempted is None and run.deadline_at.replace(tzinfo=run.deadline_at.tzinfo or UTC) > instant:
+                if run.input.get("capability") == "vulnerability_remediation":
+                    from l5_services.continuum_admission import require_continuum_admission
+
+                    await require_continuum_admission(self.session, run)
                 run.state, run.provider_state = "admitted", "not_started"
                 work_kind = "execute"
         if self.service_id == "well_architected":

@@ -2079,3 +2079,40 @@ async def test_expired_job_without_recovery_window_never_contacts_provider(work_
         assert run.state == "expired"
         assert run.monitoring["last_poll_error"]["code"] == service_id + "_observation_window_expired"
         assert "Reconcile" in run.monitoring["last_poll_error"]["action"]
+
+
+@pytest.mark.parametrize('kind', ['poll', 'collect'])
+async def test_continuum_unknown_readback_retains_native_identity_and_diagnostic(work_db, kind):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from l5_services.adapters.security.continuum import ContinuumAdapter
+    from l5_services.workers.execution import ExecutionService
+
+    native = {'tenant_id': 'tenant-one', 'project_id': 'project-one', 'source_connection_id': 'conn',
+              'record_type': 'continuum_scan', 'record_id': 'scan', 'record_revision': 'environment'}
+    async with work_db() as session:
+        run = await session.get(Run, ('tenant-one', 'run-one'))
+        run.state, run.provider_state, run.native_job_ref = 'running' if kind == 'poll' else 'collecting', 'running', native
+        run.input = {'capability': 'vulnerability_remediation'}
+        run.admission = {**run.admission, 'limits': {'max_polls': 3},
+                         'monitoring_policy': {'poll_interval_seconds': 60, 'poll_grace_seconds': 300}}
+        work = await session.get(Work, ('tenant-one', 'work-one'))
+        work.kind = kind
+        await session.commit()
+    adapter = ContinuumAdapter(None, clock=lambda: NOW)
+
+    async def unavailable(run, reference, claim, provider):
+        assert not hasattr(claim, 'started_at') and reference == native
+        return adapter._unknown('continuum_environment_source_unverified', reference)
+
+    service = ExecutionService(work_db, None, None, AsyncMock(), AsyncMock(return_value=SimpleNamespace()),
+                               security_continuum_adapter=SimpleNamespace(observe=unavailable, collect=unavailable), clock=lambda: NOW)
+    assert await service.execute({'schema_version': '1.0', 'work_id': 'work-one', 'generation': 1})
+    async with work_db() as session:
+        run = await session.get(Run, ('tenant-one', 'run-one'))
+        assert run.state == ('running' if kind == 'poll' else 'collecting')
+        assert run.native_job_ref == native and run.provider_state == 'unknown'
+        assert run.monitoring['last_poll_error']['code'] == 'continuum_environment_source_unverified'
+        successors = (await session.scalars(select(Work).where(Work.completed_at.is_(None)))).all()
+        assert len(successors) == 1 and successors[0].kind == 'poll'
