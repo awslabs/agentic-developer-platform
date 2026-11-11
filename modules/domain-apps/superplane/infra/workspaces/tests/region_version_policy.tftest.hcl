@@ -14,7 +14,7 @@
 #
 # A pattern describes the SHAPE of an identifier. Whether a region exists, whether this account
 # may use it, and whether EKS will still create a given Kubernetes version are facts about the
-# world on a date, and no pattern can express them. So `xx-fake-1`, `us-east-2`, `1.25` and
+# world on a date, and no pattern can express them. So `xx-fake-1`, `us-west-1`, `1.25` and
 # `1.39` all passed validation and failed at APPLY — after the VPC, its subnets and its NAT
 # gateway existed, leaving a partial workspace to clean up by hand and an opaque AWS error to
 # read.
@@ -36,7 +36,7 @@
 # check are exercised with values that can only trip one of them:
 #
 #   * a shape-check value is malformed ("latest", "1.33.2") and never reaches membership;
-#   * a membership-check value is WELL-FORMED and real ("us-east-2", "1.30"), so the shape
+#   * a membership-check value is WELL-FORMED and real ("us-west-1", "1.30"), so the shape
 #     check passes and only the allowlist can refuse it.
 #
 # That distinction is the whole finding. A value that failed both would pass this file while
@@ -56,6 +56,7 @@
 #
 #   xx-fake-1                              Missing expected failure  <- accepted
 #   us-east-2                              Missing expected failure  <- accepted
+# The current exclusion case uses us-west-1 after Ohio was reviewed on 2026-11-11.
 #   ap-east-1                              Missing expected failure  <- accepted
 #   cn-north-1                             Missing expected failure  <- accepted
 #   1.25 (retired)                         Missing expected failure  <- accepted
@@ -154,11 +155,8 @@ run "a_real_but_unreviewed_region_is_refused" {
   command = plan
 
   variables {
-    # us-east-2 exists and works. It is still refused, because "this region is real" and "this
-    # platform is reviewed to put tenant data there and can price it" are different claims, and
-    # only a regex confuses them. No tenant has a residency requirement for it, and it has no
-    # entry in the estimate's rate multipliers — so a workspace here could not be bounded.
-    aws_region = "us-east-2"
+    # A real region remains unavailable until its service and pricing review is complete.
+    aws_region = "us-west-1"
   }
 
   expect_failures = [var.aws_region]
@@ -324,4 +322,23 @@ run "owned_unavailable_zone_is_refused" {
   command = plan
   variables { availability_zones = ["us-east-1a", "us-east-1z"] }
   expect_failures = [terraform_data.topology_guard]
+}
+
+run "ohio_with_a_current_standard_support_version_plans" {
+  command = plan
+
+  override_data {
+    target = data.aws_availability_zones.selected
+    values = { names = ["us-east-2a", "us-east-2b"] }
+  }
+  variables {
+    aws_region         = "us-east-2"
+    availability_zones = ["us-east-2a", "us-east-2b"]
+    cluster_version    = "1.35"
+  }
+
+  assert {
+    condition     = aws_eks_cluster.workspace.version == "1.35"
+    error_message = "The reviewed Ohio target must preserve its pinned EKS version."
+  }
 }
