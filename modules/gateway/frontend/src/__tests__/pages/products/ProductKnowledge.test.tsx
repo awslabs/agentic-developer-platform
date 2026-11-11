@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import ProductOverview from '@/pages/products/ProductOverview';
 import { getProduct, listProductScopes } from '@/services/products';
-import { listAssets, createAsset, listProductKnowledgeSources } from '@/services/knowledge';
+import { listAssets, createAsset, listProductKnowledgeSources, listProductGuides } from '@/services/knowledge';
 
 vi.mock('@/pages/products/ProductSources', () => ({ default: () => null }));
 
@@ -17,6 +17,7 @@ vi.mock('@/services/products', async (importOriginal) => ({
   getProduct: vi.fn(), listProductScopes: vi.fn(),
 }));
 vi.mock('@/services/knowledge', () => ({ listAssets: vi.fn(), createAsset: vi.fn(),
+  listProductGuides: vi.fn(),
   listProductKnowledgeSources: vi.fn().mockResolvedValue({ product_id: 'product-one', items: [], after: null }),
 }));
 
@@ -29,6 +30,7 @@ function renderProduct(path = '/products/product-one/projects/project-a') {
 describe('Product Context tab', () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    vi.mocked(listProductGuides).mockResolvedValue({ guides: [] });
     sessionStorage.clear();
     vi.mocked(listProductScopes).mockResolvedValue(['project-a', 'project-b']);
     vi.mocked(getProduct).mockImplementation(async (productId, projectId) => ({

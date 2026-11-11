@@ -84,15 +84,21 @@ def run_selected(snapshot: str, plan: dict, tracker, producers: dict | None = No
             if time.monotonic() >= deadline:
                 current.fail("Product Context compute deadline exceeded")
                 continue
-            receipt = producer(
-                snapshot=snapshot,
-                configuration_revision=plan["configuration_revision"],
-                producer_version=version,
-                source_hash=source_hash,
-                dependencies=dependencies,
-                budget_seconds=max(0, deadline - time.monotonic()),
-                checkpoint=checkpoint,
-            )
+            try:
+                receipt = producer(
+                    snapshot=snapshot,
+                    configuration_revision=plan["configuration_revision"],
+                    producer_version=version,
+                    source_hash=source_hash,
+                    dependencies=dependencies,
+                    budget_seconds=max(0, deadline - time.monotonic()),
+                    checkpoint=checkpoint,
+                )
+            except Exception:
+                if capability != "documentation":
+                    raise
+                current.fail("Product documentation stage unavailable")
+                continue
             if not isinstance(receipt, ProducerReceipt) or not receipt.publication_id or (
                 receipt.analyzed_revision != plan["source_revision"]
                 or receipt.producer_version != version

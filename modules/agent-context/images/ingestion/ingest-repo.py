@@ -551,7 +551,7 @@ def _code_index_to_markdown(code_index: dict[str, Any]) -> str:
 # ---------------------------------------------------------------------------
 
 
-def deepwiki_generate(org_repo: str) -> str | None:
+def deepwiki_generate(org_repo: str, *, budget_seconds: float = 900) -> str | None:
     """Call DeepWiki streaming API to generate a wiki for a repo.
 
     Uses /chat/completions/stream — the correct DeepWiki endpoint.
@@ -575,7 +575,9 @@ def deepwiki_generate(org_repo: str) -> str | None:
                         "content": (
                             "Generate a comprehensive architecture wiki. "
                             "Cover: overview, architecture, key components, "
-                            "code organization, patterns, dependencies."
+                            "code organization, patterns, dependencies. "
+                            "Cite each section with relative source paths and exact line "
+                            "spans, for example [source](src/app.py#L1-L4). "
                         ),
                     }
                 ],
@@ -585,7 +587,7 @@ def deepwiki_generate(org_repo: str) -> str | None:
                 "type": "github",
             },
             allow_redirects=False,  # Never forward the installation credential on redirect.
-            timeout=900,  # Wiki generation can take 5-15 minutes
+            timeout=max(1, min(900, budget_seconds)),
             stream=False,  # Get full response (not SSE chunks)
         )
         if resp.status_code < 300:
@@ -1738,8 +1740,16 @@ def _ingest_registered_repo(org_repo: str, clone_path: str, scope: IngestionScop
                         stages["embed_vectors"] = "failed"
             if plan:
                 from capability_plan import run_selected
+                from functools import partial
+                from guide_adapters import generate_snapshot_guide, publish_guide
+                from product_structure_producer import produce_structure
 
-                run_selected(clone_path, plan, tracker)
+                run_selected(clone_path, plan, tracker, producers={"structure": produce_structure, "documentation": partial(
+                    publish_guide, source_revision=plan["source_revision"],
+                    binding_generation=plan["binding_generation"],
+                    generate=partial(generate_snapshot_guide, base_url=LLM_BASE_URL, model=LLM_MODEL),
+                    bucket=S3_BUCKET_NAME,
+                )})
         tracker.finalize()
         result["run_id"] = tracker.run_id
         result["worker_result"] = summarize({row.stage: row.status for row in tracker.results}, run_id=tracker.run_id)

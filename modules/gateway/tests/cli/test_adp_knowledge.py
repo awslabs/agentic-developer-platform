@@ -24,6 +24,55 @@ spec.loader.exec_module(k)
 ASSET_ID = "11111111-1111-4111-8111-111111111111"
 
 
+def test_product_guides_list_and_read_share_source_revision(client):
+    guide_id = "11111111-1111-4111-8111-111111111112"
+    guide = {
+        "guide_id": guide_id,
+        "source_id": ASSET_ID,
+        "analyzed_revision": "revision-a",
+        "producer_version": "markdown-v1",
+        "coverage": {"status": "partial"},
+        "sections": [
+            {
+                "guide_id": guide_id,
+                "title": "Usage",
+                "body": "See \x1b[31msource",
+                "order": 1,
+                "source_revision": "revision-a",
+                "source_paths": ["app.py"],
+                "citations": [{"version_id": "v1", "sha256": "a" * 64, "start": 0, "end": 12}],
+            }
+        ],
+    }
+    client.request.side_effect = [{"guides": [guide]}, guide]
+    listing = run(
+        client, "knowledge", "guides", "list", "--product", ASSET_ID, "--source", ASSET_ID, "--role", "developer", "--objective", "understand"
+    )
+    detail = run(client, "knowledge", "guides", "read", "--product", ASSET_ID, guide_id)
+    assert listing["detail"]["guides"] == [detail["detail"]]
+    assert detail["detail"]["sections"][0]["body"] == "See [31msource"
+    assert detail["detail"]["sections"][0]["citations"][0]["path"] == "app.py"
+    assert client.request.call_args_list[0].args == (
+        "GET",
+        f"/agent-context/products/{ASSET_ID}/guides?source={ASSET_ID}&role=developer&objective=understand",
+    )
+    assert client.request.call_args_list[1].args == ("GET", f"/agent-context/products/{ASSET_ID}/guides/{guide_id}")
+
+
+def test_product_guides_refuse_malformed_detail(client):
+    client.request.return_value = {"guides": [{"guide_id": ASSET_ID}]}
+    with pytest.raises(k.common.CliError):
+        run(client, "knowledge", "guides", "list", "--product", ASSET_ID)
+    with pytest.raises(k.common.CliError):
+        run(client, "knowledge", "guides", "read", "--product", ASSET_ID, "not-a-uuid")
+
+
+def test_product_guides_list_reports_partial_coverage_without_sections(client):
+    client.request.return_value = {"guides": [], "coverage": {"status": "partial", "unavailable_stages": ["documentation"]}}
+    result = run(client, "knowledge", "guides", "list", "--product", ASSET_ID)
+    assert result["detail"] == {"guides": [], "coverage": {"status": "partial", "unavailable_stages": ["documentation"]}}
+
+
 def asset_payload(**changes):
     return {
         "id": ASSET_ID,

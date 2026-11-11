@@ -5,7 +5,8 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { listAssets, searchKnowledge, getAssetDetail, createAsset, deleteAsset, reindexAsset, getAccessibleRepos } from '@/services/knowledge';
+import { listAssets, searchKnowledge, getAssetDetail, createAsset, deleteAsset, reindexAsset, getAccessibleRepos,
+  listProductGuides, getProductGuide } from '@/services/knowledge';
 
 // Mock the API client
 vi.mock('@/services/api', () => ({
@@ -52,6 +53,23 @@ const mockApiAsset = {
 describe('knowledge service', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  it('uses separate Product routes for guide lists and exact details', async () => {
+    const section = { guide_id: 'guide-a', section_id: 'one', order: 1, title: 'Usage', body: 'Text',
+      source_revision: 'revision-a', source_paths: ['app.py'], citations: [{ version_id: 'v1', start: 0, end: 4 }] };
+    const guide = { guide_id: 'guide-a', source_id: 'source-a', analyzed_revision: 'revision-a', sections: [section] };
+    const other = { ...guide, guide_id: 'guide-b', source_id: 'source-b', analyzed_revision: 'revision-b' };
+    mockGet.mockResolvedValueOnce({ guides: [guide] }).mockResolvedValueOnce(guide).mockResolvedValueOnce({ guides: [other] });
+    const signal = new AbortController().signal;
+    const listing = await listProductGuides('product-a', { source: 'source-a', role: 'developer', objective: 'understand' }, signal);
+    const detail = await getProductGuide('product-a', guide.guide_id, signal);
+    const foreign = await listProductGuides('product-b');
+    expect(listing.guides).toEqual([detail]);
+    expect(foreign.guides).toEqual([other]);
+    expect(mockGet).toHaveBeenNthCalledWith(1, '/agent-context/products/product-a/guides?source=source-a&role=developer&objective=understand', signal);
+    expect(mockGet).toHaveBeenNthCalledWith(2, '/agent-context/products/product-a/guides/guide-a', signal);
+    expect(mockGet).toHaveBeenNthCalledWith(3, '/agent-context/products/product-b/guides', undefined);
   });
 
   describe('listAssets', () => {

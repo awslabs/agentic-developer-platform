@@ -13333,6 +13333,32 @@
       ]
     },
     {
+      "command": "adp knowledge guides list",
+      "helper": "adp-knowledge.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": null,
+      "flags": ["--json", "--objective", "--product", "--role", "--source"],
+      "arguments": [],
+      "request": {"kind": "http", "methods": ["GET"], "paths": ["/agent-context/products/{product_id}/guides"]},
+      "response": {"stdout": "envelope-json-or-text", "stderr": "errors", "exit_codes": [0, 1, 2, 3, 4, 5, 130], "stream": "single-json"},
+      "required_capabilities": [],
+      "tests": ["tests/cli/test_adp_knowledge.py"]
+    },
+    {
+      "command": "adp knowledge guides read",
+      "helper": "adp-knowledge.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": null,
+      "flags": ["--json", "--product"],
+      "arguments": ["guide_id"],
+      "request": {"kind": "http", "methods": ["GET"], "paths": ["/agent-context/products/{product_id}/guides/{guide_id}"]},
+      "response": {"stdout": "envelope-json-or-text", "stderr": "errors", "exit_codes": [0, 1, 2, 3, 4, 5, 130], "stream": "single-json"},
+      "required_capabilities": [],
+      "tests": ["tests/cli/test_adp_knowledge.py"]
+    },
+    {
       "command": "adp knowledge configuration show",
       "helper": "adp-knowledge.py",
       "status": "shipped",

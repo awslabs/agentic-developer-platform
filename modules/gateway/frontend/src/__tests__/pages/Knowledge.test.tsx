@@ -20,6 +20,8 @@ vi.mock('@/services/knowledge', () => ({
   createAsset: vi.fn(),
   getAccessibleRepos: vi.fn(),
   getAssetStatus: vi.fn(),
+  listProductGuides: vi.fn(),
+  getProductGuide: vi.fn(),
 }));
 
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 'user-001', orgId: 'org-001' } }) }));
@@ -30,7 +32,7 @@ vi.mock('@/contexts/ToastContext', () => ({
   useToast: () => mockToast,
 }));
 
-import { listAssets, searchKnowledge, getAssetDetail, deleteAsset, reindexAsset, getAssetStatus } from '@/services/knowledge';
+import { listAssets, searchKnowledge, getAssetDetail, deleteAsset, reindexAsset, getAssetStatus, listProductGuides } from '@/services/knowledge';
 
 const mockListAssets = listAssets as ReturnType<typeof vi.fn>;
 const mockSearchKnowledge = vi.mocked(searchKnowledge);
@@ -107,6 +109,7 @@ describe('Context page', () => {
     mockGetAssetDetail.mockResolvedValue(mockAsset1);
     mockDeleteAsset.mockResolvedValue(undefined);
     mockReindexAsset.mockResolvedValue({ ...mockAsset1, status: 'registered' });
+    vi.mocked(listProductGuides).mockResolvedValue({ guides: [] });
     vi.mocked(getAssetStatus).mockResolvedValue({
       assetId: 'asset-001', sourceRef: mockAsset1.sourceRef, repoFound: true,
       runId: 'run-001', runStatus: 'completed', runStartedAt: null,

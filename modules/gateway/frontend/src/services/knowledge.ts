@@ -20,6 +20,46 @@ import type {
   BulkCommitResponse,
 } from '@/types';
 
+export interface ProductGuideSection {
+  guide_id: string;
+  section_id: string;
+  order: number;
+  title: string;
+  body: string;
+  role: string;
+  objective: string;
+  source_revision: string;
+  source_paths: string[];
+  citations: Array<{ bucket: string; object_key: string; version_id: string; sha256: string; start: number; end: number }>;
+  coverage: { status: string; omitted_uncited_sections?: number; truncated?: boolean; unavailable_stages?: string[] };
+}
+
+export interface ProductGuide {
+  guide_id: string;
+  source_id: string;
+  analyzed_revision: string;
+  producer_version: string;
+  configuration_revision: number;
+  coverage: ProductGuideSection['coverage'];
+  sections: ProductGuideSection[];
+}
+
+const guidePath = (productId: string) => `/agent-context/products/${encodeURIComponent(productId)}/guides`;
+
+export async function listProductGuides(productId: string, filters: { source?: string; role?: string; objective?: string } = {}, signal?: AbortSignal) {
+  const result = await apiClient.get<{ guides: ProductGuide[]; coverage?: ProductGuide['coverage'] }>(`${guidePath(productId)}${buildQueryString(filters)}`, signal);
+  if (!Array.isArray(result?.guides)) throw new Error('Guide list is unavailable. Please retry.');
+  return result;
+}
+
+export async function getProductGuide(productId: string, guideId: string, signal?: AbortSignal) {
+  const guide = await apiClient.get<ProductGuide>(`${guidePath(productId)}/${encodeURIComponent(guideId)}`, signal);
+  if (guide?.guide_id !== guideId || !Array.isArray(guide.sections)) {
+    throw new Error('Guide detail changed or is unavailable. Refresh guides.');
+  }
+  return guide;
+}
+
 // ---------------------------------------------------------------------------
 // Asset CRUD
 // ---------------------------------------------------------------------------

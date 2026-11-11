@@ -151,7 +151,7 @@ def test_shared_snapshot_and_deduplicated_work(monkeypatch, tmp_path):
         )
 
     run = capability_plan.run_selected
-    monkeypatch.setattr(capability_plan, "run_selected", lambda snapshot, frozen, tracker: run(
+    monkeypatch.setattr(capability_plan, "run_selected", lambda snapshot, frozen, tracker, **_kwargs: run(
         snapshot, frozen, tracker, producers={"structure": producer, "documentation": producer},
         checkpoint_for=lambda **kwargs: None,
     ))
@@ -432,7 +432,7 @@ def test_partial_failure_revocation_and_disable(monkeypatch, tmp_path, failure):
         return None
 
     run = capability_plan.run_selected
-    monkeypatch.setattr(capability_plan, "run_selected", lambda snapshot, frozen, tracker: run(
+    monkeypatch.setattr(capability_plan, "run_selected", lambda snapshot, frozen, tracker, **_kwargs: run(
         snapshot, frozen, tracker, producers={"structure": producer, "documentation": producer},
         checkpoint_for=checkpoint_for,
     ))

@@ -7,6 +7,7 @@ import hashlib
 import json
 import sys
 import time
+import unicodedata
 import urllib.parse
 import uuid
 from datetime import datetime
@@ -53,6 +54,17 @@ def parser():
             p.add_argument("--timeout", type=int, choices=range(1, 3601), default=300)
             p.add_argument("--interval", type=int, choices=range(1, 61), default=5)
     adp_context_storage.add_parser(commands)
+    guides = commands.add_parser("guides").add_subparsers(dest="guide_action", required=True)
+    for action in ("list", "read"):
+        guide = guides.add_parser(action)
+        guide.add_argument("--product", required=True)
+        guide.add_argument("--json", action="store_true")
+        if action == "list":
+            guide.add_argument("--source")
+            guide.add_argument("--role")
+            guide.add_argument("--objective")
+        else:
+            guide.add_argument("guide_id")
     configuration = commands.add_parser("configuration").add_subparsers(dest="configuration_action", required=True)
     for action in ("show", "set"):
         config = configuration.add_parser(action)
@@ -340,6 +352,8 @@ def execute(args, client):
     action = args.action
     if action == "configuration":
         return configuration_command(args, client)
+    if action == "guides":
+        return guides_command(args, client)
     if action == "storage":
         return adp_context_storage.execute(args, client)
     if action == "bulk":
@@ -394,6 +408,63 @@ def execute(args, client):
     value = client.request("POST", path + "/reindex?" + urllib.parse.urlencode({"request_id": key}))
     asset_response(value, asset, mutation=True)
     return common.envelope("pending", "knowledge reindex", safe(value), "Reuse the same --key after an uncertain response; inspect knowledge status.")
+
+
+def guides_command(args, client):
+    product = identifier(args.product)
+    path = "/agent-context/products/" + product + "/guides"
+    if args.guide_action == "list":
+        filters = {key: getattr(args, key) for key in ("source", "role", "objective") if getattr(args, key)}
+        if any(not isinstance(value, str) or len(value) > 128 for value in filters.values()):
+            raise common.CliError("Guide filters must be at most 128 characters.", "usage_error", 1)
+        value = client.request("GET", path + ("?" + urllib.parse.urlencode(filters) if filters else ""))
+        if not isinstance(value, dict) or not isinstance(value.get("guides"), list):
+            invalid_response("Guide list is unavailable.")
+        guides = [guide_response(guide) for guide in value["guides"]]
+        return common.envelope("ok", "knowledge guides list", {"guides": guides, **({"coverage": value["coverage"]} if isinstance(value.get("coverage"), dict) else {})})
+    guide_id = identifier(args.guide_id)
+    guide = guide_response(client.request("GET", path + "/" + guide_id), guide_id)
+    return common.envelope("ok", "knowledge guides read", guide)
+
+
+def guide_response(value, expected=None):
+    if (not isinstance(value, dict) or not _is_uuid(value.get("guide_id"))
+            or expected and value["guide_id"] != expected
+            or not isinstance(value.get("source_id"), str)
+            or not isinstance(value.get("analyzed_revision"), str)
+            or not isinstance(value.get("producer_version"), str)
+            or not isinstance(value.get("coverage"), dict)
+            or not isinstance(value.get("sections"), list)):
+        invalid_response("Guide response is incomplete.")
+    sections = []
+    for section in value["sections"]:
+        if (not isinstance(section, dict) or section.get("guide_id") != value["guide_id"]
+                or not isinstance(section.get("body"), str)
+                or not isinstance(section.get("title"), str)
+                or not isinstance(section.get("order"), int)
+                or not isinstance(section.get("citations"), list)
+                or not isinstance(section.get("source_paths"), list)
+                or len(section["source_paths"]) != len(section["citations"])
+                or any(not isinstance(path, str) for path in section["source_paths"])):
+            invalid_response("Guide section is incomplete.")
+        citations = []
+        for index, citation in enumerate(section["citations"]):
+            if (not isinstance(citation, dict) or not isinstance(citation.get("version_id"), str)
+                    or not isinstance(citation.get("sha256"), str)
+                    or not isinstance(citation.get("start"), int) or not isinstance(citation.get("end"), int)):
+                invalid_response("Guide citation is incomplete.")
+            citations.append({**{key: citation[key] for key in ("version_id", "sha256", "start", "end")},
+                              "path": plain_text(section["source_paths"][index])})
+        sections.append({"title": plain_text(section["title"]), "body": plain_text(section["body"]),
+                         "order": section["order"], "source_revision": section.get("source_revision"),
+                         "citations": citations})
+    return {"guide_id": value["guide_id"], "source_id": value["source_id"],
+            "analyzed_revision": value["analyzed_revision"], "producer_version": value["producer_version"],
+            "coverage": value["coverage"], "sections": sections}
+
+
+def plain_text(value):
+    return "".join(character for character in value if character in "\n\t" or not unicodedata.category(character).startswith("C"))
 
 
 def configuration_command(args, client):
@@ -557,7 +628,7 @@ def refuse_malformed_target(args):
     `identifier` is pure, so a well-formed value is unaffected by being checked
     here as well as inside `execute`.
     """
-    for name in ("asset_id", "run", "upload_id"):
+    for name in ("asset_id", "run", "upload_id", "guide_id"):
         value = getattr(args, name, None)
         if value is not None:
             identifier(value)

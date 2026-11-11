@@ -197,9 +197,19 @@ async def catalog_command(db, authority: IngestionAuthority, command: str, args:
                 ORDER BY verified_at DESC LIMIT 1"""),
                 {"run": str(uuid.uuid5(uuid.UUID(str(row["attempt_id"])), authority.asset_id)), "publication": str(row["id"])},
             )
-            if (
-                not previous
-                or previous.get("publication_id") != str(row["id"])
+            if previous is None:
+                if str(row["attempt_id"]) != authority.attempt_id:
+                    return None
+                recorded = await db.scalar(
+                    text("""SELECT COUNT(*) > 0 AND BOOL_AND(
+                        payload ? 'dependencies' AND payload->'dependencies'=CAST(:dependencies AS jsonb))
+                    FROM understanding_records WHERE publication_id=CAST(:publication AS uuid) AND kind='item'"""),
+                    {"publication": str(row["id"]), "dependencies": json.dumps(dependencies)},
+                )
+                if not recorded:
+                    return None
+            elif (
+                previous.get("publication_id") != str(row["id"])
                 or ({"structure": previous["structure_publication_id"]} if previous.get("structure_publication_id") else {}) != dependencies
             ):
                 return None
