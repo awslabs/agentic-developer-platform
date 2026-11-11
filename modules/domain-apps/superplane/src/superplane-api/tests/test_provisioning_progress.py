@@ -19,10 +19,11 @@ def projection(
     live=True,
     closed=False,
     active=False,
+    active_status="Active",
     cluster=None,
 ):
     workspace = SimpleNamespace(
-        status="Active" if active else "Provisioning",
+        status=active_status if active else "Provisioning",
         cluster_id="cluster" if active else None,
         provisioning_operation_id="operation",
     )
@@ -112,30 +113,54 @@ def test_terminal_failure_keeps_remaining_steps_pending(state):
     assert value["completed"] == 1
 
 
-def test_active_registration_finishes_deployment_steps():
+@pytest.mark.parametrize("active_status", ["active", "Active"])
+@pytest.mark.parametrize("health_status", ["healthy", "Healthy"])
+def test_active_registration_finishes_deployment_steps(active_status, health_status):
     value = projection(
         active=True,
+        active_status=active_status,
         state="succeeded",
-        cluster=SimpleNamespace(health_status="Healthy", last_heartbeat=NOW),
+        cluster=SimpleNamespace(health_status=health_status, last_heartbeat=NOW),
     )
     assert value["completed"] == value["total"] == 6
     assert value["current_step"] is None
 
 
-def test_registered_without_fresh_health_does_not_claim_ready():
+@pytest.mark.parametrize("active_status", ["active", "Active"])
+@pytest.mark.parametrize("health_status", ["healthy", "Healthy"])
+def test_registered_without_fresh_health_does_not_claim_ready(
+    active_status, health_status
+):
     for cluster in (
         None,
         SimpleNamespace(
-            health_status="Healthy", last_heartbeat=NOW - timedelta(minutes=6)
+            health_status=health_status, last_heartbeat=NOW - timedelta(minutes=6)
         ),
         SimpleNamespace(
-            health_status="Healthy", last_heartbeat=NOW + timedelta(minutes=6)
+            health_status=health_status, last_heartbeat=NOW + timedelta(minutes=6)
         ),
     ):
-        value = projection(active=True, state="succeeded", cluster=cluster)
+        value = projection(
+            active=True,
+            active_status=active_status,
+            state="succeeded",
+            cluster=cluster,
+        )
         assert value["completed"] == 5
         assert value["current_substep"] == "5"
         assert "heartbeat" in value["message"]
+
+
+@pytest.mark.parametrize("state", ["running", "unknown", "failed", "cancelled"])
+def test_canonical_registration_still_requires_successful_operation(state):
+    value = projection(
+        active=True,
+        active_status="active",
+        state=state,
+        cluster=SimpleNamespace(health_status="healthy", last_heartbeat=NOW),
+    )
+    assert value["completed"] == 5
+    assert value["current_substep"] == "5"
 
 
 def detailed(*, live=True, current=True, failed=False, extra=()):

@@ -79,14 +79,18 @@ def project_progress(*, workspace, artifacts, journals, operation, now, cluster=
     """Expose named milestones and bounded timings, never raw grants or metrics."""
     metadata = [json.loads(row["artifact_metadata_json"]) for row in artifacts]
     next_phases = {item.get("next_phase") for item in metadata}
-    active = workspace.status == "Active" and workspace.cluster_id is not None
+    # Canonical bootstrap stores lowercase values; existing rows and controller
+    # heartbeats can still use the older title-case spelling.
+    active = (
+        workspace.status in {"active", "Active"} and workspace.cluster_id is not None
+    )
     state = operation.get("state") if operation else None
     expiry = _date(operation.get("expires_at")) if operation else None
     closed = _date(operation.get("closed_at")) if operation else None
     executing = state == "running" and expiry is not None and expiry > now
     heartbeat = _date(getattr(cluster, "last_heartbeat", None))
     healthy = (
-        getattr(cluster, "health_status", None) == "Healthy"
+        getattr(cluster, "health_status", None) in {"healthy", "Healthy"}
         and heartbeat is not None
         and now - timedelta(minutes=5) <= heartbeat <= now + timedelta(seconds=30)
     )
