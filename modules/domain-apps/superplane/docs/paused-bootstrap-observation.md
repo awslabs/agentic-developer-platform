@@ -76,3 +76,34 @@ native recovery decision remain separate gates before any later paid execution.
 The observer needs the existing producer dispatch and worker recovery grants;
 it introduces no IAM policy, Kubernetes administrator grant or provider session
 export.
+
+## Observe a retained lifecycle operation by its original identity
+
+The same bounded observer also supports
+`POST /workspaces/{workspace_id}/lifecycle-recovery/{operation_id}/observe` with
+only `expected_version` and `expected_fence`. This selects the exact original
+admission rather than substituting the workspace's current provisioning operation.
+The authenticated caller must still be its original human requester with current
+workspace provisioning authority. The only supported admitted phases are
+`apply-infrastructure`, `bootstrap-workspace` and `prepare-partial-apply`, each with
+its original lifecycle runtime digest and single matching execution descriptor.
+Controller operations and other phases are refused.
+
+Full apply and bootstrap operations must retain the workspace's current native
+registration. A noncurrent `prepare-partial-apply` operation must instead pass
+the existing immutable preparation registration, which reconstructs its exact
+request and original paid source from shared admissions and owner evidence. That
+source must still own the provisioning workspace; no caller can supply or change
+the linkage. Foreign, unregistered or superseded full-apply operations are refused.
+The existing `/bootstrap-recovery/observe` route continues to select only the
+workspace's current bootstrap.
+
+Publication, the single selector Job, observation and teardown follow steps 1–6
+above. The new selector introduces no recovery outcome or authority: the existing
+native engine can refuse missing phase evidence, defer an uncertain observation,
+or leave an unstarted operation retryable. For example, a partial-apply preparation
+with a started call and no immutable proposal is still refused by lifecycle
+recovery. A successful API response is only a pending dispatch receipt, and a
+terminal observer Job is not proof that the operation or its lease closed.
+Independently inspect the native result before planning any further action;
+never execute, cancel, release a budget or rewrite a journal by inference.

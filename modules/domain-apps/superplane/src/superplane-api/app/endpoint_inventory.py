@@ -398,6 +398,10 @@ DOMAIN_ROUTES: dict[tuple[str, str], tuple[Scope, Permission]] = {
         Scope.WORKSPACE,
         Permission.PROVISION,
     ),
+    ("POST", "/workspaces/{workspace_id}/lifecycle-recovery/{operation_id}/observe"): (
+        Scope.WORKSPACE,
+        Permission.PROVISION,
+    ),
     ("POST", "/workspaces/{workspace_id}/bootstrap-recovery/review"): (
         Scope.WORKSPACE,
         Permission.PROVISION,

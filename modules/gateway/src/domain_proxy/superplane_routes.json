@@ -498,5 +498,9 @@
   [
     "POST",
     "/workspaces/{workspace_id}/settled-bootstrap-recovery/resume"
+  ],
+  [
+    "POST",
+    "/workspaces/{workspace_id}/lifecycle-recovery/{operation_id}/observe"
   ]
 ]

@@ -7,7 +7,9 @@ this function never creates a reservation, decides a ticket or reopens a lease.
 """
 
 from datetime import UTC, datetime
+import re
 
+from harness_jobs.execution_descriptors import parse_execution_steps
 from harness_jobs.identity import decode_payload, payload_digest
 
 from app.adapters.operation_dispatch import _RECOVERABLE
@@ -15,9 +17,66 @@ from app.operation_activation import dispatch_enabled
 from app.services.operation_approvals import ApprovalDenied
 
 FIELDS = ("operation_id", "job_id", "attempt_id", "org_id", "workspace_id")
+LIFECYCLE_PHASES = frozenset(
+    {"apply-infrastructure", "bootstrap-workspace", "prepare-partial-apply"}
+)
+
+
+def lifecycle_admission(original):
+    """Recognize an admitted recipe, never caller-supplied recovery parameters.
+
+    Registration and full phase/lineage validation still belong to the existing
+    dispatcher and native recovery engine. This limits the operation selector;
+    it does not make a phase recoverable when its original evidence is missing.
+    """
+    try:
+        request = decode_payload(original["request_payload"])
+        parameters = request.parameters
+        phase = parameters.get("lifecycle_phase")
+        steps = parse_execution_steps(parameters.get("execution_steps"))
+        valid = (
+            original["action"] == request.action == "provision"
+            and phase in LIFECYCLE_PHASES
+            and re.fullmatch(
+                r"[a-f0-9]{64}", parameters.get("runtime_config_sha256", "")
+            )
+            and "controller_deployment_id" not in parameters
+            and payload_digest(request) == original["plan_digest"]
+            and len(steps) == 1
+            and (steps[0].step_id, steps[0].provider, steps[0].operation_kind)
+            == (phase, "superplane-lifecycle", phase)
+        )
+    except (KeyError, TypeError, ValueError):
+        valid = False
+    if not valid:
+        raise ApprovalDenied(
+            "observer requires an original supported lifecycle admission"
+        )
+
+
+async def publish_lifecycle(dispatcher, original, *, expected_version, expected_fence):
+    lifecycle_admission(original)
+    return await _publish(
+        dispatcher,
+        original,
+        expected_version=expected_version,
+        expected_fence=expected_fence,
+        phases=LIFECYCLE_PHASES,
+    )
 
 
 async def publish(dispatcher, original, *, expected_version, expected_fence):
+    # Keep the historical workspace-current bootstrap endpoint phase-specific.
+    return await _publish(
+        dispatcher,
+        original,
+        expected_version=expected_version,
+        expected_fence=expected_fence,
+        phases=frozenset({"bootstrap-workspace"}),
+    )
+
+
+async def _publish(dispatcher, original, *, expected_version, expected_fence, phases):
     if dispatcher is None or dispatcher.enabled or dispatch_enabled():
         raise ApprovalDenied("bounded observer requires paused paid dispatch")
     async with dispatcher.connect() as connection:
@@ -48,23 +107,32 @@ async def publish(dispatcher, original, *, expected_version, expected_fence):
             row[k] != original[k] for k in (*FIELDS, "plan_digest", "request_payload")
         )
     ):
-        raise ApprovalDenied("original expired bootstrap changed")
+        raise ApprovalDenied("original expired observation source changed")
     request = decode_payload(row["request_payload"])
     if (
         request.action != "provision"
-        or request.parameters.get("lifecycle_phase") != "bootstrap-workspace"
+        or request.parameters.get("lifecycle_phase") not in phases
         or payload_digest(request) != row["plan_digest"]
     ):
-        raise ApprovalDenied("observer requires the original bootstrap admission")
+        raise ApprovalDenied("observer requires the original admitted phase")
+    if phases == LIFECYCLE_PHASES:
+        lifecycle_admission(row)
     registration = await dispatcher._domain_registration(row)
     policy = await dispatcher._policy(row["org_id"])
     if (
         registration is None
         or registration["adp_org_id"] != policy.adp_org_id
+        or (
+            phases == LIFECYCLE_PHASES
+            and (
+                registration["status"] != "Provisioning"
+                or registration["cluster_id"] is not None
+            )
+        )
         or not await dispatcher._budget_current(row)
         or not await dispatcher._registration(row)
     ):
-        raise ApprovalDenied("original bootstrap registration or budget changed")
+        raise ApprovalDenied("original lifecycle registration or budget changed")
     body = {"domain": "superplane", "mode": "recovery", **{k: row[k] for k in FIELDS}}
     # No admission-enable override: only this fixed recovery mode reaches the
     # existing protected producer. A lost response retains its deterministic map.
