@@ -243,6 +243,11 @@ class OperationDispatcher:
         if request.parameters.get("lifecycle_phase") == "prepare-partial-apply":
             from workspace_provisioning.partial_apply_request import registration_values
 
+            if row.get("mode") == "recovery":
+                from workspace_provisioning.partial_apply_recovery_registration import (
+                    registration_values,
+                )
+
             async with self.connect() as connection, self.domain_connect() as domain:
                 await registration_values(
                     connection,

@@ -502,5 +502,9 @@
   [
     "POST",
     "/workspaces/{workspace_id}/lifecycle-recovery/{operation_id}/observe"
+  ],
+  [
+    "POST",
+    "/workspaces/{workspace_id}/lifecycle-recovery/{operation_id}/cancel-unstarted-preparation"
   ]
 ]

@@ -107,3 +107,51 @@ recovery. A successful API response is only a pending dispatch receipt, and a
 terminal observer Job is not proof that the operation or its lease closed.
 Independently inspect the native result before planning any further action;
 never execute, cancel, release a budget or rewrite a journal by inference.
+
+### Closing retained ancillary preparations
+
+An interrupted `prepare-partial-apply` can outlive its original apply. Recovery
+validates this historical linkage separately from execution: the original apply
+must be `unknown`, exactly one version after the registered source, with its
+matching closed recovery claim and acknowledged immutable `unknown`/`retain`
+receipt. The domain ledger must have accepted that exact receipt and still retain
+the original approved envelope. Immutable owner evidence reconstructs the same
+preparation recipe, including allocation, original artifact, source version/fence,
+requester and runtime limits. The workspace must still belong to that original
+apply. This historical reader grants no execution or provider credential and does
+not alter original admission, budget, retry history or workspace projection.
+
+For an ancillary preparation with no provider call:
+
+1. Publish one exact lifecycle observation using the original authenticated human
+   and the current version/fence while paid dispatch remains paused. Native
+   recovery releases its expired held lease if ordinary attempts remain; `retried`
+   means the lease is now unheld, not that provider execution ran.
+2. Read the resulting version and fence. Submit
+   `POST /workspaces/{workspace_id}/lifecycle-recovery/{operation_id}/cancel-unstarted-preparation`
+   with exactly `expected_version` and `expected_fence`.
+3. The original-human service refuses a held lease, any provider call, artifact,
+   lifecycle effect, allocation resource, changed registration or budget. It uses
+   native cancellation and settlement to close this preparation. Native outbox
+   classification releases only a proven undispatched preparation reservation;
+   claimed or delivered work retains its zero-spend reservation.
+4. Verify `cancelled`, closed lease, zero provider calls and unchanged original
+   apply/budget. On response loss, repeat only the same cancellation selector; its
+   recorded deterministic reason binds reconciliation to that exact cancellation.
+
+For the single interrupted preparation intent, keep the same original operation
+and use the observation route. Its fresh service-held recovery claim validates
+exactly one original intended (or unresolved unknown) call and its allowed audit,
+with no provider reference, provider retry, immutable proposal, lifecycle effect
+or resource inventory under the preparation allocation. It never invokes the
+planner or original apply. The shared engine keeps its normal finite observation
+backoff and limit; inconclusive reads then settle the ancillary operation as
+`unknown` with retained budget. Its immutable accounting explicitly reports that
+no proposal or provider absence was proven and the original apply was unchanged.
+
+Finish only after the preparation lease is closed and its exact settlement is
+acknowledged by the domain ledger. Independently re-read operation count,
+workspace current operation, source receipt, original reservation, provider
+history and outbox. An `unknown` preparation is not evidence that infrastructure
+was deleted or that a workspace is ready. Ordinary native recovery decisions and
+all paused worker, dispatch and budget boundaries remain in force.

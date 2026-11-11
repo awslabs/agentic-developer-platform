@@ -78,6 +78,10 @@ async def validate_phase(operation, context, *, require_fresh=True):
     row = None
     if parameters.get("lifecycle_phase") == "prepare-partial-apply":
         from .partial_apply_request import registration_values
+        from harness_jobs.recovery_grant import RecoveryGrant
+
+        if isinstance(operation.grant, RecoveryGrant):
+            from .partial_apply_recovery_registration import registration_values
 
         async with context.connect() as connection, context.domain_connect() as domain:
             await registration_values(
