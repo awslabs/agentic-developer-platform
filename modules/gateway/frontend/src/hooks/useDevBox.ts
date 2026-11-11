@@ -7,7 +7,7 @@
  * the admission-only owner API in `modules/gateway/src/cloud_desktop/routes.py`:
  *
  *   GET  /cloud-desktops                      owned boxes (contract_version 1)
- *   GET  /cloud-desktops/policy               { admission_allowed, reason }
+ *   GET  /cloud-desktops/policy               { admission_allowed, reason, reason_detail? }
  *   GET  /cloud-desktops/crew-template        { template } (403 when EC2 Crew is not permitted)
  *   POST /cloud-desktops/ensure               { template, profile } + Idempotency-Key → EnsureResponse
  *   GET  /cloud-desktops/{id}                 desktop read (status/observed/desired, lease, generation, crew_bootstrap)
@@ -81,7 +81,18 @@ export type DevBoxOperation = {
   error_class?: string | null;
 };
 
-export type DevBoxPolicy = { contract_version: number; admission_allowed: boolean; reason: string | null };
+/**
+ * `reason` is always a display string (unchanged contract). A structured capacity refusal (e.g.
+ * storage vs running-time, each carrying its tripped value/limit/breakdown) rides along
+ * additively under `reason_detail` for a UI that wants to act on it instead of just showing text;
+ * existing callers that only read `reason` need no changes.
+ */
+export type DevBoxPolicy = {
+  contract_version: number;
+  admission_allowed: boolean;
+  reason: string | null;
+  reason_detail?: { code: string; message: string; scope: 'org' | 'deployment'; [key: string]: unknown } | null;
+};
 
 export type DevBoxResource = {
   resource_id: string;

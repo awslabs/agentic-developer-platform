@@ -556,7 +556,19 @@ async def get_policy_status(context: TokenContext = Depends(get_current_user_con
             raise HTTPException(403, "No approved Dev Box template is available")
         await check_capacity(db, policy, deployment, new_box=True, requested_disk_gb=template.disk_gb)
     except HTTPException as error:
-        return {"contract_version": 1, "admission_allowed": False, "reason": error.detail}
+        detail = error.detail
+        # `reason` stays a plain string for existing clients (the frontend's `DevBoxPolicy.reason`
+        # is typed and rendered as `string | null`); a structured capacity refusal's extra fields
+        # (code, scope, limit/current values, breakdown) ride along additively under `reason_detail`
+        # for a UI that wants to act on them rather than just display text.
+        if isinstance(detail, dict):
+            return {
+                "contract_version": 1,
+                "admission_allowed": False,
+                "reason": detail.get("message") or detail.get("reason") or str(detail),
+                "reason_detail": detail,
+            }
+        return {"contract_version": 1, "admission_allowed": False, "reason": detail}
     return {"contract_version": 1, "admission_allowed": True, "reason": None}
 
 
