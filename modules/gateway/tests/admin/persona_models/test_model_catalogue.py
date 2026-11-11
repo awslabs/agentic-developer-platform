@@ -138,7 +138,13 @@ class TestModelCatalogueRead:
             account_id="111111111111",
             region="us-east-1",
         )
-        assert {model.canonical_model_id for model in models} == {"openai.gpt-6-astra", "openai.gpt-6-sol", "openai.gpt-6-luna"}
+        assert {model.canonical_model_id for model in models} == {
+            "openai.gpt-6-astra",
+            "openai.gpt-6-sol",
+            "openai.gpt-6-luna",
+            "openai.gpt-6.1-sol",
+            "openai.gpt-6.1-terra",
+        }
         assert all(model.compatibility_class == "codex-sdk" for model in models)
         assert all(not model.selectable for model in models)
 

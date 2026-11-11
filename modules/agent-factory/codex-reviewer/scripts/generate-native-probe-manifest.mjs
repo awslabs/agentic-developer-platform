@@ -8,7 +8,7 @@ assert.equal(pkg.dependencies['@openai/codex-sdk'], NATIVE_PROBE_SDK);
 const manifest = { schema_version: 1, sdk: NATIVE_PROBE_SDK, normalization: NATIVE_PROBE_NORMALIZATION, personas: {} };
 for (const persona of ['developer', 'reviewer']) {
   const models = {};
-  for (const model of ['openai.gpt-6-astra', 'openai.gpt-6-sol', 'openai.gpt-6-luna']) {
+  for (const model of ['openai.gpt-6-astra', 'openai.gpt-6-sol', 'openai.gpt-6-luna', 'openai.gpt-6.1-sol', 'openai.gpt-6.1-terra']) {
     const first = nativeProbeBody(await captureNativeProbe(model, persona));
     const second = nativeProbeBody(await captureNativeProbe(model, persona));
     assert.equal(first.digest, second.digest, `Non-reproducible ${persona}/${model}`);
