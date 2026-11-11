@@ -82,6 +82,7 @@ def project_progress(*, workspace, artifacts, journals, operation, now, cluster=
     active = workspace.status == "Active" and workspace.cluster_id is not None
     state = operation.get("state") if operation else None
     expiry = _date(operation.get("expires_at")) if operation else None
+    closed = _date(operation.get("closed_at")) if operation else None
     executing = state == "running" and expiry is not None and expiry > now
     heartbeat = _date(getattr(cluster, "last_heartbeat", None))
     healthy = (
@@ -190,6 +191,9 @@ def project_progress(*, workspace, artifacts, journals, operation, now, cluster=
         ):
             current["state"] = "failed"
             message = "Deployment stopped. Review recovery options before continuing."
+        elif not active and state == "unknown" and closed and closed <= now:
+            current["state"] = "paused"
+            message = "Deployment is paused for recovery. Completed steps are retained."
         elif not active and expiry and expiry <= now:
             current["state"] = "paused"
             message = (
@@ -257,7 +261,7 @@ async def read_progress(composition, workspace, *, cluster=None):
         raise ValueError("workspace progress history exceeds its read limit")
     async with composition.operation_connect() as connection:
         operation = await connection.fetchrow(
-            "SELECT o.state,l.expires_at FROM harness_operations o "
+            "SELECT o.state,l.expires_at,l.closed_at FROM harness_operations o "
             "LEFT JOIN harness_operation_leases l USING(operation_id) "
             "WHERE o.org_id=$1 AND o.workspace_id=$2 AND o.operation_id=$3",
             *scope,

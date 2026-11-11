@@ -17,6 +17,7 @@ def projection(
     journals=(),
     state="running",
     live=True,
+    closed=False,
     active=False,
     cluster=None,
 ):
@@ -34,7 +35,10 @@ def projection(
         journals=[{"progress_json": json.dumps(value)} for value in journals],
         operation={
             "state": state,
-            "expires_at": NOW + timedelta(seconds=30 if live else -30),
+            "expires_at": (
+                None if live is None else NOW + timedelta(seconds=30 if live else -30)
+            ),
+            "closed_at": NOW - timedelta(seconds=30) if closed else None,
         },
         now=NOW,
         cluster=cluster,
@@ -63,6 +67,30 @@ def test_created_cluster_and_failed_bootstrap_retain_completed_steps():
 def test_expired_execution_is_never_shown_as_running():
     assert projection(live=False)["steps"][1]["state"] == "paused"
     assert projection(live=True)["steps"][1]["state"] == "running"
+
+
+def test_closed_recovery_with_cleared_expiry_shows_pause_and_completed_infrastructure():
+    value = projection(
+        next_phases=["apply-infrastructure", "bootstrap-workspace"],
+        state="unknown",
+        live=None,
+        closed=True,
+    )
+    assert value["completed"] == 3
+    assert value["current_step"] == "configure"
+    assert value["steps"][3]["state"] == "paused"
+    assert value["message"] == (
+        "Deployment is paused for recovery. Completed steps are retained."
+    )
+    assert value["execution_expires_at"] is None
+    assert value["current_substep"] is None
+    assert all(step["state"] == "pending" for step in value["steps"][4:])
+
+
+def test_unknown_execution_without_closed_lease_keeps_uncertainty():
+    value = projection(state="unknown", live=None)
+    assert value["steps"][1]["state"] == "unknown"
+    assert "unavailable" in value["message"]
 
 
 def test_completed_plan_waits_for_next_phase_approval():
