@@ -1371,6 +1371,47 @@ class TestDesignCaptureInTheResponse:
         assert response.json()["flows"] == [], "description became searchable; that is out of scope for #4885"
 
 
+class TestSourceControlSummary:
+    async def test_execution_repositories_drive_badges_with_legacy_and_tenant_scope(self, session, app_with_router):
+        github = {"provider": "github", "installation_id": 12}
+        gitlab = {"provider": "gitlab", "instance": "https://gitlab.example.com", "project_id": 34}
+        cases = {
+            "github": ([github], ["github"], False),
+            "gitlab": ([gitlab], ["gitlab"], False),
+            "mixed": ([github, gitlab, gitlab], ["github", "gitlab"], False),
+            "partly-assigned": ([gitlab, None], ["gitlab"], True),
+            "unassigned": ([None], [], True),
+            "empty": ([], [], False),
+            "legacy-installation": ([{"installation_id": 12}], ["github"], False),
+        }
+        for slug, (connections, _, _) in cases.items():
+            flow = await seed_flow(session, slug=slug, intent_ref="https://github.com/example/planning/issues/1")
+            for index, connection in enumerate(connections):
+                node = await seed_node(session, flow, node_ref=f"story-{index}")
+                node.repository_connection = connection
+            # Replaced stories and control gates must not change the provider badge.
+            for node_ref, state, kind in (("old-story", "superseded", "story"), ("gate", "pending", "gate")):
+                node = await seed_node(session, flow, node_ref=node_ref, state=state, kind=kind)
+                node.repository_connection = github
+        legacy = await seed_flow(session, slug="legacy-issue")
+        node = await seed_node(session, legacy, node_ref="legacy-story")
+        node.issue_ref = "123"
+        cases["legacy-issue"] = ([], ["github"], False)
+        other = await seed_flow(session, slug="other-tenant", org_id=ORG_B)
+        node = await seed_node(session, other, node_ref="private-story", org_id=ORG_B)
+        node.repository_connection = gitlab
+        await session.commit()
+
+        with client_for(app_with_router) as client:
+            response = client.get("/orchestration/flows")
+        assert response.status_code == 200, response.text
+        summaries = {flow["slug"]: flow for flow in response.json()["flows"]}
+        assert summaries.keys() == cases.keys()
+        for slug, (_, providers, unassigned) in cases.items():
+            assert summaries[slug]["source_control_providers"] == providers, slug
+            assert summaries[slug]["has_unassigned_repositories"] is unassigned, slug
+
+
 class TestEndpoint:
     """The HTTP surface: status codes, payload shape, authz."""
 

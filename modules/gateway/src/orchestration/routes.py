@@ -1158,6 +1158,9 @@ class FlowSummaryResponse(BaseModel):
     intent_ref: str | None
     product_id: str | None = None
     project_id: str | None = None
+    # Current story execution bindings; the planning epic can live elsewhere.
+    source_control_providers: list[Literal["github", "gitlab"]] = Field(default_factory=list)
+    has_unassigned_repositories: bool = False
     # --- The design loop's story (#4885) -----------------------------------
     # Both ride the flow row already fetched by the page query: no new query, no
     # change to the join, no change to the statement-count bound #4869 pins.
@@ -1451,6 +1454,8 @@ async def _flow_summaries(db: AsyncSession, org_id: str, page, *, include_costs:
                 intent_ref=aggregate.flow.intent_ref,
                 product_id=aggregate.flow.product_id,
                 project_id=aggregate.flow.project_id,
+                source_control_providers=[provider for provider in ("github", "gitlab") if getattr(aggregate, f"{provider}_story_count") > 0],
+                has_unassigned_repositories=aggregate.unassigned_repository_story_count > 0,
                 description=aggregate.flow.description,
                 design_history=aggregate.flow.design_history,
                 status="archived" if aggregate.flow.archived_at else aggregate.status.value,

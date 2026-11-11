@@ -759,6 +759,9 @@ export interface DesignHistory {
 
 /** One flow as the list page reads it: identity plus everything derived. */
 export interface FlowSummary {
+  /** Providers of current story execution repositories, independent of the planning epic. */
+  source_control_providers?: ('github' | 'gitlab')[];
+  has_unassigned_repositories?: boolean;
   product_id?: string | null;
   project_id?: string | null;
   archived_at?: string | null;

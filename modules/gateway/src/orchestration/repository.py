@@ -44,7 +44,15 @@ from .progress_projection import node_progress_rows
 FLOW_SORTS: tuple[str, ...] = ("created", "updated", "stalled")
 
 KIND_COUNTS = {"story_count": "story", "gate_count": "gate", "eval_count": "eval"}
-FLOW_COUNT_FIELDS = (*KIND_COUNTS, "changes_requested_count", "completed_story_count", "eval_story_count", "completed_eval_story_count")
+SOURCE_CONTROL_COUNTS = {"github_story_count": "github", "gitlab_story_count": "gitlab", "unassigned_repository_story_count": None}
+FLOW_COUNT_FIELDS = (
+    *KIND_COUNTS,
+    "changes_requested_count",
+    "completed_story_count",
+    "eval_story_count",
+    "completed_eval_story_count",
+    *SOURCE_CONTROL_COUNTS,
+)
 
 
 def _kind_count_columns(nodes):
@@ -119,6 +127,9 @@ class FlowAggregate:
     # Additive presentation counts; preserve the existing engine-kind counts.
     eval_story_count: int = 0
     completed_eval_story_count: int = 0
+    github_story_count: int = 0
+    gitlab_story_count: int = 0
+    unassigned_repository_story_count: int = 0
     waves: tuple[WaveAggregate, ...] = field(default_factory=tuple)
 
     @property
@@ -329,6 +340,24 @@ class OrchestrationRepository:
 
         preserved = await preserved_execution_pairs(self._session, org_id=org_id, resolver=self._lineage_resolver)
         nodes = node_progress_rows(org_id=org_id, preserved_executions=preserved)
+        provider = nodes.c.repository_connection["provider"].as_string()
+        # Execution bindings, never the planning epic's provider. Legacy GitHub
+        # stories predate explicit connections, but still identify a repo/issue.
+        repository_provider = case(
+            (provider.in_(("github", "gitlab")), provider),
+            (
+                and_(
+                    provider.is_(None),
+                    or_(
+                        nodes.c.repository_connection["installation_id"].as_integer() > 0,
+                        func.trim(nodes.c.repository_identity) != "",
+                        func.trim(nodes.c.issue_ref) != "",
+                    ),
+                ),
+                "github",
+            ),
+            else_=None,
+        )
         evaluation_story = and_(nodes.c.kind == "eval", func.trim(nodes.c.issue_ref) != "", nodes.c.state != "superseded")
         columns = [func.count().filter(nodes.c.display_state == display.value).label(display.value) for display in DisplayState]
         return (
@@ -340,6 +369,10 @@ class OrchestrationRepository:
                 func.count().filter(nodes.c.kind == "story", nodes.c.state == "passed").label("completed_story_count"),
                 func.count().filter(evaluation_story).label("eval_story_count"),
                 func.count().filter(evaluation_story, nodes.c.state == "passed").label("completed_eval_story_count"),
+                *(
+                    func.count().filter(nodes.c.kind == "story", nodes.c.state != "superseded", repository_provider == source).label(name)
+                    for name, source in SOURCE_CONTROL_COUNTS.items()
+                ),
             )
             .group_by(nodes.c.flow_id)
             .subquery()
@@ -491,6 +524,9 @@ class OrchestrationRepository:
                     completed_story_count=agg.completed_story_count,
                     eval_story_count=agg.eval_story_count,
                     completed_eval_story_count=agg.completed_eval_story_count,
+                    github_story_count=agg.github_story_count,
+                    gitlab_story_count=agg.gitlab_story_count,
+                    unassigned_repository_story_count=agg.unassigned_repository_story_count,
                     waves=tuple(waves_by_flow.get(agg.flow.id, ())),
                 )
                 for agg in aggregates
