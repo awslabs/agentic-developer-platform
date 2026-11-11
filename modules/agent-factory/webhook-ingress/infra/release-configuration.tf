@@ -3,6 +3,8 @@
 output "release_configuration" {
   description = "Account-local deployment settings for subsequent release upgrades."
   sensitive   = true
+  # Retain GitLab inputs when reconciling this optional runtime independently.
+  depends_on = [aws_lambda_function.gitlab_webhook]
   value = {
     agent_authority_enabled                = var.agent_authority_enabled
     agent_authority_legacy_workers_drained = var.agent_authority_legacy_workers_drained

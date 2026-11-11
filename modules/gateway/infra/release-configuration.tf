@@ -8,6 +8,8 @@ output "orchestration_tick_upgrade_hold" {
 output "release_configuration" {
   description = "Account-local deployment settings for subsequent release upgrades."
   sensitive   = true
+  # A scoped runtime reconciliation must also retain its reviewed upgrade inputs.
+  depends_on = [module.orchestration_tick]
   value = {
     orchestration_tick_schedule_enabled          = var.orchestration_tick_schedule_enabled
     agent_context_ingestion_queue_arn            = var.agent_context_ingestion_queue_arn
