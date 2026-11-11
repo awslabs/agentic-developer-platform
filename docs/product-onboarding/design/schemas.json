@@ -832,13 +832,33 @@
         {"if": {"properties": {"target": {"const": "repository_pipeline"}}}, "then": {"required": ["pipeline_plan", "binding_id"], "properties": {"action": {"const": "propose_pipeline"}}}}
       ]
     },
+    "RepositoryPlan": {
+      "type": "object", "additionalProperties": false,
+      "required": ["connection_ref", "owner_native_id", "name", "visibility", "template_ref", "protections_ref", "confirmed"],
+      "properties": {
+        "connection_ref": {"$ref": "#/$defs/ConnectionRef"}, "owner_native_id": {"$ref": "#/$defs/NativeId"},
+        "name": {"$ref": "#/$defs/Name"}, "visibility": {"enum": ["private", "internal", "public"]},
+        "template_ref": {"$ref": "#/$defs/RecordRef"}, "protections_ref": {"$ref": "#/$defs/RecordRef"}, "confirmed": {"type": "boolean"}
+      }
+    },
+    "RepositoryReceipt": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "native_id": {"$ref": "#/$defs/NativeId"}, "owner_native_id": {"$ref": "#/$defs/NativeId"},
+        "applied_plan": {"$ref": "#/$defs/RepositoryPlan"}, "protections_applied": {"type": "boolean"},
+        "coverage": {"enum": ["complete", "partial"]}, "error": {"type": "object"}
+      },
+      "anyOf": [{"required": ["native_id", "owner_native_id", "applied_plan"]}, {"required": ["error"]}]
+    },
     "Operation": {
       "type": "object", "additionalProperties": false, "required": ["id", "tenant_id", "product_id", "project_id", "revision", "state", "kind"],
       "properties": {
         "id": {"$ref": "#/$defs/Id"}, "tenant_id": {"$ref": "#/$defs/Id"}, "product_id": {"$ref": "#/$defs/Id"}, "project_id": {"$ref": "#/$defs/Id"}, "revision": {"$ref": "#/$defs/Revision"}, "kind": {"$ref": "#/$defs/Name"},
         "state": {"enum": ["pending", "running", "waiting_external", "succeeded", "failed", "outcome_unknown", "cancelled", "expired"]},
         "proposals": {"type": "array", "maxItems": 100, "items": {"$ref": "#/$defs/Proposal"}}, "resources": {"type": "array", "maxItems": 500, "items": {"$ref": "#/$defs/DiscoveredResource"}}, "coverage": {"enum": ["complete", "partial", "unavailable", "denied"]}, "cursor": {"type": "string", "maxLength": 2048},
-        "next_action": {"$ref": "#/$defs/Text"}, "resume_path": {"type": "string", "pattern": "^/"}, "peer_receipt": {"$ref": "#/$defs/PeerReceipt"}, "callback_sequence": {"type": "integer", "minimum": 1}, "error": {"$ref": "#/$defs/ErrorDetail"}
+        "next_action": {"$ref": "#/$defs/Text"}, "resume_path": {"type": "string", "pattern": "^/"}, "peer_receipt": {"$ref": "#/$defs/PeerReceipt"}, "callback_sequence": {"type": "integer", "minimum": 1}, "error": {"$ref": "#/$defs/ErrorDetail"},
+        "repository": {"$ref": "#/$defs/RepositoryReceipt"}, "repository_plan": {"$ref": "#/$defs/RepositoryPlan"},
+        "handoff_operation_id": {"anyOf": [{"$ref": "#/$defs/Id"}, {"type": "null"}]}
       }
     },
     "PeerReceipt": {

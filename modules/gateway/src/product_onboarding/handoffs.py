@@ -585,6 +585,41 @@ async def handoff_readback(db: AsyncSession, actor: TokenContext, operation: Pro
     return view
 
 
+async def repository_preview_readback(db: AsyncSession, operation: ProductOperation, revision: int) -> dict:
+    """Read the committed confirmation link without retrying repository creation."""
+    view = {
+        "id": operation.id,
+        "tenant_id": operation.tenant_id,
+        "product_id": operation.product_id,
+        "project_id": operation.project_id,
+        "revision": revision,
+        "state": operation.state,
+        "kind": operation.operation,
+        "repository_plan": operation.request["plan"],
+        "handoff_operation_id": None,
+    }
+    if operation.provider_operation_id is None:
+        return view
+    handoff = await db.get(ProductOperation, (operation.tenant_id, operation.provider_operation_id))
+    # The preview stores a local operation identity, never a provider receipt.
+    # Expose it only when both persisted records agree about the exact scope
+    # and plan. No provider call or callback authority is needed for this read.
+    if (
+        operation.state != "succeeded"
+        or handoff is None
+        or handoff.operation != "startHandoff"
+        or any(
+            getattr(handoff, key) != getattr(operation, key) for key in ("product_id", "project_id", "session_id", "actor_id", "expected_revision")
+        )
+        or handoff.request.get("request", {}).get("target") != "repository_create"
+        or handoff.request["request"].get("preview_id") != operation.id
+        or handoff.request["request"].get("repository_plan") != {**operation.request["plan"], "confirmed": True}
+    ):
+        raise HTTPException(409, detail={"code": "effect_identity_conflict"})
+    view["handoff_operation_id"] = handoff.id
+    return view
+
+
 async def link_l5_configuration(
     db: AsyncSession,
     actor: TokenContext,
