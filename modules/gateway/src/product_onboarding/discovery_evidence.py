@@ -13,12 +13,14 @@ RECEIPT_BYTES = 1024 * 1024
 FUNCTIONS = {
     "jenkins": "github.com/apache/devlake/plugins/jenkins/api.ADPListRemoteScopes",
     "argocd": "github.com/apache/devlake/plugins/argocd/api.ADPListRemoteScopes",
+    "sonarqube": "github.com/apache/devlake/plugins/sonarqube/api.ADPListRemoteScopes",
     "github": "profileBroker.read/native-projection",
     "jira": "profileBroker.read/native-projection",
 }
 ACTIONS = {
     "jenkins": "jenkins.job.read",
     "argocd": "argocd.application.read",
+    "sonarqube": "sonarqube.project.read",
     "github": "github.installation.repositories",
     "jira": "jira.project.boards",
 }
@@ -58,7 +60,7 @@ def capture_page(request, result):
     Older Go releases still serve discovery; absent attribution cannot produce
     qualification evidence. It never becomes a fabricated default provenance.
     """
-    from src.product_onboarding.discovery import safe_candidate
+    from src.product_onboarding.discovery import root_scope, safe_candidate
 
     runtime = result.get("execution")
     fields = {"request", "customization_commit", "source_manifest_sha256", "executable_sha256", "provider_function"}
@@ -77,11 +79,14 @@ def capture_page(request, result):
     ):
         return None
     for item in result["items"]:
-        safe = safe_candidate(item)
+        # Validate the digest when translating SonarQube's empty root namespace;
+        # retain the original Go page below as execution evidence.
+        candidate = root_scope(item) if request["provider"] == "sonarqube" and item.get("namespace") == "" else item
+        safe = safe_candidate(candidate)
         if (
             safe is None
             or set(item) - (set(safe) | {"provenance", "upstream_revision"})
-            or any(safe.get(field) != item.get(field) for field in safe if field != "observed_at")
+            or any(safe.get(field) != candidate.get(field) for field in safe if field != "observed_at")
             or item.get("provenance") != "observation_only"
             or "upstream_revision" in item
             and not re.fullmatch(r"observation-sha256:[a-f0-9]{64}", item["upstream_revision"])

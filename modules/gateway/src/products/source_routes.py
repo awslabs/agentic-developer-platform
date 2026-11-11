@@ -503,7 +503,7 @@ async def list_sources(
             source.update(resources=resources, coverage=coverage)
             if continuation:
                 source["resource_cursor"] = continuation
-        elif source["provider"] in ("jenkins", "argocd") and connection_kind == "credential":
+        elif source["provider"] in ("jenkins", "argocd", "sonarqube") and connection_kind == "credential":
             from src.product_onboarding.source_discovery import connector_picker_resources
 
             if resource_cursor is not None:

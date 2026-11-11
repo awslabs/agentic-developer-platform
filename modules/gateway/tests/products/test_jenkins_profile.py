@@ -1,4 +1,4 @@
-"""Jenkins Profile selection through the production Go executable and Gateway."""
+"""Provider Profile selection through the production Go executable and Gateway."""
 
 import asyncio
 import hashlib
@@ -600,3 +600,134 @@ async def test_argocd_picker_to_real_go_discovery_and_saved_profile(
         "/internal/v1/profile-discovery/resolve",
     ]
     assert not any(value in execution.text for value in ("fixture-only", "fixture-secret", "argo.example.test"))
+
+
+@pytest.fixture
+async def sonar_source(test_client, db_session, source_member, jenkins_source, app, monkeypatch):
+    from src.product_onboarding import expanded_provider
+    from src.products import source_routes
+
+    credential = UserCredential(
+        org_id=source_member.org_id,
+        user_id=source_member.user_id,
+        service="sonarqube",
+        credential_type="api_key",
+        label="Controlled SonarQube",
+        secret_arn="sonar-fixture-only",
+    )
+    db_session.add(credential)
+    await db_session.commit()
+    material = json.dumps({"url": "https://sonar.example.test", "token": "fixture-sonar-token"})
+    state = {"version": "v1", "failure": None, "reads": []}
+    secrets = Mock(
+        current_version_id=Mock(side_effect=lambda _: state["version"]),
+        get_secret_at_version=Mock(return_value=(material, "v1")),
+    )
+    app.dependency_overrides[source_routes.get_secrets_manager] = lambda: secrets
+    monkeypatch.setattr("src.auth.vault_routes.get_secrets_manager", lambda: secrets)
+    component = {"key": "team:api", "name": "API quality"}
+
+    def native(request):
+        state["reads"].append(request.url.path)
+        assert request.method == "GET"
+        assert request.headers["Authorization"] == "Bearer fixture-sonar-token"
+        if request.url.path == "/api/components/show":
+            assert dict(request.url.params) == {"component": "team:api"}
+            return httpx.Response(200, json={"component": component})
+        assert request.url.path == "/api/components/search_projects"
+        assert dict(request.url.params) == {"p": "1", "ps": "100"}
+        payload = {"paging": {"pageIndex": 1, "pageSize": 100, "total": 1}, "components": [component]}
+        if state["failure"] == "partial":
+            payload["paging"]["total"] = 101
+        elif state["failure"] == "boolean_total":
+            payload["paging"]["total"] = True
+        elif state["failure"] == "duplicate":
+            payload["components"] = [component, component]
+            payload["paging"]["total"] = 2
+        elif state["failure"] == "rotation":
+            state["version"] = "v2"
+        return httpx.Response(200, json=payload)
+
+    monkeypatch.setattr(
+        expanded_provider,
+        "httpx",
+        SimpleNamespace(AsyncClient=lambda **kw: httpx.AsyncClient(transport=httpx.MockTransport(native), **kw), HTTPError=httpx.HTTPError),
+    )
+    selector = jenkins_source["root"] + "/sources?connection_kind=credential&connection_id=" + credential.id + "&limit=100"
+    return {**jenkins_source, "credential": credential, "selector": selector, "sonar_state": state}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["partial", "boolean_total", "duplicate", "rotation"])
+async def test_sonarqube_picker_does_not_publish_incomplete_or_stale_projects(test_client, sonar_source, failure):
+    sonar_source["sonar_state"]["failure"] = failure
+    result = await test_client.get(sonar_source["selector"])
+    assert result.status_code == 200, result.text
+    assert result.json()["items"][0]["coverage"] == "unavailable"
+    assert result.json()["items"][0].get("resources") in (None, [])
+    assert sonar_source["sonar_state"]["reads"] == ["/api/components/search_projects"]
+
+
+@pytest.mark.asyncio
+async def test_sonarqube_picker_to_real_go_profile_preserves_authority(test_client, db_session, sonar_source, go_profile_process, monkeypatch):
+    from src.product_onboarding.discovery_evidence import capture_page
+
+    source = sonar_source
+    listed = await test_client.get(source["selector"])
+    assert listed.status_code == 200, listed.text
+    assert listed.json()["items"][0]["coverage"] == "complete"
+    candidate = listed.json()["items"][0]["resources"][0]
+    assert tuple(candidate[k] for k in ("kind", "namespace", "native_id", "name")) == ("quality_project", "/", "team:api", "API quality")
+    expected_revision = "observation-sha256:" + hashlib.sha256(b"quality_project\0/\0team:api\0API quality").hexdigest()
+    assert candidate["source_revision"] == expected_revision
+    linked = await test_client.post(
+        source["root"] + "/bindings",
+        json={
+            "provider": "sonarqube",
+            "kind": "quality_project",
+            "namespace": "/",
+            "native_id": "team:api",
+            "connection_ref": {"kind": "credential", "id": source["credential"].id},
+        },
+        headers=mutation(2, "sonar_selected_bind_123456"),
+    )
+    assert linked.status_code == 201, linked.text
+    binding_id = linked.json()["id"]
+    verified = await test_client.post(source["root"] + f"/bindings/{binding_id}/verify", headers=mutation(3, "sonar_selected_verify_123456"))
+    assert verified.status_code == 202 and verified.json()["status"] == "succeeded", verified.text
+    result = await discover(test_client, {**source, "binding_id": binding_id}, "sonar_selected_discover_123456", revision=3)
+    assert result["coverage"] == "complete" and len(result["resources"]) == 1, result
+    assert result["resources"][0]["source_revision"] == expected_revision
+    execution_url = source["root"] + f"/operations/{result['id']}/execution"
+    execution = await test_client.get(execution_url)
+    assert execution.status_code == 200, execution.text
+    proof = execution.json()["pages"][0]
+    assert proof["runtime"]["provider_function"] == "github.com/apache/devlake/plugins/sonarqube/api.ADPListRemoteScopes"
+    assert proof["runtime"]["executable_sha256"] == hashlib.sha256(Path(os.environ["DEVLAKE_CONNECTOR_BINARY"]).read_bytes()).hexdigest()
+    assert proof["broker"]["action"] == "sonarqube.project.read"
+    assert proof["page"]["items"][0]["namespace"] == ""  # Preserve the actual Go response.
+    tampered = {**proof["page"], "execution": proof["runtime"]}
+    tampered["items"] = [{**proof["page"]["items"][0], "source_revision": "observation-sha256:" + "0" * 64}]
+    assert capture_page(proof["runtime"]["request"], tampered) is None
+    assert not any(value in execution.text for value in ("fixture-sonar-token", "sonar.example.test", "fixture-only"))
+    before = (await test_client.get(source["root"])).json()
+    applied = await test_client.post(
+        source["root"] + f"/onboarding-sessions/{source['session_id']}/source-enrichment",
+        json={"operation_id": result["id"]},
+        headers=mutation(3, "sonar_selected_save_123456"),
+    )
+    assert applied.status_code == 200, applied.text
+    saved = (await test_client.get(source["root"])).json()
+    reference = saved["configuration"]["advanced"]["observability"][0]
+    assert reference["record_type"] == "quality_project" and reference["record_id"] == "team:api"
+    assert reference["record_revision"] == expected_revision and reference["source_connection_id"] == source["credential"].id
+    assert saved["configuration"].get("basic") == before["configuration"].get("basic")
+    assert source["sonar_state"]["reads"] == ["/api/components/search_projects", "/api/components/show", "/api/components/search_projects"]
+    await db_session.execute(update(ProductSourceBinding).where(ProductSourceBinding.id == binding_id).values(status="revoked"))
+    await db_session.commit()
+    assert (await test_client.get(execution_url)).status_code == 404
+    denied = await discover(test_client, {**source, "binding_id": binding_id}, "sonar_revoked_discover_123456", revision=4)
+    assert denied["coverage"] != "complete" and not denied.get("resources")
+    monkeypatch.setenv("FEATURE_DEVLAKE_CONNECTORS_ENABLED", "false")
+    assert (await test_client.get(source["selector"])).status_code == 404
+    assert len(source["sonar_state"]["reads"]) == 3

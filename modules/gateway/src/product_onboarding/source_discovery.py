@@ -458,7 +458,7 @@ async def connector_picker_resources(credential, secrets, *, limit):
     from src.product_onboarding import expanded_provider, jenkins
 
     provider = credential.provider or credential.service
-    if provider not in ("jenkins", "argocd") or not 1 <= limit <= 100:
+    if provider not in ("jenkins", "argocd", "sonarqube") or not 1 <= limit <= 100:
         return [], "unavailable"
     try:
         if provider == "jenkins":
@@ -501,6 +501,21 @@ async def connector_picker_resources(credential, secrets, *, limit):
                 selected.append(("ci_job", native_id.rpartition("/")[0] or "/", native_id, name, native_id))
             if await asyncio.to_thread(secrets.current_version_id, credential.secret_arn) != version:
                 raise ValueError()
+        elif provider == "sonarqube":
+            payload, _, _ = await expanded_provider.read(
+                credential, secrets, "GET", "components/search_projects", {"p": ["1"], "ps": [str(limit)]}, None
+            )
+            paging, records = payload["paging"], payload["components"]
+            if (
+                not isinstance(paging, dict)
+                or any(type(paging.get(field)) is not int for field in ("pageIndex", "pageSize", "total"))
+                or paging["pageIndex"] != 1
+                or paging["pageSize"] != limit
+                or not isinstance(records, list)
+                or not 0 <= paging["total"] == len(records) <= limit
+            ):
+                raise ValueError()
+            selected = [("quality_project", "/", project["key"], project["name"], None) for project in records]
         else:
             payload, _, _ = await expanded_provider.read(credential, secrets, "GET", "applications", {}, None)
             metadata = payload.get("metadata")
