@@ -1,0 +1,576 @@
+{
+  "version": 2,
+  "issue": 9789,
+  "updated_at": "2026-11-11T14:49:02.397Z",
+  "node_address": "adp-8149/epic-8149/w1/s1",
+  "flow_id": "483b74aa-8da8-462e-a73b-395c91eb4558",
+  "scope_hash": "ef5ead9e3a6c9324fb5f1173c00c30bd80469fc8b738cce6c9e06ee9f072dcad",
+  "plan": [
+    {
+      "id": "identity",
+      "title": "Preserve qualified identity and independently traceable evidence",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-c2",
+        "AC-01-t2"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "admission",
+      "title": "Keep publication current despite retries, crashes and late attempts",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "access",
+      "title": "Keep retained imports private under current Product authority",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "AC-03-c2",
+        "AC-03-t4"
+      ],
+      "completed": 7,
+      "total": 7
+    },
+    {
+      "id": "correction",
+      "title": "Protect human corrections across refresh and conflicting inference",
+      "status": "done",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-c-wire",
+        "AC-04-t1",
+        "AC-04-t2",
+        "AC-04-t3"
+      ],
+      "completed": 5,
+      "total": 5
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Store qualified publications and typed evidence records",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-context/alembic/versions/019_product_understanding.py",
+        "libs/python/adp-common/src/adp_platform_common/understanding.py"
+      ],
+      "note": "Existing completion preserved; actual migration SQL executes through the repaired fixture.",
+      "planStep": {
+        "id": "identity",
+        "title": "Preserve qualified identity and independently traceable evidence"
+      },
+      "commits": [
+        "8372be5"
+      ],
+      "started_at": "2026-11-11T13:34:38.104Z",
+      "finished_at": "2026-11-11T13:42:29.567Z",
+      "run_id": "orch:33c7068b-3baf-5da0-86ee-36b292121c5a",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion preserved; actual migration SQL executes through the repaired fixture."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect admission to existing source and run authority",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/knowledge/understanding_admission.py"
+      ],
+      "note": "F1 repair preserved; production code unchanged.",
+      "planStep": {
+        "id": "identity",
+        "title": "Preserve qualified identity and independently traceable evidence"
+      },
+      "commits": [
+        "d8d2197"
+      ],
+      "started_at": "2026-11-11T13:42:29.567Z",
+      "finished_at": "2026-11-11T13:42:29.567Z",
+      "run_id": "orch:33c7068b-3baf-5da0-86ee-36b292121c5a",
+      "attempt": 1,
+      "checkpoint_note": "F1 repair preserved; production code unchanged."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run local integration fixtures for qualified identity and evidence spans",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/agent-context/tests/integration/test_product_understanding_store.py"
+      ],
+      "note": "Qualified identity and evidence assertions pass in the fresh CI-dependency environment.",
+      "planStep": {
+        "id": "identity",
+        "title": "Preserve qualified identity and independently traceable evidence"
+      },
+      "commits": [
+        "073eb60"
+      ],
+      "started_at": "2026-11-11T13:37:19.957Z",
+      "finished_at": "2026-11-11T13:42:29.567Z",
+      "run_id": "orch:33c7068b-3baf-5da0-86ee-36b292121c5a",
+      "attempt": 1,
+      "checkpoint_note": "Qualified identity and evidence assertions pass in the fresh CI-dependency environment."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Admit exact artifacts atomically with idempotent publication receipts",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/knowledge/understanding_admission.py"
+      ],
+      "note": "Existing completion preserved; production code unchanged.",
+      "planStep": {
+        "id": "admission",
+        "title": "Keep publication current despite retries, crashes and late attempts"
+      },
+      "commits": [
+        "5f65e0d"
+      ],
+      "started_at": "2026-11-11T13:42:29.567Z",
+      "finished_at": "2026-11-11T13:44:38.936Z",
+      "run_id": "orch:33c7068b-3baf-5da0-86ee-36b292121c5a",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion preserved; production code unchanged."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run local integration fixture for replay of an admission",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/agent-context/tests/integration/test_product_understanding_store.py"
+      ],
+      "note": "Replay assertions pass in both test environments.",
+      "planStep": {
+        "id": "admission",
+        "title": "Keep publication current despite retries, crashes and late attempts"
+      },
+      "started_at": "2026-11-11T13:42:29.567Z",
+      "finished_at": "2026-11-11T13:42:29.567Z",
+      "run_id": "orch:33c7068b-3baf-5da0-86ee-36b292121c5a",
+      "attempt": 1,
+      "checkpoint_note": "Replay assertions pass in both test environments."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject late generation in local integration fixture",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/agent-context/tests/integration/test_product_understanding_store.py",
+        "modules/gateway/tests/unit/test_understanding_admission.py"
+      ],
+      "note": "Refresh and stale-attempt integration assertions pass again; prior older-generation unit results preserved.",
+      "planStep": {
+        "id": "admission",
+        "title": "Keep publication current despite retries, crashes and late attempts"
+      },
+      "started_at": "2026-11-11T13:44:38.936Z",
+      "finished_at": "2026-11-11T13:44:38.936Z",
+      "run_id": "orch:33c7068b-3baf-5da0-86ee-36b292121c5a",
+      "attempt": 1,
+      "checkpoint_note": "Refresh and stale-attempt integration assertions pass again; prior older-generation unit results preserved."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Hide pending uploaded artifact in local integration fixture",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/agent-context/tests/integration/test_product_understanding_store.py"
+      ],
+      "note": "Pending-artifact and pre-commit invisibility assertions pass again.",
+      "planStep": {
+        "id": "admission",
+        "title": "Keep publication current despite retries, crashes and late attempts"
+      },
+      "started_at": "2026-11-11T13:44:38.936Z",
+      "finished_at": "2026-11-11T13:44:38.936Z",
+      "run_id": "orch:33c7068b-3baf-5da0-86ee-36b292121c5a",
+      "attempt": 1,
+      "checkpoint_note": "Pending-artifact and pre-commit invisibility assertions pass again."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Reauthorize each read against current Product and source lifecycle",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-context/door/understanding.py"
+      ],
+      "note": "Existing completion and F2 repair preserved; production code unchanged.",
+      "planStep": {
+        "id": "access",
+        "title": "Keep retained imports private under current Product authority"
+      },
+      "commits": [
+        "2d64d79"
+      ],
+      "started_at": "2026-11-11T13:44:38.936Z",
+      "finished_at": "2026-11-11T13:47:24.206Z",
+      "run_id": "orch:33c7068b-3baf-5da0-86ee-36b292121c5a",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion and F2 repair preserved; production code unchanged."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Wire scoped readers through existing Door authorization",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-context/door/understanding.py",
+        "modules/agent-context/door/auth.py"
+      ],
+      "note": "F3 repair preserved; Door authentication tests pass in the fresh environment.",
+      "planStep": {
+        "id": "access",
+        "title": "Keep retained imports private under current Product authority"
+      },
+      "started_at": "2026-11-11T13:44:38.936Z",
+      "finished_at": "2026-11-11T13:47:24.206Z",
+      "run_id": "orch:33c7068b-3baf-5da0-86ee-36b292121c5a",
+      "attempt": 1,
+      "checkpoint_note": "F3 repair preserved; Door authentication tests pass in the fresh environment."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run local integration fixture for removal and revoked access",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/agent-context/tests/integration/test_product_understanding_store.py"
+      ],
+      "note": "Removal and revoked-access assertions pass in both test environments.",
+      "planStep": {
+        "id": "access",
+        "title": "Keep retained imports private under current Product authority"
+      },
+      "started_at": "2026-11-11T13:47:24.206Z",
+      "finished_at": "2026-11-11T13:47:24.206Z",
+      "run_id": "orch:33c7068b-3baf-5da0-86ee-36b292121c5a",
+      "attempt": 1,
+      "checkpoint_note": "Removal and revoked-access assertions pass in both test environments."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Deny cross-Product cached and artifact reads in local integration fixture",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/agent-context/tests/integration/test_product_understanding_store.py",
+        "modules/agent-context/tests/unit/test_door_auth.py"
+      ],
+      "note": "Cross-scope and signed-path denial tests pass in the fresh environment.",
+      "planStep": {
+        "id": "access",
+        "title": "Keep retained imports private under current Product authority"
+      },
+      "started_at": "2026-11-11T13:47:24.206Z",
+      "finished_at": "2026-11-11T13:47:24.206Z",
+      "run_id": "orch:33c7068b-3baf-5da0-86ee-36b292121c5a",
+      "attempt": 1,
+      "checkpoint_note": "Cross-scope and signed-path denial tests pass in the fresh environment."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Keep disconnected imports membership-governed in local integration fixture",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/agent-context/tests/integration/test_product_understanding_store.py"
+      ],
+      "note": "Disconnected-import integration assertions pass again.",
+      "planStep": {
+        "id": "access",
+        "title": "Keep retained imports private under current Product authority"
+      },
+      "started_at": "2026-11-11T13:47:24.206Z",
+      "finished_at": "2026-11-11T13:47:24.206Z",
+      "run_id": "orch:33c7068b-3baf-5da0-86ee-36b292121c5a",
+      "attempt": 1,
+      "checkpoint_note": "Disconnected-import integration assertions pass again."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Append revision-checked corrections without overwriting evidence",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/knowledge/understanding_corrections.py"
+      ],
+      "note": "Existing completion preserved; correction storage unchanged.",
+      "planStep": {
+        "id": "correction",
+        "title": "Protect human corrections across refresh and conflicting inference"
+      },
+      "commits": [
+        "d580920"
+      ],
+      "started_at": "2026-11-11T13:47:24.206Z",
+      "finished_at": "2026-11-11T13:54:15.324Z",
+      "run_id": "orch:33c7068b-3baf-5da0-86ee-36b292121c5a",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion preserved; correction storage unchanged."
+    },
+    {
+      "id": "AC-04-c-wire",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Connect correction routes to owner and admin write authority",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/knowledge/understanding_routes.py"
+      ],
+      "note": "Existing completion and prior route verification preserved.",
+      "planStep": {
+        "id": "correction",
+        "title": "Protect human corrections across refresh and conflicting inference"
+      },
+      "started_at": "2026-11-11T13:54:15.324Z",
+      "finished_at": "2026-11-11T13:54:15.324Z",
+      "run_id": "orch:33c7068b-3baf-5da0-86ee-36b292121c5a",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion and prior route verification preserved."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run local integration fixture for correction history through refresh",
+      "status": "done",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-c-wire"
+      ],
+      "files": [
+        "modules/agent-context/tests/integration/test_product_understanding_store.py"
+      ],
+      "note": "Correction-history and conflicting-inference assertions pass in both test environments.",
+      "planStep": {
+        "id": "correction",
+        "title": "Protect human corrections across refresh and conflicting inference"
+      },
+      "started_at": "2026-11-11T13:54:15.324Z",
+      "finished_at": "2026-11-11T13:54:15.324Z",
+      "run_id": "orch:33c7068b-3baf-5da0-86ee-36b292121c5a",
+      "attempt": 1,
+      "checkpoint_note": "Correction-history and conflicting-inference assertions pass in both test environments."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Reject stale correction revisions in local integration fixture",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/agent-context/tests/integration/test_product_understanding_store.py"
+      ],
+      "note": "Stale-revision conflict and original-preservation assertions pass again.",
+      "planStep": {
+        "id": "correction",
+        "title": "Protect human corrections across refresh and conflicting inference"
+      },
+      "started_at": "2026-11-11T13:54:15.324Z",
+      "finished_at": "2026-11-11T13:54:15.324Z",
+      "run_id": "orch:33c7068b-3baf-5da0-86ee-36b292121c5a",
+      "attempt": 1,
+      "checkpoint_note": "Stale-revision conflict and original-preservation assertions pass again."
+    },
+    {
+      "id": "AC-04-t3",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Deny member correction writes and allow authorized reads",
+      "status": "done",
+      "covers": [
+        "AC-04-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/unit/test_understanding_corrections.py"
+      ],
+      "note": "Prior five-test result and Ruff formatting repair preserved; this file was not changed or rerun in this batch.",
+      "planStep": {
+        "id": "correction",
+        "title": "Protect human corrections across refresh and conflicting inference"
+      },
+      "started_at": "2026-11-11T13:54:15.324Z",
+      "finished_at": "2026-11-11T13:54:15.324Z",
+      "run_id": "orch:33c7068b-3baf-5da0-86ee-36b292121c5a",
+      "attempt": 1,
+      "checkpoint_note": "Prior five-test result and Ruff formatting repair preserved; this file was not changed or rerun in this batch."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Admit qualified L5 references through existing durable receipts",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/knowledge/understanding_l5.py",
+        "modules/gateway/src/knowledge/understanding_routes.py"
+      ],
+      "note": "F4 serialization repair preserved; production code unchanged.",
+      "planStep": {
+        "id": "identity",
+        "title": "Preserve qualified identity and independently traceable evidence"
+      },
+      "commits": [
+        "3e5a410"
+      ],
+      "started_at": "2026-11-11T13:54:15.324Z",
+      "finished_at": "2026-11-11T13:58:35.991Z",
+      "run_id": "orch:33c7068b-3baf-5da0-86ee-36b292121c5a",
+      "attempt": 1,
+      "checkpoint_note": "F4 serialization repair preserved; production code unchanged."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify qualified L5 provenance and evidence in local PostgreSQL",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [
+        "modules/agent-context/tests/integration/test_product_understanding_store.py",
+        "modules/gateway/tests/unit/test_understanding_l5.py",
+        "libs/python/adp-common/tests/test_understanding_contract.py"
+      ],
+      "note": "Serial and concurrent integration cases pass using psycopg2. A negative control confirms the concurrency regression still detects duplicate publication when the exclusive lock is removed.",
+      "planStep": {
+        "id": "identity",
+        "title": "Preserve qualified identity and independently traceable evidence"
+      },
+      "started_at": "2026-11-11T13:58:35.991Z",
+      "finished_at": "2026-11-11T13:58:35.991Z",
+      "run_id": "orch:33c7068b-3baf-5da0-86ee-36b292121c5a",
+      "attempt": 1,
+      "checkpoint_note": "Serial and concurrent integration cases pass using psycopg2. A negative control confirms the concurrency regression still detects duplicate publication when the exclusive lock is removed."
+    },
+    {
+      "id": "AC-03-c2",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Exclude invalidated L5 records from current reads",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-context/door/understanding.py",
+        "modules/gateway/src/knowledge/understanding_routes.py",
+        "modules/gateway/src/agentauth/door_identity.py"
+      ],
+      "note": "Existing completion preserved; production code unchanged.",
+      "planStep": {
+        "id": "access",
+        "title": "Keep retained imports private under current Product authority"
+      },
+      "commits": [
+        "00cfb70",
+        "e5e9f31",
+        "b6b2e22",
+        "54a3764"
+      ],
+      "started_at": "2026-11-11T13:58:35.991Z",
+      "finished_at": "2026-11-11T14:13:07.619Z",
+      "run_id": "orch:33c7068b-3baf-5da0-86ee-36b292121c5a",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion preserved; production code unchanged."
+    },
+    {
+      "id": "AC-03-t4",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Reject invalidated L5 evidence in local PostgreSQL",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [
+        "modules/agent-context/tests/integration/test_product_understanding_store.py",
+        "modules/agent-context/tests/unit/test_door_auth.py",
+        "modules/gateway/tests/unit/test_understanding_l5.py"
+      ],
+      "note": "L5 invalidation integration and Door authentication tests pass again; prior Gateway-specific results preserved.",
+      "planStep": {
+        "id": "access",
+        "title": "Keep retained imports private under current Product authority"
+      },
+      "started_at": "2026-11-11T14:13:07.619Z",
+      "finished_at": "2026-11-11T14:13:07.619Z",
+      "run_id": "orch:33c7068b-3baf-5da0-86ee-36b292121c5a",
+      "attempt": 1,
+      "checkpoint_note": "L5 invalidation integration and Door authentication tests pass again; prior Gateway-specific results preserved."
+    }
+  ]
+}

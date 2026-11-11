@@ -125,7 +125,7 @@ async def prepare_source(db, authority, gateway_db=None):
 
 @router.post("/ingestion-control")
 async def ingestion_control(body: IngestionCommand, db: AsyncSession = Depends(get_agent_context_db), gateway_db: AsyncSession = Depends(get_db)):
-    authority = await authorize_ingestion(body.callback_grant, db, terminal=body.operation == "ack")
+    authority = await authorize_ingestion(body.callback_grant, db, terminal=body.operation in {"ack", "understanding.admit"})
     if authority.product_source and body.operation != "ack":
         from src.knowledge.product_sources import current_grant
 
@@ -166,6 +166,10 @@ async def ingestion_control(body: IngestionCommand, db: AsyncSession = Depends(g
                     AND EXISTS (SELECT 1 FROM index_runs WHERE id=CAST(:run AS uuid) AND status='complete')"""),
                     {"asset": authority.asset_id, "attempt": authority.attempt_id, "run": authority.run_id},
                 )
+        elif op == "understanding.admit":
+            from src.knowledge.understanding_admission import admit
+
+            result = await admit(db, authority, args)
         elif op.startswith("object."):
             if authority.product_id and product_storage.configured():
                 storage = await product_storage.load_storage(db, authority.tenant_id, authority.product_id)

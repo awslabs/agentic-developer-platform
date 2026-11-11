@@ -61,6 +61,8 @@ from src.knowledge.schemas import (
 from src.knowledge.search import KnowledgeSearchRequest, KnowledgeSearchResponse, search_knowledge
 from src.knowledge.source_admission import SourceAdmissionError, admit_source
 from src.knowledge.type_registry import is_valid_asset_type, validate_source_ref
+from src.knowledge.understanding_routes import l5_router
+from src.knowledge.understanding_routes import router as understanding_router
 from src.shared.database import get_db
 from src.shared.database_agent_context import get_agent_context_db
 from src.shared.identity import resolve_canonical_user_id
@@ -1307,6 +1309,8 @@ _router.include_router(_cli_router)
 _router.include_router(_search_router)
 _router.include_router(product_source_router)
 _router.include_router(product_storage_router)
+_router.include_router(understanding_router)
+_router.include_router(l5_router)
 
 if os.environ.get("AGENT_CONTEXT_ENABLED", "").lower() == "true":
     router = _router

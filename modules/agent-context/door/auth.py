@@ -30,6 +30,7 @@ IDENTITY_HEADERS = frozenset(
         "x-internal-api-key",
         "x-adp-door-identity",
         "x-adp-door-catalogue",
+        "x-adp-l5-source",
     }
 )
 MAX_BODY = 1024 * 1024
@@ -109,6 +110,20 @@ def verify_identity(
         or not re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", payload["product_id"])
     ):
         raise ValueError("invalid product")
+    if "l5_source" in payload:
+        source = payload["l5_source"]
+        if (not isinstance(source, dict)
+                or set(source) != {"record_key", "binding_generation", "configuration_revision", "contribution_hash"}
+                or not isinstance(source["record_key"], str)
+                or not re.fullmatch(r"[a-f0-9]{64}", source["record_key"])
+                or not isinstance(source["contribution_hash"], str)
+                or not re.fullmatch(r"[a-f0-9]{64}", source["contribution_hash"])
+                or type(source["binding_generation"]) is not int or source["binding_generation"] <= 0
+                or type(source["configuration_revision"]) is not int or source["configuration_revision"] <= 0
+                or method != "GET" or body or not payload.get("product_id")
+                or not path.startswith("/understanding/products/" + payload["product_id"] + "/l5/"
+                                       + source["record_key"] + "/records/")):
+            raise ValueError("invalid L5 read authority")
     return payload
 
 
@@ -226,6 +241,7 @@ async def check_request_auth(request: Request):
             "x-asset-owner-id": claims.get("asset_owner_id", claims["owner_sub"]),
             "x-product-id": claims.get("product_id", ""),
             "x-adp-run-service": "true",
+            "x-adp-l5-source": json.dumps(claims["l5_source"], sort_keys=True) if "l5_source" in claims else "",
         }.items()
     )
     request.scope["headers"] = headers
