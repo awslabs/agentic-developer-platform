@@ -23,6 +23,8 @@ output "release_configuration" {
     enable_lambda_reserved_concurrency           = var.enable_lambda_reserved_concurrency
     enable_mantle_passthrough                    = var.enable_mantle_passthrough
     enable_task_api_route                        = var.enable_task_api_route
+    enable_codex_validation_route                = var.enable_codex_validation_route
+    codex_validation_lambda_invoke_arn            = var.codex_validation_lambda_invoke_arn
     feature_chat_enabled                         = var.feature_chat_enabled
     feature_assistant_ui_enabled                 = var.feature_assistant_ui_enabled
     github_auth_allow_open_signup                = var.github_auth_allow_open_signup

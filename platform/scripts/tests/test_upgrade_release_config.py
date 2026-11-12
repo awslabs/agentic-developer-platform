@@ -24,6 +24,17 @@ state = load('release_state', 'upgrade-state.py')
 
 
 class ConfigTests(unittest.TestCase):
+    def test_validation_wiring_survives_source_and_portable_upgrades(self):
+        for portable in ('true', 'false'):
+            for module, saved in (
+                ('gateway', {'enable_codex_validation_route': True,
+                             'codex_validation_lambda_invoke_arn': 'arn:aws:apigateway:us-east-1:lambda:path/2015-03-31/functions/arn:aws:lambda:us-east-1:123456789012:function:validation/invocations'}),
+                ('webhook-ingress', {'codex_validation_service_endpoint': 'https://fixture.execute-api.us-east-1.amazonaws.com/test/tools/validation'}),
+            ):
+                with self.subTest(portable=portable, module=module), patch.dict(os.environ, ADP_PORTABLE_RELEASE_CONFIG=portable):
+                    fixture = {'resources': [], 'outputs': {'release_configuration': {'value': saved}}}
+                    self.assertEqual(state.release_settings(fixture, module), saved)
+
     def test_gitlab_automation_survives_source_and_portable_upgrades(self):
         for portable in ('true', 'false'):
             for module, saved in (
