@@ -4,8 +4,8 @@ import sqlalchemy as sa
 
 from alembic import op
 
-revision = "192_crew_checkpoint_shape"
-down_revision = "191_l5_security_remediation"
+revision = "193_crew_checkpoint_shape"
+down_revision = "192_dev_box_event_detail"
 branch_labels = None
 depends_on = None
 
