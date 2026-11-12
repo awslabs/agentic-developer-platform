@@ -115,9 +115,22 @@ def denied_snapshot(selective_import):
     snapshot = {
         "profile": observations[0],
         "session": observations[1],
-        "operations": [{"id": "observed-operation", "state": "succeeded", "callback_sequence": 0, "has_provider_operation": False}],
+        "operations": [
+            {
+                "id": "observed-operation",
+                "state": "succeeded",
+                "callback_sequence": 0,
+                "has_provider_operation": False,
+            }
+        ],
         "execution_budget": {
-            "budget": {"budget_usd": None, "available_usd": None, "spent_usd": "0", "reserved_usd": "0", "flows": []},
+            "budget": {
+                "budget_usd": None,
+                "available_usd": None,
+                "spent_usd": "0",
+                "reserved_usd": "0",
+                "flows": [],
+            },
             "spend": {"spent_usd": "0", "projects": []},
         },
         "source_document": {"sha256": "a" * 64},
@@ -152,9 +165,15 @@ def test_financial_denial_preserves_every_authoritative_effect(
         lambda after: after["operations"].append({"kind": "confirm"}),
         lambda after: after["execution_budget"]["budget"].update(budget_usd="75.00"),
         lambda after: after["execution_budget"]["spend"].update(spent_usd="75.00"),
-        lambda after: after["profile"]["configuration"]["financials"]["allocations"][0]["amount"].update(currency="EUR"),
-        lambda after: after["profile"]["configuration"]["financials"]["allocations"][0].update(approval_status="approved"),
-        lambda after: after["profile"]["configuration"]["financials"].update(actuals=[{"amount": "75.00"}]),
+        lambda after: after["profile"]["configuration"]["financials"]["allocations"][0][
+            "amount"
+        ].update(currency="EUR"),
+        lambda after: after["profile"]["configuration"]["financials"]["allocations"][
+            0
+        ].update(approval_status="approved"),
+        lambda after: after["profile"]["configuration"]["financials"].update(
+            actuals=[{"amount": "75.00"}]
+        ),
         lambda after: after["source_document"].update(sha256="b" * 64),
     ],
 )
@@ -203,23 +222,43 @@ def test_financial_denial_needs_effect_readback(denied_snapshot):
         )
 
 
-@pytest.mark.parametrize("change", [
-    lambda before: before["profile"]["configuration"]["financials"]["allocations"][0].update(approval_status="approved"),
-    lambda before: before["profile"]["configuration"]["financials"]["allocations"][0]["amount"].update(currency="EUR"),
-    lambda before: before["profile"]["configuration"]["financials"]["allocations"][0].update(actuals="75.00"),
-    lambda before: before["profile"]["configuration"]["financials"].update(actuals=[]),
-    lambda before: before["execution_budget"]["budget"].update(budget_usd="0.00"),
-    lambda before: before["execution_budget"]["spend"].update(projects=[{"spent_usd": "0.00"}]),
-    lambda before: before["operations"][0].update(state="running"),
-    lambda before: before["operations"][0].update(has_provider_operation=True),
-    lambda before: before["operations"][0].update(callback_sequence=1),
-])
-def test_existing_effects_cannot_be_hidden_in_an_unchanged_baseline(denied_snapshot, change):
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda before: before["profile"]["configuration"]["financials"]["allocations"][
+            0
+        ].update(approval_status="approved"),
+        lambda before: before["profile"]["configuration"]["financials"]["allocations"][
+            0
+        ]["amount"].update(currency="EUR"),
+        lambda before: before["profile"]["configuration"]["financials"]["allocations"][
+            0
+        ].update(actuals="75.00"),
+        lambda before: before["profile"]["configuration"]["financials"].update(
+            actuals=[]
+        ),
+        lambda before: before["execution_budget"]["budget"].update(budget_usd="0.00"),
+        lambda before: before["execution_budget"]["spend"].update(
+            projects=[{"spent_usd": "0.00"}]
+        ),
+        lambda before: before["operations"][0].update(state="running"),
+        lambda before: before["operations"][0].update(has_provider_operation=True),
+        lambda before: before["operations"][0].update(callback_sequence=1),
+    ],
+)
+def test_existing_effects_cannot_be_hidden_in_an_unchanged_baseline(
+    denied_snapshot, change
+):
     before, _after = denied_snapshot
     change(before)
     with pytest.raises(AssertionError):
-        verify_financial_denial(before, {"status": 412, "body": {"detail": {"code": "stale"}}},
-                               deepcopy(before), case="stale", source_markers=[])
+        verify_financial_denial(
+            before,
+            {"status": 412, "body": {"detail": {"code": "stale"}}},
+            deepcopy(before),
+            case="stale",
+            source_markers=[],
+        )
 
 
 def progress_choice(choice):
