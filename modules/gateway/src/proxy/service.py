@@ -19,6 +19,7 @@ import httpx
 from botocore.exceptions import ClientError
 from sqlalchemy import select
 
+from src.admin.persona_models.registry import adaptive_thinking_model_ids
 from src.admin.persona_models.self_routes import _resolve_caller, get_persona_model_current_user
 from src.admin.smart_endpoint.state import current_state
 from src.auth.dependencies import _stamp_trusted_alias_source
@@ -136,20 +137,17 @@ async def resolve_model_family_from_classification(context: TokenContext, model_
 # that use the newer "adaptive" extended-thinking shape (thinking.type ==
 # "adaptive" + output_config.effort) instead of the legacy
 # thinking.type == "enabled"/"disabled" + budget_tokens shape every other
-# model in DEFAULT_MODEL_ALIASES still uses. There is no Claude-5-generation
-# haiku yet, so TIER_ALIASES necessarily points haiku at a legacy-generation
-# model (haiku45) while sonnet/opus point at these -- a caller's own client
-# builds its thinking block for whatever model it originally addressed, before
-# classification can swap that model out from under it, so a haiku->sonnet5
-# swap can leave a legacy-shaped thinking block attached to a request now
-# bound for a model that rejects it.
-ADAPTIVE_THINKING_MODEL_IDS = frozenset(
-    {
-        "global.anthropic.claude-sonnet-5",
-        "global.anthropic.claude-opus-5",
-        "global.anthropic.claude-opus-5-5",
-    }
-)
+# model in DEFAULT_MODEL_ALIASES still uses. Derived from the model registry's
+# per-model `thinking_shape` field (registry/models.json), not hand-maintained
+# here: a Claude-5-generation haiku (global.anthropic.claude-haiku-5-5) is now
+# ACTIVE on Bedrock, so "there is no Claude-5-generation haiku" is no longer
+# true in general -- it is simply not yet in this registry (no model is added
+# by this change) and TIER_ALIASES still points haiku at a legacy-generation
+# model (haiku45) today. A caller's own client builds its thinking block for
+# whatever model it originally addressed, before classification can swap that
+# model out from under it, so a haiku->sonnet5 swap can leave a legacy-shaped
+# thinking block attached to a request now bound for a model that rejects it.
+ADAPTIVE_THINKING_MODEL_IDS = adaptive_thinking_model_ids()
 
 
 def drop_incompatible_legacy_thinking(body: dict[str, Any], bedrock_model_id: str) -> dict[str, Any]:
