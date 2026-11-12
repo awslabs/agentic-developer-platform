@@ -101,6 +101,7 @@ def prepare(
         "baseline_image_digest": baseline["image_digest"],
         "resource_id": candidate["resource_id"],
         "account_id": candidate["account_id"],
+        "product_onboarding_enabled": str(candidate["product_onboarding_enabled"]).lower(),
     }
 
 

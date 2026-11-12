@@ -99,6 +99,7 @@ jobs:
       baseline_image_digest: ${{ steps.binding.outputs.baseline_image_digest }}
       resource_id: ${{ steps.binding.outputs.resource_id }}
       account_id: ${{ steps.binding.outputs.account_id }}
+      product_onboarding_enabled: ${{ steps.binding.outputs.product_onboarding_enabled }}
     steps:
       - uses: actions/checkout@v7
         with:

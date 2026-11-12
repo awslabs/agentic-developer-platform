@@ -35,7 +35,7 @@ def release_identity(release):
         "Product release has no matched Gateway run",
     )
     require(
-        release.get("product_onboarding_enabled") is False
+        type(release.get("product_onboarding_enabled")) is bool
         and isinstance(release.get("migration_head"), str)
         and bool(release["migration_head"])
         and re.fullmatch(r"[0-9a-f]{64}", str(release.get("cli_manifest_sha256"))),
@@ -43,7 +43,7 @@ def release_identity(release):
     )
     for field in ("account_id", "region", "resource_id"):
         require(isinstance(release.get(field), str) and bool(release[field]), "Product release target is missing")
-    return {
+    identity = {
         field: release[field]
         for field in (
             "run_id",
@@ -57,6 +57,11 @@ def release_identity(release):
             "migration_head",
         )
     }
+    # Historical D01 identities omitted this field and meant onboarding off.
+    # Retain that representation so an interrupted legacy hold stays recoverable.
+    if release["product_onboarding_enabled"]:
+        identity["product_onboarding_enabled"] = True
+    return identity
 
 
 def compatible(candidate, baseline, runtime, *, is_ancestor, resolve_image):
@@ -66,6 +71,8 @@ def compatible(candidate, baseline, runtime, *, is_ancestor, resolve_image):
         candidate.get("product_profile_enabled") is True and baseline.get("product_profile_enabled") is True,
         "Both Product artifacts must support saved reads",
     )
+    require(candidate["product_onboarding_enabled"] is baseline["product_onboarding_enabled"],
+            "Product rollback artifacts have different onboarding admission settings")
     differences = [
         f"{field}: candidate={candidate_id[field]!r}, baseline={baseline_id[field]!r}"
         for field in ("account_id", "region", "resource_id", "migration_head")
@@ -88,7 +95,7 @@ def compatible(candidate, baseline, runtime, *, is_ancestor, resolve_image):
         and runtime.get("image_digest") == candidate_id["image_digest"]
         and runtime.get("migration_head") == candidate_id["migration_head"]
         and runtime.get("product_profile_enabled") is True
-        and runtime.get("product_onboarding_enabled") is False
+        and runtime.get("product_onboarding_enabled") is candidate["product_onboarding_enabled"]
         and runtime.get("account_id") == candidate_id["account_id"]
         and runtime.get("region") == candidate_id["region"]
         and runtime.get("resource_id") == candidate_id["resource_id"],
@@ -105,7 +112,7 @@ def check_readback(owned, observed, artifact, *, admissions):
         and observed.get("image_digest") == artifact["image_digest"]
         and observed.get("migration_head") == artifact["migration_head"]
         and observed.get("product_profile_enabled") is admissions
-        and observed.get("product_onboarding_enabled") is False
+        and observed.get("product_onboarding_enabled") is (admissions and artifact.get("product_onboarding_enabled", False))
         and observed.get("account_id") == artifact["account_id"]
         and observed.get("region") == artifact["region"]
         and observed.get("resource_id") == artifact["resource_id"]
