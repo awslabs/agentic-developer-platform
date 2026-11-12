@@ -85,6 +85,8 @@ jobs:
       PRODUCT_DELIVERY_ROLE_ARN: ${{ vars.PRODUCT_PROFILE_DELIVERY_ROLE_ARN }}
       PRODUCT_MUTATION_ROLE_ARN: ${{ vars.PRODUCT_PROFILE_MUTATION_ROLE_ARN }}
       PRODUCT_V08_GITHUB_APP_SECRET_ARN: ${{ vars.PRODUCT_V08_GITHUB_APP_SECRET_ARN }}
+      PRODUCT_V08_GITHUB_APP_ID_SECRET_ARN: ${{ vars.PRODUCT_V08_GITHUB_APP_ID_SECRET_ARN }}
+      PRODUCT_V08_GITHUB_APP_KEY_SECRET_ARN: ${{ vars.PRODUCT_V08_GITHUB_APP_KEY_SECRET_ARN }}
       PRODUCT_V08_INSTALLATION_ID: ${{ vars.PRODUCT_V08_INSTALLATION_ID }}
       PRODUCT_V08_CONNECTION_ID: ${{ vars.PRODUCT_V08_CONNECTION_ID }}
       PRODUCT_V08_TEMPLATE_ID: ${{ vars.PRODUCT_V08_TEMPLATE_ID }}
@@ -185,7 +187,7 @@ jobs:
             "$RUNNER_TEMP/product-profile-regression/workflow-context.json" \
             "$RUNNER_TEMP/product-profile-regression/delivery-contract.json" product
       - name: Restore any interrupted V10 rollback and owned fixtures
-        if: always() && steps.fixture-setup.outcome == 'success'
+        if: always() && steps.live-browser-policy.outcome == 'success' && steps.fixture-setup.outcome == 'success'
         run: python3 -m tests.e2e.product_onboarding.product_v10_recover "$RUNNER_TEMP/product-profile-regression"
       - name: Restore deployment identity for signed evidence publication
         uses: ./.github/actions/trusted-deployment

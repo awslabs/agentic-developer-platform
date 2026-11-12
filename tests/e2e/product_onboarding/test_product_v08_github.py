@@ -96,3 +96,52 @@ def test_installation_token_requires_a_real_usable_provider_expiry(monkeypatch, 
     with pytest.raises(ValueError):
         transport("GET", "/repositories/91")
     assert transport.token is None
+
+
+@pytest.mark.parametrize("fault", [None, "mixed", "missing_id", "missing_key", "bad_arn"])
+def test_separate_existing_secrets_are_read_only_and_require_explicit_complete_configuration(monkeypatch, fault):
+    prefix = "arn:aws:secretsmanager:us-east-1:123456789012:secret:"
+    env = {"PRODUCT_V08_GITHUB_APP_ID_SECRET_ARN": prefix + "existing-app-id",
+           "PRODUCT_V08_GITHUB_APP_KEY_SECRET_ARN": prefix + "existing-app-key",
+           "PRODUCT_V08_INSTALLATION_ID": "17", "PRODUCT_V08_CONNECTION_ID": "connection", "PRODUCT_V08_TEMPLATE_ID": "91"}
+    if fault == "mixed":
+        env["PRODUCT_V08_GITHUB_APP_SECRET_ARN"] = prefix + "combined"
+    elif fault == "missing_id":
+        del env["PRODUCT_V08_GITHUB_APP_ID_SECRET_ARN"]
+    elif fault == "missing_key":
+        del env["PRODUCT_V08_GITHUB_APP_KEY_SECRET_ARN"]
+    elif fault == "bad_arn":
+        env["PRODUCT_V08_GITHUB_APP_KEY_SECRET_ARN"] = "infer-this-secret"
+    reads = []
+
+    def read(*, SecretId):
+        reads.append(SecretId)
+        return {"SecretString": "2\n" if SecretId.endswith("existing-app-id") else "offline-private-key\n"}
+
+    def client(service, *, region_name):
+        assert service == "secretsmanager" and region_name == "us-east-1"
+        return SimpleNamespace(get_secret_value=read)
+
+    def transport(app_id, key, installation_id):
+        assert (app_id, key, installation_id) == ("2", "offline-private-key", "17")
+
+        def github(method, path):
+            assert method == "GET"
+            if path == "/app/installations/17":
+                return 200, {"id": 17, "repository_selection": "all", "account": {"id": 42},
+                             "permissions": {"administration": "write", "contents": "write"}}
+            assert path == "/repositories/91"
+            return 200, {"id": 91, "is_template": True, "owner": {"id": 42}}
+
+        return github
+
+    monkeypatch.setattr("boto3.client", client)
+    monkeypatch.setattr("tests.e2e.product_onboarding.product_v08_github.GitHubAppTransport", transport)
+    if fault:
+        with pytest.raises(ValueError, match="either|invalid protected"):
+            configured_transport(environ=env)
+        assert reads == []
+    else:
+        _, installation, template, connection = configured_transport(environ=env)
+        assert (installation["id"], template["id"], connection) == (17, 91, "connection")
+        assert reads == [prefix + "existing-app-id", prefix + "existing-app-key"]

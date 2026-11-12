@@ -323,6 +323,7 @@ jobs:
             tests/e2e/product_onboarding/test_v08_handoff_selector.py \
             tests/e2e/product_onboarding/test_v08_connection_provider.py \
             tests/e2e/product_onboarding/test_product_v08_repository.py \
+            tests/e2e/product_onboarding/test_product_v08_callbacks.py \
             tests/e2e/product_onboarding/test_product_v08_github.py \
             tests/e2e/product_onboarding/test_product_v08_adoption.py \
             tests/e2e/product_onboarding/test_v08_cleanup_selector.py \

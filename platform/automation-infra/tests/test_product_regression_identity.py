@@ -27,7 +27,10 @@ def test_product_regression_switches_roles_and_preserves_failure_propagation():
         recover = next(i for i, step in enumerate(steps) if "product_v10_recover" in step.get("run", ""))
         assert fixture_identity < setup < execute < recover < restore < publish
         assert steps[setup]["id"] == "fixture-setup"
-        assert steps[recover]["if"] == "always() && steps.fixture-setup.outcome == 'success'"
+        assert steps[recover]["if"] == (
+            "always() && steps.live-browser-policy.outcome == 'success' "
+            "&& steps.fixture-setup.outcome == 'success'"
+        )
         assert not steps[recover].get("continue-on-error")
         assert job["env"]["ADP_DEPLOY_ROLE_ARN"] == "${{ vars.ADP_DEPLOY_ROLE_ARN }}"
         assert job["env"]["PRODUCT_V10_ROLLBACK_BASELINE"] == "${{ vars.PRODUCT_V10_ROLLBACK_BASELINE }}"
