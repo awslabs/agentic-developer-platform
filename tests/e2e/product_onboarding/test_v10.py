@@ -2,6 +2,7 @@
 
 import os
 import re
+from copy import deepcopy
 from urllib.parse import quote
 
 import pytest
@@ -28,6 +29,7 @@ def run_cli_peer_unavailable(run, source_revision, requirements_revision):
                    for name in ("adp", "adp-onboard.py", "adp-product.py"))
             or not all(run.get(name) for name in ("provider", "base_url", "binary", "record", "page"))
             or not callable(run.get("create_ui_session"))
+            or not callable(run.get("resume_ui_session")) or not callable(run.get("revoked_access"))
             or not callable(run.get("observe_effects")) or not callable(run.get("cleanup"))
             or not fixture.get("frontend_release")
             or not all(fixture.get(name) for name in ("run_id", "tenant_id", "product_id", "project_id"))
@@ -36,7 +38,8 @@ def run_cli_peer_unavailable(run, source_revision, requirements_revision):
             or not all(fixture["owner"].get(name) for name in ("id_token", "expires_in", "tenant_id"))
             or fixture["owner"]["tenant_id"] != fixture["tenant_id"]
             or fixture.get("evidence_context", {}).get("deployment", {}).get("observed", {}).get("product_onboarding_enabled") is not True
-            or len({fixture[actor]["access_token"] for actor in ("owner", "observer", "foreign", "revoked")}) != 4
+            or len({fixture[actor]["access_token"] for actor in ("owner", "observer", "foreign")}) != 3
+            or fixture["revoked"] != fixture["owner"]
             or not isinstance(getattr(run.get("record"), "cli_events", None), list)):
         raise ValueError("V10 peer selector needs pinned installed clients, distinct actors and owned cleanup")
 
@@ -47,7 +50,7 @@ def run_cli_peer_unavailable(run, source_revision, requirements_revision):
     observer = {"Authorization": "Bearer " + fixture["observer"]["access_token"]}
 
     def independent_read(path):
-        response = provider.request.get(path, headers=observer, timeout=30_000)
+        response = run["record"].request(provider.request).get(path, headers=observer, timeout=30_000)
         assert response.status == 200, "Independent Profile history readback is unavailable"
         return response.json()
 
@@ -65,9 +68,12 @@ def run_cli_peer_unavailable(run, source_revision, requirements_revision):
             "If-Profile-Revision": str(profile_before["revision"]),
             "Idempotency-Key": "deferred_" + peer + "_" + fixture["run_id"],
         }, timeout=30_000)
-        return {"status": response.status, "body": response.json()}
+        result = {"status": response.status, "body": response.json()}
+        run["record"].peer_attempts.append({"peer": peer, "actor": actor, "product_id": product_id, "response": deepcopy(result)})
+        return result
 
     try:
+        run["record"].peer_attempts = []
         check_served_assets(provider.request, base_url, fixture["frontend_release"], source_revision)
         ui_session = run["create_ui_session"]()
         assert isinstance(ui_session, dict) and ui_session.get("id")
@@ -86,18 +92,18 @@ def run_cli_peer_unavailable(run, source_revision, requirements_revision):
         refusals = {peer: [attempt(peer, "owner", fixture["product_id"])
                            for _ in range(2 if peer == "context" else 1)]
                     for peer in ("context", "l5")}
-        denials = {actor: {peer: attempt(peer, actor, fixture["product_id"])
-                           for peer in ("context", "l5")}
-                   for actor in ("foreign", "revoked")}
-        unknowns = {actor: {peer: attempt(peer, actor, "no-such-product")
-                            for peer in ("context", "l5")}
-                    for actor in ("foreign", "revoked")}
+        denials = {"foreign": {peer: attempt(peer, "foreign", fixture["product_id"]) for peer in ("context", "l5")}}
+        unknowns = {"foreign": {peer: attempt(peer, "foreign", "no-such-product") for peer in ("context", "l5")}}
+        with run["revoked_access"]():
+            denials["revoked"] = {peer: attempt(peer, "revoked", fixture["product_id"]) for peer in ("context", "l5")}
+            unknowns["revoked"] = {peer: attempt(peer, "revoked", "no-such-product") for peer in ("context", "l5")}
         cli_resumed = installed_cli(run["binary"], checksums, fixture["owner"], base_url,
                                     ["resume", *scope, "--session", ui_session["id"]], record=run["record"])
         events = run["record"].cli_events[initial_events:]
         assert len(events) == 2 and [event["command"][1] for event in events] == ["product", "onboard"]
         assert all(event["exit_code"] == 0 and event["installed_cli_sha256"] == checksums["adp"]
                    for event in events)
+        assert run["resume_ui_session"](ui_session["id"]) == session_before
         result = verify_peer_unavailable(
             fixture, profile_before=profile_before, cli_profile=cli_profile,
             profile_after=read_profile(provider, base_url, fixture),

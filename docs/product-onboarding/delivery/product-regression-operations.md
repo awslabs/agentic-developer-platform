@@ -205,6 +205,25 @@ Cleanup includes independent retirement, membership restoration and released
 ownership-lock readbacks. `evidence-index.json` lists the private files and
 hashes; a report validator is not a live producer.
 
+The V10 deferred-peer fixture reuses an owned Idea Product in its separate suite
+namespace. It checks both unavailable reasons in the served UI, makes repeated
+authenticated requests, resumes the saved session through the installed CLI and
+UI, and compares Profile history and source lineage. Its revoked-access case
+temporarily withdraws the owned test user's membership through the existing
+protected control and restores it before further reads or cleanup. The same
+token is exercised before and during revocation; an invented revoked login
+cannot replace that transition.
+
+The independently read operation inventory must retain the same setup operations
+and receipt fingerprints, with no pending work, provider handles or callbacks.
+The saved session must contain no handoff operation or proposal. This is the
+implemented deferred-peer dispatch boundary: these routes return unavailable
+before creating work. Local transport-denial tests also cover that code path;
+the live fixture retains actual responses and persisted observations rather than
+manufacturing empty external peer logs. Membership, screenshots, CLI output,
+API observations and owned cleanup remain private evidence. Positive Context/L5
+integration remains deferred under the accepted scope.
+
 The V10 CLI journey fixture keeps the actual workflow run/attempt identity for
 all three starting points. It creates a separate Product and Project for each
 journey and verifies retirement before creating the next one. Each journey

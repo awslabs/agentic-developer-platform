@@ -89,6 +89,36 @@ async def test_deferred_request_refuses_without_creating_work(test_client, db_se
 
 
 @pytest.mark.asyncio
+async def test_peer_acceptance_checks_real_stored_operation_metadata(test_client, source_member, monkeypatch):
+    import tests
+    import tests.e2e
+
+    root = Path(__file__).resolve().parents[4]
+    monkeypatch.setattr(tests, "__path__", [*tests.__path__, str(root / "tests")])
+    monkeypatch.setattr(tests.e2e, "__path__", [*tests.e2e.__path__, str(root / "tests/e2e")])
+    monkeypatch.syspath_prepend(str(root))
+    from tests.e2e.cli_uplift.product_onboarding_full import verify_peer_operations
+
+    created = await test_client.post("/v1/products", json=REQUEST, headers={"Idempotency-Key": "peer_observation_create_12345"})
+    assert created.status_code == 201
+    path = f"/v1/products/{created.json()['product_id']}/projects/{created.json()['project_id']}"
+    started = await test_client.post(
+        path + "/onboarding-sessions", json={}, headers={"Idempotency-Key": "peer_observation_start_12345", "If-Profile-Revision": "1"}
+    )
+    assert started.status_code == 201
+    before = (await test_client.get(path + "/operations?limit=100")).json()
+    for peer in ("context", "l5", "context"):
+        refused = await test_client.post(path + "/peer-requests/" + peer, headers={"If-Profile-Revision": "1"})
+        assert refused.status_code == 503 and refused.json()["detail"]["code"] == "peer_integration_deferred"
+    after = (await test_client.get(path + "/operations?limit=100")).json()
+    assert before == after and before["next_cursor"] is None
+    verify_peer_operations(
+        {"operations": before["items"], "observation_ref": "private:before"},
+        {"operations": after["items"], "observation_ref": "private:after"},
+    )
+
+
+@pytest.mark.asyncio
 async def test_deferred_retry_and_older_session_remain_inert_after_restart(test_client, test_engine, source_member, monkeypatch):
     created = await test_client.post("/v1/products", json=REQUEST, headers={"Idempotency-Key": "deferred_restart_12345"})
     assert created.status_code == 201, created.text
