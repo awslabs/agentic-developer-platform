@@ -11,6 +11,7 @@ from datetime import datetime
 from .continuation import digest
 from .handoff import handoff_receipt_ref
 from .models import OrchestrationDecision
+from .policy_identity import same_human_principal
 from .protected_review_recovery import require
 from .released_reviewer_evidence import receipt_data
 from .review_cycle import DISPATCH_KIND, CycleBlockedError
@@ -53,7 +54,6 @@ async def historical_handoff(session, *, context, node, binding, source_actor_id
         and row.kind == KIND
         and row.actor_kind == "human"
         and row.actor_role in {"owner", "org_admin", "platform_admin"}
-        and row.actor_id == source_actor_id
         and row.from_state == "failed"
         and row.to_state == "running"
         and row.org_id == node.org_id
@@ -106,6 +106,7 @@ async def historical_handoff(session, *, context, node, binding, source_actor_id
         and row.created_at <= dispatch.created_at <= expires,
         code,
     )
+    require(await same_human_principal(session, org_id=node.org_id, recorded_id=row.actor_id, current_id=source_actor_id), code)
     return dict(
         receipt_ref=raw, decision_id=row.id, decision_digest=decision_snapshot(row), action_id=action.id, dispatch_digest=decision_snapshot(dispatch)
     )
