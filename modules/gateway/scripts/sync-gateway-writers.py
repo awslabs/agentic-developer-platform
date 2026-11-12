@@ -90,7 +90,8 @@ def command(args, *, timeout=60):
             # kubectl reports an ordinary authorization denial with stdout=no
             # and exit 1. Do not mistake authentication/transport errors for a
             # denied verb, or leak their potentially sensitive stderr.
-            if isinstance(exc, subprocess.CalledProcessError) and exc.returncode == 1 and (exc.output or "").strip() == "no" and not (exc.stderr or "").strip():
+            if (isinstance(exc, subprocess.CalledProcessError) and exc.returncode == 1
+                    and (exc.output or "").strip() == "no" and not (exc.stderr or "").strip()):
                 return "no"
             resource = args[6] + ("/exec" if len(args) == 8 else "")
             raise RuntimeError(
@@ -715,11 +716,14 @@ class WorkerTrust(Writers):
         probe = INACTIVE_BOOTSTRAP_READ if self.inactive_bootstrap else TRUST_READ
         observation = json.loads(self.kubectl("exec", "pod/" + pod["metadata"]["name"], "-c", container["name"], "--", "python", "-S", "-c", probe))
         if self.inactive_bootstrap:
-            if set(observation) != {"authority_disabled", "worker_trust_unconfigured", "worker_references_absent"} or any(value is not True for value in observation.values()):
+            if (set(observation) != {"authority_disabled", "worker_trust_unconfigured", "worker_references_absent"}
+                    or any(value is not True for value in observation.values())):
                 raise ValueError("Missing worker authority ConfigMap on an enabled or configured Gateway")
             return {"deployment": name, "pod": pod["metadata"]["name"], "pod_uid": pod["metadata"]["uid"],
                     "container": container["name"], "inactive_authority_proven": True}
-        if set(observation) != {"worker_trust_sha256"} or not isinstance(observation["worker_trust_sha256"], str) or not re.fullmatch(r"[0-9a-f]{64}", observation["worker_trust_sha256"]):
+        if (set(observation) != {"worker_trust_sha256"}
+                or not isinstance(observation["worker_trust_sha256"], str)
+                or not re.fullmatch(r"[0-9a-f]{64}", observation["worker_trust_sha256"])):
             raise ValueError("Invalid worker-trust runtime observation")
         matches = observation == {"worker_trust_sha256": digest(self.trust)}
         if not self.preview and not matches:
