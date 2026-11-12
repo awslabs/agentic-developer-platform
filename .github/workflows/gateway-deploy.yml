@@ -9,6 +9,7 @@ on:
       - 'modules/gateway/src/**'
       - 'modules/L5-services/src/**'
       - 'modules/L5-services/pyproject.toml'
+      - 'modules/L5-services/setup.py'
       - 'modules/L5-services/requirements-security.lock'
       - 'modules/gateway/deployment_evidence/**'
       - 'modules/gateway/cli/**'
@@ -23,6 +24,7 @@ on:
       - 'modules/gateway/scripts/stage-l5-wheel.sh'
       - 'modules/gateway/scripts/stage-common-wheel.sh'
       - 'libs/python/adp-common/**'
+      - 'libs/python/adp-provider-metadata/**'
       - 'modules/gateway/k8s/**'
       - 'modules/gateway/alembic/versions/**'
       - 'modules/gateway/lambda/budget-usage-tracker/**'
@@ -213,7 +215,7 @@ jobs:
           FRONTEND=false
           MIGRATIONS=false
           BUDGET_LAMBDAS=false
-          if echo "$CHANGED" | grep -qE '^(libs/python/adp-common/|contracts/|modules/L5-services/(src/|pyproject\.toml$|requirements-security\.lock$|scripts/(build-package|stage-gateway)\.sh$)|docs/l5-services/contracts/v1/[^/]+\.(json|tsv)$|modules/gateway/src/|modules/gateway/deployment_evidence/|modules/gateway/cli/|modules/agent-factory/skills/|modules/gateway/scripts/build-skills-archive\.sh$|modules/gateway/Dockerfile|modules/gateway/k8s/|modules/gateway/scripts/(migrate-before-rollout|sync-gateway-engine|sync-gateway-writers|apply-gateway-deployment|batch-ssm|l5-archive-config|l5-transform-config)\.py|modules/gateway/scripts/(stage-(contracts|l5-wheel|common-wheel)|prepare-gateway-control)\.sh$|platform/scripts/(publish-shared-image|load-profile-connector-settings)\.sh$|modules/insights/(projection|results)\.py$|modules/harness/jobs/harness_jobs/identity\.py$)'; then
+          if echo "$CHANGED" | grep -qE '^(libs/python/(adp-common|adp-provider-metadata)/|contracts/|modules/L5-services/(src/|pyproject\.toml$|setup\.py$|requirements-security\.lock$|scripts/(build-package|stage-gateway)\.sh$)|docs/l5-services/contracts/v1/[^/]+\.(json|tsv)$|modules/gateway/src/|modules/gateway/deployment_evidence/|modules/gateway/cli/|modules/agent-factory/skills/|modules/gateway/scripts/build-skills-archive\.sh$|modules/gateway/Dockerfile|modules/gateway/k8s/|modules/gateway/scripts/(migrate-before-rollout|sync-gateway-engine|sync-gateway-writers|apply-gateway-deployment|batch-ssm|l5-archive-config|l5-transform-config)\.py|modules/gateway/scripts/(stage-(contracts|l5-wheel|common-wheel)|prepare-gateway-control)\.sh$|platform/scripts/(publish-shared-image|load-profile-connector-settings)\.sh$|modules/insights/(projection|results)\.py$|modules/harness/jobs/harness_jobs/identity\.py$)'; then
             BACKEND=true
           fi
           if echo "$CHANGED" | grep -qE '^modules/gateway/frontend/'; then

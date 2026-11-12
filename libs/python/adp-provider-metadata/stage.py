@@ -18,13 +18,12 @@ def sources():
 
 def stage(target):
     payloads = sources()
-    # A checkout link must refer to this exact canonical package. An extracted
-    # source tree may already contain real copies, but divergent copies refuse.
+    # Never follow source or target links during the build.
     if target.is_symlink():
-        if target.resolve() != SOURCE:
-            raise ValueError("provider metadata link differs from canonical source")
-        target.unlink()
+        raise ValueError("provider metadata link differs from canonical source")
     elif target.exists():
+        if any(path.is_symlink() for path in target.glob("*.py")):
+            raise ValueError("provider metadata copy differs from canonical source")
         actual = {path.name: path.read_bytes() for path in target.glob("*.py")}
         if actual != payloads:
             raise ValueError("provider metadata copy differs from canonical source")
@@ -41,6 +40,25 @@ def stage(target):
     } != digests:
         raise ValueError("staged provider metadata failed digest verification")
     (target / "_source.json").write_text(json.dumps(digests, sort_keys=True) + "\n")
+
+
+def stage_sdist(make_tree, base_dir, files, *, root, package_path):
+    """Keep mapped external files from escaping setuptools' release directory."""
+    local = []
+    for name in files:
+        path = Path(name)
+        if path.is_absolute() or ".." in path.parts:
+            source = (root / path).resolve()
+            if source.parent != SOURCE or source.name not in sources():
+                raise ValueError("unexpected external source-distribution input")
+        else:
+            local.append(name)
+    make_tree(base_dir, local)
+    stage(Path(base_dir) / package_path)
+    # The generated source manifest must describe this self-contained archive.
+    payloads = [str(package_path / name) for name in [*sources(), "_source.json"]]
+    for manifest in Path(base_dir).rglob("*.egg-info/SOURCES.txt"):
+        manifest.write_text("\n".join(sorted(set(local + payloads))) + "\n")
 
 
 if __name__ == "__main__":

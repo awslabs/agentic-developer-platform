@@ -139,9 +139,7 @@ stage_one() {
     cp "$src/dependencies.lock.yaml" "$staged/$pkg/_data/"
     cp -R "$src/policies" "$src/manifests" "$src/vendor" "$staged/$pkg/_data/"
   elif [[ "$pkg" == "superplane_bootstrap" ]]; then
-    test "$(realpath "$src/$pkg/_provider_metadata")" = \
-      "$repo_root/libs/python/adp-provider-metadata/adp_provider_metadata"
-    rm "$staged/$pkg/_provider_metadata"
+    cp "$src/setup.py" "$staged/"
     python3 "$repo_root/libs/python/adp-provider-metadata/stage.py" \
       "$staged/$pkg/_provider_metadata"
     mkdir -p "$staged/$pkg/_data"

@@ -42,6 +42,8 @@ def source(tmp_path, monkeypatch):
     shutil.copyfile(ROOT / SUPERPLANE / "src/superplane-controller/deploy/crds.yaml",
                     module / "src/superplane-controller/deploy/crds.yaml")
     shutil.copytree(ROOT / "modules/harness/jobs", tmp_path / "modules/harness/jobs")
+    shutil.copytree(ROOT / "libs/python/adp-provider-metadata",
+                    tmp_path / "libs/python/adp-provider-metadata")
     shutil.copytree(ROOT / SUPERPLANE / "src/superplane-api/scripts",
                     module / "src/superplane-api/scripts")
     (tmp_path / "codebuild").mkdir()

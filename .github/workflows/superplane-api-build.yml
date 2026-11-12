@@ -45,6 +45,7 @@ on:
       - 'modules/domain-apps/superplane/auth/**'
       - 'modules/domain-apps/superplane/contracts/**'
       - 'modules/harness/jobs/**'
+      - 'libs/python/adp-provider-metadata/**'
       - 'modules/domain-apps/superplane/infra/account-factory/**'
       - 'modules/domain-apps/superplane/infra/account-provisioning/**'
       - 'modules/domain-apps/superplane/workspace_bootstrap/**'

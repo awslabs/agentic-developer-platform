@@ -40,6 +40,9 @@ def selected(patterns, path):
     [
         "modules/L5-services/src/l5_services/workers/execution.py",
         "modules/L5-services/pyproject.toml",
+        "modules/L5-services/setup.py",
+        "libs/python/adp-provider-metadata/adp_provider_metadata/kubernetes.py",
+        "libs/python/adp-provider-metadata/stage.py",
         "modules/L5-services/requirements-security.lock",
         "modules/L5-services/scripts/build-package.sh",
         "modules/L5-services/scripts/stage-gateway.sh",
@@ -423,12 +426,13 @@ def test_build_from_source_without_git_matches_checked_out_wheel(tmp_path):
     source = tmp_path / "source"
     module = source / "modules/L5-services"
     module.mkdir(parents=True)
-    shutil.copytree(MODULE / "src", module / "src", symlinks=True)
+    shutil.copytree(MODULE / "src", module / "src")
     shutil.copytree(
         ROOT / "libs/python/adp-provider-metadata", source / "libs/python/adp-provider-metadata"
     )
     shutil.copytree(MODULE / "scripts", module / "scripts")
     shutil.copy2(MODULE / "pyproject.toml", module / "pyproject.toml")
+    shutil.copy2(MODULE / "setup.py", module / "setup.py")
     shutil.copytree(
         ROOT / "docs/l5-services/contracts/v1", source / "docs/l5-services/contracts/v1"
     )

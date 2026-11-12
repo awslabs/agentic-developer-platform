@@ -144,6 +144,33 @@ assert not _service_owned_entry(no_read, {"principalArn": "arn:aws:iam::00000000
         "AWS_SECRET_ACCESS_KEY": "testing",
     }
     run(str(python), "-I", "-c", smoke, cwd=tmp_path, env=env)
+    # Development also uses normal setuptools import mappings from an isolated
+    # interpreter, without source links or a PYTHONPATH escape hatch.
+    run(
+        "uv",
+        "pip",
+        "install",
+        "--python",
+        str(python),
+        "--no-deps",
+        "--reinstall",
+        "-e",
+        str(MODULE),
+        "-e",
+        str(BOOTSTRAP),
+        cwd=tmp_path,
+    )
+    editable_smoke = f"""
+from pathlib import Path
+import l5_services._provider_metadata.kubernetes as pod_rules
+import superplane_bootstrap._provider_metadata.eks as eks_rules
+from l5_services.adapters.transform.pod_isolation import validate_pod_labels
+from superplane_bootstrap.tenant_authorization import eks_tenant_principals
+for module in (pod_rules, eks_rules):
+    assert Path(module.__file__).parent == Path({str(LIB / "adp_provider_metadata")!r})
+    assert not Path(module.__file__).is_symlink()
+"""
+    run(str(python), "-I", "-c", editable_smoke, cwd=tmp_path, env=env)
 
 
 @pytest.mark.parametrize("fault", ["divergent-copy", "foreign-link"])
@@ -163,3 +190,47 @@ def test_staging_refuses_unreviewed_provider_implementation(tmp_path, fault):
     )
     assert result.returncode != 0
     assert "differs from canonical source" in result.stderr
+
+
+@pytest.mark.parametrize(
+    "module,prefix", [(MODULE, "l5_services"), (BOOTSTRAP, "superplane_bootstrap")]
+)
+def test_direct_source_distributions_contain_the_canonical_rules(
+    tmp_path, module, prefix
+):
+    source = tmp_path / "source"
+    local_module = source / module.relative_to(ROOT)
+    shutil.copytree(
+        module,
+        local_module,
+        ignore=shutil.ignore_patterns("__pycache__", "*.egg-info", "build", "dist"),
+    )
+    shutil.copytree(
+        LIB,
+        source / LIB.relative_to(ROOT),
+        ignore=shutil.ignore_patterns("__pycache__"),
+    )
+    original_files = {p.relative_to(source) for p in source.rglob("*.py")}
+    run(
+        "uv",
+        "build",
+        "--sdist",
+        "--out-dir",
+        str(tmp_path / "sdist"),
+        str(local_module),
+        cwd=tmp_path,
+    )
+    (sdist,) = (tmp_path / "sdist").glob("*.tar.gz")
+    run(
+        "uv",
+        "build",
+        "--wheel",
+        "--out-dir",
+        str(tmp_path / "wheels"),
+        str(sdist),
+        cwd=tmp_path,
+    )
+    (wheel,) = (tmp_path / "wheels").glob("*.whl")
+    with zipfile.ZipFile(wheel) as archive:
+        verify_package(archive, prefix + "/_provider_metadata")
+    assert {p.relative_to(source) for p in source.rglob("*.py")} == original_files
