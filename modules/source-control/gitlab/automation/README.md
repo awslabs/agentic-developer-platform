@@ -1,17 +1,24 @@
-# Product GitLab enablement
+# Automatic Product GitLab agents
 
-In **Product → Profile → Manage connections → GitLab home**, select the allowed
-agents and choose **Enable GitLab**. The Product's current human authority is
-checked before intent is saved. Setup runs asynchronously and the card reports
-progress and connected repositories.
+GitLab agents are provisioned automatically by the same worker that creates the
+Product's GitLab space. No enable action or Product page visit is required.
+In **Product → Profile → Manage connections → GitLab home**, view setup progress
+and connected repositories, choose allowed agents, or pause/resume agents.
+The Product's current human authority is checked before settings are saved.
 
 The existing home reconciler discovers current and future repositories below
 the verified Product group, including its subgroups. It installs a dedicated
 Developer bot, a project-specific issue/note webhook, Product attribution and the
-selected Codex personas. New repositories use the active Base project; an
+default Codex personas. New repositories use the active Base project; an
 existing explicit ADP Project mapping is preserved. It does not create a starter
 repository or change repository content. A repository needs an initial branch
 before an agent can raise a merge request.
+
+Existing active Products without automation settings are configured on their
+next reconciliation pass. Explicit pauses, saved persona selections and existing
+repository mappings are preserved. Archived or retired Products are not enabled.
+Space and bot provisioning does not start an agent run; an authorized mention or
+delivery-flow dispatch is still required.
 
 Developer, Reviewer, Architect, Product, PM and Intent Refinement are selectable.
 Operations continues to require a separately registered, expiring task scope;
@@ -20,8 +27,8 @@ bounded Operations registrations are not carried into the automatic persona
 selection. Human Product/team checks, agent budgets and delivery-flow approvals
 remain in force.
 
-Disabling automation blocks each dedicated repository bot and revokes its
-credentials when GitLab retains the bot's membership. Re-enabling restores the
+Pausing automation blocks each dedicated repository bot and revokes its
+credentials when GitLab retains the bot's membership. Resuming restores the
 same bot with a fresh token. This retirement requires proof that the bot belongs
 only to that repository; human users and identities shared with other projects
 are never blocked by this path.
@@ -74,7 +81,7 @@ IAM deployment is needed afterward.
    and home reconciler with the reviewed image. The home deployment consumes
    this optional ConfigMap; deployments without automation retain their current
    behavior.
-5. Verify Product enablement, then create a repository in its GitLab home and
+5. Verify automatic Product setup, then create a repository in its GitLab home and
    initialize its default branch. Mention an allowed agent in a real issue;
    verify the root, Product/Project attribution, activity, update and MR. Verify
    credential renewal without revoking the prior token and confirm repeat

@@ -1,4 +1,4 @@
-"""Product enablement and safe automatic registration through real route/worker code."""
+"""Automatic Product registration and settings through real route/worker code."""
 
 import json
 from datetime import UTC, datetime, timedelta
@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 from fastapi import HTTPException
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 
 from src.agentauth.root_bindings import RootBinding, root_bindings
 from src.gitlab import automation_registry as registry
@@ -134,11 +134,13 @@ def automation_env(monkeypatch):
     return memory
 
 
-async def test_enable_is_idempotent_persona_scoped_and_attributed(home_setup, automation_env, test_client, db_session, source_member):
+async def test_settings_are_idempotent_persona_scoped_and_attributed(home_setup, automation_env, test_client, db_session, source_member):
     product, _, _ = home_setup
     path = f"/v1/products/{product.id}/gitlab/automation"
     initial = (await test_client.get(path)).json()
-    assert initial["available"] and initial["status"] == "not_enabled"
+    assert initial["available"] and initial["enabled"] and initial["status"] == "preparing"
+    assert initial["revision"] == 0
+    assert await db_session.get(ProductGitlabAutomation, (product.tenant_id, product.id)) is None
     response = await test_client.put(path, json={})
     assert response.status_code == 202, response.text
     assert response.json()["enabled"] and set(response.json()["personas"]) == DEFAULT_PERSONAS
@@ -154,14 +156,14 @@ async def test_enable_is_idempotent_persona_scoped_and_attributed(home_setup, au
     assert "token" not in response.text and "secret" not in response.text
 
 
-async def test_removed_member_cannot_enable(home_setup, automation_env, test_client, db_session, source_member):
+async def test_removed_member_cannot_configure(home_setup, automation_env, test_client, db_session, source_member):
     product, _, _ = home_setup
     await db_session.execute(delete(TeamMembership).where(TeamMembership.user_id == source_member.user_id))
     await db_session.commit()
     assert (await test_client.put(f"/v1/products/{product.id}/gitlab/automation", json={})).status_code == 404
 
 
-async def test_enable_requires_active_base_project(home_setup, automation_env, test_client, db_session):
+async def test_settings_require_active_base_project(home_setup, automation_env, test_client, db_session):
     product, _, _ = home_setup
     await db_session.execute(delete(ProductProjectBinding).where(ProductProjectBinding.product_id == product.id))
     await db_session.commit()
@@ -171,13 +173,21 @@ async def test_enable_requires_active_base_project(home_setup, automation_env, t
 @pytest.mark.parametrize("fixture_type", [AutomationGitlab, RetainedBotGitlab])
 async def test_discovery_retry_rotation_and_disable(home_setup, automation_env, test_client, db_session, monkeypatch, fixture_type):
     product, _, _ = home_setup
-    await test_client.put(f"/v1/products/{product.id}/gitlab/automation", json={})
     fixture, store = fixture_type(), MemoryCredentials()
     verify = AsyncMock()
     monkeypatch.setattr("src.gitlab.automation_credentials.verify_token", verify)
     worker = RepositoryAutomation([], store)
     async with GitlabAdmin(URL, "fixture-admin-token", transport=httpx.MockTransport(fixture.handle)) as admin:
+        # No API enablement or Product page visit: the same worker creates the
+        # space and settings, then discovers repositories on subsequent passes.
         home = await reconcile_product(db_session, admin, product, URL, automation=worker)
+        config = await db_session.get(ProductGitlabAutomation, (product.tenant_id, product.id))
+        base = await db_session.scalar(
+            select(ProductProjectBinding.project_id).where(ProductProjectBinding.product_id == product.id, ProductProjectBinding.is_base.is_(True))
+        )
+        assert config.enabled and config.status == "ready" and config.revision == 1
+        assert config.default_project_id == base and config.updated_by == "system:gitlab-home-reconciler"
+        assert config.repositories == []
         repo = {"id": 900, "path_with_namespace": home.full_path + "/api", "namespace": {"id": home.group_id}, "visibility": "private"}
         fixture.projects[900], fixture.acl[900] = repo, {}
         await reconcile_product(db_session, admin, product, URL, automation=worker)
@@ -185,9 +195,10 @@ async def test_discovery_retry_rotation_and_disable(home_setup, automation_env, 
         registered = registry.bindings(refresh=True)[0]
         first = json.loads(store.values[registered.credential_secret_arn])
         assert registered.personas == DEFAULT_PERSONAS and fixture.acl[900] == {first["user_id"]: 30}
-        assert registered.managed and registered.product_id == product.id
+        assert registered.managed and registered.product_id == product.id and registered.adp_project_id == base
         await reconcile_product(db_session, admin, product, URL, automation=worker)
         assert len(fixture.tokens) == 1 and len(fixture.hooks[900]) == 1
+        assert config.revision == 1
         first["expires_at"] = (datetime.now(UTC) + timedelta(days=2)).isoformat()
         store.values[registered.credential_secret_arn] = json.dumps(first)
         await reconcile_product(db_session, admin, product, URL, automation=worker)
@@ -222,6 +233,54 @@ async def test_discovery_retry_rotation_and_disable(home_setup, automation_env, 
             assert len(registry.bindings(refresh=True)) == 2
         else:
             assert fixture.acl[900] == {} and fixture.acl[901] == {}
+
+
+async def test_pause_before_first_pass_and_persona_edits_are_preserved(home_setup, automation_env, test_client, db_session):
+    product, _, _ = home_setup
+    path = f"/v1/products/{product.id}/gitlab/automation"
+    response = await test_client.put(path, json={"enabled": False, "personas": ["agent-codex-reviewer"]})
+    assert response.status_code == 202
+    fixture, store = AutomationGitlab(), MemoryCredentials()
+    worker = RepositoryAutomation([], store)
+    async with GitlabAdmin(URL, "fixture-admin-token", transport=httpx.MockTransport(fixture.handle)) as admin:
+        home = await reconcile_product(db_session, admin, product, URL, automation=worker)
+        assert home.status == "ready"
+        config = await db_session.get(ProductGitlabAutomation, (product.tenant_id, product.id))
+        assert not config.enabled and config.status == "disabled" and config.revision == 1
+        assert config.personas == ["agent-codex-reviewer"]
+        assert not fixture.tokens and not store.values and not registry.bindings(refresh=True)
+        response = await test_client.put(path, json={"enabled": True, "personas": config.personas, "expected_revision": 1})
+        assert response.status_code == 202
+        await reconcile_product(db_session, admin, product, URL, automation=worker)
+        assert config.enabled and config.revision == 2 and config.personas == ["agent-codex-reviewer"]
+
+
+@pytest.mark.parametrize("inactive", ["archived", "retired"])
+async def test_inactive_products_are_not_automatically_enabled(home_setup, automation_env, db_session, inactive):
+    product, _, _ = home_setup
+    if inactive == "archived":
+        product.archived_at = datetime.now(UTC)
+    else:
+        product.lifecycle_status = "retired"
+    await db_session.flush()
+    fixture, store = AutomationGitlab(), MemoryCredentials()
+    async with GitlabAdmin(URL, "fixture-admin-token", transport=httpx.MockTransport(fixture.handle)) as admin:
+        home = await reconcile_product(db_session, admin, product, URL, automation=RepositoryAutomation([], store))
+    assert home.status == "archived"
+    assert await db_session.get(ProductGitlabAutomation, (product.tenant_id, product.id)) is None
+    assert not fixture.tokens and not store.values
+
+
+async def test_automatic_setup_waits_for_active_base_project(home_setup, automation_env, db_session):
+    product, _, _ = home_setup
+    await db_session.execute(delete(ProductProjectBinding).where(ProductProjectBinding.product_id == product.id))
+    await db_session.commit()
+    fixture, store = AutomationGitlab(), MemoryCredentials()
+    async with GitlabAdmin(URL, "fixture-admin-token", transport=httpx.MockTransport(fixture.handle)) as admin:
+        with pytest.raises(ProvisioningError, match="active_base_project_required"):
+            await reconcile_product(db_session, admin, product, URL, automation=RepositoryAutomation([], store))
+    assert await db_session.get(ProductGitlabAutomation, (product.tenant_id, product.id)) is None
+    assert not fixture.tokens and not store.values and not registry.bindings(refresh=True)
 
 
 async def test_retirement_refuses_bot_with_access_outside_owned_project():

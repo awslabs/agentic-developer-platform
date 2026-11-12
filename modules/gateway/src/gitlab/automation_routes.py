@@ -8,15 +8,15 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
 
 from src.auth.dependencies import get_current_user
+from src.gitlab.automation_config import DEFAULT_PERSONAS, active_base_project
 from src.gitlab.home_models import ProductGitlabAutomation
 from src.gitlab.homes import enabled, scoped_product
 from src.knowledge.product_access import require_product_access
-from src.products.models import Product, ProductProjectBinding, Project
+from src.products.models import Product
 from src.shared.database import get_db
 from src.shared.models.base import utcnow
 
 router = APIRouter(prefix="/v1/products", tags=["products"])
-DEFAULT_PERSONAS = frozenset(f"agent-codex-{name}" for name in ("developer", "architect", "product", "intent-refinement", "reviewer", "pm"))
 
 
 def configured():
@@ -39,7 +39,7 @@ class AutomationRequest(BaseModel):
 
 def view(row):
     if row is None:
-        return {"enabled": False, "revision": 0, "status": "not_enabled", "personas": sorted(DEFAULT_PERSONAS), "repositories": []}
+        return {"enabled": True, "revision": 0, "status": "preparing", "personas": sorted(DEFAULT_PERSONAS), "repositories": []}
     return {
         "enabled": row.enabled,
         "revision": row.revision,
@@ -76,17 +76,7 @@ async def configure_automation(product_id: str, request: AutomationRequest, acto
         return JSONResponse(view(row), headers={"Cache-Control": "no-store"})
     if request.expected_revision != (row.revision if row else 0):
         raise HTTPException(412, detail={"code": "stale_revision"})
-    base = await db.scalar(
-        select(ProductProjectBinding.project_id)
-        .join(Project, (Project.tenant_id == ProductProjectBinding.tenant_id) & (Project.id == ProductProjectBinding.project_id))
-        .where(
-            ProductProjectBinding.tenant_id == product.tenant_id,
-            ProductProjectBinding.product_id == product.id,
-            ProductProjectBinding.valid_to.is_(None),
-            ProductProjectBinding.is_base.is_(True),
-            Project.archived_at.is_(None),
-        )
-    )
+    base = await active_base_project(db, product)
     if not base:
         raise HTTPException(409, detail={"code": "active_base_project_required"})
     if row is None:
