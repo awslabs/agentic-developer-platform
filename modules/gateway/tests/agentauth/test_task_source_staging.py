@@ -19,9 +19,10 @@ from tests.tasks.test_store import NOW, _bind_attempt, _request, client, store  
 
 
 @pytest.fixture
-def staging(store, monkeypatch):
+def staging(store, monkeypatch, request):
     tool = "repository.read"
-    request = _request(tool_grants=(tool,), repository_binding={"alias": "application", "binding": BINDING})
+    binding = {**BINDING, **getattr(request, "param", {})}
+    request = _request(tool_grants=(tool,), repository_binding={"alias": "application", "binding": binding})
     store.accept(request)
     attempt = _bind_attempt(store, request.task_id, request.invocation_id)
     identity = SimpleNamespace(
@@ -32,7 +33,7 @@ def staging(store, monkeypatch):
         tenant=request.tenant,
         canonical_principal=request.canonical_principal,
     )
-    policy = {"status": "active", "allowed_personas": [request.persona], "allowed_tools": [tool], "repositories": {"application": dict(BINDING)}}
+    policy = {"status": "active", "allowed_personas": [request.persona], "allowed_tools": [tool], "repositories": {"application": binding}}
     policies = SimpleNamespace(get=lambda **kw: policy)
     env = {"ADP_TASK_PERSONA_TOOLS": json.dumps({request.persona: [tool]})}
     monkeypatch.setattr("src.agentauth.task_tool_routes.time.time", lambda: NOW.timestamp())
@@ -90,6 +91,22 @@ def test_incomplete_provider_archive_never_creates_a_manifest(staging):
         s.service.stage(s.identity, incomplete)
     assert s.service.read(s.identity) is None
     assert s.s3.list_objects_v2(Bucket=s.service.bucket)["KeyCount"] == 0
+
+
+@pytest.mark.parametrize("staging", [{"source_revision": "a" * 40, "path_prefixes": ["pkg/app"]}], indirect=True)
+def test_scoped_pin_mismatch_cannot_stage_even_an_integral_archive(staging):
+    with pytest.raises(TaskStoreError):
+        staging.service.stage(staging.identity, staging.archive)
+    assert staging.service.read(staging.identity) is None
+    assert staging.s3.list_objects_v2(Bucket=staging.service.bucket)["KeyCount"] == 0
+
+
+@pytest.mark.parametrize("staging", [{"source_revision": "b" * 40, "path_prefixes": ["pkg/app"]}], indirect=True)
+def test_scoped_source_transfer_retains_the_admitted_pin_and_prefixes(staging):
+    row = staging.service.stage(staging.identity, staging.archive)
+    chunk = staging.service.chunk(staging.identity, index=0)
+    assert row["commit"] == chunk["commit"] == "b" * 40
+    assert chunk["repository_binding"]["binding"]["path_prefixes"] == ["pkg/app"]
 
 
 @pytest.mark.parametrize("corruption", [None, "chunk", "revision", "scope"])
