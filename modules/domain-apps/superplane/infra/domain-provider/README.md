@@ -95,3 +95,23 @@ CreateNetworkInterface TagSpecifications. Its deployed add-on schema must expose
 readiness.
 
 Completed apply inventory requires region-bound `tag:GetResources`. AWS exposes this read on `*`; ownership filters and physical-resource validation remain enforced by the inventory reader. No tag mutation is granted.
+
+Managed bootstrap also needs exact node-role IAM simulation for negative CNI and
+wildcard ECR checks, and exact `GetRole` on the reserved EKS service-linked role.
+Node simulation lives in state-validation; the exact service-role read lives in
+lifecycle to keep all complete policies within the managed-policy size limit.
+The lifecycle shard inventories identity providers on its
+one cluster and policies on every entry, while mutations still name only its
+three bootstrap actors. See the [restricted owner fingerprint repair](../../installation/PROVIDER-AUTHORITY.md#restricted-bootstrap-inventory-read-repair)
+for existing enrollments, including expired baselines.
+
+Tenant inventory recognizes AWS's EKS service role only after live IAM verification
+of its reserved ARN/path/name/RoleId and sole `eks.amazonaws.com` trust, plus the
+exact cluster entry, generated username, `eks:managed` group and three reviewed
+cluster-scoped service policies (`AmazonEKSClusterInsightsPolicy`,
+`AmazonEKSEventPolicy`, `AmazonEKSPodIdentityPolicy`). Unknown policies, scopes,
+custom roles and changed trust refuse. This never grants or alters service-role
+access. AWS documents the [service-linked identity](https://docs.aws.amazon.com/eks/latest/userguide/using-service-linked-roles-eks.html)
+and [EKS access-policy permissions](https://docs.aws.amazon.com/eks/latest/userguide/access-policy-permissions.html);
+live complete enumeration remains required, including policies not yet listed in
+that documentation.

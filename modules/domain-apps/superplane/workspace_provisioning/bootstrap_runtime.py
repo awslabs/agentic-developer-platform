@@ -264,6 +264,7 @@ def bootstrap(
             identity_readers=identities,
             identity_snapshot=identity_snapshot,
             eks=session.client("eks", region_name=request.region),
+            iam=session.client("iam", region_name=request.region),
             entry_client=scoped_entry_client(
                 session._superplane_source_session,
                 role_arn=session._superplane_role_arn,

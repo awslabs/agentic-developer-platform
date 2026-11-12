@@ -37,6 +37,7 @@ class BootstrapClients:
     installer_access: object
     supervisor_access: object
     identity_snapshot: object = None
+    iam: object = None
 
     @timed("actor_cluster")
     def verify(self, *, recovery=False):
@@ -716,6 +717,16 @@ class BootstrapGrantBackend:
                     read.result()
 
     def _aws_inventory(self, service, action, *args):
+        if service == "iam":
+            from .tenant_authorization import EKS_SERVICE_ROLE
+
+            if (
+                action != "get-role"
+                or args != ("--role-name", EKS_SERVICE_ROLE)
+                or self.clients.iam is None
+            ):
+                raise BootstrapRefused("unexpected bootstrap IAM inventory operation")
+            return self.clients.iam.get_role(RoleName=EKS_SERVICE_ROLE)
         if service != "eks":
             raise BootstrapRefused("unexpected bootstrap inventory provider")
         values = dict(zip(args[::2], args[1::2], strict=True))
@@ -766,6 +777,7 @@ class BootstrapGrantBackend:
             self.clients.target.cluster_name,
             self.clients.principals["registrar"] if temporary else "",
             registrar_authority=self._registrar_exemption if temporary else None,
+            cluster_arn=self.clients.target.cluster_arn,
         )
 
     def workspace_prerequisite(self):
