@@ -885,7 +885,14 @@ class ReviewCycleServices:
                 released_review_retry = (
                     recovery_kind == RELEASED_REVIEWER_KIND
                     and detail.get("released_review_retry_of") == raw.get("invocation_id", {}).get("S")
-                    and failed_review(raw)
+                    and (
+                        failed_review(raw)
+                        or (
+                            detail.get("completed_replacement") is True
+                            and raw.get("status") == {"S": "completed"}
+                            and raw.get("terminal_outcome") == {"S": "complete"}
+                        )
+                    )
                 )
             if (
                 not bootstrap_retry

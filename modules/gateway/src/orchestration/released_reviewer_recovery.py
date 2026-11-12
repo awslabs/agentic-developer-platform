@@ -1,6 +1,8 @@
 """Restore a prematurely released retained reviewer on the same execution.
 
 Explicit owner preview/accept preserves attempts, failures and spend (#8142, #8063).
+After a reviewer completes, the owner can request review of an attributed
+replacement, including a node failed by a verified legacy watchdog transition.
 """
 
 import json
@@ -80,15 +82,16 @@ async def effective_receipt(session, row, data):
 async def current(session, *, org_id, node_id, request, actor_id, services, lock=False):
     query = select(OrchestrationNode).where(OrchestrationNode.org_id == org_id, OrchestrationNode.id == node_id)
     node = await session.scalar(query.execution_options(populate_existing=True).with_for_update() if lock else query)
-    require(node is not None and node.kind == "story" and node.state == "running", "review_recovery_story_not_current")
+    require(node is not None and node.kind == "story" and node.state in {"running", "failed"}, "review_recovery_story_not_current")
     require(node.attempts == request.expected_attempt, "report_assignment_changed")
     identity = await identity_for_attempt(session, org_id=org_id, node_id=node.id, attempt=node.attempts)
     require(identity is not None, "current_execution_changed")
     loaded = await load_execution(session, identity=identity, for_update=lock, released_failure_run_id=request.expected_run_id)
     require(loaded is not None and loaded.kind is OutcomeKind.APPLIED and loaded.record is not None, "current_execution_changed")
     execution = loaded.record
+    replacement = execution.phase == "merge_ready" and execution.status in {"runnable", "blocked"}
     require(
-        execution.phase in {"awaiting_review", "repairing"}
+        (replacement or (node.state == "running" and execution.phase in {"awaiting_review", "repairing"}))
         and execution.status not in {"concluded", "superseded"}
         and execution.pending_action_key is None
         and execution.handoff_receipt_ref is None,
@@ -98,7 +101,7 @@ async def current(session, *, org_id, node_id, request, actor_id, services, lock
     require(
         claim is not None
         and claim.state == "released"
-        and claim.release_reason == "failed"
+        and claim.release_reason == ("completed" if replacement else "failed")
         and claim.generation == identity.claim_generation
         and claim.active_run_id is None
         and claim.claim_event_id == request.expected_run_id
@@ -117,9 +120,20 @@ async def current(session, *, org_id, node_id, request, actor_id, services, lock
         "claim_binding_changed",
     )
     context = RunnerContext(identity, execution, datetime.now(UTC))
-    raw, grant, lineage, _ = await historical_authority(
+    authority = historical_authority
+    legacy_stall = None
+    if replacement:
+        from .completed_replacement_evidence import historical_authority as authority
+        from .protected_merge_recovery import legacy_stall_provenance
+
+        legacy_stall = await legacy_stall_provenance(session, node, execution, claim, lock=lock)
+    raw, grant, lineage, _ = await authority(
         session, services=services, context=context, node=node, binding=binding, run_id=request.expected_run_id, generation=identity.claim_generation
     )
+    if replacement:
+        require(
+            datetime.fromisoformat(lineage["terminal_recorded_at"]) <= claim.released_at <= datetime.now(UTC), "replacement_release_precedes_terminal"
+        )
     values = await current_policy(
         session,
         services=services,
@@ -168,6 +182,7 @@ async def current(session, *, org_id, node_id, request, actor_id, services, lock
         claim_generation=identity.claim_generation + 1,
         released_at=claim.released_at.isoformat(),
         release_reason=claim.release_reason,
+        legacy_stall=legacy_stall,
         binding_id=binding.id,
         binding_revision=binding.revision,
         installation_id=binding.installation_id,
@@ -264,6 +279,27 @@ async def request_recovery(session, *, org_id, node_id, actor_id, actor_role, re
             reason=json.dumps(dict(**data, snapshot=snapshot, reason=request.reason)),
         )
     )
+    if node.state == "failed":
+        from .state import ActorKind, NodeState, transition
+
+        require(data.get("completed_replacement") is True and data.get("legacy_stall"), "replacement_stall_unverified")
+        moved = transition(node.state, NodeState.RUNNING, actor_kind=ActorKind.HUMAN, reason=request.reason)
+        require(moved.allowed, "recovery_transition_refused")
+        node.state = moved.new_state.value
+        session.add(
+            OrchestrationDecision(
+                org_id=org_id,
+                flow_id=node.flow_id,
+                node_id=node.id,
+                kind="node_resumed",
+                actor_id=actor_id,
+                actor_role=actor_role,
+                actor_kind="human",
+                from_state="failed",
+                to_state="running",
+                reason=json.dumps({"released_reviewer_decision_id": decision_id, "reason": request.reason}),
+            )
+        )
     updated = await advance_execution(
         session,
         identity=replace(context.identity, claim_generation=receipt.generation),
@@ -363,7 +399,13 @@ async def verified_decision(session, *, decision_id, context, node, binding, ser
         and claim.claim_event_id == owner,
         "recovery_claim_changed",
     )
-    raw, grant, lineage, _ = await historical_authority(
+    authority = historical_authority
+    if data.get("completed_replacement") is True:
+        from .completed_replacement_evidence import historical_authority as authority
+        from .completed_replacement_evidence import verify_stall_snapshot
+
+        await verify_stall_snapshot(session, data.get("legacy_stall"))
+    raw, grant, lineage, _ = await authority(
         session,
         services=services,
         context=context,
@@ -445,6 +487,7 @@ async def recovery_snapshot(session, context, node, binding, services, dispatche
         next_action=Action.REVIEW.value,
         developer_recovery_decision_id=row.id,
         released_reviewer_contract=CONTRACT,
+        completed_replacement=data.get("completed_replacement") is True,
     )
 
 
@@ -469,6 +512,7 @@ async def verify_transfer(session, *, decision_id, identity, execution, action, 
         and expected_run_id == reservation_id(decision_id)
         and action.detail.get("action") == "review"
         and action.detail.get("released_reviewer_contract") == CONTRACT
+        and (action.detail.get("completed_replacement") is True) == (data.get("completed_replacement") is True)
         and action.detail.get("developer_recovery_decision_id") == decision_id
         and action.detail.get("released_review_retry_of") == data.get("prior_run_id")
         and action.detail.get("findings", []) == data.get("findings", [])

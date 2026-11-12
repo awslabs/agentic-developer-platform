@@ -1204,7 +1204,9 @@ async def _continuation_clock(session, candidate, *, now=None):
                         OrchestrationWorkClaim.released_at.is_not(None),
                         OrchestrationWorkClaim.active_run_id.is_(None),
                         OrchestrationExecution.phase == "merge_ready",
-                        OrchestrationExecution.status == "runnable",
+                        # The runner owns both merge observation and its evidence
+                        # waits after a completed reviewer releases the claim.
+                        OrchestrationExecution.status.in_({"runnable", "blocked"}),
                         OrchestrationExecution.pending_action_key.is_(None),
                     ),
                 ),
