@@ -278,3 +278,26 @@ The [inventory](../../../tests/e2e/product_onboarding/product_completion_invento
 [runner](../../../tests/e2e/product_onboarding/product_completion_runner.py) and
 [delivery adapter](../../../tests/e2e/product_onboarding/product_completion_delivery.py)
 are the executable source of the check/fixture mapping and refusal rules.
+
+### Controlled expiry of an owned financial proposal
+
+The `financial_expired` fixture imports a real authorized financial document,
+then retires only that suggestion through the existing protected
+`POST /internal/v1/product-evaluation/retire` endpoint. Its original owned Product
+manifest includes `proposal_retirement` with the exact `session_id`, `proposal_id`
+and current `revision`. The normal evaluator identity, retirement capability,
+verified caller role and complete fixture ownership checks still apply. This
+control is limited to the named expiry case; it cannot expire a normal Product's
+suggestions, choose an arbitrary clock, edit proposal values or remove the Product.
+
+The server records the expiry instant and an `expireFixtureProposal` operation
+with the original/new expiry and before/after proposal fingerprints. The runner
+persists intent before the request, recovers a lost response through the same
+operation, and independently checks its receipt fingerprint through the stored
+operation listing. The ordinary confirmation API must then return
+`410 proposal_expired` without changing saved financial values. Final fixture
+retirement retains the source, proposal and control receipt as audit history.
+
+This control supplies the expiry input; it does not replace the independent
+funding, actuals or currency-conversion observations required by V09 AC-02. The
+full denial fixture must remain unavailable until those observations are wired.

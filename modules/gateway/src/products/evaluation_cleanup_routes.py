@@ -5,7 +5,7 @@ import re
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.auth.agent_registry import parse_assumed_role_arn
@@ -22,6 +22,14 @@ BROWSER_REGISTRY_ID = "00000000-0000-0000-0000-000008243002"
 CAPABILITY = "internal:product-fixture:retire"
 
 
+class OwnedProposalRetirement(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    session_id: str = Field(min_length=1, max_length=36)
+    proposal_id: str = Field(min_length=1, max_length=36)
+    revision: int = Field(ge=1, strict=True)
+
+
 class OwnedProductManifest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -35,6 +43,7 @@ class OwnedProductManifest(BaseModel):
     scope: dict | None = None
     scope_fixture_mode: Literal["connected_scope"] | None = None
     fixture_editor_id: str | None = None
+    proposal_retirement: OwnedProposalRetirement | None = None
 
 
 @router.post("/retire")
@@ -58,6 +67,11 @@ async def retire_owned_product(
         raise HTTPException(403, "configured evaluator role required")
     try:
         async with db.begin():
-            return await retire_run_product(db, manifest.model_dump(exclude_none=True))
+            document = manifest.model_dump(exclude_none=True, exclude={"proposal_retirement"})
+            if manifest.proposal_retirement is not None:
+                from src.products.evaluation_proposal_expiry import expire_owned_proposal
+
+                return await expire_owned_proposal(db, document, manifest.proposal_retirement.model_dump())
+            return await retire_run_product(db, document)
     except FixtureOwnershipError:
         raise HTTPException(409, "Product fixture ownership could not be verified") from None
