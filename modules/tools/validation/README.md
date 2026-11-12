@@ -61,6 +61,41 @@ verifies the forwarded Task workload and credential on every operation. Publish
 the added API route through the platform's existing API deployment owner. This
 module does not create an alternate gateway identity store or enable a persona.
 
+### API route ownership
+
+When ADP's gateway owns the REST API OpenAPI body, configure its root variables
+`enable_codex_validation_route=true` and `codex_validation_lambda_invoke_arn`
+with this service's Lambda invoke ARN. Configure this module with
+`manage_api_route=false`; it retains the exact Lambda invoke permission and
+worker policy, while the gateway owns the route and stage deployment. Keep these
+inputs in the environment's private configuration for later reconciliations.
+The default `manage_api_route=true` preserves standalone deployments that supply
+an existing `/tools` parent through `tools_parent_resource_id`.
+
+For an existing standalone owner, stop new validation admission and confirm all
+executions have terminated before handing off the route. Back up the complete
+service state and read the selected API's resources, POST method and integration.
+Inspect the exact state addresses for `aws_api_gateway_resource.service`,
+`aws_api_gateway_method.service` and `aws_api_gateway_integration.service`,
+including their module prefix and instance index.
+
+If the API route is already absent, a complete refreshed service plan with
+`manage_api_route=false` must contain no route creation or deletion. Apply that
+reviewed plan to persist the observed absence before the gateway creates the
+route. If the route still exists, explicitly review a state-only ownership
+transfer for those three exact addresses: use `terraform state rm -dry-run`
+first, then the reviewed `terraform state rm` against the backed-up service state.
+These commands forget the old ownership without deleting the live route. Do not
+remove the Lambda permission, worker policy, service runtime or any other state.
+Do not apply an ordinary count-to-zero plan that deletes a live route.
+
+After the old state relinquishes ownership, review complete service and gateway
+plans. The service plan must not delete the route and the gateway body must
+preserve its other paths. Apply through their existing deployment owners; verify
+the deployed POST method is `AWS_IAM`, its integration invokes the intended Lambda,
+and the service permission names only that API, stage, POST and path. Never run
+an automatic or unreviewed state removal during deployment.
+
 After deployment qualification, set webhook-ingress Terraform
 `codex_validation_service_endpoint` to the reviewed API route. This supplies the
 following host configuration without enabling personas:
