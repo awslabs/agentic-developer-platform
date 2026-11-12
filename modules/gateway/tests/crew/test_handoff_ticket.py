@@ -103,8 +103,12 @@ def test_ticket_is_owner_and_lease_bound_short_lived_and_tamper_evident():
     with pytest.raises(ValueError):
         verify_handoff_ticket(ticket, now=NOW - 10)  # issued in the future
     payload, signature = ticket.split(".")
+    # Replacing a suffix with fixed text can leave a random signature unchanged.
+    # Flip a decoded byte so this always tests an invalid MAC, not base64 padding.
+    tampered_signature = bytearray(handoff_tickets._decode(signature))
+    tampered_signature[0] ^= 1
     with pytest.raises(ValueError):
-        verify_handoff_ticket(f"{payload}.{signature[:-2]}AA", now=NOW)
+        verify_handoff_ticket(f"{payload}.{handoff_tickets._encode(bytes(tampered_signature))}", now=NOW)
     forged = handoff_tickets._encode(json.dumps({**claims, "user": "user-b"}, sort_keys=True, separators=(",", ":")).encode())
     with pytest.raises(ValueError):
         verify_handoff_ticket(f"{forged}.{signature}", now=NOW)

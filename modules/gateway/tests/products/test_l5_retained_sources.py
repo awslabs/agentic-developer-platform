@@ -414,6 +414,24 @@ async def test_manifest_rechecks_current_access_after_serialization(test_client,
     assert "source_snapshot_ids" not in response.text
 
 
+@pytest.mark.parametrize("inline_margin", [-1, 0, 1])
+def test_manifest_hash_batches_preserve_canonical_bytes_and_inline_boundary(monkeypatch, inline_margin):
+    from src.products import l5_retained_sources
+
+    manifest = {
+        "files": [{"path": f"directory/{index}/\u00e9\U0001f600", "bytes": index, "retained": True} for index in range(300)],
+        "source_snapshot_ids": ["snapshot-one"],
+    }
+    expected = json.dumps(manifest, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8")
+    monkeypatch.setattr(l5_retained_sources, "MAX_CONTENT", len(expected) + inline_margin)
+
+    digest, size, inline = l5_retained_sources.manifest_identity(manifest)
+
+    assert digest == hashlib.sha256(expected).hexdigest()
+    assert size == len(expected)
+    assert inline == (expected if inline_margin >= 0 else None)
+
+
 def test_manifest_page_byte_ceiling_can_reduce_the_requested_file_count():
     from src.products.l5_retained_sources import manifest_page
 

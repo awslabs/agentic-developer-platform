@@ -6,6 +6,7 @@ import json
 import re
 from copy import deepcopy
 from datetime import UTC, datetime
+from itertools import batched
 from urllib.parse import quote
 
 from fastapi import HTTPException, Response
@@ -24,12 +25,40 @@ def json_bytes(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8")
 
 
+def _manifest_tokens(encoder, manifest):
+    files = manifest.get("files") if isinstance(manifest, dict) else None
+    if not isinstance(files, list) or not all(isinstance(key, str) for key in manifest):
+        yield from encoder.iterencode(manifest)
+        return
+    yield "{"
+    for index, key in enumerate(sorted(manifest)):
+        if index:
+            yield ","
+        yield encoder.encode(key)
+        yield ":"
+        if key != "files":
+            yield from encoder.iterencode(manifest[key])
+            continue
+        yield "["
+        for file_index, entry in enumerate(files):
+            if file_index:
+                yield ","
+            # The native encoder handles one record at a time: keep streaming
+            # the inventory without walking every nested token in Python.
+            yield encoder.encode(entry)
+        yield "]"
+    yield "}"
+
+
 def manifest_identity(manifest):
     """Hash the full immutable representation without building a large response."""
     digest, size, parts = hashlib.sha256(), 0, []
     encoder = json.JSONEncoder(sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
-    for chunk in encoder.iterencode(manifest):
-        encoded = chunk.encode("utf-8")
+    # Group encoder tokens without materializing the entire manifest. Large
+    # inventories otherwise perform hashing and inline-limit bookkeeping for
+    # every punctuation token, repeated on each authorized pagination request.
+    for chunks in batched(_manifest_tokens(encoder, manifest), 128):
+        encoded = "".join(chunks).encode("utf-8")
         digest.update(encoded)
         size += len(encoded)
         if size <= MAX_CONTENT:
