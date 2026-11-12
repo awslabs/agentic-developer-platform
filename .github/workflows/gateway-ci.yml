@@ -301,6 +301,8 @@ jobs:
             tests/e2e/product_onboarding/test_product_completion_inventory.py \
             tests/e2e/product_onboarding/test_product_completion_runner.py \
             tests/e2e/product_onboarding/test_product_operation_observer.py \
+            tests/e2e/product_onboarding/test_product_v06_connection.py \
+            tests/e2e/product_onboarding/test_product_v06_live.py \
             tests/e2e/product_onboarding/test_product_v09.py \
             tests/e2e/product_onboarding/test_product_v09_fixture.py \
             tests/e2e/product_onboarding/test_product_v09_observe.py \

@@ -98,6 +98,8 @@ class BrowserRunState:
     def release(self):
         if self.document.get("release_recovery", {}).get("restore_required"):
             raise ValueError("restore the release candidate before browser state release")
+        if self.document.get("source_connection", {}).get("restore_required"):
+            raise ValueError("restore the dedicated source connection before browser state release")
         if self.document.get("restore_required") or self.document.get("scope_editor_restore_required") or self.document.get("scope_owner_role_restore_required") or any(
             not case.get("cleanup") for case in self.document["cases"].values()
         ):

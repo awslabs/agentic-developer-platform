@@ -535,6 +535,7 @@ def build_source_ports(provider, fixture, directory, *, page=None, environ=None,
     from tests.e2e.product_onboarding.product_v02_record import private_json
 
     environ = os.environ if environ is None else environ
+    identity = identity or fixture.get("source_identity")
     base = provider.base_url + project_path(fixture)
     owner, directory = fixture["owner"], Path(directory)
     record = fixture.get("evidence_record")
@@ -582,11 +583,15 @@ def build_source_ports(provider, fixture, directory, *, page=None, environ=None,
             for kind in SELECTION_KINDS:
                 if kind in selections or kind not in capabilities:
                     continue
+                reference = fixture.get("environment_connection_ref")
+                if kind == "environment" and reference is not None and reference != {"kind": connection["kind"], "id": connection["id"]}:
+                    continue
                 item, resource = selected_resource(
                     sources(connection), kind,
                     (lambda found: found.get("native_id") == identities["repository_native_id"]) if kind == "repository"
                     else (lambda found: found.get("namespace") == identities["environment_namespace"]
-                          and found.get("native_id") == identities["environment_native_id"]),
+                          and found.get("native_id") == identities["environment_native_id"]
+                          and found.get("verified_environment", {}).get("role_ref") == identities["environment_role_ref"]),
                 )
                 if resource is None:
                     continue

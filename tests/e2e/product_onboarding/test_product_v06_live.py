@@ -75,20 +75,38 @@ def owned_source_run(request, *, builder=build_source_ports, report="sources", c
     """Open the run-owned deployed Product fixture and wire its published ports."""
     from tests.e2e.new_ui.product_release import check_served_assets, private_capture_directory
     from tests.e2e.new_ui.test_product_resume import checked_fixture
-    from tests.e2e.product_onboarding.product_v02_record import CaseEvidence
+    from tests.e2e.product_onboarding.product_v02_record import CaseEvidence, private_json
+    from tests.e2e.product_onboarding.product_v06_connection import SourceConnection
 
     provider = request.getfixturevalue("product_onboarding_live_provider")
+    connection = SourceConnection(provider)
+    connection.metadata(verified=True)
+    connection.identity()
     page = request.getfixturevalue("product_onboarding_live_page")
     record = CaseEvidence()
     record.cli_events = []
     directory = Path(private_capture_directory(os.environ["E2E_SCREENSHOT_DIR"]))
     with provider.fixture(case, record) as fixture:
         fixture["evidence_record"] = record
+        fixture["environment_connection_ref"] = {"kind": "credential", "id": connection.config["connection_id"]}
+        fixture["source_identity"] = connection.identity
+        if case == "source_status":
+            connection.prepare()
+            fixture["withdraw_source_authorization"] = connection.restrict
+            fixture["restore_source_authorization"] = connection.restore
         checked_fixture(fixture, os.environ["PRODUCT_EXPECTED_REVISION"])
         check_served_assets(provider.request, provider.base_url, fixture["frontend_release"],
                             fixture["source_revision"])
-        ports = builder(provider, fixture, directory, page=page)
-        yield fixture, ports, directory / (fixture["run_id"] + "-v06-" + report + "-report.json")
+        ports = builder(provider, fixture, directory, page=page, environ=connection.environment(os.environ))
+        try:
+            yield fixture, ports, directory / (fixture["run_id"] + "-v06-" + report + "-report.json")
+        finally:
+            try:
+                connection.restore()
+            finally:
+                journal = connection.journal()
+                if journal is not None:
+                    private_json(directory / (fixture["run_id"] + "-v06-connection.json"), journal)
 
 
 @pytest.mark.live_only
