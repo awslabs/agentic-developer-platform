@@ -37,7 +37,7 @@ HANDOFF_CASES = ("connection_handoff", "repository_recovery", "repository_cleanu
 OPERATIONS = {"createProduct", "createBinding", "unlinkBinding", "startOnboarding", "updateStep", "guideOnboarding"}
 
 
-async def retire_onboarding_product(db, manifest, create, product, project, require, *, case):
+async def retire_onboarding_product(db, manifest, create, product, project, require, *, case, validate_financial_expiry=False):
     tenant_id, actor_id = manifest["tenant_id"], manifest["actor_id"]
     require(case in (*FINANCIAL_CASES, *SOURCE_CASES, *GUIDANCE_CASES, *HANDOFF_CASES), "Unsupported onboarding fixture")
     source_case, effects_case = case in SOURCE_CASES, case == "guidance_effects"
@@ -81,11 +81,12 @@ async def retire_onboarding_product(db, manifest, create, product, project, requ
         handoff = handoff_case and op.operation == "startHandoff"
         preview = repository_case and op.operation == "repositoryPreview"
         adoption = adoption_case and op.operation == "updateProduct"
+        expiry = case == "financial_expired" and op.operation == "expireFixtureProposal"
         return (
             op.product_id == product.id
             and op.project_id == project.id
             and op.actor_id == actor_id
-            and (op.operation in OPERATIONS or verification or handoff or preview or adoption)
+            and (op.operation in OPERATIONS or verification or handoff or preview or adoption or expiry)
             and (
                 op.state == "succeeded"
                 or finished_model
@@ -141,6 +142,10 @@ async def retire_onboarding_product(db, manifest, create, product, project, requ
             "Adoption fixture changed more than its recorded starting point",
         )
     for operation in operations:
+        if operation.operation == "expireFixtureProposal":
+            from src.products.evaluation_proposal_expiry import validate_expiry_receipt
+
+            validate_expiry_receipt(operation, manifest, product, project, sessions, require)
         if operation.operation not in ("startOnboarding", "updateStep", "guideOnboarding", "startHandoff", "repositoryPreview"):
             continue
         require(operation.session_id in session_ids and operation.binding_id is None, "Onboarding operation belongs to another session")
@@ -436,6 +441,27 @@ async def retire_onboarding_product(db, manifest, create, product, project, requ
         is None,
         "Onboarding fixture is being used for delivery or agent execution",
     )
+
+    if validate_financial_expiry:
+        require(
+            case == "financial_expired"
+            and not create.receipt.get("fixture_removed")
+            and product.archived_at is None
+            and project.archived_at is None
+            and bindings[0].valid_to is None
+            and len(sessions) == len(sources) == 1
+            and sessions[0].state == "open"
+            and sources[0].unlinked_at is None,
+            "Proposal retirement requires its active owned financial fixture",
+        )
+        return {
+            "product_id": product.id,
+            "project_id": project.id,
+            "session_id": sessions[0].id,
+            "revision": product.revision,
+            "create_operation_id": create.id,
+            "source_binding_id": sources[0].id,
+        }
 
     receipt = create.receipt
     if receipt.get("fixture_removed") is True:

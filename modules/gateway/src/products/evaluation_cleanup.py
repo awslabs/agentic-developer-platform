@@ -44,7 +44,7 @@ def resume_configuration(configuration):
     )
 
 
-async def retire_run_product(db: AsyncSession, manifest: dict) -> dict:
+async def retire_run_product(db: AsyncSession, manifest: dict, *, validate_financial_expiry=False) -> dict:
     """Atomically hide one run-owned default scope; never purge history or shared assets."""
     require(isinstance(manifest, dict), "Protected Product fixture manifest missing")
     tenant_id, actor_id, run_id = (manifest.get(key) for key in ("tenant_id", "actor_id", "run_id"))
@@ -207,6 +207,8 @@ async def retire_run_product(db: AsyncSession, manifest: dict) -> dict:
         and project.name == body["name"],
         "Product fixture owner or default Project differs",
     )
+    if validate_financial_expiry:
+        require(onboarding_case == "financial_expired" and manifest.get("scope") is None, "Proposal retirement requires its owned expiry fixture")
     if manifest.get("scope") is not None:
         from src.products.evaluation_scope_cleanup import retire_scope_product
 
@@ -214,7 +216,9 @@ async def retire_run_product(db: AsyncSession, manifest: dict) -> dict:
     if onboarding_case:
         from src.products.evaluation_onboarding_cleanup import retire_onboarding_product
 
-        return await retire_onboarding_product(db, manifest, create, product, project, require, case=onboarding_case)
+        return await retire_onboarding_product(
+            db, manifest, create, product, project, require, case=onboarding_case, validate_financial_expiry=validate_financial_expiry
+        )
     bindings = (
         await db.scalars(
             select(ProductProjectBinding)

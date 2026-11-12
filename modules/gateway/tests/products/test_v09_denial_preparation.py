@@ -70,6 +70,6 @@ async def test_denial_setup_refuses_foreign_binding_before_writing(preparation, 
 async def test_denial_setup_does_not_fabricate_expiry(preparation):
     from tests.e2e.product_onboarding.product_v09_denial import prepare_denial_input
 
-    with pytest.raises(ValueError, match="cannot manufacture expired"):
+    with pytest.raises(ValueError, match="cannot manufacture an expired response"):
         prepare_denial_input(preparation.provider, preparation.fixture, {}, "local-cli", {}, preparation.record, "expired")
     assert preparation.record.cli_events == [] and preparation.reader.await_count == 0

@@ -1,7 +1,7 @@
-"""Prepare real stale, revoked and invalid-period inputs for financial checks.
+"""Prepare real financial refusal inputs without fabricating effect observations.
 
-These controls only use the owned Product's ordinary APIs. They do not supply
-expiry or effect-ledger observations, and are not a complete denial fixture.
+Ordinary edits use Product APIs; expiry uses the protected fixture-retirement
+capability. Independent finance effect observations are still required.
 """
 
 from copy import deepcopy
@@ -16,8 +16,13 @@ from tests.e2e.product_onboarding.product_v09_live import financial_key
 def prepare_denial_input(provider, fixture, prepared, binary, checksums, record, case):
     from tests.e2e.new_ui.test_product_resume import installed_cli, read_profile, read_session
 
+    if case == "expired":
+        from tests.e2e.product_onboarding.product_v09_expiry import expire_financial_input
+
+        fixture["denial_key"] = financial_key(fixture, "deny_expired")
+        return expire_financial_input(provider, fixture, prepared, record)
     if case not in ("stale", "revoked", "invalid_period"):
-        raise ValueError("This control cannot manufacture expired proposals or financial effect observations")
+        raise ValueError("Unknown financial denial case")
     request = record.request(provider.request)
     session_id, proposal_id = prepared["session_id"], prepared["proposal_id"]
     before = read_profile(provider, provider.base_url, fixture)

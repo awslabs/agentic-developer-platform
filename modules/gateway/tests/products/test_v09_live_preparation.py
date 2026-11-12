@@ -27,7 +27,7 @@ ROOT = Path(__file__).resolve().parents[4]
 
 
 @pytest.fixture
-async def preparation(test_client, db_session, member, monkeypatch, tmp_path):
+async def preparation(test_client, db_session, member, monkeypatch, tmp_path, request):
     import tests
 
     # The gateway and repository both have a tests package. Make the maintained
@@ -55,8 +55,10 @@ async def preparation(test_client, db_session, member, monkeypatch, tmp_path):
     monkeypatch.setattr("src.product_onboarding.financial_documents.read_document", reader)
     (await db_session.get(Organization, member.org_id)).name = "eval-regression-v09"
     await db_session.commit()
+    case = getattr(request, "param", "financial_browser")
+    assert case in ("financial_browser", "financial_expired")
     created = await test_client.post(
-        "/v1/products", json={**REQUEST, "name": "eval-product-product-42-1-financial_browser"}, headers={"Idempotency-Key": "v09_prepare_create_001"}
+        "/v1/products", json={**REQUEST, "name": "eval-product-product-42-1-" + case}, headers={"Idempotency-Key": "v09_prepare_create_001"}
     )
     assert created.status_code == 201, created.text
     product = created.json()
