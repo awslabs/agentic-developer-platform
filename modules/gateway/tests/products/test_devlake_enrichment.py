@@ -230,7 +230,7 @@ async def test_existing_manual_field_is_never_replaced_even_when_source_changes(
     assert updated == {"basic": {}} and not provenance and not conflicts and suggestions == [partial]
 
 
-async def setup_enrichment(test_client, db_session, source_member, monkeypatch):
+async def setup_enrichment(test_client, db_session, source_member, monkeypatch, *, native_id=None):
     from datetime import timedelta
 
     from src.product_onboarding.discovery import connection_fence
@@ -241,6 +241,8 @@ async def setup_enrichment(test_client, db_session, source_member, monkeypatch):
 
     monkeypatch.setenv("FEATURE_DEVLAKE_CONNECTORS_ENABLED", "true")
     path, selected = await setup_source(test_client, db_session, source_member)
+    if native_id is not None:
+        selected["native_id"] = native_id
     created = await test_client.post(path, json=selected, headers=mutation(1, "enrichment_binding_123"))
     assert created.status_code == 201, created.text
     root = path.removesuffix("/bindings")
@@ -651,7 +653,10 @@ async def test_resumed_partial_discovery_is_scoped_and_not_complete(test_client,
     from src.products.models import ProductOnboardingSession, ProductOperation, ProductSourceBinding
     from src.shared.models.vault import ChannelTenantMap
 
-    root, session_id, operation_id, item = await setup_enrichment(test_client, db_session, source_member, monkeypatch)
+    # A short source ID such as 0035 can occur inside an unrelated UUID. Keep
+    # the full-response non-disclosure assertion, using a valid numeric source
+    # sentinel longer than any contiguous UUID component.
+    root, session_id, operation_id, item = await setup_enrichment(test_client, db_session, source_member, monkeypatch, native_id="950000000000000035")
     operation = await db_session.get(ProductOperation, (source_member.org_id, operation_id))
     checkpoint = {
         "contract_version": 1,
