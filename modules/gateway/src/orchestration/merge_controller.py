@@ -45,6 +45,7 @@ from .models import (
     OrchestrationDecision,
     OrchestrationFlow,
     OrchestrationNode,
+    OrchestrationPullRequestBinding,
     OrchestrationWorkClaim,
 )
 from .pr_bindings import active_binding_for_node, binding_scope_matches
@@ -303,6 +304,39 @@ class MergeServices:
             client=self.provider.client,
         )
         return result, review
+
+    async def replaced_review_assignment(self, session, context, node, binding, run_id):
+        """An attributed replacement needs its own review, retaining the old ledger."""
+        from .review_cycle import DISPATCH_KIND
+        from .review_cycle_dispatch import continuation_run_id
+
+        if context.execution.pending_action_key or binding.registered_by_kind != "human" or not binding.recovery_reason:
+            return False
+        dispatch = await session.scalar(
+            select(OrchestrationAction)
+            .where(
+                OrchestrationAction.org_id == node.org_id,
+                OrchestrationAction.execution_id == context.execution.id,
+                OrchestrationAction.kind == DISPATCH_KIND,
+            )
+            .order_by(OrchestrationAction.created_at.desc(), OrchestrationAction.id.desc())
+            .limit(1)
+        )
+        if dispatch is None or dispatch.status != "succeeded" or continuation_run_id(dispatch.operation_key) != run_id:
+            return False
+        previous_id = (dispatch.detail or {}).get("binding_id")
+        if not previous_id or previous_id == binding.id:
+            return False
+        previous = await session.get(OrchestrationPullRequestBinding, previous_id)
+        if (
+            previous is None
+            or (previous.org_id, previous.flow_id, previous.node_id, previous.attempt) != (node.org_id, node.flow_id, node.id, node.attempts)
+            or previous.state != "superseded"
+            or not previous.superseded_reason
+        ):
+            return False
+        raw = await (await self.authority_for(context)).protected(node.org_id, run_id)
+        return bool(raw and raw.get("status") == {"S": "completed"} and raw.get("terminal_outcome") == {"S": "complete"})
 
     async def completed_elsewhere(self, session, context, node, binding, run_id, state):
         """Reconcile delivered code using current review/check evidence, without a merge effect.
@@ -706,6 +740,10 @@ class MergeController:
                 if latest is None or latest.detail.get("method") != "queue":
                     raise CycleBlockedError("merge_queue_admission_unattributed")
                 return MergeObservation(ObservationKind.WAITING, detail="Admitted to the merge queue; awaiting the actual merge.")
+            if await self.services.replaced_review_assignment(session, context, node, binding, run):
+                return MergeObservation(
+                    ObservationKind.FAILED, snapshot={"return_to_review": True}, detail="Replacement pull request requires its own review."
+                )
             if latest is not None and (latest.detail or {}).get("observation") == "merge_conflict":
                 return MergeObservation(ObservationKind.READY, snapshot={"repair_conflict": latest.operation_key})
             eligibility, review = await self.services.eligibility(session, context, node, binding, run, state)
@@ -792,7 +830,9 @@ class MergeController:
                 progress_note="Code merged; deployment and evaluation remain separate requirements.",
             )
         if data.get("return_to_review"):
-            return HandlerDecision(DecisionKind.ADVANCE, phase=ExecutionPhase.AWAITING_REVIEW, progress_note="Head changed; obtaining fresh review.")
+            return HandlerDecision(
+                DecisionKind.ADVANCE, phase=ExecutionPhase.AWAITING_REVIEW, progress_note="Review target changed; obtaining fresh review."
+            )
         if data.get("repair_conflict"):
 
             async def settle(session, current):

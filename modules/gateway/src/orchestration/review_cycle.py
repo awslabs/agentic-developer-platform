@@ -260,7 +260,7 @@ class ReviewCycleHandler:
             # dispatch. No cached decision licenses a new worker.
             if pending is not None:
                 return await services.observe_dispatch(context, pending)
-            if dispatches:
+            if dispatches and dispatches[-1].detail.get("binding_id") == binding.id:
                 from .review_assignment import reviewer_owns_delivery
                 from .review_cycle_dispatch import continuation_run_id
 
@@ -330,10 +330,11 @@ class ReviewCycleHandler:
                 "sequence": len(dispatch_history) + 1,
             }
             latest = dispatches[-1] if dispatches else None
+            replacement = latest is not None and latest.detail.get("binding_id") != binding.id
             repairs = [row for row in rows if row.kind == "merge_repair_request" and row.status == "succeeded"]
             repair_request = repairs[-1] if repairs else None
             owned_repair = None
-            if latest is not None and facts.get("review_retry_of"):
+            if latest is not None and not replacement and facts.get("review_retry_of"):
                 from .review_assignment import reviewer_owns_delivery
 
                 if await reviewer_owns_delivery(session, org_id=node.org_id, node_id=node.id, run_id=facts["active_run_id"]):
@@ -362,7 +363,11 @@ class ReviewCycleHandler:
                                 owned_repair = (repair_findings, evidence.artifact_ref)
                                 break
                             raise CycleBlockedError("reviewer_delivery_blocked", BlockCode.HUMAN_INPUT_REQUIRED)
-            if owned_repair is not None:
+            if replacement:
+                # Even an identical commit in a replacement PR has a different
+                # review subject. Do not reuse the superseded PR's verdict.
+                snapshot.update(next_action=Action.REVIEW.value, author_run_id=latest.detail["author_run_id"])
+            elif owned_repair is not None:
                 snapshot.update(
                     next_action=Action.REPAIR.value,
                     findings=owned_repair[0],
