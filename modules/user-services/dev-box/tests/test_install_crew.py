@@ -22,6 +22,7 @@ REQUIRED = ("venv/bin/kirocrew", "clients/node_modules/.bin/claude", "clients/no
             "models/qwen3-embedding-0.6b-q8_0.gguf", "host/node",
             "host/crew-host-dashboard.js", "host/crew-host-model.js", "host/adp/adp-mcp.py", "host/adp/adp",
             "host/adp/adp_common.py", "host/adp/adp_deployments.py", "host/adp/adp-flow.py", "host/adp/adp-product.py", "host/adp/adp-github.py",
+            "host/adp/adp-gitlab.py", "host/adp/adp_gitlab_auth.py", "host/glab",
             "host/adp/adp_skills.py", "host/adp/adp-skills.tar.gz", "host/adp/skills/MANIFEST.json")
 
 
@@ -179,7 +180,7 @@ def test_failed_daemon_reload_restores_previous_units_and_current_profile(tmp_pa
     assert (prefix / "current").readlink() == Path("crew-r2")
 
 
-@pytest.mark.parametrize("missing", ["host/node", "clients/node_modules/.bin/node", "host/crew-host-dashboard.js", "host/crew-host-model.js", "host/crew-host-bootstrap.js", "host/adp/adp-mcp.py", "host/adp/adp", "host/adp/adp-skills.tar.gz", "host/adp/skills/MANIFEST.json"])
+@pytest.mark.parametrize("missing", ["host/node", "clients/node_modules/.bin/node", "host/crew-host-dashboard.js", "host/crew-host-model.js", "host/crew-host-bootstrap.js", "host/adp/adp-mcp.py", "host/adp/adp", "host/adp/adp-skills.tar.gz", "host/adp/skills/MANIFEST.json", "host/adp/adp-gitlab.py", "host/adp/adp_gitlab_auth.py", "host/glab"])
 def test_missing_pinned_host_transport_is_not_published(tmp_path, missing):
     archive, manifest = bundle(tmp_path, paths=tuple(path for path in REQUIRED if path != missing))
     with pytest.raises(ValueError, match="incomplete"):
