@@ -208,6 +208,20 @@ PLATFORM_MODEL_CATALOGUE: tuple[CatalogueModel, ...] = (
         compatibility_class=COMPATIBILITY_CLASS_CODEX,
         harness_contract_revision=COMPATIBILITY_CLASS_HARNESS_CONTRACT_REVISION[COMPATIBILITY_CLASS_CODEX],
     ),
+    CatalogueModel(
+        canonical_model_id="openai.gpt-6.1-sol",
+        model_family="GPT-6.1 Sol",
+        canonical_version="6.1",
+        compatibility_class=COMPATIBILITY_CLASS_CODEX,
+        harness_contract_revision=COMPATIBILITY_CLASS_HARNESS_CONTRACT_REVISION[COMPATIBILITY_CLASS_CODEX],
+    ),
+    CatalogueModel(
+        canonical_model_id="openai.gpt-6.1-terra",
+        model_family="GPT-6.1 Terra",
+        canonical_version="6.1",
+        compatibility_class=COMPATIBILITY_CLASS_CODEX,
+        harness_contract_revision=COMPATIBILITY_CLASS_HARNESS_CONTRACT_REVISION[COMPATIBILITY_CLASS_CODEX],
+    ),
 )
 
 # Index for O(1) lookups by canonical model ID.
@@ -238,6 +252,8 @@ PERSONA_MODEL_ALIASES: dict[str, str] = {
     "gpt6-astra": "openai.gpt-6-astra",
     "gpt6-sol": "openai.gpt-6-sol",
     "gpt6-luna": "openai.gpt-6-luna",
+    "gpt61-sol": "openai.gpt-6.1-sol",
+    "gpt61-terra": "openai.gpt-6.1-terra",
     **_registry_persona_alias_entries(),
 }
 
@@ -279,4 +295,6 @@ PERSONA_ALLOWED_PATTERNS: tuple[str, ...] = (
     "openai.gpt-6-astra",
     "openai.gpt-6-sol",
     "openai.gpt-6-luna",
+    "openai.gpt-6.1-sol",
+    "openai.gpt-6.1-terra",
 )

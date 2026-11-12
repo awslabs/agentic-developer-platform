@@ -414,8 +414,22 @@ def test_reader_rows_match_the_snapshot_version_the_seed_recorded(pg_url, connec
     state = reader.get_rate_state(conn)
     assert state.from_database
     versions = {row.snapshot_version for row in state.rows if row.snapshot_version}
-    assert versions == {"2026-09-12.1", "2026-09-12.2", "2026-09-24.1", "2026-09-24.2", "2026-09-28.1", "2026-11-10.1", "2026-11-11.1"}, versions
-    assert {row.snapshot_version for row in state.rows if row.model_id.startswith("openai.")} == {"2026-09-12.1", "2026-09-28.1"}
+    # Deliberately a literal: this asserts what the SEEDS recorded in the
+    # database, which is not the same as the stamps present in the current
+    # bundle file (a later bundle can re-stamp rows it carries forward, and the
+    # file does not retain every intermediate bundle's marks). Deriving it from
+    # load_snapshot() looks tidier but is wrong -- it drops 2026-09-28.1.
+    assert versions == {
+        "2026-09-12.1",
+        "2026-09-12.2",
+        "2026-09-24.1",
+        "2026-09-24.2",
+        "2026-09-28.1",
+        "2026-11-10.1",
+        "2026-11-11.1",
+        "2026-11-11.2",
+    }, versions
+    assert {row.snapshot_version for row in state.rows if row.model_id.startswith("openai.")} == {"2026-09-12.1", "2026-09-28.1", "2026-11-11.2"}
     # Migration 070 adds Opus 5.5, migration 188 adds Sonnet 5.5, and migration
     # 189 adds Haiku 5.5, each under its own snapshot_version while leaving the
     # original legacy bundle's rows untouched. Group by snapshot_version -- the
@@ -440,6 +454,11 @@ def test_reader_rows_match_the_snapshot_version_the_seed_recorded(pg_url, connec
     assert {row.model_id for row in haiku55} == {"anthropic.claude-haiku-5-5"}
     assert len(sonnet55) == 49
     assert len(haiku55) == 53
+
+    # Migration 194 publishes gpt-6.1 sol/terra under 2026-11-11.2, the first
+    # openai bundle since 2026-09-28.1.
+    gpt61 = [row for row in state.rows if row.snapshot_version == "2026-11-11.2"]
+    assert {row.model_id for row in gpt61} == {"openai.gpt-6.1-sol", "openai.gpt-6.1-terra"}
 
     kimi = [row for row in state.rows if row.model_id == "moonshotai.kimi-k3"]
     assert len(kimi) == 111

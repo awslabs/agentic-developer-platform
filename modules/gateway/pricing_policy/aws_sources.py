@@ -18,6 +18,8 @@ CARD_SLUGS = {
     "openai.gpt-6-sol": "gpt-6-sol",
     "openai.gpt-6-luna": "gpt-6-luna",
     "openai.gpt-6-astra": "gpt-6-astra",
+    "openai.gpt-6.1-sol": "gpt-6-1-sol",
+    "openai.gpt-6.1-terra": "gpt-6-1-terra",
     "openai.gpt-5.6-sol": "gpt-56-sol",
     "openai.gpt-5.6-terra": "gpt-56-terra",
     "openai.gpt-5.6-luna": "gpt-56-luna",
@@ -29,6 +31,13 @@ CARD_SLUGS = {
 CARD_BASE = "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-"
 CATALOG_BASE = "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonBedrock/current"
 RATE_FIELDS = ("input_price_per_1k_tokens", "output_price_per_1k_tokens", "cache_read_price_per_1k_tokens", "cache_write_price_per_1k_tokens")
+
+# Per-model cache-read ratio override. Absent here means the established
+# 0.10x-input ratio, checked inline below.
+CACHE_READ_RATIO = {
+    "openai.gpt-6.1-sol": Decimal("0.05"),
+    "openai.gpt-6.1-terra": Decimal("0.05"),
+}
 
 
 class SourceValidationError(ValueError):
@@ -67,7 +76,9 @@ def parse_model_card(content: bytes, model_id: str, templates: tuple[RateRow, ..
     pricing = re.split(r"(?m)^## ", sections[1], maxsplit=1)[0]
     if not re.search(r"per 1 million tokens", pricing, re.I):
         raise SourceValidationError("card does not declare USD per million tokens")
-    if "Standard tier" not in pricing and not (model_id == "openai.gpt-6-astra" and "### Standard — Commercial Regions," in pricing):
+    if "Standard tier" not in pricing and not (
+        model_id in {"openai.gpt-6-astra", "openai.gpt-6.1-sol"} and "### Standard — Commercial Regions," in pricing
+    ):
         raise SourceValidationError("card tier is not recognizable")
     digest = hashlib.sha256(content).hexdigest()
     model_templates = tuple(row for row in templates if row.model_id == model_id)
@@ -91,9 +102,10 @@ def parse_model_card(content: bytes, model_id: str, templates: tuple[RateRow, ..
                 finish_table()
                 header, separator, table_rows = False, False, 0
                 continue
-            # AWS Astra cards now contain separately labelled Standard and
-            # Ultrafast tables. Validate both, but publish only reviewed tiers.
-            if model_id == "openai.gpt-6-astra" and label.startswith(("standard — ", "ultrafast — ")):
+            # AWS Astra and GPT-6.1 Sol cards contain separately labelled
+            # Standard and Ultrafast tables. Validate both, but publish only
+            # reviewed tiers.
+            if model_id in {"openai.gpt-6-astra", "openai.gpt-6.1-sol"} and label.startswith(("standard — ", "ultrafast — ")):
                 service_tier, label = label.split(" — ", 1)
             recognized = label.startswith(("short context", "long context", "commercial regions", "aws govcloud"))
             if not recognized:
@@ -124,6 +136,10 @@ def parse_model_card(content: bytes, model_id: str, templates: tuple[RateRow, ..
             # retention window is the same, so either is accepted.
             if model_id in {"openai.gpt-6-sol", "openai.gpt-6-luna"}:
                 write_headings = {"Input — cache write"}
+            elif model_id == "openai.gpt-6.1-sol":
+                # The Standard table uses "Input — cache write"; the Ultrafast
+                # table on the SAME card uses "Input — 30-minute cache write".
+                write_headings = {"Input — cache write", "Input — 30m cache write", "Input — 30-minute cache write"}
             else:
                 write_headings = {"Input — 30m cache write", "Input — 30-minute cache write"}
             fixed = [cells[i] for i in (0, 1, 3, 4)] if len(cells) == 5 else None
@@ -147,6 +163,10 @@ def parse_model_card(content: bytes, model_id: str, templates: tuple[RateRow, ..
             "Geo CRIS": ("geo_cris",),
             "Global CRIS": ("global_cris",),
             "In-Region / Geo CRIS": ("in_region", "geo_cris"),
+            # GPT-6.1 Sol's Standard table.
+            "Regional (bedrock-mantle in US East (N. Virginia))": ("in_region",),
+            "US CRIS (bedrock-runtime)": ("geo_cris",),
+            "Global CRIS (bedrock-runtime)": ("global_cris",),
         }
         if service_tier == "ultrafast":
             geography_map = {
@@ -154,6 +174,10 @@ def parse_model_card(content: bytes, model_id: str, templates: tuple[RateRow, ..
                 "Geo CRIS (US)": ("geo_cris",),
                 "Global CRIS (pricing reference)": ("global_cris",),
                 "Global CRIS": ("global_cris",),
+                # GPT-6.1 Sol's Ultrafast table.
+                "In-Region (bedrock-mantle in us-east-1)": ("in_region",),
+                "US CRIS (bedrock-runtime)": ("geo_cris",),
+                "Global CRIS (bedrock-runtime)": ("global_cris",),
             }
         geographies = geography_map.get(cells[0])
         if geographies is None:
@@ -177,8 +201,12 @@ def parse_model_card(content: bytes, model_id: str, templates: tuple[RateRow, ..
             policy, write = "no_additional_fee", input_rate
         elif write != input_rate * Decimal("1.25"):
             raise SourceValidationError("published full cache-write rate is not 1.25x input")
-        if read != input_rate * Decimal("0.10"):
-            raise SourceValidationError("published cache-read rate is not 0.10x input")
+        # Every reviewed card publishes cache reads at 0.10x input, except the
+        # GPT-6.1 family, whose cards explicitly state 0.05x input (half the
+        # established ratio). This is a stated rate, not a derived one.
+        read_ratio = CACHE_READ_RATIO.get(model_id, Decimal("0.10"))
+        if read != input_rate * read_ratio:
+            raise SourceValidationError(f"published cache-read rate is not {read_ratio}x input")
         tier = context or "flat"
         matching = [row for row in model_templates if row.geography in geographies and row.service_tier == service_tier and row.context_tier == tier]
         for template in matching:
