@@ -289,6 +289,14 @@ async def test_disabled_enforcement_observation_is_not_forgotten(db_session, pro
     target = await prepare_project_budget(db_session, meter, scope, enforce=False)
     await db_session.commit()
     assert await meter.observe("off-mode", [target])
+    # A second call may be observed while the first has no usage receipt.
+    # Turning enforcement off must not accidentally gate this preparation.
+    previous = await meter._client.hgetall(target.key())
+    next_target = await prepare_project_budget(db_session, meter, scope, enforce=False)
+    assert await meter._client.hgetall(target.key()) == previous
+    assert await meter.observe("off-mode-next", [next_target])
+    with pytest.raises(ValueError, match="Project spend cannot be confirmed"):
+        await prepare_project_budget(db_session, meter, scope)
     assert not (await meter.reserve("after-enable", Decimal(".1"), [target])).admitted
     await settle_usage(
         db_session,
@@ -302,7 +310,22 @@ async def test_disabled_enforcement_observation_is_not_forgotten(db_session, pro
     )
     await db_session.commit()
     await reconcile_project_budget(db_session, meter, target)
-    assert (await meter.snapshot(target)).total_usd == Decimal(".25")
+    assert await meter.snapshot(target) is None
+    with pytest.raises(ValueError, match="Project spend cannot be confirmed"):
+        await prepare_project_budget(db_session, meter, scope)
+    await settle_usage(
+        db_session,
+        org_id=source_member.org_id,
+        request_id="off-mode-next",
+        user_id=source_member.user_id,
+        cost=Decimal(".10"),
+        total_tokens=2,
+        entities=[("project", scope.project_id)],
+        reservation_scope_keys=[target.key()],
+    )
+    await db_session.commit()
+    target = await prepare_project_budget(db_session, meter, scope)
+    assert (await meter.snapshot(target)).total_usd == Decimal(".35")
     assert (await meter.reserve("after-receipt", Decimal(".1"), [target])).admitted
 
 
