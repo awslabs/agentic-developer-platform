@@ -1584,7 +1584,10 @@ class AwsPrerequisiteAccess:
             )
 
         return eks_tenant_principals(
-            read, cluster_arn.rsplit("/", 1)[-1], bootstrap_principal
+            read,
+            cluster_arn.rsplit("/", 1)[-1],
+            bootstrap_principal,
+            cluster_arn=cluster_arn,
         )
 
     def access_entry(
