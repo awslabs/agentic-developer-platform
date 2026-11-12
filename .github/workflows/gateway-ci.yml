@@ -34,6 +34,7 @@ on:
       - 'modules/L5-services/infra/**'
       - 'modules/L5-services/scripts/**'
       - 'modules/L5-services/pyproject.toml'
+      - 'modules/L5-services/setup.py'
       - 'modules/L5-services/requirements-security.lock'
       - 'modules/gateway/deployment_evidence/**'
       - 'modules/gateway/scripts/publish-deployment-evidence.py'
@@ -113,6 +114,7 @@ on:
       - 'modules/gateway/frontend/vitest.config.ts'
       - 'modules/gateway/frontend/tsconfig*.json'
       - 'libs/python/adp-common/**'
+      - 'libs/python/adp-provider-metadata/**'
       # Shared cross-module contract fixtures (#4029). tests/internal/
       # test_provenance_contract.py validates these against the gateway's
       # request schema, so a fixture edit must re-run gateway tests.
@@ -181,10 +183,12 @@ on:
       - 'modules/gateway/src/**'
       - 'modules/L5-services/src/**'
       - 'libs/python/adp-common/**'
+      - 'libs/python/adp-provider-metadata/**'
       - 'modules/L5-services/tests/**'
       - 'modules/L5-services/infra/**'
       - 'modules/L5-services/scripts/**'
       - 'modules/L5-services/pyproject.toml'
+      - 'modules/L5-services/setup.py'
       - 'modules/L5-services/requirements-security.lock'
       - 'modules/gateway/deployment_evidence/**'
       - 'modules/gateway/scripts/publish-deployment-evidence.py'

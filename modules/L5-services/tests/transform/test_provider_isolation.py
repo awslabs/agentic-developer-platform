@@ -69,7 +69,12 @@ except PermissionError:
 else:
     raise AssertionError('shell execution was allowed')
 """
-    subprocess.run([*interpreter, "-c", program, json.dumps(sys.path),
+    # -S disables editable-install hooks. Give only this isolated child the
+    # selected package root; a global pytest source path would shadow wheels in
+    # the installed-runtime acceptance probes.
+    package_root = str(Path(provider_runner.__file__).resolve().parents[3])
+    child_path = [package_root, *sys.path]
+    subprocess.run([*interpreter, "-c", program, json.dumps(child_path),
                     str(workspace), str(home), str(private)], check=True,
                    env=_test_interpreter_environment(home), timeout=10)
     assert (workspace / "allowed.txt").read_text() == "changed"

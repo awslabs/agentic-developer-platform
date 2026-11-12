@@ -141,6 +141,7 @@ def test_buildspec_runs_only_the_selected_domain_build(
             "auth",
             "contracts",
             "../../harness/jobs",
+            "../../../libs/python/adp-provider-metadata",
             "infra/account-factory",
             "infra/account-provisioning",
             "infra/workspaces",
@@ -150,7 +151,8 @@ def test_buildspec_runs_only_the_selected_domain_build(
             "src/superplane-controller/deploy",
         ):
             shutil.copytree(
-                ROOT / RELEASE.parent / package, script.parent.parent / package
+                ROOT / RELEASE.parent / package,
+                script.parent.parent / package,
             )
         shutil.copy(
             ROOT / RELEASE.parent / "pyproject.toml",
@@ -327,6 +329,7 @@ def test_buildspec_runs_only_the_selected_domain_build(
 
 
 def test_api_build_watches_every_staged_source_package():
+    import fnmatch
     import re
 
     module = ROOT / RELEASE.parent
@@ -341,6 +344,16 @@ def test_api_build_watches_every_staged_source_package():
     for source in sources:
         normalized = (ROOT / RELEASE.parent / source).resolve().relative_to(ROOT)
         assert f"{normalized.as_posix()}/**" in paths
+    for source in (
+        "libs/python/adp-provider-metadata/adp_provider_metadata/eks.py",
+        "libs/python/adp-provider-metadata/stage.py",
+        "modules/domain-apps/superplane/workspace_bootstrap/setup.py",
+    ):
+        matched = False
+        for pattern in paths:
+            if fnmatch.fnmatchcase(source, pattern.lstrip("!")):
+                matched = not pattern.startswith("!")
+        assert matched, source
 
 
 @pytest.mark.parametrize(

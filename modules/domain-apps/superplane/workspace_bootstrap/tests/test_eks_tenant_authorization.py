@@ -309,3 +309,11 @@ def test_production_inventory_dispatches_only_exact_service_role(service_reader)
         with pytest.raises(BootstrapRefused):
             backend._aws_inventory("iam", action, *args)
     assert len(calls) == 1
+
+
+def test_unverified_service_entry_is_rejected_before_any_iam_read(service_reader):
+    s = service_reader
+    s.entry["tags"] = {"aws:managed": "true"}
+    with pytest.raises(BootstrapRefused, match="unverified authority"):
+        eks_tenant_principals(s.read, "fixture", "", cluster_arn=s.cluster)
+    assert not any(call[0] == "iam" for call in s.calls)
