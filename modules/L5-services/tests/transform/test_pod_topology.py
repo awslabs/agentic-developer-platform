@@ -38,13 +38,15 @@ async def test_live_shaped_admission_retains_topology_and_cleans_only_owned_reso
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["provider", "check"])
-@pytest.mark.parametrize("mutation", ["unknown_label", "owner_changed", "owner_missing", "region", "zone",
+@pytest.mark.parametrize("mutation", ["unknown_label", "aws_prefix", "owner_changed", "owner_missing", "region", "zone",
     "node_name", "node_uid", "node_missing", "node_topology_missing", "node_topology_empty", "pod_node"])
 async def test_topology_never_weakens_ownership_or_independent_node_fences(kind, mutation):
     read, _, api, artifacts, pod, _, _, _ = await running(kind, topology=True)
     owner = next(key for key in pod["metadata"]["labels"] if key not in TOPOLOGY)
     if mutation == "unknown_label":
         pod["metadata"]["labels"]["topology.kubernetes.io/unknown"] = "foreign"
+    elif mutation == "aws_prefix":
+        pod["metadata"]["labels"]["eks.amazonaws.com/provider-owned"] = "true"
     elif mutation == "owner_changed":
         pod["metadata"]["labels"][owner] = "foreign"
     elif mutation == "owner_missing":

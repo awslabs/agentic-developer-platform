@@ -3,24 +3,18 @@
 import json
 import re
 from copy import deepcopy
-from dataclasses import dataclass
 
 from l5_services.workers.execution import AuthorityRevoked
+from l5_services._provider_metadata import MetadataRefused
+from l5_services._provider_metadata.kubernetes import (
+    AdmittedNode, TOPOLOGY_LABELS as TOPOLOGY_LABELS,
+    validate_pod_labels as _provider_pod_labels,
+)
 
 
 FINALIZER = "adp.dev/transform-termination-observed"
 CHUNK_BYTES = 256 * 1024
 MAX_PARTS = 128
-TOPOLOGY_LABELS = frozenset({"topology.kubernetes.io/region", "topology.kubernetes.io/zone"})
-
-
-@dataclass(frozen=True)
-class AdmittedNode:
-    """Identity and topology copied from an independently UID-fenced node read."""
-
-    name: str
-    uid: str
-    topology: tuple[tuple[str, str], ...]
 
 
 def validate_node(node, *, name, uid):
@@ -38,26 +32,12 @@ def validate_node(node, *, name, uid):
 
 
 def validate_pod_labels(pod, labels, *, node=None):
-    """Allow only the scheduler's two topology labels, bound to its admitted node.
-
-    Absence of independent node authority retains the old exact-label rule.
-    Ownership labels and unknown additions are never normalized away.
-    """
-    actual = pod.get("metadata", {}).get("labels")
-    if (not isinstance(actual, dict) or not isinstance(labels, dict)
-            or any(not _same(actual.get(key), value) for key, value in labels.items())):
-        raise AuthorityRevoked("Transform Pod ownership labels changed")
-    additions = set(actual) - set(labels)
-    spec = pod.get("spec")
-    if (not additions <= TOPOLOGY_LABELS
-            or additions and not isinstance(node, AdmittedNode)
-            or node is not None and (not isinstance(node, AdmittedNode)
-                or not isinstance(spec, dict) or spec.get("nodeName") != node.name)):
-        raise AuthorityRevoked("Transform Pod topology lacks admitted node authority")
-    topology = dict(node.topology) if isinstance(node, AdmittedNode) else {}
-    if any(key not in topology or not _same(actual[key], topology[key]) for key in additions):
-        raise AuthorityRevoked("Transform Pod topology differs from the admitted node")
-    return deepcopy(actual)
+    # The Pod remains ADP-owned. Qualification and immutable cleanup fences stay
+    # in this adapter; the shared rule accepts only independently pinned values.
+    try:
+        return _provider_pod_labels(pod, labels, node=node)
+    except MetadataRefused as exc:
+        raise AuthorityRevoked(str(exc)) from exc
 
 
 def input_sources(name, parts, *, check=False):

@@ -423,7 +423,10 @@ def test_build_from_source_without_git_matches_checked_out_wheel(tmp_path):
     source = tmp_path / "source"
     module = source / "modules/L5-services"
     module.mkdir(parents=True)
-    shutil.copytree(MODULE / "src", module / "src")
+    shutil.copytree(MODULE / "src", module / "src", symlinks=True)
+    shutil.copytree(
+        ROOT / "libs/python/adp-provider-metadata", source / "libs/python/adp-provider-metadata"
+    )
     shutil.copytree(MODULE / "scripts", module / "scripts")
     shutil.copy2(MODULE / "pyproject.toml", module / "pyproject.toml")
     shutil.copytree(

@@ -12,6 +12,14 @@ import json
 import re
 
 from .errors import BootstrapRefused
+from ._provider_metadata import MetadataRefused
+from ._provider_metadata.eks import (
+    EKS_SERVICE_ROLE as EKS_SERVICE_ROLE,
+    EKS_SERVICE_PATH as EKS_SERVICE_PATH,
+    EKS_SERVICE_POLICIES as EKS_SERVICE_POLICIES,
+    eks_service_entry_role_arn,
+    is_eks_service_access_entry,
+)
 
 POLICY_PREFIX = "arn:aws:eks::aws:cluster-access-policy/"
 NAMESPACE_POLICIES = {
@@ -22,80 +30,18 @@ NAMESPACE_POLICIES = {
         "AmazonEKSViewPolicy",
     )
 }
-EKS_SERVICE_ROLE = "AWSServiceRoleForAmazonEKS"
-EKS_SERVICE_PATH = "/aws-service-role/eks.amazonaws.com/"
-EKS_SERVICE_POLICIES = {
-    POLICY_PREFIX + name
-    for name in (
-        "AmazonEKSClusterInsightsPolicy",
-        "AmazonEKSEventPolicy",
-        "AmazonEKSPodIdentityPolicy",
-    )
-}
 
 
 def _service_owned_entry(aws, entry, policies, cluster_arn):
-    """Recognize only the verified EKS service identity, never a named tenant.
-
-    AWS reserves the service-linked role path and manages its trust. EKS exposes
-    no principal RoleId on an entry, so validate the live IAM role as well as the
-    complete expected entry/policy shape. An unfamiliar service scope refuses.
-    """
-    match = re.fullmatch(
-        r"arn:aws:eks:([a-z0-9-]+):(\d{12}):cluster/([A-Za-z0-9_-]+)",
-        cluster_arn or "",
-    )
-    if match is None:
-        return False
-    region, account, cluster = match.groups()
-    arn = f"arn:aws:iam::{account}:role{EKS_SERVICE_PATH}{EKS_SERVICE_ROLE}"
-    if entry.get("principalArn") != arn:
-        return False
-    expected_entry_prefix = (
-        f"arn:aws:eks:{region}:{account}:access-entry/{cluster}/role/"
-        f"{account}/{EKS_SERVICE_ROLE}/"
-    )
-    if (
-        entry.get("clusterName") != cluster
-        or entry.get("type") != "STANDARD"
-        or not re.fullmatch(
-            re.escape(expected_entry_prefix)
-            + r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}",
-            entry.get("accessEntryArn", ""),
-        )
-        or entry.get("username")
-        != f"arn:aws:sts::{account}:assumed-role/{EKS_SERVICE_ROLE}/{{{{SessionName}}}}"
-        or entry.get("kubernetesGroups") != ["eks:managed"]
-        or entry.get("tags") != {}
-        or len(policies) != len(EKS_SERVICE_POLICIES)
-        or {p.get("policyArn") for p in policies} != EKS_SERVICE_POLICIES
-        or any(
-            p.get("accessScope")
-            not in ({"type": "cluster"}, {"type": "cluster", "namespaces": []})
-            for p in policies
-        )
-    ):
-        raise BootstrapRefused("EKS service access entry has unverified authority")
-    role = aws("iam", "get-role", "--role-name", EKS_SERVICE_ROLE).get("Role", {})
-    if (
-        role.get("Arn") != arn
-        or role.get("Path") != EKS_SERVICE_PATH
-        or role.get("RoleName") != EKS_SERVICE_ROLE
-        or not re.fullmatch(r"AROA[A-Z0-9]{17}", role.get("RoleId", ""))
-        or role.get("AssumeRolePolicyDocument")
-        != {
-            "Version": "2012-10-17",
-            "Statement": [
-                {
-                    "Effect": "Allow",
-                    "Principal": {"Service": "eks.amazonaws.com"},
-                    "Action": "sts:AssumeRole",
-                }
-            ],
-        }
-    ):
-        raise BootstrapRefused("EKS service-linked role identity or trust differs")
-    return True
+    # Shape checks precede the one permitted read. Never cache this proof: EKS
+    # exposes no role ID on the access entry, and trust can change between runs.
+    try:
+        if eks_service_entry_role_arn(entry, policies, cluster_arn) is None:
+            return False
+        role = aws("iam", "get-role", "--role-name", EKS_SERVICE_ROLE).get("Role", {})
+        return is_eks_service_access_entry(entry, policies, cluster_arn, role)
+    except MetadataRefused as exc:
+        raise BootstrapRefused(str(exc)) from exc
 
 
 def eks_tenant_principals(

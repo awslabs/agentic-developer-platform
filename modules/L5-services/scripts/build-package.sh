@@ -12,6 +12,14 @@ export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-315532800}"
 
 cp "$module_dir/pyproject.toml" "$stage/"
 cp -a "$module_dir/src" "$stage/"
+# Resolve only the reviewed helper link, never arbitrary runtime source links.
+# Its relative checkout link cannot resolve inside build scratch; discard that
+# copied link after verifying the source link still names the canonical package.
+test "$(realpath "$module_dir/src/l5_services/_provider_metadata")" = \
+    "$repo_dir/libs/python/adp-provider-metadata/adp_provider_metadata"
+rm "$stage/src/l5_services/_provider_metadata"
+python3 "$repo_dir/libs/python/adp-provider-metadata/stage.py" \
+    "$stage/src/l5_services/_provider_metadata"
 mkdir -p "$stage/src/l5_services/contracts/v1"
 test -f "$repo_dir/docs/l5-services/contracts/v1/schemas.json"
 test -f "$repo_dir/docs/l5-services/contracts/v1/openapi.json"

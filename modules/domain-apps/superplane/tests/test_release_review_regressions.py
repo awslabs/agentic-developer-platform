@@ -141,6 +141,7 @@ def test_buildspec_runs_only_the_selected_domain_build(
             "auth",
             "contracts",
             "../../harness/jobs",
+            "../../../libs/python/adp-provider-metadata",
             "infra/account-factory",
             "infra/account-provisioning",
             "infra/workspaces",
@@ -150,7 +151,9 @@ def test_buildspec_runs_only_the_selected_domain_build(
             "src/superplane-controller/deploy",
         ):
             shutil.copytree(
-                ROOT / RELEASE.parent / package, script.parent.parent / package
+                ROOT / RELEASE.parent / package,
+                script.parent.parent / package,
+                symlinks=True,
             )
         shutil.copy(
             ROOT / RELEASE.parent / "pyproject.toml",

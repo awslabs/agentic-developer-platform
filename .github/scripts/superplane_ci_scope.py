@@ -109,6 +109,8 @@ def classify(paths: list[str]) -> set[str]:
             )
         ):
             selected.update({"domain", "api", "controller", "worker"})
+        elif path.startswith("libs/python/adp-provider-metadata/"):
+            selected.update({"domain", "api"})
         elif path.startswith(("libs/python/adp-common/", MODULE + "auth/")):
             selected.update({"domain", "api", "gateway"})
         elif path.startswith((MODULE + "executor/", "modules/harness/jobs/")):
