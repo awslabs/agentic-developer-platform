@@ -13,7 +13,7 @@ from l5_services.continuum_eligibility import FIELD, WORK_FIELD, FINDING_STATES,
 from l5_services.models import AssessmentResult, Configuration, ConfigurationVersion, Finding, Publication, Run, Work, WorkerAttempt
 from l5_services.models.base import Base
 from l5_services.security_recovery import request_recovery
-from l5_services.work_store import claim_work, finish_work
+from l5_services.work_store import claim_work, finish_work, renew_work_lease
 from l5_services.workers.execution import ExecutionService
 
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
@@ -259,6 +259,82 @@ async def test_existing_success_reconcile_noop_does_not_require_new_result(db):
     assert (await current(db)).state == 'succeeded'
     worker.authorize.assert_not_awaited()
     await no_result(db)
+
+
+async def prepare_collection(db):
+    async with db() as session:
+        run = await session.get(Run, ('tenant', 'run'))
+        run.state, run.provider_state = 'collecting', 'completed'
+        obs = observation(run)
+        run.monitoring = {FIELD: obs['result_eligibility'], WORK_FIELD: obs['work_quiescence']}
+        (await session.get(Work, ('tenant', 'work'))).kind = 'collect'
+        await session.commit()
+
+
+async def test_long_installed_collection_keeps_lease_and_registers_result_once(db):
+    await prepare_collection(db)
+    instant = NOW
+
+    async def collect(run, native, claim, provider):
+        nonlocal instant
+        instant += timedelta(seconds=120)
+        # A second delivery cannot take over while the original collector is
+        # still reading provider details and artifact evidence.
+        assert await claim_work(db, claim.work_id, claim.generation, now=instant, service_id='security') is None
+        obs = observation(run, now=instant)
+        return AdapterOutcome('completed', observation=obs, result=result(obs))
+
+    adapter = SimpleNamespace(collect=AsyncMock(side_effect=collect))
+    worker = ExecutionService(db, None, None, AsyncMock(), AsyncMock(return_value=SimpleNamespace()),
+        security_continuum_adapter=adapter, clock=lambda: instant, service_id='security')
+    envelope = (await owed(db))[0]
+    assert await worker.execute(envelope)
+    assert not await worker.execute(envelope)
+    assert (await current(db)).state == 'succeeded'
+    assert (await current(db)).native_job_ref == NATIVE
+    async with db() as session:
+        assert (await session.get(Work, ('tenant', 'work'))).completed_at is not None
+        assert await session.scalar(select(func.count()).select_from(AssessmentResult)) == 1
+        assert await session.scalar(select(func.count()).select_from(Publication)) == 1
+        assert await session.scalar(select(func.count()).select_from(WorkerAttempt)) == 0
+    adapter.collect.assert_awaited_once()
+    worker.publish.assert_not_awaited()
+
+
+@pytest.mark.parametrize('lost', ['expired', 'replacement', 'run_revision'])
+async def test_long_collection_cannot_commit_after_losing_current_authority(db, lost):
+    await prepare_collection(db)
+    instant = NOW
+
+    async def collect(run, native, claim, provider):
+        nonlocal instant
+        instant += timedelta(seconds=120)
+        assert await claim_work(db, claim.work_id, claim.generation, now=instant, service_id='security') is None
+        if lost == 'run_revision':
+            async with db() as session:
+                row = await session.get(Run, ('tenant', 'run'))
+                row.revision += 1
+                await session.commit()
+        else:
+            # Even after the longer bound expires, the original claim cannot
+            # resurrect its lease or overwrite a replacement worker's result.
+            instant = NOW + timedelta(seconds=961)
+            if lost == 'replacement':
+                replacement = await claim_work(db, claim.work_id, claim.generation, now=instant, service_id='security')
+                assert replacement is not None and replacement.fence > claim.fence
+        assert not await renew_work_lease(db, claim, now=instant, lease_seconds=960)
+        obs = observation(run, now=instant)
+        return AdapterOutcome('completed', observation=obs, result=result(obs))
+
+    adapter = SimpleNamespace(collect=AsyncMock(side_effect=collect))
+    worker = ExecutionService(db, None, None, AsyncMock(), AsyncMock(return_value=SimpleNamespace()),
+        security_continuum_adapter=adapter, clock=lambda: instant, service_id='security')
+    assert not await worker.execute((await owed(db))[0])
+    assert (await current(db)).state == 'collecting'
+    assert (await current(db)).native_job_ref == NATIVE
+    assert (await owed(db))[1].completed_at is None
+    await no_result(db)
+    worker.publish.assert_not_awaited()
 
 
 @pytest.mark.parametrize('kind', ['reconcile', 'cancel', 'deadline'])

@@ -841,7 +841,9 @@ class ExecutionService:
             from l5_services.work_store import renew_work_lease
 
             if (self.service_id == "security" and claim.run_input.get("capability") in {"code_review", "vulnerability_remediation"}
-                    and claim.kind in {"execute", "submit"}):
+                    and claim.kind in {"execute", "submit", "collect"}):
+                # Collection reads provider findings and patch artifacts under
+                # the same fence. Keep its bound below the 900-second Lambda.
                 active_claim = claim
                 if not await renew_work_lease(self.sessions, claim, now=self.clock(), lease_seconds=960):
                     raise AuthorityRevoked("Security repository work lease changed")
