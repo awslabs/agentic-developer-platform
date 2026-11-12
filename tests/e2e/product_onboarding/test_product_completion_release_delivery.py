@@ -151,3 +151,49 @@ def test_delivery_needs_complete_matching_observed_manifest(attempt, failure):  
             item["status"] == "deferred" and item["live_acceptance"] is False
             for item in release.DEFERRED_INTEGRATIONS.values()
         )
+
+
+@pytest.mark.parametrize("difference", ["pins", "configuration"])
+def test_contract_binding_adopts_only_the_engine_pinned_refresh(difference):
+    """Maintenance may refresh the accepted pins; nothing else may change."""
+    from src.orchestration.delivery_contract import DeliveryContract
+
+    from tests.e2e.product_onboarding.product_completion_context import (
+        accepted_contract,
+    )
+
+    recorded = DeliveryContract(
+        schema_version=2,
+        connection_id="fictional-connection",
+        resource_kind="service",
+        resource_id="fictional-test/service",
+        definition_revision="b" * 40,
+        baseline_revision="a" * 40,
+        workflow_inputs={
+            "environment": "dev",
+            "suite": "product-profile",
+            "max_parallel": "8",
+        },
+        required_checks=list(RELEASE_CHECKS),
+    )
+    engine = recorded.model_copy(
+        update={"definition_revision": "c" * 40, "baseline_revision": "d" * 40}
+        if difference == "pins"
+        else {"resource_id": "fictional-test/other-service"}
+    )
+    bound = accepted_contract(
+        recorded,
+        {
+            "ADP_CONTRACT_DIGEST": engine.digest,
+            "ADP_SOURCE_REVISION": "d" * 40,
+            "ADP_DEFINITION_REVISION": "c" * 40,
+        },
+    )
+    if difference == "pins":
+        assert bound.digest == engine.digest
+        assert bound.baseline_revision == "d" * 40
+        assert bound.definition_revision == "c" * 40
+        assert bound.required_checks == recorded.required_checks
+    else:
+        assert engine.digest != recorded.digest
+        assert bound.digest == recorded.digest
