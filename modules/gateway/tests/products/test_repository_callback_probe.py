@@ -19,6 +19,7 @@ spec.loader.exec_module(probe)
 
 
 @pytest.mark.asyncio
+@pytest.mark.timeout(120)
 async def test_owned_probe_uses_real_callback_auth_and_preserves_persisted_state(
     test_client,
     db_session,
@@ -46,9 +47,8 @@ async def test_owned_probe_uses_real_callback_auth_and_preserves_persisted_state
         False,
     )
     monkeypatch.setattr("src.shared.database.get_session_factory", lambda: async_sessionmaker(test_engine, expire_on_commit=False))
-    # The local test uses a one-second producer lifetime to exercise actual JWT
-    # expiry quickly. The deployed probe always uses the deployed constant (60s).
-    monkeypatch.setattr(callback_auth, "TOKEN_LIFETIME_SECONDS", 1)
+    # Use the deployed lifetime and wait out real expiry. A one-second override
+    # can expire at the next integer-second boundary before the first callback.
     intent = {
         "run_id": run_id,
         "tenant_id": source_member.org_id,
