@@ -747,3 +747,26 @@ class GatewayParity(unittest.TestCase):
         self.assertTrue(rules["EXCLUDED_NAMES"] <= crew_checkpoint.EXCLUDED_NAMES)
         self.assertTrue(set(rules["EXCLUDED_SUFFIXES"]) <= set(crew_checkpoint.EXCLUDED_SUFFIXES))
         self.assertEqual(crew_checkpoint.KIRO_TREES, frozenset({("sessions", "cli")}))
+
+    def test_owner_shell_prefixes_match_the_gateway_so_both_sides_refuse_the_same_shape(self):
+        # The gateway records `user_state_files` from these prefixes (checkpoint_objects.archive_shape)
+        # and the restoring host refuses the same shape by name; a drift would make them disagree.
+        index = GATEWAY_RULES.parent / "conversation_index.py"
+        tree = ast.parse(index.read_text())
+        gateway = next(
+            _literal(node.value)
+            for node in tree.body
+            if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", None) == "OWNER_SHELL_PREFIXES"
+        )
+        self.assertEqual(sorted(crew_checkpoint.OWNER_SHELL_PREFIXES), sorted(gateway))
+
+    def test_only_an_owner_shell_only_inventory_is_refused_as_a_restore_source(self):
+        owner_shell_only = crew_checkpoint.owner_shell_only
+        # The owner's real 2026-11-10 restore pin: one file, re-rendered by the image every boot.
+        self.assertTrue(owner_shell_only({".codex/owner-shell/config.toml": {}}))
+        self.assertTrue(owner_shell_only({".claude/owner-shell/projects/a/b.jsonl": {}}))
+        # Small but real user state stays restorable, and an empty inventory is a different refusal.
+        self.assertFalse(owner_shell_only({"memory.db": {}}))
+        self.assertFalse(owner_shell_only({".codex/owner-shell/config.toml": {}, "memory.db": {}}))
+        self.assertFalse(owner_shell_only({".codex/config.toml": {}}))
+        self.assertFalse(owner_shell_only({}))

@@ -554,3 +554,62 @@ async def test_only_confirmed_dead_restore_pod_can_recover_a_lost_pin(context):
     async with factory() as session:
         record = await session.scalar(select(CrewCheckpoint).where(CrewCheckpoint.id == candidate.id))
         assert record.restore_pins == 0 and record.restore_pod_uid is None and record.restore_pod_name is None
+
+
+async def _publish(store, archive_name):
+    """Verify one real archive through the normal grant/complete path and return the record."""
+    from src.crew.checkpoint_objects import VersionedCheckpointObjects
+    from tests.crew.test_checkpoint_objects import S3Fixture, fixture
+
+    s3 = S3Fixture()
+    storage = VersionedCheckpointObjects(s3, "fixture-bucket")
+    archive, manifest = fixture(archive_name)
+    candidate = await store.admit(CrewOwner("tenant-a", "user-a"), archive_name, expected_predecessor_id=None, now=100)
+    identity = CheckpointHelperIdentity("pod-uid", "a" * 52, hashlib.sha256(candidate.id.encode()).hexdigest(), "sha256:" + "f" * 64, candidate.id)
+    objects = {
+        label: {"sha256": hashlib.sha256(content).hexdigest(), "size": len(content)}
+        for label, content in (("archive", archive), ("manifest", manifest))
+    }
+    grants = await store.grant(candidate.id, identity, objects, storage, now=100)
+    for label, content in (("archive", archive), ("manifest", manifest)):
+        objects[label].update(bucket=grants[label]["bucket"], key=grants[label]["key"], version_id="first")
+        s3.objects[(objects[label]["bucket"], objects[label]["key"], "first")] = content
+    return await store.complete(candidate.id, identity, objects, storage, now=100)
+
+
+async def test_an_owner_shell_only_capture_is_verified_but_never_the_restore_scope(context):
+    """The owner's 2026-11-10 pin: a verified checkpoint whose single entry is owner-shell state.
+
+    It stays recorded and readable (its conversations are indexed) but is refused as a restore
+    source by SHAPE, so a Replace onto a new disk provisions an empty home instead of presenting
+    this near-empty checkpoint as the owner's home.
+    """
+    store, factory = context
+    record = await _publish(store, ".codex/owner-shell/config.toml")
+    assert record.status == "verified" and record.file_count == 1 and record.user_state_files == 0
+    selection = await store.selection_for_owner(CrewOwner("tenant-a", "user-a"))
+    assert selection["checkpoint_status"] == "no_user_state"
+    assert selection["checkpoint_id"] is None and selection["restore_refused_checkpoint_id"] == record.id
+    async with factory() as session:
+        pointer = await session.scalar(select(CrewExecutor.latest_verified_checkpoint_id))
+    assert pointer == record.id, "the capture pointer still advances: only the restore scope drops it"
+
+
+async def test_a_small_but_real_capture_stays_the_restore_scope(context):
+    """Size is not the test: one real file is still the owner's state and must stay restorable."""
+    store, _factory = context
+    record = await _publish(store, "lessons.jsonl")
+    assert record.file_count == 1 and record.user_state_files == 1
+    selection = await store.selection_for_owner(CrewOwner("tenant-a", "user-a"))
+    assert selection["checkpoint_status"] == "verified" and selection["checkpoint_id"] == record.id
+    assert selection["restore_refused_checkpoint_id"] is None
+
+
+async def test_a_checkpoint_verified_before_the_shape_was_recorded_stays_selectable(context):
+    """NULL counts are UNKNOWN, not no-user-state: the restoring host re-reads the manifest."""
+    store, factory = context
+    record = await _publish(store, "lessons.jsonl")
+    async with factory.begin() as session:
+        await session.execute(update(CrewCheckpoint).where(CrewCheckpoint.id == record.id).values(file_count=None, user_state_files=None))
+    selection = await store.selection_for_owner(CrewOwner("tenant-a", "user-a"))
+    assert selection["checkpoint_status"] == "verified" and selection["checkpoint_id"] == record.id
