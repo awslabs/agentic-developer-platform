@@ -8,7 +8,7 @@ from pricing_policy import load_snapshot
 from tests.migrations.conftest_postgres import upgrade
 from tests.migrations.test_pricing_publication import adapter
 
-PATH = Path(__file__).parents[2] / "alembic/versions/193_gpt61_sol_terra_pricing.py"
+PATH = Path(__file__).parents[2] / "alembic/versions/194_gpt61_sol_terra_pricing.py"
 spec = importlib.util.spec_from_file_location("gpt61_sol_terra_seed", PATH)
 migration = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(migration)
@@ -60,10 +60,10 @@ def test_gpt6_1_sol_ultrafast_tier_is_not_seeded():
 def test_upgrade_preserves_existing_prices_and_repeated_seed_is_noop(pg_url, connect):
     import sqlalchemy as sa
 
-    upgrade(pg_url, "192_dev_box_event_detail")
+    upgrade(pg_url, "193_crew_checkpoint_shape")
     conn = connect()
     before = adapter.read_active(conn)
-    upgrade(pg_url, "193_gpt61_sol_terra_pricing")
+    upgrade(pg_url, "194_gpt61_sol_terra_pricing")
     after = adapter.read_active(conn)
     assert len(after.rows) == len(before.rows) + 152
     indexed = {r.variant_key: r for r in after.rows}
