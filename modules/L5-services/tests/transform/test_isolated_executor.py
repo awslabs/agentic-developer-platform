@@ -57,11 +57,13 @@ class KubernetesBoundary:
     def __init__(self):
         self.objects, self.logs, self.calls = {}, {}, []
         self.lost_create = False
+        self.node = {"metadata": {"name": "isolated-example", "uid": NODE_UID,
+                                  "labels": {"adp.dev/transform-isolation": "v1"}}}
 
     def request(self, method, path, **kwargs):
         self.calls.append((method, path, deepcopy(kwargs)))
         if path == "/api/v1/nodes/isolated-example":
-            return {"metadata": {"uid": NODE_UID, "labels": {"adp.dev/transform-isolation": "v1"}}}
+            return deepcopy(self.node)
         if "/networkpolicies/deny-all" in path:
             return {"spec": {"podSelector": {}, "policyTypes": ["Ingress", "Egress"]}}
         if path.endswith("/log"):
