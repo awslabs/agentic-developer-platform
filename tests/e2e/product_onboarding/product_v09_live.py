@@ -167,8 +167,16 @@ def resume_fixture(request):
     yield from financial_fixture(request, "financial_resume", "browser")
 
 
-def financial_fixture(request, case, mode):
-    """Share preparation and retirement for selective import and lost-response recovery."""
+def denial_fixture(request):
+    case, mode = (request.getfixturevalue(name) for name in ("case", "mode"))
+    modes = {"stale": "browser", "expired": "cli", "revoked": "api", "invalid_period": "browser"}
+    if case not in modes or modes[case] != mode:
+        raise ValueError("Financial denial requires the selected case and real client surface")
+    yield from financial_fixture(request, "financial_" + case, mode, denial_case=case)
+
+
+def financial_fixture(request, case, mode, *, denial_case=None):
+    """Share owned preparation and retirement for financial acceptance cases."""
     from tests.e2e.new_ui.product_release import check_served_assets, private_capture_directory
     from tests.e2e.new_ui.product_session_recovery import assert_cleanup_receipt
     from tests.e2e.new_ui.test_product_resume import checked_fixture
@@ -185,6 +193,7 @@ def financial_fixture(request, case, mode):
     binary, checksums = installed_cli_release()
     record = CaseEvidence()
     record.cli_events = []
+    record.denial_events = []
     with provider.fixture(case, record) as fixture:
         fixture["evidence_record"] = record
         checked_fixture(fixture, source)
@@ -193,6 +202,8 @@ def financial_fixture(request, case, mode):
         prefix = fixture["run_id"] + "-" + case
         cleanup_result = None
         source_observations = []
+        denial_setup = None
+        operation_observations = []
 
         def cleanup():
             nonlocal cleanup_result
@@ -217,10 +228,9 @@ def financial_fixture(request, case, mode):
             binding = document_binding(provider, fixture, provider.base_url, idempotency_key=financial_key(fixture, "document"))
             prepared = prepare_financial_import(provider, fixture, binding, binary, checksums, record)
             observers = {}
-            if case == "financial_resume":
-                from tests.e2e.product_onboarding.product_v09_observe import confirmation_receipts, document_observer
+            if case == "financial_resume" or denial_case:
+                from tests.e2e.product_onboarding.product_v09_observe import document_observer
 
-                fixture["exclusion_key"] = financial_key(fixture, "exclude")
                 source_readback = document_observer(binding, prepared["source_ref"])
 
                 def observe_source():
@@ -228,10 +238,27 @@ def financial_fixture(request, case, mode):
                     source_observations.append(observed)
                     return observed
 
+            if case == "financial_resume":
+                from tests.e2e.product_onboarding.product_v09_observe import confirmation_receipts
+
+                fixture["exclusion_key"] = financial_key(fixture, "exclude")
                 observers = {
                     "observe_source": observe_source,
                     "observe_receipts": lambda: confirmation_receipts(provider, fixture, prepared["session_id"], record),
                 }
+            if denial_case:
+                from tests.e2e.product_onboarding.product_operation_observer import operation_inventory
+                from tests.e2e.product_onboarding.product_v09_denial import prepare_denial_input
+
+                denial_setup = prepare_denial_input(provider, fixture, prepared, binary, checksums, record, denial_case)
+
+                def observe_effects():
+                    operations = operation_inventory(provider, fixture, record)
+                    operation_observations.append(operations)
+                    return {"operations": operations, "source_document": observe_source()}
+
+                observers = {"case": denial_case, "observe_effects": observe_effects,
+                             "source_markers": [binding["native_id"], prepared["source_ref"]["source_connection_id"]]}
             yield {
                 **prepared, **observers, "fixture": fixture, "page": page, "provider": provider,
                 "base_url": provider.base_url, "binary": binary, "checksums": checksums,
@@ -247,5 +274,6 @@ def financial_fixture(request, case, mode):
                 private_json(directory / (prefix + "-clients.json"), {
                     "run_id": fixture["run_id"], "source_revision": source, "mode": mode,
                     "cli_events": record.cli_events, "api_readbacks": record.reads, "viewports": record.viewports,
-                    "source_observations": source_observations, "cleanup": cleanup_result,
+                    "source_observations": source_observations, "operation_observations": operation_observations,
+                    "denial_setup": denial_setup, "denial_events": record.denial_events, "cleanup": cleanup_result,
                 })

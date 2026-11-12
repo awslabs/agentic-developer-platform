@@ -91,7 +91,7 @@ def test_denial_selector_rejects_missing_observer_and_unverified_cleanup(monkeyp
         test_v09.run_financial_denial(run, SOURCE, REQUIREMENTS)
 
 
-@pytest.mark.parametrize(("case", "mode", "status"), (("invalid_period", "browser", 422),
+@pytest.mark.parametrize(("case", "mode", "status"), (("stale", "browser", 412), ("invalid_period", "browser", 422),
                                                        ("expired", "cli", 410), ("revoked", "api", 403)))
 def test_denial_driver_uses_real_client_surface_and_independent_observations(monkeypatch, case, mode, status):
     calls = []
@@ -132,9 +132,14 @@ def test_denial_driver_uses_real_client_surface_and_independent_observations(mon
         get=budget_read, put=lambda *_args, **_kwargs: calls.append("api") or reply))
     record = SimpleNamespace(cli_events=[], reads=[])
     result = finance_client.financial_denial(page, provider, "https://example.invalid", fixture, "adp", {}, "session-1",
-        case, mode, "suggestion-1", lambda: calls.append("effects") or {"operations": [],
-            "funding": {"approvals": [], "limits": []}, "actuals": [], "fx": []}, record, ["private-source-id"])
+        case, mode, "suggestion-1", lambda: calls.append("effects") or {
+            "operations": [{"id": "observed-operation", "state": "succeeded", "has_provider_operation": False, "callback_sequence": 0}],
+            "source_document": {"sha256": "a" * 64}}, record, ["private-source-id"])
     assert result["status"] == status
+    assert record.denial_events[0]["case"] == case
+    assert record.denial_events[0]["mode"] == mode
+    assert record.denial_events[0]["response"]["status"] == status
+    assert record.denial_events[0]["response"]["body"]["detail"]["code"]
     assert result["cli_exit_code"] == (5 if mode == "cli" else None)
     assert calls.count("effects") == 2 and calls.count("profile") == 2 and calls.count("session") == 2
     assert calls.count("budget_read") == 4 and result["execution_budget"] == {"budget": budget, "spend": spend}

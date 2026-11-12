@@ -37,6 +37,7 @@ from src.products.models import (
 from src.products.routes import (
     KEY_PATTERN,
     ProductPatch,
+    ProductRoute,
     profile,
     record_financial_edits,
     record_source_field_edits,
@@ -49,7 +50,7 @@ from src.shared.database import get_db
 from src.shared.models.base import utcnow
 from src.shared.schemas.auth import TokenContext
 
-router = APIRouter(prefix="/v1/products/{product_id}/projects/{project_id}/onboarding-sessions", tags=["products"])
+router = APIRouter(prefix="/v1/products/{product_id}/projects/{project_id}/onboarding-sessions", tags=["products"], route_class=ProductRoute)
 
 
 class SessionStart(BaseModel):

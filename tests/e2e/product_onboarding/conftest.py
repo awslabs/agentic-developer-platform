@@ -92,6 +92,13 @@ def product_v10_journeys_fixture(request):
 
 
 @pytest.fixture
+def product_v09_denial_fixture(request):
+    from tests.e2e.product_onboarding.product_v09_live import denial_fixture
+
+    yield from denial_fixture(request)
+
+
+@pytest.fixture
 def product_v09_resume_fixture(request):
     from tests.e2e.product_onboarding.product_v09_live import resume_fixture
 

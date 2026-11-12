@@ -1,7 +1,8 @@
 """Prepare real financial refusal inputs without fabricating effect observations.
 
 Ordinary edits use Product APIs; expiry uses the protected fixture-retirement
-capability. Independent finance effect observations are still required.
+capability. The denial driver independently reads saved financial values,
+execution accounting, operation history and the connected source document.
 """
 
 from copy import deepcopy
