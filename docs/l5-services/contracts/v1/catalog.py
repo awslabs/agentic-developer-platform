@@ -792,9 +792,16 @@ def schemas():
     definitions["Finding"]["properties"]["locations"]["items"] = {"oneOf": [text(1024), obj({
         "filePath": text(4096), "lineStart": {"type": "integer", "minimum": 1},
         "lineEnd": {"type": "integer", "minimum": 1}}, optional=("lineStart", "lineEnd"))]}
+    definitions["ContinuumSourcePathMapping"] = obj({
+        "schema_version": {"const": "1.0"}, "native_repository_name": {"const": "source"},
+        "repository_root": {"type": "string", "maxLength": 1024, "pattern": r"^(?!(?:\.|\.\.)/)(?:[^/\\\u0000]+/)?$"},
+        "manifest_sha256": ref("Hash"), "source_ref": {"allOf": [ref("RepositorySourceRef"),
+            {"properties": {"record_type": {"const": "repository_commit"}}}]},
+    })
     definitions["ContinuumResult"] = obj({"environment_id": text(64), "scan_id": text(64),
         "issues": array({"type": "object"}, 10000), "artifacts": array({"type": "object"}, 10000),
-        "remediation_state": enum("unfixed", "review_required"), "fixed": {"const": False}})
+        "source_path_mapping": ref("ContinuumSourcePathMapping"),
+        "remediation_state": enum("unfixed", "review_required"), "fixed": {"const": False}}, optional=("source_path_mapping",))
     definitions["LegacyResult"]["properties"]["continuum"] = ref("ContinuumResult")
     definitions["ContinuumRemediationInput"] = obj({
         "repository_alias": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}$"},

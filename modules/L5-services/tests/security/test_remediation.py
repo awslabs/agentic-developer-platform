@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from hashlib import sha256
 from types import SimpleNamespace
 from uuid import uuid4
+import subprocess
 
 import pytest
 from fastapi import HTTPException
@@ -12,6 +13,7 @@ from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
 
 from l5_services.models.base import Base
 from l5_services import security_remediation as remediation
+from l5_services.continuum_source_paths import ContinuumSourcePaths
 
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
 TASK = 'tsk_11111111-1111-4111-8111-111111111111'
@@ -49,6 +51,62 @@ async def store():
 
 async def prepared(store):
     return await remediation.prepare(store, 'original','patch', {'repository_alias':'product-repo','acceptance_criteria':['vulnerability regression passes']})
+
+
+def mapped_source(store):
+    run = store.runs['original']
+    run.manifest['files'] = [{'path': 'libs/python/main.py', 'source_ref': run.input['sources'][0]}]
+    resolver = ContinuumSourcePaths(run)
+    resolver.location('python/main.py')
+    result = store.results['original']['continuum']
+    result['source_path_mapping'] = resolver.mapping()
+    patch = result['artifacts'][0]['body']['patch']
+    patch['patch'] = ('diff --git a/python/main.py b/python/main.py\n'
+                      '--- a/python/main.py\n+++ b/python/main.py\n'
+                      '@@ -1 +1 @@\n-unsafe = True\n+unsafe = False\n')
+    patch.update(format='GIT_DIFF', repositoryName='source', patchSha256=sha256(patch['patch'].encode()).hexdigest())
+    return patch
+
+
+async def test_task_mapping_applies_original_patch_inside_selected_repository(store, tmp_path):
+    native = deepcopy(mapped_source(store))
+    request = (await prepared(store))['task_request']
+    payload = request['inputs']['continuum_remediation']
+    mapping = payload['source_path_mapping']
+    assert mapping['repository_root'] == 'libs/'
+    assert mapping['source_ref'] == payload['source_ref'] == store.runs['original'].input['sources'][0]
+    assert payload['patch'] == native['patch'] and payload['patch_sha256'] == native['patchSha256']
+    root = tmp_path / 'repository'
+    file = root / 'libs/python/main.py'
+    file.parent.mkdir(parents=True)
+    file.write_text('unsafe = True\n')
+    # The root is one validated structured argv element, never a shell fragment.
+    subprocess.run(['git', 'init', '-q', str(root)], check=True)
+    subprocess.run(['git', 'apply', '--check', '--directory=' + mapping['repository_root'], '-'],
+                   cwd=root, input=payload['patch'].encode(), check=True)
+    subprocess.run(['git', 'apply', '--directory=' + mapping['repository_root'], '-'],
+                   cwd=root, input=payload['patch'].encode(), check=True)
+    assert file.read_text() == 'unsafe = False\n'
+    assert not (root / 'python/main.py').exists()
+    assert store.results['original']['continuum']['artifacts'][0]['body']['patch'] == native
+
+
+@pytest.mark.parametrize('changed', ['manifest', 'revision', 'directory', 'patch_path'])
+async def test_task_mapping_cannot_change_source_or_apply_directory(store, changed):
+    patch = mapped_source(store)
+    mapping = store.results['original']['continuum']['source_path_mapping']
+    if changed == 'manifest':
+        mapping['manifest_sha256'] = 'f' * 64
+    elif changed == 'revision':
+        mapping['source_ref'] = {**mapping['source_ref'], 'record_revision': 'b' * 40}
+    elif changed == 'directory':
+        mapping['repository_root'] = 'outside/'
+    else:
+        patch['patch'] = patch['patch'].replace('python/main.py', 'outside.py')
+        patch['patchSha256'] = sha256(patch['patch'].encode()).hexdigest()
+    with pytest.raises(HTTPException) as error:
+        await prepared(store)
+    assert error.value.detail['code'] == 'remediation_source_mapping_mismatch'
 
 
 async def test_review_durable_idempotent_task_handoff(store):
@@ -109,19 +167,21 @@ async def test_unvalidated_or_remaining_findings_never_close(store):
 
 @pytest.mark.parametrize('changed',[None,'foreign_task','different_request','other_repository','no_receipt','report_only','stale_attempt','unapproved_requirements','artifact_valid','artifact_digest','artifact_owner',
     'source_revision','publication_source','publication_digest','publication_identity','publication_pending','publication_head','staged_binding',
-    'scoped_valid','scoped_source','scoped_tree','scoped_paths'])
+    'scoped_valid','scoped_source','scoped_tree','scoped_paths','mapped_valid','mapped_request','mapped_provider_paths'])
 async def test_task_completion_uses_independent_receipt(monkeypatch, store, changed):
     from src import l5_security_remediation as bridge
     from src.tasks.records import payload_digest
     from src.agentauth.task_completion_service import required_acceptance
+    if changed and changed.startswith('mapped_'):
+        mapped_source(store)
     request = (await prepared(store))['task_request']
     expected_repository = {'provider':'github','repository':'tenant/repo','repository_id':'repo','connection_id':'installation:123'}
     async def source_repository(*_): return expected_repository
     monkeypatch.setattr(bridge, 'source_repository', source_repository)
     binding = {**expected_repository,'validation_checks':[{'name':'security','argv':['/opt/adp-checks/security']}],
         'acceptance_checks':{sha256(b'0\0vulnerability regression passes').hexdigest():'security'}}
-    if changed and changed.startswith('scoped_'):
-        binding.update(source_revision='a'*40,path_prefixes=['library'])
+    if changed and changed.startswith(('scoped_', 'mapped_')):
+        binding.update(source_revision='a'*40,path_prefixes=['libs'] if changed.startswith('mapped_') else ['library'])
     artifact_row = None
     if changed and changed.startswith('artifact_'):
         request['artifact_ids'] = ['art_11111111-1111-4111-8111-111111111111']
@@ -139,16 +199,18 @@ async def test_task_completion_uses_independent_receipt(monkeypatch, store, chan
     publication['request_digest'] = payload_digest(publication['binding'])
     proof = {'status':'verified','task_id':TASK,'local_head':'d'*40,'provider_head':COMMIT,'tree':'e'*40,'url':publication['result']['url'],
         'publication_receipt':publication['request_digest'],'requirements':required_acceptance(binding,request['acceptance_criteria']),'operations_digest':payload_digest([])}
-    if changed and changed.startswith('scoped_'):
+    if changed and changed.startswith(('scoped_', 'mapped_')):
         publication['result']['provider_tree'] = 'f'*40
-        proof.update(source_revision='a'*40,source_path_prefixes=['library'],provider_tree='f'*40)
+        proof.update(source_revision='a'*40,source_path_prefixes=binding['path_prefixes'],provider_tree='f'*40)
         if changed == 'scoped_source': proof['source_revision'] = 'c'*40
         if changed == 'scoped_tree': proof['provider_tree'] = 'c'*40
         if changed == 'scoped_paths': proof['source_path_prefixes'] = ['other']
+        if changed == 'mapped_provider_paths': proof['source_path_prefixes'] = ['python']
     row = {'runtime_attempt_id':'attempt','result':proof,'receipt_id':payload_digest(proof)}
     harness = {'snapshot':{'definition':json.dumps({'completionPolicy':'validated-change'})}}
     if changed == 'foreign_task': task['scope']['canonical_principal'] = 'human:other'
     if changed == 'different_request': task['input_payload']['inputs'] = {}
+    if changed == 'mapped_request': task['input_payload']['inputs']['continuum_remediation']['source_path_mapping']['repository_root'] = ''
     if changed == 'other_repository': binding['repository_id'] = 'other'
     if changed == 'no_receipt': row = None
     if changed == 'report_only': harness = None
@@ -173,7 +235,7 @@ async def test_task_completion_uses_independent_receipt(monkeypatch, store, chan
             return row
     monkeypatch.setattr(bridge,'TaskStore',Repository)
     actor = SimpleNamespace(account_type='human',user_id='owner',org_id='tenant')
-    if changed and changed not in {"artifact_valid", "scoped_valid"}:
+    if changed and changed not in {"artifact_valid", "scoped_valid", "mapped_valid"}:
         with pytest.raises(HTTPException):
             await bridge.task_observation(actor,store.runs['original'],TASK,request,db=object())
     else:

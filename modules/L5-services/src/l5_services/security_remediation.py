@@ -13,6 +13,8 @@ from fastapi import HTTPException
 from sqlalchemy.exc import IntegrityError
 
 from l5_services.models.security_remediation import SecurityRemediation
+from l5_services.continuum_source_paths import ContinuumSourcePaths
+from l5_services.source_manifest import SourceIntegrityError
 
 
 async def selection(store, result_id, artifact_id):
@@ -42,12 +44,22 @@ async def prepare(store, result_id, artifact_id, body):
             or len(set(selected_ids)) != len(selected_ids) or artifact_id not in selected_ids):
         raise HTTPException(422, detail={"code": "remediation_patch_selection_invalid"})
     patches = []
+    mapping = (result.get("continuum") or {}).get("source_path_mapping")
+    try:
+        paths = ContinuumSourcePaths(run, mapping) if mapping is not None else None
+    except (SourceIntegrityError, KeyError, TypeError):
+        raise HTTPException(409, detail={"code": "remediation_source_mapping_mismatch"}) from None
     for selected_id in sorted(selected_ids):
         _, _, selected = await selection(store, result_id, selected_id)
         patch = selected["body"].get("patch") or selected["body"]["remediationProposal"]
         digest = sha256(patch["patch"].encode()).hexdigest()
         if patch.get("patchSha256", digest) != digest:
             raise HTTPException(409, detail={"code": "remediation_patch_digest_mismatch"})
+        if paths is not None:
+            try:
+                paths.patch(patch)
+            except SourceIntegrityError:
+                raise HTTPException(409, detail={"code": "remediation_source_mapping_mismatch"}) from None
         patches.append({"artifact_id": selected_id, "issue_id": selected["issue_id"],
                         "patch_sha256": digest, "patch_format": patch.get("format", "GIT_DIFF"), "patch": patch["patch"]})
     if len({patch["issue_id"] for patch in patches}) != len(patches):
@@ -55,6 +67,8 @@ async def prepare(store, result_id, artifact_id, body):
     multiple = len(patches) > 1
     patch = patches[0]
     remediation = {"result_id": result_id, "artifact_id": artifact_id, "source_ref": run.input["sources"][0]}
+    if mapping is not None:
+        remediation["source_path_mapping"] = mapping
     if multiple:
         # Keep the patches separate: blindly concatenating diffs can hide overlap
         # or apply one proposal against another proposal's changed source.
@@ -73,6 +87,12 @@ async def prepare(store, result_id, artifact_id, body):
                    "and publish the validated change for review. Do not merge it or declare the vulnerability fixed before a fresh Continuum rescan of the published commit.",
                "inputs": {"repository_binding": body["repository_alias"], "continuum_remediation": remediation},
                "acceptance_criteria": body["acceptance_criteria"]}
+    if mapping is not None:
+        request["instructions"] += (
+            " Preserve the supplied patch bytes and digests. Patch paths use the native archive namespace: "
+            "resolve them beneath the structured source_path_mapping.repository_root in the selected repository, "
+            "and keep all changes within the sealed source paths. The mapping is bound to source_ref and manifest_sha256."
+        )
     patch_upload = None
     state = "reviewed"
     if len(json.dumps(request).encode()) > 30000:
