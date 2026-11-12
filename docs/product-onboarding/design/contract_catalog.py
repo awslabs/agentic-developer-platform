@@ -31,6 +31,7 @@ OPERATIONS = [
     ("POST", SESSION + "/discoveries", "discoverSources", "DiscoveryRequest", "Operation", 202, "onboard discover", True),
     ("POST", SESSION + "/guidance", "guideOnboarding", "GuidanceRequest", "Guidance", 200, "onboard guide", True),
     ("POST", SESSION + "/handoffs", "startHandoff", "HandoffRequest", "Operation", 202, "onboard handoff", True),
+    ("GET", SCOPE + "/operations", "listProductOperations", None, "ProductOperationPage", 200, None, False),
     ("GET", SCOPE + "/operations/{operation_id}", "getOperation", None, "Operation", 200, "onboard operation show", False),
     ("POST", SCOPE + "/operations/{operation_id}/reconcile", "reconcileOperation", None, "Operation", 202, "onboard operation reconcile", True),
     ("POST", SCOPE + "/operations/{operation_id}/cancel", "cancelOperation", None, "Operation", 200, "onboard operation cancel", True),
@@ -65,7 +66,7 @@ def generate():
                 {"name": "cursor", "in": "query", "schema": {"type": "string", "maxLength": 2048}},
                 {"name": "limit", "in": "query", "schema": {"type": "integer", "minimum": 1, "maximum": 100, "default": 50}},
             ])
-        if operation_id == "listOnboardingReceipts":
+        if operation_id in ("listOnboardingReceipts", "listProductOperations"):
             next(parameter for parameter in parameters if parameter["name"] == "cursor")["schema"] = {
                 "type": "string", "maxLength": 36, "pattern": r"^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$",
             }

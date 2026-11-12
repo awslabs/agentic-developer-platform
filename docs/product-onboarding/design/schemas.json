@@ -1166,6 +1166,102 @@
           "pattern": "^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$"
         }
       }
+    },
+    "ProductOperationSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "state",
+        "attempt_count",
+        "callback_sequence",
+        "has_provider_operation",
+        "receipt_fingerprint"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Id"
+        },
+        "kind": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "state": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "attempt_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10
+        },
+        "callback_sequence": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "has_provider_operation": {
+          "type": "boolean"
+        },
+        "receipt_fingerprint": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      }
+    },
+    "ProductOperationPage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "tenant_id",
+        "product_id",
+        "project_id",
+        "visibility",
+        "state_semantics",
+        "receipt_fingerprint_algorithm",
+        "items",
+        "next_cursor"
+      ],
+      "properties": {
+        "tenant_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "product_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "project_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "visibility": {
+          "const": "current_actor"
+        },
+        "state_semantics": {
+          "const": "stored"
+        },
+        "receipt_fingerprint_algorithm": {
+          "const": "sha256-json-receipt-v1"
+        },
+        "items": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "$ref": "#/$defs/ProductOperationSummary"
+          }
+        },
+        "next_cursor": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 36,
+          "pattern": "^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$"
+        }
+      }
     }
   }
 }

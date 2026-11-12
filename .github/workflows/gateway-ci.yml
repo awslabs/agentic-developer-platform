@@ -300,6 +300,7 @@ jobs:
             tests/unit/test_product_browser_recovery.py \
             tests/e2e/product_onboarding/test_product_completion_inventory.py \
             tests/e2e/product_onboarding/test_product_completion_runner.py \
+            tests/e2e/product_onboarding/test_product_operation_observer.py \
             tests/e2e/product_onboarding/test_v08_handoff_selector.py \
             tests/e2e/product_onboarding/test_v08_connection_provider.py \
             tests/e2e/product_onboarding/test_product_v08_repository.py \
