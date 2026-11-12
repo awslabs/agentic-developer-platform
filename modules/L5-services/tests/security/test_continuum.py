@@ -226,6 +226,29 @@ async def test_patch_is_review_evidence_not_fix(scenario):
     assert (await s.adapter.collect(s.run, s.ref, s.attempt, s.provider)).result['coverage'] == 'partial'
 
 
+async def test_collect_maps_extracted_archive_root_to_exact_manifest_source(scenario):
+    s = scenario
+    finding(s)
+    s.run.manifest['files'][0]['path'] = 'libs/python/main.py'
+    s.native.finding['filePath'] = 'python/main.py'
+    proposal = s.native.patch['body']['patch']
+    proposal['repositoryName'] = 'source'
+    proposal['patch'] = 'diff --git a/python/main.py b/python/main.py\n'
+    proposal['patchSha256'] = sha256(proposal['patch'].encode()).hexdigest()
+    proposal['sizeBytes'] = len(proposal['patch'].encode())
+    s.run.monitoring[FIELD]['manifest_sha256'] = manifest_digest(s.run)
+    s.run.monitoring[WORK_FIELD]['manifest_sha256'] = manifest_digest(s.run)
+    outcome = await s.adapter.collect(s.run, s.ref, s.attempt, s.provider)
+    assert outcome.classification == 'completed'
+    result = outcome.result
+    assert result['findings'][0]['locations'] == [{'filePath': 'libs/python/main.py', 'lineStart': 1}]
+    assert result['findings'][0]['source_refs'] == s.run.input['sources']
+    assert result['continuum']['source_path_mapping']['repository_root'] == 'libs/'
+    assert result['continuum']['source_path_mapping']['manifest_sha256'] == manifest_digest(s.run)
+    assert result['continuum']['artifacts'][0]['body']['patch'] == proposal
+    assert result['coverage'] == 'complete' and result['continuum']['fixed'] is False
+
+
 @pytest.mark.parametrize('changed', ['scan', 'finding', 'issue', 'patch', 'size'])
 async def test_foreign_or_changed_evidence_rejected(scenario, changed):
     s = scenario

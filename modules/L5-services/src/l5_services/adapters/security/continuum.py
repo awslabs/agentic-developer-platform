@@ -15,12 +15,13 @@ from botocore.exceptions import BotoCoreError, ClientError
 from botocore.config import Config
 
 from l5_services.adapters.protocol import AdapterOutcome
-from l5_services.adapters.security.code_review import _pages, _stage_archive, _verify_staged_archive, source_location_path
+from l5_services.adapters.security.code_review import _pages, _stage_archive, _verify_staged_archive
 from l5_services.continuum_eligibility import (
     FIELD, FINDING_STATES, ISSUE_STATES, manifest_digest, merge_eligibility, require_result_eligibility,
 )
 from l5_services.source_archive import verify_review_selection
 from l5_services.source_manifest import SourceIntegrityError, verify_archive_file
+from l5_services.continuum_source_paths import ContinuumSourcePaths
 
 
 CAPABILITY = "vulnerability_remediation"
@@ -394,6 +395,7 @@ class ContinuumAdapter:
         if any(item.get("status") not in {"CONFIRMED", "DISCARDED"} for item in summaries):
             return AdapterOutcome("unknown")
         files = {entry["path"]: entry["source_ref"] for entry in run.manifest["files"]}
+        source_paths = ContinuumSourcePaths(run)
         findings, issues, artifacts = [], {}, []
         for summary in summaries:
             finding = await asyncio.to_thread(client.get_code_finding, environmentId=environment_id, findingId=summary["findingId"])
@@ -407,7 +409,7 @@ class ContinuumAdapter:
             if (finding.get("status") != summary.get("status")
                     or any(finding.get(field) != summary.get(field) for field in ("createdIssueId", "duplicateOfIssueId"))):
                 return self._inventory_changed(observed.observation)
-            path = source_location_path(finding["filePath"], files) if finding.get("filePath") is not None else None
+            path = source_paths.location(finding["filePath"]) if finding.get("filePath") is not None else None
             location = {"filePath": path} if path else {}
             for source, target in (("lineNumber", "lineStart"), ("endLine", "lineEnd")):
                 if source in finding:
@@ -451,6 +453,7 @@ class ContinuumAdapter:
                             raise SourceIntegrityError("Continuum patch digest or size unverified")
                         if "sizeBytes" in patch and patch["sizeBytes"] != len(content):
                             raise SourceIntegrityError("Continuum patch size changed")
+                        source_paths.patch(patch)
                     artifacts.append({"issue_id": issue_id, **json_value(artifact)})
         # A SUCCEEDED scan may still have native validation/remediation work.
         if any(issue.get("status") in {"CREATED", "IN_PROGRESS"} for issue in issues.values()):
@@ -482,6 +485,7 @@ class ContinuumAdapter:
                   "findings": findings, "finding_count": len(findings),
                   "coverage": "complete" if complete else "partial", "coverage_mode": "full_snapshot",
                   "continuum": {"environment_id": environment_id, "scan_id": native["record_id"],
+                                "source_path_mapping": source_paths.mapping(),
                                 "issues": list(issues.values()), "artifacts": artifacts,
                                 "remediation_state": "review_required" if any(item["artifactType"] in {"PATCH", "REMEDIATION_PROPOSAL"} for item in artifacts) else "unfixed",
                                 "fixed": False}}
