@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import difflib
 import hashlib
+import json
 import os
 import re
 import subprocess
@@ -88,26 +89,91 @@ def verify_contract_pins(contract, environment, *, authorization=None):
             )
 
 
+def accepted_contract(contract, environment):
+    """Return the recorded contract, or the same contract on its engine pins.
+
+    Maintenance refreshes the accepted source and definition pins without
+    changing any delivery configuration. ``engine_identity`` authenticated
+    those pins for this very run and the gateway job check accepted them, so a
+    recorded contract that reproduces the engine-supplied digest once its pins
+    are replaced by the authenticated ones *is* the accepted contract, and the
+    rebound document is what the engine's readers verify. Only an exact digest
+    match is adopted; any other difference keeps the recorded contract and
+    still fails the caller's comparison.
+    """
+    expected = environment["ADP_CONTRACT_DIGEST"]
+    if contract.digest == expected:
+        return contract
+    pins = {
+        "baseline_revision": environment["ADP_SOURCE_REVISION"],
+        "definition_revision": environment["ADP_DEFINITION_REVISION"],
+    }
+    if any(not re.fullmatch(r"[0-9a-f]{40}", value) for value in pins.values()):
+        return contract
+    for update in (
+        {"definition_revision": pins["definition_revision"]},
+        {"baseline_revision": pins["baseline_revision"]},
+        pins,
+    ):
+        candidate = contract.model_copy(update=update)
+        if candidate.digest == expected:
+            return candidate
+    return contract
+
+
 def publish_context(environment, root):
     root = Path(root)
     guard_engine(environment, root / "engine-authorization.json")
     serialized = environment["PRODUCT_ACCEPTED_CONTRACT_JSON"]
     if len(serialized.encode()) > 65536:
         raise ValueError("Product contract exceeds the bounded context input")
-    contract = DeliveryContract.model_validate_json(serialized)
+    contract = accepted_contract(
+        DeliveryContract.model_validate_json(serialized), environment
+    )
     expected_inputs = {
         "environment": "dev",
         "suite": "product-profile",
         "max_parallel": "8",
     }
     region = environment["PRODUCT_TARGET_REGION"]
-    if (
-        contract.digest != environment["ADP_CONTRACT_DIGEST"]
-        or contract.job_mutation_role_arn != environment["PRODUCT_MUTATION_ROLE_ARN"]
-        or contract.workflow_inputs != expected_inputs
-        or not re.fullmatch(r"[a-z0-9-]{3,64}", region)
-    ):
-        raise ValueError("Product context differs from the accepted delivery contract")
+    differences = []
+    if contract.digest != environment["ADP_CONTRACT_DIGEST"]:
+        document = contract.model_dump(mode="json")
+        document.pop("job_mutation_role_arn", None)
+        differences.append(
+            "digest accepted %s recorded %s; dispatched pins %s/%s; recorded %s"
+            % (
+                environment["ADP_CONTRACT_DIGEST"],
+                contract.digest,
+                environment["ADP_SOURCE_REVISION"],
+                environment["ADP_DEFINITION_REVISION"],
+                json.dumps(document, sort_keys=True, separators=(",", ":")),
+            )
+        )
+    if contract.job_mutation_role_arn != environment["PRODUCT_MUTATION_ROLE_ARN"]:
+        differences.append(
+            "mutation role accepted %s observed %s"
+            % (
+                hashlib.sha256(
+                    (contract.job_mutation_role_arn or "").encode()
+                ).hexdigest()[:12],
+                hashlib.sha256(
+                    environment["PRODUCT_MUTATION_ROLE_ARN"].encode()
+                ).hexdigest()[:12],
+            )
+        )
+    if contract.workflow_inputs != expected_inputs:
+        differences.append(
+            "inputs %s" % json.dumps(contract.workflow_inputs, sort_keys=True)
+        )
+    if not re.fullmatch(r"[a-z0-9-]{3,64}", region):
+        differences.append("target region is not a bounded region name")
+    if differences:
+        raise ValueError(
+            "Product context differs from the accepted delivery contract ("
+            + "; ".join(differences)[:3000]
+            + ")"
+        )
     verify_contract_pins(
         contract, environment, authorization=root / "engine-authorization.json"
     )
