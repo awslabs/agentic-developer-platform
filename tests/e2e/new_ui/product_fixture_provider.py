@@ -185,7 +185,7 @@ class BrowserFixtureProvider:
         )
 
     def cleanup(self, case, request):
-        if case == "repository_recovery" and self.state.document["cases"][case].get("repository_recovery"):
+        if case in ("repository_recovery", "repository_cleanup") and self.state.document["cases"][case].get("repository_recovery"):
             from tests.e2e.product_onboarding.product_v08_repository import recover_owned_repository
 
             recover_owned_repository(self, case).cleanup()
@@ -240,6 +240,7 @@ class BrowserFixtureProvider:
                           "guidance_running_product": "running_product",
                           "v11_idea": "idea", "v11_existing_assets": "existing_assets",
                           "v11_running_product": "running_product",
+                          "repository_cleanup": "running_product",
                           **{case: case.removeprefix("cli_") for case in CLI_JOURNEY_CASES}}
         if case not in ("create", "conflict", "evidence", "resume_ui", "resume_cli", "progress", "recovery", "v11_resume", "v11_release", "scope", *guidance_cases, *S10_CASES, *FINANCIAL_CASES, *SOURCE_CASES, *GUIDANCE_CASES, *HANDOFF_CASES) or case in self.state.document["cases"]:
             raise ValueError("recover the original case instead of creating another browser intent")

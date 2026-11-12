@@ -16,9 +16,9 @@ from tests.products.test_evaluation_retirement import owned as owned
 from tests.products.test_i07_api import mutation_headers
 
 
-async def prepare_repository(test_client, monkeypatch, manifest, stage):
+async def prepare_repository(test_client, monkeypatch, manifest, stage, *, revision=1):
     path = root(manifest)
-    started = await test_client.post(path + "/onboarding-sessions", json={}, headers=mutation_headers(1, "repository_session_123"))
+    started = await test_client.post(path + "/onboarding-sessions", json={}, headers=mutation_headers(revision, "repository_session_123"))
     assert started.status_code == 201, started.text
     session_id = started.json()["id"]
     if stage == "session":
@@ -44,7 +44,7 @@ async def prepare_repository(test_client, monkeypatch, manifest, stage):
     preview = await test_client.post(
         path + "/onboarding-sessions/" + session_id + "/repository-plans",
         json={"repository_plan": plan},
-        headers=mutation_headers(1, "repository_preview_123"),
+        headers=mutation_headers(revision, "repository_preview_123"),
     )
     assert preview.status_code == 201, preview.text
     if stage == "preview":
@@ -66,7 +66,7 @@ async def prepare_repository(test_client, monkeypatch, manifest, stage):
             "preview_id": preview.json()["id"],
             "repository_plan": {**plan, "confirmed": True},
         },
-        headers=mutation_headers(1, "repository_confirm_123"),
+        headers=mutation_headers(revision, "repository_confirm_123"),
     )
     assert confirmed.status_code == 202 and confirmed.json()["state"] == "succeeded", confirmed.text
     assert create.await_count == 1

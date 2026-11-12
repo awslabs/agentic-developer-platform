@@ -33,7 +33,7 @@ FINANCIAL_CASES = (
 )
 SOURCE_CASES = ("source_reuse", "source_status", "source_recovery")
 GUIDANCE_CASES = ("guidance_effects", "guidance_resume")
-HANDOFF_CASES = ("connection_handoff", "repository_recovery")
+HANDOFF_CASES = ("connection_handoff", "repository_recovery", "repository_cleanup")
 OPERATIONS = {"createProduct", "createBinding", "unlinkBinding", "startOnboarding", "updateStep", "guideOnboarding"}
 
 
@@ -42,7 +42,8 @@ async def retire_onboarding_product(db, manifest, create, product, project, requ
     require(case in (*FINANCIAL_CASES, *SOURCE_CASES, *GUIDANCE_CASES, *HANDOFF_CASES), "Unsupported onboarding fixture")
     source_case, effects_case = case in SOURCE_CASES, case == "guidance_effects"
     handoff_case = case in HANDOFF_CASES
-    repository_case = case == "repository_recovery"
+    repository_case = case in ("repository_recovery", "repository_cleanup")
+    adoption_case = case == "repository_cleanup"
     bindings = (
         await db.scalars(
             select(ProductProjectBinding)
@@ -79,11 +80,12 @@ async def retire_onboarding_product(db, manifest, create, product, project, requ
         finished_model = effects_case and op.operation == "guideOnboarding" and op.state == "failed"
         handoff = handoff_case and op.operation == "startHandoff"
         preview = repository_case and op.operation == "repositoryPreview"
+        adoption = adoption_case and op.operation == "updateProduct"
         return (
             op.product_id == product.id
             and op.project_id == project.id
             and op.actor_id == actor_id
-            and (op.operation in OPERATIONS or verification or handoff or preview)
+            and (op.operation in OPERATIONS or verification or handoff or preview or adoption)
             and (
                 op.state == "succeeded"
                 or finished_model
@@ -126,6 +128,18 @@ async def retire_onboarding_product(db, manifest, create, product, project, requ
         "Onboarding fixture has an unowned or external session",
     )
     session_ids = {session.id for session in sessions}
+    starting_points = [op for op in operations if op.operation == "updateProduct"]
+    require(len(starting_points) <= (1 if adoption_case else 0), "Onboarding fixture has unrelated Product edits")
+    for operation in starting_points:
+        require(
+            operation.request
+            == {"product_id": product.id, "project_id": project.id, "expected_revision": 1, "patch": {"starting_point": "running_product"}}
+            and operation.request_hash == hashlib.sha256(json.dumps(operation.request, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+            and operation.session_id is None
+            and operation.binding_id is None
+            and operation.receipt.get("revision") == 2,
+            "Adoption fixture changed more than its recorded starting point",
+        )
     for operation in operations:
         if operation.operation not in ("startOnboarding", "updateStep", "guideOnboarding", "startHandoff", "repositoryPreview"):
             continue
@@ -201,7 +215,10 @@ async def retire_onboarding_product(db, manifest, create, product, project, requ
             .with_for_update()
         )
     ).all()
-    require(len(sources) <= (2 if source_case else 0 if effects_case or handoff_case else 1), "Onboarding fixture has unexpected source associations")
+    require(
+        len(sources) <= (2 if source_case else 1 if adoption_case else 0 if effects_case or handoff_case else 1),
+        "Onboarding fixture has unexpected source associations",
+    )
     source_ids = {source.id for source in sources}
     source_creates = [op for op in operations if op.operation == "createBinding"]
     require(
@@ -214,7 +231,7 @@ async def retire_onboarding_product(db, manifest, create, product, project, requ
         allowed_source = (
             (source.kind, source.provider) in {("repository", "github"), ("environment", "aws")}
             if source_case
-            else (source.kind, source.provider) == ("document", "github")
+            else (source.kind, source.provider) == ("repository" if adoption_case else "document", "github")
         )
         connection_ref = (
             {"kind": "credential", "id": source.credential_id}
@@ -282,6 +299,8 @@ async def retire_onboarding_product(db, manifest, create, product, project, requ
     }
     if effects_case:
         allowed_paths |= {"/steps/information", "/product/purpose"}
+    if adoption_case:
+        allowed_paths.add("/product/starting_point")
     operation_ids = {op.id for op in operations}
 
     def same_scope(change):
@@ -290,7 +309,7 @@ async def retire_onboarding_product(db, manifest, create, product, project, requ
         scopes = change.snapshot.get("scope_snapshots", {})
         return (
             change.project_id == project.id
-            or effects_case
+            or (effects_case or adoption_case)
             and change.project_id is None
             and isinstance(scopes, dict)
             and set(scopes) == {project.id}
@@ -323,7 +342,8 @@ async def retire_onboarding_product(db, manifest, create, product, project, requ
     require(
         initial
         and product.team_id == initial.get("team_id")
-        and all(getattr(product, name) == create.request[name] for name in ("name", "intended_users", "starting_point"))
+        and all(getattr(product, name) == create.request[name] for name in ("name", "intended_users"))
+        and product.starting_point == ("running_product" if starting_points else create.request["starting_point"])
         and product.purpose in ((create.request["purpose"], "Confirmed by direct edit") if effects_case else (create.request["purpose"],))
         and product.domain is None
         and not product.goals

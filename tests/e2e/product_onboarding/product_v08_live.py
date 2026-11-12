@@ -101,7 +101,7 @@ def handoff_fixture(request):
                 })
 
 
-def repository_fixture(request):
+def repository_fixture(request, *, case="repository_recovery"):
     from tests.e2e.chat.helpers import inject_tokens_and_navigate
     from tests.e2e.new_ui.product_release import check_served_assets, private_capture_directory
     from tests.e2e.new_ui.product_session_recovery import assert_cleanup_receipt
@@ -124,7 +124,8 @@ def repository_fixture(request):
     record = CaseEvidence()
     record.cli_events = []
     directory = Path(private_capture_directory(os.environ["E2E_SCREENSHOT_DIR"]))
-    case = "repository_recovery"
+    if case not in ("repository_recovery", "repository_cleanup"):
+        raise ValueError("Unsupported owned repository fixture case")
     with provider.fixture(case, record) as fixture:
         checked_fixture(fixture, source)
         fixture["owned_fixture"] = True
@@ -188,6 +189,7 @@ def repository_fixture(request):
                 "provider_observer": recovery.observe, "resume_cli": lambda session_id: cli("resume", session_id),
                 "navigate": lambda: inject_tokens_and_navigate(page, fixture["owner"], path="/products/" + fixture["product_id"] + "/projects/" + fixture["project_id"]),
                 "cleanup": cleanup,
+                "repository_recovery": recovery, "record": record, "binary": binary, "checksums": checksums, "case": case,
             }
         finally:
             try:
