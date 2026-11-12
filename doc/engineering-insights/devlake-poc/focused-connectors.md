@@ -5,6 +5,9 @@ focused SonarQube, Jenkins and Argo CD connector POC for [#8887](https://github.
 This revision replaces the remaining full-campaign acceptance contract. It does
 not retroactively change completed implementation results or claim live success.
 
+The focused run's live results, cleanup inventory and explicit retained records
+are in [the 12 November 2026 results](focused-results-2026-11-12.md).
+
 ## Outcome and architecture
 
 Prove that ADP can reuse Apache DevLake provider code to discover real tool
