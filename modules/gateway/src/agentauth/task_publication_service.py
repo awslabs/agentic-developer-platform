@@ -219,8 +219,10 @@ class TaskPublicationService:
             or type(result.get("number")) is not int
             or result["number"] < 1
             or result.get("url") != f"https://github.com/{manifest['repository']}/pull/{result['number']}"
-            or (binding["repository_binding"]["binding"].get("path_prefixes")
-                and not re.fullmatch(r"[a-f0-9]{40}", str(result.get("provider_tree", ""))))
+            or (
+                binding["repository_binding"]["binding"].get("path_prefixes")
+                and not re.fullmatch(r"[a-f0-9]{40}", str(result.get("provider_tree", "")))
+            )
         ):
             raise TaskStoreError("Task publication result identity differs; outcome unknown")
         await run_in_threadpool(self.settle, identity, row, result)

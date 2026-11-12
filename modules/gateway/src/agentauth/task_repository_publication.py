@@ -183,8 +183,7 @@ async def publish_task_change(*, db, tenant, task_id, frozen, manifest, title, b
     if any(getattr(proposal, key) != binding[key] for key in ("provider", "repository", "repository_id")):
         raise OperationRefusedError("Task change differs from repository authority")
     if binding.get("path_prefixes") and (
-        proposal.source_revision != binding["source_revision"]
-        or any(not selected(change.path, binding["path_prefixes"]) for change in changes)
+        proposal.source_revision != binding["source_revision"] or any(not selected(change.path, binding["path_prefixes"]) for change in changes)
     ):
         raise OperationRefusedError("Task change exceeds its enrolled source scope")
 
@@ -221,8 +220,7 @@ async def observe_task_change(*, db, tenant, task_id, frozen, receipt, reauthori
     ):
         raise OperationRefusedError("Completion publication identity differs")
     if binding.get("path_prefixes") and (
-        receipt.get("source_revision") != binding["source_revision"]
-        or not re.fullmatch(SHA, str(receipt.get("provider_tree", "")))
+        receipt.get("source_revision") != binding["source_revision"] or not re.fullmatch(SHA, str(receipt.get("provider_tree", "")))
     ):
         raise OperationRefusedError("Completion scoped source identity differs")
     provider_tree = receipt["provider_tree"] if binding.get("path_prefixes") else receipt["tree"]

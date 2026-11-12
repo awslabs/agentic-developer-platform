@@ -63,12 +63,12 @@ class TaskRepositoryBinding(BaseModel):
             raise ValueError("scoped source provider is unavailable")
         paths = self.path_prefixes
         if any(
-            len(path) > 512 or len(path.split("/")) > 32
+            len(path) > 512
+            or len(path.split("/")) > 32
             or re.fullmatch(r"[A-Za-z0-9_.\-/]+", path) is None
             or any(part in {"", ".", ".."} or part.casefold() == ".git" for part in path.split("/"))
             for path in paths
-        ) or any(a == b or a.startswith(b + "/") or b.startswith(a + "/")
-                 for index, a in enumerate(paths) for b in paths[index + 1:]):
+        ) or any(a == b or a.startswith(b + "/") or b.startswith(a + "/") for index, a in enumerate(paths) for b in paths[index + 1 :]):
             raise ValueError("invalid or overlapping source paths")
         self.path_prefixes = sorted(paths)
         return self
