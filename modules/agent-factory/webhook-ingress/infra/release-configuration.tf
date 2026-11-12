@@ -39,6 +39,8 @@ output "release_configuration" {
     task_api_human_enabled                 = var.task_api_human_enabled
     task_api_recovery_enabled              = var.task_api_recovery_enabled
     task_api_worker_enabled                = var.task_api_worker_enabled
+    task_persona_tools                     = var.task_persona_tools
+    task_tool_invoke_resources             = var.task_tool_invoke_resources
     gitlab_automation_table                = var.gitlab_automation_table
     gitlab_automation_instance             = var.gitlab_automation_instance
   }

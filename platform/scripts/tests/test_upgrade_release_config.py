@@ -29,7 +29,11 @@ class ConfigTests(unittest.TestCase):
             for module, saved in (
                 ('gateway', {'enable_codex_validation_route': True,
                              'codex_validation_lambda_invoke_arn': 'arn:aws:apigateway:us-east-1:lambda:path/2015-03-31/functions/arn:aws:lambda:us-east-1:123456789012:function:validation/invocations'}),
-                ('webhook-ingress', {'codex_validation_service_endpoint': 'https://fixture.execute-api.us-east-1.amazonaws.com/test/tools/validation'}),
+                ('webhook-ingress', {'codex_validation_service_endpoint': 'https://fixture.execute-api.us-east-1.amazonaws.com/test/tools/validation',
+                                     'task_persona_tools': {'agent-task-gpt-developer': ['repository.read', 'validation.run'],
+                                                            'agent-task-cyber': ['cyber.static']},
+                                     'task_tool_invoke_resources': ['arn:aws:execute-api:us-east-1:123456789012:fixture/test/POST/tools/validation',
+                                                                    'arn:aws:execute-api:us-east-1:123456789012:fixture/test/POST/tools/cyber']}),
             ):
                 with self.subTest(portable=portable, module=module), patch.dict(os.environ, ADP_PORTABLE_RELEASE_CONFIG=portable):
                     fixture = {'resources': [], 'outputs': {'release_configuration': {'value': saved}}}

@@ -99,6 +99,8 @@
     "task_api_admission_enabled",
     "task_api_human_enabled",
     "task_api_recovery_enabled",
-    "task_api_worker_enabled"
+    "task_api_worker_enabled",
+    "task_persona_tools",
+    "task_tool_invoke_resources"
   ]
 }
