@@ -98,6 +98,31 @@ def test_distinct_installer_and_runtime_credential_authority(environment, releas
     )
 
 
+def test_source_installer_accepts_preloaded_same_checkout_provider_rules(
+    environment, release
+):
+    import importlib
+    import sys
+    from pathlib import Path
+
+    # Exercise the actual caller first, as happens when installing after an EKS
+    # authority check. An editable install loads its private dependency from the
+    # canonical source tree rather than the bootstrap package directory.
+    importlib.import_module("superplane_bootstrap.tenant_authorization")
+    rules = sys.modules["superplane_bootstrap._provider_metadata.eks"]
+    assert (
+        Path(rules.__file__).resolve()
+        == (
+            MODULE.parents[2]
+            / "libs/python/adp-provider-metadata/adp_provider_metadata/eks.py"
+        ).resolve()
+    )
+    env, lock = installation(environment, release)
+    before = list(sys.path)
+    validate(env, lock)
+    assert sys.path == before
+
+
 @pytest.mark.parametrize(
     "changed", ["database", "reader", "mutator", "org", "role", "unbuilt"]
 )
@@ -156,8 +181,36 @@ for name, relative in [('superplane_bootstrap', 'workspace_bootstrap/superplane_
     assert result.returncode == 0, result.stderr
 
 
+@pytest.mark.parametrize(
+    "name,location",
+    [
+        ("superplane_bootstrap", "/foreign/checkout/__init__.py"),
+        (
+            "superplane_bootstrap._provider_metadata",
+            "/foreign/checkout/libs/python/adp-provider-metadata/adp_provider_metadata/__init__.py",
+        ),
+        (
+            "superplane_bootstrap._provider_metadata.eks",
+            "/foreign/checkout/libs/python/adp-provider-metadata/adp_provider_metadata/eks.py",
+        ),
+        (
+            "superplane_bootstrap._provider_metadata.eks",
+            MODULE.parents[2] / "libs/python/unrelated/eks.py",
+        ),
+        (
+            "superplane_bootstrap.errors",
+            MODULE.parents[2]
+            / "libs/python/adp-provider-metadata/adp_provider_metadata/eks.py",
+        ),
+        (
+            "superplane_bootstrap._provider_metadata_extra",
+            MODULE.parents[2]
+            / "libs/python/adp-provider-metadata/adp_provider_metadata/__init__.py",
+        ),
+    ],
+)
 def test_validation_refuses_mixed_checkout_and_restores_paths(
-    environment, release, monkeypatch
+    environment, release, monkeypatch, name, location
 ):
     import sys
     from types import SimpleNamespace
@@ -166,8 +219,8 @@ def test_validation_refuses_mixed_checkout_and_restores_paths(
     before = list(sys.path)
     monkeypatch.setitem(
         sys.modules,
-        "superplane_bootstrap",
-        SimpleNamespace(__file__="/foreign/checkout/__init__.py"),
+        name,
+        SimpleNamespace(__file__=str(location)),
     )
     with pytest.raises(Refusal, match="mix source checkouts"):
         validate(env, lock)
