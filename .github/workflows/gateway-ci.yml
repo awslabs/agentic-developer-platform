@@ -301,6 +301,10 @@ jobs:
             tests/e2e/product_onboarding/test_product_completion_inventory.py \
             tests/e2e/product_onboarding/test_product_completion_runner.py \
             tests/e2e/product_onboarding/test_product_operation_observer.py \
+            tests/e2e/product_onboarding/test_product_rollback_artifacts.py \
+            tests/e2e/product_onboarding/test_product_recovery_observation.py \
+            tests/e2e/product_onboarding/test_product_recovery_handoff.py \
+            tests/e2e/product_onboarding/test_product_hold_entrypoint.py \
             tests/e2e/product_onboarding/test_v08_handoff_selector.py \
             tests/e2e/product_onboarding/test_v08_connection_provider.py \
             tests/e2e/product_onboarding/test_product_v08_repository.py \

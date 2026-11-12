@@ -112,13 +112,18 @@ def test_recovery_observation_entrypoint_writes_private_receipt(handoff, monkeyp
         product_recovery_observation.main(args)
 
 
-def test_restore_intent_survives_retry_after_interrupted_switch(handoff, monkeypatch):
+@pytest.mark.parametrize("configured", [False, True])
+def test_restore_intent_survives_retry_after_interrupted_switch(handoff, monkeypatch, configured):
     cfg, _, native, _, baseline, _, _, store, aws = handoff
+    selected = {key: baseline[key] for key in ("source_revision", "run_id", "run_attempt")} if configured else None
+    if configured:
+        cfg["product_rollback_baseline"] = selected
     monkeypatch.setenv("GITHUB_REPOSITORY", "example/adp")
     monkeypatch.setenv("GITHUB_WORKFLOW_SHA", native["release_artifact"]["workflow_revision"])
     state = RetainedQualification(store, native["release_artifact"], baseline)
     state.begin_hold()
-    def reader(*_args, **_kwargs):
+    def reader(*_args, **kwargs):
+        assert kwargs["selection"] == selected
         return baseline, "s3://private/baseline?versionId=one"
     intent = product_recovery_observation.prepare_restore(cfg, "product-42-1", aws, store, baseline_reader=reader)
     assert intent == state.load()["candidate"]
@@ -127,7 +132,7 @@ def test_restore_intent_survives_retry_after_interrupted_switch(handoff, monkeyp
     assert len(state.load()["attempts"]) == 3
 
 
-@pytest.mark.parametrize("change", ["manifest", "resource", "release", "baseline", "role", "stage"])
+@pytest.mark.parametrize("change", ["manifest", "resource", "release", "baseline", "baseline_run", "role", "stage"])
 def test_restore_intent_rejects_changed_owner_or_release(handoff, monkeypatch, change):
     cfg, _, native, _, baseline, document, manifest, store, aws = handoff
     monkeypatch.setenv("GITHUB_REPOSITORY", "example/adp")
@@ -145,6 +150,8 @@ def test_restore_intent_rejects_changed_owner_or_release(handoff, monkeypatch, c
         monkeypatch.setenv("GITHUB_WORKFLOW_SHA", "0" * 40)
     elif change == "role":
         aws.call = lambda *_args, **_kwargs: {"Account": str(cfg["platform_account"]), "Arn": "foreign"}
+    elif change == "baseline_run":
+        baseline["run_id"] += 1
     else:
         product_recovery_observation.record_stage(state, "quiesce_started", "quiesced", {"receipt": "quiesced"})
         product_recovery_observation.record_stage(state, "quiesced", "baseline_restore_started", state.load()["baseline"])
@@ -156,10 +163,18 @@ def test_restore_intent_rejects_changed_owner_or_release(handoff, monkeypatch, c
 
 
 @pytest.mark.parametrize("choice", ["quiesced", "baseline", "candidate"])
-def test_signed_recovery_readback_uses_original_owner_and_schema(handoff, monkeypatch, choice):
+@pytest.mark.parametrize("configured", [False, True])
+def test_signed_recovery_readback_uses_original_owner_and_schema(handoff, monkeypatch, choice, configured):
+    cfg, _, _, _, baseline, _, _, _, _ = handoff
+    selected = {key: baseline[key] for key in ("source_revision", "run_id", "run_attempt")} if configured else None
+    if configured:
+        cfg["product_rollback_baseline"] = selected
+    def reader(*_args, **kwargs):
+        assert kwargs["selection"] == selected
+        return baseline, "s3://private/baseline?versionId=one"
     monkeypatch.setenv("GITHUB_REPOSITORY", "example/adp")
     monkeypatch.setenv("GITHUB_WORKFLOW_SHA", handoff[2]["release_artifact"]["workflow_revision"])
-    result = observe(handoff, choice)
+    result = observe(handoff, choice, baseline_reader=reader)
     assert result["source_revision"] == (handoff[4] if choice == "baseline" else handoff[2]["release_artifact"])["source_revision"]
     assert result["pod_uids"] == ["fresh-serving-pod"]
     assert result["replay_verified"] is (choice == "candidate")
