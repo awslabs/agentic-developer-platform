@@ -72,6 +72,20 @@ class ReviewContractChecks(unittest.TestCase):
         errors = list(validator.iter_errors(value))
         self.assertEqual(not errors, expected, [error.message for error in errors])
 
+    def test_continuum_source_mapping_is_explicit_and_backwards_compatible(self):
+        result = {"environment_id": "environment-example", "scan_id": "scan-example", "issues": [],
+                  "artifacts": [], "remediation_state": "review_required", "fixed": False}
+        self.valid("ContinuumResult", result)
+        mapping = {"schema_version": "1.0", "native_repository_name": "source", "repository_root": "libs/",
+                   "manifest_sha256": "a" * 64, "source_ref": RECORD}
+        self.valid("ContinuumResult", {**result, "source_path_mapping": mapping})
+        for root in ("", "libs/"):
+            self.valid("ContinuumSourcePathMapping", {**mapping, "repository_root": root})
+        for root in ("../", "./", "/libs/", "libs/python/", "libs\\", "libs\x00/"):
+            self.valid("ContinuumSourcePathMapping", {**mapping, "repository_root": root}, False)
+        self.valid("ContinuumSourcePathMapping", {**mapping, "source_ref": {**RECORD, "record_revision": "HEAD"}}, False)
+        self.valid("ContinuumSourcePathMapping", {**mapping, "shell": "untrusted"}, False)
+
     def test_finops_trigger_does_not_weaken_source_only_service_contracts(self):
         trigger = {"trigger_id": "inquiry-example", "kind": "manual", "enabled": True,
                    "capability": "cost_inquiry", "binding_id": "binding-example", "source_refs": []}

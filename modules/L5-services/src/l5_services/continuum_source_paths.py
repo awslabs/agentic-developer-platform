@@ -1,7 +1,8 @@
 """Bind Continuum's extracted archive namespace to the complete sealed manifest.
 
-S3 source.zip readback can omit its one shared top-level directory. Only that
-single, manifest-derived mapping is supported; suffix matching is not evidence.
+Continuum can report paths relative to the archive's sole top-level directory.
+The stored archive is unchanged. Only that single, manifest-derived mapping is
+supported; suffix matching is not evidence.
 Provider patch bytes remain unchanged, including their native path namespace.
 """
 
