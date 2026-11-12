@@ -303,6 +303,11 @@ class RepositoryRecovery:
         receipt = {"run_id": journal["run_id"], "operation_id": journal.get("operation_id"),
                    "native_id": journal.get("native_id"), "owned_absent": True, "existing_unchanged": True,
                    "delete_requested": journal["delete_requested"]}
+        if journal["cleanup_pending"] is False:
+            retained = journal.get("cleanup") or {}
+            if any(retained.get(key) != value for key, value in receipt.items()) or not retained.get("receipt_ref"):
+                raise ValueError("Retained repository cleanup receipt differs from independent readback")
+            return retained
         reference = self.artifact("repository-cleanup", receipt)
         if not isinstance(reference, str) or not reference:
             raise ValueError("Repository cleanup has no durable observation reference")

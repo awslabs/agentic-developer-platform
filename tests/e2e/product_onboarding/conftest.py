@@ -78,6 +78,13 @@ def product_v08_repository_fixture(request):
 
 
 @pytest.fixture
+def product_v08_provider_cleanup_fixture(request):
+    from tests.e2e.product_onboarding.product_v08_adoption import provider_cleanup_fixture
+
+    yield from provider_cleanup_fixture(request)
+
+
+@pytest.fixture
 def product_v10_journeys_fixture(request):
     from tests.e2e.product_onboarding.product_v10_live import journeys_fixture
 

@@ -113,6 +113,13 @@ through the original preview, and retains cleanup ownership across interruption.
 Independent provider reads verify native identity and branch protections. The
 fixture deletes only the repository matching its saved operation marker and
 native ID, then retires its local Product records while retaining audit history.
+The separate adoption check starts a running Product, links the existing
+template as a read-only source, and unlinks it. It compares independent GitHub
+readbacks before and after unlink, deletes only the newly created test
+repository, and reads the retained creation/deletion receipts from the private
+fixture store. The installed CLI and served browser also read the Product.
+Interrupted setup can retire the owned Product at each completed stage;
+unrelated edits, unresolved creation or changed provider access prevent cleanup.
 Denied deletion, uncertain operations and changed provider access leave cleanup
 pending. Local tests of this adapter do not constitute live V08 acceptance.
 
