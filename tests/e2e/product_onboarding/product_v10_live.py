@@ -120,6 +120,7 @@ def journeys_fixture(request):
                     private_json(directory / (prefix + "-clients.json"), {
                         "run_id": fixture["run_id"], "product_id": fixture["product_id"], "project_id": fixture["project_id"],
                         "source_revision": source, "starting_point": starting_point, "cli_events": record.cli_events,
+                        "requirements_revision": requirements, "suite_id": os.environ.get("PRODUCT_SUITE_ID"),
                         "api_readbacks": record.reads, "viewports": record.viewports, "source_inventories": inventories,
                         "cleanup": cleanup_result,
                     })

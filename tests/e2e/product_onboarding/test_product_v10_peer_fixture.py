@@ -13,6 +13,7 @@ from tests.e2e.product_onboarding import product_operation_observer, product_v10
 @pytest.fixture
 def setup(monkeypatch, tmp_path):
     monkeypatch.setenv("E2E_SCREENSHOT_DIR", str(tmp_path))
+    monkeypatch.setenv("PRODUCT_SUITE_ID", "pass-1-peer")
     calls = []
     observed = {"resource": {"membership_status": "active", "role": "member"}}
     fault = {"restore": False}
@@ -32,7 +33,7 @@ def setup(monkeypatch, tmp_path):
     owner = {"access_token": "owner-test-session"}
     run = {"fixture": {"run_id": "product-42-1", "source_revision": "a" * 40, "product_id": "product", "project_id": "project",
                        "nonmember": {"access_token": "foreign-test-session"}, "owner": owner},
-           "provider": SimpleNamespace(membership=membership, state=object()), "page": object(),
+           "provider": SimpleNamespace(membership=membership, state=object()), "page": object(), "requirements_revision": "c" * 40,
            "record": SimpleNamespace(cli_events=[]), "create_ui_session": lambda: ({"id": "session"}, "guidance")}
 
     @contextmanager
@@ -68,6 +69,7 @@ def test_peer_fixture_observes_membership_operations_and_ui_then_cleans_up(setup
     assert setup.calls == ["create", "revoke", "restore", "cleanup"]
     retained = json.loads((setup.directory / "product-42-1-peer-observations.json").read_text())
     assert retained["operations"] == [before, after]
+    assert retained["requirements_revision"] == "c" * 40 and retained["suite_id"] == "pass-1-peer"
     assert [item["phase"] for item in retained["membership"]] == ["before", "revoked", "restored"]
     assert retained["browser"] == [{"text": "observed UI reasons"}, {"resumed_session": {"id": "session"}}]
 

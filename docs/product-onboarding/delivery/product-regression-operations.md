@@ -205,6 +205,16 @@ Cleanup includes independent retirement, membership restoration and released
 ownership-lock readbacks. `evidence-index.json` lists the private files and
 hashes; a report validator is not a live producer.
 
+Before V10 AC-03, the executor retains the completed AC-01 and AC-02 attempts
+from that same pass in `v10-prior-attempts.json`. It checks the actual selected
+pytest command, JUnit, client observations, screenshots, operation readbacks,
+and suite cleanup. `PRODUCT_V10_PRIOR_ATTEMPTS` points the release selector to
+this private handoff; `product_v10_attempts.load_prior_attempts` rereads and
+hash-checks those files. A failed teardown, missing observation, changed file,
+or different run, requirements revision or pass prevents release acceptance.
+The full release fixture and protected rollback execution are still required;
+this evidence handoff alone does not establish AC-03 or live completion.
+
 The V10 deferred-peer fixture reuses an owned Idea Product in its separate suite
 namespace. It checks both unavailable reasons in the served UI, makes repeated
 authenticated requests, resumes the saved session through the installed CLI and

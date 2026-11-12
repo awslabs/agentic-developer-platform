@@ -249,12 +249,14 @@ def _cli_result(selector, cli_case):
     return result
 
 
-def run_case(spec, *, cli_case=None, execute=None, evidence_dir=None, suite_id=None):
+def run_case(spec, *, cli_case=None, execute=None, evidence_dir=None, suite_id=None, environment_overrides=None):
     import hashlib
     import os
     import stat
     from pathlib import Path
 
+    if environment_overrides and suite_id is None:
+        raise ValueError("Selected case environment requires an owned suite")
     if not spec.producers:
         raise ValueError("A report validator is not a deployed test producer")
     if any(
@@ -282,6 +284,7 @@ def run_case(spec, *, cli_case=None, execute=None, evidence_dir=None, suite_id=N
             work = destination / ("selected-" + digest)
             work.mkdir(mode=0o700)
             options = {"working_directory": work, "environment_overrides": {
+                **(environment_overrides or {}),
                 "PRODUCT_B03_MODE": "false", "PRODUCT_SUITE_ID": suite_namespace(digest, suite_id),
             }}
         results.extend(_pytest_results((selector,), execute=execute, evidence_dir=evidence_dir, **options))
@@ -483,6 +486,7 @@ def run_inventory(evidence_root, *, inventory=CASES, cli_case=None, execute=None
     from pathlib import Path
 
     from tests.e2e.product_onboarding.product_completion_cli import scope_cli_evaluator
+    from tests.e2e.product_onboarding.product_v10_attempts import retain_prior_attempts
 
     cases = required_cases(inventory)
     root = Path(evidence_root)
@@ -540,8 +544,13 @@ def run_inventory(evidence_root, *, inventory=CASES, cli_case=None, execute=None
             continue
         directory = root / check_id
         directory.mkdir(mode=0o700)
+        options = {}
+        if check_id == "issue-8267-ac-03":
+            options["environment_overrides"] = {
+                "PRODUCT_V10_PRIOR_ATTEMPTS": retain_prior_attempts(root, results, os.environ),
+            }
         results[check_id] = run_case(
             spec, cli_case=cli_case, execute=execute, evidence_dir=directory,
-            suite_id=suite_namespace(check_id, namespace_prefix),
+            suite_id=suite_namespace(check_id, namespace_prefix), **options,
         )
     return results

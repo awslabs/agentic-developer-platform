@@ -103,6 +103,7 @@ def peer_fixture(request):
         finally:
             private_json(directory / (fixture["run_id"] + "-peer-observations.json"), {
                 "source_revision": fixture["source_revision"], "run_id": fixture["run_id"],
+                "requirements_revision": run["requirements_revision"], "suite_id": os.environ.get("PRODUCT_SUITE_ID"),
                 "operations": observations, "membership": membership_reads, "browser": browser_reads,
                 "attempts": record.peer_attempts,
             })
