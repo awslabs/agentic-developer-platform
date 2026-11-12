@@ -42,6 +42,10 @@ jobs:
       PRODUCT_TARGET_REGION: ${{ vars.ADP_DEPLOY_REGION }}
       GITHUB_REPOSITORY_ID: ${{ github.repository_id }}
       ADP_CHECKS_ROLE_ARN: ${{ vars.ADP_CHECKS_ROLE_ARN }}
+      PRODUCT_V08_GITHUB_APP_SECRET_ARN: ${{ vars.PRODUCT_V08_GITHUB_APP_SECRET_ARN }}
+      PRODUCT_V08_INSTALLATION_ID: ${{ vars.PRODUCT_V08_INSTALLATION_ID }}
+      PRODUCT_V08_CONNECTION_ID: ${{ vars.PRODUCT_V08_CONNECTION_ID }}
+      PRODUCT_V08_TEMPLATE_ID: ${{ vars.PRODUCT_V08_TEMPLATE_ID }}
       PRODUCT_RELEASE_ID: ${{ github.event_name == 'schedule' && vars.PRODUCT_PROFILE_RELEASE_ID || inputs.release_id }}
       PRODUCT_RELEASE_MANIFEST_SHA256: ${{ github.event_name == 'schedule' && vars.PRODUCT_PROFILE_RELEASE_MANIFEST_SHA256 || inputs.manifest_sha256 }}
     steps:

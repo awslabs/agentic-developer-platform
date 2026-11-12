@@ -185,6 +185,10 @@ class BrowserFixtureProvider:
         )
 
     def cleanup(self, case, request):
+        if case == "repository_recovery" and self.state.document["cases"][case].get("repository_recovery"):
+            from tests.e2e.product_onboarding.product_v08_repository import recover_owned_repository
+
+            recover_owned_repository(self, case).cleanup()
         if case in HANDOFF_CASES:
             from tests.e2e.product_onboarding.product_v08_connection import cleanup as cleanup_connection
 

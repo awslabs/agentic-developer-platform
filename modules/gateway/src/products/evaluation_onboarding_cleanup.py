@@ -33,7 +33,7 @@ FINANCIAL_CASES = (
 )
 SOURCE_CASES = ("source_reuse", "source_status", "source_recovery")
 GUIDANCE_CASES = ("guidance_effects", "guidance_resume")
-HANDOFF_CASES = ("connection_handoff",)
+HANDOFF_CASES = ("connection_handoff", "repository_recovery")
 OPERATIONS = {"createProduct", "createBinding", "unlinkBinding", "startOnboarding", "updateStep", "guideOnboarding"}
 
 
@@ -42,6 +42,7 @@ async def retire_onboarding_product(db, manifest, create, product, project, requ
     require(case in (*FINANCIAL_CASES, *SOURCE_CASES, *GUIDANCE_CASES, *HANDOFF_CASES), "Unsupported onboarding fixture")
     source_case, effects_case = case in SOURCE_CASES, case == "guidance_effects"
     handoff_case = case in HANDOFF_CASES
+    repository_case = case == "repository_recovery"
     bindings = (
         await db.scalars(
             select(ProductProjectBinding)
@@ -77,11 +78,12 @@ async def retire_onboarding_product(db, manifest, create, product, project, requ
         verification = source_case and op.operation == "verifyBinding"
         finished_model = effects_case and op.operation == "guideOnboarding" and op.state == "failed"
         handoff = handoff_case and op.operation == "startHandoff"
+        preview = repository_case and op.operation == "repositoryPreview"
         return (
             op.product_id == product.id
             and op.project_id == project.id
             and op.actor_id == actor_id
-            and (op.operation in OPERATIONS or verification or handoff)
+            and (op.operation in OPERATIONS or verification or handoff or preview)
             and (
                 op.state == "succeeded"
                 or finished_model
@@ -89,11 +91,13 @@ async def retire_onboarding_product(db, manifest, create, product, project, requ
                 and op.state in ("pending", "running", "failed", "cancelled")
                 or handoff
                 and op.state == "cancelled"
+                or preview
+                and op.state == "pending"
             )
-            and (op.provider_operation_id is None or handoff)
+            and (op.provider_operation_id is None or handoff or preview)
             and (verification or op.lease_owner is None and op.lease_until is None)
             and isinstance(op.request, dict)
-            and (isinstance(op.receipt, dict) or (verification or handoff and op.state == "cancelled") and op.receipt is None)
+            and (isinstance(op.receipt, dict) or (verification or preview or handoff and op.state == "cancelled") and op.receipt is None)
         )
 
     require(all(owned_operation(op) for op in operations), "Onboarding fixture has an unowned, unfinished or external operation")
@@ -123,10 +127,13 @@ async def retire_onboarding_product(db, manifest, create, product, project, requ
     )
     session_ids = {session.id for session in sessions}
     for operation in operations:
-        if operation.operation not in ("startOnboarding", "updateStep", "guideOnboarding", "startHandoff"):
+        if operation.operation not in ("startOnboarding", "updateStep", "guideOnboarding", "startHandoff", "repositoryPreview"):
             continue
         require(operation.session_id in session_ids and operation.binding_id is None, "Onboarding operation belongs to another session")
         body = operation.request
+        if repository_case and operation.operation in ("repositoryPreview", "startHandoff"):
+            validate_repository_operation(operation, operations, product, project, session_ids, require, manifest)
+            continue
         if operation.operation == "startHandoff":
             from src.product_onboarding.handoffs import HandoffRequest, handoff_view
 
@@ -466,3 +473,60 @@ async def retire_onboarding_product(db, manifest, create, product, project, requ
     )
     await db.flush()
     return receipt
+
+
+def validate_repository_operation(operation, operations, product, project, session_ids, require, manifest):
+    """Archive local records only; the fixture separately retires its GitHub repo.
+
+    A pending preview has no provider side effect. A confirmed preview must
+    point to exactly one settled handoff with the same actor, session and plan.
+    Active or uncertain provider work is excluded by the outer ownership guard.
+    """
+    from src.product_onboarding.handoffs import HandoffRequest, RepositoryPlan
+
+    previews = [op for op in operations if op.operation == "repositoryPreview"]
+    handoffs = [op for op in operations if op.operation == "startHandoff"]
+    require(len(previews) == 1 and len(handoffs) <= 1, "Repository fixture has unrelated confirmations")
+    preview = previews[0]
+    try:
+        plan = RepositoryPlan.model_validate(preview.request.get("plan"))
+    except ValueError:
+        require(False, "Repository fixture has an invalid saved plan")
+    require(
+        plan.confirmed is False
+        and plan.visibility == "private"
+        and plan.name.startswith("eval-product-" + manifest["run_id"] + "-")
+        and all(
+            ref.tenant_id == product.tenant_id and ref.project_id == project.id and ref.source_connection_id == plan.connection_ref["id"]
+            for ref in (plan.template_ref, plan.protections_ref)
+        )
+        and preview.session_id in session_ids
+        and preview.request == {"product_id": product.id, "project_id": project.id, "session_id": preview.session_id, "plan": plan.model_dump()}
+        and preview.request_hash == hashlib.sha256(json.dumps(preview.request, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        and preview.receipt is None,
+        "Repository preview differs from its owned scoped plan",
+    )
+    if not handoffs:
+        require(preview.state == "pending" and preview.provider_operation_id is None, "Repository preview has an unresolved confirmation")
+        return
+    handoff = handoffs[0]
+    expected_request = HandoffRequest(
+        target="repository_create", action="create_repository", preview_id=preview.id, repository_plan={**plan.model_dump(), "confirmed": True}
+    ).model_dump()
+    original = {"product_id": product.id, "project_id": project.id, "session_id": preview.session_id, "request": expected_request}
+    require(
+        preview.state == "succeeded"
+        and preview.provider_operation_id == handoff.id
+        and handoff.state == "succeeded"
+        and handoff.session_id == preview.session_id
+        and handoff.expected_revision == preview.expected_revision
+        and all(handoff.request.get(key) == value for key, value in original.items())
+        and handoff.request_hash == hashlib.sha256(json.dumps(original, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        and handoff.receipt.get("applied_plan") == expected_request["repository_plan"]
+        and handoff.receipt.get("native_id") == handoff.provider_operation_id
+        and bool(handoff.provider_operation_id)
+        and handoff.receipt.get("owner_native_id") == plan.owner_native_id
+        and handoff.receipt.get("coverage") == "complete"
+        and handoff.receipt.get("protections_applied") is True,
+        "Repository fixture confirmation is not its settled owned effect",
+    )

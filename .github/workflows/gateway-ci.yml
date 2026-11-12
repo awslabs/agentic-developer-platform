@@ -302,6 +302,8 @@ jobs:
             tests/e2e/product_onboarding/test_product_completion_runner.py \
             tests/e2e/product_onboarding/test_v08_handoff_selector.py \
             tests/e2e/product_onboarding/test_v08_connection_provider.py \
+            tests/e2e/product_onboarding/test_product_v08_repository.py \
+            tests/e2e/product_onboarding/test_product_v08_github.py \
             tests/e2e/cli_uplift/test_product_handoffs.py \
             -q --timeout=60 --disable-socket --allow-unix-socket
 
