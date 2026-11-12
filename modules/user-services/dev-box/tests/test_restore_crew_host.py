@@ -253,6 +253,75 @@ def _resume_receipts(host, new_run="resumed-run"):
     return scope
 
 
+def _owner_shell_only(host):
+    """Re-pin the scope to a well-formed checkpoint whose only entry is owner-shell state.
+
+    This is the owner's real 2026-11-10 restore pin: one file, ``.codex/owner-shell/config.toml``,
+    which the image re-renders on every boot. The default fixture — a single small ``memory.db`` —
+    is the contrast case: small but real user state, and it must still restore.
+    """
+    root, home, scope, grant, _opener = host
+    content = b'model = "adp-unavailable"\n'
+    name = ".codex/owner-shell/config.toml"
+    stream = io.BytesIO()
+    with tarfile.open(fileobj=stream, mode="w") as archive:
+        entry = tarfile.TarInfo(name)
+        entry.size = len(content)
+        archive.addfile(entry, io.BytesIO(content))
+    archived = stream.getvalue()
+    manifest = json.dumps({"format": 1, "crew_version": "0.11.2", "archive_sha256": hashlib.sha256(archived).hexdigest(),
+                           "files": {name: {"sha256": hashlib.sha256(content).hexdigest(), "size": len(content)}}}).encode()
+    scope = {**scope, "manifest_sha256": hashlib.sha256(manifest).hexdigest()}
+    grant = {**grant, "objects": {label: {**grant["objects"][label], "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}
+                                  for label, data in (("archive", archived), ("manifest", manifest))}}
+    fetched = []
+
+    class Responses:
+        def open(self, request, timeout):
+            label = request.full_url.split("?", 1)[0].split("/")[-1]
+            fetched.append(label)
+            return _Content(archived if label == "archive" else manifest)
+
+    return root, home, scope, grant, Responses(), fetched
+
+
+class _Content:
+    def __init__(self, content):
+        self.content = content
+        self.headers = {"x-amz-version-id": "version-1"}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+    def read(self, length):
+        return self.content[:length]
+
+
+def test_an_owner_shell_only_pin_is_refused_by_name_and_the_empty_home_starts_fresh(host, capsys):
+    root, home, scope, grant, opener, fetched = _owner_shell_only(host)
+    commands = []
+    configured = []
+    RESTORE.restore_host(scope, grant, root=root, home=home, uid=os.getuid(), agent_uid=os.getuid(), agent_gid=os.getgid(),
+                         opener=opener, run=lambda command, *, check: commands.append(command), configure=configured.append,
+                         now=1_700_000_000)
+    # The archive is never fetched, let alone unpacked: the manifest's shape decides first.
+    assert fetched == ["manifest"]
+    assert [entry.name for entry in home.iterdir()] == [RESTORE.MARKER_DIRECTORY]
+    assert "CheckpointWithoutUserState" in capsys.readouterr().err
+    marker = RESTORE.read_marker(home, os.getuid())
+    assert marker["provisioned_from"] == {"checkpoint_id": None, "manifest_sha256": None,
+                                          "refused_checkpoint_id": "checkpoint",
+                                          "refusal": "CheckpointWithoutUserState"}
+    # Provisioning still completes (the home was empty anyway) and the receipts keep naming the
+    # pinned scope, which is what verify_crew_ready compares against.
+    assert configured == [home] and commands[0] == ["systemctl", "start", "adp-crew.service"]
+    assert json.loads((root / "crew-restore.json").read_text()) == {
+        "checkpoint_id": scope["checkpoint_id"], "manifest_sha256": scope["manifest_sha256"]}
+
+
 def test_restore_writes_a_root_only_marker_before_configuring(host):
     root, home, scope, grant, opener = host
     seen = []

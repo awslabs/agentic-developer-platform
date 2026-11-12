@@ -32,7 +32,7 @@ from src.crew.checkpoint_identity import (
     RestoreHelperVerifier,
 )
 from src.crew.checkpoint_objects import COMPATIBLE_CREW_VERSION, InvalidCheckpointObjectsError, VersionedCheckpointObjects, checkpoint_s3_client
-from src.crew.checkpoint_store import CheckpointConflictError, CheckpointMissingError, CrewCheckpointStore
+from src.crew.checkpoint_store import CheckpointConflictError, CheckpointMissingError, CrewCheckpointStore, has_user_state
 from src.crew.host_client_identity import gateway_client_identity
 from src.crew.host_routes import host_run_route
 from src.crew.proxy import current_crew_owner
@@ -387,6 +387,13 @@ async def host_restore_context(
             or int(run.get("lease_expires_at", 0)) <= int(datetime.now(UTC).timestamp())
         ):
             raise HTTPException(409, detail={"error": "host_restore_fenced"}, headers=NO_CACHE)
+        # Shape, not bytes: the owner's latest verified checkpoint still FENCES this host (above),
+        # but it is only PINNED as the restore scope when it holds state outside the owner-shell
+        # prefixes. An owner-shell-only capture is dropped from the scope and the box provisions an
+        # empty home, exactly as a first host does. The controller applies the same rule when it
+        # recomputes the scope for its readiness read-back (controller/identity.py), so the two
+        # must stay identical: a disagreement reads as "host trust differs from restore scope".
+        pinned = checkpoint if checkpoint is not None and has_user_state(checkpoint) else None
         return JSONResponse(
             {
                 "run_id": run_id,
@@ -396,9 +403,9 @@ async def host_restore_context(
                 "instance_ref": instance_id,
                 "private_ip": instance.private_address,
                 "lease_generation": generation,
-                "checkpoint_id": checkpoint_id,
-                "manifest_sha256": checkpoint.manifest_sha256 if checkpoint else None,
-                "restore_manifest_version": checkpoint.sequence if checkpoint else 0,
+                "checkpoint_id": pinned.id if pinned else None,
+                "manifest_sha256": pinned.manifest_sha256 if pinned else None,
+                "restore_manifest_version": pinned.sequence if pinned else 0,
                 "deployment_id": deployment_id,
                 "lease_expires_at": int(run["lease_expires_at"]),
                 "client_certificate": client.certificate,

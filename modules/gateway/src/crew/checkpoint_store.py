@@ -22,6 +22,22 @@ from src.shared.models.crew_executor import CrewExecutor
 from src.shared.models.dev_box import DevBox, DevBoxInstance, DevBoxPolicy, DevBoxTemplate
 
 
+def has_user_state(record) -> bool:
+    """Whether the checkpoint may be a restore source at all, by SHAPE rather than by size.
+
+    ``user_state_files == 0`` is the one refused shape: a verified, non-empty archive whose every
+    entry sits under the owner-shell prefixes (``.claude/owner-shell/``, ``.codex/owner-shell/``)
+    and therefore carries no Crew home state. The owner's pinned restore scope was exactly that on
+    2026-11-10 — one file, ``.codex/owner-shell/config.toml``, which the image re-renders on every
+    boot — and would have been restored onto a new disk as if it were their home.
+
+    A small-but-real capture (one memory.db, say) keeps ``user_state_files > 0`` and stays
+    restorable; a NULL count is a row verified before the shape was recorded, which is UNKNOWN,
+    not refused — the restoring host re-reads the manifest and refuses there (restore_crew_host).
+    """
+    return record.user_state_files is None or record.user_state_files > 0
+
+
 class CheckpointConflictError(Exception):
     pass
 
@@ -192,6 +208,11 @@ class CrewCheckpointStore:
                 or any(getattr(record, f"{label}_version_id") == "null" for label in ("archive", "manifest"))
             ):
                 record = None
+            # Shape, not bytes: an owner-shell-only capture is never offered as the restore scope.
+            refused = None
+            if record is not None and not has_user_state(record):
+                refused = record.id
+                record = None
             captured_at = record.captured_at if record is not None else None
             verified_at = record.verified_at if record is not None else None
             if captured_at is not None and captured_at.tzinfo is None:
@@ -199,7 +220,8 @@ class CrewCheckpointStore:
             if verified_at is not None and verified_at.tzinfo is None:
                 verified_at = verified_at.replace(tzinfo=UTC)
             return {
-                "checkpoint_status": "verified" if record is not None else "none",
+                "checkpoint_status": "no_user_state" if refused is not None else ("verified" if record is not None else "none"),
+                "restore_refused_checkpoint_id": refused,
                 "checkpoint_id": record.id if record is not None else None,
                 "captured_at": captured_at.isoformat() if captured_at is not None else None,
                 "verified_at": verified_at.isoformat() if verified_at is not None else None,
@@ -241,6 +263,9 @@ class CrewCheckpointStore:
             "captured_at": record.captured_at.isoformat() if record.captured_at else None,
             "verified_at": record.verified_at.isoformat() if record.verified_at else None,
             "archive_size": record.archive_size,
+            "file_count": record.file_count,
+            # None where the shape was never recorded; False names the one shape no restore uses.
+            "has_user_state": None if record.user_state_files is None else record.user_state_files > 0,
             "failure_class": record.failure_class if record.failure_class == "verification_failed" else None,
             "is_latest_verified": record.status == "verified" and record.id == latest,
         }
@@ -634,7 +659,7 @@ class CrewCheckpointStore:
         if candidate.status != "uploading":
             raise CheckpointConflictError("checkpoint requires a new upload grant")
         try:
-            storage.verify(candidate, objects)
+            shape = storage.verify(candidate, objects) or {}
         except InvalidCheckpointObjectsError:
             async with self.session_factory.begin() as session:
                 record = await session.scalar(
@@ -676,6 +701,9 @@ class CrewCheckpointStore:
                     raise CheckpointConflictError("checkpoint receipt changed")
                 setattr(record, f"{label}_version_id", objects[label]["version_id"])
             record.status = "verified"
+            # The shape the verifier read from the manifest, so a restore decision never re-reads S3.
+            record.file_count = shape.get("file_count")
+            record.user_state_files = shape.get("user_state_files")
             record.failure_class = None
             record.verified_at = utcnow()
             record.retention_until = record.verified_at + self.retention_period

@@ -142,6 +142,28 @@ class InvalidCheckpoint(ValueError):
     pass
 
 
+# The two trees that hold the owner's own shell material and nothing of the Crew home.
+# `.codex/owner-shell/config.toml` is re-rendered by the image on every boot (prepare_shell.sh),
+# so an archive with no entry OUTSIDE these prefixes carries no user state at all even though it
+# is a well-formed, non-empty archive. The gateway computes the same split from the manifest
+# (src/crew/checkpoint_objects.py `archive_shape`); keep the two prefix tuples identical.
+OWNER_SHELL_PREFIXES = (OWNER_CLAUDE_PREFIX + "/", OWNER_CODEX_PREFIX + "/")
+
+
+class CheckpointWithoutUserState(InvalidCheckpoint):
+    """Every archived entry is owner-shell: nothing of the Crew home is in this checkpoint."""
+
+
+def owner_shell_only(files):
+    """True when a non-empty inventory has no entry outside the owner-shell prefixes.
+
+    Shape, not bytes: a small-but-real capture (one `memory.db`) is False and stays restorable;
+    the owner's 2026-11-10 restore pin (one file, `.codex/owner-shell/config.toml`) is True and
+    must never be restored onto an empty home as if it were their home.
+    """
+    return bool(files) and not any(not str(name).startswith(OWNER_SHELL_PREFIXES) for name in files)
+
+
 def digest(content):
     return hashlib.sha256(content).hexdigest()
 
