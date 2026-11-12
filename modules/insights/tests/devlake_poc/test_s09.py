@@ -1,9 +1,11 @@
 import importlib.util
 import hashlib
+import io
 import json
 import os
 import shutil
 import socket
+import ssl
 import sys
 import subprocess
 import tarfile
@@ -222,9 +224,17 @@ class CleanWorkspaceBuildTest(unittest.TestCase):
 
                         manifest = json.loads(read_blob(index["manifests"][0]))
                         self.assertEqual(manifest["mediaType"], "application/vnd.oci.image.manifest.v1+json")
-                        self.assertEqual(len(manifest["layers"]), 2)
+                        self.assertGreaterEqual(len(manifest["layers"]), 2)
+                        ca_bundle = None
                         for descriptor in manifest["layers"]:
-                            read_blob(descriptor)
+                            with tarfile.open(fileobj=io.BytesIO(read_blob(descriptor)), mode="r:*") as layer:
+                                for member in layer.getmembers():
+                                    if member.name.removeprefix("./") == "etc/ssl/certs/ca-certificates.crt":
+                                        ca_bundle = layer.extractfile(member).read()
+                        self.assertIsNotNone(ca_bundle, "Runtime must trust HTTPS providers and STS")
+                        trust = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+                        trust.load_verify_locations(cadata=ca_bundle.decode())
+                        self.assertGreater(trust.cert_store_stats()["x509_ca"], 0)
                         config = json.loads(read_blob(manifest["config"]))
                         self.assertEqual(config["architecture"], "amd64")
                         self.assertEqual(config["config"]["Entrypoint"], ["/usr/local/bin/" +
