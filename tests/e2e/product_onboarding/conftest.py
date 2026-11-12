@@ -92,6 +92,13 @@ def product_v10_journeys_fixture(request):
 
 
 @pytest.fixture
+def product_v10_peer_fixture(request):
+    from tests.e2e.product_onboarding.product_v10_peer import peer_fixture
+
+    yield from peer_fixture(request)
+
+
+@pytest.fixture
 def product_v09_denial_fixture(request):
     from tests.e2e.product_onboarding.product_v09_live import denial_fixture
 
