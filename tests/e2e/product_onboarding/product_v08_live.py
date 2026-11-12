@@ -1,0 +1,100 @@
+"""Real Product-team connection handoff, installed CLI resume and owned cleanup."""
+
+import os
+from pathlib import Path
+import re
+
+from tests.e2e.cli_uplift.operation_keys import project_operation_key
+from tests.e2e.cli_uplift.product_handoffs import observe_callback_receipt
+from tests.e2e.product_onboarding import product_v08_connection as connection
+from tests.e2e.product_onboarding.product_v07_live import cli_arguments, installed_cli_release, scope_url, session_url
+
+
+def handoff_fixture(request):
+    from tests.e2e.chat.helpers import inject_tokens_and_navigate
+    from tests.e2e.new_ui.product_release import check_served_assets, private_capture_directory
+    from tests.e2e.new_ui.product_session_recovery import assert_cleanup_receipt
+    from tests.e2e.new_ui.test_product_resume import checked_fixture, installed_cli, read_profile, read_session
+    from tests.e2e.product_onboarding.product_v02_record import CaseEvidence, private_json
+
+    source, requirements = (os.environ.get("PRODUCT_V08_" + key, "") for key in ("SOURCE_REVISION", "REQUIREMENTS_REVISION"))
+    if (os.environ.get("PRODUCT_V08_LIVE_ENABLED") != "1" or source != os.environ.get("PRODUCT_EXPECTED_REVISION")
+            or not all(re.fullmatch(r"[a-f0-9]{40}", value) for value in (source, requirements))):
+        raise ValueError("Connection handoff requires an authorized pinned deployed release")
+    provider = request.getfixturevalue("product_onboarding_live_provider")
+    page = request.getfixturevalue("product_onboarding_live_page")
+    binary, checksums = installed_cli_release()
+    record = CaseEvidence()
+    record.cli_events = []
+    directory = Path(private_capture_directory(os.environ["E2E_SCREENSHOT_DIR"]))
+    case = "connection_handoff"
+    with provider.fixture(case, record) as fixture:
+        checked_fixture(fixture, source)
+        fixture.update(owned_fixture=True, handoff_request={"target": "oauth_connection", "action": "connect", "provider": "github"})
+        prefix = fixture["run_id"] + "-" + case
+        cleanup_result = None
+        callback_observations = []
+
+        def key(action):
+            return project_operation_key(fixture["run_id"], fixture["project_id"], "handoff_" + action)
+
+        def cli(action, session_id=None, extra=(), body=None):
+            return installed_cli(binary, checksums, fixture["owner"], provider.base_url,
+                                 cli_arguments(fixture, action, session_id, extra=extra), input_body=body, record=record)
+
+        def cleanup():
+            nonlocal cleanup_result
+            if cleanup_result is None:
+                try:
+                    screenshot = directory / (prefix + ".png")
+                    page.screenshot(path=str(screenshot))
+                    screenshot.chmod(0o600)
+                    record.viewports.append({"viewport": page.viewport_size, "screenshot": str(screenshot)})
+                finally:
+                    observed = provider.cleanup(case, record.request(provider.request))
+                    assert_cleanup_receipt(observed, fixture)
+                    reference = private_json(directory / (prefix + "-cleanup.json"), observed)
+                    cleanup_result = {**observed, "source_revision": source, "status": "verified", "receipt_ref": reference}
+            return cleanup_result
+
+        try:
+            check_served_assets(provider.request, provider.base_url, fixture["frontend_release"], source)
+            profile = read_profile(provider, provider.base_url, fixture)
+            session = cli("start", extra=("--revision", str(profile["revision"]), "--idempotency-key", key("start")))
+            session = cli("step", session["id"], extra=("--section", "financials", "--revision", str(session["revision"]),
+                          "--idempotency-key", key("later"), "--input", "-"),
+                          body={"action": "later", "reason": "Retain this financial decision while connecting the Product"})
+            if session != read_session(provider, provider.base_url, fixture, session["id"]):
+                raise AssertionError("Installed CLI progress differs from the independent saved session")
+            token = connection.prepare(provider, case, fixture, session)
+            started = {"before": session, "session_url": session_url(provider.base_url, fixture, session["id"])}
+
+            def complete_admin(operation_id):
+                connection.complete(provider, case, fixture, operation_id, token)
+
+            def observe(operation_id):
+                journal = provider.state.document["cases"][case]["connection_handoff"]
+                observed = observe_callback_receipt(provider.request, fixture, {
+                    **started, "operation_id": operation_id,
+                    "operation_url": scope_url(provider.base_url, fixture, "/operations/" + operation_id),
+                }, journal["credential_id"])
+                callback_observations.append(observed)
+                return observed
+
+            yield {
+                "fixture": fixture, "requirements_revision": requirements, "deployment_source_revision": source,
+                "cli_sha256": checksums["adp"], "page": page, "provider": provider, "base_url": provider.base_url,
+                "session_id": session["id"], "key": key("start_external"), "complete_admin": complete_admin,
+                "receipt_observer": observe, "resume_cli": lambda session_id: cli("resume", session_id),
+                "navigate": lambda: inject_tokens_and_navigate(page, fixture["owner"], path="/products/" + fixture["product_id"] + "/projects/" + fixture["project_id"]),
+                "cleanup": cleanup,
+            }
+        finally:
+            try:
+                cleanup()
+            finally:
+                private_json(directory / (prefix + "-clients.json"), {
+                    "run_id": fixture["run_id"], "source_revision": source, "cli_events": record.cli_events,
+                    "api_readbacks": record.reads, "viewports": record.viewports, "callback_observations": callback_observations,
+                    "connection": provider.state.document["cases"][case].get("connection_handoff"), "cleanup": cleanup_result,
+                })

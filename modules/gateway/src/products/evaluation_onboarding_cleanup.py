@@ -33,13 +33,15 @@ FINANCIAL_CASES = (
 )
 SOURCE_CASES = ("source_reuse", "source_status", "source_recovery")
 GUIDANCE_CASES = ("guidance_effects", "guidance_resume")
+HANDOFF_CASES = ("connection_handoff",)
 OPERATIONS = {"createProduct", "createBinding", "unlinkBinding", "startOnboarding", "updateStep", "guideOnboarding"}
 
 
 async def retire_onboarding_product(db, manifest, create, product, project, require, *, case):
     tenant_id, actor_id = manifest["tenant_id"], manifest["actor_id"]
-    require(case in (*FINANCIAL_CASES, *SOURCE_CASES, *GUIDANCE_CASES), "Unsupported onboarding fixture")
+    require(case in (*FINANCIAL_CASES, *SOURCE_CASES, *GUIDANCE_CASES, *HANDOFF_CASES), "Unsupported onboarding fixture")
     source_case, effects_case = case in SOURCE_CASES, case == "guidance_effects"
+    handoff_case = case in HANDOFF_CASES
     bindings = (
         await db.scalars(
             select(ProductProjectBinding)
@@ -74,16 +76,24 @@ async def retire_onboarding_product(db, manifest, create, product, project, requ
         # checks. Model calls must have completed; unknown outcomes stay blocked.
         verification = source_case and op.operation == "verifyBinding"
         finished_model = effects_case and op.operation == "guideOnboarding" and op.state == "failed"
+        handoff = handoff_case and op.operation == "startHandoff"
         return (
             op.product_id == product.id
             and op.project_id == project.id
             and op.actor_id == actor_id
-            and (op.operation in OPERATIONS or verification)
-            and (op.state == "succeeded" or finished_model or verification and op.state in ("pending", "running", "failed", "cancelled"))
-            and op.provider_operation_id is None
+            and (op.operation in OPERATIONS or verification or handoff)
+            and (
+                op.state == "succeeded"
+                or finished_model
+                or verification
+                and op.state in ("pending", "running", "failed", "cancelled")
+                or handoff
+                and op.state == "cancelled"
+            )
+            and (op.provider_operation_id is None or handoff)
             and (verification or op.lease_owner is None and op.lease_until is None)
             and isinstance(op.request, dict)
-            and (isinstance(op.receipt, dict) or verification and op.receipt is None)
+            and (isinstance(op.receipt, dict) or (verification or handoff and op.state == "cancelled") and op.receipt is None)
         )
 
     require(all(owned_operation(op) for op in operations), "Onboarding fixture has an unowned, unfinished or external operation")
@@ -113,10 +123,33 @@ async def retire_onboarding_product(db, manifest, create, product, project, requ
     )
     session_ids = {session.id for session in sessions}
     for operation in operations:
-        if operation.operation not in ("startOnboarding", "updateStep", "guideOnboarding"):
+        if operation.operation not in ("startOnboarding", "updateStep", "guideOnboarding", "startHandoff"):
             continue
         require(operation.session_id in session_ids and operation.binding_id is None, "Onboarding operation belongs to another session")
         body = operation.request
+        if operation.operation == "startHandoff":
+            from src.product_onboarding.handoffs import HandoffRequest, handoff_view
+
+            original = {key: body.get(key) for key in ("product_id", "project_id", "session_id", "request")}
+            require(
+                handoff_case
+                and original
+                == {
+                    "product_id": product.id,
+                    "project_id": project.id,
+                    "session_id": operation.session_id,
+                    "request": HandoffRequest(target="oauth_connection", action="connect", provider="github").model_dump(),
+                }
+                and operation.request_hash == hashlib.sha256(json.dumps(original, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+                and (
+                    operation.state == "cancelled"
+                    and operation.provider_operation_id is None
+                    or operation.state == "succeeded"
+                    and handoff_view(operation, product.revision).get("peer_receipt", {}).get("status") == "succeeded"
+                ),
+                "Connection fixture has an unverified or unrelated handoff",
+            )
+            continue
         if operation.operation == "guideOnboarding":
             require(
                 not source_case and set(body) == {"mode", "revision"} and body["mode"] == ("model" if effects_case else "financial"),
@@ -143,7 +176,7 @@ async def retire_onboarding_product(db, manifest, create, product, project, requ
                         and intent == {"action": "save", "product": {"purpose": "Confirmed by direct edit"}}
                     )
                     or (
-                        case in FINANCIAL_CASES
+                        (case in FINANCIAL_CASES or handoff_case and intent.get("action") == "later")
                         and body.get("step_id") == "financials"
                         and intent.get("action") in ("save", "confirm", "later", "not_applicable")
                     )
@@ -161,7 +194,7 @@ async def retire_onboarding_product(db, manifest, create, product, project, requ
             .with_for_update()
         )
     ).all()
-    require(len(sources) <= (2 if source_case else 0 if effects_case else 1), "Onboarding fixture has unexpected source associations")
+    require(len(sources) <= (2 if source_case else 0 if effects_case or handoff_case else 1), "Onboarding fixture has unexpected source associations")
     source_ids = {source.id for source in sources}
     source_creates = [op for op in operations if op.operation == "createBinding"]
     require(

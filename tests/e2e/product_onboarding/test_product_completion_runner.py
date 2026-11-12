@@ -37,12 +37,15 @@ def test_all_original_cases_have_unique_check_names_and_an_execution_slot():
     assert cases["issue-8250-ac-01"].fixture_owner == "product_scope_fixture"
 
 
-def test_current_inventory_refuses_missing_deployed_guidance_producer():
-    """8256 now selects its deployed producers; 8258 guidance is still unwired."""
+def test_missing_deployed_guidance_producer_is_rejected():
+    """Registered producers do not permit a later accidental omission."""
+    assert len(required_cases()) == 27
+    inventory = {issue: dict(criteria) for issue, criteria in CASES.items()}
+    inventory[8258]["AC-02"] = replace(inventory[8258]["AC-02"], producers=())
     with pytest.raises(
         ValueError, match="issue-8258-ac-02 has no deployed test producer"
     ):
-        required_cases()
+        required_cases(inventory)
 
 
 @pytest.mark.parametrize(
@@ -363,8 +366,10 @@ def test_complete_inventory_preflights_missing_producer_before_claiming_fixtures
 ):
     from tests.e2e.product_onboarding.product_completion_runner import run_inventory
 
+    inventory = {issue: dict(criteria) for issue, criteria in CASES.items()}
+    inventory[8258]["AC-02"] = replace(inventory[8258]["AC-02"], producers=())
     with pytest.raises(ValueError, match="no deployed test producer"):
-        run_inventory(tmp_path, cli_case=lambda _: pytest.fail("CLI ran"))
+        run_inventory(tmp_path, inventory=inventory, cli_case=lambda _: pytest.fail("CLI ran"))
     assert list(tmp_path.iterdir()) == []
 
 
@@ -637,14 +642,17 @@ def test_shared_browser_suite_refuses_missing_case_before_claiming_fixture(tmp_p
 
 
 def test_incomplete_owned_provider_inventory_refuses_before_claiming_any_fixtures(
-    tmp_path,
+    tmp_path, monkeypatch,
 ):
-    from tests.e2e.product_onboarding.product_completion_runner import run_inventory
+    from tests.e2e.product_onboarding import product_completion_runner as runner
+
+    verify = runner.verify_fixture_providers
+    monkeypatch.setattr(runner, "verify_fixture_providers", lambda cases: verify(cases, available=set()))
 
     with pytest.raises(
         ValueError, match="issue-8261-ac-01 is missing owned fixture providers"
     ):
-        run_inventory(
+        runner.run_inventory(
             tmp_path,
             inventory=complete_inventory(),
             cli_case=lambda _: pytest.fail("CLI ran"),
