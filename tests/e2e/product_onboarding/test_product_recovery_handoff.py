@@ -20,7 +20,7 @@ def handoff(hold):
         cli_manifest_sha256="f" * 64,
         pod_uids=["owned-pod"],
         product_profile_enabled=True,
-        product_onboarding_enabled=False,
+        product_onboarding_enabled=native["release_artifact"]["product_onboarding_enabled"],
         observed_at="first-observation",
     )
     product_execution.evaluate(cfg, inventory, "product-42-1", object(), store=store)
@@ -85,6 +85,7 @@ def test_signed_held_release_survives_fresh_runtime_observation(handoff):
     )
     assert result["baseline_source_revision"] == BASELINE_SOURCE
     assert result["candidate_image_digest"] != result["baseline_image_digest"]
+    assert result["product_onboarding_enabled"] == str(handoff[2]["release_artifact"]["product_onboarding_enabled"]).lower()
     assert result["account_id"] == handoff[2]["release_artifact"]["account_id"]
     report = next(value["report"] for key, value in handoff[7].values.items() if key.endswith("/recovery.json"))
     assert [entry["stage"] for entry in report["attempts"]] == ["created", "quiesce_started"]

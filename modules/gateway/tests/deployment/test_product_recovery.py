@@ -147,6 +147,16 @@ def test_existing_gateway_workflow_uses_recovery_before_candidate_without_schema
 CANDIDATE_IMAGE = "example.invalid/adp-gateway@sha256:" + "d" * 64
 
 
+@pytest.mark.parametrize("flags", [("true", "false"), ("false", "true")])
+def test_enabled_onboarding_quiescence_refuses_partial_admission_settings(gateway, flags):
+    current = gateway["current"]["spec"]["template"]["spec"]["containers"][0]
+    for item, value in zip(current["env"], flags):
+        item["value"] = value
+    with pytest.raises(ValueError, match="qualified recovery stage"):
+        recovery.switch_compatible("dev", IMAGE, IMAGE, restore=False, quiesce=True, onboarding_enabled=True, run=gateway["run"])
+    assert not any("replace" in call for call in gateway["calls"])
+
+
 def test_protected_candidate_quiesce_is_bounded_and_retryable(gateway):
     original = copy.deepcopy(gateway["data"])
     receipt = recovery.switch_compatible("dev", IMAGE, IMAGE, restore=False, quiesce=True, run=gateway["run"])

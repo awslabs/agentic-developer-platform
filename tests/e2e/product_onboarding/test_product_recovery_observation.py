@@ -77,6 +77,7 @@ def test_rollback_runtime_observes_signed_pods_without_relabeling_the_release(ha
             assert digest == artifact["image_digest"]
             assert source_revision == artifact["source_revision"]
             assert product.product_profile_enabled is False
+            assert product.product_onboarding_enabled is False
             assert artifact["product_profile_enabled"] is True
             return ["observed-pod"], artifact["migration_head"]
 
@@ -178,6 +179,7 @@ def test_signed_recovery_readback_uses_original_owner_and_schema(handoff, monkey
     assert result["source_revision"] == (handoff[4] if choice == "baseline" else handoff[2]["release_artifact"])["source_revision"]
     assert result["pod_uids"] == ["fresh-serving-pod"]
     assert result["replay_verified"] is (choice == "candidate")
+    assert result["product_onboarding_enabled"] is (choice == "candidate" and handoff[2]["release_artifact"]["product_onboarding_enabled"])
     state = RetainedQualification(handoff[7], handoff[2]["release_artifact"], handoff[4])
     last = {"quiesced": "baseline_restore_started", "baseline": "candidate_restore_started", "candidate": "candidate_verified"}[choice]
     assert state.load()["attempts"][-1]["stage"] == last
