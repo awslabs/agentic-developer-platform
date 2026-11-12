@@ -33,6 +33,7 @@ from tests.test_partial_apply_preparation_postgres import (
     admit,
     review_and_approve,
 )
+from tests.test_lifecycle_observer import CONTINUATION, continuation_receipt
 
 
 async def snapshot(context):
@@ -84,6 +85,7 @@ async def observation(partial, monkeypatch):
 
     async def post(route, body):
         assert route == "/dispatch"
+        not_after = (datetime.now(UTC) + timedelta(minutes=5)).isoformat()
         return {
             **body,
             "version": 1,
@@ -92,7 +94,12 @@ async def observation(partial, monkeypatch):
             "status": "pending",
             "invocation_id": "observer",
             "principal": "observer#1",
-            "not_after": (datetime.now(UTC) + timedelta(minutes=5)).isoformat(),
+            "not_after": not_after,
+            **(
+                {"continuation": continuation_receipt(not_after)}
+                if "observation_continuation" in body
+                else {}
+            ),
         }
 
     transport = SimpleNamespace(post=AsyncMock(side_effect=post))
@@ -122,6 +129,7 @@ async def observe_current(
     workspace_id=None,
     version_offset=0,
     fence_offset=0,
+    observation_continuation=None,
 ):
     context, workspace, _, preparation_id, service, _ = observation
     operation_id = operation_id or preparation_id
@@ -136,7 +144,35 @@ async def observe_current(
             operation_id,
             expected_version=row["version"] + version_offset,
             expected_fence=row["fence_token"] + fence_offset,
+            observation_continuation=observation_continuation,
         )
+
+
+@pytest.mark.parametrize("actor", ["requester", "approver"])
+async def test_continuation_preserves_original_requester_guard_and_sql(
+    observation, actor
+):
+    *_, transport = observation
+    before = await snapshot(observation[0])
+    if actor == "approver":
+        with pytest.raises(ApprovalDenied, match="original requester"):
+            await observe_current(
+                observation, actor=actor, observation_continuation=CONTINUATION
+            )
+        transport.post.assert_not_awaited()
+    else:
+        result = await observe_current(
+            observation, observation_continuation=CONTINUATION
+        )
+        assert (
+            result["continuation"]["predecessor_invocation_id"]
+            == CONTINUATION["predecessor_invocation_id"]
+        )
+        assert (
+            transport.post.await_args.args[1]["observation_continuation"]
+            == CONTINUATION
+        )
+    assert await snapshot(observation[0]) == before
 
 
 @pytest.mark.parametrize("phase", ["prepare-partial-apply", "apply-infrastructure"])

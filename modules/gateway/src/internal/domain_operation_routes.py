@@ -20,6 +20,7 @@ from src.agentauth.bootstrap import issue_bound_credential
 from src.agentauth.workload import WORKLOAD_HEADER
 from src.internal.auth_deps import verify_internal_or_irsa
 from src.internal.domain_current_identity import current_human_identity
+from src.internal.domain_observation_continuation import ObservationContinuation
 from src.internal.domain_operation_dispatch import dispatch
 from src.internal.domain_operation_runtime import (
     PRODUCER_SCOPE,
@@ -42,6 +43,7 @@ class DomainOperationRoute(APIRoute):
         handler = super().get_route_handler()
 
         async def guarded(request):
+            from src.agentauth.archived_worker_exit import ExitRecoveryRefusedError
             from src.agentauth.bootstrap import BootstrapRefusedError
             from src.agentauth.execution import ExecutionStateError
             from src.agentauth.run_credential import CredentialError
@@ -52,7 +54,7 @@ class DomainOperationRoute(APIRoute):
                 return await handler(request)
             except (HTTPException, RequestValidationError):
                 raise
-            except (BootstrapRefusedError, ExecutionStateError, CredentialError, TaskDeliveryError, WorkloadRefusedError):
+            except (BootstrapRefusedError, ExecutionStateError, CredentialError, TaskDeliveryError, WorkloadRefusedError, ExitRecoveryRefusedError):
                 raise HTTPException(403, "domain operation authority refused") from None
             except Exception:
                 raise HTTPException(503, "domain operation dependency unavailable") from None
@@ -80,6 +82,7 @@ class CurrentIdentityRequest(DomainScope):
 
 
 class DispatchRequest(DomainScope):
+    observation_continuation: ObservationContinuation | None = None
     expected_version: int | None = Field(default=None, strict=True, ge=1)
     expected_fence: int | None = Field(default=None, strict=True, ge=1)
     operation_id: str = Field(min_length=1, max_length=255)

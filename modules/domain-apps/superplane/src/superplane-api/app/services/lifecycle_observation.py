@@ -31,7 +31,13 @@ class LifecycleObservationService(ApprovalService):
         return principal, original
 
     async def observe(
-        self, workspace_id, operation_id, *, expected_version, expected_fence
+        self,
+        workspace_id,
+        operation_id,
+        *,
+        expected_version,
+        expected_fence,
+        observation_continuation=None,
     ):
         _, original = await self.original(workspace_id, operation_id)
         # The publisher re-reads the exact operation and expired lease. Existing
@@ -43,4 +49,5 @@ class LifecycleObservationService(ApprovalService):
             original,
             expected_version=expected_version,
             expected_fence=expected_fence,
+            observation_continuation=observation_continuation,
         )

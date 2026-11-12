@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 from copy import deepcopy
+from datetime import datetime, timedelta
 
 import pytest
 from harness_jobs.execution_descriptors import ExecutionStep, encode_execution_steps
@@ -9,7 +10,7 @@ from harness_jobs.identity import decode_payload, encode_payload, payload_digest
 from pydantic import ValidationError
 
 from app.adapters import bootstrap_observer as observer
-from app.routers.lifecycle_observation import LifecycleObservation
+from app.routers.lifecycle_observation import LifecycleObservation, ObserveLifecycle
 from app.services.operation_approvals import ApprovalDenied
 from tests.test_bootstrap_observer import setup
 
@@ -36,6 +37,131 @@ def lifecycle_source(monkeypatch, phase="prepare-partial-apply"):
         plan_digest=payload_digest(request),
     )
     return dispatcher, row, lease
+
+
+CONTINUATION = {
+    "predecessor_invocation_id": "domain-" + "a" * 32,
+    "expected_workload_uid": "d0390e08-7cc4-42c2-a6ac-9d0b53a31c68",
+    "expected_credential_epoch": 1,
+    "audit_id": "24b873d7-d9c2-4ff8-8abf-b7810ff346db",
+    "audit_at": "2026-11-12T04:50:06.746900Z",
+}
+
+
+def continuation_receipt(not_after):
+    return {
+        "predecessor_invocation_id": CONTINUATION["predecessor_invocation_id"],
+        "receipt_id": "b" * 64,
+        "predecessor_envelope_digest": "c" * 64,
+        "authority_reference_id": "paid-domain-observation:" + "b" * 64,
+        "max_runtime_seconds": 300,
+        "issued_at": (
+            datetime.fromisoformat(not_after) - timedelta(seconds=300)
+        ).isoformat(),
+    }
+
+
+async def test_exact_continuation_is_forwarded_and_protected_receipt_checked(
+    monkeypatch,
+):
+    dispatcher, row, _ = lifecycle_source(monkeypatch)
+    original_post = dispatcher.transport.post.side_effect
+
+    async def post(route, body):
+        result = await original_post(route, body)
+        return {**result, "continuation": continuation_receipt(result["not_after"])}
+
+    dispatcher.transport.post.side_effect = post
+    request = ObserveLifecycle(
+        expected_version=6, expected_fence=11, observation_continuation=CONTINUATION
+    )
+    body = request.model_dump(mode="json")
+    result = await observer.publish_lifecycle(dispatcher, row, **body)
+    assert (
+        dispatcher.transport.post.await_args.args[1]["observation_continuation"]
+        == CONTINUATION
+    )
+    assert (
+        result["continuation"]["predecessor_invocation_id"]
+        == CONTINUATION["predecessor_invocation_id"]
+    )
+    assert result["invocation_id"] != CONTINUATION["predecessor_invocation_id"]
+    assert result["observation_only"] is True
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "absent",
+        "predecessor",
+        "invocation",
+        "receipt",
+        "digest",
+        "authority",
+        "runtime",
+        "deadline",
+    ],
+)
+async def test_mismatched_continuation_response_requires_outcome_observation(
+    monkeypatch, change
+):
+    dispatcher, row, _ = lifecycle_source(monkeypatch)
+    original_post = dispatcher.transport.post.side_effect
+
+    async def post(route, body):
+        result = await original_post(route, body)
+        receipt = continuation_receipt(result["not_after"])
+        result["continuation"] = receipt
+        if change == "absent":
+            del result["continuation"]
+        elif change == "predecessor":
+            receipt["predecessor_invocation_id"] = "domain-" + "d" * 32
+        elif change == "invocation":
+            result.update(
+                invocation_id=receipt["predecessor_invocation_id"],
+                principal=receipt["predecessor_invocation_id"] + "#1",
+            )
+        elif change == "receipt":
+            receipt["receipt_id"] = "invalid"
+        elif change == "digest":
+            receipt["predecessor_envelope_digest"] = "invalid"
+        elif change == "authority":
+            receipt["authority_reference_id"] = "old-authority"
+        elif change == "runtime":
+            receipt["max_runtime_seconds"] = 3601
+        else:
+            receipt["issued_at"] = result["not_after"]
+        return result
+
+    dispatcher.transport.post.side_effect = post
+    with pytest.raises(RuntimeError, match="observe the original"):
+        await observer.publish_lifecycle(
+            dispatcher,
+            row,
+            expected_version=6,
+            expected_fence=11,
+            observation_continuation=CONTINUATION,
+        )
+    dispatcher.transport.post.assert_awaited_once()
+
+
+@pytest.mark.parametrize("change", ["epoch", "override", "uid", "audit", "predecessor"])
+def test_continuation_request_cannot_carry_mutable_authority(change):
+    request = deepcopy(CONTINUATION)
+    if change == "epoch":
+        request["expected_credential_epoch"] = True
+    elif change == "override":
+        request["not_after"] = "2099-01-01T00:00:00Z"
+    elif change == "uid":
+        request["expected_workload_uid"] = "any-pod"
+    elif change == "audit":
+        request["audit_id"] = "caller-observed-exit"
+    else:
+        request["predecessor_invocation_id"] = "unbound"
+    with pytest.raises(ValidationError):
+        ObserveLifecycle(
+            expected_version=1, expected_fence=1, observation_continuation=request
+        )
 
 
 @pytest.mark.parametrize("phase", sorted(observer.LIFECYCLE_PHASES))

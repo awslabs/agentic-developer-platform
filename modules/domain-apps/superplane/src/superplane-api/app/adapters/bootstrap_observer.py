@@ -6,7 +6,7 @@ rechecks original humans, the expired lease, budget and deterministic generation
 this function never creates a reservation, decides a ticket or reopens a lease.
 """
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 import re
 
 from harness_jobs.execution_descriptors import parse_execution_steps
@@ -54,7 +54,14 @@ def lifecycle_admission(original):
         )
 
 
-async def publish_lifecycle(dispatcher, original, *, expected_version, expected_fence):
+async def publish_lifecycle(
+    dispatcher,
+    original,
+    *,
+    expected_version,
+    expected_fence,
+    observation_continuation=None,
+):
     lifecycle_admission(original)
     return await _publish(
         dispatcher,
@@ -62,6 +69,7 @@ async def publish_lifecycle(dispatcher, original, *, expected_version, expected_
         expected_version=expected_version,
         expected_fence=expected_fence,
         phases=LIFECYCLE_PHASES,
+        observation_continuation=observation_continuation,
     )
 
 
@@ -76,7 +84,15 @@ async def publish(dispatcher, original, *, expected_version, expected_fence):
     )
 
 
-async def _publish(dispatcher, original, *, expected_version, expected_fence, phases):
+async def _publish(
+    dispatcher,
+    original,
+    *,
+    expected_version,
+    expected_fence,
+    phases,
+    observation_continuation=None,
+):
     if dispatcher is None or dispatcher.enabled or dispatch_enabled():
         raise ApprovalDenied("bounded observer requires paused paid dispatch")
     async with dispatcher.connect() as connection:
@@ -142,6 +158,11 @@ async def _publish(dispatcher, original, *, expected_version, expected_fence, ph
             **body,
             "expected_version": expected_version,
             "expected_fence": expected_fence,
+            **(
+                {"observation_continuation": observation_continuation}
+                if observation_continuation is not None
+                else {}
+            ),
         },
     )
     try:
@@ -157,6 +178,26 @@ async def _publish(dispatcher, original, *, expected_version, expected_fence, ph
             or datetime.fromisoformat(data["not_after"]) <= datetime.now(UTC)
         ):
             raise ValueError()
+        if observation_continuation is not None:
+            continuation = data.get("continuation", {})
+            if (
+                not isinstance(continuation, dict)
+                or continuation.get("predecessor_invocation_id")
+                != observation_continuation["predecessor_invocation_id"]
+                or data["invocation_id"] == continuation["predecessor_invocation_id"]
+                or not re.fullmatch(r"[a-f0-9]{64}", continuation.get("receipt_id", ""))
+                or not re.fullmatch(
+                    r"[a-f0-9]{64}", continuation.get("predecessor_envelope_digest", "")
+                )
+                or continuation.get("authority_reference_id")
+                != "paid-domain-observation:" + continuation["receipt_id"]
+                or type(continuation.get("max_runtime_seconds")) is not int
+                or not 0 < continuation["max_runtime_seconds"] <= 3600
+                or datetime.fromisoformat(data["not_after"])
+                != datetime.fromisoformat(continuation["issued_at"])
+                + timedelta(seconds=continuation["max_runtime_seconds"])
+            ):
+                raise ValueError()
     except (KeyError, ValueError, TypeError):
         raise RuntimeError("observe the original recovery dispatch outcome") from None
     return {
