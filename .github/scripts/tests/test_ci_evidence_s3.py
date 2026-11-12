@@ -308,6 +308,8 @@ def test_ordinary_ci_uploads_use_s3_and_handoffs_remain_explicit():
         'eval-claude-desktop-gateway.yml': {
             'adp-deployment-context-eval-claude-desktop-gateway.yml-${{ github.run_attempt }}',
         },
+        # Protected read-only qualification hands its observed runtime receipt to the operator.
+        'gateway-runtime-qualification.yml': {'gateway-runtime-observation-${{ github.run_id }}-${{ github.run_attempt }}'},
         'eval-cli-uplift.yml': {
             'adp-deployment-context-eval-cli-uplift.yml-${{ github.run_attempt }}',
             'e32-qualification-result',
