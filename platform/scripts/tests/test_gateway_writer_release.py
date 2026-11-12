@@ -1269,6 +1269,71 @@ def finish_hpa_startup(cluster, pod):
     cluster.get(PRIMARY)["status"].update(readyReplicas=2, availableReplicas=2)
 
 
+def test_trust_apply_follows_hpa_growth_after_patch_without_rewriting_replicas(monkeypatch):
+    cluster = TrustCluster()
+    cluster.timeout = 10
+    pending = []
+    cluster.after_exec = lambda c: pending.append(hpa_startup(c, init=True))
+    clock = VerificationClock(monkeypatch, lambda: finish_hpa_startup(cluster, pending[0]))
+    result = cluster.run()
+    assert result["status"] == "verified" and len(result["pods"]) == 4
+    assert clock.sleeps == [5]
+    assert cluster.get(PRIMARY)["spec"]["replicas"] == 2
+    assert all(op["op"] == "test" or op["path"].endswith("/env") for patch in cluster.patches for op in patch)
+
+
+@pytest.mark.parametrize("factory", [Cluster, TrustCluster])
+def test_writer_patch_readback_accepts_only_replica_drift(factory):
+    cluster = factory()
+
+    def scale_after_patch(dep):
+        dep["spec"]["replicas"] = 2
+        dep["metadata"]["generation"] += 1
+        dep["status"].update(observedGeneration=dep["metadata"]["generation"], updatedReplicas=2, readyReplicas=2, availableReplicas=2)
+        original = next(p for p in cluster.data["pods"] if p["metadata"]["name"] == dep["metadata"]["name"] + "-pod")
+        added = copy.deepcopy(original)
+        added["metadata"].update(name=original["metadata"]["name"] + "-scaled", uid=original["metadata"]["uid"] + "-scaled")
+        added["status"]["containerStatuses"][0]["containerID"] += "-scaled"
+        cluster.data["pods"].append(added)
+
+    cluster.after_patch = scale_after_patch
+    result = cluster.run()
+    assert result["status"] == "verified"
+    assert len(result["pods"]) == (5 if factory is Cluster else 6)
+    assert all(op["op"] == "test" or op["path"].endswith(("/env", "/image")) for patch in cluster.patches for op in patch)
+
+
+def test_hpa_does_not_hide_concurrent_configuration_changes(monkeypatch):
+    cluster = TrustCluster()
+    cluster.timeout = 10
+
+    def mutate(c):
+        pod = hpa_startup(c)
+        finish_hpa_startup(c, pod)
+        c.get(PRIMARY)["spec"]["template"]["spec"]["volumes"] = []
+
+    cluster.after_exec = mutate
+    VerificationClock(monkeypatch)
+    with pytest.raises(ValueError, match="Writer spec changed during rollout"):
+        cluster.run()
+
+
+@pytest.mark.parametrize("replicas", [0, -1, False, "2"])
+def test_trust_apply_never_attests_invalid_primary_scale(monkeypatch, replicas):
+    cluster = TrustCluster()
+    cluster.timeout = 10
+
+    def mutate(c):
+        pod = hpa_startup(c)
+        finish_hpa_startup(c, pod)
+        c.get(PRIMARY)["spec"]["replicas"] = replicas
+
+    cluster.after_exec = mutate
+    VerificationClock(monkeypatch)
+    with pytest.raises(ValueError, match="Invalid active writer replica count"):
+        cluster.run()
+
+
 def assert_verification_was_read_only(cluster):
     assert not cluster.patches
     assert all(call[0] in {"auth", "get", "exec"} for call in cluster.calls)

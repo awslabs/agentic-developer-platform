@@ -29,6 +29,16 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 PRIMARY = "bedrockgateway"
+
+
+def same_writer_configuration(observed, expected):
+    # Replica counts belong to the autoscaler. Readiness below follows the
+    # current desired count; the release still fences every other spec field.
+    return {key: value for key, value in observed.items() if key != "replicas"} == {
+        key: value for key, value in expected.items() if key != "replicas"
+    }
+
+
 MAINTAINED = {
     PRIMARY: {"container": PRIMARY, "entrypoint": "gateway", "enrollment": "primary"},
     "chat-sandbox-gateway": {
@@ -80,7 +90,8 @@ def command(args, *, timeout=60):
             # kubectl reports an ordinary authorization denial with stdout=no
             # and exit 1. Do not mistake authentication/transport errors for a
             # denied verb, or leak their potentially sensitive stderr.
-            if isinstance(exc, subprocess.CalledProcessError) and exc.returncode == 1 and (exc.output or "").strip() == "no" and not (exc.stderr or "").strip():
+            if (isinstance(exc, subprocess.CalledProcessError) and exc.returncode == 1
+                    and (exc.output or "").strip() == "no" and not (exc.stderr or "").strip()):
                 return "no"
             resource = args[6] + ("/exec" if len(args) == 8 else "")
             raise RuntimeError(
@@ -447,13 +458,13 @@ class Writers:
             file.flush()
             self.kubectl("patch", "deployment/" + name, "--type=json", "--patch-file", file.name, "-o", "name")
         after = json.loads(self.kubectl("get", "deployment/" + name, "-o", "json"))
-        if after["metadata"]["uid"] != meta["uid"] or after["spec"] != expected:
+        if after["metadata"]["uid"] != meta["uid"] or not same_writer_configuration(after["spec"], expected):
             raise ValueError(f"Writer image-only patch readback changed identity or spec: {name}")
         return expected
 
     def converged(self, managed, pods, expected_specs):
         for name, deployment in managed.items():
-            if name in expected_specs and deployment["spec"] != expected_specs[name]:
+            if name in expected_specs and not same_writer_configuration(deployment["spec"], expected_specs[name]):
                 raise ValueError(f"Writer spec changed during rollout: {name}")
             target = next(c for c in deployment["spec"]["template"]["spec"]["containers"] if c["name"] == self.inventory[name]["container"])
             status, replicas = deployment.get("status", {}), deployment["spec"].get("replicas", 1)
@@ -692,7 +703,7 @@ class WorkerTrust(Writers):
             file.flush()
             self.kubectl("patch", "deployment/" + name, "--type=json", "--patch-file", file.name, "-o", "name")
         after = json.loads(self.kubectl("get", "deployment/" + name, "-o", "json"))
-        if after["metadata"]["uid"] != meta["uid"] or after["spec"] != expected:
+        if after["metadata"]["uid"] != meta["uid"] or not same_writer_configuration(after["spec"], expected):
             raise ValueError("Writer trust-only patch readback changed identity or spec")
         return expected
 
@@ -705,11 +716,14 @@ class WorkerTrust(Writers):
         probe = INACTIVE_BOOTSTRAP_READ if self.inactive_bootstrap else TRUST_READ
         observation = json.loads(self.kubectl("exec", "pod/" + pod["metadata"]["name"], "-c", container["name"], "--", "python", "-S", "-c", probe))
         if self.inactive_bootstrap:
-            if set(observation) != {"authority_disabled", "worker_trust_unconfigured", "worker_references_absent"} or any(value is not True for value in observation.values()):
+            if (set(observation) != {"authority_disabled", "worker_trust_unconfigured", "worker_references_absent"}
+                    or any(value is not True for value in observation.values())):
                 raise ValueError("Missing worker authority ConfigMap on an enabled or configured Gateway")
             return {"deployment": name, "pod": pod["metadata"]["name"], "pod_uid": pod["metadata"]["uid"],
                     "container": container["name"], "inactive_authority_proven": True}
-        if set(observation) != {"worker_trust_sha256"} or not isinstance(observation["worker_trust_sha256"], str) or not re.fullmatch(r"[0-9a-f]{64}", observation["worker_trust_sha256"]):
+        if (set(observation) != {"worker_trust_sha256"}
+                or not isinstance(observation["worker_trust_sha256"], str)
+                or not re.fullmatch(r"[0-9a-f]{64}", observation["worker_trust_sha256"])):
             raise ValueError("Invalid worker-trust runtime observation")
         matches = observation == {"worker_trust_sha256": digest(self.trust)}
         if not self.preview and not matches:
