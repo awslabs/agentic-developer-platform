@@ -29,8 +29,12 @@ function Patch({ productId, projectId, result, artifact, patches }: {
   async function handoff() {
     setBusy(true); setError('');
     try {
+      const savedInputs = receipt?.task_request.inputs as { repository_binding?: string } | undefined;
+      const acceptedCriteria = receipt?.task_request.acceptance_criteria as string[] | undefined;
       let prepared = await prepareContinuumRemediation(productId, projectId, result.result_id, artifact.artifactId,
-        alias.trim(), criteria.split('\n').map(item => item.trim()).filter(Boolean), undefined, selectedIds);
+        savedInputs?.repository_binding ?? alias.trim(),
+        acceptedCriteria ?? criteria.split('\n').map(item => item.trim()).filter(Boolean),
+        undefined, selectedIds, receipt?.review_constraints);
       setReceipt(prepared);
       if (prepared.state === 'delivery_limit_exceeded') {
         setError('The selected patches exceed the delivery limit of four 256 KiB Task artifacts. The patches and review remain retained.');
@@ -70,6 +74,9 @@ function Patch({ productId, projectId, result, artifact, patches }: {
     </fieldset>}
     <label>Enrolled repository alias<input value={alias} disabled={busy || Boolean(receipt)} onChange={event => setAlias(event.target.value)} /></label>
     <label>Approved acceptance criteria (one per line)<textarea value={criteria} disabled={busy || Boolean(receipt)} onChange={event => setCriteria(event.target.value)} /></label>
+    {Boolean(receipt?.review_constraints?.length) && <details><summary>Retained review constraints</summary>
+      <ul>{receipt?.review_constraints?.map((constraint, index) => <li key={index}>{constraint}</li>)}</ul>
+    </details>}
     <button type="button" disabled={busy || !alias.trim() || !criteria.trim() || Boolean(receipt?.task_id)} onClick={() => void handoff()}>Review accepted — start validated delivery</button>
     {receipt && <div><p>Remediation status: {receipt.state}. {receipt.task_id && `Task ${receipt.task_id}.`}</p>
       {receipt.task_observation?.validated_commit && <p>Validated revision: {receipt.task_observation.validated_commit}. Run Continuum against this saved Product revision, then select its result below.</p>}

@@ -169,7 +169,9 @@ def test_source_root_guard_and_bucket_readiness():
 def test_cli_retains_artifact_request_before_task(tmp_path, monkeypatch, selected):
     sys.path.insert(0, str(ROOT / "modules/gateway/cli"))
     cli = load("continuum_cli_test", "modules/gateway/cli/adp-service.py")
-    patch = b"patch bytes"
+    constraints = ['Preserve the existing callback request and response.', 'Preserve idempotent retries.']
+    patch = json.dumps({'patches':[{'patch':'original patch bytes'}],
+                        'review_context':{'owner_constraints':constraints,'issues':[]}}).encode()
     digest = sha256(patch).hexdigest()
     prepared = {
         "state": "awaiting_artifacts",
@@ -193,6 +195,7 @@ def test_cli_retains_artifact_request_before_task(tmp_path, monkeypatch, selecte
             calls.append((method, path, body, kwargs))
             if path.endswith("/prepare"):
                 assert body.get("patch_artifact_ids") == selected
+                assert body['review_constraints'] == constraints
                 if "artifact_ids" in body:
                     return {
                         **prepared,
@@ -226,6 +229,7 @@ def test_cli_retains_artifact_request_before_task(tmp_path, monkeypatch, selecte
     path = tmp_path / "review.json"
     path.write_text(
         json.dumps({"repository_alias": "repo", "acceptance_criteria": ["check"],
+                    "review_constraints": constraints,
                     **({"patch_artifact_ids": selected} if selected else {})})
     )
     args = cli.parser().parse_args(

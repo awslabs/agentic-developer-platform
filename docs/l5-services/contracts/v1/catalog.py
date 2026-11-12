@@ -807,7 +807,9 @@ def schemas():
         "repository_alias": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}$"},
         "acceptance_criteria": {**array(text(1000), 10), "minItems": 1},
         "artifact_ids": {**array(text(255), 4), "minItems": 1, "uniqueItems": True},
-    }, optional=("artifact_ids",))
+        "patch_artifact_ids": {**array(text(255), 20), "minItems": 1, "uniqueItems": True},
+        "review_constraints": array({**text(2000), "pattern": r"\S"}, 20),
+    }, optional=("artifact_ids", "patch_artifact_ids", "review_constraints"))
     definitions["ContinuumVerificationInput"] = obj({"task_id": text(255), "candidate_result_id": ref("Id")},
                                                        optional=("task_id", "candidate_result_id"))
     definitions["ContinuumRemediationReceipt"] = obj({
@@ -816,7 +818,9 @@ def schemas():
         "task_id": text(255), "task_observation": {"type": "object"}, "candidate_result_id": ref("Id"),
         "verified_revision": {"oneOf": [ref("Revision"), {"type": "null"}]}, "rescan_native_ref": ref("RecordRef"),
         "deployment_verified": {"const": False}, "merge_verified": {"const": False},
-    }, optional=("task_id", "patch_upload", "task_observation", "candidate_result_id", "verified_revision", "rescan_native_ref", "deployment_verified", "merge_verified"))
+        "patch_artifact_ids": {**array(text(255), 20), "minItems": 1, "uniqueItems": True},
+        "review_constraints": array({**text(2000), "pattern": r"\S"}, 20),
+    }, optional=("task_id", "patch_upload", "task_observation", "candidate_result_id", "verified_revision", "rescan_native_ref", "deployment_verified", "merge_verified", "patch_artifact_ids", "review_constraints"))
     definitions["ContinuumRemediationReceipt"]["allOf"] = [{
         "if": {"properties": {"fixed": {"const": True}}},
         "then": {"required": ["task_id", "task_observation", "candidate_result_id", "verified_revision", "rescan_native_ref", "deployment_verified", "merge_verified"],

@@ -23,7 +23,7 @@ describe('Continuum reviewed delivery', () => {
     vi.mocked(verifyContinuumRemediation).mockResolvedValue({ ...receipt, task_id: 'task', state: 'task_pending' });
     await userEvent.click(screen.getByRole('button', { name: /Review accepted/ }));
     await waitFor(() => expect(startContinuumRemediationTask).toHaveBeenCalledWith(receipt));
-    expect(prepareContinuumRemediation).toHaveBeenCalledWith('product', 'project', 'result', 'patch', 'product-repo', ['regression passes'], undefined, ['patch']);
+    expect(prepareContinuumRemediation).toHaveBeenCalledWith('product', 'project', 'result', 'patch', 'product-repo', ['regression passes'], undefined, ['patch'], undefined);
     expect(uploadContinuumPatchArtifacts).toHaveBeenCalledWith('product', 'project', 'result', 'patch', receipt);
     expect(await screen.findByText(/Remediation status: task_pending/)).toBeInTheDocument();
     expect(screen.queryByText(/Verified in revision/)).not.toBeInTheDocument();

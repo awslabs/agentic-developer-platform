@@ -27,7 +27,7 @@ it('delivers selected same-scan patches in one retained Task request', async () 
   fireEvent.change(patch.getByLabelText('Approved acceptance criteria (one per line)'), {target:{value:'regression passes'}});
   fireEvent.click(patch.getByRole('button', {name:'Review accepted — start validated delivery'}));
   await waitFor(() => expect(api.startContinuumRemediationTask).toHaveBeenCalledWith(receipt));
-  expect(api.prepareContinuumRemediation).toHaveBeenCalledWith('product','project','result','patch','repo',['regression passes'],undefined,['patch','second']);
+  expect(api.prepareContinuumRemediation).toHaveBeenCalledWith('product','project','result','patch','repo',['regression passes'],undefined,['patch','second'],undefined);
   expect(api.startContinuumRemediationTask).toHaveBeenCalledTimes(1);
 });
 it('restores and locks the persisted selection after reload', async () => {

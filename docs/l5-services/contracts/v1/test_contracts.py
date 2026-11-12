@@ -86,6 +86,20 @@ class ReviewContractChecks(unittest.TestCase):
         self.valid("ContinuumSourcePathMapping", {**mapping, "source_ref": {**RECORD, "record_revision": "HEAD"}}, False)
         self.valid("ContinuumSourcePathMapping", {**mapping, "shell": "untrusted"}, False)
 
+    def test_continuum_owner_review_context_input_is_bounded(self):
+        base = {'repository_alias':'product-repo','acceptance_criteria':['Existing regressions pass.']}
+        self.valid('ContinuumRemediationInput', base)
+        selected = {**base,'patch_artifact_ids':['patch-one','patch-two'],
+                    'review_constraints':['Preserve the existing callback contract.', 'Preserve idempotent retries.']}
+        self.valid('ContinuumRemediationInput', selected)
+        for value in (None, {}, '', [''], [' \n\t'], [1], ['x' * 2001], ['x'] * 21):
+            self.valid('ContinuumRemediationInput', {**base,'review_constraints':value}, False)
+        for value in ([], ['patch'] * 2, ['x'] * 21):
+            self.valid('ContinuumRemediationInput', {**base,'patch_artifact_ids':value}, False)
+        receipt = {'state':'reviewed','task_request':{},'idempotency_key':'example','fixed':False,
+                   'patch_artifact_ids':['patch-one','patch-two'], 'review_constraints':selected['review_constraints']}
+        self.valid('ContinuumRemediationReceipt', receipt)
+
     def test_finops_trigger_does_not_weaken_source_only_service_contracts(self):
         trigger = {"trigger_id": "inquiry-example", "kind": "manual", "enabled": True,
                    "capability": "cost_inquiry", "binding_id": "binding-example", "source_refs": []}
