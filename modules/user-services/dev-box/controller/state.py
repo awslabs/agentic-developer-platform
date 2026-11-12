@@ -31,7 +31,7 @@ def owned_instance(ec2, instance_id, tags):
     return instances[0]
 
 
-async def reconcile_state(session_factory, ec2, operation_id, worker_id, launch_template=None, *, fence=None, ssm=None):
+async def reconcile_state(session_factory, ec2, operation_id, worker_id, launch_template=None, *, fence=None, ssm=None, cloudwatch=None):
     lease_generation = await claim(session_factory, operation_id, worker_id, ("start", "stop"))
     if lease_generation is None:
         return False
@@ -64,7 +64,7 @@ async def reconcile_state(session_factory, ec2, operation_id, worker_id, launch_
         # stop (controller/checkpoint.py, #8379). Only the first attempt captures: a retried
         # operation after a controller restart goes straight to the provider.
         async with maintained_lease(session_factory, operation_id, worker_id, lease_generation):
-            await capture_before_stop(session_factory, ssm, box=box, instance=instance, operation=operation)
+            await capture_before_stop(session_factory, ssm, box=box, instance=instance, operation=operation, cloudwatch=cloudwatch)
 
     try:
         observed = await asyncio.to_thread(owned_instance, ec2, instance_id, tags)

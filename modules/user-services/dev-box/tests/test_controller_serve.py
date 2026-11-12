@@ -23,7 +23,7 @@ class _Stop(BaseException):
 def test_serve_creates_clients_on_the_first_tick_regardless_of_monotonic_origin(
     monkeypatch, monotonic_now
 ):
-    ec2, ssm, run_store = object(), object(), object()
+    ec2, ssm, run_store, cloudwatch = object(), object(), object(), object()
     seen = []
 
     async def fake_scan_once(
@@ -36,8 +36,9 @@ def test_serve_creates_clients_on_the_first_tick_regardless_of_monotonic_origin(
         *,
         run_store=None,
         fence=None,
+        cloudwatch=None,
     ):
-        seen.append((passed_ec2, passed_ssm, run_store))
+        seen.append((passed_ec2, passed_ssm, run_store, cloudwatch))
         return 0
 
     async def stop_sleep(_interval):
@@ -51,13 +52,13 @@ def test_serve_creates_clients_on_the_first_tick_regardless_of_monotonic_origin(
         asyncio.run(
             WORKER.serve(
                 object(),
-                lambda: (ec2, ssm, run_store),
+                lambda: (ec2, ssm, run_store, cloudwatch),
                 "adp-test-dev-box",
                 object(),
                 interval=0,
             )
         )
 
-    assert seen == [(ec2, ssm, run_store)], (
+    assert seen == [(ec2, ssm, run_store, cloudwatch)], (
         "the first tick must run with freshly created clients"
     )

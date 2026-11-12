@@ -17,6 +17,7 @@ from src.cloud_desktop.routes import router
 from src.crew.inventory import CrewExecutorInventory
 from src.shared.database import get_db
 from src.shared.models.base import Base
+from src.shared.models.crew_checkpoint import CrewCheckpoint
 from src.shared.models.crew_executor import CrewExecutor, CrewOwnerGeneration
 from src.shared.models.dev_box import (
     DevBox,
@@ -65,6 +66,8 @@ async def database(monkeypatch):
         DevBoxTemplate.__table__,
         CrewExecutor.__table__,
         CrewOwnerGeneration.__table__,
+        # The desktop read reports Crew backup health (src/cloud_desktop/checkpoint_health.py).
+        CrewCheckpoint.__table__,
         DevBox.__table__,
         DevBoxInstance.__table__,
         DevBoxDevice.__table__,
@@ -308,6 +311,7 @@ async def concurrent_database(tmp_path, monkeypatch):
         DevBoxTemplate.__table__,
         CrewExecutor.__table__,
         CrewOwnerGeneration.__table__,
+        CrewCheckpoint.__table__,
         DevBox.__table__,
         DevBoxInstance.__table__,
         DevBoxDevice.__table__,
