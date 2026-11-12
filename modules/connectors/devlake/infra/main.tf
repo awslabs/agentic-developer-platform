@@ -260,7 +260,15 @@ resource "kubernetes_deployment_v1" "api" {
     replicas = 1
     selector { match_labels = { app = "connector-api" } }
     template {
-      metadata { labels = { app = "connector-api" } }
+      metadata {
+        labels = { app = "connector-api" }
+        # The API is Go; injected language runtimes can violate restricted PSA.
+        annotations = merge([
+          for prefix in ["instrumentation.opentelemetry.io/inject-", "cloudwatch.aws.amazon.com/auto-annotate-"] : {
+            for language in ["java", "nodejs", "python", "dotnet"] : "${prefix}${language}" => "false"
+          }
+        ]...)
+      }
       spec {
         service_account_name = kubernetes_service_account_v1.api[0].metadata[0].name
         security_context {
@@ -301,6 +309,7 @@ resource "kubernetes_deployment_v1" "api" {
           security_context {
             allow_privilege_escalation = false
             read_only_root_filesystem  = true
+            run_as_non_root            = true
             run_as_user                = 10001
             capabilities { drop = ["ALL"] }
           }
