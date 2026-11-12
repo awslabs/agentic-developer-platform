@@ -41,13 +41,13 @@ export default function ProductGitlabAutomation({ productId }: { productId: stri
     return () => { cancelled = true; clearTimeout(timer); };
   }, [productId, generation]);
 
-  const save = async () => {
+  const save = async (enabled: boolean, allowed = selected) => {
     if (!config) return;
     setBusy(true);
     setError('');
     try {
       await apiClient.put(`/v1/products/${encodeURIComponent(productId)}/gitlab/automation`, {
-        enabled: true, personas: selected, expected_revision: config.revision,
+        enabled, personas: allowed, expected_revision: config.revision,
       });
       setGeneration(value => value + 1);
     } catch {
@@ -58,8 +58,8 @@ export default function ProductGitlabAutomation({ productId }: { productId: stri
   };
 
   if (!config?.available) return error ? <p role="alert">{error}</p> : null;
-  return <div className="space-y-3" aria-label="GitLab agent setup">
-    <p>Enable GitLab to connect this Product’s current and future repositories, set up agents and webhooks, and renew credentials automatically.</p>
+  return <div className="space-y-3" aria-label="GitLab agents">
+    <p>This Product’s GitLab repositories are connected to agents automatically. Mention an allowed agent in an issue to start work.</p>
     <p className="product-muted">New repositories use this Product’s Base project. Existing project mappings are preserved.</p>
     <fieldset disabled={busy} className="flex flex-wrap gap-3">
       <legend>Allowed agents</legend>
@@ -72,13 +72,18 @@ export default function ProductGitlabAutomation({ productId }: { productId: stri
         </label>;
       })}
     </fieldset>
-    <Button disabled={busy || selected.length === 0} onClick={() => void save()}>
-      {busy ? 'Saving…' : config.enabled ? 'Save allowed agents' : 'Enable GitLab'}
-    </Button>
-    {config.enabled && <p role="status">{config.status === 'ready'
-      ? `GitLab enabled · ${config.repositories.length} ${config.repositories.length === 1 ? 'repository' : 'repositories'} connected. New repositories are connected automatically.`
+    <div className="flex flex-wrap gap-3">
+      <Button disabled={busy || selected.length === 0} onClick={() => void save(config.enabled)}>
+        Save allowed agents
+      </Button>
+      <Button disabled={busy} onClick={() => void save(!config.enabled, config.personas)}>
+        {config.enabled ? 'Pause GitLab agents' : 'Resume GitLab agents'}
+      </Button>
+    </div>
+    <p role="status">{!config.enabled ? 'GitLab agents are paused for this Product.' : config.status === 'ready'
+      ? `GitLab agents ready · ${config.repositories.length} ${config.repositories.length === 1 ? 'repository' : 'repositories'} connected. New repositories are connected automatically.`
       : config.status === 'error' ? 'GitLab setup is retrying. Existing repositories remain available when healthy.'
-        : 'Preparing repositories and agent access…'}</p>}
+        : 'Preparing repositories and agent access automatically…'}</p>
     {config.repositories.length > 0 && <ul aria-label="Connected GitLab repositories">
       {config.repositories.map(repo => <li key={repo.project_id}>{repo.repository.split('/').pop()}</li>)}
     </ul>}

@@ -9,6 +9,7 @@ from sqlalchemy import select
 from src.agentauth.root_bindings import RootBinding
 from src.gitlab import automation_registry as registry
 from src.gitlab.admin_client import ProvisioningError
+from src.gitlab.automation_config import DEFAULT_PERSONAS, active_base_project
 from src.gitlab.automation_credentials import CredentialStore, repository_credential
 from src.gitlab.home_models import ProductGitlabAutomation
 from src.products.models import ProductProjectBinding, Project
@@ -31,12 +32,28 @@ class RepositoryAutomation:
             if b.product_id == product.id and b.tenant_id == product.tenant_id
         ]
         self.managed_ids = {(binding.instance, binding.project_id) for binding in old}
-        if config is None:
-            return old
-        if not config.enabled or product.archived_at or product.lifecycle_status == "retired":
+        inactive = product.archived_at or product.lifecycle_status == "retired"
+        if config is None and not inactive:
+            base = await active_base_project(db, product)
+            if not base:
+                raise ProvisioningError("active_base_project_required")
+            # The Product lock held by the home worker also serializes settings
+            # edits. Only missing settings receive defaults; never undo a pause.
+            config = ProductGitlabAutomation(
+                tenant_id=product.tenant_id,
+                product_id=product.id,
+                default_project_id=base,
+                enabled=True,
+                personas=sorted(DEFAULT_PERSONAS),
+                updated_by="system:gitlab-home-reconciler",
+            )
+            db.add(config)
+            await db.flush()
+        if config is None or not config.enabled or inactive:
             for binding in old:
                 await asyncio.to_thread(registry.deactivate, binding)
-            config.status, config.checked_at = "disabled", utcnow()
+            if config is not None:
+                config.status, config.checked_at = "disabled", utcnow()
             return []
         hook_url = os.environ["ADP_GITLAB_AUTOMATION_WEBHOOK_URL"]
         hook = urlsplit(hook_url)
