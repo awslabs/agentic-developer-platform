@@ -110,6 +110,7 @@ def repository_fixture(request, *, case="repository_recovery"):
     from tests.e2e.product_onboarding.product_v06_live import api_json, connection_pairs
     from tests.e2e.product_onboarding.product_v08_github import configured_transport
     from tests.e2e.product_onboarding.product_v08_repository import RepositoryRecovery, durable_observer
+    from tests.e2e.product_onboarding.product_v08_callbacks import repository_callbacks
 
     source, requirements = (os.environ.get("PRODUCT_V08_" + key, "") for key in ("SOURCE_REVISION", "REQUIREMENTS_REVISION"))
     if (os.environ.get("PRODUCT_V08_LIVE_ENABLED") != "1" or source != os.environ.get("PRODUCT_EXPECTED_REVISION")
@@ -187,6 +188,7 @@ def repository_fixture(request, *, case="repository_recovery"):
                 "cli_sha256": checksums["adp"], "page": page, "provider": provider, "base_url": provider.base_url,
                 "session_id": session["id"], "plan": plan, "keys": {"reconcile": project_operation_key(fixture["run_id"], fixture["project_id"], "repository_reconcile")},
                 "provider_observer": recovery.observe, "resume_cli": lambda session_id: cli("resume", session_id),
+                "verify_callbacks": lambda: repository_callbacks(provider, recovery, dict(os.environ), directory),
                 "navigate": lambda: inject_tokens_and_navigate(page, fixture["owner"], path="/products/" + fixture["product_id"] + "/projects/" + fixture["project_id"]),
                 "cleanup": cleanup,
                 "repository_recovery": recovery, "record": record, "binary": binary, "checksums": checksums, "case": case,

@@ -123,6 +123,24 @@ unrelated edits, unresolved creation or changed provider access prevent cleanup.
 Denied deletion, uncertain operations and changed provider access leave cleanup
 pending. Local tests of this adapter do not constitute live V08 acceptance.
 
+V08 also sends real authenticated callbacks to the completed repository
+operation. The protected regression job reuses its GitHub OIDC deployment
+identity and verifies the signed release and serving pod before and after the
+probe. Inside that pod, the existing callback producer issues a token for the
+exact run-owned operation; the token stays inside the process. Requests use the
+Gateway's loopback HTTP route. No test API, IAM change or database write is added.
+
+Repository creation is synchronous, so both the late callback and its exact
+duplicate must return `409 operation_resolved`. A wrong Project must return
+`409 callback_scope_mismatch`. The probe waits for the real token lifetime to
+expire, requires `403 callback_audience_denied`, then uses a fresh-token control
+to distinguish expiry from an unavailable operation. This tests terminal
+repository rejection, not the `ignored_older` sequence path used by asynchronous
+handoffs. Saved Product, Project, binding, session, history and operation
+fingerprints must remain unchanged. Independent GitHub reads must still find
+the same single private repository with the intended protections. The private
+fixture journal retains these observations before normal owned cleanup.
+
 ## Run and inspect regression
 
 Only the delivery engine may dispatch
