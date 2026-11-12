@@ -96,6 +96,7 @@ def test_denial_selector_rejects_missing_observer_and_unverified_cleanup(monkeyp
 def test_denial_driver_uses_real_client_surface_and_independent_observations(monkeypatch, case, mode, status):
     calls = []
     fixture = {"product_id": "product-1", "project_id": "project-1", "owner": {"access_token": "synthetic-token"},
+               "observer": {"access_token": "synthetic-observer"},
                "denial_key": "denial-example-key-123"}
     profile = {"configuration": {"financials": {"allocations": [{
         "amount": {"amount": "75.00", "currency": "USD"}, "approval_status": "proposed",
@@ -119,14 +120,24 @@ def test_denial_driver_uses_real_client_surface_and_independent_observations(mon
             "error": {"code": "proposal_expired", "message": "ADP returned HTTP 410 (proposal_expired)."}})})
         raise AssertionError("Expected CLI rejection")
     monkeypatch.setattr(finance_client, "installed_cli", cli_denial)
-    provider = SimpleNamespace(request=SimpleNamespace(put=lambda *_args, **_kwargs: calls.append("api") or reply))
-    record = SimpleNamespace(cli_events=[])
+    budget = {"product_id": "product-1", "project_id": "project-1", "period": "total", "currency": "USD",
+              "budget_usd": None, "spent_usd": "0", "reserved_usd": "0", "available_usd": None,
+              "accounting_status": "current", "flows": [], "cost_scope": "metered_ai_usage",
+              "historical_attribution": "captured_at_execution"}
+    spend = {"product_id": "product-1", "spent_usd": "0", "projects": [], "cost_scope": "metered_ai_usage"}
+    def budget_read(url, **_kwargs):
+        calls.append("budget_read")
+        return SimpleNamespace(status=200, headers={}, json=lambda: budget if url.endswith("/budget") else spend)
+    provider = SimpleNamespace(base_url="https://example.invalid", request=SimpleNamespace(
+        get=budget_read, put=lambda *_args, **_kwargs: calls.append("api") or reply))
+    record = SimpleNamespace(cli_events=[], reads=[])
     result = finance_client.financial_denial(page, provider, "https://example.invalid", fixture, "adp", {}, "session-1",
         case, mode, "suggestion-1", lambda: calls.append("effects") or {"operations": [],
             "funding": {"approvals": [], "limits": []}, "actuals": [], "fx": []}, record, ["private-source-id"])
     assert result["status"] == status
     assert result["cli_exit_code"] == (5 if mode == "cli" else None)
     assert calls.count("effects") == 2 and calls.count("profile") == 2 and calls.count("session") == 2
+    assert calls.count("budget_read") == 4 and result["execution_budget"] == {"budget": budget, "spend": spend}
     assert ("click" if mode == "browser" else mode) in calls
     if mode == "browser":
         assert calls.index("section:Financials") < calls.index("click")
