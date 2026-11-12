@@ -5,6 +5,8 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from urllib.error import HTTPError, URLError
+from urllib.request import Request
 
 import pytest
 import yaml
@@ -487,3 +489,79 @@ def test_context_publishes_through_an_accepted_repair(attempt, pinned_source):
     assert contract.definition_revision == baseline
     assert context.workflow_revision == repaired
     assert context.source_revision == repaired
+
+
+class FlakyOpener(Opener):
+    """Fail the first attempts of every request with a supplied transport error."""
+
+    def __init__(self, error, failures=1, answers=None):
+        super().__init__(answers)
+        self.error = error
+        self.failures = failures
+        self.attempts = 0
+
+    def open(self, request, timeout):
+        assert timeout == 15
+        self.attempts += 1
+        if self.attempts <= self.failures + len(self.requests):
+            raise self.error
+        return super().open(request, timeout)
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        TimeoutError("The read operation timed out"),
+        URLError("connection reset"),
+        HTTPError("https://gateway.example.invalid", 503, "busy", {}, None),
+        HTTPError("https://gateway.example.invalid", 429, "slow down", {}, None),
+    ],
+)
+def test_transient_transport_failure_retries_the_same_authorization(attempt, error):
+    """A timeout or transient status must not end an authorized deployment."""
+    environment, receipt = attempt
+    opener = FlakyOpener(error)
+    sleeps = []
+    token = authorization._response(
+        opener,
+        Request(environment["ACTIONS_ID_TOKEN_REQUEST_URL"]),
+        sleep=sleeps.append,
+    )
+    assert token == {"value": "test-oidc"}
+    assert opener.attempts == 2
+    assert sleeps == [authorization.BACKOFF]
+    assert not receipt.exists()
+
+
+@pytest.mark.parametrize("code", [401, 403, 404, 422])
+def test_refused_authorization_is_never_retried(attempt, code):
+    """A decision the gateway returned is final, so no refusal is repeated."""
+    environment, receipt = attempt
+    error = HTTPError("https://gateway.example.invalid", code, "refused", {}, None)
+    opener = FlakyOpener(error, failures=99)
+    sleeps = []
+    with pytest.raises(HTTPError):
+        authorization._response(
+            opener,
+            Request(environment["ACTIONS_ID_TOKEN_REQUEST_URL"]),
+            sleep=sleeps.append,
+        )
+    assert opener.attempts == 1
+    assert sleeps == []
+    assert not receipt.exists()
+
+
+def test_persistent_transient_failure_still_fails_the_job(attempt):
+    """The retry budget is bounded, so a broken gateway keeps failing the job."""
+    environment, receipt = attempt
+    opener = FlakyOpener(TimeoutError("timed out"), failures=99)
+    sleeps = []
+    with pytest.raises(TimeoutError):
+        authorization._response(
+            opener,
+            Request(environment["ACTIONS_ID_TOKEN_REQUEST_URL"]),
+            sleep=sleeps.append,
+        )
+    assert opener.attempts == authorization.ATTEMPTS == 3
+    assert len(sleeps) == authorization.ATTEMPTS - 1
+    assert not receipt.exists()
