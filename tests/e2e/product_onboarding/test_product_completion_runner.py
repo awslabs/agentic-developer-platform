@@ -392,6 +392,10 @@ def test_suite_dispatches_original_issues_in_order_to_owned_directories(
 
     def fake_run(spec, **kwargs):
         recorded.append((spec, kwargs["evidence_dir"]))
+        if kwargs["evidence_dir"].name == "issue-8267-ac-03":
+            assert kwargs["environment_overrides"] == {"PRODUCT_V10_PRIOR_ATTEMPTS": str(tmp_path / "v10-prior-attempts.json")}
+        else:
+            assert "environment_overrides" not in kwargs
         return [{"status": "passed"}]
 
     def fake_shared(cases, issue, **kwargs):
@@ -417,6 +421,17 @@ def test_suite_dispatches_original_issues_in_order_to_owned_directories(
     monkeypatch.setattr(runner, "run_catalog_suite", lambda cases, **kwargs: fake_shared(cases, 8273, **kwargs))
     monkeypatch.setattr(runner, "run_case", fake_run)
     monkeypatch.setattr(runner, "verify_fixture_providers", lambda cases: None)
+    from tests.e2e.product_onboarding import product_v10_attempts
+
+    handoffs = []
+
+    def retain(root, results, environment):
+        assert "issue-8267-ac-01" in results and "issue-8267-ac-02" in results
+        assert "issue-8267-ac-03" not in results
+        handoffs.append(root)
+        return str(root / "v10-prior-attempts.json")
+
+    monkeypatch.setattr(product_v10_attempts, "retain_prior_attempts", retain)
     completed = runner.run_inventory(
         tmp_path, inventory=complete_inventory(), cli_case=lambda _: None
     )
@@ -429,6 +444,7 @@ def test_suite_dispatches_original_issues_in_order_to_owned_directories(
     assert {path.name for spec, path in recorded} == set(completed)
     assert all(path.stat().st_mode & 0o777 == 0o700 for spec, path in recorded)
     assert all(path.parent == tmp_path for spec, path in recorded)
+    assert handoffs == [tmp_path]
 
 
 def test_scope_suite_runs_browser_once_before_cli_and_retains_shared_junit(tmp_path):

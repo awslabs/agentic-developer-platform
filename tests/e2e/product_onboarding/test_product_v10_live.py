@@ -17,6 +17,7 @@ def setup(monkeypatch, tmp_path):
     source = "a" * 40
     for name, value in {"PRODUCT_V10_SOURCE_REVISION": source, "PRODUCT_V10_REQUIREMENTS_REVISION": "b" * 40,
                         "PRODUCT_EXPECTED_REVISION": source, "PRODUCT_V10_LIVE_ENABLED": "1",
+                        "PRODUCT_SUITE_ID": "pass-1-journeys",
                         "E2E_SCREENSHOT_DIR": str(tmp_path)}.items():
         monkeypatch.setenv(name, value)
     trace, active = [], set()
@@ -72,6 +73,7 @@ def test_journey_factory_opens_one_real_scope_at_a_time_and_retains_observations
         data = json.loads((setup.directory / ("product-42-1-cli_" + point + "-clients.json")).read_text())
         assert data["source_inventories"] == [{"project_id": result["cleanup"]["project_id"]}]
         assert data["cleanup"] == result["cleanup"] and len(data["viewports"]) == 1
+        assert data["requirements_revision"] == "b" * 40 and data["suite_id"] == "pass-1-journeys"
 
 
 @pytest.mark.parametrize("fault", ("journey", "screenshot", "release"))

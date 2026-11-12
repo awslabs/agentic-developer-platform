@@ -309,6 +309,7 @@ jobs:
             tests/e2e/cli_uplift/test_product_onboarding_full.py \
             tests/e2e/product_onboarding/test_v10_peer_selector.py \
             tests/e2e/product_onboarding/test_product_v10_peer_fixture.py \
+            tests/e2e/product_onboarding/test_product_v10_attempts.py \
             tests/e2e/product_onboarding/test_product_v10_live.py \
             tests/e2e/product_onboarding/test_product_rollback_artifacts.py \
             tests/e2e/product_onboarding/test_product_recovery_observation.py \
