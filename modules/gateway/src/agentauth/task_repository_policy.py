@@ -7,6 +7,7 @@ before fetching or publishing. This module grants neither a token nor merge.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from decimal import Decimal
@@ -51,6 +52,22 @@ class TaskValidationCheck(BaseModel):
         return value
 
 
+class TaskRemediationDefaults(BaseModel):
+    """Owner-enrolled text for the existing detached acceptance mapping."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    acceptance_criteria: list[str] = Field(min_length=1, max_length=10)
+    review_constraints: list[str] = Field(default_factory=list, max_length=20)
+
+    @field_validator("acceptance_criteria", "review_constraints")
+    @classmethod
+    def bounded_text(cls, value, info):
+        limit = 1000 if info.field_name == "acceptance_criteria" else 2000
+        if any(not item.strip() or len(item) > limit for item in value):
+            raise ValueError("invalid remediation defaults")
+        return value
+
+
 class TaskRepositoryBinding(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     provider: Literal["github", "gitlab"]
@@ -63,6 +80,7 @@ class TaskRepositoryBinding(BaseModel):
     validation_checks: list[TaskValidationCheck] = Field(default_factory=list, max_length=32)
 
     acceptance_checks: dict[str, str] = Field(default_factory=dict, max_length=100)
+    remediation_defaults: TaskRemediationDefaults | None = None
 
     @model_validator(mode="after")
     def scoped_source(self):
@@ -80,6 +98,13 @@ class TaskRepositoryBinding(BaseModel):
         ) or any(a == b or a.startswith(b + "/") or b.startswith(a + "/") for index, a in enumerate(paths) for b in paths[index + 1 :]):
             raise ValueError("invalid or overlapping source paths")
         self.path_prefixes = sorted(paths)
+        if self.remediation_defaults is not None:
+            checks = {check.name: check for check in self.validation_checks}
+            for index, criterion in enumerate(self.remediation_defaults.acceptance_criteria):
+                key = hashlib.sha256(f"{index}\0{criterion}".encode()).hexdigest()
+                check = checks.get(self.acceptance_checks.get(key))
+                if not check or not re.fullmatch(r"/opt/adp-checks/[a-zA-Z0-9_-]+", check.argv[0]):
+                    raise ValueError("remediation default lacks an approved detached check")
         return self
 
     @field_validator("acceptance_checks")
@@ -132,7 +157,11 @@ def repositories(policy):
             raise TaskRepositoryPolicyError("invalid repository alias")
         # Preserve existing bindings without checks, including their grant digest.
         binding = TaskRepositoryBinding.model_validate(value)
-        excluded = {name for name in ("validation_checks", "acceptance_checks", "source_revision", "path_prefixes") if not getattr(binding, name)}
+        excluded = {
+            name
+            for name in ("validation_checks", "acceptance_checks", "source_revision", "path_prefixes", "remediation_defaults")
+            if not getattr(binding, name)
+        }
         result[alias] = binding.model_dump(exclude=excluded)
     return result
 

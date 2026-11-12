@@ -1,0 +1,241 @@
+"""Installed CLI repair workflow uses saved policy and retains Task/rescan identities."""
+
+import importlib.util
+from pathlib import Path
+
+import pytest
+
+CLI = Path(__file__).parents[2] / "cli"
+spec = importlib.util.spec_from_file_location("continuum_workflow_cli", CLI / "adp-service.py")
+service = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(service)
+SCOPE = ["--product", "example-product", "--project", "example-project", "--result-id", "result", "--artifact-id", "patch", "--json"]
+BASE = "/v1/products/example-product/projects/example-project/services/security/results/result/continuum-patches/patch"
+CRITERIA = ["Original suite passes.\nNo skips."]
+CONSTRAINTS = [" Preserve callback semantics. "]
+REQUEST = {"inputs": {"repository_binding": "product-repo"}, "acceptance_criteria": CRITERIA}
+REVIEW = {
+    "state": "reviewed",
+    "fixed": False,
+    "task_request": REQUEST,
+    "patch_artifact_ids": ["patch"],
+    "review_constraints": CONSTRAINTS,
+    "idempotency_key": "retained-task-key",
+    "auto_rescan": True,
+}
+PENDING = {**REVIEW, "state": "task_pending", "task_id": "task"}
+VALIDATED = {
+    **PENDING,
+    "state": "awaiting_rescan",
+    "publication": {
+        "provider": "github",
+        "url": "https://github.com/example/app/pull/42",
+        "number": 42,
+        "head_revision": "a" * 40,
+        "branch": "repair",
+        "validation_status": "passed",
+    },
+}
+SCANNING = {**VALIDATED, "state": "rescan_pending", "candidate_run_id": "candidate-run", "candidate_run_state": "running"}
+VERIFIED = {**SCANNING, "state": "verified_in_revision", "fixed": True, "candidate_result_id": "candidate-result", "verified_revision": "a" * 40}
+
+
+class Client:
+    def __init__(self, statuses=None, prepared=None):
+        self.calls = []
+        self.statuses = list(statuses or [PENDING])
+        self.prepared = prepared or REVIEW
+
+    def request(self, method, path, body=None, **kwargs):
+        self.calls.append((method, path, body, kwargs))
+        if path.endswith("/context"):
+            return {
+                "repository_alias": "product-repo",
+                "acceptance_criteria": CRITERIA,
+                "review_constraints": CONSTRAINTS,
+                "patch_artifact_ids": ["patch", "second"],
+            }
+        if path.endswith("/status"):
+            return self.statuses.pop(0) if len(self.statuses) > 1 else self.statuses[0]
+        if path.endswith("/prepare"):
+            return self.prepared
+        if path == "/v1/tasks":
+            return {"task_id": "task"}
+        if path.endswith("/verify"):
+            return PENDING
+        if path.endswith("/rescan-plan"):
+            return VALIDATED
+        if path.endswith("/rescan-start"):
+            return SCANNING
+        raise AssertionError((method, path, body))
+
+
+def run(client, verb, *flags):
+    args = service.parser().parse_args(["remediation", verb, *SCOPE, *flags])
+    return service.execute(args, client)
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    now = [0.0]
+    monkeypatch.setattr(service.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(service.time, "sleep", lambda seconds: now.__setitem__(0, now[0] + seconds))
+    return now
+
+
+def test_start_without_json_uses_saved_policy_and_verifies_one_rescan(clock):
+    client = Client([VALIDATED, SCANNING, VERIFIED])
+    result = run(client, "start", "--include-patch", "second")
+    assert result["status"] == "ok"
+    assert result["detail"]["fixed"] is True
+    assert result["detail"]["publication"]["url"] == "https://github.com/example/app/pull/42"
+    assert [path.rsplit("/", 1)[-1] for _, path, _, _ in client.calls] == [
+        "context",
+        "prepare",
+        "tasks",
+        "verify",
+        "status",
+        "rescan-plan",
+        "rescan-start",
+        "status",
+        "status",
+    ]
+    assert client.calls[1][2] == {
+        "repository_alias": "product-repo",
+        "acceptance_criteria": CRITERIA,
+        "review_constraints": CONSTRAINTS,
+        "patch_artifact_ids": ["patch", "second"],
+        "auto_rescan": True,
+    }
+    assert client.calls[2][2] == REQUEST
+    assert client.calls[2][3]["extra_headers"] == {"Idempotency-Key": "retained-task-key"}
+    assert [body for _, path, body, _ in client.calls if path.endswith("/rescan-start")] == [{}]
+
+
+def test_status_and_wait_do_not_advance_a_previously_authorized_scan(clock):
+    client = Client([VALIDATED])
+    assert run(client, "status")["detail"] == VALIDATED
+    assert run(client, "wait", "--wait-seconds", "2", "--poll-seconds", "1")["status"] == "pending"
+    assert all(method == "GET" and path == BASE + "/status" for method, path, _, _ in client.calls)
+
+
+def test_resume_reuses_existing_task_and_exact_constraints(clock):
+    client = Client([VALIDATED, VERIFIED], prepared=VALIDATED)
+    result = run(client, "resume")
+    assert result["status"] == "ok"
+    assert not any(path == "/v1/tasks" for _, path, _, _ in client.calls)
+    assert client.calls[1][2] == {
+        "repository_alias": "product-repo",
+        "acceptance_criteria": CRITERIA,
+        "review_constraints": CONSTRAINTS,
+        "patch_artifact_ids": ["patch"],
+        "auto_rescan": True,
+    }
+    assert sum(path.endswith("/rescan-start") for _, path, _, _ in client.calls) == 1
+
+
+@pytest.mark.parametrize("state,expected", [("outcome_unknown", "unknown"), ("failed", "failed"), ("blocked", "failed"), ("partial", "failed")])
+def test_unknown_or_failed_candidate_never_resubmits(state, expected, clock):
+    saved = {**SCANNING, "candidate_run_state": state}
+    client = Client([saved])
+    result = run(client, "resume")
+    assert result["status"] == expected
+    assert result["detail"]["fixed"] is False
+    assert [(method, path) for method, path, _, _ in client.calls] == [("GET", BASE + "/status")]
+
+
+def test_wait_does_not_claim_fixed_when_findings_remain(clock):
+    client = Client([{**SCANNING, "state": "findings_remain", "candidate_run_state": "succeeded"}])
+    result = run(client, "wait", "--wait-seconds", "10")
+    assert result["status"] == "failed"
+    assert result["detail"]["fixed"] is False
+
+
+def test_start_detached_retains_original_task_key():
+    client = Client()
+    result = run(client, "start", "--wait-seconds", "0")
+    assert result["status"] == "accepted"
+    run(client, "start", "--wait-seconds", "0")
+    tasks = [call for call in client.calls if call[1] == "/v1/tasks"]
+    assert len(tasks) == 2
+    assert tasks[0] == tasks[1]
+    assert not any(path.endswith("/rescan-start") for _, path, _, _ in client.calls)
+
+
+def test_mutation_preflight_precedes_saved_settings_or_any_write(monkeypatch):
+    client = Client()
+    client.last_etag = None
+
+    def denied(*args, **kwargs):
+        assert args == ("service.mutate",)
+        assert kwargs["require_known"]
+        raise service.common.CliError("Mutation unavailable", "capability_unavailable", 5)
+
+    monkeypatch.setattr(service.common, "ensure_can_mutate", denied)
+    with pytest.raises(service.common.CliError, match="Mutation unavailable"):
+        run(client, "start")
+    assert client.calls == []
+
+
+def test_invalid_wait_rejected_before_start():
+    client = Client()
+    with pytest.raises(service.common.CliError, match="Wait must"):
+        run(client, "start", "--wait-seconds", "3601")
+    assert client.calls == []
+
+
+def test_success_without_candidate_identity_stops_instead_of_repeating_admission(clock):
+    class UncertainClient(Client):
+        def request(self, method, path, body=None, **kwargs):
+            result = super().request(method, path, body, **kwargs)
+            return VALIDATED if path.endswith("/rescan-start") else result
+
+    client = UncertainClient([VALIDATED])
+    with pytest.raises(service.common.CliError, match="admission was not confirmed"):
+        run(client, "start")
+    assert sum(path.endswith("/rescan-start") for _, path, _, _ in client.calls) == 1
+
+
+def test_normal_display_shows_pr_and_verification_without_patch_payload():
+    display = service.remediation_display(VERIFIED)
+    assert display["progress"] == "Fix verified by a complete scan"
+    assert display["pull_request"] == "https://github.com/example/app/pull/42"
+    assert display["validation"] == "passed"
+    assert display["candidate_result_id"] == "candidate-result"
+    assert "task_request" not in display
+
+
+def test_expired_provider_readiness_is_refreshed_before_one_scan(clock):
+    preparing = {
+        **VALIDATED,
+        "state": "rescan_preparing",
+        "rescan_readiness": {"operation_id": "provider-check", "state": "running", "binding_id": "binding", "binding_generation": 2},
+    }
+
+    class ReadinessClient(Client):
+        starts = 0
+
+        def request(self, method, path, body=None, **kwargs):
+            result = super().request(method, path, body, **kwargs)
+            if path.endswith("/rescan-start"):
+                self.starts += 1
+                return preparing if self.starts == 1 else result
+            return result
+
+    client = ReadinessClient([VALIDATED, preparing, VERIFIED])
+    assert run(client, "start")["status"] == "ok"
+    assert client.starts == 2
+    assert service.remediation_display(preparing)["progress"] == "Checking provider readiness for the verification scan"
+
+
+@pytest.mark.parametrize("readiness", [{}, {"operation_id": "check", "state": "outcome_unknown"}, {"state": "running"}])
+def test_unproven_or_unknown_readiness_cannot_repeat_scan_start(readiness, clock):
+    class UnprovenClient(Client):
+        def request(self, method, path, body=None, **kwargs):
+            result = super().request(method, path, body, **kwargs)
+            return {**VALIDATED, "state": "rescan_preparing", "rescan_readiness": readiness} if path.endswith("/rescan-start") else result
+
+    client = UnprovenClient([VALIDATED])
+    with pytest.raises(service.common.CliError, match="admission was not confirmed"):
+        run(client, "start")
+    assert sum(path.endswith("/rescan-start") for _, path, _, _ in client.calls) == 1

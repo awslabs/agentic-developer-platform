@@ -109,6 +109,36 @@ class AtomicAdmissionTests(unittest.IsolatedAsyncioTestCase):
                 await persist_admission(session, run, receipt, work)
         self.assertEqual(await self.counts(), [0, 0, 0])
 
+    async def test_host_fence_rejects_after_capture_before_dispatch(self):
+        from unittest.mock import AsyncMock
+
+        inputs, verified = self.submission()
+        captured = []
+
+        class Capturer:
+            async def pin_source(self, product_id, project_id, request, *, idempotency_key):
+                captured.append(request)
+                artifact = {"artifact_id": "snapshot-example", "version": "1", "sha256": "a" * 64,
+                            "media_type": "application/json", "bytes": 10}
+                return {"snapshot_id": "snapshot-example", "source_ref": request["source_ref"],
+                        "content": artifact, "file_manifest": artifact, "file_count": 1,
+                        "exclusions": request["exclusions"], "expires_at": request["retain_until"]}
+
+        async def revoked(session, run):
+            self.assertEqual(len(captured), 1)
+            self.assertEqual(len(run.admission["source_snapshots"]), 1)
+            self.assertEqual(await session.scalar(select(func.count()).select_from(Run)), 0)
+            raise HTTPException(409, detail={"code": "security_admission_authority_changed"})
+
+        publish = AsyncMock()
+        async with self.sessions() as session:
+            with self.assertRaises(HTTPException) as rejected:
+                await submit_and_dispatch(session, self.sessions, Capturer(), publish, inputs, verified,
+                                          "host-fence-rejected-0001", now=self.now, admission_guard=revoked)
+        self.assertEqual(rejected.exception.detail["code"], "security_admission_authority_changed")
+        self.assertEqual(await self.counts(), [0, 0, 0])
+        publish.assert_not_awaited()
+
     def submission(self):
         source = {"tenant_id": "tenant-a", "project_id": "project-a", "source_connection_id": "connection-a",
                   "record_type": "document", "record_id": "source-a", "record_revision": "revision-1"}

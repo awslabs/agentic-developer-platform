@@ -4,7 +4,8 @@ import SecurityContinuumResults from '@/pages/products/services/SecurityContinuu
 import type { SecurityResult } from '@/services/l5Services';
 
 const api = vi.hoisted(() => ({ prepareContinuumRemediation: vi.fn(), startContinuumRemediationTask: vi.fn(),
-  verifyContinuumRemediation: vi.fn(), uploadContinuumPatchArtifacts: vi.fn() }));
+  verifyContinuumRemediation: vi.fn(), uploadContinuumPatchArtifacts: vi.fn(), getContinuumRemediationContext: vi.fn(),
+  getContinuumRemediationStatus: vi.fn(), planContinuumRemediationRescan: vi.fn(), startContinuumRemediationRescan: vi.fn() }));
 vi.mock('@/services/l5Services', () => api);
 const result = { result_id:'result', continuum:{ remediation_state:'proposed', fixed:false, artifacts:[
   {artifactId:'patch',artifactType:'PATCH',issue_id:'one',body:{patch:{patch:'first diff'}}},
@@ -14,30 +15,36 @@ const receipt = {state:'reviewed',fixed:false,idempotency_key:'key',patch_artifa
   task_request:{inputs:{repository_binding:'repo'},acceptance_criteria:['regression passes']}};
 beforeEach(() => {
   vi.resetAllMocks();
-  api.verifyContinuumRemediation.mockRejectedValue(new Error('not prepared'));
+  api.getContinuumRemediationStatus.mockRejectedValue({status:404});
+  api.getContinuumRemediationContext.mockResolvedValue({repository_alias:'repo',repository:{repository:'example/app'},
+    acceptance_criteria:['regression passes'],review_constraints:[],patch_artifact_ids:['patch','second'],validation_checks:[]});
   api.prepareContinuumRemediation.mockResolvedValue(receipt);
   api.uploadContinuumPatchArtifacts.mockImplementation(async (_p, _j, _r, _a, saved) => saved);
   api.startContinuumRemediationTask.mockResolvedValue({task_id:'task'});
+  api.verifyContinuumRemediation.mockResolvedValue({...receipt,task_id:'task',state:'task_pending',auto_rescan:true});
 });
-it('delivers selected same-scan patches in one retained Task request', async () => {
+it('delivers selected same-scan patches with saved repository policy in one retained Task', async () => {
   render(<SecurityContinuumResults productId="product" projectId="project" result={result} />);
   const patch = within(screen.getAllByRole('article')[0]);
+  await waitFor(() => expect(patch.getByRole('button', {name:'Repair and verify'})).toBeEnabled());
   fireEvent.click(patch.getByRole('checkbox', {name:'Include patch second for issue two'}));
-  fireEvent.change(patch.getByLabelText('Enrolled repository alias'), {target:{value:'repo'}});
-  fireEvent.change(patch.getByLabelText('Approved acceptance criteria (one per line)'), {target:{value:'regression passes'}});
-  fireEvent.click(patch.getByRole('button', {name:'Review accepted — start validated delivery'}));
+  fireEvent.click(patch.getByRole('button', {name:'Repair and verify'}));
   await waitFor(() => expect(api.startContinuumRemediationTask).toHaveBeenCalledWith(receipt));
-  expect(api.prepareContinuumRemediation).toHaveBeenCalledWith('product','project','result','patch','repo',['regression passes'],undefined,['patch','second'],undefined);
+  expect(api.prepareContinuumRemediation).toHaveBeenCalledWith('product','project','result','patch','repo',['regression passes'],undefined,['patch','second'],[],true);
   expect(api.startContinuumRemediationTask).toHaveBeenCalledTimes(1);
+  expect(screen.queryByLabelText('Enrolled repository alias')).not.toBeInTheDocument();
+  expect(screen.queryByLabelText('Rescan result ID')).not.toBeInTheDocument();
 });
-it('restores and locks the persisted selection after reload', async () => {
-  api.verifyContinuumRemediation.mockImplementation(async (_p, _j, _r, artifact) => {
+it('restores and locks the persisted selection after reload using a status read', async () => {
+  api.getContinuumRemediationStatus.mockImplementation(async (_p, _j, _r, artifact) => {
     if (artifact === 'patch') return receipt;
-    throw new Error('not prepared');
+    throw {status:404};
   });
   render(<SecurityContinuumResults productId="product" projectId="project" result={result} />);
   const patch = within(screen.getAllByRole('article')[0]);
   await waitFor(() => expect(patch.getByRole('checkbox', {name:'Include patch second for issue two'})).toBeChecked());
   expect(patch.getByRole('checkbox')).toBeDisabled();
-  expect(patch.getByLabelText('Enrolled repository alias')).toHaveValue('repo');
+  expect(api.prepareContinuumRemediation).not.toHaveBeenCalled();
+  expect(api.verifyContinuumRemediation).not.toHaveBeenCalled();
+  expect(api.startContinuumRemediationRescan).not.toHaveBeenCalled();
 });

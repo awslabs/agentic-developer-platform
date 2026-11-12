@@ -1979,6 +1979,11 @@ class GatewayConfigurationBackend:
             raise HTTPException(409, detail={"code": "budget_exhausted"})
         return None
 
+    async def final_security_admission(self, session, run):
+        from src.auth.l5_security_admission import require_current_security_admission
+
+        await require_current_security_admission(session, run)
+
     async def submit(self, product_id, project_id, service_id, run_input, idempotency_key, *, replay_only=False):
         if replay_only:
             existing = await self.db.get(
@@ -2048,6 +2053,7 @@ class GatewayConfigurationBackend:
             idempotency_key,
             budget_guard=self._require_devops_budget,
             verification_reader=reader,
+            **({"admission_guard": self.final_security_admission} if service_id == "security" else {}),
             **({"replay_only": True} if replay_only else {}),
         )
 
@@ -2184,6 +2190,11 @@ class GatewayConfigurationBackend:
         if run not in await self.run_source_rights(project_id, [run]):
             raise HTTPException(404, detail={"code": "not_found"})
         return run
+
+    async def security_remediation_rescan(self, product_id, project_id, result_id, artifact_id):
+        from src.l5_security_remediation_rescan import start
+
+        return await start(self, product_id, project_id, result_id, artifact_id)
 
     async def wa_native_observations(self, product_id, project_id, run_id):
         from src.l5_backend_well_architected import WellArchitectedService
@@ -2355,6 +2366,14 @@ class GatewayConfigurationBackend:
 
             return await task_observation(self.actor, run, task_id, request, db=self.db)
 
+        async def security_remediation_defaults(run):
+            from src.l5_security_remediation import remediation_defaults
+
+            return await remediation_defaults(self.actor, run, db=self.db)
+
+        async def security_remediation_run(run_id):
+            return await self.get_run(product_id, project_id, "security", run_id)
+
         return ResultStore(
             self.db,
             runs,
@@ -2364,6 +2383,8 @@ class GatewayConfigurationBackend:
             contribution_authority=self.contribution_authority if service_id in {"devops", "finops", "transform"} else None,
             service_id=service_id,
             security_remediation_task=security_remediation_task if service_id == "security" else None,
+            security_remediation_defaults=security_remediation_defaults if service_id == "security" else None,
+            security_remediation_run=security_remediation_run if service_id == "security" else None,
             wa_source_authority=wa_source_authority if service_id == "well_architected" else None,
             wa_context_client=consumers.get("product-context"),
             wa_insights_client=consumers.get("engineering-insights"),
@@ -2417,6 +2438,7 @@ class GatewayConfigurationBackend:
             idempotency_key,
             budget_guard=self._require_devops_budget,
             verification_reader=self.admission_reader(verified, original.input),
+            **({"admission_guard": self.final_security_admission} if service_id == "security" else {}),
         )
 
     async def _authorize_product_scope(self, product_id: str, project_id: str) -> None:

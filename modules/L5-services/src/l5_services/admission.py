@@ -40,11 +40,15 @@ FINOPS_AUTHORITY_FIELDS = frozenset({
 })
 
 
-async def persist_admission(session: AsyncSession, run: Run, receipt: RunReceipt, work: Work) -> None:
+async def persist_admission(session: AsyncSession, run: Run, receipt: RunReceipt, work: Work, *, admission_guard=None) -> None:
     if not (run.tenant_id == receipt.tenant_id == work.tenant_id
             and run.run_id == receipt.run_id == work.run_id):
         raise ValueError("run, receipt and work must describe the same scoped admission")
     try:
+        # Host authority must lock its Product scope before our Configuration
+        # lock, and retain those locks until this atomic admission commits.
+        if admission_guard is not None:
+            await admission_guard(session, run)
         if run.service_id == "security" and run.input.get("capability") == "vulnerability_remediation":
             from l5_services.continuum_admission import require_continuum_admission
 
@@ -313,7 +317,7 @@ def _validate_target(run_input, verified):
 async def admit_run(
     session: AsyncSession, source_client, run_input: dict, verified: dict, idempotency_key: str,
     *, now: datetime | None = None, retry_of: str | None = None, reason: str | None = None,
-    budget_guard=None, verification_reader=None, replay_only=False,
+    budget_guard=None, verification_reader=None, replay_only=False, admission_guard=None,
 ) -> Run:
     """Admit a request after the caller has verified scope, binding and delegation."""
     verification_clock = None if now is not None else lambda: datetime.now(UTC)
@@ -580,7 +584,7 @@ async def admit_run(
         if original.input != run_input:
             raise HTTPException(409, detail={"code": "stale_revision"})
     try:
-        await persist_admission(session, run, receipt, work)
+        await persist_admission(session, run, receipt, work, admission_guard=admission_guard)
     except IntegrityError:
         previous = await replay()
         if previous is None:
@@ -591,7 +595,7 @@ async def admit_run(
 
 async def retry_and_dispatch(
     session, sessions, source_client, publish, verified, run_id, reason, idempotency_key, *, now=None,
-    budget_guard=None, verification_reader=None,
+    budget_guard=None, verification_reader=None, admission_guard=None,
 ):
     scope = verified["scope"]
     store = RunStore(session, scope["tenant_id"], scope["product_id"], scope["project_id"],
@@ -599,7 +603,7 @@ async def retry_and_dispatch(
     original = await store.owned(run_id)
     await submit_and_dispatch(session, sessions, source_client, publish, original.input, verified,
                               idempotency_key, now=now, retry_of=run_id, reason=reason,
-                              budget_guard=budget_guard, verification_reader=verification_reader)
+                              budget_guard=budget_guard, verification_reader=verification_reader, admission_guard=admission_guard)
     receipt = await session.get(RunReceipt, store.receipt_key("retry", idempotency_key))
     return receipt.response
 
@@ -643,12 +647,12 @@ async def submit_and_dispatch(
     session: AsyncSession, sessions, source_client, publish, run_input: dict, verified: dict,
     idempotency_key: str, *, now: datetime | None = None,
     retry_of: str | None = None, reason: str | None = None, budget_guard=None, verification_reader=None,
-    replay_only=False,
+    replay_only=False, admission_guard=None,
 ) -> Run:
     """Attempt immediate publication only after a durable admission or replay."""
     run = await admit_run(session, source_client, run_input, verified, idempotency_key, now=now,
                           retry_of=retry_of, reason=reason, budget_guard=budget_guard,
-                          verification_reader=verification_reader, replay_only=replay_only)
+                          verification_reader=verification_reader, replay_only=replay_only, admission_guard=admission_guard)
     if replay_only:
         return run
     try:

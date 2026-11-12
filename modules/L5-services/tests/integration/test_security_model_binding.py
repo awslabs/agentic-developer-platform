@@ -220,6 +220,38 @@ async def test_explicit_selection_requires_exact_scoped_native_revision():
 
 
 @pytest.mark.asyncio
+async def test_existing_expired_model_and_continuum_refresh_use_only_readback():
+    from l5_services.security_registration import current_continuum
+    native, identity, reference, binding = setup()
+    selected = {**reference, "record_type":"threat_model", "record_id":"existing-model"}
+    native.models["existing-model"] = {"threatModelId":"existing-model", "agentSpaceId":"space-one",
+        "title":"adp-operation-one-threat-model", "description":"ADP setup " + "a" * 64,
+        "serviceRole":ROLE, "createdAt":NOW}
+    native.models["other-model"] = {**native.models["existing-model"], "threatModelId":"other-model"}
+    expired = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
+    selection = {"integration":"selected"}
+    binding.readiness = [
+        {"kind":"code_review_source_registration", "observed_at":expired,
+         "registration":{"service_role":ROLE,"bucket":"example-source-staging"}},
+        {"kind":"threat_model", "native_model_ref":selected, "observed_at":expired},
+        {"kind":"continuum_integration", "selection":selection, "observed_at":expired}]
+    assert current_model(binding) is None and current_continuum(binding, {"continuum":selection}) is None
+    async def continuum():
+        return {"kind":"continuum_integration","selection":selection,"observed_at":datetime.now(UTC).isoformat()}
+    def forbidden(**_):
+        pytest.fail("Refreshing existing remediation readiness cannot create a native model or artifact")
+    native.create_threat_model = forbidden
+    native.add_artifact = forbidden
+    observed = await SecurityBindingAdapter(native, identity, continuum_readback=continuum).read(
+        reference, identity, binding=binding, selected_model=selected)
+    binding.readiness = observed["readiness"]
+    assert current_registration(binding) == {"service_role":ROLE,"bucket":"example-source-staging"}
+    assert current_model(binding) == selected
+    assert current_continuum(binding, {"continuum":selection}) == selection
+    assert not native.creates
+
+
+@pytest.mark.asyncio
 async def test_model_creation_requires_real_document_and_preserves_definitive_error():
     from botocore.exceptions import ClientError
 

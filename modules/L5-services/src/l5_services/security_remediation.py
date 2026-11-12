@@ -6,6 +6,7 @@ policy. This module returns a durable request/key; it grants no Task permission.
 
 import json
 import re
+from copy import deepcopy
 from hashlib import sha256
 from uuid import NAMESPACE_URL, uuid5
 
@@ -16,6 +17,11 @@ from l5_services.models.security_remediation import SecurityRemediation
 from l5_services.continuum_source_paths import ContinuumSourcePaths
 from l5_services.source_manifest import SourceIntegrityError
 from l5_services.continuum_review_context import encoded, review_constraints, review_context
+
+
+def public_receipt(receipt):
+    """Keep internal configuration/CAS journal details off the client boundary."""
+    return deepcopy({key: value for key, value in receipt.items() if key != "rescan_workflow"})
 
 
 async def selection(store, result_id, artifact_id):
@@ -33,11 +39,12 @@ async def selection(store, result_id, artifact_id):
 
 async def prepare(store, result_id, artifact_id, body):
     result, run, artifact = await selection(store, result_id, artifact_id)
-    if (set(body) - {"repository_alias", "acceptance_criteria", "artifact_ids", "patch_artifact_ids", "review_constraints"}
+    if (set(body) - {"repository_alias", "acceptance_criteria", "artifact_ids", "patch_artifact_ids", "review_constraints", "auto_rescan"}
             or not {"repository_alias", "acceptance_criteria"}.issubset(body)
             or not isinstance(body["repository_alias"], str) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", body["repository_alias"])
             or not isinstance(body["acceptance_criteria"], list) or not 1 <= len(body["acceptance_criteria"]) <= 10
-            or any(not isinstance(item, str) or not 1 <= len(item.strip()) <= 1000 for item in body["acceptance_criteria"])):
+            or any(not isinstance(item, str) or not 1 <= len(item.strip()) <= 1000 for item in body["acceptance_criteria"])
+            or "auto_rescan" in body and type(body["auto_rescan"]) is not bool):
         raise HTTPException(422, detail={"code": "validation_error"})
     constraints = review_constraints(body)
     selected_ids = body.get("patch_artifact_ids", [artifact_id])
@@ -155,20 +162,27 @@ async def prepare(store, result_id, artifact_id, body):
         saved_request = {key: value for key, value in prior.receipt["task_request"].items() if key != "artifact_ids"}
         if saved_request != request or prior.actor_id != store.actor_id:
             raise HTTPException(409, detail={"code": "remediation_already_prepared"})
+        updated = deepcopy(prior.receipt)
+        if "auto_rescan" in body:
+            if prior.receipt.get("auto_rescan") is True and body["auto_rescan"] is not True:
+                raise HTTPException(409, detail={"code": "remediation_rescan_intent_changed"})
+            updated["auto_rescan"] = body["auto_rescan"]
         if artifact_ids is not None:
             existing_ids = prior.receipt["task_request"].get("artifact_ids")
             if existing_ids is not None and existing_ids != artifact_ids:
                 raise HTTPException(409, detail={"code": "remediation_artifacts_changed"})
             if existing_ids is None:
-                prior.receipt = {**prior.receipt, "state": "reviewed", "task_request": {**request, "artifact_ids": artifact_ids}}
-                prior.updated_at = store.clock()
-                await store.session.commit()
-        return prior.receipt
+                updated.update(state="reviewed", task_request={**request, "artifact_ids": artifact_ids})
+        if updated != prior.receipt:
+            prior.receipt, prior.updated_at = updated, store.clock()
+            await store.session.commit()
+        return public_receipt(prior.receipt)
     if artifact_ids is not None:
         request["artifact_ids"] = artifact_ids
         state = "reviewed"
     receipt = {"state": state, "task_request": request,
                "idempotency_key": str(uuid5(NAMESPACE_URL, ":".join(key))), "fixed": False,
+               **({"auto_rescan": body["auto_rescan"]} if "auto_rescan" in body else {}),
                **({"review_constraints": constraints} if context is not None else {}),
                **({"patch_artifact_ids": sorted(selected_ids)} if multiple else {}),
                **({"patch_upload": patch_upload} if patch_upload else {})}
@@ -179,15 +193,19 @@ async def prepare(store, result_id, artifact_id, body):
     except IntegrityError:
         await store.session.rollback()
         return await prepare(store, result_id, artifact_id, body)
-    return receipt
+    return public_receipt(receipt)
 
 
-async def inspect(store, result_id, artifact_id, *, task_id=None, candidate_result_id=None):
+async def inspect(store, result_id, artifact_id, *, task_id=None, candidate_result_id=None,
+                  candidate_run_id=None, refresh=False, persist=True):
     _, run, _ = await selection(store, result_id, artifact_id)
-    row = await store.session.get(SecurityRemediation, (run.tenant_id, result_id, artifact_id), with_for_update=True)
+    row = await store.session.get(SecurityRemediation, (run.tenant_id, result_id, artifact_id),
+                                  with_for_update=persist, populate_existing=True)
     if row is None or row.actor_id != store.actor_id:
         raise HTTPException(404, detail={"code": "not_found"})
-    receipt = dict(row.receipt)
+    receipt = deepcopy(row.receipt)
+    if task_id is None and (refresh or candidate_result_id or candidate_run_id):
+        task_id = receipt.get("task_id")
     if task_id is not None:
         if receipt["state"] in {"awaiting_artifacts", "delivery_limit_exceeded"}:
             raise HTTPException(409, detail={"code": "remediation_artifacts_required"})
@@ -201,8 +219,29 @@ async def inspect(store, result_id, artifact_id, *, task_id=None, candidate_resu
         receipt.update(task_id=task_id, task_observation=observed,
                        state="verified_in_revision" if retained_verification else "awaiting_rescan" if observed.get("validated_commit") else "task_pending",
                        fixed=retained_verification)
-    elif receipt.get("task_id") and candidate_result_id:
-        return await inspect(store, result_id, artifact_id, task_id=receipt["task_id"], candidate_result_id=candidate_result_id)
+        if observed.get("publication"):
+            receipt["publication"] = observed["publication"]
+    if candidate_run_id is not None and receipt.get("candidate_run_id", candidate_run_id) != candidate_run_id:
+        raise HTTPException(409, detail={"code": "remediation_rescan_changed"})
+    candidate_run_id = candidate_run_id or (receipt.get("candidate_run_id") if refresh else None)
+    if candidate_run_id:
+        candidate_run = await candidate_run_readback(store, run, receipt, candidate_run_id)
+        receipt.update(candidate_run_id=candidate_run_id, candidate_run_state=candidate_run.state)
+        if candidate_run.state == "succeeded":
+            from sqlalchemy import select
+            from l5_services.models.evidence import AssessmentResult
+
+            ids = (await store.session.scalars(select(AssessmentResult.result_id).where(
+                AssessmentResult.tenant_id == run.tenant_id,
+                AssessmentResult.run_id == candidate_run_id,
+            ).limit(2))).all()
+            if len(ids) != 1:
+                raise HTTPException(409, detail={"code": "remediation_rescan_result_unavailable"})
+            if candidate_result_id is not None and candidate_result_id != ids[0]:
+                raise HTTPException(409, detail={"code": "remediation_rescan_changed"})
+            candidate_result_id = ids[0]
+        elif receipt.get("fixed") is not True:
+            receipt["state"] = "rescan_pending"
     if candidate_result_id:
         observed = receipt.get("task_observation") or {}
         commit = observed.get("validated_commit")
@@ -210,6 +249,8 @@ async def inspect(store, result_id, artifact_id, *, task_id=None, candidate_resu
             raise HTTPException(409, detail={"code": "validated_remediation_commit_required"})
         candidate = await store.get(candidate_result_id)
         candidate_run = store.runs[candidate["run_id"]]
+        if receipt.get("candidate_run_id") and candidate_run.run_id != receipt["candidate_run_id"]:
+            raise HTTPException(409, detail={"code": "remediation_rescan_changed"})
         expected_source = {**run.input["sources"][0], "record_revision": commit}
         if (candidate_run.input.get("capability") != "vulnerability_remediation"
                 or candidate_run.input.get("sources") != [expected_source]
@@ -221,8 +262,10 @@ async def inspect(store, result_id, artifact_id, *, task_id=None, candidate_resu
                        for field in ("account_id", "role_arn", "region"))
                 or candidate_run.admission.get("continuum") != run.admission.get("continuum")
                 or candidate_run.manifest.get("sources") != [expected_source]
-                or (candidate_run.tenant_id, candidate_run.product_id, candidate_run.project_id)
-                != (run.tenant_id, run.product_id, run.project_id)
+                or not same_file_scope(run, candidate_run)
+                or candidate_run.admission.get("scope", {}).get("owner_id") != store.actor_id
+                or (candidate_run.tenant_id, candidate_run.product_id, candidate_run.project_id, candidate_run.service_id)
+                != (run.tenant_id, run.product_id, run.project_id, "security")
                 or candidate_run.native_job_ref == run.native_job_ref):
             raise HTTPException(409, detail={"code": "remediation_rescan_scope_mismatch"})
         # Native IDs are allocated per scan; absence of an old ID proves nothing.
@@ -234,6 +277,125 @@ async def inspect(store, result_id, artifact_id, *, task_id=None, candidate_resu
                        verified_revision=commit if clean else None,
                        rescan_native_ref=candidate_run.native_job_ref, fixed=clean,
                        deployment_verified=False, merge_verified=False)
-    row.receipt, row.updated_at = receipt, store.clock()
+    readiness = (receipt.get("rescan_workflow") or {}).get("readiness_operation")
+    if readiness:
+        receipt["rescan_readiness"] = await readiness_observation(store, run, readiness)
+        if not receipt.get("candidate_run_id") and receipt.get("state") == "awaiting_rescan":
+            receipt["state"] = "rescan_preparing"
+    if persist:
+        row.receipt, row.updated_at = receipt, store.clock()
+        await store.session.commit()
+    return public_receipt(receipt)
+
+
+async def readiness_observation(store, run, saved):
+    """Read the exact ordinary binding operation without renewing any consent."""
+    from l5_services.api.bindings import _intent_hash
+    from l5_services.models.setup import BindingOperation, SetupIntent
+
+    key = (run.tenant_id, saved.get("operation_id"))
+    intent = await store.session.get(SetupIntent, key, populate_existing=True)
+    operation = await store.session.get(BindingOperation, key, populate_existing=True)
+    if (intent is None or operation is None
+            or (intent.product_id, intent.project_id, intent.service_id, intent.actor_id, intent.configuration_id)
+            != (run.product_id, run.project_id, "security", store.actor_id, run.configuration_id)
+            or intent.request.get("action") != "check" or operation.action != "check"
+            or intent.intent_hash != _intent_hash(intent)
+            or intent.request.get("binding_id") != run.binding_id
+            or operation.binding_id != run.binding_id or saved.get("binding_id") != run.binding_id
+            or intent.binding_generation != saved.get("binding_generation")):
+        raise HTTPException(409, detail={"code": "remediation_readiness_operation_changed"})
+    return {"operation_id": operation.operation_id, "state": operation.state,
+            "binding_id": operation.binding_id, "binding_generation": intent.binding_generation}
+
+
+def same_file_scope(original, candidate):
+    """A clean scan cannot prove a fix by dropping a previously selected file."""
+    try:
+        before = ContinuumSourcePaths(original)
+        after = ContinuumSourcePaths(candidate)
+        return bool(before.files) and before.files == after.files and all(
+            entry["source_ref"] == run.input["sources"][0]
+            for run in (original, candidate) for entry in run.manifest["files"]
+        )
+    except (SourceIntegrityError, KeyError, TypeError, ValueError):
+        return False
+
+
+async def candidate_run_readback(store, original, receipt, run_id):
+    if not isinstance(run_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,255}", run_id):
+        raise HTTPException(422, detail={"code": "validation_error"})
+    reader = getattr(store, "security_remediation_run", None)
+    candidate = await reader(run_id) if callable(reader) else store.runs.get(run_id)
+    commit = (receipt.get("task_observation") or {}).get("validated_commit")
+    expected = {**original.input["sources"][0], "record_revision": commit}
+    if (candidate is None or not commit or commit == original.input["sources"][0]["record_revision"]
+            or candidate.run_id == original.run_id
+            or (candidate.tenant_id, candidate.product_id, candidate.project_id, candidate.service_id)
+            != (original.tenant_id, original.product_id, original.project_id, "security")
+            or candidate.input.get("capability") != "vulnerability_remediation"
+            or candidate.input.get("sources") != [expected]
+            or candidate.admission.get("scope", {}).get("owner_id") != store.actor_id
+            or candidate.admission.get("exclusions") != original.admission.get("exclusions")
+            or candidate.admission.get("continuum") != original.admission.get("continuum")
+            or any(candidate.admission.get("provider_identity", {}).get(key) != original.admission.get("provider_identity", {}).get(key)
+                   for key in ("account_id", "role_arn", "region"))):
+        raise HTTPException(409, detail={"code": "remediation_rescan_scope_mismatch"})
+    store.runs[run_id] = candidate
+    return candidate
+
+
+async def context(store, result_id, artifact_id):
+    result, run, _ = await selection(store, result_id, artifact_id)
+    reader = getattr(store, "security_remediation_defaults", None)
+    if not callable(reader):
+        raise HTTPException(503, detail={"code": "remediation_policy_unavailable"})
+    defaults = await reader(run)
+    patches = [item for item in result["continuum"]["artifacts"]
+               if item.get("artifactType") in {"PATCH", "REMEDIATION_PROPOSAL"}]
+    # Prefer delivered PATCH over a proposal, without silently choosing between
+    # two different patches for one issue.
+    selected = {}
+    for patch in patches:
+        issue = patch.get("issue_id")
+        if issue in selected:
+            prior = selected[issue]
+            if prior["artifactType"] == patch["artifactType"]:
+                raise HTTPException(409, detail={"code": "remediation_patch_selection_ambiguous"})
+            if prior["artifactType"] == "PATCH":
+                continue
+        selected[issue] = patch
+    ids = sorted(item["artifactId"] for item in selected.values())
+    if artifact_id not in ids or not 1 <= len(ids) <= 20:
+        raise HTTPException(409, detail={"code": "remediation_patch_selection_ambiguous"})
+    return {**defaults, "patch_artifact_ids": ids, "source_ref": run.input["sources"][0]}
+
+
+async def rescan_plan(store, result_id, artifact_id):
+    _, run, _ = await selection(store, result_id, artifact_id)
+    row = await store.session.get(SecurityRemediation, (run.tenant_id, result_id, artifact_id),
+                                  with_for_update=True, populate_existing=True)
+    if row is None or row.actor_id != store.actor_id:
+        raise HTTPException(404, detail={"code": "not_found"})
+    # Keep the refreshed Task proof and frozen descriptor in one transaction.
+    # A rejected changed publication must not partly rewrite the old receipt.
+    receipt = await inspect(store, result_id, artifact_id, refresh=True, persist=False)
+    commit = (receipt.get("task_observation") or {}).get("validated_commit")
+    publication = receipt.get("publication")
+    if (not commit or commit == run.input["sources"][0]["record_revision"]
+            or not publication or publication.get("head_revision") != commit):
+        raise HTTPException(409, detail={"code": "validated_remediation_commit_required"})
+    plan = {
+        "schema_version": "1.0", "task_id": receipt["task_id"],
+        "source_run_id": run.run_id, "source_result_id": result_id, "artifact_id": artifact_id,
+        "source_ref": {**run.input["sources"][0], "record_revision": commit},
+        "binding_id": run.binding_id, "original_configuration_revision": run.configuration_revision,
+        "idempotency_key": str(uuid5(NAMESPACE_URL, f"continuum-rescan:{run.tenant_id}:{result_id}:{artifact_id}")),
+        "max_scans": 1, "publication": publication,
+    }
+    if row.receipt.get("rescan_plan", plan) != plan:
+        raise HTTPException(409, detail={"code": "remediation_rescan_changed"})
+    row.receipt = {**row.receipt, **receipt, "rescan_plan": plan}
+    row.updated_at = store.clock()
     await store.session.commit()
-    return receipt
+    return public_receipt(row.receipt)

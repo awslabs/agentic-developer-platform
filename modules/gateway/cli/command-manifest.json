@@ -13462,6 +13462,7 @@
       "operation": "service.mutate",
       "flags": [
         "--artifact-id",
+        "--include-patch",
         "--input",
         "--json",
         "--product",
@@ -13473,21 +13474,24 @@
       "request": {
         "kind": "http",
         "methods": [
+          "GET",
           "POST"
         ],
         "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/context",
           "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/prepare"
         ],
-        "schema": "Reviewed Continuum patch, Task attachment and exact published-revision verification"
+        "schema": "Saved Product repair settings and retained validated PR/rescan workflow"
       },
       "response": {
         "stream": "single-json",
-        "schema": "Retained remediation state; fixed requires validated Task and confirming rescan"
+        "schema": "Retained repair and PR/verification progress; fixed requires complete exact-revision rescan"
       },
       "required_capabilities": [
         "service.mutate"
       ],
       "tests": [
+        "tests/cli/test_continuum_workflow.py",
         "../L5-services/tests/security/test_continuum_delivery.py",
         "tests/cli/test_command_manifest.py"
       ]
@@ -13500,35 +13504,44 @@
       "operation": "service.mutate",
       "flags": [
         "--artifact-id",
+        "--include-patch",
         "--input",
         "--json",
+        "--poll-seconds",
         "--product",
         "--project",
         "--result-id",
-        "--service"
+        "--service",
+        "--wait-seconds"
       ],
       "arguments": [],
       "request": {
         "kind": "http",
         "methods": [
+          "GET",
           "POST"
         ],
         "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/context",
           "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/prepare",
           "/v1/task-artifacts",
           "/v1/tasks",
-          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/verify"
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/verify",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/status",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/rescan-plan",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/rescan-start"
         ],
-        "schema": "Reviewed Continuum patch, Task attachment and exact published-revision verification"
+        "schema": "Saved Product repair settings and retained validated PR/rescan workflow"
       },
       "response": {
         "stream": "single-json",
-        "schema": "Retained remediation state; fixed requires validated Task and confirming rescan"
+        "schema": "Retained repair and PR/verification progress; fixed requires complete exact-revision rescan"
       },
       "required_capabilities": [
         "service.mutate"
       ],
       "tests": [
+        "tests/cli/test_continuum_workflow.py",
         "../L5-services/tests/security/test_continuum_delivery.py",
         "tests/cli/test_command_manifest.py"
       ]
@@ -13557,16 +13570,180 @@
         "paths": [
           "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/verify"
         ],
-        "schema": "Reviewed Continuum patch, Task attachment and exact published-revision verification"
+        "schema": "Saved Product repair settings and retained validated PR/rescan workflow"
       },
       "response": {
         "stream": "single-json",
-        "schema": "Retained remediation state; fixed requires validated Task and confirming rescan"
+        "schema": "Retained repair and PR/verification progress; fixed requires complete exact-revision rescan"
       },
       "required_capabilities": [
         "service.mutate"
       ],
       "tests": [
+        "tests/cli/test_continuum_workflow.py",
+        "../L5-services/tests/security/test_continuum_delivery.py",
+        "tests/cli/test_command_manifest.py"
+      ]
+    },
+    {
+      "command": "adp service remediation context",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "service.read",
+      "flags": [
+        "--artifact-id",
+        "--json",
+        "--product",
+        "--project",
+        "--result-id",
+        "--service"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/context"
+        ],
+        "schema": "Saved Product repair settings and retained validated PR/rescan workflow"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Retained repair and PR/verification progress; fixed requires complete exact-revision rescan"
+      },
+      "required_capabilities": [
+        "service.read"
+      ],
+      "tests": [
+        "tests/cli/test_continuum_workflow.py",
+        "../L5-services/tests/security/test_continuum_delivery.py",
+        "tests/cli/test_command_manifest.py"
+      ]
+    },
+    {
+      "command": "adp service remediation status",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "service.read",
+      "flags": [
+        "--artifact-id",
+        "--json",
+        "--product",
+        "--project",
+        "--result-id",
+        "--service"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/status"
+        ],
+        "schema": "Saved Product repair settings and retained validated PR/rescan workflow"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Retained repair and PR/verification progress; fixed requires complete exact-revision rescan"
+      },
+      "required_capabilities": [
+        "service.read"
+      ],
+      "tests": [
+        "tests/cli/test_continuum_workflow.py",
+        "../L5-services/tests/security/test_continuum_delivery.py",
+        "tests/cli/test_command_manifest.py"
+      ]
+    },
+    {
+      "command": "adp service remediation resume",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "service.mutate",
+      "flags": [
+        "--artifact-id",
+        "--json",
+        "--poll-seconds",
+        "--product",
+        "--project",
+        "--result-id",
+        "--service",
+        "--wait-seconds"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET",
+          "POST"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/status",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/prepare",
+          "/v1/task-artifacts",
+          "/v1/tasks",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/verify",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/rescan-plan",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/rescan-start"
+        ],
+        "schema": "Saved Product repair settings and retained validated PR/rescan workflow"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Retained repair and PR/verification progress; fixed requires complete exact-revision rescan"
+      },
+      "required_capabilities": [
+        "service.mutate"
+      ],
+      "tests": [
+        "tests/cli/test_continuum_workflow.py",
+        "../L5-services/tests/security/test_continuum_delivery.py",
+        "tests/cli/test_command_manifest.py"
+      ]
+    },
+    {
+      "command": "adp service remediation wait",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "service.read",
+      "flags": [
+        "--artifact-id",
+        "--json",
+        "--poll-seconds",
+        "--product",
+        "--project",
+        "--result-id",
+        "--service",
+        "--wait-seconds"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/status"
+        ],
+        "schema": "Saved Product repair settings and retained validated PR/rescan workflow"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Retained repair and PR/verification progress; fixed requires complete exact-revision rescan"
+      },
+      "required_capabilities": [
+        "service.read"
+      ],
+      "tests": [
+        "tests/cli/test_continuum_workflow.py",
         "../L5-services/tests/security/test_continuum_delivery.py",
         "tests/cli/test_command_manifest.py"
       ]

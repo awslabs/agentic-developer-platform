@@ -91,32 +91,71 @@ status, validation evidence, patch bodies and digest evidence. Native validation
 remediation still in progress keeps ADP monitoring the native job. Failed native issue processing
 produces partial coverage.
 
-Review the proposed patches, supply an enrolled repository alias and its approved
-acceptance criteria, and start validated delivery. When a scan has multiple
-vulnerabilities, the UI can include other selected fixes from that same result in
-one Task and one validated change. Select at most one proposal per issue. The UI and CLI use
-the normal authenticated Task API with a retained idempotency key. Repository
-permissions and detached acceptance checks must already be enrolled for the owner;
-the handoff does not grant them.
+Review the proposed patches in the Product Security result, then choose **Repair
+and verify**. ADP uses the repository's saved repair settings: the existing GitHub
+App connection, exact acceptance criteria, independent checks, and review
+constraints. The owner enrolls these defaults on the existing Task repository
+binding; they must match its already authorized acceptance checks. The repair
+workflow does not install another GitHub App or grant repository permissions.
+When a scan has multiple vulnerabilities, include other fixes from that result to
+deliver them together in one Task and one validated change. Select at most one
+proposal per issue.
 
-The equivalent CLI commands are `adp service remediation prepare`, `start`, and
-`verify`, with `--service security`, `--product`, `--project`, `--result-id`,
-`--artifact-id`, and `--input`. Preparation/start input contains
-`repository_alias` and `acceptance_criteria`. To deliver multiple patches together,
-also provide `patch_artifact_ids`, a list of up to 20 distinct patch IDs from the
-same result, including `--artifact-id`. The server retains this exact selection;
-replaying it in a different order is safe, but replacing selected patches is refused.
-`artifact_ids` is reserved for uploaded Task payload parts and is distinct from
-the selected native patch IDs. The CLI and UI upload oversized patch sets as
-digest-verified JSON parts, preserving each patch and its issue identity.
-Verification input accepts `task_id`
-and `candidate_result_id`; an empty object reads the retained receipt. The result
-ID always identifies the original finding's result. The candidate is the later scan.
+The workflow retains the selected patches and Task request before submission.
+It shows the actual pull-request link when publication is verified. Once checks
+pass, it updates the Security source to the published PR commit and prepares one
+verification scan using the Product's existing execution limits. Keep the page open to follow the workflow;
+after returning, choose **Continue repair and verification** to resume the saved
+request. **Refresh repair status** only reads progress. The pull request follows
+the repository's normal review and merge process.
 
-After the Task publishes its validated commit, save that commit as a Product source
-revision and trigger a new Continuum run. Verify using its result ID. ADP checks the
-same repository, account, Region, integration and exclusions, complete source
-coverage, a distinct native scan, the exact validated commit and zero findings.
+Before the verification scan, ADP checks that the saved AWS readiness still
+applies. If it has expired, the workflow performs one ordinary provider check
+and shows its progress. The check preserves the selected account, role, Region,
+native space, Continuum integration and existing threat model. It does not change
+execution limits. Repository revision changes are serialized with execution
+grants; conflicting work or changed ownership stops the workflow.
+
+The CLI uses the same saved settings and workflow:
+
+```bash
+adp service remediation start \
+  --product example-product --project example-project \
+  --result-id example-result --artifact-id example-patch
+```
+
+Add `--include-patch another-patch` for each additional fix from the same result.
+Normal `start` and `resume` watch for up to 3,600 seconds and advance the explicitly
+requested repair through validation and one verification scan. Set
+`--wait-seconds 0` to detach. Following a timeout or interruption, use
+`adp service remediation resume` with the same Product, Project, result and patch
+arguments. It recovers the retained Task and scan instead of starting new work.
+Resume must occur while the saved execution authorization can still cover the
+full scan deadline. An expired authorization stops with
+`remediation_consent_expired`; resume does not extend it automatically. Already
+admitted scans remain readable and resumable through their original receipts.
+`context` reads the saved repair settings, `status` reads current progress, and
+`wait --wait-seconds 300` watches progress without advancing or launching a scan.
+All commands support `--json`; no request file is needed for the normal workflow.
+
+Advanced `prepare`, `start`, and `verify` retain optional `--input` support for
+existing callers. A review input contains `repository_alias`, exact
+`acceptance_criteria`, optional `review_constraints`, and optional
+`patch_artifact_ids` (up to 20 IDs including the anchor `--artifact-id`).
+Replaying an unchanged selection in a different order is safe; replacing selected
+patches is refused. `artifact_ids` is reserved for uploaded Task payload parts.
+The CLI and UI upload large patch sets as digest-verified JSON parts, preserving
+each patch and its issue identity. An explicit `auto_rescan: true` opts an advanced
+review into the same bounded verification workflow; advanced `start --input`
+remains detached unless `--wait-seconds` is supplied. Verification input accepts
+`task_id`, `candidate_run_id`, or `candidate_result_id`; normal users do not copy
+these identifiers. The result ID always identifies the original finding's result.
+
+ADP verifies the same repository, account, Region, integration and exclusions,
+complete source coverage, a distinct native scan, the exact validated commit and
+zero findings before reporting **Fix verified by a complete scan**. A failed,
+partial or unknown scan cannot close the remediation receipt or authorize a
+replacement paid scan.
 The Task's source and publication receipts must trace back to the original scanned
 revision. ADP resolves the Product's connection UUID to its currently owned GitHub
 installation and verifies the immutable repository identity. Local validation

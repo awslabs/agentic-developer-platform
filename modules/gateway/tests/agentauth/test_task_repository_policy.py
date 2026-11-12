@@ -131,3 +131,47 @@ def test_mutable_or_credential_bearing_check_images_are_refused(image):
                 "repositories": {"application": {**BINDING, "validation_checks": [check]}},
             },
         )
+
+
+def remediation_binding():
+    import hashlib
+
+    criteria = ["Existing compatibility regressions pass.", "Vulnerability regression checks pass."]
+    return {
+        **BINDING,
+        "validation_checks": [{"name": "regression", "image": "sha256:" + "a" * 64, "argv": ["/opt/adp-checks/regression"]}],
+        "acceptance_checks": {hashlib.sha256(f"{index}\0{text}".encode()).hexdigest(): "regression" for index, text in enumerate(criteria)},
+        "remediation_defaults": {"acceptance_criteria": criteria, "review_constraints": ["Keep the existing protocol."]},
+    }
+
+
+def test_remediation_defaults_preserve_exact_existing_acceptance_mapping():
+    from src.agentauth.task_completion_service import required_acceptance
+
+    binding = remediation_binding()
+    frozen = freeze_repository({"repository_binding": "app"}, {"repositories": {"app": binding}})["binding"]
+    assert frozen["remediation_defaults"] == binding["remediation_defaults"]
+    assert required_acceptance(frozen, frozen["remediation_defaults"]["acceptance_criteria"]) == binding["acceptance_checks"]
+    assert "remediation_defaults" not in freeze_repository({"repository_binding": "app"}, {"repositories": {"app": BINDING}})["binding"]
+
+
+@pytest.mark.parametrize("change", ["criterion", "order", "mapping", "entrypoint", "blank", "extra", "oversized"])
+def test_remediation_defaults_cannot_invent_or_weaken_approved_checks(change):
+    binding = remediation_binding()
+    defaults = binding["remediation_defaults"]
+    if change == "criterion":
+        defaults["acceptance_criteria"][0] = "A different claim."
+    elif change == "order":
+        defaults["acceptance_criteria"].reverse()
+    elif change == "mapping":
+        binding["acceptance_checks"] = {}
+    elif change == "entrypoint":
+        binding["validation_checks"][0]["argv"] = ["python", "repo_check.py"]
+    elif change == "blank":
+        defaults["review_constraints"] = ["   "]
+    elif change == "extra":
+        defaults["approval"] = True
+    elif change == "oversized":
+        defaults["review_constraints"] = ["x" * 2001]
+    with pytest.raises(ValueError):
+        freeze_repository({"repository_binding": "app"}, {"repositories": {"app": binding}})

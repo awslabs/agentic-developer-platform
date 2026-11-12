@@ -123,7 +123,8 @@ class ResultStore:
     def __init__(self, session, runs, *, actor_id=None, clock=None,
                  transform_artifact_store=None, artifact_authority=None, service_id=None,
                  wa_source_authority=None, wa_context_client=None, wa_insights_client=None,
-                 finops_answer_reader=None, contribution_authority=None, task_authority=None, wa_reuse_authority=None, security_remediation_task=None):
+                 finops_answer_reader=None, contribution_authority=None, task_authority=None, wa_reuse_authority=None, security_remediation_task=None,
+                 security_remediation_defaults=None, security_remediation_run=None):
         self.session = session
         self.runs = {run.run_id: run for run in runs}
         self.actor_id = actor_id
@@ -138,6 +139,8 @@ class ResultStore:
         self.contribution_authority = contribution_authority
         self.task_authority = task_authority
         self.security_remediation_task = security_remediation_task
+        self.security_remediation_defaults = security_remediation_defaults
+        self.security_remediation_run = security_remediation_run
         self.wa_reuse_authority = wa_reuse_authority
 
     async def _authorize_contribution(self, run, publication):

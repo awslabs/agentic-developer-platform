@@ -132,3 +132,29 @@ async def test_security_admission_authority(monkeypatch):
         await backend.admission_authority("product", "project", "security", run)
     assert unmounted.value.status_code == 503
     client.pin_source.assert_not_awaited()
+
+
+@pytest.mark.parametrize("operation", ["submit", "retry"])
+@pytest.mark.parametrize("service", ["security", "well_architected"])
+async def test_final_fence_is_wired_for_security_submit_and_retry(monkeypatch, operation, service):
+    db = Namespace(bind=None, get=AsyncMock(return_value=None))
+    actor = Namespace(org_id="tenant", user_id="owner", account_type="human")
+    backend = l5_integration.GatewayConfigurationBackend(db, actor, publish=AsyncMock())
+    source_client = Namespace()
+    backend.admission_authority = AsyncMock(return_value=({}, source_client))
+    backend.get_run = AsyncMock()
+    original = Namespace(input={"capability": "code_review"}, admission={"delegation_id": "grant"})
+    store = Namespace(owned=AsyncMock(return_value=original), retryable=AsyncMock(), receipt_key=lambda *args: args)
+    backend.run_store = AsyncMock(return_value=store)
+    dispatch = AsyncMock(return_value=original)
+    monkeypatch.setattr(l5_integration, "submit_and_dispatch" if operation == "submit" else "retry_and_dispatch", dispatch)
+    if operation == "submit":
+        result = await backend.submit("product", "project", service, original.input, "key")
+    else:
+        result = await backend.retry_run("product", "project", service, "previous-run", "Retry", "key")
+    assert result is original
+    kwargs = dispatch.await_args.kwargs
+    if service == "security":
+        assert kwargs["admission_guard"] == backend.final_security_admission
+    else:
+        assert "admission_guard" not in kwargs

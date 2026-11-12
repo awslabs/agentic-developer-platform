@@ -753,18 +753,40 @@ export const getWellArchitectedPublicationStatus = (productId: string, projectId
 
 export interface SecurityRemediationReceipt {
   state: string; fixed: boolean; idempotency_key: string; task_request: Record<string, unknown>;
+  auto_rescan?: boolean;
+  rescan_readiness?: { operation_id: string; state: string; binding_id: string; binding_generation: number };
   patch_artifact_ids?: string[];
   review_constraints?: string[];
   task_id?: string; verified_revision?: string;
+  candidate_run_id?: string; candidate_result_id?: string; candidate_run_state?: string;
+  publication?: { provider: 'github'; url: string; number: number; branch: string; head_revision: string; validation_status: 'passed' };
   patch_upload?: { patch: string; parts: { offset: number; content_length: number; content_sha256: string }[] };
   task_observation?: { state: string; validated_commit?: string; publication_url?: string };
 }
+export interface SecurityRemediationContext {
+  repository_alias: string;
+  repository: { provider: string; repository_id: string; repository: string };
+  acceptance_criteria: string[];
+  patch_artifact_ids: string[];
+  review_constraints: string[];
+  validation_checks: { name: string }[];
+}
+const continuumPatchPath = (productId: string, projectId: string, resultId: string, artifactId: string) =>
+  `${securityPath(productId, projectId)}/results/${encodeURIComponent(resultId)}/continuum-patches/${encodeURIComponent(artifactId)}`;
+export const getContinuumRemediationContext = (productId: string, projectId: string, resultId: string, artifactId: string) =>
+  apiClient.get<SecurityRemediationContext>(`${continuumPatchPath(productId, projectId, resultId, artifactId)}/context`);
+export const getContinuumRemediationStatus = (productId: string, projectId: string, resultId: string, artifactId: string) =>
+  apiClient.get<SecurityRemediationReceipt>(`${continuumPatchPath(productId, projectId, resultId, artifactId)}/status`);
+export const planContinuumRemediationRescan = (productId: string, projectId: string, resultId: string, artifactId: string) =>
+  apiClient.post<SecurityRemediationReceipt>(`${continuumPatchPath(productId, projectId, resultId, artifactId)}/rescan-plan`, {});
+export const startContinuumRemediationRescan = (productId: string, projectId: string, resultId: string, artifactId: string) =>
+  apiClient.post<SecurityRemediationReceipt>(`${continuumPatchPath(productId, projectId, resultId, artifactId)}/rescan-start`, {});
 export const prepareContinuumRemediation = (productId: string, projectId: string, resultId: string, artifactId: string,
-  repositoryAlias: string, acceptanceCriteria: string[], artifactIds?: string[], patchArtifactIds?: string[], reviewConstraints?: string[]) => apiClient.request<SecurityRemediationReceipt>(
+  repositoryAlias: string, acceptanceCriteria: string[], artifactIds?: string[], patchArtifactIds?: string[], reviewConstraints?: string[], autoRescan?: boolean) => apiClient.request<SecurityRemediationReceipt>(
   `${securityPath(productId, projectId)}/results/${encodeURIComponent(resultId)}/continuum-patches/${encodeURIComponent(artifactId)}/prepare`,
   { method: 'POST', body: { repository_alias: repositoryAlias, acceptance_criteria: acceptanceCriteria,
       ...(artifactIds ? { artifact_ids: artifactIds } : {}), ...(patchArtifactIds ? { patch_artifact_ids: patchArtifactIds } : {}),
-      ...(reviewConstraints ? { review_constraints: reviewConstraints } : {}) },
+      ...(reviewConstraints ? { review_constraints: reviewConstraints } : {}), ...(autoRescan !== undefined ? { auto_rescan: autoRescan } : {}) },
     headers: { 'Idempotency-Key': `continuum:${resultId}:${artifactId}` } });
 export const verifyContinuumRemediation = (productId: string, projectId: string, resultId: string, artifactId: string,
   taskId?: string, candidateResultId?: string) => apiClient.post<SecurityRemediationReceipt>(
@@ -790,5 +812,5 @@ export async function uploadContinuumPatchArtifacts(productId: string, projectId
   }
   const inputs = receipt.task_request.inputs as { repository_binding: string };
   return prepareContinuumRemediation(productId, projectId, resultId, artifactId, inputs.repository_binding,
-    receipt.task_request.acceptance_criteria as string[], artifactIds, receipt.patch_artifact_ids, receipt.review_constraints);
+    receipt.task_request.acceptance_criteria as string[], artifactIds, receipt.patch_artifact_ids, receipt.review_constraints, receipt.auto_rescan);
 }

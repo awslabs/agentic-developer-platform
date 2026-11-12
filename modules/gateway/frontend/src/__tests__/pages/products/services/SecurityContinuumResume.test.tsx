@@ -15,7 +15,7 @@ it.each(['reviewed', 'awaiting_artifacts'])('resumes a CLI-prepared %s receipt t
       review_context_sha256: 'context-digest', review_bundle_sha256: 'bundle-digest',
       patch_payload_format: 'CONTINUUM_REMEDIATION_BUNDLE_JSON_V1' } }, acceptance_criteria: criteria };
   const receipt: SecurityRemediationReceipt = { state, fixed: false, idempotency_key: 'original-task-key',
-    task_request: taskRequest, review_constraints: constraints, patch_artifact_ids: ['patch'],
+    task_request: taskRequest, review_constraints: constraints, patch_artifact_ids: ['patch'], auto_rescan: true,
     ...(state === 'awaiting_artifacts' ? { patch_upload: { patch: bundle,
       parts: [{ offset: 0, content_length: new TextEncoder().encode(bundle).length, content_sha256: 'part-digest' }] } } : {}) };
   const result = { result_id: 'result', continuum: { artifacts: [{ artifactId: 'patch', artifactType: 'PATCH',
@@ -26,13 +26,15 @@ it.each(['reviewed', 'awaiting_artifacts'])('resumes a CLI-prepared %s receipt t
   const fetchMock = vi.fn(async (url: string, init: RequestInit) => {
     const operation = url.split('/').pop()!;
     calls.push(operation);
+    if (operation === 'context') return response({ repository_alias: 'product-repo', repository: { repository: 'example/app' }, acceptance_criteria: ['new defaults must not replace retained review'], review_constraints: [], patch_artifact_ids: ['patch'], validation_checks: [] });
+    if (operation === 'status') return response(receipt);
     if (operation === 'verify') {
       return response(JSON.parse(init.body as string).task_id ? { ...receipt, state: 'task_pending', task_id: 'task' } : receipt);
     }
     if (operation === 'prepare') {
       const body = JSON.parse(init.body as string);
       expect(body).toEqual({ repository_alias: 'product-repo', acceptance_criteria: criteria,
-        review_constraints: constraints, patch_artifact_ids: ['patch'],
+        review_constraints: constraints, patch_artifact_ids: ['patch'], auto_rescan: true,
         ...(body.artifact_ids ? { artifact_ids: ['uploaded-artifact'] } : {}) });
       return response(body.artifact_ids ? { ...receipt, state: 'reviewed', task_request: taskBody } : receipt);
     }
@@ -58,12 +60,12 @@ it.each(['reviewed', 'awaiting_artifacts'])('resumes a CLI-prepared %s receipt t
   });
   vi.stubGlobal('fetch', fetchMock);
   render(<SecurityContinuumResults productId="product" projectId="project" result={result} />);
-  await waitFor(() => expect(screen.getByLabelText('Enrolled repository alias')).toHaveValue('product-repo'));
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Continue repair and verification' })).toBeEnabled());
   expect(screen.getByText('Preserve idempotent retries.')).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: /Review accepted/ }));
-  expect(await screen.findByText(/Remediation status: task_pending/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Continue repair and verification' }));
+  expect(await screen.findByText('Applying the repair, running checks, and opening a pull request')).toBeInTheDocument();
   expect(calls).toEqual(state === 'awaiting_artifacts'
-    ? ['verify', 'prepare', 'task-artifacts', 'prepare', 'tasks', 'verify']
-    : ['verify', 'prepare', 'tasks', 'verify']);
+    ? ['context', 'status', 'prepare', 'task-artifacts', 'prepare', 'tasks', 'verify']
+    : ['context', 'status', 'prepare', 'tasks', 'verify']);
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 });

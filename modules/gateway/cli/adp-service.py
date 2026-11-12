@@ -89,9 +89,18 @@ def parser():
     command(publication, "show", target="publication_id")
     command(publication, "retry", target="publication_id", input_file=True, key=True)
     remediation = groups.add_parser("remediation").add_subparsers(dest="verb", required=True, parser_class=common.Parser)
-    for name in ("prepare", "start", "verify"):
-        command(remediation, name, target="result_id", input_file=True)
-        remediation.choices[name].add_argument("--artifact-id", required=True)
+    for name in ("prepare", "start", "verify", "context", "status", "resume", "wait"):
+        command(remediation, name, target="result_id")
+        leaf = remediation.choices[name]
+        leaf.add_argument("--artifact-id", required=True)
+        if name in {"prepare", "start", "verify"}:
+            leaf.add_argument("--input", help="Optional advanced request JSON; saved Product settings are used when omitted")
+        if name in {"prepare", "start"}:
+            leaf.add_argument("--include-patch", action="append", default=[], help="Include another patch from the same scan")
+        if name in {"start", "resume", "wait"}:
+            leaf.add_argument("--wait-seconds", type=int, required=name == "wait",
+                              help="Watch for up to 3600 seconds; defaults to 3600 with saved settings, 0 with --input")
+            leaf.add_argument("--poll-seconds", type=int, default=5)
     prevention = groups.add_parser("prevention").add_subparsers(dest="verb", required=True, parser_class=common.Parser)
     command(prevention, "status", target="binding_id")
     command(prevention, "configure", target="binding_id", input_file=True, key=True, match=True)
@@ -365,6 +374,161 @@ def ensure_review_scope(args, payload):
         raise common.CliError("The server returned a mismatched Product review scope.", "invalid_response", 5)
 
 
+REMEDIATION_STOP_STATES = {"failed", "partial", "cancelled", "blocked", "expired", "outcome_unknown"}
+
+
+def remediation_outcome(receipt):
+    if not isinstance(receipt, dict) or not isinstance(receipt.get("state"), str) or not isinstance(receipt.get("fixed"), bool):
+        raise common.CliError("The server returned an invalid remediation receipt.", "invalid_response", 5)
+    if receipt["fixed"]:
+        return "ok"
+    states = {receipt["state"], (receipt.get("task_observation") or {}).get("state"), receipt.get("candidate_run_state"), (receipt.get("rescan_readiness") or {}).get("state")}
+    if "outcome_unknown" in states:
+        return "unknown"
+    if states & (REMEDIATION_STOP_STATES | {"findings_remain", "delivery_limit_exceeded"}):
+        return "failed"
+    return "pending"
+
+
+def remediation_display(receipt):
+    """Keep patch payloads and Task internals out of the ordinary CLI display."""
+    outcome = remediation_outcome(receipt)
+    progress = ("Fix verified by a complete scan" if outcome == "ok" else
+                "Verification scan completed; findings remain" if receipt["state"] == "findings_remain" else
+                "Repair or verification needs attention" if outcome in {"failed", "unknown"} else
+                "Verification scan in progress" if receipt.get("candidate_run_id") else
+                "Checking provider readiness for the verification scan" if receipt["state"] == "rescan_preparing" else
+                "Pull request validated; verification scan pending" if receipt.get("publication") else
+                "Applying repair, running checks, and opening a pull request" if receipt.get("task_id") else
+                "Repair prepared")
+    result = {"progress": progress, "fixed": receipt["fixed"]}
+    publication = receipt.get("publication") or {}
+    if publication.get("url"):
+        result["pull_request"] = publication["url"]
+        result["validation"] = publication.get("validation_status")
+    for key in ("task_id", "candidate_run_id", "candidate_run_state", "candidate_result_id", "verified_revision"):
+        if receipt.get(key):
+            result[key] = receipt[key]
+    return result
+
+
+def validate_remediation_wait(args, *, required=False):
+    if args.wait_seconds is None:
+        args.wait_seconds = 0 if getattr(args, "input", None) else 3600
+    if not (1 if required else 0) <= args.wait_seconds <= 3600 or not 1 <= args.poll_seconds <= 60:
+        raise common.CliError("Wait must be 1–3600 seconds (or 0 for no wait); poll interval must be 1–60 seconds.", "usage_error", 2)
+
+
+def remediation_request(args, client, path):
+    if args.input:
+        if args.include_patch:
+            raise common.CliError("Use --include-patch with saved Product settings, or select patches in --input.", "usage_error", 2)
+        return input_json(args.input)
+    context = client.request("GET", path + "/context")
+    if (not isinstance(context, dict) or not isinstance(context.get("repository_alias"), str)
+            or not isinstance(context.get("acceptance_criteria"), list) or not context["acceptance_criteria"]
+            or not all(isinstance(item, str) and item for item in context["acceptance_criteria"])):
+        raise common.CliError("Saved Product repair settings are unavailable.", "invalid_response", 5)
+    selected = list(dict.fromkeys([args.artifact_id, *args.include_patch]))
+    for patch_id in selected:
+        identifier(patch_id)
+    return {"repository_alias": context["repository_alias"], "acceptance_criteria": context["acceptance_criteria"],
+            "review_constraints": context.get("review_constraints", []), "patch_artifact_ids": selected,
+            "auto_rescan": args.verb == "start"}
+
+
+def wait_for_remediation(args, client, path, *, advance, receipt=None):
+    deadline = time.monotonic() + args.wait_seconds
+    command = "service remediation " + args.verb
+    recovery = "Read remediation status or use remediation resume with the same Product, result and patch. The original repair and scan are retained."
+    try:
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return common.envelope("pending", command, receipt, recovery)
+            receipt = client.request("GET", path + "/status", timeout=min(remaining, 10))
+            outcome = remediation_outcome(receipt)
+            if outcome != "pending":
+                return common.envelope(outcome, command, receipt, None if outcome == "ok" else recovery)
+            if advance and receipt.get("auto_rescan") is True and receipt["state"] in {"awaiting_rescan", "rescan_preparing"} and not receipt.get("candidate_run_id"):
+                receipt = begin_remediation_rescan(client, path)
+                outcome = remediation_outcome(receipt)
+                if outcome != "pending":
+                    return common.envelope(outcome, command, receipt, None if outcome == "ok" else recovery)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return common.envelope("pending", command, receipt, recovery)
+            time.sleep(min(args.poll_seconds, remaining))
+    except KeyboardInterrupt:
+        return common.envelope("pending", command, receipt, "Watch stopped. " + recovery)
+
+
+def begin_remediation_rescan(client, path):
+    client.request("POST", path + "/rescan-plan", {})
+    receipt = client.request("POST", path + "/rescan-start", {})
+    remediation_outcome(receipt)
+    readiness = receipt.get("rescan_readiness") or {}
+    preparing = (receipt["state"] == "rescan_preparing" and isinstance(readiness, dict)
+                 and isinstance(readiness.get("operation_id"), str) and bool(readiness["operation_id"])
+                 and readiness.get("state") in {"accepted", "running"})
+    if not preparing and (not isinstance(receipt.get("candidate_run_id"), str) or not receipt["candidate_run_id"]):
+        raise common.CliError("Verification scan admission was not confirmed. Read the saved status before resuming.", "invalid_response", 5)
+    return receipt
+
+
+def start_remediation(args, client, path):
+    validate_remediation_wait(args)
+    if hasattr(client, "last_etag"):
+        common.ensure_can_mutate("service.mutate", refresh=True, request=client.request, require_known=True)
+    if args.verb == "resume":
+        saved = client.request("GET", path + "/status")
+        outcome = remediation_outcome(saved)
+        if outcome != "pending":
+            return common.envelope(outcome, "service remediation resume", saved)
+        request = saved.get("task_request") or {}
+        body = {"repository_alias": request.get("inputs", {}).get("repository_binding"),
+                "acceptance_criteria": request.get("acceptance_criteria"),
+                "patch_artifact_ids": saved.get("patch_artifact_ids", [args.artifact_id]),
+                "review_constraints": saved.get("review_constraints", []), "auto_rescan": True}
+    else:
+        body = remediation_request(args, client, path)
+    prepared = client.request("POST", path + "/prepare", body,
+                              extra_headers={"Idempotency-Key": f"continuum:{args.result_id}:{args.artifact_id}"})
+    if prepared["state"] == "delivery_limit_exceeded":
+        return common.envelope("failed", "service remediation " + args.verb, prepared,
+                               "Patch review retained. The selected patches exceed four 256 KiB Task artifacts; review the retained delivery limit.")
+    if prepared["state"] == "awaiting_artifacts":
+        artifact_ids = []
+        content = prepared["patch_upload"]["patch"].encode()
+        for part in prepared["patch_upload"]["parts"]:
+            boundary = "adp-continuum-" + part["content_sha256"]
+            metadata = {"schema_version": "1.0", "content_type": "text/plain", "content_sha256": part["content_sha256"],
+                        "content_length": part["content_length"]}
+            multipart = (f'--{boundary}\r\nContent-Disposition: form-data; name="metadata"\r\n\r\n'.encode()
+                + json.dumps(metadata).encode() + f'\r\n--{boundary}\r\n'.encode()
+                + b'Content-Disposition: form-data; name="content"; filename="continuum.patch-part"\r\nContent-Type: text/plain\r\n\r\n'
+                + content[part["offset"]:part["offset"] + part["content_length"]] + f'\r\n--{boundary}--\r\n'.encode())
+            uploaded = client.request("POST", "/v1/task-artifacts", multipart,
+                                      extra_headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
+            if uploaded.get("content_sha256") != part["content_sha256"]:
+                raise common.CliError("Task artifact digest differs from reviewed patch.", "invalid_response", 5)
+            artifact_ids.append(uploaded["artifact_id"])
+        prepared = client.request("POST", path + "/prepare", {**body, "artifact_ids": artifact_ids},
+                                  extra_headers={"Idempotency-Key": f"continuum:{args.result_id}:{args.artifact_id}"})
+    if not prepared.get("task_id"):
+        task = client.request("POST", "/v1/tasks", prepared["task_request"], extra_headers={"Idempotency-Key": prepared["idempotency_key"]})
+        prepared = client.request("POST", path + "/verify", {"task_id": task["task_id"]})
+    outcome = remediation_outcome(prepared)
+    if outcome != "pending":
+        return common.envelope(outcome, "service remediation " + args.verb, prepared)
+    if prepared.get("auto_rescan") is True and prepared["state"] in {"awaiting_rescan", "rescan_preparing"} and not prepared.get("candidate_run_id"):
+        prepared = begin_remediation_rescan(client, path)
+    if args.wait_seconds:
+        return wait_for_remediation(args, client, path, advance=True, receipt=prepared)
+    return common.envelope("accepted", "service remediation " + args.verb, prepared,
+                           "Use remediation resume --wait-seconds 3600 to follow validation and the bounded verification scan. Use remediation status for a read-only refresh.")
+
+
 def execute(args, client):
     base = "/v1/products/" + identifier(args.product) + "/projects/" + identifier(args.project)
     path = base + ("/services" if args.category == "list" else "/services/" + args.service)
@@ -405,37 +569,16 @@ def execute(args, client):
         if args.service != "security":
             raise common.CliError("Continuum remediation requires --service security.", "usage_error", 2)
         path += "/results/" + identifier(args.result_id) + "/continuum-patches/" + identifier(args.artifact_id)
-        method, body = "POST", input_json(args.input)
-        if args.verb == "start":
-            if hasattr(client, "last_etag"):
-                common.ensure_can_mutate("service.mutate", refresh=True, request=client.request, require_known=True)
-            prepared = client.request("POST", path + "/prepare", body,
-                                      extra_headers={"Idempotency-Key": f"continuum:{args.result_id}:{args.artifact_id}"})
-            if prepared["state"] == "delivery_limit_exceeded":
-                return common.envelope("failed", "service remediation start", prepared,
-                                       "Patch review retained. The selected patches exceed four 256 KiB Task artifacts; review the retained delivery limit.")
-            if prepared["state"] == "awaiting_artifacts":
-                artifact_ids = []
-                content = prepared["patch_upload"]["patch"].encode()
-                for part in prepared["patch_upload"]["parts"]:
-                    boundary = "adp-continuum-" + part["content_sha256"]
-                    metadata = {"schema_version": "1.0", "content_type": "text/plain", "content_sha256": part["content_sha256"],
-                                "content_length": part["content_length"]}
-                    multipart = (f'--{boundary}\r\nContent-Disposition: form-data; name="metadata"\r\n\r\n'.encode()
-                        + json.dumps(metadata).encode() + f'\r\n--{boundary}\r\n'.encode()
-                        + b'Content-Disposition: form-data; name="content"; filename="continuum.patch-part"\r\nContent-Type: text/plain\r\n\r\n'
-                        + content[part["offset"]:part["offset"] + part["content_length"]] + f'\r\n--{boundary}--\r\n'.encode())
-                    uploaded = client.request("POST", "/v1/task-artifacts", multipart,
-                                              extra_headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
-                    if uploaded.get("content_sha256") != part["content_sha256"]:
-                        raise common.CliError("Task artifact digest differs from reviewed patch.", "invalid_response", 5)
-                    artifact_ids.append(uploaded["artifact_id"])
-                prepared = client.request("POST", path + "/prepare", {**body, "artifact_ids": artifact_ids},
-                                          extra_headers={"Idempotency-Key": f"continuum:{args.result_id}:{args.artifact_id}"})
-            task = client.request("POST", "/v1/tasks", prepared["task_request"], extra_headers={"Idempotency-Key": prepared["idempotency_key"]})
-            path += "/verify"
-            body = {"task_id": task["task_id"]}
+        if args.verb in {"start", "resume"}:
+            return start_remediation(args, client, path)
+        if args.verb == "wait":
+            validate_remediation_wait(args, required=True)
+            return wait_for_remediation(args, client, path, advance=False)
+        if args.verb in {"context", "status"}:
+            path += "/" + args.verb
         else:
+            method = "POST"
+            body = remediation_request(args, client, path) if args.verb == "prepare" else input_json(args.input) if args.input else {}
             path += "/" + args.verb
     elif args.category == "prevention":
         if args.service != "devops":
@@ -572,10 +715,13 @@ def main(argv=None):
     try:
         args = parser().parse_args(argv)
         response = execute(args, common.Api())
-        emitted = common.emit(response, args.json)
+        displayed = response
+        if args.category == "remediation" and args.verb != "context" and not args.json and "state" in response["detail"]:
+            displayed = {**response, "detail": remediation_display(response["detail"])}
+        emitted = common.emit(displayed, args.json)
         if not args.json and response.get("etag"):
             print("ETag:", response["etag"])
-        if args.category == "wait" and response["status"] in {"pending", "failed", "unknown"}:
+        if (args.category == "wait" or (args.category == "remediation" and args.verb in {"wait", "start", "resume"})) and response["status"] in {"pending", "failed", "unknown"}:
             return {"pending": 7, "failed": 6, "unknown": 8}[response["status"]]
         return emitted
     except common.CliError as error:

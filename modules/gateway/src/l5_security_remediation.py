@@ -8,8 +8,55 @@ from fastapi import HTTPException
 from starlette.concurrency import run_in_threadpool
 
 from src.agentauth.task_completion_service import KEY, completion_policy, require_completion_receipt, required_acceptance
+from src.agentauth.task_repository_publication import observe_task_change
 from src.tasks.records import payload_digest, task_artifact_partition, task_ops_partition
 from src.tasks.store import TaskStore, TaskStoreError
+
+
+async def remediation_defaults(actor, run, *, db, policy_store=None, repository_reader=None):
+    """Select one current Product repository's explicitly enrolled repair policy."""
+    from src.agentauth.task_repository_policy import repositories
+    from src.agentauth.task_repository_scope import selected
+    from src.agentauth.task_service_policy import TaskServicePolicyError, TaskServicePolicyStore
+
+    if actor.account_type != "human" or actor.user_id != run.admission["scope"].get("owner_id"):
+        raise HTTPException(404, detail={"code": "not_found"})
+    expected = await (repository_reader or source_repository)(db, actor, run)
+    try:
+        policy = await run_in_threadpool(
+            (policy_store or TaskServicePolicyStore()).get,
+            tenant_id=actor.org_id,
+            canonical_principal_id="human:" + actor.user_id,
+        )
+        if (
+            not policy
+            or policy.get("status") != "active"
+            or "agent-task-gpt-developer" not in policy.get("allowed_personas", [])
+            or not {"submit", "read", "artifacts"}.issubset(policy.get("task_scopes", []))
+        ):
+            raise HTTPException(409, detail={"code": "remediation_task_not_enrolled"})
+        candidates = []
+        source = run.input["sources"][0]
+        for alias, binding in repositories(policy).items():
+            if any(binding.get(key) != value for key, value in expected.items()):
+                continue
+            if binding.get("source_revision") and binding["source_revision"] != source["record_revision"]:
+                continue
+            if binding.get("path_prefixes") and any(not selected(entry["path"], binding["path_prefixes"]) for entry in run.manifest.get("files", [])):
+                continue
+            if binding.get("remediation_defaults"):
+                candidates.append((alias, binding))
+    except (TaskServicePolicyError, ValueError, TypeError):
+        raise HTTPException(503, detail={"code": "remediation_policy_unavailable"}) from None
+    if len(candidates) != 1:
+        raise HTTPException(409, detail={"code": "remediation_defaults_ambiguous" if candidates else "remediation_defaults_not_enrolled"})
+    alias, binding = candidates[0]
+    return {
+        "repository_alias": alias,
+        "repository": {key: binding[key] for key in ("provider", "repository_id", "repository")},
+        **binding["remediation_defaults"],
+        "validation_checks": [{"name": check["name"]} for check in binding["validation_checks"]],
+    }
 
 
 async def source_repository(db, actor, run, *, github_client=None):
@@ -132,7 +179,7 @@ async def task_observation(actor, run, task_id, request, *, db):
                 raise HTTPException(409, detail={"code": "remediation_artifact_unconfirmed"})
         result = {"task_id": task_id, "state": task.get("state"), "validated_commit": None}
         if task.get("state") != "completed":
-            return result
+            return result, None, None
         identity = SimpleNamespace(task_id=task_id, runtime_attempt_id=task.get("runtime_attempt_id"))
         try:
             if completion_policy(repository, task) != "validated-change":
@@ -158,6 +205,7 @@ async def task_observation(actor, run, task_id, request, *, db):
         # commit. The confirmed publication maps their validated trees; comparing
         # the commit hashes would reject legitimate publications.
         from src.agentauth.task_publication_service import KEY as PUBLICATION_KEY
+        from src.agentauth.task_repository_publication import task_publication_branch
 
         publication = repository._get(task_ops_partition(task_id), PUBLICATION_KEY) or {}
         identity_binding = {
@@ -190,10 +238,16 @@ async def task_observation(actor, run, task_id, request, *, db):
             or published.get("task_id") != task_id
             or any(published.get(key) != proof.get(key) for key in ("local_head", "provider_head", "tree", "url"))
             or not re.fullmatch(r"[a-f0-9]{40}", proof["provider_head"])
+            or type(published.get("number")) is not int
+            or published["number"] < 1
+            or published.get("url") != f"https://github.com/{expected_repository['repository']}/pull/{published['number']}"
+            or published.get("branch") != task_publication_branch(task_id)
+            or published.get("state") != "open"
+            or published.get("draft") is not False
             or scoped_mismatch
         ):
             raise HTTPException(409, detail={"code": "remediation_source_lineage_unconfirmed"})
-        return {
+        observed = {
             **result,
             "validated_commit": proof["provider_head"],
             "completion_receipt": row["receipt_id"],
@@ -201,6 +255,41 @@ async def task_observation(actor, run, task_id, request, *, db):
             "source_revision": source["record_revision"],
             "validated_local_commit": proof["local_head"],
             "requirements": proof["requirements"],
+            "publication": {
+                "provider": "github",
+                "url": published["url"],
+                "number": published["number"],
+                "branch": published["branch"],
+                "head_revision": proof["provider_head"],
+                "validation_status": "passed",
+            },
         }
+        return observed, grant["repository_binding"], published
 
-    return await run_in_threadpool(read)
+    observed, frozen, published = await run_in_threadpool(read)
+    if published is not None:
+        from src.agentauth.github_operations import OperationRefusedError
+        from src.agentauth.github_provider import ProviderUnavailableError
+
+        async def reauthorize():
+            if await source_repository(db, actor, run) != expected_repository:
+                raise HTTPException(403, detail={"code": "remediation_repository_changed"})
+
+        try:
+            # Completion evidence stays immutable. Recheck the actual PR with
+            # the current owner's Product rights, even after the Task expires.
+            fresh = await observe_task_change(
+                db=db,
+                tenant=actor.org_id,
+                task_id=task_id,
+                frozen=frozen,
+                receipt=published,
+                reauthorize=reauthorize,
+            )
+        except ProviderUnavailableError:
+            raise HTTPException(503, detail={"code": "remediation_publication_unavailable"}) from None
+        except OperationRefusedError:
+            raise HTTPException(409, detail={"code": "remediation_publication_changed"}) from None
+        if fresh != published:
+            raise HTTPException(409, detail={"code": "remediation_publication_changed"})
+    return observed

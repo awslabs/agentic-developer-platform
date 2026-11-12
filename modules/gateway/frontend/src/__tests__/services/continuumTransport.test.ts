@@ -33,3 +33,24 @@ it('preserves selected patch IDs separately from uploaded Task artifacts', async
     patch_artifact_ids:['patch','second'], artifact_ids:['artifact'], repository_alias:'repo', acceptance_criteria:['check'],
   });
 });
+
+it('keeps status/context reads separate from explicit bounded rescan operations', async () => {
+  const {getContinuumRemediationContext,getContinuumRemediationStatus,planContinuumRemediationRescan,startContinuumRemediationRescan} = await import('@/services/l5Services');
+  fetchMock.mockImplementation(async () => new Response(JSON.stringify(receipt)));
+  await getContinuumRemediationContext('product/a','project/b','result/c','patch/d');
+  await getContinuumRemediationStatus('product/a','project/b','result/c','patch/d');
+  await planContinuumRemediationRescan('product/a','project/b','result/c','patch/d');
+  await startContinuumRemediationRescan('product/a','project/b','result/c','patch/d');
+  expect(fetchMock.mock.calls.map(([url,request]) => [url.split('/').pop(),request.method])).toEqual([
+    ['context','GET'],['status','GET'],['rescan-plan','POST'],['rescan-start','POST'],
+  ]);
+  expect(fetchMock.mock.calls.every(([url]) => url.includes('/products/product%2Fa/projects/project%2Fb/services/security/results/result%2Fc/continuum-patches/patch%2Fd/'))).toBe(true);
+  expect(JSON.parse(fetchMock.mock.calls[3][1].body)).toEqual({});
+});
+it('retains the explicit auto-rescan intent across artifact upload', async () => {
+  fetchMock.mockResolvedValueOnce(new Response('{"artifact_id":"artifact","content_sha256":"digest"}'))
+    .mockResolvedValueOnce(new Response(JSON.stringify(receipt)));
+  await uploadContinuumPatchArtifacts('product','project','result','patch',{...receipt,auto_rescan:true,state:'awaiting_artifacts',
+    patch_upload:{patch:'[]',parts:[{offset:0,content_length:2,content_sha256:'digest'}]}});
+  expect(JSON.parse(fetchMock.mock.calls[1][1].body).auto_rescan).toBe(true);
+});

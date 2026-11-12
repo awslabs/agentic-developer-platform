@@ -803,28 +803,66 @@ def schemas():
         "source_path_mapping": ref("ContinuumSourcePathMapping"),
         "remediation_state": enum("unfixed", "review_required"), "fixed": {"const": False}}, optional=("source_path_mapping",))
     definitions["LegacyResult"]["properties"]["continuum"] = ref("ContinuumResult")
+    definitions["ContinuumRemediationDefaults"] = obj({
+        "acceptance_criteria": {**array({**text(1000), "pattern": r"\S"}, 10), "minItems": 1},
+        "review_constraints": array({**text(2000), "pattern": r"\S"}, 20),
+    })
+    definitions["ContinuumRemediationContext"] = obj({
+        **definitions["ContinuumRemediationDefaults"]["properties"],
+        "repository_alias": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}$"},
+        "repository": obj({"provider": {"const": "github"}, "repository_id": text(32), "repository": text(512)}),
+        "validation_checks": array(obj({"name": text(64)}), 32),
+        "patch_artifact_ids": {**array(text(255), 20), "minItems": 1, "uniqueItems": True},
+        "source_ref": ref("RepositorySourceRef"),
+    })
+    definitions["ContinuumRemediationPublication"] = obj({
+        "provider": {"const": "github"},
+        "url": {**text(2048), "pattern": r"^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*$"},
+        "number": {"type": "integer", "minimum": 1}, "branch": text(255),
+        "head_revision": {"type": "string", "pattern": "^[a-f0-9]{40}$"},
+        "validation_status": {"const": "passed"},
+    })
+    definitions["ContinuumRemediationRescanPlan"] = obj({
+        "schema_version": {"const": "1.0"}, "task_id": text(255),
+        "source_run_id": ref("Id"), "source_result_id": ref("Id"), "artifact_id": ref("Id"),
+        "source_ref": ref("RepositorySourceRef"), "binding_id": ref("Id"),
+        "original_configuration_revision": ref("Version"), "idempotency_key": text(255),
+        "max_scans": {"const": 1}, "publication": ref("ContinuumRemediationPublication"),
+    })
+    definitions["ContinuumRemediationAdvanceInput"] = obj({})
+    definitions["ContinuumRemediationReadiness"] = obj({
+        "operation_id": ref("Id"), "state": text(64), "binding_id": ref("Id"), "binding_generation": ref("Version"),
+    })
     definitions["ContinuumRemediationInput"] = obj({
         "repository_alias": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}$"},
         "acceptance_criteria": {**array(text(1000), 10), "minItems": 1},
         "artifact_ids": {**array(text(255), 4), "minItems": 1, "uniqueItems": True},
         "patch_artifact_ids": {**array(text(255), 20), "minItems": 1, "uniqueItems": True},
         "review_constraints": array({**text(2000), "pattern": r"\S"}, 20),
-    }, optional=("artifact_ids", "patch_artifact_ids", "review_constraints"))
-    definitions["ContinuumVerificationInput"] = obj({"task_id": text(255), "candidate_result_id": ref("Id")},
-                                                       optional=("task_id", "candidate_result_id"))
+        "auto_rescan": {"type": "boolean"},
+    }, optional=("artifact_ids", "patch_artifact_ids", "review_constraints", "auto_rescan"))
+    definitions["ContinuumVerificationInput"] = obj({"task_id": text(255), "candidate_result_id": ref("Id"), "candidate_run_id": ref("Id")},
+                                                       optional=("task_id", "candidate_result_id", "candidate_run_id"))
     definitions["ContinuumRemediationReceipt"] = obj({
-        "state": enum("reviewed", "awaiting_artifacts", "delivery_limit_exceeded", "task_pending", "awaiting_rescan", "verified_in_revision", "findings_remain"),
+        "state": enum("reviewed", "awaiting_artifacts", "delivery_limit_exceeded", "task_pending", "awaiting_rescan", "rescan_preparing", "rescan_pending", "verified_in_revision", "findings_remain"),
         "task_request": {"type": "object"}, "patch_upload": {"type": "object"}, "idempotency_key": text(255), "fixed": {"type": "boolean"},
         "task_id": text(255), "task_observation": {"type": "object"}, "candidate_result_id": ref("Id"),
         "verified_revision": {"oneOf": [ref("Revision"), {"type": "null"}]}, "rescan_native_ref": ref("RecordRef"),
         "deployment_verified": {"const": False}, "merge_verified": {"const": False},
         "patch_artifact_ids": {**array(text(255), 20), "minItems": 1, "uniqueItems": True},
         "review_constraints": array({**text(2000), "pattern": r"\S"}, 20),
-    }, optional=("task_id", "patch_upload", "task_observation", "candidate_result_id", "verified_revision", "rescan_native_ref", "deployment_verified", "merge_verified", "patch_artifact_ids", "review_constraints"))
+        "auto_rescan": {"type": "boolean"}, "publication": ref("ContinuumRemediationPublication"),
+        "candidate_run_id": ref("Id"), "candidate_run_state": text(64),
+        "rescan_plan": ref("ContinuumRemediationRescanPlan"), "rescan_readiness": ref("ContinuumRemediationReadiness"),
+    }, optional=("task_id", "patch_upload", "task_observation", "candidate_result_id", "verified_revision", "rescan_native_ref", "deployment_verified", "merge_verified", "patch_artifact_ids", "review_constraints", "auto_rescan", "publication", "candidate_run_id", "candidate_run_state", "rescan_plan", "rescan_readiness"))
     definitions["ContinuumRemediationReceipt"]["allOf"] = [{
         "if": {"properties": {"fixed": {"const": True}}},
         "then": {"required": ["task_id", "task_observation", "candidate_result_id", "verified_revision", "rescan_native_ref", "deployment_verified", "merge_verified"],
                  "properties": {"state": {"const": "verified_in_revision"}, "verified_revision": ref("Revision")}},
+    }, {
+        "if": {"properties": {"state": {"const": "rescan_preparing"}}},
+        "then": {"required": ["rescan_readiness"], "properties": {"fixed": {"const": False}},
+                 "not": {"required": ["candidate_run_id"]}},
     }]
     return {"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "https://example.org/adp/l5/v1/schemas.json", "$defs": definitions}
 
@@ -858,7 +896,11 @@ OPERATIONS = [
     ("getResultPublicationStatus", "get", "/results/{result_id}/publication-status", None, "ResultPublicationStatus", "read", "result publication", "Publication debt and acknowledged consumer receipts for one result revision"),
     ("listFindings", "get", "/results/{result_id}/findings", None, "FindingList", "read", "findings", "Findings"),
     ("prepareContinuumRemediation", "post", "/results/{result_id}/continuum-patches/{artifact_id}/prepare", "ContinuumRemediationInput", "ContinuumRemediationReceipt", "receipt", "remediation prepare", "Retain reviewed patch and authenticated Task handoff"),
-    ("verifyContinuumRemediation", "post", "/results/{result_id}/continuum-patches/{artifact_id}/verify", "ContinuumVerificationInput", "ContinuumRemediationReceipt", "read", "remediation verify", "Observe validated Task publication and exact-revision rescan proof"),
+    ("getContinuumRemediationContext", "get", "/results/{result_id}/continuum-patches/{artifact_id}/context", None, "ContinuumRemediationContext", "read", "remediation context", "Enrolled Product repository, reviewed defaults and selected native patches"),
+    ("getContinuumRemediationStatus", "get", "/results/{result_id}/continuum-patches/{artifact_id}/status", None, "ContinuumRemediationReceipt", "read", "remediation status", "Read current Task, validated PR and rescan proof without starting work"),
+    ("prepareContinuumRemediationRescan", "post", "/results/{result_id}/continuum-patches/{artifact_id}/rescan-plan", "ContinuumRemediationAdvanceInput", "ContinuumRemediationReceipt", "receipt", "remediation rescan-plan", "Freeze one rescan of the validated published revision without starting native work"),
+    ("startContinuumRemediationRescan", "post", "/results/{result_id}/continuum-patches/{artifact_id}/rescan-start", "ContinuumRemediationAdvanceInput", "ContinuumRemediationReceipt", "receipt", "remediation rescan", "Advance the authorized single rescan workflow; may incur paid provider work"),
+    ("verifyContinuumRemediation", "post", "/results/{result_id}/continuum-patches/{artifact_id}/verify", "ContinuumVerificationInput", "ContinuumRemediationReceipt", "receipt", "remediation verify", "Retain validated Task publication and exact-revision rescan proof"),
     ("setTriage", "put", "/results/{result_id}/findings/{finding_id}/triage", "TriageInput", "Triage", "conditional", "triage set", "Human triage"),
     ("listTriage", "get", "/results/{result_id}/findings/{finding_id}/triage", None, "TriageList", "read", "triage history", "Triage history"),
     ("compareResults", "post", "/comparisons", "ComparisonInput", "Comparison", "read", "compare", "Compare compatible results"),
@@ -867,6 +909,10 @@ OPERATIONS = [
     ("getArtifactAccess", "get", "/artifacts/{artifact_id}", None, "ArtifactAccess", "read", "artifact", "Authorized artifact download path and expiry; no bearer session URL"),
     ("downloadArtifact", "get", "/artifacts/{artifact_id}/content", None, "ArtifactRef", "read", "artifact download", "Return an authorized artifact reference; download bytes through the scoped HTTP path"),
 ]
+
+# These workflows derive durable idempotency from the immutable remediation
+# receipt. A caller cannot substitute another key to start a second rescan.
+SERVER_IDEMPOTENT = {"prepareContinuumRemediationRescan", "startContinuumRemediationRescan", "verifyContinuumRemediation"}
 
 
 def with_definitions(value, definitions):
@@ -896,7 +942,7 @@ def artifacts():
         parameters = [{"name": field, "in": "path", "required": True, "schema": text(255)} for field in re.findall(r"{([^}]+)}", path)]
         if response.endswith("List"):
             parameters += [{"name": "limit", "in": "query", "schema": {"type": "integer", "minimum": 1, "maximum": 100, "default": 25}}, {"name": "cursor", "in": "query", "schema": text(2048)}]
-        if effect != "read":
+        if effect != "read" and name not in SERVER_IDEMPOTENT:
             parameters.append({"name": "Idempotency-Key", "in": "header", "required": True, "schema": text(255)})
         if effect in {"conditional", "binding"}:
             parameters.append({"name": "If-Match", "in": "header", "required": effect == "conditional" and name != "saveConfiguration", "schema": schema["$defs"]["ETag"], "description": "Exact strong ETag from the target read. Required for existing-resource changes; binding create/link use pinned configuration revision instead."})
@@ -905,7 +951,7 @@ def artifacts():
         status = "202" if effect in {"mutate", "binding"} else "200"
         operation = {"operationId": name, "summary": ui, "parameters": parameters, "x-effect": effect,
                      "responses": {status: {"description": "Durable accepted intent" if status == "202" else "Authorized result", "headers": {"ETag": {"schema": schema["$defs"]["ETag"], "description": "Opaque strong token copied verbatim into MCP etag. Required for Configuration, Binding, Triage and TriageList; triage history uses the current triage head, including its empty initial state."}}, "content": {"application/json": {"schema": {"$ref": f"./schemas.json#/$defs/{response}"}}}}}}
-        if name in {"getResultPublicationStatus", "prepareContinuumRemediation", "verifyContinuumRemediation"}:
+        if name == "getResultPublicationStatus" or "ContinuumRemediation" in name:
             operation["responses"][status].pop("headers")
         if name == "saveConfiguration":
             operation["responses"]["201"] = operation["responses"]["200"]
@@ -921,7 +967,7 @@ def artifacts():
         optional = []
         if request:
             arguments["input"] = ref(request)
-        if effect != "read":
+        if effect != "read" and name not in SERVER_IDEMPOTENT:
             arguments["idempotency_key"] = text(255)
         if effect in {"conditional", "binding"}:
             arguments["if_match"] = ref("ETag")

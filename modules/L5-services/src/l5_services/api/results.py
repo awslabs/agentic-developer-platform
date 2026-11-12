@@ -262,17 +262,63 @@ def create_results_router(backend_dependency):
         response.headers["Cache-Control"] = "no-store"
         return await prepare(store, result_id, artifact_id, body)
 
+    @router.get("/results/{result_id}/continuum-patches/{artifact_id}/context", operation_id="getContinuumRemediationContext")
+    async def continuum_remediation_context(product_id: str, project_id: str, service_id: str,
+                                            result_id: str, artifact_id: str, response: Response,
+                                            backend=Depends(backend_dependency)):
+        if service_id != "security":
+            raise HTTPException(404, detail={"code": "not_found"})
+        from l5_services.security_remediation import context
+        store = await scoped(backend, product_id, project_id, service_id)
+        response.headers["Cache-Control"] = "no-store"
+        return await context(store, result_id, artifact_id)
+
+    @router.get("/results/{result_id}/continuum-patches/{artifact_id}/status", operation_id="getContinuumRemediationStatus")
+    async def continuum_remediation_status(product_id: str, project_id: str, service_id: str,
+                                           result_id: str, artifact_id: str, response: Response,
+                                           backend=Depends(backend_dependency)):
+        if service_id != "security":
+            raise HTTPException(404, detail={"code": "not_found"})
+        from l5_services.security_remediation import inspect
+        store = await scoped(backend, product_id, project_id, service_id)
+        response.headers["Cache-Control"] = "no-store"
+        return await inspect(store, result_id, artifact_id, refresh=True, persist=False)
+
+    @router.post("/results/{result_id}/continuum-patches/{artifact_id}/rescan-plan", operation_id="prepareContinuumRemediationRescan")
+    async def continuum_remediation_rescan_plan(product_id: str, project_id: str, service_id: str,
+                                                result_id: str, artifact_id: str, body: dict, response: Response,
+                                                backend=Depends(backend_dependency)):
+        if service_id != "security":
+            raise HTTPException(404, detail={"code": "not_found"})
+        if body:
+            raise HTTPException(422, detail={"code": "validation_error"})
+        from l5_services.security_remediation import rescan_plan
+        store = await scoped(backend, product_id, project_id, service_id)
+        response.headers["Cache-Control"] = "no-store"
+        return await rescan_plan(store, result_id, artifact_id)
+
+    @router.post("/results/{result_id}/continuum-patches/{artifact_id}/rescan-start", operation_id="startContinuumRemediationRescan")
+    async def continuum_remediation_rescan_start(product_id: str, project_id: str, service_id: str,
+                                                 result_id: str, artifact_id: str, body: dict, response: Response,
+                                                 backend=Depends(backend_dependency)):
+        if service_id != "security":
+            raise HTTPException(404, detail={"code": "not_found"})
+        if body:
+            raise HTTPException(422, detail={"code": "validation_error"})
+        response.headers["Cache-Control"] = "no-store"
+        return await backend.security_remediation_rescan(product_id, project_id, result_id, artifact_id)
+
     @router.post("/results/{result_id}/continuum-patches/{artifact_id}/verify", operation_id="verifyContinuumRemediation")
     async def verify_continuum_remediation(product_id: str, project_id: str, service_id: str,
                                            result_id: str, artifact_id: str, body: dict, response: Response,
                                            backend=Depends(backend_dependency)):
         if service_id != "security":
             raise HTTPException(404, detail={"code": "not_found"})
-        if set(body) - {"task_id", "candidate_result_id"} or any(not isinstance(value, str) or not value for value in body.values()):
+        if set(body) - {"task_id", "candidate_result_id", "candidate_run_id"} or any(not isinstance(value, str) or not value for value in body.values()):
             raise HTTPException(422, detail={"code": "validation_error"})
         from l5_services.security_remediation import inspect
         store = await scoped(backend, product_id, project_id, service_id)
         response.headers["Cache-Control"] = "no-store"
-        return await inspect(store, result_id, artifact_id, **body)
+        return await inspect(store, result_id, artifact_id, refresh=True, **body)
 
     return router

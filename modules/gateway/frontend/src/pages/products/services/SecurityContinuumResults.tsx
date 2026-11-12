@@ -1,68 +1,160 @@
-import { useEffect, useState } from 'react';
-import { prepareContinuumRemediation, startContinuumRemediationTask, verifyContinuumRemediation, uploadContinuumPatchArtifacts,
-  type SecurityResult, type SecurityRemediationReceipt, type ContinuumArtifact } from '@/services/l5Services';
+import { useEffect, useRef, useState } from 'react';
+import { getContinuumRemediationContext, getContinuumRemediationStatus, planContinuumRemediationRescan,
+  prepareContinuumRemediation, startContinuumRemediationRescan, startContinuumRemediationTask,
+  verifyContinuumRemediation, uploadContinuumPatchArtifacts,
+  type SecurityResult, type SecurityRemediationReceipt, type SecurityRemediationContext, type ContinuumArtifact } from '@/services/l5Services';
+
+const stopped = new Set(['failed', 'partial', 'cancelled', 'blocked', 'expired', 'outcome_unknown']);
+function finished(receipt: SecurityRemediationReceipt) {
+  return receipt.fixed || receipt.state === 'findings_remain' || stopped.has(receipt.state)
+    || stopped.has(receipt.task_observation?.state ?? '') || stopped.has(receipt.candidate_run_state ?? '')
+    || stopped.has(receipt.rescan_readiness?.state ?? '');
+}
+function progress(receipt: SecurityRemediationReceipt) {
+  if (receipt.fixed) return 'Fix verified by a complete scan';
+  if (receipt.state === 'findings_remain') return 'Verification scan completed; findings remain';
+  if (stopped.has(receipt.candidate_run_state ?? '')) return 'Verification scan needs attention';
+  if (stopped.has(receipt.rescan_readiness?.state ?? '')) return 'Provider readiness check needs attention';
+  if (stopped.has(receipt.task_observation?.state ?? '')) return 'Repository validation or PR publication needs attention';
+  if (receipt.candidate_run_id) return 'Verification scan in progress';
+  if (receipt.state === 'rescan_preparing') return 'Checking provider readiness for the verification scan';
+  if (receipt.publication || receipt.task_observation?.validated_commit) return 'Pull request validated; preparing verification scan';
+  if (receipt.task_id) return 'Applying the repair, running checks, and opening a pull request';
+  if (receipt.state === 'delivery_limit_exceeded') return 'Selected patches exceed the delivery limit';
+  return 'Repair prepared';
+}
+function pullRequestUrl(receipt: SecurityRemediationReceipt): string | undefined {
+  const value = receipt.publication?.url ?? receipt.task_observation?.publication_url;
+  if (!value) return;
+  try {
+    const url = new URL(value);
+    if (url.protocol === 'https:' && url.hostname === 'github.com' && !url.username && !url.password
+      && /^\/[^/]+\/[^/]+\/pull\/\d+\/?$/.test(url.pathname)) return url.href;
+  } catch { /* Show a link only for an actual GitHub pull request URL. */ }
+}
 
 function Patch({ productId, projectId, result, artifact, patches }: {
   productId: string; projectId: string; result: SecurityResult; artifact: ContinuumArtifact; patches: ContinuumArtifact[];
 }) {
-  const [alias, setAlias] = useState('');
-  const [criteria, setCriteria] = useState('');
-  const [candidate, setCandidate] = useState('');
+  const [context, setContext] = useState<SecurityRemediationContext | null>(null);
   const [receipt, setReceipt] = useState<SecurityRemediationReceipt | null>(null);
   const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [ready, setReady] = useState(false);
+  const [watching, setWatching] = useState(false);
   const [error, setError] = useState('');
   const [selectedIds, setSelectedIds] = useState([artifact.artifactId]);
+  const alive = useRef(true);
   const patch = artifact.body?.patch ?? artifact.body?.remediationProposal;
+  const scope = [productId, projectId, result.result_id, artifact.artifactId] as const;
+
   useEffect(() => {
+    alive.current = true;
     let current = true;
-    void verifyContinuumRemediation(productId, projectId, result.result_id, artifact.artifactId).then(saved => {
+    void Promise.allSettled([
+      getContinuumRemediationContext(productId, projectId, result.result_id, artifact.artifactId),
+      getContinuumRemediationStatus(productId, projectId, result.result_id, artifact.artifactId),
+    ]).then(([defaults, saved]) => {
       if (!current) return;
-      setReceipt(saved);
-      setSelectedIds(saved.patch_artifact_ids ?? [artifact.artifactId]);
-      const inputs = saved.task_request.inputs as { repository_binding?: string } | undefined;
-      setAlias(inputs?.repository_binding ?? '');
-      setCriteria((saved.task_request.acceptance_criteria as string[] | undefined)?.join('\n') ?? '');
-    }).catch(() => { /* No reviewed handoff exists yet. */ });
-    return () => { current = false; };
+      if (defaults.status === 'fulfilled') setContext(defaults.value);
+      if (saved.status === 'fulfilled') {
+        setReceipt(saved.value);
+        setSelectedIds(saved.value.patch_artifact_ids ?? [artifact.artifactId]);
+        setReady(true);
+      } else if (saved.reason?.status === 404 && defaults.status === 'fulfilled') {
+        setReady(true);
+      } else {
+        setError('Repair settings or saved progress could not be loaded. Refresh this result to try again.');
+      }
+      setLoading(false);
+    });
+    return () => { current = false; alive.current = false; };
   }, [productId, projectId, result.result_id, artifact.artifactId]);
+
+  useEffect(() => {
+    if (!watching || !receipt?.task_id || busy || finished(receipt)) return;
+    let current = true;
+    const timer = window.setTimeout(async () => {
+      try {
+        let saved = await getContinuumRemediationStatus(productId, projectId, result.result_id, artifact.artifactId);
+        if (!current) return;
+        // This is continuation of the persisted Repair and verify intent. The
+        // manual Refresh action below performs only a status read.
+        if (saved.auto_rescan && ['awaiting_rescan', 'rescan_preparing'].includes(saved.state) && !saved.candidate_run_id && !finished(saved)) {
+          saved = await planContinuumRemediationRescan(productId, projectId, result.result_id, artifact.artifactId);
+          if (!current) return;
+          saved = await startContinuumRemediationRescan(productId, projectId, result.result_id, artifact.artifactId);
+          if (!current) return;
+          const preparing = saved.state === 'rescan_preparing' && Boolean(saved.rescan_readiness?.operation_id)
+            && ['accepted', 'running'].includes(saved.rescan_readiness?.state ?? '');
+          if (!saved.candidate_run_id && !preparing) throw new Error('Verification scan admission was not confirmed');
+        }
+        // Keep the watch scheduled even when the transport returns the same
+        // retained object for an unchanged pending operation.
+        setReceipt({ ...saved });
+        if (finished(saved)) setWatching(false);
+      } catch {
+        if (!current) return;
+        setWatching(false);
+        setError('Repair progress could not be confirmed. Refresh the saved status before continuing; the original repair and scan are retained.');
+      }
+    }, 5000);
+    return () => { current = false; window.clearTimeout(timer); };
+  }, [productId, projectId, result.result_id, artifact.artifactId, watching, receipt, busy]);
+
   if (!patch) return null;
   async function handoff() {
+    if (!ready || busy) return;
     setBusy(true); setError('');
     try {
-      const savedInputs = receipt?.task_request.inputs as { repository_binding?: string } | undefined;
-      const acceptedCriteria = receipt?.task_request.acceptance_criteria as string[] | undefined;
-      let prepared = await prepareContinuumRemediation(productId, projectId, result.result_id, artifact.artifactId,
-        savedInputs?.repository_binding ?? alias.trim(),
-        acceptedCriteria ?? criteria.split('\n').map(item => item.trim()).filter(Boolean),
-        undefined, selectedIds, receipt?.review_constraints);
-      setReceipt(prepared);
-      if (prepared.state === 'delivery_limit_exceeded') {
+      const inputs = receipt?.task_request.inputs as { repository_binding?: string } | undefined;
+      const criteria = receipt ? receipt.task_request.acceptance_criteria as string[] | undefined : context?.acceptance_criteria;
+      const alias = receipt ? inputs?.repository_binding : context?.repository_alias;
+      if (!alias || !criteria?.length) throw new Error('Saved repair settings are unavailable');
+      let saved = await prepareContinuumRemediation(...scope, alias, criteria, undefined, selectedIds,
+        receipt ? receipt.review_constraints ?? [] : context?.review_constraints, true);
+      if (!alive.current) return;
+      setReceipt(saved);
+      if (saved.state === 'delivery_limit_exceeded') {
         setError('The selected patches exceed the delivery limit of four 256 KiB Task artifacts. The patches and review remain retained.');
         return;
       }
-      prepared = await uploadContinuumPatchArtifacts(productId, projectId, result.result_id, artifact.artifactId, prepared);
-      setReceipt(prepared);
-      // The request/key are durably retained before Task submission. Repeating
-      // this operation after a lost response reuses the exact Task request.
-      const task = await startContinuumRemediationTask(prepared);
-      setReceipt(await verifyContinuumRemediation(productId, projectId, result.result_id, artifact.artifactId, task.task_id));
-    } catch { setError('Delivery was not confirmed. Retry this same patch handoff; its original request is retained. Task access and repository validation must be enrolled for your account.'); }
-    finally { setBusy(false); }
+      if (!saved.task_id) {
+        saved = await uploadContinuumPatchArtifacts(...scope, saved);
+        if (!alive.current) return;
+        setReceipt(saved);
+        const task = await startContinuumRemediationTask(saved);
+        if (!alive.current) return;
+        saved = await verifyContinuumRemediation(...scope, task.task_id);
+        if (!alive.current) return;
+      }
+      setReceipt(saved);
+      setWatching(!finished(saved));
+    } catch {
+      if (alive.current) setError('Repair was not confirmed. Continue the same repair to recover its retained request.');
+    } finally { if (alive.current) setBusy(false); }
   }
-  async function verify() {
+  async function refresh() {
     setBusy(true); setError('');
-    try { setReceipt(await verifyContinuumRemediation(productId, projectId, result.result_id, artifact.artifactId, receipt?.task_id, candidate.trim() || undefined)); }
-    catch { setError('Fix verification is incomplete. The delivery task must publish a validated commit, and the new complete scan must cover that exact revision.'); }
-    finally { setBusy(false); }
+    try {
+      const saved = await getContinuumRemediationStatus(...scope);
+      if (!alive.current) return;
+      setReceipt(saved);
+      if (finished(saved)) setWatching(false);
+    } catch {
+      if (alive.current) setError('Saved repair progress could not be read. No new scan was requested.');
+    } finally { if (alive.current) setBusy(false); }
   }
-  return <article><h5>Proposed patch · {artifact.artifactId}</h5>
-    <p>Native delivery: {patch.delivery?.status ?? 'not confirmed'}. Review the changes before starting delivery.</p>
+  const criteria = receipt ? receipt.task_request.acceptance_criteria as string[] | undefined : context?.acceptance_criteria;
+  const constraints = receipt ? receipt.review_constraints ?? [] : context?.review_constraints;
+  const prUrl = receipt && pullRequestUrl(receipt);
+  return <article className="security-panel"><h5>Proposed fix for issue {artifact.issue_id}</h5>
     <details><summary>Review patch</summary><pre style={{ overflow: 'auto', maxHeight: '24rem' }}>{patch.patch}</pre></details>
     <button type="button" onClick={() => {
       const url = URL.createObjectURL(new Blob([patch.patch], { type: 'text/plain' }));
       const link = document.createElement('a'); link.href = url; link.download = `continuum-${artifact.artifactId}.patch`; link.click(); URL.revokeObjectURL(url);
     }}>Download patch</button>
-    {patches.some(item => item.issue_id !== artifact.issue_id) && <fieldset disabled={busy || Boolean(receipt)}>
+    {patches.some(item => item.issue_id !== artifact.issue_id) && <fieldset disabled={busy || loading || Boolean(receipt)}>
       <legend>Include other fixes from this scan</legend>
       <p>The selected fixes are delivered together in one validated change. Review each selected patch before starting.</p>
       {patches.filter(item => item.issue_id !== artifact.issue_id).map(item => <label key={item.artifactId}>
@@ -72,17 +164,28 @@ function Patch({ productId, projectId, result, artifact, patches }: {
         Include patch {item.artifactId} for issue {item.issue_id}
       </label>)}
     </fieldset>}
-    <label>Enrolled repository alias<input value={alias} disabled={busy || Boolean(receipt)} onChange={event => setAlias(event.target.value)} /></label>
-    <label>Approved acceptance criteria (one per line)<textarea value={criteria} disabled={busy || Boolean(receipt)} onChange={event => setCriteria(event.target.value)} /></label>
-    {Boolean(receipt?.review_constraints?.length) && <details><summary>Retained review constraints</summary>
-      <ul>{receipt?.review_constraints?.map((constraint, index) => <li key={index}>{constraint}</li>)}</ul>
+    {loading && <p role="status">Loading saved repair settings…</p>}
+    {context && <p>Repository: {context.repository.repository}. Repairs use this Product’s saved validation checks and GitHub connection.</p>}
+    {Boolean(criteria?.length) && <details><summary>Required validation</summary><ul>{criteria?.map((item, index) => <li key={index}>{item}</li>)}</ul></details>}
+    {Boolean(constraints?.length) && <details><summary>Retained review constraints</summary>
+      <ul>{constraints?.map((constraint, index) => <li key={index}>{constraint}</li>)}</ul>
     </details>}
-    <button type="button" disabled={busy || !alias.trim() || !criteria.trim() || Boolean(receipt?.task_id)} onClick={() => void handoff()}>Review accepted — start validated delivery</button>
-    {receipt && <div><p>Remediation status: {receipt.state}. {receipt.task_id && `Task ${receipt.task_id}.`}</p>
-      {receipt.task_observation?.validated_commit && <p>Validated revision: {receipt.task_observation.validated_commit}. Run Continuum against this saved Product revision, then select its result below.</p>}
-      <label>Rescan result ID<input value={candidate} onChange={event => setCandidate(event.target.value)} /></label>
-      <button type="button" disabled={busy} onClick={() => void verify()}>Refresh delivery and verify rescan</button>
+    {!receipt?.task_id && <p>Starting a repair includes one verification scan under the Product’s existing limits. ADP updates the Security source to the published PR commit for this scan. Review and merge the pull request through the repository’s usual process.</p>}
+    {(!receipt?.task_id || (!watching && !finished(receipt))) && <button type="button"
+      disabled={busy || loading || !ready || receipt?.state === 'delivery_limit_exceeded'} onClick={() => void handoff()}>
+      {receipt ? 'Continue repair and verification' : 'Repair and verify'}
+    </button>}
+    {receipt && <div aria-live="polite">
+      <p role="status">{progress(receipt)}</p>
+      {prUrl && <p><a href={prUrl} target="_blank" rel="noopener noreferrer">Open pull request{receipt.publication?.number ? ` #${receipt.publication.number}` : ''}</a></p>}
+      {receipt.publication?.validation_status === 'passed' && <p>Repository checks passed. The pull request follows the repository’s normal review process.</p>}
+      <button type="button" disabled={busy} onClick={() => void refresh()}>Refresh repair status</button>
       {receipt.fixed && <p>Verified in revision {receipt.verified_revision}. Merge and deployment status are tracked separately.</p>}
+      {receipt.state === 'findings_remain' && <p>The complete verification scan still reports findings. Review its results before treating this repair as complete.</p>}
+      <details><summary>Repair references</summary><p>State: {receipt.state}. Task: {receipt.task_id ?? 'not submitted'}.</p>
+        {receipt.candidate_run_id && <p>Verification run: {receipt.candidate_run_id}. State: {receipt.candidate_run_state ?? 'pending'}.</p>}
+        {receipt.candidate_result_id && <p>Verification result: {receipt.candidate_result_id}.</p>}
+      </details>
     </div>}
     {error && <p role="alert">{error}</p>}
   </article>;
@@ -93,7 +196,7 @@ export default function SecurityContinuumResults(props: { productId: string; pro
   if (!continuum) return null;
   const patches = continuum.artifacts.filter(item => ['PATCH', 'REMEDIATION_PROPOSAL'].includes(item.artifactType));
   return <section aria-label="Continuum remediation"><h4>Vulnerability remediation</h4>
-    <p>{patches.length ? 'Review proposed fixes and send selected patches through one validated delivery. Fix verification requires a complete rescan with no remaining findings.' : 'No patch was returned for this scan. Review the validation evidence and findings.'}</p>
-    {patches.map(artifact => <Patch key={artifact.artifactId} {...props} artifact={artifact} patches={patches} />)}
+    <p>{patches.length ? 'Review the proposed fixes, then start a repair. ADP validates the changes, opens a pull request, and scans the validated revision to verify the fix. Keep this page open to follow progress, or continue the saved repair when you return.' : 'No patch was returned for this scan. Review the validation evidence and findings.'}</p>
+    {patches.map(artifact => <Patch key={`${props.productId}:${props.projectId}:${props.result.result_id}:${artifact.artifactId}`} {...props} artifact={artifact} patches={patches} />)}
   </section>;
 }
