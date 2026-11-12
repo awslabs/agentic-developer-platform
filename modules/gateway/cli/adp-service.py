@@ -413,7 +413,7 @@ def execute(args, client):
                                       extra_headers={"Idempotency-Key": f"continuum:{args.result_id}:{args.artifact_id}"})
             if prepared["state"] == "delivery_limit_exceeded":
                 return common.envelope("failed", "service remediation start", prepared,
-                                       "Patch review retained. This patch exceeds four 256 KiB Task artifacts; download it for reviewed delivery.")
+                                       "Patch review retained. The selected patches exceed four 256 KiB Task artifacts; review the retained delivery limit.")
             if prepared["state"] == "awaiting_artifacts":
                 artifact_ids = []
                 content = prepared["patch_upload"]["patch"].encode()
