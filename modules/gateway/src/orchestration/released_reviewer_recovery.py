@@ -21,6 +21,7 @@ from .handoff import identity_for_attempt
 from .models import (
     OrchestrationAcceptedPlan,
     OrchestrationDecision,
+    OrchestrationExecution,
     OrchestrationNode,
     OrchestrationWorkClaim,
 )
@@ -94,7 +95,7 @@ async def current(session, *, org_id, node_id, request, actor_id, services, lock
         (replacement or (node.state == "running" and execution.phase in {"awaiting_review", "repairing"}))
         and execution.status not in {"concluded", "superseded"}
         and execution.pending_action_key is None
-        and execution.handoff_receipt_ref is None,
+        and (replacement or execution.handoff_receipt_ref is None),
         "released_reviewer_execution_changed",
     )
     claim = await session.get(OrchestrationWorkClaim, identity.claim_id, populate_existing=True)
@@ -127,10 +128,23 @@ async def current(session, *, org_id, node_id, request, actor_id, services, lock
         from .protected_merge_recovery import legacy_stall_provenance
 
         legacy_stall = await legacy_stall_provenance(session, node, execution, claim, lock=lock)
-    raw, grant, lineage, _ = await authority(
+    raw, grant, lineage, history_actions = await authority(
         session, services=services, context=context, node=node, binding=binding, run_id=request.expected_run_id, generation=identity.claim_generation
     )
+    retired_handoff = None
     if replacement:
+        from .retained_handoff_history import historical_handoff
+
+        retired_handoff = await historical_handoff(
+            session,
+            context=context,
+            node=node,
+            binding=binding,
+            source_actor_id=lineage["source_actor_id"],
+            actions=history_actions,
+            raw=execution.handoff_receipt_ref,
+            generation=identity.claim_generation,
+        )
         require(
             datetime.fromisoformat(lineage["terminal_recorded_at"]) <= claim.released_at <= datetime.now(UTC), "replacement_release_precedes_terminal"
         )
@@ -183,6 +197,7 @@ async def current(session, *, org_id, node_id, request, actor_id, services, lock
         released_at=claim.released_at.isoformat(),
         release_reason=claim.release_reason,
         legacy_stall=legacy_stall,
+        retired_handoff=retired_handoff,
         binding_id=binding.id,
         binding_revision=binding.revision,
         installation_id=binding.installation_id,
@@ -310,6 +325,7 @@ async def request_recovery(session, *, org_id, node_id, actor_id, actor_role, re
             next_check_at=datetime.now(UTC),
             progress_note="Owner restored the prematurely released reviewer lane; attempts, findings and failures remain recorded.",
         ),
+        handoff_receipt_ref="" if data.get("retired_handoff") else None,
     )
     require(updated.kind is OutcomeKind.APPLIED, "recovery_assignment_changed")
     await session.flush()
@@ -405,7 +421,7 @@ async def verified_decision(session, *, decision_id, context, node, binding, ser
         from .completed_replacement_evidence import verify_stall_snapshot
 
         await verify_stall_snapshot(session, data.get("legacy_stall"))
-    raw, grant, lineage, _ = await authority(
+    raw, grant, lineage, history_actions = await authority(
         session,
         services=services,
         context=context,
@@ -417,6 +433,23 @@ async def verified_decision(session, *, decision_id, context, node, binding, ser
         history_action_ids=data.get("history_action_ids"),
     )
     require(all(data.get(k) == v for k, v in lineage.items()), "recovery_receipt_changed")
+    # Publication may reuse a pre-provision runner context; read the actual pointer again.
+    current_execution = await session.get(OrchestrationExecution, context.execution.id, populate_existing=True)
+    require(current_execution is not None and current_execution.handoff_receipt_ref is None, "released_reviewer_execution_changed")
+    if data.get("retired_handoff"):
+        from .retained_handoff_history import historical_handoff
+
+        proof = await historical_handoff(
+            session,
+            context=context,
+            node=node,
+            binding=binding,
+            source_actor_id=lineage["source_actor_id"],
+            actions=history_actions,
+            raw=data["retired_handoff"]["receipt_ref"],
+            generation=data["prior_claim_generation"],
+        )
+        require(proof == data["retired_handoff"], "recovery_receipt_changed")
     values = await current_policy(
         session,
         services=services,

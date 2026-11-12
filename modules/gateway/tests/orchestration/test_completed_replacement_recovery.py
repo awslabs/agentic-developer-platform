@@ -199,3 +199,219 @@ async def test_accepted_replacement_rechecks_before_publication(merge, monkeypat
     assert len(merge.calls) == count
     final = await state(merge)
     assert final[2].attempts == after[2].attempts and final[2].state != "passed"
+
+
+async def obsolete_handoff(ctx):
+    """Reproduce the retained recovery's historical pointer and consumed dispatch."""
+    import json
+    from datetime import timedelta
+
+    from sqlalchemy import select, update
+
+    from src.orchestration.continuation import digest
+    from src.orchestration.handoff import handoff_receipt_ref
+    from src.orchestration.models import OrchestrationAction, OrchestrationDecision, OrchestrationExecution, OrchestrationPullRequestBinding
+    from src.orchestration.retained_work_recovery import CONTRACT, KIND
+    from src.orchestration.review_cycle_dispatch import receipt_id
+
+    async with ctx.factory() as db:
+        execution = await db.get(OrchestrationExecution, ctx.execution.id)
+        action = await db.scalar(
+            select(OrchestrationAction).where(OrchestrationAction.kind == "review_cycle_dispatch").order_by(OrchestrationAction.created_at)
+        )
+        dispatch = await db.get(OrchestrationDecision, receipt_id(action.operation_key))
+        previous = await db.get(OrchestrationPullRequestBinding, action.detail["binding_id"])
+        raw = handoff_receipt_ref(replace(ctx.identity, claim_generation=execution.claim_generation - 1), execution.id)
+        data = dict(
+            contract=CONTRACT,
+            org_id=ORG,
+            flow_id=ctx.node.flow_id,
+            node_id=ctx.node.id,
+            execution_id=execution.id,
+            attempt=ctx.node.attempts,
+            accepted_plan_version=ctx.identity.accepted_plan_version,
+            claim_id=ctx.identity.claim_id,
+            prior_claim_generation=execution.claim_generation - 1,
+            claim_generation=execution.claim_generation,
+            handoff_receipt_ref=raw,
+            prior_run_id=previous.run_id,
+            source_run_id=previous.run_id,
+            repo=previous.repo,
+            installation_id=previous.installation_id,
+            provider_repository_id=previous.provider_repository_id,
+            accepted_scope=previous.accepted_scope,
+            binding_id=previous.id,
+            binding_revision=action.detail["binding_revision"],
+            pr_number=previous.pr_number,
+            provider_pr_node_id=previous.provider_pr_node_id,
+            head_sha=action.detail["head_sha"],
+            expires_at=(dispatch.created_at + timedelta(minutes=10)).isoformat(),
+        )
+        data["snapshot"] = digest(data)
+        row = OrchestrationDecision(
+            org_id=ORG,
+            flow_id=ctx.node.flow_id,
+            node_id=ctx.node.id,
+            kind=KIND,
+            actor_id="human",
+            actor_kind="human",
+            actor_role="owner",
+            from_state="failed",
+            to_state="running",
+            reason=json.dumps(data),
+            created_at=dispatch.created_at - timedelta(seconds=1),
+        )
+        db.add(row)
+        await db.flush()
+        action.detail = dict(action.detail, developer_recovery_decision_id=row.id, source_run_id=previous.run_id)
+        saved = json.loads(dispatch.reason)
+        saved["developer_recovery_decision_id"] = row.id
+        # SQL fixture injection models historical storage, bypassing the ORM append-only guard.
+        await (await db.connection()).execute(
+            update(OrchestrationDecision.__table__).where(OrchestrationDecision.id == dispatch.id).values(reason=json.dumps(saved))
+        )
+        execution.handoff_receipt_ref = raw
+        await db.commit()
+        return raw, row.id, row.reason
+
+
+@pytest.mark.parametrize("merge", [{"reviewer_owned": True}], indirect=True)
+async def test_obsolete_retained_handoff_is_retired_only_on_accept(merge, monkeypatch):  # noqa: F811
+    from src.orchestration.execution_read import _public_handoff_ref
+    from src.orchestration.models import OrchestrationDecision
+
+    req, protected = await prepare(merge, monkeypatch, stalled=False)
+    raw, decision_id, history = await obsolete_handoff(merge)
+    await legacy_stall(merge)
+    before = await state(merge)
+    assert before[0].handoff_receipt_ref == raw
+    assert _public_handoff_ref(before[0]) is None  # Public null is not storage null.
+    preview = await call(merge, req)
+    assert preview["retired_handoff"]["decision_id"] == decision_id
+    assert (await state(merge))[0].handoff_receipt_ref == raw
+    req.expected_snapshot = preview["snapshot"]
+    accepted = await call(merge, req, accept=True)
+    assert accepted["created"]
+    after = await state(merge)
+    assert after[0].handoff_receipt_ref is None
+    assert after[0].id == before[0].id and after[0].attempts == before[0].attempts
+    assert after[1].generation == before[1].generation + 1
+    assert after[2].attempts == before[2].attempts
+    async with merge.factory() as db:
+        assert (await db.get(OrchestrationDecision, decision_id)).reason == history
+    merge.identity = replace(merge.identity, claim_generation=after[1].generation)
+    count = len(merge.calls)
+    result = await tick(merge)
+    assert len(merge.calls) == count + 1, result
+    await tick(merge)
+    assert len(merge.calls) == count + 1
+    assert not (await call(merge, req, accept=True))["created"]
+
+
+@pytest.mark.parametrize("merge", [{"reviewer_owned": True}], indirect=True)
+@pytest.mark.parametrize("change", ["foreign", "current", "receipt", "actor", "link", "outside_original_window"])
+async def test_obsolete_handoff_changed_before_accept_refuses(merge, monkeypatch, change):  # noqa: F811
+    import json
+
+    from sqlalchemy import select, update
+
+    from src.orchestration.handoff import handoff_receipt_ref
+    from src.orchestration.models import OrchestrationAction, OrchestrationDecision, OrchestrationExecution
+    from src.orchestration.review_cycle import CycleBlockedError
+
+    req, _ = await prepare(merge, monkeypatch, stalled=False)
+    _, decision_id, _ = await obsolete_handoff(merge)
+    await legacy_stall(merge)
+    req.expected_snapshot = (await call(merge, req))["snapshot"]
+    before = await state(merge)
+    async with merge.factory() as db:
+        row = await db.get(OrchestrationDecision, decision_id)
+        execution = await db.get(OrchestrationExecution, before[0].id)
+        if change in {"foreign", "current"}:
+            execution.handoff_receipt_ref = "handoff/foreign" if change == "foreign" else handoff_receipt_ref(merge.identity, execution.id)
+        elif change == "actor":
+            await (await db.connection()).execute(
+                update(OrchestrationDecision.__table__).where(OrchestrationDecision.id == row.id).values(actor_id="other-owner")
+            )
+        elif change in {"receipt", "outside_original_window"}:
+            data = json.loads(row.reason)
+            if change == "outside_original_window":
+                from src.orchestration.continuation import digest
+
+                data["expires_at"] = row.created_at.isoformat()
+                data["snapshot"] = digest({k: v for k, v in data.items() if k != "snapshot"})
+            else:
+                data["head_sha"] = "e" * 40
+            await (await db.connection()).execute(
+                update(OrchestrationDecision.__table__).where(OrchestrationDecision.id == row.id).values(reason=json.dumps(data))
+            )
+        else:
+            action = await db.scalar(select(OrchestrationAction).where(OrchestrationAction.kind == "review_cycle_dispatch"))
+            action.detail = dict(action.detail, developer_recovery_decision_id="missing")
+        await db.commit()
+    with pytest.raises(CycleBlockedError):
+        await call(merge, req, accept=True)
+    after = await state(merge)
+    assert after[1].generation == before[1].generation and after[1].state == "released"
+    assert after[2].state == "failed"
+
+
+@pytest.mark.parametrize("merge", [{"reviewer_owned": True}], indirect=True)
+@pytest.mark.parametrize("change", ["pointer", "receipt"])
+async def test_retired_handoff_rechecked_before_publication(merge, monkeypatch, change):  # noqa: F811
+    from sqlalchemy import update
+
+    from src.orchestration.models import OrchestrationDecision, OrchestrationExecution
+
+    req, _ = await prepare(merge, monkeypatch, stalled=False)
+    raw, decision_id, _ = await obsolete_handoff(merge)
+    await legacy_stall(merge)
+    req.expected_snapshot = (await call(merge, req))["snapshot"]
+    await call(merge, req, accept=True)
+    after = await state(merge)
+    merge.identity = replace(merge.identity, claim_generation=after[1].generation)
+    async with merge.factory() as db:
+        if change == "pointer":
+            row = await db.get(OrchestrationExecution, after[0].id)
+            row.handoff_receipt_ref = raw
+        else:
+            row = await db.get(OrchestrationDecision, decision_id)
+            await (await db.connection()).execute(
+                update(OrchestrationDecision.__table__).where(OrchestrationDecision.id == row.id).values(actor_id="other-owner")
+            )
+        await db.commit()
+    count = len(merge.calls)
+    await tick(merge)
+    assert len(merge.calls) == count
+
+
+@pytest.mark.parametrize("merge", [{"reviewer_owned": True}], indirect=True)
+async def test_handoff_pointer_changed_after_provision_blocks_publication(merge, monkeypatch):  # noqa: F811
+    from sqlalchemy import update
+
+    from src.orchestration.models import OrchestrationExecution
+
+    req, _ = await prepare(merge, monkeypatch, stalled=False)
+    handoff, _, _ = await obsolete_handoff(merge)
+    req.expected_snapshot = (await call(merge, req))["snapshot"]
+    await call(merge, req, accept=True)
+    after = await state(merge)
+    merge.identity = replace(merge.identity, claim_generation=after[1].generation)
+    count = len(merge.calls)
+    protected = merge.service.protected
+    changed = False
+
+    async def race(org_id, run_id):
+        nonlocal changed
+        result = await protected(org_id, run_id)
+        if result is not None and not changed and run_id not in {req.expected_run_id, merge.root}:
+            async with merge.factory() as db:
+                await db.execute(update(OrchestrationExecution).where(OrchestrationExecution.id == after[0].id).values(handoff_receipt_ref=handoff))
+                await db.commit()
+            changed = True
+        return result
+
+    monkeypatch.setattr(merge.service, "protected", race)
+    result = await tick(merge)
+    assert changed, "probe must reach post-provision boundary"
+    assert len(merge.calls) == count, (result, "changed handoff was published")
