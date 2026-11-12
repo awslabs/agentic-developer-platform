@@ -21,6 +21,8 @@ import time
 from urllib.parse import urlsplit
 
 from l5_services.adapters.transform.isolation_probe import PROTOCOL
+from l5_services.adapters.transform.pod_isolation import AdmittedNode, TOPOLOGY_LABELS, validate_pod_labels
+from l5_services.workers.execution import AuthorityRevoked
 from qualification_transform_journal import digest
 
 FINALIZER = "adp.dev/transform-isolation-observed"
@@ -116,6 +118,9 @@ def boundary(api, target):
             and node["metadata"].get("name") == target["node_name"] and not node["metadata"].get("deletionTimestamp")
             and any(item.get("type") == "Ready" and item.get("status") == "True"
                     for item in node.get("status", {}).get("conditions", [])), "installed node identity unavailable")
+    labels = node["metadata"].get("labels", {})
+    require(isinstance(labels, dict) and all(isinstance(labels[key], str) and labels[key]
+            for key in TOPOLOGY_LABELS if key in labels), "installed node topology unavailable")
     policy = api.request("GET", f"/apis/networking.k8s.io/v1/namespaces/{target['namespace']}/networkpolicies/deny-all",
                          maximum=65536, timeout_seconds=2)
     require(isinstance(policy, dict) and policy.get("metadata", {}).get("uid")
@@ -125,7 +130,7 @@ def boundary(api, target):
             and policy.get("spec", {}).get("podSelector") == {}
             and sorted(policy["spec"].get("policyTypes", [])) == ["Egress", "Ingress"]
             and not policy["spec"].get("ingress") and not policy["spec"].get("egress"), "installed deny policy differs")
-    return {"node_uid": target["node_uid"], "node_labels": node["metadata"].get("labels", {}),
+    return {"node_uid": target["node_uid"], "node_labels": labels,
             "node_spec": node.get("spec"), "policy_uid": policy["metadata"]["uid"], "policy_spec": policy["spec"]}
 
 
@@ -171,16 +176,19 @@ def pod_manifest(target, image, name, program, selection, binding):
             "volumes": [{"name": "work", "emptyDir": {"sizeLimit": "64Mi"}}]}}
 
 
-def checked_pod(value, expected, uid=None):
+def checked_pod(value, expected, uid=None, *, node=None):
     require(isinstance(value, dict), "original probe Pod unavailable")
     metadata, spec = value.get("metadata", {}), value.get("spec", {})
     require(metadata.get("name") == expected["metadata"]["name"]
             and metadata.get("namespace") == expected["metadata"]["namespace"]
-            and metadata.get("labels") == expected["metadata"]["labels"]
             and metadata.get("annotations", {}).get("adp.dev/probe-sha256") == expected["metadata"]["annotations"]["adp.dev/probe-sha256"]
             and metadata.get("uid") and (uid is None or metadata["uid"] == uid)
             and not spec.get("initContainers") and not spec.get("ephemeralContainers")
             and not value.get("status", {}).get("initContainerStatuses"), "probe identity or workload changed")
+    try:
+        validate_pod_labels(value, expected["metadata"]["labels"], node=node)
+    except AuthorityRevoked:
+        raise ValueError("probe ownership or admitted node topology changed") from None
     # API defaulting may add harmless fields; selected fields and every container
     # source/identity/command/security field must remain exactly source-owned.
     for key, required in expected["spec"].items():
@@ -226,6 +234,11 @@ class InstalledIsolation:
             require(phase in {"run", "emit"}, "unknown isolation collection phase")
             self.api, target = installed_target(self.installed, self.journal.binding["context"], self.environment)
             before = boundary(self.api, target)
+            # This collector establishes isolation qualification. Its existing
+            # node name/UID/Ready boundary is independent of the Pod, without
+            # requiring the qualification label it is collecting evidence for.
+            node = AdmittedNode(target["node_name"], before["node_uid"], tuple(sorted(
+                (key, before["node_labels"][key]) for key in TOPOLOGY_LABELS if key in before["node_labels"])))
             stage = "network-control"
             addresses = network_control(target)
             prior = [row for row in self.journal.records if row["kind"] == "executor-isolation-target"]
@@ -238,7 +251,7 @@ class InstalledIsolation:
             results = []
             for kind, image in target["images"].items():
                 stage = "probe"
-                results.append(self.probe(target, kind, image, addresses, phase=phase))
+                results.append(self.probe(target, kind, image, addresses, phase=phase, node=node))
             stage = "readback"
             current_api, current_target = installed_target(self.installed, self.journal.binding["context"], self.environment)
             try:
@@ -261,7 +274,7 @@ class InstalledIsolation:
             if self.api is not None:
                 self.api.client.close()
 
-    def probe(self, target, kind, image, addresses, *, phase):
+    def probe(self, target, kind, image, addresses, *, phase, node):
         from l5_services.adapters.transform import isolation_probe
         program = Path(isolation_probe.__file__).read_text()
         selection = {"protocol": PROTOCOL, "nonce": digest([self.journal.binding_sha256, kind]),
@@ -277,7 +290,7 @@ class InstalledIsolation:
             require(len(outputs) == 1 and len(prior) == 1
                     and prior[0]["value"]["manifest_sha256"] == digest(expected), "original probe evidence changed")
             stored = outputs[0]["value"]
-            uid = checked_pod(stored["pod"], expected)
+            uid = checked_pod(stored["pod"], expected, node=node)
             raw = stored["output"].encode()
             require(sha256(raw).hexdigest() == stored["output_sha256"], "original probe output changed")
             terminated = stored["pod"]["status"]["containerStatuses"][0]["state"]["terminated"]
@@ -300,11 +313,11 @@ class InstalledIsolation:
         else:
             require(len(prior) == 1 and prior[0]["value"].get("manifest_sha256") == digest(expected),
                     "probe name already belongs to another execution")
-        uid = checked_pod(pod, expected)
+        uid = checked_pod(pod, expected, node=node)
         self.journal.append("executor-isolation-created", {"name": name, "uid": uid})
         deadline = time.monotonic() + 100
         while True:
-            checked_pod(pod, expected, uid)
+            checked_pod(pod, expected, uid, node=node)
             statuses = pod.get("status", {}).get("containerStatuses", [])
             terminated = statuses[0].get("state", {}).get("terminated") if len(statuses) == 1 else None
             if terminated is not None:
@@ -318,7 +331,7 @@ class InstalledIsolation:
         raw = self.api.request("GET", path + "/log", params={"container": "isolation", "limitBytes": 16384},
                                raw=True, maximum=16384, timeout_seconds=2)
         latest = self.api.request("GET", path, maximum=65536, timeout_seconds=2)
-        checked_pod(latest, expected, uid)
+        checked_pod(latest, expected, uid, node=node)
         require(latest.get("status", {}).get("containerStatuses") == statuses, "probe termination changed during readback")
         # Preserve failed controls and observed termination before owned cleanup.
         receipt = self.journal.append("executor-isolation-output", {"kind": kind, "pod": pod,
