@@ -475,7 +475,7 @@ else
   [ -n "$RUNTIME_ROLE_ARN" ] || inputs_missing "controller_runtime_role_arn is empty: the tfvars supply controller_principal_arn, so run that principal's controller yourself or clear controller_principal_arn"
   kubectl get namespace "$CONTROLLER_NAMESPACE" >/dev/null 2>&1 || inputs_missing "namespace $CONTROLLER_NAMESPACE does not exist"
   kubectl create configmap dev-box-controller-code -n "$CONTROLLER_NAMESPACE" --from-file="$MODULE_ROOT/controller" \
-    --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+    --dry-run=client -o yaml | kubectl apply --server-side --field-manager=adp-dev-box-controller --force-conflicts -f - >/dev/null
   kubectl create configmap dev-box-release -n "$CONTROLLER_NAMESPACE" --from-file=release.json="$MANIFEST_JSON" --from-file=outputs.json="$OUTPUTS_JSON" \
     --dry-run=client -o yaml | kubectl apply -f - >/dev/null
   sed -e "s|__NAMESPACE__|${CONTROLLER_NAMESPACE}|g" \

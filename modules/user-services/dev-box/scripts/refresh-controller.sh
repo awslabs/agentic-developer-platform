@@ -135,9 +135,14 @@ fi
 
 # Same construction deploy-dev-box.sh uses, so a refresh and a full stage produce
 # an identical ConfigMap for the same checkout.
+# Server-side apply avoids storing a second copy of the controller code in the
+# last-applied annotation (which has a 256 KiB limit). This generated ConfigMap
+# belongs to the controller deployment: transfer its code fields from the legacy
+# client-side writer, just as the previous apply replaced those code fields.
+# No deployment spec, other ConfigMap or unrelated annotation is force-applied.
 if [ "$APPLY_CODE" = true ]; then
   kubectl create configmap "$CODE_CONFIGMAP" -n "$NAMESPACE" --from-file="$MODULE_ROOT/controller" \
-    --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+    --dry-run=client -o yaml | kubectl apply --server-side --field-manager=adp-dev-box-controller --force-conflicts -f - >/dev/null
 fi
 
 # A stray container named after the Deployment was added by an earlier version of

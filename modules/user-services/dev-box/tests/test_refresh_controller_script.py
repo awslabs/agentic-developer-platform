@@ -34,7 +34,9 @@ case "$*" in
   *"get deploy/dev-box-controller"*) [ "$FAKE_CONTROLLER_PRESENT" = "1" ] && exit 0 || exit 1 ;;
   *"get deploy bedrockgateway"*) printf '%s' "$FAKE_GATEWAY_IMAGE" ;;
   *"create configmap"*) printf 'apiVersion: v1\\nkind: ConfigMap\\n' ;;
-  *"apply -f -"*) cat >/dev/null ;;
+  *"apply "*)
+    cat >/dev/null
+    [ "$FAKE_APPLY_OK" = "1" ] && exit 0 || exit 1 ;;
   *"set image deploy/dev-box-controller"*) ;;
   *"patch deploy/dev-box-controller"*) ;;
   *"rollout status"*) [ "$FAKE_ROLLOUT_OK" = "1" ] && exit 0 || exit 1 ;;
@@ -58,6 +60,7 @@ def fake_kubectl(tmp_path):
         *args,
         present=True,
         rollout_ok=True,
+        apply_ok=True,
         gateway_image=GATEWAY_IMAGE,
         containers="controller",
         running_revision="",
@@ -69,6 +72,7 @@ def fake_kubectl(tmp_path):
             "FAKE_KUBECTL_LOG": str(log),
             "FAKE_CONTROLLER_PRESENT": "1" if present else "0",
             "FAKE_ROLLOUT_OK": "1" if rollout_ok else "0",
+            "FAKE_APPLY_OK": "1" if apply_ok else "0",
             "FAKE_GATEWAY_IMAGE": gateway_image,
             "FAKE_CONTAINERS": containers,
             "FAKE_RUNNING_REVISION": running_revision,
@@ -107,6 +111,11 @@ def test_refresh_applies_code_then_sets_image_and_revision_then_waits(fake_kubec
     writes = _writes(calls)
     kinds = [_verb(c) for c in writes]
     assert kinds == ["apply", "set image", "patch", "rollout"], kinds
+    code_apply = writes[0]
+    assert "--server-side" in code_apply
+    assert "--field-manager=adp-dev-box-controller" in code_apply
+    assert "--force-conflicts" in code_apply
+    assert all("--force-conflicts" not in write for write in writes[1:])
     set_image = next(c for c in calls if " set image " in c)
     assert f"controller={RELEASED_IMAGE}" in set_image
     merge = next(c for c in calls if " patch " in c)
@@ -153,6 +162,12 @@ def test_failed_rollout_prints_logs_and_fails(fake_kubectl):
     assert result.returncode == 1
     assert any("logs deploy/dev-box-controller" in c for c in calls)
     assert "did not become ready" in result.stderr
+
+
+def test_failed_configmap_update_stops_before_image_or_revision_changes(fake_kubectl):
+    result, calls = fake_kubectl("--image", RELEASED_IMAGE, apply_ok=False)
+    assert result.returncode != 0
+    assert [_verb(c) for c in _writes(calls)] == ["apply"]
 
 
 def test_dry_run_reads_but_never_writes(fake_kubectl):
