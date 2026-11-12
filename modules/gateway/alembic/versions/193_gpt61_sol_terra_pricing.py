@@ -36,8 +36,8 @@ import sqlalchemy as sa
 
 from alembic import op
 
-revision = "192_gpt61_sol_terra_pricing"
-down_revision = "191_l5_security_remediation"
+revision = "193_gpt61_sol_terra_pricing"
+down_revision = "192_dev_box_event_detail"
 branch_labels = None
 depends_on = None
 SNAPSHOT_VERSION = "2026-11-11.2"
