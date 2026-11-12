@@ -18,6 +18,7 @@ pytest_plugins = ("tests.products.test_i07_api",)
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("case", "expected"), [("stale", 412), ("revoked", 403), ("invalid_period", 422)])
 async def test_denial_inputs_produce_real_refusal_without_saved_changes(preparation, test_client, db_session, case, expected):
+    from tests.e2e.product_onboarding.product_operation_observer import operation_inventory
     from tests.e2e.product_onboarding.product_v09_denial import prepare_denial_input
 
     prepared = await preparation.run()
@@ -29,6 +30,7 @@ async def test_denial_inputs_produce_real_refusal_without_saved_changes(preparat
     session = (await test_client.get(session_path)).json()
     operations = select(ProductOperation).where(ProductOperation.product_id == preparation.fixture["product_id"])
     receipts = {op.id: deepcopy(op.receipt) for op in await db_session.scalars(operations)}
+    inventory = await asyncio.to_thread(operation_inventory, preparation.provider, preparation.fixture, preparation.record)
     if case == "invalid_period":
         financials = deepcopy(before["configuration"]["financials"])
         financials["allocations"][0].update(period_start="2027-01-01", period_end="2026-12-31")
@@ -42,6 +44,7 @@ async def test_denial_inputs_produce_real_refusal_without_saved_changes(preparat
     assert (await test_client.get(preparation.path)).json() == before
     assert (await test_client.get(session_path)).json() == session
     assert {op.id: op.receipt for op in await db_session.scalars(operations)} == receipts
+    assert await asyncio.to_thread(operation_inventory, preparation.provider, preparation.fixture, preparation.record) == inventory
     assert observed["profile_after"] == before and observed["session_after"] == session
     assert preparation.reader.await_count == 1
     receipt = await retire_run_product(db_session, preparation.manifest)

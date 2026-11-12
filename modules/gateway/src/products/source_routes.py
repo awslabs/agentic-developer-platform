@@ -1,5 +1,7 @@
 """Scoped Product source selections and read-only verification."""
 
+import hashlib
+import json
 import re
 from datetime import UTC, datetime, timedelta
 from typing import Literal
@@ -1243,6 +1245,56 @@ async def get_discovery_execution(
         "consumer": operation.request["consumer"],
         "expires_at": _aware(operation.expires_at),
         "pages": pages,
+    }
+
+
+@router.get("/operations", operation_id="listProductOperations")
+async def list_product_operations(
+    product_id: str,
+    project_id: str,
+    response: Response,
+    limit: int = Query(default=50, ge=1, le=100),
+    cursor: str | None = Query(default=None, max_length=36, pattern=r"^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$"),
+    db: AsyncSession = Depends(get_db),
+    actor: TokenContext = Depends(get_current_user),
+):
+    """Read this actor's stored operation inventory without running or reconciling it."""
+    member, product, _ = await scoped_product(db, actor, product_id, project_id)
+    query = select(ProductOperation).where(
+        ProductOperation.tenant_id == actor.org_id,
+        ProductOperation.product_id == product_id,
+        ProductOperation.project_id == project_id,
+        ProductOperation.actor_id == member.id,
+    )
+    if cursor:
+        query = query.where(ProductOperation.id > cursor)
+    rows = (await db.scalars(query.order_by(ProductOperation.id).limit(limit + 1))).all()
+    page = rows[:limit]
+    headers(response, product.revision)
+    return {
+        "tenant_id": actor.org_id,
+        "product_id": product_id,
+        "project_id": project_id,
+        "visibility": "current_actor",
+        "state_semantics": "stored",
+        "receipt_fingerprint_algorithm": "sha256-json-receipt-v1",
+        "items": [
+            {
+                "id": operation.id,
+                "kind": operation.operation,
+                "state": operation.state,
+                "attempt_count": operation.attempt_count,
+                "callback_sequence": operation.callback_sequence,
+                "has_provider_operation": operation.provider_operation_id is not None,
+                "receipt_fingerprint": hashlib.sha256(
+                    json.dumps(operation.receipt, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()
+                ).hexdigest()
+                if operation.receipt is not None
+                else None,
+            }
+            for operation in page
+        ],
+        "next_cursor": page[-1].id if len(rows) > limit else None,
     }
 
 
