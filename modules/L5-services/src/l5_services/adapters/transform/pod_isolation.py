@@ -1,7 +1,9 @@
 """One source-owned Pod shape for launch and independent execution readback."""
 
 import json
+import re
 from copy import deepcopy
+from dataclasses import dataclass
 
 from l5_services.workers.execution import AuthorityRevoked
 
@@ -9,6 +11,53 @@ from l5_services.workers.execution import AuthorityRevoked
 FINALIZER = "adp.dev/transform-termination-observed"
 CHUNK_BYTES = 256 * 1024
 MAX_PARTS = 128
+TOPOLOGY_LABELS = frozenset({"topology.kubernetes.io/region", "topology.kubernetes.io/zone"})
+
+
+@dataclass(frozen=True)
+class AdmittedNode:
+    """Identity and topology copied from an independently UID-fenced node read."""
+
+    name: str
+    uid: str
+    topology: tuple[tuple[str, str], ...]
+
+
+def validate_node(node, *, name, uid):
+    metadata = node.get("metadata") if isinstance(node, dict) else None
+    labels = metadata.get("labels") if isinstance(metadata, dict) else None
+    if (not isinstance(metadata, dict) or metadata.get("name") != name or metadata.get("uid") != uid
+            or not isinstance(name, str) or not re.fullmatch(r"[a-z0-9][a-z0-9.-]{0,252}", name)
+            or not isinstance(uid, str) or not re.fullmatch(r"[a-f0-9-]{36}", uid)
+            or not isinstance(labels, dict) or labels.get("adp.dev/transform-isolation") != "v1"):
+        raise AuthorityRevoked("Transform executor node qualification changed")
+    topology = tuple(sorted((key, labels[key]) for key in TOPOLOGY_LABELS if key in labels))
+    if any(not isinstance(value, str) or not value for _, value in topology):
+        raise AuthorityRevoked("Transform executor node topology is unavailable")
+    return AdmittedNode(name, uid, topology)
+
+
+def validate_pod_labels(pod, labels, *, node=None):
+    """Allow only the scheduler's two topology labels, bound to its admitted node.
+
+    Absence of independent node authority retains the old exact-label rule.
+    Ownership labels and unknown additions are never normalized away.
+    """
+    actual = pod.get("metadata", {}).get("labels")
+    if (not isinstance(actual, dict) or not isinstance(labels, dict)
+            or any(not _same(actual.get(key), value) for key, value in labels.items())):
+        raise AuthorityRevoked("Transform Pod ownership labels changed")
+    additions = set(actual) - set(labels)
+    spec = pod.get("spec")
+    if (not additions <= TOPOLOGY_LABELS
+            or additions and not isinstance(node, AdmittedNode)
+            or node is not None and (not isinstance(node, AdmittedNode)
+                or not isinstance(spec, dict) or spec.get("nodeName") != node.name)):
+        raise AuthorityRevoked("Transform Pod topology lacks admitted node authority")
+    topology = dict(node.topology) if isinstance(node, AdmittedNode) else {}
+    if any(key not in topology or not _same(actual[key], topology[key]) for key in additions):
+        raise AuthorityRevoked("Transform Pod topology differs from the admitted node")
+    return deepcopy(actual)
 
 
 def input_sources(name, parts, *, check=False):
@@ -131,7 +180,7 @@ def _difference(actual, expected, path="spec"):
     return None
 
 
-def validate_pod(pod, expected):
+def validate_pod(pod, expected, *, node=None):
     """Reject admission/recovery drift before reading logs or retaining results.
 
     Kubernetes defaults are allowed explicitly, never by dropping unknown keys.
@@ -143,8 +192,9 @@ def validate_pod(pod, expected):
     actual, wanted = pod.get("metadata", {}), expected["metadata"]
     if (not isinstance(actual, dict) or not actual.get("uid")
             or any(not _same(actual.get(key), wanted[key])
-                   for key in ("name", "namespace", "labels", "finalizers"))):
+                   for key in ("name", "namespace", "finalizers"))):
         raise AuthorityRevoked("Transform Pod ownership or termination fence changed")
+    validate_pod_labels(pod, wanted["labels"], node=node)
     annotations = actual.get("annotations", {})
     if (not isinstance(annotations, dict)
             or any(annotations.get(key) != value for key, value in wanted.get("annotations", {}).items())
