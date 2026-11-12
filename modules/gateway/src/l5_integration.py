@@ -2353,7 +2353,7 @@ class GatewayConfigurationBackend:
         async def security_remediation_task(run, task_id, request):
             from src.l5_security_remediation import task_observation
 
-            return await task_observation(self.actor, run, task_id, request)
+            return await task_observation(self.actor, run, task_id, request, db=self.db)
 
         return ResultStore(
             self.db,

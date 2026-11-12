@@ -22,6 +22,7 @@ output "release_configuration" {
     codex_github_personas                  = var.codex_github_personas
     codex_reviewer_model                   = var.codex_reviewer_model
     codex_task_personas                    = var.codex_task_personas
+    codex_validation_service_endpoint      = var.codex_validation_service_endpoint
     engine_operations_executor_enabled     = var.engine_operations_executor_enabled
     enable_adversarial_e2e                 = var.enable_adversarial_e2e
     enable_agent_otel                      = var.enable_agent_otel
@@ -38,6 +39,8 @@ output "release_configuration" {
     task_api_human_enabled                 = var.task_api_human_enabled
     task_api_recovery_enabled              = var.task_api_recovery_enabled
     task_api_worker_enabled                = var.task_api_worker_enabled
+    task_persona_tools                     = var.task_persona_tools
+    task_tool_invoke_resources             = var.task_tool_invoke_resources
     gitlab_automation_table                = var.gitlab_automation_table
     gitlab_automation_instance             = var.gitlab_automation_instance
   }

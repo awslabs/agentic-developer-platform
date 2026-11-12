@@ -270,6 +270,7 @@ class TestTheRouteDoesNotShadowGatewayRoutes:
             "/internal/{proxy+}",
             "/auth/github/{proxy+}",
             "/v1/tasks",
+            "/tools/validation",
             "/status",
         }, f"the API Gateway route table changed: {sorted(routes)}"
 

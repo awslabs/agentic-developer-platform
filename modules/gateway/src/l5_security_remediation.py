@@ -1,5 +1,7 @@
 """Read Task-owned completion evidence; caller-supplied success is never proof."""
 
+import asyncio
+import re
 from types import SimpleNamespace
 
 from fastapi import HTTPException
@@ -10,9 +12,89 @@ from src.tasks.records import payload_digest, task_artifact_partition, task_ops_
 from src.tasks.store import TaskStore, TaskStoreError
 
 
-async def task_observation(actor, run, task_id, request):
+async def source_repository(db, actor, run, *, github_client=None):
+    """Resolve the Product connection UUID through current installation ownership.
+
+    A Product may already select the candidate commit by verification time. Its
+    current repository/connection must remain authorized; original commit lineage
+    is proven separately from the Task's immutable staging/publication receipts.
+    """
+    from sqlalchemy import select
+
+    from src.admin.connections.github_client import GitHubAppClient, github_account_id
+    from src.products.l5_branch_sources import repository_owned_by_mapping
+    from src.products.models import ProductSourceBinding
+    from src.products.routes import scoped_product
+    from src.products.source_routes import connection_access
+
+    source = run.input["sources"][0]
+    denied = HTTPException(404, detail={"code": "not_found"})
+    if source.get("tenant_id") != actor.org_id or source.get("project_id") != run.project_id or source.get("record_type") != "repository_commit":
+        raise denied
+    await scoped_product(db, actor, run.product_id, run.project_id)
+    matches = (
+        await db.scalars(
+            select(ProductSourceBinding)
+            .where(
+                ProductSourceBinding.tenant_id == actor.org_id,
+                ProductSourceBinding.project_id == run.project_id,
+                ProductSourceBinding.installation_id == source["source_connection_id"],
+                ProductSourceBinding.native_id == source["record_id"],
+                ProductSourceBinding.kind == "repository",
+                ProductSourceBinding.provider == "github",
+                ProductSourceBinding.unlinked_at.is_(None),
+                ProductSourceBinding.status != "revoked",
+            )
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).all()
+    if len(matches) != 1:
+        raise denied
+    binding = matches[0]
+    mapping = await connection_access(db, actor, binding, lock=True)
+    if mapping is None or not github_account_id(mapping.installation_id) or not github_account_id(binding.native_id):
+        raise denied
+    owned_client = github_client is None
+    if owned_client:
+        from src.admin.connections.service import _get_github_app_credentials
+
+        try:
+            app_id, private_key = _get_github_app_credentials()
+        except Exception:
+            raise HTTPException(503, detail={"code": "remediation_repository_unavailable"}) from None
+        if not app_id or not private_key:
+            raise HTTPException(503, detail={"code": "remediation_repository_unavailable"})
+        github_client = GitHubAppClient(app_id, private_key)
+    try:
+        async with asyncio.timeout(25):
+            repository = await github_client.get_installation_repository(int(mapping.installation_id), int(binding.native_id))
+        name = repository.get("full_name")
+        if (
+            not repository_owned_by_mapping(repository, binding, mapping)
+            or not isinstance(name, str)
+            or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", name)
+        ):
+            raise denied
+        return {
+            "provider": "github",
+            "repository_id": binding.native_id,
+            "repository": name,
+            "connection_id": f"installation:{mapping.installation_id}",
+        }
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(503, detail={"code": "remediation_repository_unavailable"}) from None
+    finally:
+        if owned_client:
+            await github_client.aclose()
+
+
+async def task_observation(actor, run, task_id, request, *, db):
     if actor.account_type != "human" or actor.user_id != run.admission["scope"].get("owner_id"):
         raise HTTPException(404, detail={"code": "not_found"})
+    expected_repository = await source_repository(db, actor, run)
 
     def read():
         repository = TaskStore()
@@ -34,8 +116,7 @@ async def task_observation(actor, run, task_id, request):
             or work_scope.get("project_id") != run.project_id
             or any(payload.get(field) != request[field] for field in ("inputs", "instructions", "acceptance_criteria"))
             or payload.get("artifact_ids", []) != request.get("artifact_ids", [])
-            or binding.get("repository_id") != source["record_id"]
-            or binding.get("connection_id") != source["source_connection_id"]
+            or any(binding.get(key) != value for key, value in expected_repository.items())
         ):
             raise HTTPException(404, detail={"code": "not_found"})
         for artifact_id, part in zip(request.get("artifact_ids", []), request["inputs"]["continuum_remediation"].get("patch_parts", []), strict=True):
@@ -70,15 +151,55 @@ async def task_observation(actor, run, task_id, request):
             or proof.get("requirements") != expected_requirements
             or proof.get("task_id") != task_id
             or row.get("runtime_attempt_id") != identity.runtime_attempt_id
-            or proof.get("local_head") != proof.get("provider_head")
             or not proof.get("provider_head")
         ):
             raise HTTPException(409, detail={"code": "detached_validation_unconfirmed"})
+        # Provider commits have different metadata from the detached local
+        # commit. The confirmed publication maps their validated trees; comparing
+        # the commit hashes would reject legitimate publications.
+        from src.agentauth.task_publication_service import KEY as PUBLICATION_KEY
+
+        publication = repository._get(task_ops_partition(task_id), PUBLICATION_KEY) or {}
+        identity_binding = {
+            "task_id": task_id,
+            "invocation_id": task["invocation_id"],
+            "generation": task["generation"],
+            "runtime_attempt_id": identity.runtime_attempt_id,
+            "tenant": actor.org_id,
+            "canonical_principal": f"human:{actor.user_id}",
+        }
+        source_binding = {"identity": identity_binding, "repository_binding": grant["repository_binding"]}
+        staged = repository._get(task_ops_partition(task_id), "SOURCE#" + payload_digest(source_binding)) or {}
+        published = publication.get("result") or {}
+        scoped_mismatch = bool(binding.get("path_prefixes")) and (
+            binding.get("source_revision") != source["record_revision"]
+            or proof.get("source_revision") != source["record_revision"]
+            or proof.get("source_path_prefixes") != binding["path_prefixes"]
+            or proof.get("provider_tree") != published.get("provider_tree")
+            or not re.fullmatch(r"[a-f0-9]{40}", str(proof.get("provider_tree", "")))
+        )
+        if (
+            publication.get("operation_status") != "confirmed"
+            or publication.get("request_digest") != proof.get("publication_receipt")
+            or publication.get("request_digest") != payload_digest(publication.get("binding"))
+            or (publication.get("binding") or {}).get("identity") != identity_binding
+            or (publication.get("binding") or {}).get("repository_binding") != grant["repository_binding"]
+            or staged.get("binding") != source_binding
+            or staged.get("commit") != source["record_revision"]
+            or published.get("source_revision") != source["record_revision"]
+            or published.get("task_id") != task_id
+            or any(published.get(key) != proof.get(key) for key in ("local_head", "provider_head", "tree", "url"))
+            or not re.fullmatch(r"[a-f0-9]{40}", proof["provider_head"])
+            or scoped_mismatch
+        ):
+            raise HTTPException(409, detail={"code": "remediation_source_lineage_unconfirmed"})
         return {
             **result,
             "validated_commit": proof["provider_head"],
             "completion_receipt": row["receipt_id"],
             "publication_url": proof.get("url"),
+            "source_revision": source["record_revision"],
+            "validated_local_commit": proof["local_head"],
             "requirements": proof["requirements"],
         }
 

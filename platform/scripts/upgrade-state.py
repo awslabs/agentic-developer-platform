@@ -160,12 +160,14 @@ def release_settings(state, module):
         saved = output(state, "release_configuration", {})
         security = {
             'platform': {'agent_authority_legacy_workers_drained', 'agent_legacy_worker_admin_retired'},
-            'gateway': {'orchestration_agent_authority_enabled', 'gitlab_automation_table'},
+            'gateway': {'orchestration_agent_authority_enabled', 'gitlab_automation_table',
+                'enable_codex_validation_route', 'codex_validation_lambda_invoke_arn'},
             'webhook-ingress': {'agent_authority_prepared', 'agent_authority_enabled',
                 'agent_authority_runtime_ready', 'agent_authority_legacy_workers_drained',
                 'agent_task_source_isolation_confirmed', 'agent_legacy_worker_admin_retired',
                 'agent_worker_admission_paused', 'agent_authority_worker_image_digests',
-                'gitlab_automation_table', 'gitlab_automation_instance'},
+                'gitlab_automation_table', 'gitlab_automation_instance', 'codex_validation_service_endpoint',
+                'task_persona_tools', 'task_tool_invoke_resources'},
         }
         if not isinstance(saved, dict):
             raise ValueError(f"Invalid retained {module} security configuration")

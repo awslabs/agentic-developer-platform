@@ -30,30 +30,58 @@ async def selection(store, result_id, artifact_id):
 
 async def prepare(store, result_id, artifact_id, body):
     result, run, artifact = await selection(store, result_id, artifact_id)
-    if (set(body) - {"repository_alias", "acceptance_criteria", "artifact_ids"}
+    if (set(body) - {"repository_alias", "acceptance_criteria", "artifact_ids", "patch_artifact_ids"}
             or not {"repository_alias", "acceptance_criteria"}.issubset(body)
             or not isinstance(body["repository_alias"], str) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", body["repository_alias"])
             or not isinstance(body["acceptance_criteria"], list) or not 1 <= len(body["acceptance_criteria"]) <= 10
             or any(not isinstance(item, str) or not 1 <= len(item.strip()) <= 1000 for item in body["acceptance_criteria"])):
         raise HTTPException(422, detail={"code": "validation_error"})
-    patch = artifact["body"].get("patch") or artifact["body"]["remediationProposal"]
-    patch = {**patch, "patchSha256": patch.get("patchSha256") or sha256(patch["patch"].encode()).hexdigest()}
+    selected_ids = body.get("patch_artifact_ids", [artifact_id])
+    if (not isinstance(selected_ids, list) or not 1 <= len(selected_ids) <= 20
+            or any(not isinstance(value, str) or not 1 <= len(value) <= 255 for value in selected_ids)
+            or len(set(selected_ids)) != len(selected_ids) or artifact_id not in selected_ids):
+        raise HTTPException(422, detail={"code": "remediation_patch_selection_invalid"})
+    patches = []
+    for selected_id in sorted(selected_ids):
+        _, _, selected = await selection(store, result_id, selected_id)
+        patch = selected["body"].get("patch") or selected["body"]["remediationProposal"]
+        digest = sha256(patch["patch"].encode()).hexdigest()
+        if patch.get("patchSha256", digest) != digest:
+            raise HTTPException(409, detail={"code": "remediation_patch_digest_mismatch"})
+        patches.append({"artifact_id": selected_id, "issue_id": selected["issue_id"],
+                        "patch_sha256": digest, "patch_format": patch.get("format", "GIT_DIFF"), "patch": patch["patch"]})
+    if len({patch["issue_id"] for patch in patches}) != len(patches):
+        raise HTTPException(422, detail={"code": "remediation_duplicate_issue"})
+    multiple = len(patches) > 1
+    patch = patches[0]
+    remediation = {"result_id": result_id, "artifact_id": artifact_id, "source_ref": run.input["sources"][0]}
+    if multiple:
+        # Keep the patches separate: blindly concatenating diffs can hide overlap
+        # or apply one proposal against another proposal's changed source.
+        payload = json.dumps(patches, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+        remediation.update(patches=patches, patch_set_sha256=sha256(payload).hexdigest())
+    else:
+        payload = patch["patch"].encode()
+        remediation.update({key: value for key, value in patch.items() if key != "artifact_id"})
     request = {"schema_version": "1.0", "persona": "agent-task-gpt-developer",
                "product_id": run.product_id, "project_id": run.project_id,
                "external_reference": f"continuum:{result_id}:{artifact_id}",
-               "instructions": "Fix only the supplied Continuum vulnerability in the selected Product repository. "
+               "instructions": ("Fix only the supplied Continuum vulnerabilities together in one validated change in the selected Product repository. "
+                   "Review every selected patch and resolve overlapping changes without dropping a selected issue. " if multiple else
+                   "Fix only the supplied Continuum vulnerability in the selected Product repository. ") +
                    "Start from the exact source revision, review and apply the supplied patch, run the enrolled detached validation checks, "
                    "and publish the validated change for review. Do not merge it or declare the vulnerability fixed before a fresh Continuum rescan of the published commit.",
-               "inputs": {"repository_binding": body["repository_alias"], "continuum_remediation": {
-                   "result_id": result_id, "artifact_id": artifact_id, "source_ref": run.input["sources"][0],
-                   "issue_id": artifact["issue_id"], "patch_sha256": patch["patchSha256"],
-                   "patch_format": patch.get("format", "GIT_DIFF"), "patch": patch["patch"]}},
+               "inputs": {"repository_binding": body["repository_alias"], "continuum_remediation": remediation},
                "acceptance_criteria": body["acceptance_criteria"]}
     patch_upload = None
     state = "reviewed"
     if len(json.dumps(request).encode()) > 30000:
-        content = patch["patch"].encode()
-        request["inputs"]["continuum_remediation"].pop("patch")
+        content = payload
+        if multiple:
+            remediation["patches"] = [{key: value for key, value in item.items() if key != "patch"} for item in patches]
+            remediation["patch_payload_format"] = "CONTINUUM_PATCH_SET_JSON_V1"
+        else:
+            remediation.pop("patch")
         if len(content) > 4 * 262144:
             state = "delivery_limit_exceeded"
         else:
@@ -61,8 +89,10 @@ async def prepare(store, result_id, artifact_id, body):
                       "content_sha256": sha256(content[start:start + 262144]).hexdigest()}
                      for start in range(0, len(content), 262144)]
             request["inputs"]["continuum_remediation"]["patch_parts"] = parts
-            request["instructions"] += " Reconstruct the UTF-8 patch from the input artifacts in artifact_ids order, verify every part digest and the combined patch_sha256 before applying it."
-            patch_upload = {"patch": patch["patch"], "parts": parts}
+            request["instructions"] += (" Reconstruct the UTF-8 JSON patch array from the input artifacts in artifact_ids order. "
+                "Verify every part digest, the combined patch_set_sha256 and each patch_sha256 before applying the selected patches." if multiple else
+                " Reconstruct the UTF-8 patch from the input artifacts in artifact_ids order, verify every part digest and the combined patch_sha256 before applying it.")
+            patch_upload = {"patch": content.decode(), "parts": parts}
             state = "awaiting_artifacts"
     artifact_ids = body.get("artifact_ids")
     if artifact_ids is not None and (patch_upload is None or not isinstance(artifact_ids, list)
@@ -90,6 +120,7 @@ async def prepare(store, result_id, artifact_id, body):
         state = "reviewed"
     receipt = {"state": state, "task_request": request,
                "idempotency_key": str(uuid5(NAMESPACE_URL, ":".join(key))), "fixed": False,
+               **({"patch_artifact_ids": sorted(selected_ids)} if multiple else {}),
                **({"patch_upload": patch_upload} if patch_upload else {})}
     store.session.add(SecurityRemediation(tenant_id=run.tenant_id, result_id=result_id, artifact_id=artifact_id,
                       actor_id=store.actor_id, receipt=receipt, updated_at=store.clock()))

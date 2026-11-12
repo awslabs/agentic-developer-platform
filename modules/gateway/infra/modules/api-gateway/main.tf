@@ -505,6 +505,24 @@ resource "aws_api_gateway_rest_api" "main" {
             }
           }
         }
+      } : {},
+      # Keep this route in the canonical body so later gateway deployments
+      # preserve the dedicated validation service instead of erasing it.
+      var.enable_codex_validation_route && var.codex_validation_lambda_invoke_arn != "" ? {
+        "/tools/validation" = {
+          post = {
+            security                   = [{ sigv4 = [] }]
+            "x-amazon-apigateway-auth" = { type = "AWS_IAM" }
+            x-amazon-apigateway-integration = {
+              type                = "aws_proxy"
+              httpMethod          = "POST"
+              uri                 = var.codex_validation_lambda_invoke_arn
+              passthroughBehavior = "when_no_match"
+              timeoutInMillis     = 29000
+              requestParameters   = local.verified_caller_identity
+            }
+          }
+        }
       } : {}
     )
     }) : jsonencode({
@@ -570,6 +588,10 @@ resource "aws_api_gateway_rest_api" "main" {
   # applying to new routes is worse than no check, because the deploy still goes
   # green. Iterating the method map keeps it applying to any route shape.
   lifecycle {
+    precondition {
+      condition     = !var.enable_codex_validation_route || var.codex_validation_lambda_invoke_arn != ""
+      error_message = "Publishing POST /tools/validation requires the dedicated validation Lambda invoke ARN."
+    }
     precondition {
       condition = !var.enable_task_api_route || (
         var.task_api_lambda_invoke_arn != "" &&

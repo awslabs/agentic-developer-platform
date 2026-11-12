@@ -934,6 +934,9 @@ module "api_gateway" {
   task_api_lambda_function_name = var.task_api_lambda_function_name
   enable_task_api_route         = var.enable_task_api_route
 
+  enable_codex_validation_route      = var.enable_codex_validation_route
+  codex_validation_lambda_invoke_arn = var.codex_validation_lambda_invoke_arn
+
   depends_on = [module.cognito]
 }
 

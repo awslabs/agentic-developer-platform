@@ -165,7 +165,8 @@ def test_source_root_guard_and_bucket_readiness():
         deploy.verify_bucket(s3, selected)
 
 
-def test_cli_retains_artifact_request_before_task(tmp_path, monkeypatch):
+@pytest.mark.parametrize('selected', [None, ['patch','patch-two']])
+def test_cli_retains_artifact_request_before_task(tmp_path, monkeypatch, selected):
     sys.path.insert(0, str(ROOT / "modules/gateway/cli"))
     cli = load("continuum_cli_test", "modules/gateway/cli/adp-service.py")
     patch = b"patch bytes"
@@ -191,6 +192,7 @@ def test_cli_retains_artifact_request_before_task(tmp_path, monkeypatch):
             assert preflights == ["service.mutate"]
             calls.append((method, path, body, kwargs))
             if path.endswith("/prepare"):
+                assert body.get("patch_artifact_ids") == selected
                 if "artifact_ids" in body:
                     return {
                         **prepared,
@@ -223,7 +225,8 @@ def test_cli_retains_artifact_request_before_task(tmp_path, monkeypatch):
 
     path = tmp_path / "review.json"
     path.write_text(
-        json.dumps({"repository_alias": "repo", "acceptance_criteria": ["check"]})
+        json.dumps({"repository_alias": "repo", "acceptance_criteria": ["check"],
+                    **({"patch_artifact_ids": selected} if selected else {})})
     )
     args = cli.parser().parse_args(
         [

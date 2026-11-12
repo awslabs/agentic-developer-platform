@@ -50,6 +50,7 @@ class TaskSourceStaging:
         if prior is not None:
             return prior
         content = archive.content
+        pinned = binding["repository_binding"]["binding"].get("source_revision")
         if (
             not isinstance(content, bytes)
             or not 0 < len(content) <= MAX_ARCHIVE_BYTES
@@ -57,6 +58,8 @@ class TaskSourceStaging:
             or archive.offset != 0
             or hashlib.sha256(content).hexdigest() != archive.digest
             or not re.fullmatch(r"[a-f0-9]{40}", archive.commit_sha)
+            or pinned is not None
+            and archive.commit_sha != pinned
         ):
             raise TaskStoreError("Provider archive does not match its complete receipt")
         object_key = "tasks/sources/" + payload_digest(binding) + "/" + archive.digest

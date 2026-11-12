@@ -120,6 +120,13 @@ class TaskCompletionService:
             "publication_receipt": row["request_digest"],
             "operations_digest": operations,
         }
+        source_scope = row["binding"]["repository_binding"]["binding"]
+        if source_scope.get("path_prefixes"):
+            result.update(
+                source_revision=row["result"]["source_revision"],
+                provider_tree=row["result"]["provider_tree"],
+                source_path_prefixes=source_scope["path_prefixes"],
+            )
 
         def commit():
             task = self.publication.current(identity)

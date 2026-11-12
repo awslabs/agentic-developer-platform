@@ -91,8 +91,10 @@ status, validation evidence, patch bodies and digest evidence. Native validation
 remediation still in progress keeps ADP monitoring the native job. Failed native issue processing
 produces partial coverage.
 
-For each proposed patch, review the diff, supply an enrolled repository alias and
-its approved acceptance criteria, and start validated delivery. The UI and CLI use
+Review the proposed patches, supply an enrolled repository alias and its approved
+acceptance criteria, and start validated delivery. When a scan has multiple
+vulnerabilities, the UI can include other selected fixes from that same result in
+one Task and one validated change. Select at most one proposal per issue. The UI and CLI use
 the normal authenticated Task API with a retained idempotency key. Repository
 permissions and detached acceptance checks must already be enrolled for the owner;
 the handoff does not grant them.
@@ -100,7 +102,14 @@ the handoff does not grant them.
 The equivalent CLI commands are `adp service remediation prepare`, `start`, and
 `verify`, with `--service security`, `--product`, `--project`, `--result-id`,
 `--artifact-id`, and `--input`. Preparation/start input contains
-`repository_alias` and `acceptance_criteria`. Verification input accepts `task_id`
+`repository_alias` and `acceptance_criteria`. To deliver multiple patches together,
+also provide `patch_artifact_ids`, a list of up to 20 distinct patch IDs from the
+same result, including `--artifact-id`. The server retains this exact selection;
+replaying it in a different order is safe, but replacing selected patches is refused.
+`artifact_ids` is reserved for uploaded Task payload parts and is distinct from
+the selected native patch IDs. The CLI and UI upload oversized patch sets as
+digest-verified JSON parts, preserving each patch and its issue identity.
+Verification input accepts `task_id`
 and `candidate_result_id`; an empty object reads the retained receipt. The result
 ID always identifies the original finding's result. The candidate is the later scan.
 
@@ -108,8 +117,13 @@ After the Task publishes its validated commit, save that commit as a Product sou
 revision and trigger a new Continuum run. Verify using its result ID. ADP checks the
 same repository, account, Region, integration and exclusions, complete source
 coverage, a distinct native scan, the exact validated commit and zero findings.
-Native finding IDs change between scans, so absence of the original ID is never
-used as proof of a fix.
+The Task's source and publication receipts must trace back to the original scanned
+revision. ADP resolves the Product's connection UUID to its currently owned GitHub
+installation and verifies the immutable repository identity. Local validation
+commits and published GitHub commits can have different hashes; the retained
+publication receipt binds them. Native finding IDs change between scans, so
+absence of the original ID is never used as proof of a fix. Selecting fewer fixes
+does not weaken the requirement for a completely clean verification scan.
 
 ## Recovery and bounds
 

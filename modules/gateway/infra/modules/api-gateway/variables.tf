@@ -264,6 +264,18 @@ variable "enable_task_api_route" {
   default     = false
 }
 
+variable "enable_codex_validation_route" {
+  description = "Publish the dedicated AWS_IAM POST /tools/validation route in the canonical API body. The validation service retains its exact Lambda invoke permission and capability switch."
+  type        = bool
+  default     = false
+}
+
+variable "codex_validation_lambda_invoke_arn" {
+  description = "Invoke ARN of the separately managed dedicated Task validation Lambda."
+  type        = string
+  default     = ""
+}
+
 variable "cloudwatch_kms_key_arn" {
   description = "ARN of the KMS key for CloudWatch Log Group encryption (CKV_AWS_158)"
   type        = string

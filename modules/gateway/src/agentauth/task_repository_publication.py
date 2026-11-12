@@ -17,6 +17,7 @@ from src.agentauth.github_operation_service import installation_token
 from src.agentauth.github_operations import OperationRefusedError
 from src.agentauth.github_provider import FileChange, GitHubProvider, ProviderConflictError
 from src.agentauth.task_repository_policy import validate_frozen_repository
+from src.agentauth.task_repository_scope import ScopedTree, projection, selected, tree_sha
 from src.agentauth.task_repository_source import SourceAssignment, authorize_source_connection
 
 SHA = r"^[a-f0-9]{40}$"
@@ -84,6 +85,9 @@ def task_publication_branch(task_id):
 class TaskGitHubPublication(GitHubProvider):
     def __init__(self, *, token, binding, task_id, manifest, reauthorize, client=None):
         self.manifest, self.reauthorize = manifest, reauthorize
+        self.binding = binding
+        self.provider_tree = manifest.tree
+        self.provider_base_tree = manifest.base_tree
         self.task_id = task_id
         branch = task_publication_branch(task_id)
         if branch == binding["base_branch"]:
@@ -94,21 +98,27 @@ class TaskGitHubPublication(GitHubProvider):
             client=client,
         )
 
+    async def read_repository(self):
+        state = await super().read_repository()
+        if self.binding.get("path_prefixes") and state["default_branch_head"] != self.binding["source_revision"]:
+            raise ProviderConflictError("Task source branch moved from its enrolled revision")
+        return state
+
     async def _call(self, method, path, **kwargs):
         await self.reauthorize()
         result = await super()._call(method, path, **kwargs)
         if method == "GET" and path == f"/repos/{self.repo}/git/commits/{self.manifest.source_revision}":
-            if result.get("tree", {}).get("sha") != self.manifest.base_tree:
+            if result.get("tree", {}).get("sha") != self.provider_base_tree:
                 raise ProviderConflictError("Materialized source tree differs from provider source")
         if method == "POST" and path == f"/repos/{self.repo}/git/trees":
             # Stop before commit/ref publication if remote content is not exactly
             # the tree named by trusted final-commit validation evidence.
-            if result.get("sha") != self.manifest.tree:
+            if result.get("sha") != self.provider_tree:
                 raise ProviderConflictError("Provider tree differs from validated workspace")
         if method == "POST" and path == f"/repos/{self.repo}/git/commits":
             if (
                 not re.fullmatch(SHA, str(result.get("sha", "")))
-                or result.get("tree", {}).get("sha") != self.manifest.tree
+                or result.get("tree", {}).get("sha") != self.provider_tree
                 or [p.get("sha") for p in result.get("parents", [])] != [self.manifest.source_revision]
             ):
                 raise ProviderConflictError("Provider commit differs from validated publication")
@@ -118,6 +128,14 @@ class TaskGitHubPublication(GitHubProvider):
         if not isinstance(title, str) or not title.strip() or len(title) > 255 or not isinstance(body, str) or len(body.encode()) > 16384:
             raise OperationRefusedError("Task change description exceeds bound")
         state = await self.read_repository()
+        if self.binding.get("path_prefixes"):
+            snapshot = await ScopedTree(self, self.binding["path_prefixes"]).load(self.manifest.source_revision)
+            if projection(snapshot.files) != self.manifest.base_tree:
+                raise ProviderConflictError("Scoped workspace source differs from provider source")
+            projected, self.provider_tree = snapshot.overlay(changes)
+            if projected != self.manifest.tree:
+                raise ProviderConflictError("Scoped provider changes differ from validated workspace")
+            self.provider_base_tree = tree_sha(snapshot.root)
         await self._call("GET", f"/repos/{self.repo}/git/commits/{self.manifest.source_revision}")
         published = state["branch_head"]
         marker = f"ADP-Task: {self.task_id}\nADP-Local-Commit: {self.manifest.local_head}"
@@ -128,7 +146,7 @@ class TaskGitHubPublication(GitHubProvider):
             published = result.sha
         commit = await self._call("GET", f"/repos/{self.repo}/git/commits/{published}")
         if (
-            commit.get("tree", {}).get("sha") != self.manifest.tree
+            commit.get("tree", {}).get("sha") != self.provider_tree
             or [p.get("sha") for p in commit.get("parents", [])] != [self.manifest.source_revision]
             or not commit.get("message", "").endswith(marker)
         ):
@@ -153,6 +171,7 @@ class TaskGitHubPublication(GitHubProvider):
             "url": change["html_url"],
             "state": "open",
             "draft": False,
+            **({"provider_tree": self.provider_tree} if self.binding.get("path_prefixes") else {}),
         }
 
 
@@ -163,6 +182,10 @@ async def publish_task_change(*, db, tenant, task_id, frozen, manifest, title, b
     changes = proposal.file_changes()
     if any(getattr(proposal, key) != binding[key] for key in ("provider", "repository", "repository_id")):
         raise OperationRefusedError("Task change differs from repository authority")
+    if binding.get("path_prefixes") and (
+        proposal.source_revision != binding["source_revision"] or any(not selected(change.path, binding["path_prefixes"]) for change in changes)
+    ):
+        raise OperationRefusedError("Task change exceeds its enrolled source scope")
 
     async def authorize():
         await reauthorize()
@@ -196,6 +219,11 @@ async def observe_task_change(*, db, tenant, task_id, frozen, receipt, reauthori
         or receipt["number"] < 1
     ):
         raise OperationRefusedError("Completion publication identity differs")
+    if binding.get("path_prefixes") and (
+        receipt.get("source_revision") != binding["source_revision"] or not re.fullmatch(SHA, str(receipt.get("provider_tree", "")))
+    ):
+        raise OperationRefusedError("Completion scoped source identity differs")
+    provider_tree = receipt["provider_tree"] if binding.get("path_prefixes") else receipt["tree"]
 
     async def authorize():
         await reauthorize()
@@ -228,7 +256,7 @@ async def observe_task_change(*, db, tenant, task_id, frozen, receipt, reauthori
             or pull.get("state") != "open"
             or pull.get("draft") is not False
             or pull.get("html_url") != receipt["url"]
-            or commit.get("tree", {}).get("sha") != receipt["tree"]
+            or commit.get("tree", {}).get("sha") != provider_tree
             or [parent.get("sha") for parent in commit.get("parents", [])] != [receipt["source_revision"]]
         ):
             raise ProviderConflictError("Published change no longer matches validated completion")

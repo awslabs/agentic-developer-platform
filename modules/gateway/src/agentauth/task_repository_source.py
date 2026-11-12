@@ -16,6 +16,7 @@ from src.agentauth.github_operation_service import installation_token
 from src.agentauth.github_operations import OperationRefusedError
 from src.agentauth.github_provider import MAX_ARCHIVE_BYTES, ArchiveSlice, GitHubProvider, ProviderUnavailableError
 from src.agentauth.task_repository_policy import validate_frozen_repository
+from src.agentauth.task_repository_scope import ScopedTree
 
 
 @dataclass(frozen=True)
@@ -28,6 +29,7 @@ class SourceAssignment:
 
 class TaskGitHubSource(GitHubProvider):
     def __init__(self, *, binding, token, reauthorize, client=None):
+        self.binding = binding
         branch = binding["base_branch"]
         super().__init__(
             token=token, assignment=SourceAssignment(binding["repository"], int(binding["repository_id"]), branch, branch), client=client
@@ -48,6 +50,8 @@ class TaskGitHubSource(GitHubProvider):
         head = ref.get("object", {}).get("sha") if isinstance(ref, dict) else None
         if not isinstance(head, str) or not re.fullmatch(r"[a-f0-9]{40}", head):
             raise OperationRefusedError("Task source ref did not resolve to a commit")
+        if self.binding.get("source_revision") and head != self.binding["source_revision"]:
+            raise OperationRefusedError("Task source branch moved from its enrolled revision")
         await self.reauthorize()
         return {"branch_head": head, "default_branch_head": head}
 
@@ -55,6 +59,9 @@ class TaskGitHubSource(GitHubProvider):
         """One bounded provider download, ready for trusted staged transfer."""
         state = await self.read_repository()
         head = state["branch_head"]
+        if self.binding.get("path_prefixes"):
+            tree = await ScopedTree(self, self.binding["path_prefixes"]).load(head)
+            return await tree.archive(head)
         await self.reauthorize()
         try:
             async with self._client.stream("GET", f"/repos/{self.repo}/tarball/{head}", timeout=120) as response:

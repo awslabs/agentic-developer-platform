@@ -24,3 +24,12 @@ it('uploads exact patch metadata as multipart then retains artifact IDs', async 
   expect(JSON.parse(request.body.get('metadata'))).toMatchObject({ content_length:5,content_sha256:'digest',content_type:'text/plain' });
   expect(JSON.parse(fetchMock.mock.calls[1][1].body).artifact_ids).toEqual(['artifact']);
 });
+it('preserves selected patch IDs separately from uploaded Task artifacts', async () => {
+  fetchMock.mockResolvedValueOnce(new Response('{"artifact_id":"artifact","content_sha256":"digest"}'))
+    .mockResolvedValueOnce(new Response(JSON.stringify(receipt)));
+  await uploadContinuumPatchArtifacts('product','project','result','patch',{ ...receipt, state:'awaiting_artifacts',
+    patch_artifact_ids:['patch','second'], patch_upload:{ patch:'[]',parts:[{offset:0,content_length:2,content_sha256:'digest'}] } });
+  expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toMatchObject({
+    patch_artifact_ids:['patch','second'], artifact_ids:['artifact'], repository_alias:'repo', acceptance_criteria:['check'],
+  });
+});

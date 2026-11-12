@@ -13,6 +13,7 @@ from starlette.concurrency import run_in_threadpool
 
 from src.agentauth.task_repository_policy import TaskValidationCheck
 from src.agentauth.task_repository_publication import TaskChangeManifest, task_publication_branch
+from src.agentauth.task_repository_scope import selected
 from src.tasks.records import payload_digest, task_ops_partition, task_partition
 from src.tasks.store import TaskStoreError, _serialize
 
@@ -61,6 +62,11 @@ class TaskPublicationService:
         binding = task["repository_binding"]["binding"]
         if manifest.local_head != commit or any(getattr(manifest, name) != binding[name] for name in ("provider", "repository", "repository_id")):
             raise TaskStoreError("Task publication repository or local commit differs")
+        if binding.get("path_prefixes") and (
+            manifest.source_revision != binding["source_revision"]
+            or any(not selected(change.path, binding["path_prefixes"]) for change in manifest.changes)
+        ):
+            raise TaskStoreError("Task publication exceeds enrolled source scope")
         source = self.staging.read(identity)
         if not source or source["commit"] != manifest.source_revision:
             raise TaskStoreError("Task publication source differs from staged source")
@@ -213,6 +219,10 @@ class TaskPublicationService:
             or type(result.get("number")) is not int
             or result["number"] < 1
             or result.get("url") != f"https://github.com/{manifest['repository']}/pull/{result['number']}"
+            or (
+                binding["repository_binding"]["binding"].get("path_prefixes")
+                and not re.fullmatch(r"[a-f0-9]{40}", str(result.get("provider_tree", "")))
+            )
         ):
             raise TaskStoreError("Task publication result identity differs; outcome unknown")
         await run_in_threadpool(self.settle, identity, row, result)
