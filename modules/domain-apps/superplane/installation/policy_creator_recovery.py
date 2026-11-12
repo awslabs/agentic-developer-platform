@@ -6,6 +6,8 @@ fields owned exclusively by superplane-installer may transfer ownership. The
 ScaledJob pause flag can transfer only at verified activation/compensation, with
 the entire reviewed worker spec unchanged. The
 immutable network revision and workload release are preserved. Default is read-only.
+An ordinary compensated installation can review only the worker pause transfer;
+NetworkPolicy transfers still require the original network revision.
 """
 
 import argparse
@@ -59,6 +61,43 @@ def source_proof(baseline):
             ).hexdigest()
             for path in sorted(changed)
         },
+    }
+
+
+def recovery_boundary(previous):
+    """Keep legacy network revisions distinct from ordinary pause recovery."""
+    env, release = previous["environment"], previous["release_lock"]
+    revision = previous.get("network_configuration_revision")
+    if revision is not None:
+        review = revision["review"]
+        require(
+            digest(review) == revision["review_sha256"]
+            and digest(env) == review["environment_sha256"]
+            and digest(release) == review["release_sha256"],
+            "Network revision review or immutable inputs changed",
+        )
+        return {
+            "mode": "network-revision",
+            "baseline": review["source"]["operator_source_revision"],
+            "network_revision_sha256": revision["review_sha256"],
+            "policy_names": sorted(NAMES),
+        }
+    stage = previous.get("adapter_stage", {})
+    require(
+        previous.get("stage") == "adapter-disabled-compensation"
+        and stage.get("state") == "disabled-restored"
+        and {"rollout", "adapter-stage-verification", "adapter-disabled-compensation"}
+        <= set(previous.get("completed", []))
+        and env.get("paid_worker", {}).get("mode") == "native-lifecycle"
+        and stage.get("binding", {}).get("environment_sha256") == digest(env)
+        and stage.get("binding", {}).get("release_id") == digest(release),
+        "Ordinary pause recovery requires verified rollout and disabled compensation",
+    )
+    return {
+        "mode": "native-worker-pause-only",
+        "baseline": release["source_revision"],
+        "network_revision_sha256": None,
+        "policy_names": [],
     }
 
 
@@ -293,7 +332,10 @@ class PolicyCreatorRecoveryInstaller(Installer):
     def kube(self, *args, data=None, **kwargs):
         if args[:2] == ("apply", "--server-side") and data:
             doc = yaml.safe_load(data)
-            if doc.get("kind") == "NetworkPolicy" and doc["metadata"]["name"] in NAMES:
+            if (
+                doc.get("kind") == "NetworkPolicy"
+                and doc["metadata"]["name"] in self.reviewed_uids
+            ):
                 current = self.json(
                     super().kube(
                         "get",
@@ -401,24 +443,14 @@ def main():
                     and previous.get("adapter_stage", {}).get("state")
                     == "disabled-restored"
                 ),
-                "Stopped lock-recovered disabled network revision required",
+                "Stopped lock-recovered disabled installation required",
             )
-            revision = previous["network_configuration_revision"]["review"]
-            require(
-                digest(revision)
-                == previous["network_configuration_revision"]["review_sha256"],
-                "Network revision review changed",
-            )
+            boundary = recovery_boundary(previous)
             env, release = previous["environment"], previous["release_lock"]
-            require(
-                digest(env) == revision["environment_sha256"]
-                and digest(release) == revision["release_sha256"],
-                "Immutable revision inputs changed",
-            )
             validate(
                 env, release, control_plane_only=env.get("control_plane_only", False)
             )
-            source = source_proof(revision["source"]["operator_source_revision"])
+            source = source_proof(boundary["baseline"])
             installer = PolicyCreatorRecoveryInstaller(
                 env, release, args.output.resolve()
             )
@@ -427,7 +459,7 @@ def main():
                 "resolver"
             ]
             policies = {}
-            for name in sorted(NAMES):
+            for name in boundary["policy_names"]:
                 current = installer.json(
                     installer.kube(
                         "get",
@@ -493,12 +525,11 @@ def main():
                 "run_id": previous["run_id"],
                 "prior_receipt_sha256": digest(previous),
                 "source": source,
+                "mode": boundary["mode"],
                 "policies": policies,
                 "scaled_job": scaled_job,
                 "approved_plan_sha256": previous["plan_sha256"],
-                "network_revision_sha256": previous["network_configuration_revision"][
-                    "review_sha256"
-                ],
+                "network_revision_sha256": boundary["network_revision_sha256"],
             }
             pin = digest(review)
             if not args.execute:
