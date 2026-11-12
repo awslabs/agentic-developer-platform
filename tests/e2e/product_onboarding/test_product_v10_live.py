@@ -76,6 +76,16 @@ def test_journey_factory_opens_one_real_scope_at_a_time_and_retains_observations
         assert data["requirements_revision"] == "b" * 40 and data["suite_id"] == "pass-1-journeys"
 
 
+def test_release_uses_existing_release_retirement_in_a_separate_owned_suite(setup):
+    factories = live.journeys_fixture(setup.request, release=True)
+    assert set(factories["journeys"]) == {"idea"}
+    with factories["journeys"]["idea"]() as run:
+        assert setup.active == {"v11_release"}
+        assert run["fixture"]["product_id"] == "product-v11_release"
+    assert not setup.active
+    assert [case for action, case in setup.trace if action == "create"] == ["v11_release"]
+
+
 @pytest.mark.parametrize("fault", ("journey", "screenshot", "release"))
 def test_journey_factory_retains_cleanup_on_failure_without_starting_next_product(setup, monkeypatch, fault):
     def fail(*_args, **_kwargs):
