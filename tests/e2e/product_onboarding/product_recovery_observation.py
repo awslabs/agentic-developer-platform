@@ -54,6 +54,7 @@ def prepare_restore(cfg, run_id, aws, store, *, baseline_reader=read_baseline):
     baseline, baseline_ref = baseline_reader(
         aws, account=account, region=cfg["region"],
         repository=os.environ["GITHUB_REPOSITORY"], repository_id=target["repository_id"],
+        selection=cfg.get("product_rollback_baseline"),
     )
     state = RetainedQualification(store, candidate, baseline)
     report = state.load()
@@ -180,6 +181,7 @@ def observe(
         region=cfg["region"],
         repository=os.environ["GITHUB_REPOSITORY"],
         repository_id=target["repository_id"],
+        selection=cfg.get("product_rollback_baseline"),
     )
     state = RetainedQualification(store, candidate, baseline)
     report = state.load()

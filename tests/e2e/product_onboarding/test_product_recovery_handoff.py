@@ -8,7 +8,7 @@ import pytest
 from tests.e2e.cli_uplift import ports
 from tests.e2e.cli_uplift.statestore import StateStoreError
 from tests.e2e.product_onboarding import product_automatic_identity, product_execution, product_recovery_handoff
-from tests.e2e.product_onboarding.product_rollback_artifacts import BASELINE_SOURCE
+from tests.e2e.product_onboarding.product_rollback_artifacts import BASELINE_RUN, BASELINE_SOURCE
 
 pytest_plugins = ("tests.e2e.product_onboarding.test_product_hold_entrypoint",)
 
@@ -26,7 +26,7 @@ def handoff(hold):
     product_execution.evaluate(cfg, inventory, "product-42-1", object(), store=store)
     baseline = {
         **native["release_artifact"],
-        "run_id": 39537019013,
+        "run_id": BASELINE_RUN,
         "source_revision": BASELINE_SOURCE,
         "image_digest": "sha256:" + "e" * 64,
     }

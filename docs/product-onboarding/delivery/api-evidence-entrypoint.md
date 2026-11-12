@@ -132,6 +132,16 @@ the original Product/history/idempotency receipt, then restores the candidate an
 verifies idempotency replay. Unsupported onboarding stays disabled; no down
 migration or database mutation shortcut is used.
 
+The private `CLI_UPLIFT_EVAL_BINDINGS_JSON` configuration can select a baseline
+using `product_rollback_baseline`, an object containing exactly `source_revision`
+(a full commit SHA), `run_id` (a positive integer) and `run_attempt` (a positive
+integer). Qualification, observation and restoration all use that selection.
+An absent selection retains the historical D01 baseline; an invalid or unavailable
+selection fails rather than falling back. Changing it during a held attempt is
+rejected against the retained signed release. Selection still requires a verified
+receipt, immutable images, compatible schema and reviewed ancestry. This does
+not enable the separate V10 recovery scenario with onboarding enabled.
+
 The maintained restoration job makes at most three attempts with five-second
 delays, within its 30-minute job bound. Independent readback jobs are bounded to
 20 minutes; the final cleanup job to 35 minutes. A failed intermediate switch or
