@@ -11,7 +11,7 @@ S10_CASES = ("s10_provider_reuse", "s10_credential_lifecycle", "s10_bounded_disc
 CLI_JOURNEY_CASES = ("cli_idea", "cli_existing_assets", "cli_running_product")
 SOURCE_CASES = ("source_reuse", "source_status", "source_recovery")
 GUIDANCE_CASES = ("guidance_effects", "guidance_resume")
-HANDOFF_CASES = ("connection_handoff",)
+HANDOFF_CASES = ("connection_handoff", "repository_recovery")
 FINANCIAL_CASES = (
     "financial_browser", "financial_cli", "financial_stale", "financial_expired",
     "financial_revoked", "financial_invalid_period", "financial_resume",

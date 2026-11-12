@@ -88,6 +88,34 @@ digest to the protected regression configuration, not to public docs. Retain
 private receipts under the authorized evidence store; dispose of the local
 scratch directory using the operator's approved retention procedure.
 
+## Repository creation fixture
+
+The V08 repository recovery check uses an existing GitHub App installation and
+an existing template. In the protected GitHub environment variables, supply
+`PRODUCT_V08_GITHUB_APP_SECRET_ARN` (a Secrets Manager JSON document containing
+`app_id` and `private_key`), `PRODUCT_V08_INSTALLATION_ID`,
+`PRODUCT_V08_CONNECTION_ID` (the Product source connection), and
+`PRODUCT_V08_TEMPLATE_ID` (the native GitHub repository ID). The runner role
+must be able to read that secret. Neither its value nor the App/installation
+identities belong in public evidence.
+
+Setup verifies all-repository installation access, administration and contents
+write permissions, and the selected template before creating any fixture data.
+Use an authorized fixture organization and a template with a supported branch
+protection policy. Setup does not change installations, permissions or shared
+templates. A selected-repository installation is insufficient for this check:
+creating a new repository does not establish that the installation can read or
+delete it afterward.
+
+The served browser previews and confirms one private repository. Its durable
+journal records the confirmation intent before dispatch, resolves a lost reply
+through the original preview, and retains cleanup ownership across interruption.
+Independent provider reads verify native identity and branch protections. The
+fixture deletes only the repository matching its saved operation marker and
+native ID, then retires its local Product records while retaining audit history.
+Denied deletion, uncertain operations and changed provider access leave cleanup
+pending. Local tests of this adapter do not constitute live V08 acceptance.
+
 ## Run and inspect regression
 
 Only the delivery engine may dispatch
