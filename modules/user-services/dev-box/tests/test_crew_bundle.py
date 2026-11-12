@@ -213,7 +213,7 @@ def test_pins_are_shared_with_the_sandbox_image_and_the_installer():
     pins = BUNDLE.read_pins()
     assert BUNDLE.diff_pins(DOCKERFILE, pins) == [], "Dockerfile.sandbox and crew-bundle.pins must pin the same artifacts"
     assert pins["CREW_VERSION"] == "0.11.2" and f'manifest["crew_version"] != "{pins["CREW_VERSION"]}"' in (MODULE_ROOT / "image/install_crew.py").read_text()
-    for key in ("KIROCREW_WHEEL_SHA256", "EMBEDDING_MODEL_SHA256", "NODE_TARBALL_SHA256", "PYTHON_TARBALL_SHA256", "GH_TARBALL_SHA256"):
+    for key in ("KIROCREW_WHEEL_SHA256", "EMBEDDING_MODEL_SHA256", "NODE_TARBALL_SHA256", "PYTHON_TARBALL_SHA256", "GH_TARBALL_SHA256", "GLAB_TARBALL_SHA256"):
         assert len(pins[key]) == 64 and int(pins[key], 16) >= 0, key
     assert pins["NODE_TARBALL_URL"] == f"https://nodejs.org/dist/v{pins['NODE_VERSION']}/node-v{pins['NODE_VERSION']}-linux-x64.tar.xz"
     assert pins["NODE_VERSION"].startswith("22."), "host/node tracks the Node 22 LTS line the sandbox image uses"
@@ -470,9 +470,19 @@ def test_bundle_installs_executable_aws_provider_from_canonical_source():
     assert 'install -m 0755 "$REPO_ROOT/modules/agent-factory/agent-worker-image/adp_cred/devbox.py" "$STAGE/host/adp-cred"' in script
 
 
+def test_bundle_fetches_the_pinned_glab_release_with_checksum_verification():
+    script = BUILD_SCRIPT.read_text()
+    pins = BUNDLE.read_pins()
+    assert pins["GLAB_VERSION"] == "1.125.0", "adp_gitlab_auth.MIN_GLAB requires glab >= 1.125.0"
+    assert len(pins["GLAB_TARBALL_SHA256"]) == 64 and int(pins["GLAB_TARBALL_SHA256"], 16) >= 0
+    assert 'fetch "$GLAB_TARBALL_URL" "$GLAB_TARBALL_SHA256"' in script
+    assert '"$STAGE/host" --strip-components=1 bin/glab' in script
+    assert 'host/glab' in set(BUNDLE.required_members())
+
+
 def test_bundle_build_stages_the_host_cli_and_reproducible_shared_skills(tmp_path):
     script = BUILD_SCRIPT.read_text()
-    for name in ('adp-flow.py', 'adp-product.py', 'adp-github.py', 'adp_skills.py', 'adp_deployments.py'):
+    for name in ('adp-flow.py', 'adp-product.py', 'adp-github.py', 'adp-gitlab.py', 'adp_gitlab_auth.py', 'adp_skills.py', 'adp_deployments.py'):
         assert name in script
     assert 'install -m 0755 "$REPO_ROOT/modules/gateway/cli/adp" "$STAGE/host/adp/adp"' in script
     assert '"$STAGE/host/adp/adp-skills.tar.gz"' in script

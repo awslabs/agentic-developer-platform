@@ -1038,6 +1038,28 @@ use this account" stops new mints within the hour. Operator setup is the existin
 one for the GitHub OAuth app in Settings → Connections (platform admin registers
 the app's client id and secret; the app's callback is AgentCore's).
 
+### GitLab as the owner: `glab` and HTTPS Git on the box (#9913)
+
+Unlike GitHub's per-call host route above, GitLab reuses the general owner-session
+exchange (#9640) the rest of the ADP CLI already uses on a box: `common.Api()`
+(`modules/gateway/cli/adp_common.py`) sees the run's `ADP_CREW_TOOLS_URL`/
+`ADP_CREW_TOOLS_TOKEN` binding, exchanges it once (cached up to an hour) for the
+owner's own session bearer token through the adapter's `/agent/orchestration/
+owner-session` route, and sends every other request straight to the real gateway
+as that owner — exactly as `adp gitlab setup` already works from a laptop. No
+box-specific server code was needed.
+
+| Piece | What it does |
+|---|---|
+| `host/adp/adp-gitlab.py` + `host/adp/adp_gitlab_auth.py` (bundle `host/adp/`) | The same CLI helpers a laptop installs; `adp gitlab setup` calls `adp_gitlab_auth.main(["setup"])`, which performs the native `glab` OAuth handoff, verifies the GitLab identity matches the ADP login, and writes `glab`'s config plus a scoped `git config --global credential.<url>.helper`. |
+| `host/glab` (bundle `host/`, first on PATH) | The pinned `glab` release binary (`crew-bundle.pins` `GLAB_VERSION`/`GLAB_TARBALL_SHA256`); no wrapper, since `adp_gitlab_auth.py` drives `glab`'s own `auth`/`config` subcommands directly. |
+| Image (`prepare_shell.sh`, `/etc/profile.d/adp-dev-box-tools.sh`) | Once per login, after the existing `adp claude setup --skills-only` / `adp codex setup --skills-only`, runs `adp_dev_box_model` (the same private-runtime-configuration check `claude`/`codex` use) in a subshell and, only if it succeeds, calls `adp gitlab setup`. The borrowed model credential never leaves that subshell. Never fatal to login; a refusal prints `adp gitlab setup`'s own reason (or "private runtime configuration missing") to stderr instead of the box silently claiming GitLab is ready. |
+| Access model | Unchanged (`modules/gateway/src/gitlab/homes.py` `desired_members()` / `home_worker.py`): the owner's GitLab permissions come from their current workspace and Product/team membership, never from the box. |
+| Lifecycle | A restart or replacement re-establishes cleanly: a new login re-runs the setup above against the new run's binding. `adp_gitlab_auth.py`'s own revoke-on-failure (never leaves a dangling refresh grant) and its "replace the old grant before writing the new one" step are unchanged, so routine re-login is self-cleaning. Logging out (`adp logout` or the laptop's own `adp_gitlab_auth.logout()`) is the same verb as everywhere else ADP is used; there is no separate box-only logout path. |
+
+Operator setup is unchanged: the GitLab OAuth app configured once in Settings →
+Connections (or equivalent) serves every `adp gitlab setup`, box or laptop alike.
+
 ### The box CLI acts with the owner's full authority (#9640)
 
 Until #9640 the `adp` CLI on a box (owner shell and Kiro Crew sessions alike) was

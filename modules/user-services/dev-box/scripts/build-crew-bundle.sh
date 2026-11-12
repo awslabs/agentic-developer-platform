@@ -18,7 +18,10 @@
 #   host/gh, host/git-credential-adp, host/adp-github-token
 #                          `gh`/`git` as the owner through the loopback adapter (#8555)
 #   host/gh-cli/gh         the pinned GitHub CLI release binary the wrapper execs
+#   host/glab              the pinned GitLab CLI release binary (#9913); adp_gitlab_auth.py
+#                          drives its native OAuth, so no wrapper is needed
 #   host/adp/adp + *.py    the owner-bound ADP CLI and MCP shim, run by venv/bin/python3
+#                          (adp-gitlab.py + adp_gitlab_auth.py are among the *.py helpers)
 #   host/adp/adp-skills.tar.gz + skills/  verified shared skills archive and installed source
 #   models/*.gguf          the pinned embedding model
 # The archive is written deterministically by scripts/crew_bundle.py (sorted
@@ -96,7 +99,8 @@ done
 source "$PINS_FILE"
 for pin in CREW_VERSION KIROCREW_WHEEL_URL KIROCREW_WHEEL_SHA256 AWSCLI_VERSION EMBEDDING_MODEL_URL EMBEDDING_MODEL_SHA256 \
            EMBEDDING_MODEL_FILE NODE_VERSION NODE_TARBALL_URL NODE_TARBALL_SHA256 PYTHON_VERSION PYTHON_TARBALL_URL \
-           PYTHON_TARBALL_SHA256 GH_VERSION GH_TARBALL_URL GH_TARBALL_SHA256 CLIENTS_DIR AGENT_DIR INSTALL_PREFIX; do
+           PYTHON_TARBALL_SHA256 GH_VERSION GH_TARBALL_URL GH_TARBALL_SHA256 GLAB_VERSION GLAB_TARBALL_URL GLAB_TARBALL_SHA256 \
+           CLIENTS_DIR AGENT_DIR INSTALL_PREFIX; do
   [ -n "${!pin:-}" ] || usage_error "$pin is not pinned in $PINS_FILE"
 done
 
@@ -279,7 +283,7 @@ done
 # the box reach ADP tools through it and the loopback model adapter; no `adp login` on the box.
 mkdir -p "$STAGE/host/adp"
 for helper in adp-mcp.py adp_common.py adp_deployments.py adp_native_test.py adp_native_credential_handoff.py \
-  adp-flow.py adp-product.py adp-github.py adp_skills.py; do
+  adp-flow.py adp-product.py adp-github.py adp-gitlab.py adp_gitlab_auth.py adp_skills.py; do
   install -m 0644 "$REPO_ROOT/modules/gateway/cli/$helper" "$STAGE/host/adp/$helper"
 done
 install -m 0755 "$REPO_ROOT/modules/gateway/cli/adp" "$STAGE/host/adp/adp"
@@ -303,6 +307,15 @@ tar -xzf "$DOWNLOADS/gh_${GH_VERSION}_linux_amd64.tar.gz" -C "$STAGE/host/gh-cli
 [ -x "$STAGE/host/gh-cli/gh" ] || fail "the gh tarball does not contain bin/gh"
 chmod 0755 "$STAGE/host/gh-cli/gh"
 rm -f "$DOWNLOADS/gh_${GH_VERSION}_linux_amd64.tar.gz"
+# The real GitLab CLI (host/glab): adp_gitlab_auth.py drives its native `glab auth`/`glab config`
+# subcommands directly (no wrapper, unlike gh), so it ships on PATH as host/glab. The build
+# instance cannot reach gitlab.com's package repositories, so the pinned release binary ships
+# in the bundle (#9913).
+fetch "$GLAB_TARBALL_URL" "$GLAB_TARBALL_SHA256" "$DOWNLOADS/glab_${GLAB_VERSION}_linux_amd64.tar.gz"
+tar -xzf "$DOWNLOADS/glab_${GLAB_VERSION}_linux_amd64.tar.gz" -C "$STAGE/host" --strip-components=1 bin/glab
+[ -x "$STAGE/host/glab" ] || fail "the glab tarball does not contain bin/glab"
+chmod 0755 "$STAGE/host/glab"
+rm -f "$DOWNLOADS/glab_${GLAB_VERSION}_linux_amd64.tar.gz"
 # The agent's node_modules (~0.5 GB) and the Node distribution are build-time
 # only; free the scratch before the model lands so nothing is kept twice.
 rm -rf "$WORK_DIR/agent" "$WORK_DIR/node"

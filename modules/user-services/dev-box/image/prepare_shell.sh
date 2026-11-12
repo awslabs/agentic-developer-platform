@@ -101,10 +101,6 @@ if [ "$(id -un)" = ec2-user ]; then
   export AWS_CONFIG_FILE=/run/adp-crew-aws/config AWS_EC2_METADATA_DISABLED=true
   export AWS_SHARED_CREDENTIALS_FILE=/dev/null
   export PATH="/opt/adp/crew/current/host/adp:/opt/adp/crew/current/host:/opt/adp/crew/current/clients/node_modules/.bin:/opt/adp/crew/current/venv/bin:$PATH"
-  if [ -x /opt/adp/crew/current/host/adp/adp ]; then
-    adp claude setup --skills-only
-    adp codex setup --skills-only
-  fi
   adp_dev_box_model() {
     local directory=/run/adp-dev-box-shell
     local settings="$directory/model.env"
@@ -130,6 +126,21 @@ if [ "$(id -un)" = ec2-user ]; then
     export ANTHROPIC_DEFAULT_OPUS_MODEL ANTHROPIC_DEFAULT_SONNET_MODEL ANTHROPIC_DEFAULT_HAIKU_MODEL
     export ADP_CREW_TOOLS_URL="$ANTHROPIC_BASE_URL" ADP_CREW_TOOLS_TOKEN="$ANTHROPIC_API_KEY" ADP_CREW_RUN_ID
   }
+  if [ -x /opt/adp/crew/current/host/adp/adp ]; then
+    adp claude setup --skills-only
+    adp codex setup --skills-only
+    # GitLab CLI and HTTPS Git as the owner, with no separate sign-in or token entry (#9913): the
+    # same owner-session binding adp_dev_box_model validates above drives the already-tested
+    # `adp gitlab setup` (adp_gitlab_auth.py) once per login, the same way a laptop CLI sign-in
+    # triggers it. Runs in a subshell so the model credential it borrows never lingers in the
+    # login shell. Readiness is never claimed silently: `adp gitlab setup`'s own identity check
+    # (it compares the GitLab identity to the ADP identity) and revoke-on-failure (never leaves a
+    # dangling refresh grant) are unchanged, and a refusal prints that command's own reason to
+    # this login's stderr rather than a login failure.
+    if command -v glab >/dev/null 2>&1; then
+      ( adp_dev_box_model >/dev/null && adp gitlab setup ) || true
+    fi
+  fi
   claude() {
     adp_dev_box_model || return
     export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 DISABLE_TELEMETRY=1

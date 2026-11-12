@@ -190,6 +190,7 @@ def _unpack(bundle: Path, destination: Path) -> None:
                 "host/crew-host-dashboard.js", "host/crew-host-model.js", "host/crew-host-bootstrap.js",
                 "host/adp/adp-mcp.py", "host/adp/adp", "host/adp/adp_common.py", "host/adp/adp_deployments.py",
                 "host/adp/adp-flow.py", "host/adp/adp-product.py", "host/adp/adp-github.py",
+                "host/adp/adp-gitlab.py", "host/adp/adp_gitlab_auth.py", "host/glab",
                 "host/adp/adp_skills.py", "host/adp/adp-skills.tar.gz", "host/adp/skills/MANIFEST.json")
     if any(not (destination / path).is_file() for path in required):
         raise ValueError("Crew bundle is incomplete")
