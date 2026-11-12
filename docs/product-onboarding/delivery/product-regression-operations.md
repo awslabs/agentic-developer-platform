@@ -301,3 +301,10 @@ retirement retains the source, proposal and control receipt as audit history.
 This control supplies the expiry input; it does not replace the independent
 funding, actuals or currency-conversion observations required by V09 AC-02. The
 full denial fixture must remain unavailable until those observations are wired.
+
+The denial driver also reads the existing Project execution-budget and Product
+metered-spend APIs through its observer session before and after each rejection.
+It retains both responses and refuses missing accounting, an execution limit,
+reserved or charged spend, and attributed usage even when its cost is zero.
+These reads cover execution budgets and metered AI usage only. They do not
+replace the independent finance-approval, business-actuals or FX observations.

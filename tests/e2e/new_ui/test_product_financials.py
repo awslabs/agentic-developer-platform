@@ -59,6 +59,10 @@ def selective_date_import(page, provider, base_url, fixture, binary, checksums, 
 
 def financial_denial(page, provider, base_url, fixture, binary, checksums, session_id,
                      case, mode, proposal_id, observe_effects, record, source_markers):
+    from tests.e2e.product_onboarding.product_execution_budget_observer import (
+        assert_unfunded_execution_budget, observe_execution_budget,
+    )
+
     if mode not in {"browser", "cli", "api"} or case not in {"stale", "expired", "revoked", "invalid_period"}:
         raise ValueError("Unknown financial denial client or case")
     if case in {"expired", "revoked"} and mode == "browser":
@@ -73,6 +77,8 @@ def financial_denial(page, provider, base_url, fixture, binary, checksums, sessi
         return deepcopy({"profile": read_profile(provider, base_url, fixture),
                          "session": read_session(provider, base_url, fixture, session_id), **effects})
 
+    execution_before = observe_execution_budget(provider, fixture, record)
+    assert_unfunded_execution_budget(execution_before)
     before = snapshot()
     body = ({"action": "save", "configuration": {"financials": {
         **before["profile"]["configuration"]["financials"],
@@ -114,9 +120,13 @@ def financial_denial(page, provider, base_url, fixture, binary, checksums, sessi
                      "Idempotency-Key": fixture["denial_key"]}, timeout=30_000)
         response = {"status": sent.status, "body": sent.json()}
     after = snapshot()
+    execution_after = observe_execution_budget(provider, fixture, record)
+    assert_unfunded_execution_budget(execution_after)
+    assert execution_after == execution_before, "Denied financial request changed execution funding or metered spend"
     verify_financial_denial(before, response, after, case=case, source_markers=source_markers)
     return {"case": case, "mode": mode, "status": response["status"], "cli_exit_code":
-            record.cli_events[-1]["exit_code"] if mode == "cli" else None}
+            record.cli_events[-1]["exit_code"] if mode == "cli" else None,
+            "execution_budget": execution_after}
 
 
 def recover_financial_confirmation(page, provider, base_url, fixture, binary, checksums, session_id,
