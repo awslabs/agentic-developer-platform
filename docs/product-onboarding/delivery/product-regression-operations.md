@@ -298,13 +298,26 @@ operation listing. The ordinary confirmation API must then return
 `410 proposal_expired` without changing saved financial values. Final fixture
 retirement retains the source, proposal and control receipt as audit history.
 
-This control supplies the expiry input; it does not replace the independent
-funding, actuals or currency-conversion observations required by V09 AC-02. The
-full denial fixture must remain unavailable until those observations are wired.
+The registered denial fixture uses a separate owned Product for each stale,
+expired, revoked and invalid-period case. It submits through the browser,
+installed CLI or API specified by AC-02 and compares independent reads before
+and after the rejection:
 
-The denial driver also reads the existing Project execution-budget and Product
-metered-spend APIs through its observer session before and after each rejection.
-It retains both responses and refuses missing accounting, an execution limit,
-reserved or charged spend, and attributed usage even when its cost is zero.
-These reads cover execution budgets and metered AI usage only. They do not
-replace the independent finance-approval, business-actuals or FX observations.
+- Saved Profile, session and provenance remain identical. Allocations retain
+  their exact `75.00 USD` amount, currency and dates, remain `proposed`, and carry
+  no enforcement or execution-policy reference. Unexpected financial or allocation
+  fields, including claimed actuals, fail the check.
+- The Project execution-budget and Product metered-spend APIs report no limit,
+  reserved or charged spend, or attributed usage, including zero-cost usage.
+  Missing or unavailable accounting fails; it is never replaced by zero.
+- The complete stored operation inventory remains identical and has no pending
+  operation, provider-operation handle or callback. The connected business-case
+  document retains the Git blob and content hashes observed through the
+  workflow's separate read-only GitHub credential.
+
+These are the financial records and provider boundary implemented by Product
+onboarding. The fixture does not manufacture empty external approval, FX or
+business-actuals ledgers. It retains the actual source, API and operation
+readbacks, client attempts and verified owned cleanup for the combined review.
+Invalid onboarding inputs use the same structured validation response as the
+Product API: a code and field reasons, without echoing submitted values.

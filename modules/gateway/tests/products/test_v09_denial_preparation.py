@@ -18,6 +18,7 @@ pytest_plugins = ("tests.products.test_i07_api",)
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("case", "expected"), [("stale", 412), ("revoked", 403), ("invalid_period", 422)])
 async def test_denial_inputs_produce_real_refusal_without_saved_changes(preparation, test_client, db_session, case, expected):
+    from tests.e2e.cli_uplift.product_financials import verify_financial_denial
     from tests.e2e.product_onboarding.product_execution_budget_observer import assert_unfunded_execution_budget, observe_execution_budget
     from tests.e2e.product_onboarding.product_operation_observer import operation_inventory
     from tests.e2e.product_onboarding.product_v09_denial import prepare_denial_input
@@ -44,12 +45,32 @@ async def test_denial_inputs_produce_real_refusal_without_saved_changes(preparat
         session_path + "/steps/financials", json=body, headers=mutation_headers(session["revision"], preparation.fixture["denial_key"])
     )
     assert refused.status_code == expected, refused.text
-    assert (await test_client.get(preparation.path)).json() == before
-    assert (await test_client.get(session_path)).json() == session
+    if case == "invalid_period":
+        assert refused.json() == {
+            "detail": {
+                "code": "validation_error",
+                "fields": [{"field": "body.configuration.financials.allocations.0", "reason": "value_error"}],
+            }
+        }
+    after = (await test_client.get(preparation.path)).json()
+    resumed = (await test_client.get(session_path)).json()
+    assert after == before
+    assert resumed == session
     assert {op.id: op.receipt for op in await db_session.scalars(operations)} == receipts
-    assert await asyncio.to_thread(operation_inventory, preparation.provider, preparation.fixture, preparation.record) == inventory
-    assert await asyncio.to_thread(observe_execution_budget, preparation.provider, preparation.fixture, preparation.record) == budget
+    after_operations = await asyncio.to_thread(operation_inventory, preparation.provider, preparation.fixture, preparation.record)
+    after_budget = await asyncio.to_thread(observe_execution_budget, preparation.provider, preparation.fixture, preparation.record)
+    # Only the remote document read is a local fixture; the Profile, operation
+    # inventory and accounting below come from the actual API/database handlers.
+    document = {"sha256": "a" * 64}
+    verify_financial_denial(
+        {"profile": before, "session": session, "operations": inventory, "execution_budget": budget, "source_document": document},
+        {"status": refused.status_code, "body": refused.json()},
+        {"profile": after, "session": resumed, "operations": after_operations, "execution_budget": after_budget, "source_document": document},
+        case=case,
+        source_markers=[prepared["binding"]["native_id"]],
+    )
     assert observed["profile_after"] == before and observed["session_after"] == session
+    assert len(preparation.record.reads) < 50
     assert preparation.reader.await_count == 1
     receipt = await retire_run_product(db_session, preparation.manifest)
     await db_session.commit()

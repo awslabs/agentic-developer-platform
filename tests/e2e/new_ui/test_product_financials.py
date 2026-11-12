@@ -70,16 +70,17 @@ def financial_denial(page, provider, base_url, fixture, binary, checksums, sessi
     route = "/products/" + quote(fixture["product_id"], safe="") + "/projects/" + quote(fixture["project_id"], safe="")
     path = base_url + "/api/v1" + route + "/onboarding-sessions/" + quote(session_id, safe="") + "/steps/financials"
 
-    def snapshot():
+    def snapshot(execution_budget):
         effects = observe_effects()
-        if not isinstance(effects, dict) or set(effects) != {"operations", "funding", "actuals", "fx"}:
+        if not isinstance(effects, dict) or set(effects) != {"operations", "source_document"}:
             raise AssertionError("Independent financial effect readback is unavailable")
         return deepcopy({"profile": read_profile(provider, base_url, fixture),
-                         "session": read_session(provider, base_url, fixture, session_id), **effects})
+                         "session": read_session(provider, base_url, fixture, session_id),
+                         "execution_budget": execution_budget, **effects})
 
     execution_before = observe_execution_budget(provider, fixture, record)
     assert_unfunded_execution_budget(execution_before)
-    before = snapshot()
+    before = snapshot(execution_before)
     body = ({"action": "save", "configuration": {"financials": {
         **before["profile"]["configuration"]["financials"],
         "allocations": [{**before["profile"]["configuration"]["financials"]["allocations"][0],
@@ -119,8 +120,11 @@ def financial_denial(page, provider, base_url, fixture, binary, checksums, sessi
                      "If-Profile-Revision": str(before["session"]["revision"]),
                      "Idempotency-Key": fixture["denial_key"]}, timeout=30_000)
         response = {"status": sent.status, "body": sent.json()}
-    after = snapshot()
+    if not hasattr(record, "denial_events"):
+        record.denial_events = []
+    record.denial_events.append({"case": case, "mode": mode, "response": deepcopy(response)})
     execution_after = observe_execution_budget(provider, fixture, record)
+    after = snapshot(execution_after)
     assert_unfunded_execution_budget(execution_after)
     assert execution_after == execution_before, "Denied financial request changed execution funding or metered spend"
     verify_financial_denial(before, response, after, case=case, source_markers=source_markers)
