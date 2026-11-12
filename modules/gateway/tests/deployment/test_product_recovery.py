@@ -80,6 +80,39 @@ def prepare(gateway, **overrides):
     return recovery.prepare(**kwargs)
 
 
+@pytest.mark.parametrize("replicas", [1, 3])
+def test_protected_quiesce_follows_autoscaler_after_write(gateway, replicas):
+    original = gateway["run"]
+
+    def run(args, payload=None):
+        result = original(args, payload)
+        if "rollout" in args:
+            gateway["current"]["spec"]["replicas"] = replicas
+            gateway["current"]["metadata"]["generation"] += 1
+            gateway["current"]["status"].update(readyReplicas=replicas, observedGeneration=gateway["current"]["metadata"]["generation"])
+        return result
+
+    receipt = recovery.switch_compatible("dev", IMAGE, IMAGE, restore=False, quiesce=True, run=run)
+    assert receipt["admissions_disabled"] is True and receipt["ready_replicas"] == replicas
+
+
+@pytest.mark.parametrize("fault", ["not_ready", "other_configuration", "zero", "boolean"])
+def test_autoscaling_cannot_hide_unready_or_changed_rollback(gateway, fault):
+    original = gateway["run"]
+
+    def run(args, payload=None):
+        result = original(args, payload)
+        if "rollout" in args:
+            gateway["current"]["spec"]["replicas"] = {"zero": 0, "boolean": True}.get(fault, 3)
+            gateway["current"]["status"]["readyReplicas"] = 2 if fault == "not_ready" else gateway["current"]["spec"]["replicas"]
+            if fault == "other_configuration":
+                gateway["current"]["spec"]["template"]["spec"]["serviceAccountName"] = "changed"
+        return result
+
+    with pytest.raises(ValueError, match="not ready after protected switch"):
+        recovery.switch_compatible("dev", IMAGE, IMAGE, restore=False, quiesce=True, run=run)
+
+
 def test_quiesce_current_image_before_candidate_and_keep_data(gateway):
     original = copy.deepcopy(gateway["data"])
     receipt = prepare(gateway)

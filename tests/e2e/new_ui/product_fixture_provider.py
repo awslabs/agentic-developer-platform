@@ -185,6 +185,8 @@ class BrowserFixtureProvider:
         )
 
     def cleanup(self, case, request):
+        if self.state.document.get("release_recovery", {}).get("restore_required"):
+            raise ValueError("restore the release candidate before Product retirement")
         if case in ("repository_recovery", "repository_cleanup") and self.state.document["cases"][case].get("repository_recovery"):
             from tests.e2e.product_onboarding.product_v08_repository import recover_owned_repository
 
@@ -284,6 +286,10 @@ class BrowserFixtureProvider:
             record.cleanup.append(receipt)
 
     def recover(self):
+        if self.state.document.get("release_recovery", {}).get("restore_required"):
+            from tests.e2e.product_onboarding.product_v10_rollback import restore_pending
+
+            restore_pending(self, os.environ, Path(os.environ["E2E_SCREENSHOT_DIR"]))
         if self.editor_membership is not None:
             from .product_scope_actors import restore_scope_owner_role
 

@@ -212,8 +212,36 @@ and suite cleanup. `PRODUCT_V10_PRIOR_ATTEMPTS` points the release selector to
 this private handoff; `product_v10_attempts.load_prior_attempts` rereads and
 hash-checks those files. A failed teardown, missing observation, changed file,
 or different run, requirements revision or pass prevents release acceptance.
-The full release fixture and protected rollback execution are still required;
-this evidence handoff alone does not establish AC-03 or live completion.
+The full release fixture is still required; this evidence handoff alone does
+not establish AC-03 or live completion.
+
+`product_v10_rollback.ReleaseRollback` provides the protected rollback control
+for that fixture. The protected environment must supply `ADP_DEPLOY_ROLE_ARN`
+and `PRODUCT_V10_ROLLBACK_BASELINE`, a JSON object containing the reviewed
+baseline's `source_revision`, `run_id`, and `run_attempt`. It verifies signed
+immutable candidate and baseline receipts, matching schema and target, source
+ancestry, immutable image tags, and current runtime before changing admissions.
+The artifact workflow revision is kept separate from the regression workflow
+revision. Deployment commands obtain this job's GitHub OIDC credentials directly
+and reuse the existing protected Kubernetes switch; they do not use an operator's
+ambient deployment credentials.
+
+Restoration intent is saved in the existing owned fixture journal before the
+first change. Independent snapshots retain the saved Profile, every history
+revision, operation receipt fingerprints, and any selected onboarding session.
+Rollback restores the candidate in a `finally` path. Retirement and ownership
+release remain blocked until candidate restoration and saved-data readback
+succeed. Autoscaling after the protected write is permitted only when all other
+configuration remains unchanged and the current desired replicas are ready.
+
+Both regression workflows acquire the Gateway deployment queue before the CLI
+evaluation queue, so rollback cannot race a backend release or invert the lock
+order. An always-run recovery step checks the two known AC-03 suite markers in
+the same job, reclaims an interrupted suite's original durable lease, restores
+the candidate, and verifies cleanup. It does not turn the failed test into a
+pass. A lost runner or exhausted job timeout can prevent this step from running;
+the durable journal and lease remain for explicit recovery. Local control tests
+do not register the full release fixture or establish deployed acceptance.
 
 The V10 deferred-peer fixture reuses an owned Idea Product in its separate suite
 namespace. It checks both unavailable reasons in the served UI, makes repeated

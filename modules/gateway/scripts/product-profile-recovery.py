@@ -134,15 +134,15 @@ def switch_compatible(namespace, current_image, desired_image, *, restore, quies
         require(status.get("readyReplicas") == replicas
                 and status.get("observedGeneration") == metadata.get("generation"),
                 "Recovery cannot switch to an unready baseline")
+    desired = copy.deepcopy(current)
+    desired.pop("status", None)
+    gateway = next(item for item in desired["spec"]["template"]["spec"]["containers"]
+                   if item.get("name") == "bedrockgateway")
+    gateway["image"] = desired_image
+    for item in gateway["env"]:
+        if item.get("name") in desired_flags:
+            item["value"] = desired_flags[item["name"]]
     if containers[0]["image"] != desired_image or flag_values != desired_flags:
-        desired = copy.deepcopy(current)
-        desired.pop("status", None)
-        gateway = next(item for item in desired["spec"]["template"]["spec"]["containers"]
-                       if item.get("name") == "bedrockgateway")
-        gateway["image"] = desired_image
-        for item in gateway["env"]:
-            if item.get("name") in desired_flags:
-                item["value"] = desired_flags[item["name"]]
         endpoint = f"/apis/apps/v1/namespaces/{namespace}/deployments/bedrockgateway"
         run(["-n", namespace, "replace", "--raw", endpoint, "-f", "-"], json.dumps(desired))
     run(["-n", namespace, "rollout", "status", "deployment/bedrockgateway", "--timeout=900s"])
@@ -151,11 +151,17 @@ def switch_compatible(namespace, current_image, desired_image, *, restore, quies
                if item.get("name") == "bedrockgateway"]
     actual_flags = {item.get("name"): item.get("value") for item in serving[0].get("env", [])} if len(serving) == 1 else {}
     actual = observed.get("status", {})
+    replicas = observed["spec"].get("replicas")
+    # HPA may scale after the resourceVersion-protected write. Follow its
+    # current desired count while still checking every other spec field.
+    expected_spec = {key: value for key, value in desired["spec"].items() if key != "replicas"}
+    observed_spec = {key: value for key, value in observed["spec"].items() if key != "replicas"}
     require(observed.get("metadata", {}).get("uid") == metadata["uid"]
             and len(serving) == 1 and serving[0].get("image") == desired_image
             and all(actual_flags.get(name) == value for name, value in desired_flags.items())
             and sum(item.get("name") in desired_flags for item in serving[0].get("env", [])) == 2
-            and observed["spec"].get("replicas") == replicas
+            and observed_spec == expected_spec
+            and type(replicas) is int and replicas > 0
             and actual.get("readyReplicas") == replicas
             and actual.get("observedGeneration") == observed["metadata"].get("generation"),
             "Recovery image or admissions were not ready after protected switch")
