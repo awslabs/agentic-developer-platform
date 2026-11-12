@@ -385,3 +385,36 @@ business-actuals ledgers. It retains the actual source, API and operation
 readbacks, client attempts and verified owned cleanup for the combined review.
 Invalid onboarding inputs use the same structured validation response as the
 Product API: a code and field reasons, without echoing submitted values.
+
+### Dedicated AWS source for V06
+
+The protected browser fixture configuration needs `source_status_connection`
+with `connection_id`, `account_id`, `role_arn`, `region`, `label` and `owner_id`.
+Use a personal connection belonging to the dedicated ordinary fixture owner.
+Its label starts with `eval-product-v06-`; its role is the matching
+`ADP-Agent-<label>` role created from that connection's setup. It must already be
+verified, have no expiry and be reserved for regression. Use an approved customer
+test account: the platform account is not eligible for personal connections.
+
+The account owner provisions the role using the existing connection setup, with
+its generated ExternalId and owner session tag. Independent verification also
+needs the protected checks role to assume this exact test role with that same
+ExternalId and `adp:user_id` tag. Configure that narrowly in the test account and
+checks-role policy; the regression does not write IAM or grant itself access.
+Do not attach platform-administration permissions to this fixture role.
+
+Before allocating a Product, the runner checks the configured connection and
+calls STS under its selected role. Source discovery must match its connection ID,
+account, region and role. The status case waits for the real 15-minute binding
+expiry (up to 1,200 seconds by default; `PRODUCT_V06_STATUS_WAIT_SECONDS` can set
+the wait bound without changing the server clock).
+
+The unavailable/revoked phases withdraw the connection's saved verification via
+the existing conditional metadata API. They preserve its visibility, fields and
+provider resources. This exercises withdrawal of ADP source authority, not an
+IAM-role deletion. Restoration calls the real fresh AWS verification API and
+checks unchanged connection fields. Intent and observations remain in the
+existing encrypted fixture journal; failed restoration prevents Product cleanup
+and lease release. Interrupted runs use the existing fixture recovery command.
+The private `v06-connection.json` artifact records both withdrawal phases and
+restoration without setup URLs, ExternalIds or AWS credentials.

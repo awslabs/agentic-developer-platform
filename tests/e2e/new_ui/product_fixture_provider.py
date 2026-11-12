@@ -46,6 +46,7 @@ class BrowserFixtureProvider:
         self.run_id = self.binding["run_id"]
         self.frontend, self.evidence_context = frontend, evidence_context
         self.scope_inputs = None
+        self.source_status_connection = None
         self.membership = Membership(
             request, base_url, control, self.binding,
             expected_team_id=self.binding["editor_team_id"] if self.binding.get("scope_fixture_mode") == "connected_scope" else "",
@@ -187,6 +188,9 @@ class BrowserFixtureProvider:
     def cleanup(self, case, request):
         if self.state.document.get("release_recovery", {}).get("restore_required"):
             raise ValueError("restore the release candidate before Product retirement")
+        from tests.e2e.product_onboarding.product_v06_connection import restore_pending
+
+        restore_pending(self)
         if case in ("repository_recovery", "repository_cleanup") and self.state.document["cases"][case].get("repository_recovery"):
             from tests.e2e.product_onboarding.product_v08_repository import recover_owned_repository
 
@@ -500,6 +504,7 @@ def build_provider(environment, base_url, request, control, *, recovery_run_id=N
         credentials=config["credentials"], recover=bool(recovery_run_id),
     )
     provider.scope_inputs = scope_inputs if scope_editor_enabled and not recovery_run_id else None
+    provider.source_status_connection = config.get("source_status_connection")
     return provider
 
 
