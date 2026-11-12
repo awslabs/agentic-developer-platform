@@ -1,10 +1,22 @@
 from copy import deepcopy
+from decimal import Decimal
 
 import pytest
 
 from src.agentauth.task_repository_policy import freeze_repository, require_current_repository
 
 BINDING = {"provider": "github", "connection_id": "installation:123", "repository_id": "456", "repository": "org/repo", "base_branch": "main"}
+
+
+@pytest.mark.parametrize("field", ["timeout_seconds", "memory_mb", "cpus", "max_output_bytes"])
+@pytest.mark.parametrize(
+    "value",
+    [True, "1", 1.0, Decimal("1.5"), Decimal("NaN"), Decimal("sNaN"), Decimal("Infinity"), Decimal("-Infinity"), Decimal("0"), Decimal("100000")],
+)
+def test_stored_validation_limits_preserve_strict_integer_type_and_bounds(field, value):
+    check = {"name": "unit", "image": "sha256:" + "a" * 64, "argv": ["true"], field: value}
+    with pytest.raises(ValueError):
+        freeze_repository({"repository_binding": "application"}, {"repositories": {"application": {**BINDING, "validation_checks": [check]}}})
 
 
 def test_selection_is_explicit_and_snapshot_is_independent_of_policy():

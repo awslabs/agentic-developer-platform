@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+from decimal import Decimal
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -33,6 +34,14 @@ class TaskValidationCheck(BaseModel):
     memory_mb: int = Field(default=512, ge=64, le=8192)
     cpus: int = Field(default=1, ge=1, le=8)
     max_output_bytes: int = Field(default=16384, ge=1, le=16384)
+
+    @field_validator("timeout_seconds", "memory_mb", "cpus", "max_output_bytes", mode="before")
+    @classmethod
+    def stored_integer(cls, value):
+        # DynamoDB deserializes integer limits as Decimal; JSON stays strict.
+        if isinstance(value, Decimal) and value.is_finite() and value == value.to_integral_value():
+            return int(value)
+        return value
 
     @field_validator("argv")
     @classmethod
