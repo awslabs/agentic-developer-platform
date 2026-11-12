@@ -29,6 +29,16 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 PRIMARY = "bedrockgateway"
+
+
+def same_writer_configuration(observed, expected):
+    # Replica counts belong to the autoscaler. Readiness below follows the
+    # current desired count; the release still fences every other spec field.
+    return {key: value for key, value in observed.items() if key != "replicas"} == {
+        key: value for key, value in expected.items() if key != "replicas"
+    }
+
+
 MAINTAINED = {
     PRIMARY: {"container": PRIMARY, "entrypoint": "gateway", "enrollment": "primary"},
     "chat-sandbox-gateway": {
@@ -447,13 +457,13 @@ class Writers:
             file.flush()
             self.kubectl("patch", "deployment/" + name, "--type=json", "--patch-file", file.name, "-o", "name")
         after = json.loads(self.kubectl("get", "deployment/" + name, "-o", "json"))
-        if after["metadata"]["uid"] != meta["uid"] or after["spec"] != expected:
+        if after["metadata"]["uid"] != meta["uid"] or not same_writer_configuration(after["spec"], expected):
             raise ValueError(f"Writer image-only patch readback changed identity or spec: {name}")
         return expected
 
     def converged(self, managed, pods, expected_specs):
         for name, deployment in managed.items():
-            if name in expected_specs and deployment["spec"] != expected_specs[name]:
+            if name in expected_specs and not same_writer_configuration(deployment["spec"], expected_specs[name]):
                 raise ValueError(f"Writer spec changed during rollout: {name}")
             target = next(c for c in deployment["spec"]["template"]["spec"]["containers"] if c["name"] == self.inventory[name]["container"])
             status, replicas = deployment.get("status", {}), deployment["spec"].get("replicas", 1)
@@ -692,7 +702,7 @@ class WorkerTrust(Writers):
             file.flush()
             self.kubectl("patch", "deployment/" + name, "--type=json", "--patch-file", file.name, "-o", "name")
         after = json.loads(self.kubectl("get", "deployment/" + name, "-o", "json"))
-        if after["metadata"]["uid"] != meta["uid"] or after["spec"] != expected:
+        if after["metadata"]["uid"] != meta["uid"] or not same_writer_configuration(after["spec"], expected):
             raise ValueError("Writer trust-only patch readback changed identity or spec")
         return expected
 
