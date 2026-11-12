@@ -178,6 +178,17 @@ class IamFixture:
                     for sid, actions, resource, condition in specs
                 ]
             },
+            "checkpoint-health-metrics": {
+                "Statement": [
+                    {
+                        "Sid": "PublishCheckpointHealth",
+                        "Effect": "Allow",
+                        "Action": ["cloudwatch:PutMetricData"],
+                        "Resource": "*",
+                        "Condition": {"StringEquals": {"cloudwatch:namespace": "ADP/DevBox", "aws:RequestedRegion": "us-east-1"}},
+                    }
+                ]
+            },
             "selected-ebs-key-only": {
                 "Statement": [
                     {
