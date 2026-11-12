@@ -16,6 +16,6 @@ devops-worker = ["boto3==1.43.111"]
 l5_services = ["_provider_metadata/_source.json", "certs/*.pem", "contracts/v1/*.json", "contracts/v1/*.tsv", "contracts/v1/*.md", "migrations/versions/*.py"]
 
 [tool.pytest.ini_options]
-pythonpath = ["src", "../gateway", "../gateway/src"]
+pythonpath = ["../gateway", "../gateway/src"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"

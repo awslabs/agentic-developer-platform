@@ -242,9 +242,11 @@ def gateway_source_archive(tmp_path):
     for relative in ("modules/L5-services/src", "modules/L5-services/scripts",
                      "modules/agent-factory/skills",
                      "libs/python/adp-common",
+                     "libs/python/adp-provider-metadata",
                      "docs/l5-services/contracts/v1"):
         shutil.copytree(ROOT / relative, source / relative)
-    for relative in ("modules/L5-services/pyproject.toml", "modules/gateway/Dockerfile",
+    for relative in ("modules/L5-services/pyproject.toml", "modules/L5-services/setup.py",
+                     "modules/gateway/Dockerfile",
                      "codebuild/bs-gateway-smoke.yml",
                      "modules/gateway/scripts/build-skills-archive.sh",
                      "modules/gateway/scripts/stage-common-wheel.sh"):
