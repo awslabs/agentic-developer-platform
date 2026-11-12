@@ -61,26 +61,45 @@ def configured_transport(*, environ=None):
     import boto3
 
     environ = os.environ if environ is None else environ
-    names = ("PRODUCT_V08_GITHUB_APP_SECRET_ARN", "PRODUCT_V08_INSTALLATION_ID", "PRODUCT_V08_CONNECTION_ID", "PRODUCT_V08_TEMPLATE_ID")
+    combined = environ.get("PRODUCT_V08_GITHUB_APP_SECRET_ARN", "")
+    split = [environ.get("PRODUCT_V08_GITHUB_APP_" + part + "_SECRET_ARN", "") for part in ("ID", "KEY")]
+    if (combined and any(split)) or (not combined and not all(split)):
+        raise ValueError("Repository acceptance needs either PRODUCT_V08_GITHUB_APP_SECRET_ARN or both "
+                         "PRODUCT_V08_GITHUB_APP_ID_SECRET_ARN and PRODUCT_V08_GITHUB_APP_KEY_SECRET_ARN")
+    references = [combined] if combined else split
+    if any(not re.fullmatch(r"arn:aws:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:[A-Za-z0-9/_+=.@-]+", value) for value in references):
+        raise ValueError("Repository acceptance configuration contains an invalid protected secret reference")
+    names = ("PRODUCT_V08_INSTALLATION_ID", "PRODUCT_V08_CONNECTION_ID", "PRODUCT_V08_TEMPLATE_ID")
     values = {name: environ.get(name, "") for name in names}
     if not all(values.values()):
         raise ValueError("Repository acceptance needs " + ", ".join(name for name, value in values.items() if not value))
-    if (not re.fullmatch(r"arn:aws:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:[A-Za-z0-9/_+=.@-]+", values[names[0]])
-            or any(not re.fullmatch(r"[1-9][0-9]{0,19}", values[name]) for name in names[1::2])
-            or not re.fullmatch(r"[A-Za-z0-9_-]{1,36}", values[names[2]])):
+    if (any(not re.fullmatch(r"[1-9][0-9]{0,19}", values[name]) for name in names[::2])
+            or not re.fullmatch(r"[A-Za-z0-9_-]{1,36}", values[names[1]])):
         raise ValueError("Repository acceptance configuration contains an invalid protected reference")
-    region = values[names[0]].split(":")[3]
-    secret = json.loads(boto3.client("secretsmanager", region_name=region).get_secret_value(SecretId=values[names[0]])["SecretString"])
-    transport = GitHubAppTransport(secret.get("app_id"), secret.get("private_key"), values[names[1]])
-    status, installation = transport("GET", "/app/installations/" + values[names[1]])
+
+    def read(reference):
+        value = boto3.client("secretsmanager", region_name=reference.split(":")[3]).get_secret_value(SecretId=reference)["SecretString"]
+        if not isinstance(value, str) or not 0 < len(value) <= 65536:
+            raise ValueError("Repository App secret has no bounded text value")
+        return value
+
+    if combined:
+        secret = json.loads(read(combined))
+        if not isinstance(secret, dict):
+            raise ValueError("Combined repository App secret must be a JSON object")
+        app_id, private_key = secret.get("app_id"), secret.get("private_key")
+    else:
+        app_id, private_key = (read(reference).strip() for reference in split)
+    transport = GitHubAppTransport(app_id, private_key, values[names[0]])
+    status, installation = transport("GET", "/app/installations/" + values[names[0]])
     if (status != 200 or not isinstance(installation, dict) or installation.get("repository_selection") != "all"
-            or str(installation.get("id")) != values[names[1]]
+            or str(installation.get("id")) != values[names[0]]
             or installation.get("permissions", {}).get("administration") != "write"
             or installation.get("permissions", {}).get("contents") != "write"):
         raise ValueError("Repository acceptance needs an existing installation with all-repository access and administration/contents write")
-    status, template = transport("GET", "/repositories/" + values[names[3]])
-    if (status != 200 or not isinstance(template, dict) or str(template.get("id")) != values[names[3]]
+    status, template = transport("GET", "/repositories/" + values[names[2]])
+    if (status != 200 or not isinstance(template, dict) or str(template.get("id")) != values[names[2]]
             or template.get("is_template") is not True
             or template.get("owner", {}).get("id") != installation.get("account", {}).get("id")):
         raise ValueError("Repository acceptance needs an accessible existing template in the selected installation")
-    return transport, installation, template, values[names[2]]
+    return transport, installation, template, values[names[1]]

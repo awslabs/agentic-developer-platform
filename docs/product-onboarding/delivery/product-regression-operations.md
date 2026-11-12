@@ -99,6 +99,13 @@ an existing template. In the protected GitHub environment variables, supply
 must be able to read that secret. Neither its value nor the App/installation
 identities belong in public evidence.
 
+For installations that already store these values separately, leave the
+combined-secret variable empty and supply `PRODUCT_V08_GITHUB_APP_ID_SECRET_ARN`
+and `PRODUCT_V08_GITHUB_APP_KEY_SECRET_ARN` instead. The first secret contains
+the App ID as plain text and the second contains the PEM private key. Mixed or
+incomplete configurations fail before secret access. Verification only reads
+the selected existing secrets; it does not create a copy or change their access.
+
 Setup verifies all-repository installation access, administration and contents
 write permissions, and the selected template before creating any fixture data.
 Use an authorized fixture organization and a template with a supported branch
