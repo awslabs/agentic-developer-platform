@@ -32,6 +32,11 @@ async def observe_binding(
     now: datetime | None = None,
 ) -> dict:
     """Return observed metadata only after a live read proves both native IDs."""
+    from src.gitlab.managed_source import ManagedGitlabConnection
+    from src.gitlab.managed_source import observe as observe_managed
+
+    if isinstance(installation, ManagedGitlabConnection):
+        return await observe_managed(binding, installation, now=now)
     if binding.provider in ("sonarqube", "argocd", "gitlab", "pagerduty", "linear", "slack"):
         from src.auth.vault_routes import get_secrets_manager
         from src.product_onboarding.expanded_provider import observe

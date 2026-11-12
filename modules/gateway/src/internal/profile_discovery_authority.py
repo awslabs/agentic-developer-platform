@@ -138,7 +138,12 @@ async def resolve_profile_discovery_work(
     connection = await collection_connection_access(db, owner, binding, body.product_id, lock=True)
     if connection is None or binding_view(binding, True, now)["status"] != "healthy":
         _refuse()
-    if binding.provider in DEVLAKE_CREDENTIAL_TYPES and (
+    from src.gitlab.managed_source import ManagedGitlabConnection
+
+    if isinstance(connection, ManagedGitlabConnection):
+        if connection.id != body.product_id or (binding.observed or {}).get("managed_home_revision") != connection.revision:
+            _refuse()
+    elif binding.provider in DEVLAKE_CREDENTIAL_TYPES and (
         not isinstance(connection, UserCredential) or not connector_credential(binding.provider, connection)
     ):
         _refuse()
@@ -201,6 +206,28 @@ async def read_profile_provider_page(body: ProviderPageWork, request: Request, d
     method, path, query, payload = expected(work["provider"], binding.namespace, body.cursor, body.limit)
     if (body.method, body.path, body.query or {}, body.body) != (method, path, query, payload):
         _refuse()
+    if binding.managed_gitlab_product_id:
+        from src.gitlab.managed_source import read as read_managed
+        from src.gitlab.managed_source import resolve as resolve_managed
+
+        operation = await db.get(ProductOperation, (body.tenant_id, body.operation_id))
+        owner = service_actor(request).model_copy(
+            update={"org_id": body.tenant_id, "user_id": operation.actor_id, "account_type": "human", "is_admin": False}
+        )
+        connection = await resolve_managed(db, owner, body.product_id, project_id=body.project_id)
+        if connection is None or connection.revision != (binding.observed or {}).get("managed_home_revision"):
+            _refuse()
+        # Release locks while GitLab responds so membership/unlink changes can commit.
+        await db.rollback()
+        db.expire_all()
+        data, headers = await read_managed(connection, method, path, query, payload)
+        current = await resolve_profile_discovery_work(
+            ResolveProfileWork.model_validate(body.model_dump(exclude={"method", "path", "query", "body"})), request, db
+        )
+        binding = await db.get(ProductSourceBinding, (body.tenant_id, body.binding_id), populate_existing=True)
+        if current != work or binding is None or selection_pin(binding) != pinned_selection:
+            _refuse()
+        return {"contract_version": 1, "work": work, "data": data, "headers": headers}
     credential = await db.get(UserCredential, work["connection_id"], populate_existing=True)
     if credential is None or credential.id != binding.credential_id or not isinstance((binding.observed or {}).get("credential_version"), str):
         _refuse()

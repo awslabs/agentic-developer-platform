@@ -159,3 +159,30 @@ async def test_collection_grant_denies_unregistered_selection_and_stale_authorit
     await db_session.commit()
     assert (await test_client.post(selection["path"], json=selection["body"], headers=selection["headers"])).status_code == 409
     assert (await db_session.scalars(select(ConnectorCollectionGrant))).all() == []
+
+
+async def test_managed_profile_source_does_not_issue_background_collection_grant(test_client, db_session, registered_selection):
+    from src.gitlab.home_models import ProductGitlabHome
+
+    selection = registered_selection
+    product_id = selection["path"].split("/")[3]
+    db_session.add(
+        ProductGitlabHome(
+            tenant_id=selection["tenant_id"],
+            product_id=product_id,
+            instance_url="https://gitlab.example.test",
+            group_id=48,
+            full_path="tenant/product",
+            status="ready",
+            members={},
+        )
+    )
+    await db_session.flush()
+    binding = await db_session.get(ProductSourceBinding, (selection["tenant_id"], selection["body"]["binding_id"]))
+    binding.credential_id = None
+    binding.managed_gitlab_product_id = product_id
+    binding.provider, binding.kind, binding.namespace, binding.native_id = "gitlab", "repository", "48", "5"
+    await db_session.commit()
+    response = await test_client.post(selection["path"], json=selection["body"], headers=selection["headers"])
+    assert response.status_code == 422 and response.json()["detail"]["code"] == "unsupported_collection_source"
+    assert await db_session.scalar(select(ConnectorCollectionGrant)) is None

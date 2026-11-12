@@ -316,7 +316,7 @@ export interface SourceResource {
   verified_environment?: { account_id: string; regions: string[]; role_ref: string };
 }
 export interface ProductSource {
-  connection_ref: { kind: 'github_installation' | 'credential'; id: string };
+  connection_ref: { kind: 'github_installation' | 'credential' | 'managed_gitlab'; id: string };
   provider: string; label: string; health: string;
   coverage: 'complete' | 'partial' | 'unavailable' | 'denied';
   capabilities: string[]; resources?: SourceResource[]; resource_cursor?: string;

@@ -111,12 +111,17 @@ async def jenkins_source(test_client, db_session, source_member, monkeypatch):
 
 
 @pytest.fixture
-async def go_profile_process(test_client, db_session, app, source_member, jenkins_source, monkeypatch, tmp_path):
+def go_profile_source(jenkins_source):
+    return jenkins_source
+
+
+@pytest.fixture
+async def go_profile_process(test_client, db_session, app, source_member, go_profile_source, monkeypatch, tmp_path):
     executable = os.getenv("DEVLAKE_CONNECTOR_BINARY")
     if not executable:
         pytest.skip("set DEVLAKE_PROFILE_PYTEST when running scripts/test-providers.sh for the real Go process proof")
     loop = asyncio.get_running_loop()
-    state = jenkins_source["state"]
+    state = go_profile_source["state"]
     state["callbacks"] = []
     service = source_member.model_copy(
         update={
@@ -140,7 +145,7 @@ async def go_profile_process(test_client, db_session, app, source_member, jenkin
                 update(ProductSourceBinding)
                 .where(
                     ProductSourceBinding.tenant_id == source_member.org_id,
-                    ProductSourceBinding.id == jenkins_source["binding_id"],
+                    ProductSourceBinding.id == go_profile_source["binding_id"],
                 )
                 .values(status="revoked")
             )

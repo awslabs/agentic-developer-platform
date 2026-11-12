@@ -10,6 +10,7 @@ from fastapi import FastAPI, HTTPException, Response
 from sqlalchemy import delete, select, text, update
 
 from src.auth.dependencies import get_current_user
+from src.gitlab.home_models import ProductGitlabHome
 from src.internal import ingestion_control_routes as control
 from src.internal import ingestion_refresh_routes as refresh
 from src.knowledge import dispatch, routes
@@ -40,6 +41,7 @@ async def connected(registry, monkeypatch):  # noqa: F811
         UserCredential.__table__,
         Project.__table__,
         ProductProjectBinding.__table__,
+        ProductGitlabHome.__table__,
         ProductSourceBinding.__table__,
     ]
     async with r.engine.begin() as db:

@@ -71,7 +71,7 @@ async def selected_source_fact(db, actor, binding, item, coverage):
         access = await connection_access(db, actor, binding)
     if access is None:
         return None
-    connection_id = binding.installation_id or binding.credential_id
+    connection_id = binding.installation_id or binding.credential_id or getattr(binding, "managed_gitlab_product_id", None)
     if connection_id is None:
         return None
     return {

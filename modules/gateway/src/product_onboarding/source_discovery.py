@@ -113,7 +113,7 @@ async def connection_actor(db, actor):
     return actor.model_copy(update={"user_id": member.id})
 
 
-async def authorized_connections(db, actor):
+async def authorized_connections(db, actor, *, product_id=None):
     actor = await connection_actor(db, actor)
     if actor is None:
         return []
@@ -179,6 +179,23 @@ async def authorized_connections(db, actor):
                 credential,
             )
         )
+    if product_id is not None:
+        from src.gitlab.managed_source import resolve
+
+        managed = await resolve(db, actor, product_id)
+        if managed is not None:
+            connections.append(
+                (
+                    {
+                        "connection_ref": {"kind": "managed_gitlab", "id": product_id},
+                        "provider": "gitlab",
+                        "label": "Product GitLab home",
+                        "health": "healthy",
+                        "capabilities": ["repository"],
+                    },
+                    managed,
+                )
+            )
     return sorted(connections, key=lambda pair: (pair[0]["connection_ref"]["kind"], pair[0]["connection_ref"]["id"]))
 
 
@@ -428,7 +445,7 @@ async def associated_records(db, actor, project, connection_id):
     authorized = {
         (binding.kind, binding.native_id): binding
         for binding in bindings
-        if (binding.installation_id or binding.credential_id) == connection_id
+        if (binding.installation_id or binding.credential_id or getattr(binding, "managed_gitlab_product_id", None)) == connection_id
         and binding_view(binding, True)["status"] == "healthy"
         and (binding.observed or {}).get("namespace") == binding.namespace
         and await connection_access(db, actor, binding) is not None

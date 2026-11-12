@@ -6,6 +6,7 @@ from sqlalchemy import JSON, BigInteger, Boolean, CheckConstraint, DateTime, For
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
+from src.gitlab.home_models import ProductGitlabHome
 from src.shared.models.base import Base, new_uuid, utcnow
 
 ProfileJSON = JSON().with_variant(JSONB(), "postgresql")
@@ -129,7 +130,20 @@ class ProductSourceBinding(Base):
         ForeignKeyConstraint(["tenant_id", "project_id"], ["projects.tenant_id", "projects.id"]),
         ForeignKeyConstraint(["installation_id"], ["channel_tenant_map.id"]),
         ForeignKeyConstraint(["credential_id"], ["user_credentials.id"]),
-        CheckConstraint("(installation_id IS NOT NULL) != (credential_id IS NOT NULL)"),
+        ForeignKeyConstraint(
+            ["tenant_id", "managed_gitlab_product_id"],
+            [ProductGitlabHome.__table__.c.tenant_id, ProductGitlabHome.__table__.c.product_id],
+        ),
+        CheckConstraint(
+            "(CASE WHEN installation_id IS NOT NULL THEN 1 ELSE 0 END + "
+            "CASE WHEN credential_id IS NOT NULL THEN 1 ELSE 0 END + "
+            "CASE WHEN managed_gitlab_product_id IS NOT NULL THEN 1 ELSE 0 END) = 1",
+            name="ck_source_binding_connection",
+        ),
+        CheckConstraint(
+            "managed_gitlab_product_id IS NULL OR (provider = 'gitlab' AND kind = 'repository')",
+            name="ck_source_binding_managed_gitlab",
+        ),
         CheckConstraint("(status = 'unlinked') = (unlinked_at IS NOT NULL)"),
         CheckConstraint("status IN ('unverified', 'healthy', 'degraded', 'revoked', 'unlinked')"),
         CheckConstraint("generation >= 1 AND revision >= 1"),
@@ -158,6 +172,7 @@ class ProductSourceBinding(Base):
     provider: Mapped[str] = mapped_column(String(64), nullable=False)
     installation_id: Mapped[str | None] = mapped_column(String(36))
     credential_id: Mapped[str | None] = mapped_column(String(36))
+    managed_gitlab_product_id: Mapped[str | None] = mapped_column(String(36))
     namespace: Mapped[str] = mapped_column(String(512), nullable=False)
     native_id: Mapped[str] = mapped_column(String(512), nullable=False)
     desired: Mapped[dict] = mapped_column(ProfileJSON, nullable=False)

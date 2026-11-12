@@ -52,7 +52,7 @@ KINDS = Literal[
 
 class ConnectionRef(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    kind: Literal["github_installation", "credential"]
+    kind: Literal["github_installation", "credential", "managed_gitlab"]
     id: str = Field(min_length=1, max_length=36)
 
 
@@ -85,6 +85,8 @@ class BindingInput(BaseModel):
 
     @model_validator(mode="after")
     def validate_selection(self):
+        if self.connection_ref.kind == "managed_gitlab" and (self.provider != "gitlab" or self.kind != "repository"):
+            raise ValueError("Managed GitLab connections select repositories from the Product home")
         kinds = {
             "sonarqube": "quality_project",
             "argocd": "deployment_application",
@@ -134,6 +136,10 @@ class BindingInput(BaseModel):
 async def connection_access(db: AsyncSession, actor: TokenContext, binding: ProductSourceBinding, *, lock=False):
     if actor.account_type != "human":
         return None
+    if getattr(binding, "managed_gitlab_product_id", None):
+        from src.gitlab.managed_source import binding_connection
+
+        return await binding_connection(db, actor, binding)
     if binding.provider in ("jenkins", "sonarqube", "argocd", "pagerduty", "linear", "slack"):
         from src.product_onboarding.discovery import connector_enabled
 
@@ -196,6 +202,8 @@ async def connection_access(db: AsyncSession, actor: TokenContext, binding: Prod
 
 
 async def collection_connection_access(db: AsyncSession, actor: TokenContext, binding: ProductSourceBinding, product_id: str, *, lock=False):
+    if getattr(binding, "managed_gitlab_product_id", None) and binding.managed_gitlab_product_id != product_id:
+        return None
     if binding.provider != "atlassian-mcp":
         return await connection_access(db, actor, binding, lock=lock)
     if (
@@ -345,7 +353,7 @@ async def source_overlay(
     restricted = set()
     authorized = set()
     for binding in rows:
-        connection_id = binding.installation_id or binding.credential_id
+        connection_id = binding.installation_id or binding.credential_id or getattr(binding, "managed_gitlab_product_id", None)
         source_refs = {(connection_id, binding.native_id)}
         if binding.provider == "atlassian-mcp":
             source_refs.add((connection_id, binding.native_id.rsplit(":", 1)[-1]))
@@ -395,7 +403,7 @@ async def permitted_source_refs(db: AsyncSession, actor: TokenContext, project_i
         )
     ).all()
     return {
-        (binding.installation_id or binding.credential_id, binding.native_id)
+        (binding.installation_id or binding.credential_id or getattr(binding, "managed_gitlab_product_id", None), binding.native_id)
         for binding in rows
         if await connection_access(db, actor, binding) is not None
     }
@@ -417,7 +425,7 @@ async def list_sources(
     limit: int = Query(50, ge=1, le=100),
     cursor: str | None = Query(None, max_length=2048),
     connection_id: str | None = None,
-    connection_kind: Literal["github_installation", "credential"] | None = None,
+    connection_kind: Literal["github_installation", "credential", "managed_gitlab"] | None = None,
     resource_cursor: str | None = Query(None, max_length=2048),
     pipeline_repository_id: str | None = Query(None, max_length=20),
     secrets_manager: SecretsManagerHelper = Depends(get_secrets_manager),
@@ -440,7 +448,7 @@ async def list_sources(
         connection_kind != "github_installation" or not pipeline_repository_id.isascii() or not pipeline_repository_id.isdecimal()
     ):
         raise HTTPException(400, detail={"code": "invalid_cursor"})
-    connections = await authorized_connections(db, actor)
+    connections = await authorized_connections(db, actor, product_id=product_id)
     if connection_id is not None:
         matches = [pair for pair in connections if pair[0]["connection_ref"] == {"kind": connection_kind, "id": connection_id}]
         if not matches:
@@ -459,8 +467,11 @@ async def list_sources(
             source.update(document_event_support(source["resources"]))
             if start + limit < len(linked):
                 source["resource_cursor"] = f"linked:{start + limit}"
-            db.expire(connection)
-            if not any(item["connection_ref"] == source["connection_ref"] for item, _ in await authorized_connections(db, actor)):
+            if connection_kind != "managed_gitlab":
+                db.expire(connection)
+            if not any(
+                item["connection_ref"] == source["connection_ref"] for item, _ in await authorized_connections(db, actor, product_id=product_id)
+            ):
                 raise HTTPException(404, detail={"code": "not_found"})
             headers(response, product.revision)
             return {"items": [source], "next_cursor": None, "coverage": "partial"}
@@ -482,6 +493,15 @@ async def list_sources(
             ):
                 raise HTTPException(400, detail={"code": "invalid_cursor"})
             resources, continuation, coverage = await github_resources(connection, page=int(resource_cursor or 1), limit=limit)
+            source.update(resources=resources, coverage=coverage)
+            if continuation:
+                source["resource_cursor"] = continuation
+        elif connection_kind == "managed_gitlab":
+            from src.gitlab.managed_source import repositories
+
+            if resource_cursor is not None and re.fullmatch(r"[1-5]", resource_cursor) is None:
+                raise HTTPException(400, detail={"code": "invalid_cursor"})
+            resources, continuation, coverage = await repositories(connection, page=int(resource_cursor or 1), limit=limit)
             source.update(resources=resources, coverage=coverage)
             if continuation:
                 source["resource_cursor"] = continuation
@@ -524,12 +544,19 @@ async def list_sources(
             if resource_cursor is not None:
                 raise HTTPException(400, detail={"code": "invalid_cursor"})
             source["coverage"] = "unavailable"
-        db.expire(connection)
+        if connection_kind != "managed_gitlab":
+            db.expire(connection)
         current = next(
-            (credential for item, credential in await authorized_connections(db, actor) if item["connection_ref"] == source["connection_ref"]),
+            (
+                credential
+                for item, credential in await authorized_connections(db, actor, product_id=product_id)
+                if item["connection_ref"] == source["connection_ref"]
+            ),
             None,
         )
         if current is None:
+            raise HTTPException(404, detail={"code": "not_found"})
+        if connection_kind == "managed_gitlab" and current.revision != connection.revision:
             raise HTTPException(404, detail={"code": "not_found"})
         if installation_id is not None and current.installation_id != installation_id:
             raise HTTPException(404, detail={"code": "not_found"})
@@ -841,6 +868,8 @@ async def create_binding(
     if product.revision != expected_revision:
         raise HTTPException(412, detail={"code": "stale_revision"})
     connection_id = selection.connection_ref.id
+    if selection.connection_ref.kind == "managed_gitlab" and connection_id != product_id:
+        raise HTTPException(404, detail={"code": "connection_unavailable"})
     binding = ProductSourceBinding(
         tenant_id=actor.org_id,
         project_id=project_id,
@@ -851,6 +880,7 @@ async def create_binding(
         desired=desired,
         installation_id=connection_id if selection.connection_ref.kind == "github_installation" else None,
         credential_id=connection_id if selection.connection_ref.kind == "credential" else None,
+        managed_gitlab_product_id=connection_id if selection.connection_ref.kind == "managed_gitlab" else None,
         revision=product.revision + 1,
     )
     connection = await connection_access(db, actor, binding)

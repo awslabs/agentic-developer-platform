@@ -156,7 +156,13 @@ async def authorized_pending_proposals(db, session, product, project, actor, now
         access = await connection_access(db, actor, binding, lock=True) if lock_sources else await connection_access(db, actor, binding)
         view = binding_view(binding, access is not None, now)
         if view["status"] == "healthy" and (binding.observed or {}).get("source_revision"):
-            accessible[(binding.installation_id or binding.credential_id, binding.native_id, binding.kind)] = binding.observed["source_revision"]
+            accessible[
+                (
+                    binding.installation_id or binding.credential_id or getattr(binding, "managed_gitlab_product_id", None),
+                    binding.native_id,
+                    binding.kind,
+                )
+            ] = binding.observed["source_revision"]
     authorized = [
         item
         for item, refs in candidates

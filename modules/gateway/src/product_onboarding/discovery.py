@@ -282,6 +282,10 @@ def identity(binding, resource):
 
 
 def connection_fence(connection):
+    from src.gitlab.managed_source import ManagedGitlabConnection
+
+    if isinstance(connection, ManagedGitlabConnection):
+        return ("managed_gitlab", connection.id, connection.org_id, connection.revision, connection.subject, connection.native_user_id)
     if isinstance(connection, ChannelTenantMap):
         return (
             connection.id,
@@ -315,6 +319,7 @@ def binding_fence(binding):
         binding.provider,
         binding.installation_id,
         binding.credential_id,
+        getattr(binding, "managed_gitlab_product_id", None),
         binding.namespace,
         binding.native_id,
         binding.unlinked_at,

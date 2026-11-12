@@ -61,6 +61,8 @@ async def create_collection_grant(
     realm = await db.get(ConnectorPolicyRealm, (actor.org_id, project_id, cell.realm_id, cell.realm_revision))
     if realm is None or realm.state != "active":
         raise HTTPException(409, detail={"code": "cell_retired"})
+    if getattr(binding, "managed_gitlab_product_id", None):
+        raise HTTPException(422, detail={"code": "unsupported_collection_source"})
     if await collection_connection_access(db, actor, binding, product_id, lock=True) is None:
         raise HTTPException(404, detail={"code": "not_found"})
     now = utcnow()
