@@ -312,6 +312,7 @@ jobs:
             tests/e2e/product_onboarding/test_product_v10_attempts.py \
             tests/e2e/product_onboarding/test_product_v10_rollback.py \
             tests/e2e/product_onboarding/test_product_v10_recover.py \
+            tests/e2e/product_onboarding/test_product_v10_release.py \
             tests/e2e/product_onboarding/test_product_v10_live.py \
             tests/e2e/product_onboarding/test_product_rollback_artifacts.py \
             tests/e2e/product_onboarding/test_product_recovery_observation.py \

@@ -212,8 +212,14 @@ and suite cleanup. `PRODUCT_V10_PRIOR_ATTEMPTS` points the release selector to
 this private handoff; `product_v10_attempts.load_prior_attempts` rereads and
 hash-checks those files. A failed teardown, missing observation, changed file,
 or different run, requirements revision or pass prevents release acceptance.
-The full release fixture is still required; this evidence handoff alone does
-not establish AC-03 or live completion.
+The registered `product_v10_release_fixture` consumes that handoff before
+creating a Product. It uses the existing release retirement lifecycle in its
+own suite namespace. It executes foreign and revoked-user denials, an accepted
+edit followed by a stale-revision denial, and replay of both the original
+creation and edit keys. Independent API reads compare Profile values, history
+and stored operation receipt fingerprints. CLI output and the resumed UI
+session must agree with those reads. The full selector links prior AC attempts,
+current execution, rollback and cleanup to the selected source and requirements.
 
 `product_v10_rollback.ReleaseRollback` provides the protected rollback control
 for that fixture. The protected environment must supply `ADP_DEPLOY_ROLE_ARN`
@@ -240,8 +246,9 @@ order. An always-run recovery step checks the two known AC-03 suite markers in
 the same job, reclaims an interrupted suite's original durable lease, restores
 the candidate, and verifies cleanup. It does not turn the failed test into a
 pass. A lost runner or exhausted job timeout can prevent this step from running;
-the durable journal and lease remain for explicit recovery. Local control tests
-do not register the full release fixture or establish deployed acceptance.
+the durable journal and lease remain for explicit recovery. Fixture registration
+and local control tests do not establish deployed acceptance; both fresh live
+passes and the final evidence review are still required.
 
 The V10 deferred-peer fixture reuses an owned Idea Product in its separate suite
 namespace. It checks both unavailable reasons in the served UI, makes repeated

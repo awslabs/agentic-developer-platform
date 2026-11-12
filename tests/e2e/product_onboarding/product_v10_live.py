@@ -54,7 +54,7 @@ def source_inventory(provider, fixture, record):
     return result
 
 
-def journeys_fixture(request):
+def journeys_fixture(request, *, release=False):
     """Return factories; each Product is created and retired before the next one."""
     from tests.e2e.new_ui.product_release import check_served_assets, private_capture_directory
     from tests.e2e.new_ui.product_session_recovery import assert_cleanup_receipt
@@ -73,7 +73,9 @@ def journeys_fixture(request):
 
     @contextmanager
     def owned_journey(starting_point):
-        case = "cli_" + starting_point
+        # The existing release lifecycle permits direct edit/replay tests;
+        # guidance lifecycles deliberately restrict edits to their journey.
+        case = "v11_release" if release else "cli_" + starting_point
         record = CaseEvidence()
         record.cli_events = []
         with provider.fixture(case, record) as fixture:
@@ -125,5 +127,6 @@ def journeys_fixture(request):
                         "cleanup": cleanup_result,
                     })
 
-    return {"run_id": provider.run_id, "journeys": {point: partial(owned_journey, point) for point in REQUIRED_CHECKS},
+    points = ("idea",) if release else REQUIRED_CHECKS
+    return {"run_id": provider.run_id, "journeys": {point: partial(owned_journey, point) for point in points},
             "expected_cli_hashes": checksums}
