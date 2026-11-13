@@ -1,0 +1,40 @@
+name: Bug report
+description: Something isn't working as expected
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: Thanks for taking the time to report this. Please don't include secrets, account IDs or tokens.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options: [Gateway / CLI, Cloud agents, Dev Box, Tool gateway, Context, Budgets, Deployment, AWS frontier agents, Docs, Other]
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      placeholder: "1. Run …\n2. …"
+  - type: input
+    id: version
+    attributes:
+      label: ADP release or commit
+      placeholder: v1.2.0 or a commit SHA
+  - type: input
+    id: region
+    attributes:
+      label: AWS region
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs
+      render: shell
