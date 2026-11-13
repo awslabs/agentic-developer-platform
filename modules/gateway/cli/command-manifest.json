@@ -13462,6 +13462,7 @@
       "operation": "service.mutate",
       "flags": [
         "--artifact-id",
+        "--attempt-id",
         "--include-patch",
         "--input",
         "--json",
@@ -13479,9 +13480,10 @@
         ],
         "paths": [
           "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/context",
-          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/prepare"
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/prepare",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/status"
         ],
-        "schema": "Saved Product repair settings and retained validated PR/rescan workflow"
+        "schema": "Saved Product repair settings and retained validated PR/rescan workflow; --attempt-id selects a linked attempt and omission selects the original"
       },
       "response": {
         "stream": "single-json",
@@ -13492,6 +13494,7 @@
       ],
       "tests": [
         "tests/cli/test_continuum_workflow.py",
+        "tests/cli/test_continuum_attempts.py",
         "../L5-services/tests/security/test_continuum_delivery.py",
         "tests/cli/test_command_manifest.py"
       ]
@@ -13504,6 +13507,7 @@
       "operation": "service.mutate",
       "flags": [
         "--artifact-id",
+        "--attempt-id",
         "--include-patch",
         "--input",
         "--json",
@@ -13530,9 +13534,10 @@
           "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/status",
           "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/rescan-plan",
           "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/rescan-start",
-          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/merge"
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/merge",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/attempts"
         ],
-        "schema": "Saved Product repair settings and retained validated PR/rescan workflow"
+        "schema": "Saved Product repair settings and retained validated PR/rescan workflow; --attempt-id selects a linked attempt and omission selects the original"
       },
       "response": {
         "stream": "single-json",
@@ -13543,6 +13548,7 @@
       ],
       "tests": [
         "tests/cli/test_continuum_workflow.py",
+        "tests/cli/test_continuum_attempts.py",
         "../L5-services/tests/security/test_continuum_delivery.py",
         "tests/cli/test_command_manifest.py"
       ]
@@ -13555,6 +13561,7 @@
       "operation": "service.mutate",
       "flags": [
         "--artifact-id",
+        "--attempt-id",
         "--input",
         "--json",
         "--product",
@@ -13571,7 +13578,7 @@
         "paths": [
           "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/verify"
         ],
-        "schema": "Saved Product repair settings and retained validated PR/rescan workflow"
+        "schema": "Saved Product repair settings and retained validated PR/rescan workflow; --attempt-id selects a linked attempt and omission selects the original"
       },
       "response": {
         "stream": "single-json",
@@ -13582,6 +13589,7 @@
       ],
       "tests": [
         "tests/cli/test_continuum_workflow.py",
+        "tests/cli/test_continuum_attempts.py",
         "../L5-services/tests/security/test_continuum_delivery.py",
         "tests/cli/test_command_manifest.py"
       ]
@@ -13594,6 +13602,7 @@
       "operation": "service.mutate",
       "flags": [
         "--artifact-id",
+        "--attempt-id",
         "--json",
         "--product",
         "--project",
@@ -13609,7 +13618,7 @@
         "paths": [
           "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/merge"
         ],
-        "schema": "Advance or reconcile the selected automatic merge of the exact validated Task pull request"
+        "schema": "Advance or reconcile the selected automatic merge of the exact validated Task pull request; --attempt-id selects a linked attempt and omission selects the original"
       },
       "response": {
         "stream": "single-json",
@@ -13620,7 +13629,98 @@
       ],
       "tests": [
         "tests/cli/test_continuum_workflow.py",
+        "tests/cli/test_continuum_attempts.py",
         "../L5-services/tests/security/test_continuum_delivery.py",
+        "tests/cli/test_command_manifest.py"
+      ]
+    },
+    {
+      "command": "adp service remediation attempts",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "service.read",
+      "flags": [
+        "--artifact-id",
+        "--json",
+        "--product",
+        "--project",
+        "--result-id",
+        "--service"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/attempts"
+        ],
+        "schema": "Read original and linked repair history with fresh native retry eligibility"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Ordered repair attempts, current attempt identity and exact retry blockers"
+      },
+      "required_capabilities": [
+        "service.read"
+      ],
+      "tests": [
+        "tests/cli/test_continuum_attempts.py",
+        "tests/cli/test_command_manifest.py"
+      ]
+    },
+    {
+      "command": "adp service remediation retry",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "service.mutate",
+      "flags": [
+        "--artifact-id",
+        "--expected-task-id",
+        "--idempotency-key",
+        "--json",
+        "--poll-seconds",
+        "--product",
+        "--project",
+        "--reason",
+        "--result-id",
+        "--service",
+        "--wait-seconds"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET",
+          "POST"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/retry",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/status",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/prepare",
+          "/v1/task-artifacts",
+          "/v1/tasks",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/verify",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/rescan-plan",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/rescan-start",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/merge",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/attempts"
+        ],
+        "schema": "Expected stopped predecessor Task, reason and stable idempotency key; start a linked attempt using frozen evidence and the original scan allowance"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Linked attempt and ordinary Task progress; predecessor remains immutable and native validation, rescan and merge gates remain enforced"
+      },
+      "required_capabilities": [
+        "service.mutate"
+      ],
+      "tests": [
+        "tests/cli/test_continuum_attempts.py",
+        "tests/cli/test_continuum_workflow.py",
         "tests/cli/test_command_manifest.py"
       ]
     },
@@ -13670,6 +13770,7 @@
       "operation": "service.read",
       "flags": [
         "--artifact-id",
+        "--attempt-id",
         "--json",
         "--product",
         "--project",
@@ -13683,9 +13784,10 @@
           "GET"
         ],
         "paths": [
-          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/status"
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/status",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/attempts"
         ],
-        "schema": "Saved Product repair settings and retained validated PR/rescan workflow"
+        "schema": "Saved Product repair settings and retained validated PR/rescan workflow; --attempt-id selects a linked attempt and omission selects the original"
       },
       "response": {
         "stream": "single-json",
@@ -13696,6 +13798,7 @@
       ],
       "tests": [
         "tests/cli/test_continuum_workflow.py",
+        "tests/cli/test_continuum_attempts.py",
         "../L5-services/tests/security/test_continuum_delivery.py",
         "tests/cli/test_command_manifest.py"
       ]
@@ -13708,6 +13811,7 @@
       "operation": "service.mutate",
       "flags": [
         "--artifact-id",
+        "--attempt-id",
         "--json",
         "--poll-seconds",
         "--product",
@@ -13731,9 +13835,10 @@
           "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/verify",
           "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/rescan-plan",
           "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/rescan-start",
-          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/merge"
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/merge",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/attempts"
         ],
-        "schema": "Saved Product repair settings and retained validated PR/rescan workflow"
+        "schema": "Saved Product repair settings and retained validated PR/rescan workflow; --attempt-id selects a linked attempt and omission selects the original"
       },
       "response": {
         "stream": "single-json",
@@ -13744,6 +13849,7 @@
       ],
       "tests": [
         "tests/cli/test_continuum_workflow.py",
+        "tests/cli/test_continuum_attempts.py",
         "../L5-services/tests/security/test_continuum_delivery.py",
         "tests/cli/test_command_manifest.py"
       ]
@@ -13756,6 +13862,7 @@
       "operation": "service.read",
       "flags": [
         "--artifact-id",
+        "--attempt-id",
         "--json",
         "--poll-seconds",
         "--product",
@@ -13771,9 +13878,10 @@
           "GET"
         ],
         "paths": [
-          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/status"
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/status",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/attempts"
         ],
-        "schema": "Saved Product repair settings and retained validated PR/rescan workflow"
+        "schema": "Saved Product repair settings and retained validated PR/rescan workflow; --attempt-id selects a linked attempt and omission selects the original"
       },
       "response": {
         "stream": "single-json",
@@ -13784,6 +13892,7 @@
       ],
       "tests": [
         "tests/cli/test_continuum_workflow.py",
+        "tests/cli/test_continuum_attempts.py",
         "../L5-services/tests/security/test_continuum_delivery.py",
         "tests/cli/test_command_manifest.py"
       ]
