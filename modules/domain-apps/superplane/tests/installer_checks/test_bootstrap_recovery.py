@@ -21,6 +21,7 @@ from .test_provider_authority import setup as setup
     ],
 )
 @pytest.mark.parametrize("history_mode", [False, "stable", "drift", "refused"])
+@pytest.mark.parametrize("attested", [False, True])
 @pytest.mark.parametrize(
     "fault",
     [
@@ -35,7 +36,7 @@ from .test_provider_authority import setup as setup
     ],
 )
 def test_bootstrap_source_collector_requires_exact_provenance_without_writes(
-    setup, monkeypatch, fault, source_image, history_mode
+    setup, monkeypatch, fault, source_image, history_mode, attested
 ):
     setup.run(check_only=False)
     before = setup.state.writes
@@ -147,15 +148,31 @@ def test_bootstrap_source_collector_requires_exact_provenance_without_writes(
         setup.state.selected_role_id = "another-role"
     monkeypatch.setattr(owner, "installed_config", lambda *args: setup.config)
     source_calls = []
+    assumption = None
+    bound = []
+    if attested:
+        from installation.bootstrap_diagnostic_attestation import (
+            OwnerAttestedDiagnosticHistory,
+        )
+
+        assumption = object.__new__(OwnerAttestedDiagnosticHistory)
+        assumption.bind_descriptor = lambda value: bound.append(value)
 
     def read_source(*args, **kwargs):
         source_calls.append(kwargs)
-        assert kwargs["historical_bootstrap"] is bool(history_mode)
+        assert kwargs["historical_bootstrap"] is bool(history_mode and not attested)
+        assert kwargs["provenance_assumption"] is assumption
+        if attested:
+            assert bound == [descriptor]
         if history_mode:
             assert reads == 1
         return (
             pod,
-            {"creation_event_id": "create", "terminal_event_ids": ["done"]},
+            {
+                "creation_event_id": "create",
+                "terminal_event_ids": ["done"],
+                **({"provenance_assumption": {"reviewed": True}} if attested else {}),
+            },
         )
 
     monkeypatch.setattr(owner, "source_pod", read_source)
@@ -196,6 +213,7 @@ def test_bootstrap_source_collector_requires_exact_provenance_without_writes(
             setup.session,
             read_kube=lambda *args: json.dumps(objects[args[3]]),
             read_sources=lambda *args: hashes,
+            provenance_assumption=assumption,
             **options,
         )
 
@@ -207,6 +225,8 @@ def test_bootstrap_source_collector_requires_exact_provenance_without_writes(
         assert evidence["source_image"] == worker["image"]
         assert evidence["evidence_kind"] == "bootstrap-journal-barrier-v1"
         assert "bootstrap_mutations_started" not in evidence
+        if attested:
+            assert evidence["provenance_assumption"] == {"reviewed": True}
         if history_mode:
             assert reads == 2 and installer.receipt["bootstrap_historical_context"] == {
                 "current": "checked"
