@@ -128,3 +128,24 @@ class TestSpaFallbackScoping:
         assert code.count("aws_cloudfront_function.strip_api_prefix.arn") == 3, (
             "Expected strip_api_prefix on exactly the /api/v1/tasks, /api/* and /.well-known/* behaviors; the count changed."
         )
+
+
+class TestApiResponseIdentity:
+    """API revision tokens must survive the edge before a browser sends If-Match."""
+
+    def test_api_responses_are_not_recompressed(self):
+        code = _main_tf_code()
+        header = 'dynamic "ordered_cache_behavior" {'
+        blocks = [_extract_block(code[match.start() :], header) for match in re.finditer(re.escape(header), code)]
+        api_blocks = [block for block in blocks if re.search(r'path_pattern\s*=\s*"/api/\*"', block)]
+        assert len(api_blocks) == 1
+        assert re.search(r"\bcompress\s*=\s*false\b", api_blocks[0]), (
+            "CloudFront compression changes a strong API ETag into a weak ETag. "
+            'The browser then returns W/"revision" in If-Match and a current '
+            "configuration save fails its strong revision comparison. Disable "
+            "compression on /api/*, which also carries Task event streams."
+        )
+
+    def test_static_asset_compression_is_preserved(self):
+        default_behavior = _extract_block(_main_tf_code(), "default_cache_behavior {")
+        assert re.search(r"\bcompress\s*=\s*true\b", default_behavior), "The API fix must preserve static frontend compression."

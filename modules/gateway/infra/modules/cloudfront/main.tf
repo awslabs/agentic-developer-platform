@@ -392,7 +392,9 @@ resource "aws_cloudfront_distribution" "frontend" {
         function_arn = aws_cloudfront_function.strip_api_prefix.arn
       }
 
-      compress = true
+      # Recompression weakens origin ETags, breaking strong If-Match on the
+      # next configuration save. This behavior also carries Task SSE streams.
+      compress = false
     }
   }
 

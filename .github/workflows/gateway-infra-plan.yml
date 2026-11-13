@@ -190,3 +190,10 @@ jobs:
         run: |
           terraform init -backend=false -input=false
           terraform validate -no-color
+      - name: Verify API response contracts with a mocked provider
+        working-directory: modules/gateway/infra/modules/cloudfront
+        env:
+          AWS_EC2_METADATA_DISABLED: 'true'
+        run: |
+          terraform init -backend=false -input=false
+          terraform test -filter=tests/task_route_test.tftest.hcl -no-color
