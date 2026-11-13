@@ -60,6 +60,7 @@ FROM ${PYTHON_IMAGE} AS build
 WORKDIR /build
 COPY modules/harness/jobs /build/modules/harness/jobs
 COPY modules/domain-apps/superplane /build/modules/domain-apps/superplane
+COPY libs/python/adp-provider-metadata /build/libs/python/adp-provider-metadata
 # The maintained staging script copies policies, Terraform locks/scripts and
 # bootstrap assets into their own distributions. No API package is installed.
 RUN bash modules/domain-apps/superplane/src/superplane-api/scripts/stage-domain-auth.sh
