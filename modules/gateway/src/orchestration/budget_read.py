@@ -243,6 +243,8 @@ async def read_flow_budget(db, flow):
 
 
 async def read_node_budget(db, flow, node):
+    from .budget_writeoff import flow_writeoff_estimates
+
     policy, posture, run_limit = await context(db, flow)
     rows = (
         await db.execute(
@@ -270,6 +272,7 @@ async def read_node_budget(db, flow, node):
                     target=ReservationTarget(flow.org_id, "run", run_id, "run", "lifetime", Decimal(0)) if policy else None,
                     store=budget_enforcement_service._get_reservations(),
                     incomplete=posture.accounting_incomplete,
+                    writeoff_estimates=await flow_writeoff_estimates(db, flow, run_id=run_id),
                 ),
             )
         )

@@ -228,3 +228,76 @@ async def test_existing_receipt_requires_measured_reconciliation(candidate):
     with pytest.raises(w.BudgetWriteoffError, match="measured_receipt"):
         await preview(b)
     assert b.gap.resolved_at is None
+
+
+@pytest.fixture
+async def related(candidate):
+    from src.budget.reservations import ReservationTarget
+
+    b = candidate
+    b.usage.chain_id = b.s.flow.id
+    targets = [
+        ReservationTarget(b.actor.org_id, kind, identity, "run", "lifetime", Decimal(100))
+        for kind, identity in (("run", b.usage.agent_run_id), ("chain", b.usage.chain_id))
+    ]
+    assert await b.s.store.observe(b.rid, targets)
+    for target in targets:
+        await b.s.client.hset(target.key(), "unrelated", "3:9999999999")
+    await b.s.session.flush()
+    b.related = targets
+    return b
+
+
+async def test_one_estimate_settles_all_attributed_counters_atomically(related):
+    b = related
+    originals = {target.key(): await b.s.client.hgetall(target.key()) for target in [b.s.target, *b.related]}
+    await preview(b)
+    receipt = await accept(b)
+    assert set(receipt["meters_before"]) == set(originals)
+    for key, before in originals.items():
+        expected = {**before, b.rid: "10:" + before[b.rid].split(":")[1]}
+        expected.pop("unbounded:" + b.rid)
+        assert await b.s.client.hgetall(key) == expected
+    assert (await read_flow_budget(b.s.session, b.s.flow)).balance.estimated_spend_usd == 10
+    assert await w.flow_writeoff_estimates(b.s.session, b.s.flow, run_id=b.usage.agent_run_id) == {b.rid: Decimal(10)}
+    assert await w.flow_writeoff_estimates(b.s.session, b.s.flow, run_id="unrelated-run") == {}
+
+
+async def test_changed_run_after_authorization_cannot_partially_settle_flow_or_chain(related, monkeypatch):
+    b = related
+    await preview(b)
+    originals = {target.key(): await b.s.client.hgetall(target.key()) for target in [b.s.target, *b.related]}
+    real = w.retain_writeoff
+
+    async def changed(store, target, document, decision):
+        await b.s.client.hset(b.related[0].key(), b.rid, "4:9999999999")
+        return await real(store, target, document, decision)
+
+    monkeypatch.setattr(w, "retain_writeoff", changed)
+    with pytest.raises(w.BudgetWriteoffError, match="meter_changed"):
+        await accept(b)
+    for target in [b.s.target, b.related[1]]:
+        assert await b.s.client.hgetall(target.key()) == originals[target.key()]
+    assert b.gap.resolved_at is None
+
+
+async def test_related_scope_crash_replay_retains_exactly_one_charge(related, monkeypatch):
+    b = related
+    await preview(b)
+    real = w.retain_writeoff
+
+    async def interrupted(*args):
+        assert await real(*args)
+        raise RuntimeError("interrupted after all counters retained estimate")
+
+    monkeypatch.setattr(w, "retain_writeoff", interrupted)
+    with pytest.raises(RuntimeError):
+        await accept(b)
+    await b.s.session.rollback()
+    await b.s.session.refresh(b.s.flow)
+    monkeypatch.setattr(w, "retain_writeoff", real)
+    assert (await accept(b))["created"]
+    for target in [b.s.target, *b.related]:
+        value = await b.s.client.hget(target.key(), b.rid)
+        assert Decimal(value.split(":")[0]) == 10
+        assert not await b.s.client.hexists(target.key(), "unbounded:" + b.rid)

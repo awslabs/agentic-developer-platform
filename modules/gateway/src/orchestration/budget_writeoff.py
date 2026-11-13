@@ -94,19 +94,34 @@ async def prepare_writeoff(db, *, flow_id, actor, request, lock=False):
     store = get_flow_reservations()
     if not store.enabled:
         raise BudgetWriteoffError("meter_unavailable")
-    entries = await (await store._get_client()).hgetall(target.key())
-    fields = ["__initialized__", request_id, "unbounded:" + request_id]
-    try:
-        for field in fields:
-            amount, deadline = map(Decimal, entries[field].split(":"))
-            if not amount.is_finite() or amount != 0 or not deadline.is_finite() or deadline < 0:
+    client = await store._get_client()
+    meter_keys = [target.key()]
+    # Server-recorded attribution, never caller-supplied scopes. Missing expired
+    # lifetime counters remain missing; existing observations settle together.
+    for kind, identity in (("run", rows[0].agent_run_id), ("chain", rows[0].chain_id)):
+        if identity:
+            key = f"budget:resv:{{{actor.org_id}}}:{kind}:{identity}:run:lifetime"
+            entries = await client.hgetall(key)
+            if entries and (request_id in entries or "unbounded:" + request_id in entries):
+                meter_keys.append(key)
+    meters = {}
+    for key in meter_keys:
+        entries = await client.hgetall(key)
+        fields = [request_id, "unbounded:" + request_id]
+        if key == target.key():
+            fields.append("__initialized__")
+        try:
+            for field in fields:
+                amount, deadline = map(Decimal, entries[field].split(":"))
+                if not amount.is_finite() or amount != 0 or not deadline.is_finite() or deadline < 0:
+                    raise ValueError()
+                if field != "unbounded:" + request_id and deadline <= Decimal(str(store._clock())):
+                    raise ValueError()
+            if any(prefix + request_id in entries for prefix in ("pending:", "bounded:", "retained:")):
                 raise ValueError()
-            if field != "unbounded:" + request_id and deadline <= Decimal(str(store._clock())):
-                raise ValueError()
-        if any(prefix + request_id in entries for prefix in ("pending:", "bounded:", "retained:")):
-            raise ValueError()
-    except (KeyError, ValueError, ArithmeticError):
-        raise BudgetWriteoffError("live_unbounded_observation_required") from None
+        except (KeyError, ValueError, ArithmeticError):
+            raise BudgetWriteoffError("live_unbounded_observation_required") from None
+        meters[key] = {field: entries[field] for field in fields}
     document = {
         "contract": CONTRACT,
         "org_id": actor.org_id,
@@ -123,7 +138,9 @@ async def prepare_writeoff(db, *, flow_id, actor, request, lock=False):
         "gap_created_at": gap.created_at.isoformat(),
         "usage_log_id": rows[0].id,
         "usage_timestamp": rows[0].timestamp.isoformat(),
-        "meter_before": {field: entries[field] for field in fields},
+        "meters_before": meters,
+        "agent_run_id": rows[0].agent_run_id,
+        "chain_id": rows[0].chain_id,
         "scope": "flow_delivery_only",
         "measured_usage_unchanged": True,
     }
@@ -138,46 +155,71 @@ async def preview_writeoff(db, *, flow_id, actor, request):
 async def retain_writeoff(store, target, document, decision_id):
     """CAS only this observed request; preserve all deadlines and other fields."""
     script = """
-    local key, id = KEYS[1], ARGV[1]
-    local anchor = redis.call('HGET', key, '__initialized__')
-    local value = redis.call('HGET', key, id)
-    if not anchor or not value then return 0 end
-    local aa, ad = string.match(anchor, '^([^:]+):([^:]+)$')
-    if tonumber(aa) ~= 0 or not tonumber(ad) or tonumber(ad) <= tonumber(ARGV[7]) then return 0 end
-    local a, d = string.match(value, '^([^:]+):([^:]+)$')
-    if not tonumber(d) or tonumber(d) <= tonumber(ARGV[7]) then return 0 end
-    for _, prefix in ipairs({'pending:', 'bounded:', 'retained:'}) do
-        if redis.call('HEXISTS', key, prefix .. id) == 1 then return 0 end
+    local id, estimate, decision, now, flow_key = ARGV[1], ARGV[2], ARGV[3], tonumber(ARGV[4]), ARGV[5]
+    local proof = KEYS[#KEYS]
+    local prior = redis.call('GET', proof)
+    if prior and prior ~= decision then return 0 end
+    local deadlines, ttl = {}, 0
+    local function parse(value)
+        if not value then return nil end
+        local a, d = string.match(value, '^([^:]+):([^:]+)$')
+        a, d = tonumber(a), tonumber(d)
+        if not a or not d or a ~= a or d ~= d or a < 0 or d < 0
+            or a == math.huge or d == math.huge then return nil end
+        return a, d
     end
-    local prior = redis.call('GET', KEYS[2])
-    if prior then
-        return prior == ARGV[6] and tonumber(a) == tonumber(ARGV[5])
-            and redis.call('HEXISTS', key, 'unbounded:' .. id) == 0 and 1 or 0
+    -- Validate every participating counter before writing any of them.
+    for i = 1, #KEYS - 1 do
+        local key, offset = KEYS[i], 5 + (i - 1) * 3
+        local value = redis.call('HGET', key, id)
+        local amount, deadline = parse(value)
+        if not amount or deadline <= now then return 0 end
+        local anchor = redis.call('HGET', key, '__initialized__')
+        if key == flow_key then
+            local aa, ad = parse(anchor)
+            if aa ~= 0 or ad <= now then return 0 end
+        end
+        for _, prefix in ipairs({'pending:', 'bounded:', 'retained:'}) do
+            if redis.call('HEXISTS', key, prefix .. id) == 1 then return 0 end
+        end
+        local marker = redis.call('HGET', key, 'unbounded:' .. id)
+        if prior then
+            if amount ~= tonumber(estimate) or marker then return 0 end
+        else
+            if value ~= ARGV[offset + 2] or marker ~= ARGV[offset + 3]
+                or (key == flow_key and anchor ~= ARGV[offset + 1]) then return 0 end
+        end
+        local retention = redis.call('TTL', key)
+        if retention <= 0 then return 0 end
+        ttl = math.max(ttl, retention)
+        deadlines[i] = string.match(value, '^[^:]+:([^:]+)$')
     end
-    if anchor ~= ARGV[2] or value ~= ARGV[3]
-        or redis.call('HGET', key, 'unbounded:' .. id) ~= ARGV[4] then return 0 end
-    local ttl = redis.call('TTL', key)
-    if ttl <= 0 then return 0 end
-    redis.call('HSET', key, id, ARGV[5] .. ':' .. d)
-    redis.call('HDEL', key, 'unbounded:' .. id)
-    redis.call('SET', KEYS[2], ARGV[6], 'EX', ttl)
+    if prior then return 1 end
+    for i = 1, #KEYS - 1 do
+        redis.call('HSET', KEYS[i], id, estimate .. ':' .. deadlines[i])
+        redis.call('HDEL', KEYS[i], 'unbounded:' .. id)
+    end
+    redis.call('SET', proof, decision, 'EX', ttl)
     return 1
     """
+    keys = sorted(document["meters_before"])
+    if target.key() not in keys or any(not key.startswith(f"budget:resv:{{{target.org_id}}}:") for key in keys):
+        raise BudgetWriteoffError("writeoff_scope_conflict")
     rid = document["request_id"]
-    before = document["meter_before"]
+    before = document["meters_before"]
+    expected = [value for key in keys for value in (before[key].get("__initialized__", ""), before[key][rid], before[key]["unbounded:" + rid])]
     return bool(
         await (await store._get_client()).eval(
             script,
-            2,
-            target.key(),
+            len(keys) + 1,
+            *keys,
             target.key() + ":writeoff:" + rid,
             rid,
-            before["__initialized__"],
-            before[rid],
-            before["unbounded:" + rid],
             document["estimated_usd"],
             decision_id,
             store._clock(),
+            target.key(),
+            *expected,
         )
     )
 
@@ -264,7 +306,7 @@ async def accept_writeoff(db, *, flow_id, actor, request):
     return {"accepted": True, "created": True, "decision_id": settled_id, **result}
 
 
-async def flow_writeoff_estimates(db, flow):
+async def flow_writeoff_estimates(db, flow, *, run_id=None):
     rows = await db.scalars(
         select(OrchestrationDecision).where(
             OrchestrationDecision.org_id == flow.org_id, OrchestrationDecision.flow_id == flow.id, OrchestrationDecision.kind == SETTLED
@@ -295,5 +337,6 @@ async def flow_writeoff_estimates(db, flow):
         original = json.loads(authorization.reason)
         if any(data.get(key) != value for key, value in original.items()):
             raise BudgetWriteoffError("writeoff_receipt_unverifiable")
-        result[data["request_id"]] = amount
+        if run_id is None or data.get("agent_run_id") == run_id:
+            result[data["request_id"]] = amount
     return result
