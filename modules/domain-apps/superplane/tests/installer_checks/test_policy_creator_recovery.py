@@ -11,6 +11,116 @@ from .test_paid_worker import native
 __all__ = ["native"]
 
 
+def failed_activation(native):
+    env, release = configured(native)
+    return {
+        "environment": env,
+        "release_lock": release,
+        "stage": "adapter-disabled-compensation",
+        "completed": [
+            "rollout",
+            "adapter-stage-verification",
+            "adapter-disabled-compensation",
+        ],
+        "adapter_stage": {
+            "state": "disabled-restored",
+            "binding": {
+                "environment_sha256": recovery.digest(env),
+                "release_id": recovery.digest(release),
+            },
+        },
+    }
+
+
+def test_completed_normal_installation_can_review_only_worker_pause(native):
+    previous = failed_activation(native)
+    before = copy.deepcopy(previous)
+    boundary = recovery.recovery_boundary(previous)
+    assert boundary["mode"] == "native-worker-pause-only"
+    assert boundary["baseline"] == previous["release_lock"]["source_revision"]
+    assert boundary["policy_names"] == []
+    assert boundary["network_revision_sha256"] is None
+    assert previous == before
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "stage",
+        "restoration",
+        "rollout",
+        "verification",
+        "compensation",
+        "worker-mode",
+        "environment",
+        "release",
+        "binding",
+    ],
+)
+def test_normal_pause_recovery_requires_completed_unchanged_installation(native, fault):
+    previous = failed_activation(native)
+    if fault == "stage":
+        previous["stage"] = "rollout"
+    elif fault == "restoration":
+        previous["adapter_stage"]["state"] = "disabled-restore-pending"
+    elif fault in {"rollout", "verification", "compensation"}:
+        phase = {
+            "rollout": "rollout",
+            "verification": "adapter-stage-verification",
+            "compensation": "adapter-disabled-compensation",
+        }[fault]
+        previous["completed"].remove(phase)
+    elif fault == "worker-mode":
+        previous["environment"]["paid_worker"]["mode"] = "other"
+    elif fault == "environment":
+        previous["environment"]["namespace"] = "another"
+    elif fault == "release":
+        previous["release_lock"]["source_revision"] = "another"
+    else:
+        previous["adapter_stage"].pop("binding")
+    with pytest.raises(Refusal):
+        recovery.recovery_boundary(previous)
+
+
+def test_network_revision_still_requires_its_original_immutable_review(native):
+    previous = failed_activation(native)
+    review = {
+        "environment_sha256": recovery.digest(previous["environment"]),
+        "release_sha256": recovery.digest(previous["release_lock"]),
+        "source": {"operator_source_revision": "original-operator"},
+    }
+    previous["network_configuration_revision"] = {
+        "review": review,
+        "review_sha256": recovery.digest(review),
+    }
+    boundary = recovery.recovery_boundary(previous)
+    assert boundary["policy_names"] == sorted(recovery.NAMES)
+    assert boundary["baseline"] == "original-operator"
+    previous["network_configuration_revision"]["review"]["environment_sha256"] = (
+        "changed"
+    )
+    with pytest.raises(Refusal):
+        recovery.recovery_boundary(previous)
+
+
+def test_pause_only_review_cannot_force_any_network_policy(monkeypatch):
+    installer = object.__new__(recovery.PolicyCreatorRecoveryInstaller)
+    installer.reviewed_uids = {}
+    calls = []
+    monkeypatch.setattr(
+        recovery.Installer,
+        "kube",
+        lambda self, *args, **kwargs: calls.append(args),
+    )
+    for name in recovery.NAMES:
+        installer.kube(
+            "apply",
+            "--server-side",
+            data=json.dumps({"kind": "NetworkPolicy", "metadata": {"name": name}}),
+        )
+    assert calls == [("apply", "--server-side")] * len(recovery.NAMES)
+
+
 def policies(native, name):
     env, _ = configured(native)
     old = copy.deepcopy(env)
