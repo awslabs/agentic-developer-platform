@@ -177,6 +177,35 @@ async def test_client_close_cancels_upstream_and_records_cancellation(context):
 
 
 @pytest.mark.parametrize("newline", [b"\n", b"\r\n", b"\r"])
+async def test_disconnect_preserves_terminal_usage_already_buffered_with_delta(context, newline):
+    delta = DELTA.replace(b"\n", newline)
+    completed = COMPLETED.replace(b"\n", newline)
+    stream = ScriptedStream([delta + completed])
+    service, client = service_for(stream)
+    async with client:
+        result = await open_stream(service, context)
+        assert await anext(result) == delta
+        with anyio.CancelScope() as scope:
+            scope.cancel()
+            await result.aclose()
+    assert stream.closed
+    service._log_usage.assert_awaited_once()
+    assert service._log_usage.call_args.args[2] == {"input_tokens": 1, "output_tokens": 2}
+    assert service._log_usage.call_args.args[4] == 499  # client still cancelled
+    assert not service._log_usage.call_args.kwargs.get("retain_failed_bound", False)
+
+
+async def test_disconnect_cannot_promote_partial_buffered_record_to_terminal_usage(context):
+    stream = ScriptedStream([DELTA + COMPLETED.rstrip(b"\n")])
+    service, client = service_for(stream)
+    async with client:
+        result = await open_stream(service, context)
+        assert await anext(result) == DELTA
+        await result.aclose()
+    assert service._log_usage.call_args.kwargs["retain_failed_bound"] is True
+
+
+@pytest.mark.parametrize("newline", [b"\n", b"\r\n", b"\r"])
 def test_terminal_detection_requires_complete_record_across_byte_splits(newline):
     sniffer = _StreamUsageSniffer()
     payload = COMPLETED.replace(b"\n", newline)

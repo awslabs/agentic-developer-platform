@@ -807,7 +807,51 @@ class ReservationStore:
     async def unresolved_requests(self, target: ReservationTarget) -> list[str]:
         """IDs only; the caller must obtain actual amounts from trusted receipts."""
         entries = await (await self._get_client()).hgetall(target.key())
-        return sorted({field.split(":", 1)[1] for field in entries if field.startswith(("pending:", "bounded:"))})
+        return sorted({field.split(":", 1)[1] for field in entries if field.startswith(("pending:", "bounded:", "unbounded:"))})
+
+    async def reconcile_observed_receipt(self, request_id: str, actual_usd: Decimal, target: ReservationTarget) -> bool:
+        """Settle an off-mode observation only from its owner's scoped receipt.
+
+        Unlike bounded settlement, this needs an actual trusted charge. Never
+        create a missing entry, revive an expired one, or release a Project hold.
+        An exact replay succeeds so a SQL rollback after the Redis write can be
+        retried without losing the gap's recovery path.
+        """
+        lifetime = target.entity_type in {"run", "chain"} and target.period_type == "run" and target.period_start == "lifetime"
+        if not actual_usd.is_finite() or actual_usd < 0 or not (self._is_flow_meter(target) or lifetime) or request_id == "__initialized__":
+            return False
+        script = """
+        local key, id, now = KEYS[1], ARGV[1], tonumber(ARGV[3])
+        local value = redis.call('HGET', key, id)
+        if not value or redis.call('HEXISTS', key, 'retained:' .. id) == 1 then return 0 end
+        if redis.call('HEXISTS', key, 'pending:' .. id) == 1
+            or redis.call('HEXISTS', key, 'bounded:' .. id) == 1 then return 0 end
+        local anchor = redis.call('HGET', key, '__initialized__')
+        if ARGV[4] ~= '1' and not anchor then return 0 end
+        local function parse(entry)
+            local a, d = string.match(entry, '^([^:]+):([^:]+)$')
+            a, d = tonumber(a), tonumber(d)
+            if not a or not d or a ~= a or d ~= d or a < 0 or d < 0
+                or a == math.huge or d == math.huge then return nil end
+            return a, d
+        end
+        local a = parse(anchor or '0:0')
+        local amount, deadline = parse(value)
+        if a ~= 0 or not amount or deadline <= now then return 0 end
+        local marker = redis.call('HGET', key, 'unbounded:' .. id)
+        if not marker then
+            if amount == tonumber(ARGV[2]) then return 1 else return 0 end
+        end
+        -- observe() writes a zero placeholder; any other shape needs diagnosis.
+        local marker_amount = parse(marker)
+        if amount ~= 0 or marker_amount ~= 0 then return 0 end
+        redis.call('HSET', key, id, ARGV[2] .. ':' .. deadline)
+        redis.call('HDEL', key, 'unbounded:' .. id)
+        return 1
+        """
+        return bool(
+            await (await self._get_client()).eval(script, 1, target.key(), request_id, str(actual_usd), self._clock(), "1" if lifetime else "0")
+        )
 
     async def reconcile_receipt(self, request_id: str, actual_usd: Decimal, target: ReservationTarget, *, lifetime_receipt: bool = False) -> bool:
         """Retry a durable receipt without resetting deadlines or reviving a lost meter.
