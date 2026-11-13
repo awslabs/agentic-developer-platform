@@ -105,6 +105,16 @@ new model-input profile before accepting board work. An older model probe does
 not qualify the new transport. Installation and offline tests are distinct from
 a successful live Task; check the actual Task result and validation evidence.
 
+Use the dedicated `persona-model-probe` identity and the same immutable worker
+image that will run the Task. Select the board profile on its probe Job with
+`ADP_TASK_PROBE_PERSONA=agent-task-gpt-developer` and
+`ADP_TASK_INPUT_TRANSPORT=chunked-v1`. The Gateway checks the matching request
+digest and records evidence for the v4 profile. Existing probe enablement,
+model allowlists, daily slots and spend admission still apply; selecting this
+profile does not reset or increase that allowance. The ordinary worker image
+rollout does not update the separate probe CronJob, so verify its image before
+using its template for qualification.
+
 ## Continuum as a producer
 
 The Security workflow translates selected findings into this generic board.
