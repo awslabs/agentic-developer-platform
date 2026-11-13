@@ -152,20 +152,21 @@ def test_new_cli_request_honors_product_default_and_resume_preserves_retained_ch
     class SettingsClient(Client):
         def request(self, method, path, body=None, **kwargs):
             result = super().request(method, path, body, **kwargs)
-            if path.endswith('/context'):
-                result.pop('auto_rescan')
+            if path.endswith("/context"):
+                result.pop("auto_rescan")
                 if preference is not None:
-                    result['auto_rescan'] = preference
+                    result["auto_rescan"] = preference
             return result
-    client = SettingsClient(prepared={**REVIEW, 'auto_rescan': preference is True})
-    run(client, 'start', '--wait-seconds', '0')
-    body = next(body for _, path, body, _ in client.calls if path.endswith('/prepare'))
-    assert body['auto_rescan'] is (preference is True)
+
+    client = SettingsClient(prepared={**REVIEW, "auto_rescan": preference is True})
+    run(client, "start", "--wait-seconds", "0")
+    body = next(body for _, path, body, _ in client.calls if path.endswith("/prepare"))
+    assert body["auto_rescan"] is (preference is True)
     client = SettingsClient([dict(PENDING, auto_rescan=False)], prepared=dict(PENDING, auto_rescan=False))
-    run(client, 'resume', '--wait-seconds', '0')
-    body = next(body for _, path, body, _ in client.calls if path.endswith('/prepare'))
-    assert body['auto_rescan'] is False
-    assert not any(path == '/v1/tasks' or path.endswith('/rescan-start') for _, path, _, _ in client.calls)
+    run(client, "resume", "--wait-seconds", "0")
+    body = next(body for _, path, body, _ in client.calls if path.endswith("/prepare"))
+    assert body["auto_rescan"] is False
+    assert not any(path == "/v1/tasks" or path.endswith("/rescan-start") for _, path, _, _ in client.calls)
 
 
 @pytest.mark.parametrize("state,expected", [("outcome_unknown", "unknown"), ("failed", "failed"), ("blocked", "failed"), ("partial", "failed")])
