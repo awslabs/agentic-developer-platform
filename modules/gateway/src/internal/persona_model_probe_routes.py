@@ -38,7 +38,9 @@ class ClaimRequest(StrictBody):
     def native_profile(self):
         if self.native_persona is not None and (self.native_persona not in NATIVE_PROBE_PERSONAS or self.task_persona is not None):
             raise ValueError("Choose one registered native probe profile")
-        if self.task_input_transport is not None and (self.task_persona is None or TASK_PERSONAS[self.task_persona].compatibility_class != "codex-sdk"):
+        if self.task_input_transport is not None and (
+            self.task_persona is None or TASK_PERSONAS[self.task_persona].compatibility_class != "codex-sdk"
+        ):
             raise ValueError("Chunked input requires a registered Codex Task persona")
         return self
 
@@ -139,11 +141,15 @@ async def claim(body: ClaimRequest, db: AsyncSession = Depends(get_db)) -> Claim
     if not result.claimed or result.slot is None:
         return ClaimResponse(claimed=False, reason=result.reason)
     slot = result.slot
-    from src.agentauth.task_model_input import TASK_MODEL_INPUT_PROBE_BODY
     import json
+
+    from src.agentauth.task_model_input import TASK_MODEL_INPUT_PROBE_BODY
+    probe_json = TASK_PERSONAS[body.task_persona].probe_json if body.task_persona else None
+    if body.task_input_transport:
+        probe_json = json.dumps(TASK_MODEL_INPUT_PROBE_BODY, sort_keys=True, separators=(",", ":"))
     return ClaimResponse(
         claimed=True,
-        task_probe_json=json.dumps(TASK_MODEL_INPUT_PROBE_BODY, sort_keys=True, separators=(",", ":")) if body.task_input_transport else TASK_PERSONAS[body.task_persona].probe_json if body.task_persona else None,
+        task_probe_json=probe_json,
         slot_id=slot.id,
         lease_token=result.lease_token,
         model_id=slot.canonical_model_id,

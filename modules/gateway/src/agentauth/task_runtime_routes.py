@@ -378,7 +378,6 @@ async def model(body: ModelBody, request: Request, runtime=Depends(get_agent_run
     identity = await authenticate_task_attempt(request)
     require_body_attempt(identity, body.attempt)
     invocation = body.invocation()
-    import json
 
     from src.agentauth.task_model_input import TASK_MODEL_INPUT_HTTP_BYTES
     if len(await request.body()) > (TASK_MODEL_INPUT_HTTP_BYTES if body.model_input_transport is not None else 65536):

@@ -7,10 +7,6 @@ function terminalStatus(value?: string) {
   return value && ['completed', 'failed', 'cancelled'].includes(value) ? value : undefined;
 }
 
-function terminalStatus(value?: string) {
-  return value && ['completed', 'failed', 'cancelled'].includes(value) ? value : undefined;
-}
-
 /** Durable Task events are bounded evidence, not a native client transcript. */
 export function TaskEventStream({ taskId, isOpen, onTerminal, presentation = 'evidence' }: {
   taskId: string; isOpen: boolean; onTerminal?: () => void; presentation?: 'evidence' | 'progress';

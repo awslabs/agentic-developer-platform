@@ -275,7 +275,6 @@ def validate_harness(value, *, persona, model_binding, limits):
             raise TaskHarnessError("duplicate runtime permission")
         runtime_capabilities = {*TASK_RUNTIME_CAPABILITIES, *(tool.capability for tool in tools)}
         from src.agentauth.task_model_binding import TASK_RESPONSES_TOOLS_REQUEST_SHAPE
-
         from src.agentauth.task_model_input import TASK_MODEL_INPUT_REQUEST_SHAPE
         input_transport = harness.model_input_transport is not None
         from src.tasks.board_tools import TASK_BOARD_TOOLS
@@ -364,7 +363,10 @@ def freeze_harness(*, persona, model_binding, limits, service_policy, tool_grant
                 "allowedEfforts": [definition.effort],
                 "capabilityLayers": layers,
                 "limits": {
-                    "maxTurns": min((definition.taskBoardMaxTurns or definition.limits.maxTurns) if task_board else definition.limits.maxTurns, limits["max_turns"]),
+                    "maxTurns": min(
+                        (definition.taskBoardMaxTurns or definition.limits.maxTurns) if task_board else definition.limits.maxTurns,
+                        limits["max_turns"],
+                    ),
                     "maxContextBytes": definition.limits.maxContextBytes,
                     "maxDurationMs": min(definition.limits.maxDurationMs, int(service_policy["limits"]["max_duration_minutes"]) * 60000),
                 },

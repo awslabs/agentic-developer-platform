@@ -389,18 +389,22 @@ class TaskModel:
         if sdk_request and responses_request:
             raise TaskStoreError("ambiguous model transport")
         if responses_request:
+            from src.agentauth.task_model_input import TaskBoardResponsesRequest
             from src.agentauth.task_responses_contract import TaskResponsesRequest
             from src.agentauth.task_responses_tools_contract import TaskToolsResponsesRequest
-
-            from src.agentauth.task_model_input import TaskBoardResponsesRequest
-            (TaskBoardResponsesRequest if input_transport is not None else TaskToolsResponsesRequest if "tools" in request else TaskResponsesRequest).model_validate(request)
+            contract = (
+                TaskBoardResponsesRequest if input_transport is not None
+                else TaskToolsResponsesRequest if "tools" in request else TaskResponsesRequest
+            )
+            contract.model_validate(request)
         if payload_digest(request) != request_digest:
             raise TaskStoreError("model request digest mismatch")
         task = await run_in_threadpool(self._current, identity)
         if sdk_request and task["persona"] not in {"agent-task-cyber", "agent-task-claude-developer", "agent-task-codex-developer"}:
             raise TaskStoreError("SDK model request requires an SDK Task persona")
-        from src.agentauth.task_model_input import TASK_MODEL_INPUT_REQUEST_SHAPE, TASK_MODEL_INPUT_MAX_BYTES, TASK_MODEL_INPUT_POLICY
         import rfc8785
+
+        from src.agentauth.task_model_input import TASK_MODEL_INPUT_MAX_BYTES, TASK_MODEL_INPUT_POLICY, TASK_MODEL_INPUT_REQUEST_SHAPE
         grant = await run_in_threadpool(
             self.repository._get_authority, "TENANT#" + identity.tenant, f"TASK_RUN#{identity.invocation_id}#GEN#{identity.generation:010d}"
         )

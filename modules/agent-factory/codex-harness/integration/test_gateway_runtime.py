@@ -1044,12 +1044,17 @@ def test_real_gateway_worker_sdk_completion(client, store, tmp_path, monkeypatch
         work_root=tmp_path / "work",
         command_resolver=packaged_command,
     )
-    result = host.run(
-        assignment,
-        envelope,
-        heartbeat=worker.FakeHeartbeat(events),
-        acknowledge=lambda: events.append("ack"),
-    )
+    try:
+        result = host.run(
+            assignment,
+            envelope,
+            heartbeat=worker.FakeHeartbeat(events),
+            acknowledge=lambda: events.append("ack"),
+        )
+    except Exception:
+        if board_mode:
+            print(json.dumps({"events": events, "model_requests": len(model_requests), "tool_results": len(workflow.get("artifact_reads", []))}))
+        raise
     task = store.read_task(assignment.task_id)
     if actual_live:
         destination = os.environ.get("ADP_CODEX_LIVE_EVIDENCE")
