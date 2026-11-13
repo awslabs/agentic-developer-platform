@@ -132,6 +132,7 @@ def sdk_otel_collector(request, monkeypatch):
         "tools_developer_otel",
         "tools_developer_many_turns",
         "tools_developer_board",
+        "tools_developer_docker_missing",
         "tools_developer_live",
         "tools_developer_live_retry",
         "tools_developer_live_github",
@@ -144,6 +145,7 @@ def test_real_gateway_worker_sdk_completion(client, store, tmp_path, monkeypatch
 
     store._clock = now
     board_mode = scenario == "tools_developer_board"
+    missing_docker = scenario == "tools_developer_docker_missing"
     many_turns = scenario == "tools_developer_many_turns"
     live_repair = scenario == "tools_developer_live_github_repair"
     live_github = scenario == "tools_developer_live_github" or live_repair
@@ -182,6 +184,21 @@ def test_real_gateway_worker_sdk_completion(client, store, tmp_path, monkeypatch
     workflow_calls = 37 if board_mode else 12 if many_turns else 5 if actual_publication else 4
     workflow = {}
     image = os.environ.get("ADP_CODEX_RETRY_IMAGE" if retry_story else "ADP_CODEX_DETACHED_IMAGE" if actual_developer else "ADP_CODEX_VALIDATION_IMAGE")
+    docker_failures = []
+    if missing_docker:
+        from lib.codex_validation import DockerValidationExecutor
+
+        # This negative case fails before image lookup or container creation.
+        image = image or "sha256:" + "0" * 64
+        execute_validation = DockerValidationExecutor.run
+        def missing_executable(self, **kwargs):
+            self.docker = str(tmp_path / "missing-docker")
+            try:
+                return execute_validation(self, **kwargs)
+            except FileNotFoundError as error:
+                docker_failures.append(error.filename)
+                raise
+        monkeypatch.setattr(DockerValidationExecutor, "run", missing_executable)
     if (actual_validation or actual_workflow) and not image:
         pytest.skip("requires an explicitly provisioned immutable Docker image")
     tool_arguments = {}
@@ -470,6 +487,10 @@ def test_real_gateway_worker_sdk_completion(client, store, tmp_path, monkeypatch
     delivery = SimpleNamespace(
         require_assignment=lambda *args: None, read=lambda uid: {"body": json.dumps(envelope)}
     )
+    from src.tasks.store import _serialize
+    client.put_item(TableName=store.authority_table_name, Item=_serialize({
+        "pk": f"PODTASK#{pod.uid}", "sk": "DELIVERY", **delivery.read(pod.uid),
+    }))
     events = []
     validated_receipts = []
     budget = SimpleNamespace(
@@ -682,6 +703,7 @@ def test_real_gateway_worker_sdk_completion(client, store, tmp_path, monkeypatch
 
     class Gateway(TaskRunClient):
         finalize_body = None
+        settlement_bodies = []
 
         def _post(self, action, body, *, run_bound, **kwargs):
             if run_bound:
@@ -1027,6 +1049,24 @@ def test_real_gateway_worker_sdk_completion(client, store, tmp_path, monkeypatch
             assert actual_live or settled is (scenario != "unknown")
             return result
 
+        def gateway_settlement(self, body):
+            from src.agentauth.task_budget_settlement import settle_task_admission
+            from src.tasks.command_routes import Settlement
+            from src.tasks.records import task_authority_partition, task_run_grant_sort_key
+
+            parsed = Settlement.model_validate(body)
+            identity = runtime.authenticate_settlement(pod=pod)
+            assert parsed.workload.pod_uid == identity.pod_uid
+            assert parsed.assignment.model_dump() == {
+                "grant_pk": task_authority_partition(identity.tenant),
+                "grant_sk": task_run_grant_sort_key(invocation_id=identity.invocation_id, generation=identity.generation),
+                "generation": identity.generation,
+            }
+            self.settlement_bodies.append(body)
+            result = commands.settlement(identity, parsed.model_dump(exclude_unset=True))
+            asyncio.run(settle_task_admission(store, identity, budget=admission_budget))
+            return result
+
     gateway = Gateway()
     monkeypatch.setattr(
         "lib.task_host.workload_identity", lambda: {"pod_uid": pod.uid, "namespace": pod.namespace}
@@ -1056,6 +1096,32 @@ def test_real_gateway_worker_sdk_completion(client, store, tmp_path, monkeypatch
             print(json.dumps({"events": events, "model_requests": len(model_requests), "tool_results": len(workflow.get("artifact_reads", []))}))
         raise
     task = store.read_task(assignment.task_id)
+    if missing_docker:
+        from src.agentauth.task_tool_receipts import TaskToolReceipts
+        from src.tasks.records import task_ops_partition
+        from lib.task_host import TASK_EXIT_RETRYABLE
+
+        assert docker_failures == [str(tmp_path / "missing-docker")]
+        assert result == TASK_EXIT_RETRYABLE and len(model_requests) == 4
+        assert events.count("tool-effect") == 4 and "ack" not in events
+        assert "publication-effect" not in events and "completion-observed" not in events
+        assert task["state"] == "running" and task.get("result") is None
+        assert task.get("terminal_event_id") is None and gateway.finalize_body is None
+        receipt = store._get(task_ops_partition(assignment.task_id), TaskToolReceipts._key("fixture_call_4"))
+        assert receipt["operation_status"] == "unknown" and receipt["automatic_replay_permitted"] is False
+        assert len(gateway.settlement_bodies) == 1
+        stop = gateway.settlement_bodies[0]
+        assert stop["stop_evidence"]["child_exit_confirmed"] is False
+        assert stop["stop_evidence"]["workload_terminated"] is False
+        assert gateway.gateway_settlement(stop)["operation_status"] == "unknown"
+        assert store.read_task(assignment.task_id).get("terminal_event_id") is None
+        grant = store._get_authority(assignment.grant_pk, assignment.grant_sk)
+        assert grant.get("execution_capacity_released") is not True
+        assert len(grant["execution_capacity_keys"]) == 3
+        assert all(store._get_authority(key, "ACTIVE")["active_count"] == 1 for key in grant["execution_capacity_keys"])
+        admission_budget.settle_admission.assert_not_awaited()
+        assert not list((tmp_path / "work").iterdir())
+        return
     if actual_live:
         destination = os.environ.get("ADP_CODEX_LIVE_EVIDENCE")
         if destination:
