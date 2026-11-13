@@ -169,8 +169,12 @@ def _probe_profiles(task_persona: str | None, native_persona: str | None = None,
         profile = TASK_PERSONAS[task_persona]
         if task_input_transport:
             from src.agentauth.task_model_input import TASK_MODEL_INPUT_REQUEST_SHAPE, TASK_MODEL_INPUT_REVISION
-            return tuple(ProbeProfile(model.canonical_model_id, "codex-sdk", TASK_MODEL_INPUT_REVISION, TASK_MODEL_INPUT_REQUEST_SHAPE)
-                for model in PLATFORM_MODEL_CATALOGUE if model.compatibility_class == "codex-sdk")
+
+            return tuple(
+                ProbeProfile(model.canonical_model_id, "codex-sdk", TASK_MODEL_INPUT_REVISION, TASK_MODEL_INPUT_REQUEST_SHAPE)
+                for model in PLATFORM_MODEL_CATALOGUE
+                if model.compatibility_class == "codex-sdk"
+            )
         return tuple(
             ProbeProfile(model.canonical_model_id, profile.compatibility_class, profile.harness_contract_revision, profile.request_shape_sha256)
             for model in PLATFORM_MODEL_CATALOGUE
@@ -185,8 +189,12 @@ def _probe_profiles(task_persona: str | None, native_persona: str | None = None,
 
 
 async def claim_probe(
-    db: AsyncSession, *, trigger: Trigger = "scheduled", task_persona: str | None = None,
-    native_persona: str | None = None, task_input_transport: str | None = None
+    db: AsyncSession,
+    *,
+    trigger: Trigger = "scheduled",
+    task_persona: str | None = None,
+    native_persona: str | None = None,
+    task_input_transport: str | None = None,
 ) -> ClaimResult:
     """Atomically reserve a Gateway-selected destination/model and worst-case spend."""
     if task_persona is not None and task_persona not in TASK_PERSONAS:

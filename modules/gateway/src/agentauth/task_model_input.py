@@ -3,6 +3,7 @@
 The quota covers the complete request, including all authenticated tool history.
 It does not authorize truncation, provider retries, or additional spend.
 """
+
 from __future__ import annotations
 
 import copy
@@ -19,14 +20,17 @@ TASK_MODEL_INPUT_POLICY = {"version": 1, "max_request_bytes": TASK_MODEL_INPUT_M
 # Distinct provider evidence is required: exercise more than one IPC frame and
 # serial tool declarations, without asking the model to echo the evidence.
 TASK_MODEL_INPUT_PROBE_BODY = copy.deepcopy(TASK_RESPONSES_TOOLS_PROBE_BODY)
-TASK_MODEL_INPUT_PROBE_BODY["input"] = [{"role": "user", "content": [
-    {"type": "input_text", "text": "Transport qualification evidence. " + "x" * 24000},
-    {"type": "input_text", "text": "y" * 24000},
-    {"type": "input_text", "text": "z" * 24000 + " Call task_probe with value OK."},
-]}]
-TASK_MODEL_INPUT_REQUEST_SHAPE = hashlib.sha256(
-    json.dumps(TASK_MODEL_INPUT_PROBE_BODY, sort_keys=True, separators=(",", ":")).encode()
-).hexdigest()
+TASK_MODEL_INPUT_PROBE_BODY["input"] = [
+    {
+        "role": "user",
+        "content": [
+            {"type": "input_text", "text": "Transport qualification evidence. " + "x" * 24000},
+            {"type": "input_text", "text": "y" * 24000},
+            {"type": "input_text", "text": "z" * 24000 + " Call task_probe with value OK."},
+        ],
+    }
+]
+TASK_MODEL_INPUT_REQUEST_SHAPE = hashlib.sha256(json.dumps(TASK_MODEL_INPUT_PROBE_BODY, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
 def require_context_capacity(model_id, request):
@@ -54,4 +58,5 @@ def require_context_capacity(model_id, request):
 
 class TaskBoardResponsesRequest(TaskToolsResponsesRequest):
     """V4 retains complete serial history under a distinct item and byte quota."""
+
     MAX_INPUT_ITEMS = 256

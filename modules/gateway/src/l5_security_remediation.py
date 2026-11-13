@@ -180,8 +180,11 @@ async def task_observation(actor, run, task_id, request, *, db, with_repository=
             artifact = repository._get(task_artifact_partition(artifact_id), "META") or {}
             if (
                 artifact.get("content_sha256") != part["content_sha256"]
-                or (artifact.get("size_bytes") != part["content_length"] if "content_length" in part
-                    else not isinstance(artifact.get("size_bytes"), int) or not 0 < artifact["size_bytes"] <= 32768)
+                or (
+                    artifact.get("size_bytes") != part["content_length"]
+                    if "content_length" in part
+                    else not isinstance(artifact.get("size_bytes"), int) or not 0 < artifact["size_bytes"] <= 32768
+                )
                 or artifact.get("content_type") != ("application/json" if board else "text/plain")
                 or artifact.get("binding_state") != "bound"
                 or artifact.get("task_id") != task_id

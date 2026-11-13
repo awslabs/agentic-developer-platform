@@ -125,8 +125,11 @@ async def test_task_responses_requires_distinct_task_probe_and_codex_class(monke
     revision = TASK_MODEL_INPUT_REVISION if input_transport else TASK_RESPONSES_TOOLS_REVISION if tools else TASK_RESPONSES_REVISION
     assert lookup.call_args.kwargs["harness_contract_revision"] == revision
     assert lookup.call_args.kwargs["request_shape_sha256"] == (
-        TASK_MODEL_INPUT_REQUEST_SHAPE if input_transport
-        else module.TASK_RESPONSES_TOOLS_REQUEST_SHAPE if tools else module.TASK_RESPONSES_REQUEST_SHAPE
+        TASK_MODEL_INPUT_REQUEST_SHAPE
+        if input_transport
+        else module.TASK_RESPONSES_TOOLS_REQUEST_SHAPE
+        if tools
+        else module.TASK_RESPONSES_REQUEST_SHAPE
     )
 
 

@@ -276,8 +276,10 @@ def validate_harness(value, *, persona, model_binding, limits):
         runtime_capabilities = {*TASK_RUNTIME_CAPABILITIES, *(tool.capability for tool in tools)}
         from src.agentauth.task_model_binding import TASK_RESPONSES_TOOLS_REQUEST_SHAPE
         from src.agentauth.task_model_input import TASK_MODEL_INPUT_REQUEST_SHAPE
+
         input_transport = harness.model_input_transport is not None
         from src.tasks.board_tools import TASK_BOARD_TOOLS
+
         present_board_tools = set(permissions) & set(TASK_BOARD_TOOLS)
         if (present_board_tools and present_board_tools != set(TASK_BOARD_TOOLS)) or input_transport != bool(present_board_tools):
             raise TaskHarnessError("Task board tools require the complete qualified input contract")
@@ -336,6 +338,7 @@ def freeze_harness(*, persona, model_binding, limits, service_policy, tool_grant
         # executable permission is conferred by instructions or catalogue content.
         layers = {key: list(TASK_RUNTIME_CAPABILITIES) for key in ("tenant", "principal", "run", "surface", "runtime")}
         from src.tasks.board_tools import TASK_BOARD_TOOLS, runtime_tools
+
         reviewed = [RuntimeTool.model_validate(tool) for tool in catalogue.get("tools", [])]
         if task_board:
             reviewed.extend(RuntimeTool.model_validate(tool) for tool in runtime_tools())
@@ -350,6 +353,7 @@ def freeze_harness(*, persona, model_binding, limits, service_policy, tool_grant
         for layer in layers.values():
             layer.extend(sorted({tool.capability for tool in tools} - set(layer)))
         from src.agentauth.task_model_input import TASK_MODEL_INPUT_POLICY
+
         value = {
             **({"model_input_transport": TASK_MODEL_INPUT_POLICY} if task_board else {}),
             **({"tools": [tool.model_dump() for tool in tools]} if tools else {}),

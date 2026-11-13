@@ -392,9 +392,13 @@ class TaskModel:
             from src.agentauth.task_model_input import TaskBoardResponsesRequest
             from src.agentauth.task_responses_contract import TaskResponsesRequest
             from src.agentauth.task_responses_tools_contract import TaskToolsResponsesRequest
+
             contract = (
-                TaskBoardResponsesRequest if input_transport is not None
-                else TaskToolsResponsesRequest if "tools" in request else TaskResponsesRequest
+                TaskBoardResponsesRequest
+                if input_transport is not None
+                else TaskToolsResponsesRequest
+                if "tools" in request
+                else TaskResponsesRequest
             )
             contract.model_validate(request)
         if payload_digest(request) != request_digest:
@@ -405,15 +409,19 @@ class TaskModel:
         import rfc8785
 
         from src.agentauth.task_model_input import TASK_MODEL_INPUT_MAX_BYTES, TASK_MODEL_INPUT_POLICY, TASK_MODEL_INPUT_REQUEST_SHAPE
+
         grant = await run_in_threadpool(
             self.repository._get_authority, "TENANT#" + identity.tenant, f"TASK_RUN#{identity.invocation_id}#GEN#{identity.generation:010d}"
         )
         extended = grant["model_binding"].get("request_shape_version") == TASK_MODEL_INPUT_REQUEST_SHAPE
         if extended:
             canonical = rfc8785.dumps(request)
-            if (not responses_request or grant.get("harness", {}).get("model_input_transport") != TASK_MODEL_INPUT_POLICY
-                    or input_transport != {"version": 1, "byte_length": len(canonical), "content_sha256": request_digest}
-                    or len(canonical) > TASK_MODEL_INPUT_MAX_BYTES):
+            if (
+                not responses_request
+                or grant.get("harness", {}).get("model_input_transport") != TASK_MODEL_INPUT_POLICY
+                or input_transport != {"version": 1, "byte_length": len(canonical), "content_sha256": request_digest}
+                or len(canonical) > TASK_MODEL_INPUT_MAX_BYTES
+            ):
                 raise TaskStoreError("model input transport binding or quota differs")
         elif input_transport is not None or len(json.dumps(request, ensure_ascii=False).encode()) > 65536:
             raise TaskStoreError("model request exceeds task frame bound")
@@ -500,6 +508,7 @@ class TaskModel:
             raise TaskStoreError("task model binding changed")
         if extended:
             from src.agentauth.task_model_input import require_context_capacity
+
             require_context_capacity(binding["model_id"], request)
         operation, owned = await run_in_threadpool(
             self._claim,

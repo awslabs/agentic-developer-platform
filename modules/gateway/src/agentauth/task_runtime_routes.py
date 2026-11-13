@@ -380,6 +380,7 @@ async def model(body: ModelBody, request: Request, runtime=Depends(get_agent_run
     invocation = body.invocation()
 
     from src.agentauth.task_model_input import TASK_MODEL_INPUT_HTTP_BYTES
+
     if len(await request.body()) > (TASK_MODEL_INPUT_HTTP_BYTES if body.model_input_transport is not None else 65536):
         raise HTTPException(413, "task model request too large")
     try:

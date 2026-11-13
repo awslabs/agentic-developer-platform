@@ -136,14 +136,20 @@ async def verify_model_probe_irsa(
 
 @router.post("/claim", response_model=ClaimResponse, dependencies=[Depends(verify_model_probe_irsa)])
 async def claim(body: ClaimRequest, db: AsyncSession = Depends(get_db)) -> ClaimResponse:
-    result = await claim_probe(db, trigger=body.trigger, task_persona=body.task_persona, native_persona=body.native_persona,
-        **({"task_input_transport": body.task_input_transport} if body.task_input_transport else {}))
+    result = await claim_probe(
+        db,
+        trigger=body.trigger,
+        task_persona=body.task_persona,
+        native_persona=body.native_persona,
+        **({"task_input_transport": body.task_input_transport} if body.task_input_transport else {}),
+    )
     if not result.claimed or result.slot is None:
         return ClaimResponse(claimed=False, reason=result.reason)
     slot = result.slot
     import json
 
     from src.agentauth.task_model_input import TASK_MODEL_INPUT_PROBE_BODY
+
     probe_json = TASK_PERSONAS[body.task_persona].probe_json if body.task_persona else None
     if body.task_input_transport:
         probe_json = json.dumps(TASK_MODEL_INPUT_PROBE_BODY, sort_keys=True, separators=(",", ":"))
