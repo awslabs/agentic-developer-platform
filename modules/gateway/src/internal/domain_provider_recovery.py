@@ -276,10 +276,72 @@ async def recovered_delivery(binding, envelope, store):
             for receipt in receipts
         ):
             return False
+        if identity["mode"] == "execution" and await superseded_execution_delivery(connection, binding, envelope, store, operation, lease):
+            return True
     for receipt in receipts:
         if await _recovered_receipt_delivery(binding, envelope, store, expected, receipt, lease["fence_token"]):
             return True
     return False
+
+
+async def superseded_execution_delivery(connection, binding, envelope, store, operation, lease):
+    """An expired, already-bound execution cannot consume another worker.
+
+    A newer native lease fences this exact acquired attempt. This recognizes
+    only its queue redelivery; it does not settle the attempt or change its
+    grant, provider intent, budget, recovery receipt or current lease.
+    """
+    invocation = envelope["message_id"]
+    principal = invocation + "#1"
+    claims = await connection.fetch(
+        "SELECT * FROM harness_execution_audit WHERE operation_id=$1 AND org_id=$2 AND workspace_id=$3 "
+        "AND event='lease.acquire' AND actor=$4 AND attempt_id=$4 AND allowed=true",
+        operation["operation_id"],
+        binding.org_id,
+        operation["workspace_id"],
+        principal,
+    )
+    if len(claims) != 1 or not 0 < claims[0]["fence_token"] < lease["fence_token"] or lease["holder"] == principal:
+        return False
+    record = await run_in_threadpool(store.authority.load_execution, invocation_id=invocation, tenant_id=binding.adp_org_id)
+    grant = await run_in_threadpool(store.authority.load_grant, principal=principal, tenant_id=binding.adp_org_id)
+    identity = envelope["domain_operation"]
+    now = datetime.now(UTC)
+    if (
+        record is None
+        or record.current_attempt != 1
+        or record.principal != principal
+        or not record.workload_binding
+        or await run_in_threadpool(metadata, store, record) != identity
+        or grant is None
+        or grant.principal != principal
+        or grant.tenant_id != binding.adp_org_id
+        or grant.authority.kind != AUTHORITY_PAID_DOMAIN_OPERATION
+        or grant.expires_at is None
+        or grant.expires_at > now
+    ):
+        return False
+    digests = [
+        hashlib.sha256(canonical({**identity, "generation": claims[0]["fence_token"] - 1, "bootstrap_retry": retry}).encode()).hexdigest()
+        for retry in range(5)
+    ]
+    matches = [digest for digest in digests if grant.authority.reference_id == "paid-domain:" + digest]
+    if len(matches) != 1:
+        return False
+    raw = await run_in_threadpool(store._read, "TENANT#" + binding.adp_org_id, "DOMAIN_OPERATION#" + matches[0])
+    if raw is None:
+        return False
+    mapping = json.loads(raw["mapping"]["S"])
+    expiry = datetime.fromisoformat(mapping["not_after"].replace("Z", "+00:00"))
+    return bool(
+        mapping["envelope"] == envelope
+        and mapping["identity"] == identity
+        and mapping["plan_digest"] == operation["plan_digest"]
+        and mapping["approval_id"] == operation["approval_id"]
+        and expiry.tzinfo is not None
+        and grant.expires_at <= expiry <= now
+        and datetime.fromisoformat(envelope["arrived_at"].replace("Z", "+00:00")) <= claims[0]["recorded_at"] <= expiry
+    )
 
 
 async def _recovered_receipt_delivery(binding, envelope, store, expected, receipt, current_fence):
