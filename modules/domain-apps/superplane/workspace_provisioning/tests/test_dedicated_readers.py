@@ -316,10 +316,13 @@ def test_issuer_requires_the_exact_eks_compatible_group(mismatch):
     issuer = Issuer.__new__(Issuer)
     issuer.config = {
         "account_id": "123456789012",
+        "region": "us-east-1",
         "role_id": "role-id",
         "role_arn": role,
     }
-    issuer.source = SimpleNamespace(client=lambda name: {"sts": sts, "eks": eks}[name])
+    issuer.source = SimpleNamespace(
+        client=lambda name, **kwargs: {"sts": sts, "eks": eks}[name]
+    )
     if mismatch:
         with pytest.raises(ReaderRefused, match="access entry changed"):
             issuer.aws_identity(selected)

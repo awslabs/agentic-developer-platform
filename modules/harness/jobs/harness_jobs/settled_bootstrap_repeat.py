@@ -5,6 +5,7 @@ does not authorize arbitrary terminal retries or extend the original attempt cap
 """
 
 import json
+from datetime import datetime
 
 KIND = "settled-bootstrap-component-successor-v1"
 COMPONENTS_KIND = "bootstrap-reader-components-revoked-v1"
@@ -12,6 +13,144 @@ ORIGINAL_COMPONENTS_KIND = "bootstrap-management-components-revoked-v1"
 ACQUISITION_KIND = "bootstrap-acquisition-revoked-v1"
 FIRST_KINDS = frozenset({ORIGINAL_COMPONENTS_KIND, ACQUISITION_KIND})
 MAX_PREDECESSORS = 4
+
+
+def validate_unstarted_retries(retries, operation, lease, call, old, source):
+    """Account for consumed execution attempts that native recovery released.
+
+    Each retained interval starts with acquisition, contains only authenticated
+    recovery claims, and ends with the native no-call retry before the next
+    acquisition. Neither a missing attempt nor an arbitrary old claim suffices.
+    """
+    from .settled_bootstrap import require
+
+    require(isinstance(retries, list) and len(retries) < lease["max_attempts"])
+    require(
+        all(
+            isinstance(r, dict)
+            and isinstance(r.get("audits"), list)
+            and len(r["audits"]) >= 3
+            for r in retries
+        )
+    )
+    require(lease["attempts"] == old["lease"]["attempts"] + len(retries) + 1)
+    require(lease["max_attempts"] == old["lease"]["max_attempts"])
+    expected_fence = old["lease"]["fence_token"] + 2  # native reset then acquire
+    next_sources = [r["audits"][0] for r in retries[1:]] + ([source] if retries else [])
+    for retry, following in zip(retries, next_sources, strict=True):
+        require(set(retry) == {"audits", "claims", "provider_calls", "settlements"})
+        require(retry["provider_calls"] == retry["settlements"] == [])
+        audits, claims = retry["audits"], retry["claims"]
+        require(len(claims) >= 1 and len(audits) == len(claims) + 2)
+        acquisition, *claim_audits, release = audits
+        require(acquisition["event"] == "lease.acquire")
+        require(acquisition["fence_token"] == expected_fence)
+        require(acquisition["actor"] == acquisition["attempt_id"])
+        require(acquisition["attempt_id"] != following["attempt_id"])
+        require(release["event"] == "recovery.retry")
+        require(
+            [c["fence_token"] for c in claims]
+            == list(range(expected_fence + 1, release["fence_token"] + 1))
+        )
+        for claim, audit in zip(claims, claim_audits, strict=True):
+            require(audit["event"] == "recovery.claim" and claim["subject"])
+            require(
+                claim["holder"] == claim["attempt_id"] == audit["actor"]
+                and audit["attempt_id"] == claim["attempt_id"]
+                and audit["fence_token"] == claim["fence_token"]
+            )
+        require(
+            release["actor"] == release["attempt_id"] == claims[-1]["holder"]
+            and following["fence_token"] == release["fence_token"] + 1
+        )
+        require(
+            all(a["allowed"] is True and a["detail"] is None for a in audits)
+            and all(
+                row[k] == operation[k]
+                for row in [*audits, *claims]
+                for k in ("operation_id", "org_id", "workspace_id")
+            )
+        )
+        require(
+            all(
+                before["id"] < after["id"]
+                and datetime.fromisoformat(before["recorded_at"])
+                <= datetime.fromisoformat(after["recorded_at"])
+                for before, after in zip(audits, [*audits[1:], following], strict=True)
+            )
+        )
+        expected_fence = following["fence_token"]
+    require(call["fence_token"] == source["fence_token"] == expected_fence)
+    require(source["event"] == "lease.acquire" and source["allowed"] is True)
+    require(source["actor"] == source["attempt_id"] == call["attempt_id"])
+    require(
+        all(
+            source[k] == operation[k]
+            for k in ("operation_id", "org_id", "workspace_id")
+        )
+    )
+    return retries
+
+
+async def read_unstarted_retries(connection, operation, lease, call, prior):
+    """Read complete native retry intervals under the caller's source locks."""
+    from .settled_bootstrap import require, snapshot, validate
+
+    old = validate(decoded(prior["proof"])["settled_bootstrap"])
+    lower, upper = old["lease"]["fence_token"] + 1, call["fence_token"]
+    args = (operation["operation_id"], lower, upper)
+    audits = await connection.fetch(
+        "SELECT * FROM harness_execution_audit WHERE operation_id=$1 AND allowed "
+        "AND fence_token>$2 AND fence_token<=$3 ORDER BY id",
+        *args,
+    )
+    sources = [
+        a for a in audits if a["event"] == "lease.acquire" and a["fence_token"] == upper
+    ]
+    require(len(sources) == 1)
+    current = snapshot(dict(sources[0]))
+    gap = [dict(a) for a in audits if a["fence_token"] < upper]
+    claims = await connection.fetch(
+        "SELECT * FROM harness_recovery_claim_bindings WHERE operation_id=$1 "
+        "AND fence_token>$2 AND fence_token<$3 ORDER BY fence_token",
+        *args,
+    )
+    intervals = []
+    for audit in gap:
+        if audit["event"] == "lease.acquire":
+            intervals.append(
+                {"audits": [], "claims": [], "provider_calls": [], "settlements": []}
+            )
+        require(intervals)
+        intervals[-1]["audits"].append(audit)
+    for index, interval in enumerate(intervals):
+        start = interval["audits"][0]
+        end = (
+            intervals[index + 1]["audits"][0]["fence_token"]
+            if index + 1 < len(intervals)
+            else upper
+        )
+        interval["claims"] = [
+            dict(c) for c in claims if start["fence_token"] < c["fence_token"] < end
+        ]
+        require(
+            not await connection.fetchval(
+                "SELECT EXISTS(SELECT 1 FROM harness_provider_call_intent "
+                "WHERE operation_id=$1 "
+                "AND ((fence_token>=$2 AND fence_token<$3) OR attempt_id=$4)) "
+                "OR EXISTS(SELECT 1 FROM harness_recovery_settlements "
+                "WHERE operation_id=$1 "
+                "AND claim_fence_token>=$2 AND claim_fence_token<$3)",
+                operation["operation_id"],
+                start["fence_token"],
+                end,
+                start["attempt_id"],
+            )
+        )
+    require(len(claims) == sum(len(i["claims"]) for i in intervals))
+    return validate_unstarted_retries(
+        snapshot(intervals), operation, lease, call, old, current
+    )
 
 
 def decoded(value):
@@ -43,7 +182,9 @@ def validate(value):
     require = original.require
     require(isinstance(value, dict) and value.get("kind") == KIND)
     lineage(value)
-    base = {k: v for k, v in value.items() if k != "predecessor"}
+    base = {
+        k: v for k, v in value.items() if k not in {"predecessor", "unstarted_retries"}
+    }
     base["kind"] = original.KIND
     original.validate(base)
     prior = value["predecessor"]
@@ -66,8 +207,14 @@ def validate(value):
     require(operation["version"] == prior["restored_version"] + 1)
     require(prior["replacement_key"] == call["idempotency_key"])
     require(old["lease"]["fence_token"] < call["fence_token"])
-    require(value["lease"]["attempts"] == old["lease"]["attempts"] + 1)
-    require(value["lease"]["max_attempts"] == old["lease"]["max_attempts"])
+    validate_unstarted_retries(
+        value.get("unstarted_retries", []),
+        operation,
+        value["lease"],
+        call,
+        old,
+        value["source_audit"],
+    )
     require(
         all(
             operation[k] == old["operation"][k]

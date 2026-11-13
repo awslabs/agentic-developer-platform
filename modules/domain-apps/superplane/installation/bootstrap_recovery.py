@@ -187,8 +187,12 @@ def collect(
     require(descriptor["source_pod_uid"] == descriptor["workload_binding"])
     if provenance_assumption is not None:
         from .bootstrap_diagnostic_assumption import ApprovedDiagnosticAssumption
+        from .bootstrap_diagnostic_attestation import OwnerAttestedDiagnosticHistory
 
-        require(type(provenance_assumption) is ApprovedDiagnosticAssumption)
+        require(
+            type(provenance_assumption)
+            in {ApprovedDiagnosticAssumption, OwnerAttestedDiagnosticHistory}
+        )
         provenance_assumption.bind_descriptor(descriptor)
     now = datetime.now(timezone.utc)
     pod, audit = source_pod(

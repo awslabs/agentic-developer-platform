@@ -10,7 +10,9 @@ from unittest.mock import AsyncMock, Mock
 import boto3
 import pytest
 from botocore.exceptions import ClientError
+from pydantic import ValidationError
 
+from src.agentauth import bootstrap as bootstrap_module
 from src.agentauth.archived_worker_exit import ExitRecoveryRefusedError
 from src.agentauth.bootstrap import BootstrapRefusedError, _iso, envelope_digest
 from src.agentauth.grants import AgentAction
@@ -18,6 +20,7 @@ from src.agentauth.task_delivery import TaskDelivery
 from src.agentauth.workload import VerifiedPod
 from src.internal import domain_current_identity, domain_operation_runtime
 from src.internal import domain_observation_continuation as continuation
+from src.internal import domain_operation_dispatch as dispatch_module
 from src.internal.domain_operation_dispatch import provision
 from src.internal.domain_operation_routes import DispatchRequest
 from src.internal.domain_operation_store import DomainBinding
@@ -30,7 +33,7 @@ NEW_IMAGE = "sha256:" + "b" * 64
 
 
 @pytest.fixture
-def closed(store, monkeypatch):  # noqa: F811
+def closed(store, monkeypatch, request):  # noqa: F811
     sqs = boto3.client("sqs", region_name="us-east-1")
     queue = sqs.create_queue(QueueName="observation")["QueueUrl"]
     binding = DomainBinding(
@@ -72,13 +75,25 @@ def closed(store, monkeypatch):  # noqa: F811
     }
     identity = {k: operation[k] for k in ("operation_id", "job_id", "attempt_id", "org_id", "workspace_id")}
     identity.update(domain="superplane", domain_org_id="org", adp_org_id="tenant", mode="recovery")
-    mapping = provision(store, binding, identity, operation, 1, allow_retry=True, retry=5, allow_observer=True)
+    unbound = getattr(request, "param", None) == "expired-unbound"
+    issued_at = datetime.now(UTC) - (timedelta(hours=2) if unbound else timedelta())
+
+    class OriginalClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return issued_at
+
+    with monkeypatch.context() as past:
+        past.setattr(dispatch_module, "datetime", OriginalClock)
+        past.setattr(bootstrap_module, "datetime", OriginalClock)
+        mapping = provision(store, binding, identity, operation, 1, allow_retry=True, retry=5, allow_observer=True)
     envelope = mapping["envelope"]
     sqs.send_message(QueueUrl=queue, MessageBody=json.dumps(envelope))
     delivery = TaskDelivery(store=store, sqs=sqs, queue_url=queue)
-    assert json.loads(delivery.acquire(UID, wait_seconds=0)) == envelope
     pod = VerifiedPod(UID, "original-observer", binding.worker_namespace, binding.worker_service_account, "10.0.0.1", image_digest=OLD_IMAGE)
-    store.bind(invocation_id=envelope["message_id"], digest=envelope_digest(envelope), pod=pod, now=datetime.now(UTC))
+    if not unbound:
+        assert json.loads(delivery.acquire(UID, wait_seconds=0)) == envelope
+        store.bind(invocation_id=envelope["message_id"], digest=envelope_digest(envelope), pod=pod, now=datetime.now(UTC))
     body = DispatchRequest(
         domain="superplane",
         org_id="org",
@@ -90,6 +105,12 @@ def closed(store, monkeypatch):  # noqa: F811
         expected_version=2,
         expected_fence=1,
         observation_continuation={
+            "kind": "expired-unbound",
+            "predecessor_invocation_id": envelope["message_id"],
+            "expected_credential_epoch": 1,
+        }
+        if unbound
+        else {
             "predecessor_invocation_id": envelope["message_id"],
             "expected_workload_uid": UID,
             "expected_credential_epoch": 1,
@@ -149,6 +170,12 @@ def closed(store, monkeypatch):  # noqa: F811
     workload = SimpleNamespace(is_absent=Mock(return_value=True))
     monkeypatch.setattr(domain_operation_runtime, "runtime_for", lambda binding: SimpleNamespace(workloads=workload))
     connection = SimpleNamespace(fetchval=AsyncMock(return_value=False))
+    # These store tests isolate atomic DynamoDB behavior. The companion native
+    # PostgreSQL tests exercise the complete historical settlement contract.
+    if unbound:
+        native_guard = AsyncMock()
+        monkeypatch.setattr(continuation, "require_unclaimed", native_guard)
+        monkeypatch.setattr(continuation, "unbound_source", native_guard)
     lease = {"fence_token": 1}
     authorize = Mock()
     original = store._read("TENANT#tenant", "EXEC#" + envelope["message_id"])
@@ -454,3 +481,131 @@ async def test_ambiguous_committed_transaction_recovers_same_successor(closed, m
     monkeypatch.setattr(closed.store.client, "transact_write_items", lost_response)
     result = await run(closed)
     assert result == await run(closed)
+
+
+@pytest.mark.parametrize("closed", ["expired-unbound"], indirect=True)
+async def test_expired_unbound_successor_keeps_predecessor_pending_and_preserves_history(closed):
+    c = closed
+    predecessor = c.envelope["message_id"]
+    mapping_key = "DOMAIN_OPERATION#" + c.original_grant["authority_reference_id"]["S"].removeprefix("paid-domain:")
+    original_mapping = c.store._read("TENANT#tenant", mapping_key)
+    authority_key = "AUTHORITY#" + c.original_grant["authority_reference_id"]["S"]
+    authority = c.store._read("TENANT#tenant", authority_key)
+    assert c.original["status"] == {"S": "pending"}
+    assert "workload_binding" not in c.original
+    assert datetime.fromisoformat(c.mapping["not_after"]) < datetime.now(UTC)
+    assert c.delivery.read(UID) is None
+    before = copy.deepcopy((c.operation, c.lease))
+    result = await run(c)
+    assert (c.operation, c.lease) == before
+    assert c.store._read("TENANT#tenant", "EXEC#" + predecessor) == c.original
+    assert c.store._read("TENANT#tenant", mapping_key) == original_mapping
+    assert c.store._read("TENANT#tenant", authority_key) == authority
+    assert c.store._read("TENANT#tenant", "GRANT#" + predecessor + "#1") == {
+        **c.original_grant,
+        "revoked": {"BOOL": True},
+        "revocation_epoch": {"N": "2"},
+    }
+    assert c.store._read("POD#" + UID, "BINDING") is None
+    assert c.delivery.read(UID) is None
+    assert result["predecessor_kind"] == "expired-unbound"
+    assert "exit" not in result
+    c.logs.filter_log_events.assert_not_called()
+    c.workload.is_absent.assert_not_called()
+    c.humans.assert_awaited_once()
+    assert await run(c) == result
+    grant = c.store.live_grant(invocation_id=result["envelope"]["message_id"], tenant_id="tenant", attempt=1, now=datetime.now(UTC))
+    assert grant.allowed_actions == frozenset({AgentAction.MONITOR})
+    assert not grant.delegable_actions and not grant.target_run_ids
+    assert grant.max_chain_depth == grant.max_dispatch_concurrency == 0
+    assert grant.expires_at == datetime.fromisoformat(result["issued_at"]) + timedelta(hours=1)
+    with pytest.raises(BootstrapRefusedError):
+        c.store.bind(invocation_id=predecessor, digest=envelope_digest(c.envelope), pod=c.pod, now=datetime.now(UTC))
+
+
+@pytest.mark.parametrize("closed", ["expired-unbound"], indirect=True)
+@pytest.mark.parametrize("fault", ["bound", "active", "epoch", "revoked", "authority", "unexpired", "claim", "human"])
+async def test_expired_unbound_refuses_changed_source_without_partial_issuance(closed, fault):
+    c = closed
+    predecessor = c.envelope["message_id"]
+    if fault == "claim":
+        c.native_guard.side_effect = BootstrapRefusedError("native history changed")
+    elif fault == "human":
+        c.humans.side_effect = BootstrapRefusedError("original human revoked")
+    else:
+        key, field, value = "EXEC#" + predecessor, "workload_binding", {"S": UID}
+        if fault == "active":
+            field, value = "status", {"S": "active"}
+        elif fault == "epoch":
+            field, value = "current_credential_epoch", {"N": "2"}
+        elif fault == "revoked":
+            key, field, value = "GRANT#" + predecessor + "#1", "revoked", {"BOOL": True}
+        elif fault == "authority":
+            key, field, value = "AUTHORITY#" + c.original_grant["authority_reference_id"]["S"], "status", {"S": "revoked"}
+        elif fault == "unexpired":
+            # A coherent but still-live old authority is not eligible. Preserve
+            # agreement between the three historical records under test.
+            expiry = _iso(datetime.now(UTC) + timedelta(hours=1))
+            for historical in ("GRANT#" + predecessor + "#1", "AUTHORITY#" + c.original_grant["authority_reference_id"]["S"]):
+                c.store.client.update_item(
+                    TableName=c.store.table,
+                    Key={"pk": {"S": "TENANT#tenant"}, "sk": {"S": historical}},
+                    UpdateExpression="SET expires_at=:expiry",
+                    ExpressionAttributeValues={":expiry": {"S": expiry}},
+                )
+            c.mapping["not_after"] = expiry
+            key = "DOMAIN_OPERATION#" + c.original_grant["authority_reference_id"]["S"].removeprefix("paid-domain:")
+            field, value = "mapping", {"S": continuation.canonical(c.mapping)}
+        c.store.client.update_item(
+            TableName=c.store.table,
+            Key={"pk": {"S": "TENANT#tenant"}, "sk": {"S": key}},
+            UpdateExpression="SET #field=:value",
+            ExpressionAttributeNames={"#field": field},
+            ExpressionAttributeValues={":value": value},
+        )
+    before = c.store.client.scan(TableName=c.store.table)["Items"]
+    with pytest.raises(BootstrapRefusedError):
+        await run(c)
+    assert c.store.client.scan(TableName=c.store.table)["Items"] == before
+    assert continuation._receipt(c.store, "tenant", predecessor) is None
+
+
+@pytest.mark.parametrize("closed", ["expired-unbound"], indirect=True)
+async def test_expired_unbound_atomic_check_refuses_racing_binding(closed):
+    c = closed
+
+    def race():
+        c.store.client.update_item(
+            TableName=c.store.table,
+            Key={"pk": {"S": "TENANT#tenant"}, "sk": {"S": "EXEC#" + c.envelope["message_id"]}},
+            UpdateExpression="SET workload_binding=:uid",
+            ExpressionAttributeValues={":uid": {"S": UID}},
+        )
+
+    c.authorize.side_effect = race
+    with pytest.raises(BootstrapRefusedError):
+        await run(c)
+    assert c.store._read("TENANT#tenant", "GRANT#" + c.envelope["message_id"] + "#1") == c.original_grant
+    assert continuation._receipt(c.store, "tenant", c.envelope["message_id"]) is None
+
+
+@pytest.mark.parametrize("field,value", [("expected_workload_uid", UID), ("audit_id", AUDIT), ("audit_at", "2026-01-01T00:00:00+00:00")])
+def test_expired_unbound_request_cannot_assert_workload_or_archived_exit(field, value):
+    with pytest.raises(ValidationError):
+        DispatchRequest(
+            domain="superplane",
+            org_id="org",
+            operation_id="operation",
+            workspace_id="workspace",
+            job_id="job",
+            attempt_id="admission",
+            mode="recovery",
+            expected_version=4,
+            expected_fence=8,
+            observation_continuation={
+                "kind": "expired-unbound",
+                "predecessor_invocation_id": "domain-" + "a" * 32,
+                "expected_credential_epoch": 1,
+                field: value,
+            },
+        )

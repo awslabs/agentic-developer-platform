@@ -244,6 +244,7 @@ class SettledBootstrapRecoveryService(UnstartedBootstrapRecoveryService):
         expected_version,
         idempotency_key,
         max_runtime_seconds=None,
+        provenance_assumption=None,
     ):
         from harness_jobs.bootstrap_runtime_authorization import (
             MAX_BOOTSTRAP_RUNTIME_SECONDS,
@@ -283,7 +284,14 @@ class SettledBootstrapRecoveryService(UnstartedBootstrapRecoveryService):
                 "original_max_runtime_seconds": original.max_runtime_seconds,
                 "max_runtime_seconds": max_runtime_seconds,
             }
-            terms = review_terms(closure, amendment)
+            try:
+                terms = review_terms(
+                    closure, amendment, provenance_assumption=provenance_assumption
+                )
+            except ValueError:
+                raise ApprovalDenied(
+                    "diagnostic attestation differs from this closed bootstrap"
+                ) from None
             self.authority_lifetime_seconds(original, terms)
         return await DispatchRecoveryService.request(
             self,
@@ -330,11 +338,20 @@ class SettledBootstrapRecoveryService(UnstartedBootstrapRecoveryService):
             ),
         )
         if "provenance_assumption" in terms:
+            assumption = terms["provenance_assumption"]
+            count = len(assumption.get("stdin_records", [])) or 2
             ticket["recovery_scope"] += (
-                " This decision also accepts the separately approved assumption about "
-                "two historical diagnostic scripts. Their executed stdin bytes were "
-                "not captured in protected audit evidence."
+                f" This decision also accepts the operator-attested records for {count} "
+                "historical diagnostic scripts as an assumption. Their executed stdin "
+                "bytes were not captured in protected audit evidence. The owner must "
+                "independently verify the original source, revoked grants and retained components."
             )
+            if "environment_assumption" in assumption:
+                ticket["recovery_scope"] += (
+                    " It also accepts the owner-attested no-change ConfigMap maintenance "
+                    "after that worker stopped. Protected audit omits the applied payload; "
+                    "the historical environment bytes rely on the exact retained native plans and receipts."
+                )
         return ticket
 
     async def before_decision(self, session, row, result):

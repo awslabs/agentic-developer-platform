@@ -46,6 +46,11 @@ CONTINUATION = {
     "audit_id": "24b873d7-d9c2-4ff8-8abf-b7810ff346db",
     "audit_at": "2026-11-12T04:50:06.746900Z",
 }
+UNBOUND_CONTINUATION = {
+    "kind": "expired-unbound",
+    "predecessor_invocation_id": CONTINUATION["predecessor_invocation_id"],
+    "expected_credential_epoch": 1,
+}
 
 
 def continuation_receipt(not_after):
@@ -61,8 +66,10 @@ def continuation_receipt(not_after):
     }
 
 
+@pytest.mark.parametrize("continuation", [CONTINUATION, UNBOUND_CONTINUATION])
 async def test_exact_continuation_is_forwarded_and_protected_receipt_checked(
     monkeypatch,
+    continuation,
 ):
     dispatcher, row, _ = lifecycle_source(monkeypatch)
     original_post = dispatcher.transport.post.side_effect
@@ -73,13 +80,13 @@ async def test_exact_continuation_is_forwarded_and_protected_receipt_checked(
 
     dispatcher.transport.post.side_effect = post
     request = ObserveLifecycle(
-        expected_version=6, expected_fence=11, observation_continuation=CONTINUATION
+        expected_version=6, expected_fence=11, observation_continuation=continuation
     )
-    body = request.model_dump(mode="json")
+    body = request.model_dump(mode="json", exclude_none=True)
     result = await observer.publish_lifecycle(dispatcher, row, **body)
     assert (
         dispatcher.transport.post.await_args.args[1]["observation_continuation"]
-        == CONTINUATION
+        == continuation
     )
     assert (
         result["continuation"]["predecessor_invocation_id"]
@@ -87,6 +94,28 @@ async def test_exact_continuation_is_forwarded_and_protected_receipt_checked(
     )
     assert result["invocation_id"] != CONTINUATION["predecessor_invocation_id"]
     assert result["observation_only"] is True
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"expected_workload_uid": CONTINUATION["expected_workload_uid"]},
+        {"audit_id": CONTINUATION["audit_id"]},
+        {"audit_at": CONTINUATION["audit_at"]},
+        {"expected_credential_epoch": 2},
+        {"expected_credential_epoch": True},
+        {"kind": "renew"},
+        {"kind": None},
+        {"not_after": "2099-01-01T00:00:00Z"},
+    ],
+)
+def test_unbound_continuation_has_no_workload_attestation_or_authority_override(change):
+    with pytest.raises(ValidationError):
+        ObserveLifecycle(
+            expected_version=4,
+            expected_fence=8,
+            observation_continuation={**UNBOUND_CONTINUATION, **change},
+        )
 
 
 @pytest.mark.parametrize(

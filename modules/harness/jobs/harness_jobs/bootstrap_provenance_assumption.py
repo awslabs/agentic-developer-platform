@@ -73,6 +73,13 @@ def metadata(closure_sha256):
 
 def validate_review(terms):
     expected = metadata(terms["closure_sha256"])
+    supplied = terms.get(FIELD)
+    if expected is None and isinstance(supplied, dict):
+        from .bootstrap_diagnostic_attestation import KIND as OWNER_KIND
+        from .bootstrap_diagnostic_attestation import validate
+
+        if supplied.get("kind") == OWNER_KIND:
+            return validate(supplied, closure_sha256=terms["closure_sha256"])
     require(terms.get(FIELD) == expected)
     require((FIELD in terms) == (expected is not None))
     return expected
@@ -82,6 +89,15 @@ def validate_owner(value):
     expected = metadata(digest(value.get("settled_bootstrap")))
     binding = digest({k: value.get(k) for k in SOURCE_FIELDS})
     require(binding != SOURCE_BINDING_SHA256 or expected is not None)
+    supplied = value.get(FIELD)
+    if expected is None and isinstance(supplied, dict):
+        from .bootstrap_diagnostic_attestation import KIND as OWNER_KIND
+        from .bootstrap_diagnostic_attestation import (
+            validate_owner as owner_attestation,
+        )
+
+        if supplied.get("kind") == OWNER_KIND:
+            return owner_attestation(value)
     require(value.get(FIELD) == expected)
     require((FIELD in value) == (expected is not None))
     require(value.get("source_audit", {}).get(FIELD) == expected)

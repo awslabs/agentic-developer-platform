@@ -160,7 +160,9 @@ jobs:
 
       - uses: hashicorp/setup-terraform@v3
         with:
-          terraform_version: '1.9.8'
+          # Reader identity preconditions use plan-time mocks so tests never
+          # attempt teardown of persistent resources protected from deletion.
+          terraform_version: ${{ matrix.name == 'control-plane' && '1.14.0' || '1.9.8' }}
           # The wrapper intercepts stdout, which the test-count guard below parses.
           terraform_wrapper: false
 

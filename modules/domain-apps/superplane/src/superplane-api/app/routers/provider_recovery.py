@@ -191,6 +191,10 @@ class BootstrapReview(Review):
     max_runtime_seconds: int | None = Field(default=None, strict=True, gt=900, le=10800)
 
 
+class SettledBootstrapReview(BootstrapReview):
+    provenance_assumption: dict | None = None
+
+
 class BootstrapObservation(BaseModel):
     model_config = ConfigDict(extra="forbid")
     expected_version: int = Field(strict=True, ge=1)
@@ -266,7 +270,7 @@ def settled_bootstrap_service(request):
 
 @settled_bootstrap_router.post("/review")
 async def settled_bootstrap_review(
-    workspace_id: uuid.UUID, body: BootstrapReview, request: Request
+    workspace_id: uuid.UUID, body: SettledBootstrapReview, request: Request
 ):
     return await call(
         settled_bootstrap_service(request).request(
@@ -274,6 +278,7 @@ async def settled_bootstrap_review(
             expected_version=body.expected_version,
             idempotency_key=str(body.idempotency_key),
             max_runtime_seconds=body.max_runtime_seconds,
+            provenance_assumption=body.provenance_assumption,
         )
     )
 

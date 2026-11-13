@@ -377,6 +377,53 @@ async def test_approved_assumption_stays_bound_to_real_successor(successor, monk
 
 
 @pytest.mark.parametrize("settled_bootstrap", ["components-same-cap"], indirect=True)
+@pytest.mark.parametrize("fault", [None, "owner", "proof", "source", "journal", "revoked-progress", "claimed-stdin-proof"])
+async def test_owner_attestation_binds_actual_closed_successor(successor, fault):
+    from harness_jobs import bootstrap_diagnostic_attestation as attestation
+    from harness_jobs import bootstrap_provenance_assumption as assumption
+    from harness_jobs.settled_bootstrap import review_terms
+
+    _, _, _, _, _, _, evidence = successor
+    current = next(j for j in evidence["revoked_bootstrap"]["journals"] if j["generation"] == evidence["revoked_bootstrap"]["current_generation"])
+    metadata = {
+        **{k: "a" * 64 for k in attestation.DIGEST_FIELDS},
+        "kind": attestation.KIND,
+        "classification": attestation.CLASSIFICATION,
+        "executed_stdin_verified": False,
+        "local_programs_reviewed_as_read_only": True,
+        "closure_sha256": digest(evidence["settled_bootstrap"]),
+        "source_binding_sha256": digest({k: evidence[k] for k in assumption.SOURCE_FIELDS}),
+        "journal_binding_sha256": digest({k: current[k] for k in assumption.JOURNAL_FIELDS}),
+        "closed_source_journal_sha256": current["revoked_progress_sha256"],
+        "stdin_records": [{"audit_id": f"00000000-0000-4000-8000-{i:012d}", "program_sha256": f"{i:064x}"} for i in range(7)],
+    }
+    evidence[assumption.FIELD] = copy.deepcopy(metadata)
+    evidence["source_audit"][assumption.FIELD] = copy.deepcopy(metadata)
+    proof = {"owner_evidence": evidence, assumption.FIELD: copy.deepcopy(metadata)}
+    terms = review_terms(evidence["settled_bootstrap"], None, provenance_assumption=metadata)
+    assert assumption.validate_review(terms) == metadata
+    if fault == "owner":
+        evidence.pop(assumption.FIELD)
+    elif fault == "proof":
+        proof[assumption.FIELD]["manifest_sha256"] = "b" * 64
+    elif fault == "source":
+        evidence["source_pod_uid"] = "different-pod"
+    elif fault == "journal":
+        current["claim"] = "different-claim"
+    elif fault == "revoked-progress":
+        current["revoked_progress_sha256"] = "b" * 64
+    elif fault == "claimed-stdin-proof":
+        evidence[assumption.FIELD]["executed_stdin_verified"] = True
+    if fault:
+        with pytest.raises(ValueError):
+            assumption.validate_proof(proof)
+    else:
+        assert validate(evidence) is evidence
+        assert assumption.validate_proof(proof) == terms[assumption.FIELD]
+        assert proof[assumption.FIELD]["executed_stdin_verified"] is False
+
+
+@pytest.mark.parametrize("settled_bootstrap", ["components-same-cap"], indirect=True)
 @pytest.mark.parametrize("fault", [None, "source", "uid", "empty", "extra", "complete-marker", "baseline-marker", "inherited-uid"])
 async def test_partial_reader_preserves_only_actual_markers_and_qualified_roster(successor, fault):
     from src.shared.domain_bootstrap_components_repeat import validate as validate_reader

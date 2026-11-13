@@ -73,6 +73,49 @@ def test_issuer_has_only_its_own_identity_and_one_projection_secret(
     )
 
 
+def test_workspace_region_preserves_management_identity_and_projection(
+    environment, release
+):
+    config = configured(environment)
+    owner = identity(environment)
+    selected = config["workspaces"][0]
+    selected["region"] = "us-west-2"
+    for key in ("cluster_arn", "access_entry_arn"):
+        selected[key] = selected[key].replace(":us-east-1:", ":us-west-2:")
+    validate(environment, release)
+    assert identity(environment) == owner
+    docs = documents(environment, release)
+    runtime = json.loads(
+        next(d for d in docs if d["kind"] == "ConfigMap")["data"]["config.json"]
+    )
+    assert runtime["region"] == "us-east-1"
+    assert runtime["workspaces"][0]["region"] == "us-west-2"
+    assert runtime["role_arn"] == config["role_arn"]
+    assert runtime["projection"] == config["projection"]
+
+
+@pytest.mark.parametrize("field", ["cluster_arn", "access_entry_arn"])
+def test_workspace_region_requires_both_exact_regional_identities(
+    environment, release, field
+):
+    config = configured(environment)
+    selected = config["workspaces"][0]
+    selected["region"] = "us-west-2"
+    selected[field] = selected[field].replace(":us-east-1:", ":us-west-2:")
+    with pytest.raises(Refusal):
+        validate(environment, release)
+
+
+@pytest.mark.parametrize("region", [None, "", "us-west-2/other", 2])
+def test_invalid_explicit_workspace_region_is_not_a_default(
+    environment, release, region
+):
+    config = configured(environment)
+    config["workspaces"][0]["region"] = region
+    with pytest.raises(Refusal):
+        validate(environment, release)
+
+
 @pytest.mark.parametrize(
     "change", ["full", "role", "secret", "management", "duplicate"]
 )

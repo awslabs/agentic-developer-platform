@@ -76,8 +76,12 @@ def source_pod(
     require(environment_history is None or bootstrap_diagnostics)
     if provenance_assumption is not None:
         from .bootstrap_diagnostic_assumption import ApprovedDiagnosticAssumption
+        from .bootstrap_diagnostic_attestation import OwnerAttestedDiagnosticHistory
 
-        require(type(provenance_assumption) is ApprovedDiagnosticAssumption)
+        require(
+            type(provenance_assumption)
+            in {ApprovedDiagnosticAssumption, OwnerAttestedDiagnosticHistory}
+        )
         require(
             bootstrap_diagnostics
             and environment_history is None
