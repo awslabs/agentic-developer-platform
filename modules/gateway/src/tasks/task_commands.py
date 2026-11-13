@@ -112,7 +112,7 @@ class TaskCommands:
         try:
             self.repo._client.transact_write_items(TransactItems=items)
         except (ClientError, BotoCoreError) as exc:
-            if _is_conditional_failure(exc):
+            if isinstance(exc, ClientError) and _is_conditional_failure(exc):
                 raise _TransactionConflict() from None
             raise errors.prerequisite_unavailable("Task transaction could not be confirmed.") from None
 
@@ -203,6 +203,7 @@ class TaskCommands:
         for _ in range(3):
             task = self.snapshot(task_id)
             if task.get("runtime_not_started") and task["state"] == "cancelled":
+                self._reconcile_artifact_retention(task_id)
                 return True
             if task["state"] != "cancel_requested" or task.get("runtime_attempt_id") is not None:
                 return False
@@ -320,7 +321,7 @@ class TaskCommands:
         from datetime import timedelta
 
         from src.tasks.records import task_artifact_partition, task_capacity_partition, task_ops_partition, task_turns_partition
-        from src.tasks.store import _deserialize
+        from src.tasks.store import CONTENT_RETENTION_DAYS, TOMBSTONE_RETENTION_DAYS, _deserialize
 
         if not no_child and isinstance(body.get("error"), dict) and "runtime_not_started" in body["error"]:
             raise errors.invalid_request("Runtime-not-started proof is gateway-owned.")
@@ -331,6 +332,7 @@ class TaskCommands:
         if snapshot["state"] in TERMINAL:
             if snapshot.get("finalize_digest") != final_digest:
                 raise errors.state_conflict("Task already finalized with different evidence.")
+            snapshot = self._reconcile_artifact_retention(identity.task_id)
             return {
                 "schema_version": "1.0",
                 "task_id": identity.task_id,
@@ -405,10 +407,27 @@ class TaskCommands:
             raise errors.state_conflict("Result artifacts differ from committed references.")
         if len(refs) != len(set(refs)):
             raise errors.invalid_request("Duplicate result artifacts.")
-        timestamp = _iso(self.repo._clock())
+        now = self.repo._clock()
+        timestamp = _iso(now)
         sequence = int(snapshot["event_sequence"]) + len(pending) + 1
         if sequence > 10000:
             raise errors.state_conflict("Task event budget is exhausted.")
+        from src.tasks.artifact_retention import artifact_binding
+
+        total_bytes = 0
+        inventory = []
+        retained_artifacts = set(snapshot.get("artifact_ids", [])) | set(refs) | set(snapshot.get("result_artifact_ids", []))
+        for artifact_id in sorted(retained_artifacts):
+            artifact = self.repo._get(task_artifact_partition(artifact_id), META_SORT_KEY)
+            if not artifact or artifact.get("task_id") != identity.task_id or artifact.get("scope") != snapshot["scope"]:
+                raise errors.not_found()
+            if artifact_id in refs:
+                if artifact.get("artifact_kind") != "result":
+                    raise errors.state_conflict("Result reference does not name a result artifact.")
+                total_bytes += int(artifact["size_bytes"])
+            inventory.append(artifact_binding(artifact_id, artifact))
+        if total_bytes > 1048576:
+            raise errors.payload_too_large("Result artifacts exceed one MiB.")
         updates = {
             "state": outcome,
             "version": int(snapshot["version"]) + 1,
@@ -418,18 +437,29 @@ class TaskCommands:
             "completed_at": timestamp,
             "outcome": outcome,
             "result": result,
+            "committed_result_refs": list(refs),
             "error": body["error"],
             "child_exit": body["child_exit"],
             "finalize_digest": final_digest,
             "terminal_event_id": f"{identity.task_id}:{sequence}",
-            "content_expires_at": int((self.repo._clock() + timedelta(days=30)).timestamp()),
-            "expires_at": int((self.repo._clock() + timedelta(days=90)).timestamp()),
+            "content_expires_at": int((now + timedelta(days=CONTENT_RETENTION_DAYS)).timestamp()),
+            "artifact_retention": {
+                "schema_version": 1,
+                "status": "complete" if not inventory and not snapshot.get("recovery_required") else "pending",
+                "inventory": inventory,
+                "inventory_digest": payload_digest(inventory),
+                "next_index": 0,
+                "terminal_at": timestamp,
+                "content_expires_at": int((now + timedelta(days=CONTENT_RETENTION_DAYS)).timestamp()),
+                "tombstone_expires_at": int((now + timedelta(days=TOMBSTONE_RETENTION_DAYS)).timestamp()),
+            },
         }
+        if updates["artifact_retention"]["status"] == "complete":
+            updates["expires_at"] = updates["artifact_retention"]["tombstone_expires_at"]
         if no_child:
             if snapshot.get("runtime_attempt_id") is not None or outcome != "cancelled":
                 raise errors.state_conflict("Task runtime already started.")
             updates["runtime_not_started"] = True
-            updates["recovery_required"] = False
         transaction = [self._meta(snapshot, updates, attempt=identity.runtime_attempt_id)]
         if no_child:
             grant = self.repo._get_authority(
@@ -506,36 +536,6 @@ class TaskCommands:
             transaction.extend(self.repo._authority_condition_checks(snapshot=snapshot, runtime_attempt_id=identity.runtime_attempt_id))
         if not no_child and body["child_exit"]["confirmed"]:
             self._release_execution_on_finalize(identity, transaction)
-        total_bytes = 0
-        retained_artifacts = set(snapshot.get("artifact_ids", [])) | set(refs) | set(snapshot.get("result_artifact_ids", []))
-        for artifact_id in retained_artifacts:
-            artifact = self.repo._get(task_artifact_partition(artifact_id), META_SORT_KEY)
-            if not artifact or artifact.get("task_id") != identity.task_id or artifact.get("scope") != snapshot["scope"]:
-                raise errors.not_found()
-            if artifact_id in refs:
-                if artifact.get("artifact_kind") != "result":
-                    raise errors.state_conflict("Result reference does not name a result artifact.")
-                total_bytes += int(artifact["size_bytes"])
-            transaction.append(
-                {
-                    "Update": {
-                        "TableName": self.repo.table_name,
-                        "Key": _serialize({"event_id": task_artifact_partition(artifact_id), "arrived_at": META_SORT_KEY}),
-                        "UpdateExpression": "SET terminal_at = :now, expires_at = :expires",
-                        "ConditionExpression": "task_id = :task AND content_sha256 = :hash",
-                        "ExpressionAttributeValues": _serialize(
-                            {
-                                ":task": identity.task_id,
-                                ":hash": artifact["content_sha256"],
-                                ":now": timestamp,
-                                ":expires": updates["content_expires_at"],
-                            }
-                        ),
-                    }
-                }
-            )
-        if total_bytes > 1048576:
-            raise errors.payload_too_large("Result artifacts exceed one MiB.")
         for offset, row in enumerate(pending, 1):
             settled_status = "cancelled" if outcome == "cancelled" else "rejected"
             transaction.append(
@@ -581,10 +581,13 @@ class TaskCommands:
                 "Update": {
                     "TableName": self.repo.table_name,
                     "Key": _serialize({"event_id": snapshot["idempotency_partition"], "arrived_at": META_SORT_KEY}),
-                    "UpdateExpression": "SET terminal_at = :now, expires_at = :expires",
+                    "UpdateExpression": (
+                        "SET terminal_at = :now, expires_at = :expires" if "expires_at" in updates else "SET terminal_at = :now REMOVE expires_at"
+                    ),
                     "ConditionExpression": "task_id = :task AND request_digest = :digest",
                     "ExpressionAttributeValues": _serialize(
-                        {":now": timestamp, ":expires": updates["expires_at"], ":task": identity.task_id, ":digest": snapshot["request_digest"]}
+                        {":now": timestamp, ":task": identity.task_id, ":digest": snapshot["request_digest"]}
+                        | ({":expires": updates["expires_at"]} if "expires_at" in updates else {})
                     ),
                 }
             }
@@ -614,6 +617,7 @@ class TaskCommands:
         )
         transaction.append(self._put(event))
         self._write(transaction)
+        self._reconcile_artifact_retention(identity.task_id)
         return {
             "schema_version": "1.0",
             "task_id": identity.task_id,
@@ -621,6 +625,15 @@ class TaskCommands:
             "version": updates["version"],
             "terminal_event_id": updates["terminal_event_id"],
         }
+
+    def _reconcile_artifact_retention(self, task_id: str) -> dict:
+        from src.tasks.artifact_retention import ArtifactRetention
+        from src.tasks.store import TaskStoreError
+
+        try:
+            return ArtifactRetention(self.repo).reconcile(task_id)
+        except TaskStoreError:
+            raise errors.prerequisite_unavailable("Task artifact retention remains unconfirmed; retry settlement.") from None
 
     def settlement(self, identity: Any, body: dict, *, verified_workload: bool = False) -> dict:
         """Stop-only receipt; never upgrades process evidence into provider success."""
@@ -725,4 +738,6 @@ class TaskCommands:
                 }
             )
         self._write(transaction)
+        if snapshot["state"] in TERMINAL:
+            self._reconcile_artifact_retention(identity.task_id)
         return {"schema_version": "1.0", "operation_status": "confirmed" if stopped else "unknown", "stop_only": True, "queue_ack_status": ack}
