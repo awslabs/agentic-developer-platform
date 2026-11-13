@@ -137,13 +137,17 @@ def test_linked_repair_selectors_are_forwarded_as_queries(monkeypatch):
     monkeypatch.setattr(tools_l5, "files", lambda package: CONTRACT.parents[4] / "docs/l5-services")
     tools_l5.l5_tool_catalogue.cache_clear()
     tools_l5.l5_operations.cache_clear()
-    scope = {"product_id": "product", "project_id": "project", "service_id": "security",
-             "result_id": "result", "artifact_id": "patch"}
+    scope = {"product_id": "product", "project_id": "project", "service_id": "security", "result_id": "result", "artifact_id": "patch"}
     attempt = "00000000-0000-4000-8000-000000000001"
     try:
-        for operation in ("prepare_continuum_remediation", "get_continuum_remediation_status",
-                          "prepare_continuum_remediation_rescan", "start_continuum_remediation_rescan",
-                          "verify_continuum_remediation", "merge_continuum_remediation"):
+        for operation in (
+            "prepare_continuum_remediation",
+            "get_continuum_remediation_status",
+            "prepare_continuum_remediation_rescan",
+            "start_continuum_remediation_rescan",
+            "verify_continuum_remediation",
+            "merge_continuum_remediation",
+        ):
             arguments = {**scope, "attempt_id": attempt}
             if operation != "get_continuum_remediation_status":
                 arguments["input"] = {}
@@ -152,9 +156,14 @@ def test_linked_repair_selectors_are_forwarded_as_queries(monkeypatch):
             method, path, query, headers, body = tools_l5.l5_http_request("l5___" + operation, arguments)
             assert query == {"attempt_id": attempt}
             assert attempt not in path and body == arguments.get("input")
-        method, path, query, headers, body = tools_l5.l5_http_request("l5___retry_continuum_remediation", {
-            **scope, "idempotency_key": "continuum-retry-key", "input": {
-                "expected_predecessor_task_id": "tsk_" + attempt, "reason": "Retry frozen evidence"}})
+        method, path, query, headers, body = tools_l5.l5_http_request(
+            "l5___retry_continuum_remediation",
+            {
+                **scope,
+                "idempotency_key": "continuum-retry-key",
+                "input": {"expected_predecessor_task_id": "tsk_" + attempt, "reason": "Retry frozen evidence"},
+            },
+        )
         assert method == "POST" and path.endswith("/retry") and not query
         assert headers == {"Idempotency-Key": "continuum-retry-key"}
         assert body["expected_predecessor_task_id"] == "tsk_" + attempt

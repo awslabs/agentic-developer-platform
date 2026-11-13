@@ -173,3 +173,29 @@ def test_failed_repair_hints_read_fresh_matching_eligibility_without_mutation(ve
         assert (
             "Validation cleanup" if condition == "cleanup" else "current linked attempt" if condition == "superseded" else "current retry eligibility"
         ) in hint
+
+
+@pytest.mark.parametrize("fault", [None, "missing_current", "missing_attempt", "bad_message"])
+def test_original_attempt_requires_explicit_null_selectors_for_retry_guidance(fault):
+    saved = {**PENDING, "task_observation": {"state": "failed"}, "retry_allowed": True}
+
+    class OriginalClient(Client):
+        def request(self, method, path, body=None, **kwargs):
+            if path == BASE + "/attempts":
+                self.calls.append((method, path, body, kwargs))
+                item = {"attempt_id": None, "task_id": PENDING["task_id"], "retry_allowed": True, "retry_blocker": None}
+                history = {"current_attempt_id": None, "attempts": [item]}
+                if fault == "missing_current":
+                    del history["current_attempt_id"]
+                elif fault == "missing_attempt":
+                    del item["attempt_id"]
+                elif fault == "bad_message":
+                    item.update(retry_allowed=False, retry_blocker={"code": "cleanup", "message": None})
+                return history
+            return super().request(method, path, body, **kwargs)
+
+    client = OriginalClient(statuses=[saved])
+    result = run(client, "status")
+    assert ("Use remediation retry" in result["next_action"]) is (fault is None)
+    assert result["detail"] == saved
+    assert all(method == "GET" for method, *_ in client.calls)

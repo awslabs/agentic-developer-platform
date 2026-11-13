@@ -450,9 +450,10 @@ def remediation_recovery(receipt, client=None, path=None, *, timeout=10):
                 history = client.request("GET", path + "/attempts", timeout=timeout)
             except common.CliError:
                 history = None
-            if isinstance(history, dict) and isinstance(history.get("attempts"), list):
+            if isinstance(history, dict) and "current_attempt_id" in history and isinstance(history.get("attempts"), list):
                 matches = [item for item in history["attempts"] if isinstance(item, dict)
                            and item.get("task_id") == receipt.get("task_id")
+                           and "attempt_id" in item
                            and item.get("attempt_id") == receipt.get("attempt_id")]
                 if len(matches) == 1:
                     eligibility = matches[0]
@@ -462,7 +463,9 @@ def remediation_recovery(receipt, client=None, path=None, *, timeout=10):
             return ("This Task has stopped; remediation resume cannot restart it. Use remediation retry with "
                     "--expected-task-id " + receipt["task_id"] + " and a stable --idempotency-key to create a linked attempt.")
         if eligibility and isinstance(eligibility.get("retry_blocker"), dict):
-            return "The stopped Task is retained. " + eligibility["retry_blocker"].get("message", "Recovery is not yet confirmed.")
+            message = eligibility["retry_blocker"].get("message")
+            if isinstance(message, str) and message:
+                return "The stopped Task is retained. " + message
         return ("This Task has stopped; remediation resume cannot restart it. "
                 "Read remediation attempts for current retry eligibility and any outstanding cleanup condition.")
     return "Read remediation status or use remediation resume with the same Product, result and patch. The original repair and scan are retained."
