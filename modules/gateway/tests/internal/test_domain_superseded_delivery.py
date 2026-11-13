@@ -141,3 +141,78 @@ async def test_obsolete_execution_is_archived_before_assigning_native_observer(s
     assert archive["invocation_id"] == {"S": envelope["message_id"]}
     assert archive["sqs_http_status"] == {"N": "200"}
     assert paid.store._read("POD#pod-observer", "BINDING") is None
+
+
+@pytest.fixture
+async def expired_current(superseded):
+    paid, envelope, item, future = superseded
+    principal = envelope["message_id"] + "#1"
+    async with paid.connect() as connection:
+        fence = await connection.fetchval(
+            "SELECT fence_token FROM harness_execution_audit WHERE event='lease.acquire' AND actor=$1 AND allowed=true", principal
+        )
+        await connection.execute(
+            "UPDATE harness_operation_leases SET fence_token=$1,holder=$2,attempt_id=$2,expires_at=clock_timestamp()-interval '1 second'",
+            fence,
+            principal,
+        )
+    return paid, envelope, item, future
+
+
+@pytest.mark.parametrize("fault", [None, "live-lease", "live-grant", "wrong-attempt", "wrong-holder", "closed-lease"])
+async def test_expired_current_delivery_does_not_close_or_change_native_authority(expired_current, fault):
+    paid, envelope, _, future = expired_current
+    async with paid.connect() as connection:
+        if fault == "live-lease":
+            await connection.execute("UPDATE harness_operation_leases SET expires_at=$1", future + timedelta(hours=1))
+        elif fault == "wrong-attempt":
+            await connection.execute("UPDATE harness_operation_leases SET attempt_id='another-attempt'")
+        elif fault == "wrong-holder":
+            await connection.execute("UPDATE harness_operation_leases SET holder='another-holder'")
+        elif fault == "closed-lease":
+            await connection.execute("UPDATE harness_operation_leases SET closed_at=clock_timestamp()")
+    if fault == "live-grant":
+        grant = paid.store._read("TENANT#tenant", "GRANT#" + envelope["message_id"] + "#1")
+        grant["expires_at"] = {"S": (future + timedelta(hours=1)).isoformat()}
+        paid.store.client.put_item(TableName=paid.store.table, Item=grant)
+
+    async def snapshot():
+        async with paid.connect() as connection:
+            return {
+                table: [dict(row) for row in await connection.fetch("SELECT * FROM " + table)]
+                for table in (
+                    "harness_operations",
+                    "harness_operation_leases",
+                    "harness_provider_retries",
+                    "harness_provider_call_intent",
+                    "harness_approval_consumption",
+                    "operation_budget_reservations",
+                )
+            }
+
+    before = await snapshot()
+    authority = paid.store.client.scan(TableName=paid.store.table)["Items"]
+    assert await owner.recovered_delivery(binding_for("superplane", ORG), envelope, paid.store) is (fault is None)
+    assert await snapshot() == before
+    assert paid.store.client.scan(TableName=paid.store.table)["Items"] == authority
+
+
+async def test_current_expired_execution_does_not_starve_its_recovery(expired_current):
+    paid, envelope, _, _ = expired_current
+    paid.sqs.send_message(QueueUrl=paid.queue, MessageBody=json.dumps(envelope))
+    dispatched = await paid.post("/dispatch", {**paid.body, "mode": "recovery"}, role="producer")
+    assert dispatched.status_code == 200, dispatched.text
+    paid.kubernetes[1].update(uid="pod-current-observer", token_uid="pod-current-observer")
+    async with paid.connect() as connection:
+        before = dict(await connection.fetchrow("SELECT * FROM harness_operation_leases"))
+    result = await paid.post("/task/acquire")
+    assert result.status_code == 200, result.text
+    assert json.loads(result.json()["body"])["message_id"] == dispatched.json()["invocation_id"]
+    journal = tasks(paid.runtime, binding_for("superplane", ORG)).read("pod-current-observer")
+    assert len(journal["discarded_acknowledgements"]) == 1
+    archived = paid.store._read("PODTASK#pod-current-observer", "DISCARDED#" + journal["discarded_acknowledgements"][0])
+    assert archived["invocation_id"] == {"S": envelope["message_id"]}
+    assert archived["sqs_http_status"] == {"N": "200"}
+    assert paid.store._read("POD#pod-current-observer", "BINDING") is None
+    async with paid.connect() as connection:
+        assert dict(await connection.fetchrow("SELECT * FROM harness_operation_leases")) == before
