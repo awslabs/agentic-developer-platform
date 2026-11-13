@@ -263,7 +263,7 @@ async def recovered_delivery(binding, envelope, store):
         if identity != expected:
             return False
         lease = await connection.fetchrow("SELECT * FROM harness_operation_leases WHERE operation_id=$1", operation_id)
-        if lease is None or lease["holder"] == invocation + "#1":
+        if lease is None:
             return False
         # A newer retry must not hide an older delivery's qualifying receipt.
         # Validate every original intent and link before selecting any ancestor;
@@ -278,6 +278,8 @@ async def recovered_delivery(binding, envelope, store):
             return False
         if identity["mode"] == "execution" and await superseded_execution_delivery(connection, binding, envelope, store, operation, lease):
             return True
+        if lease["holder"] == invocation + "#1":
+            return False
     for receipt in receipts:
         if await _recovered_receipt_delivery(binding, envelope, store, expected, receipt, lease["fence_token"]):
             return True
@@ -287,9 +289,9 @@ async def recovered_delivery(binding, envelope, store):
 async def superseded_execution_delivery(connection, binding, envelope, store, operation, lease):
     """An expired, already-bound execution cannot consume another worker.
 
-    A newer native lease fences this exact acquired attempt. This recognizes
-    only its queue redelivery; it does not settle the attempt or change its
-    grant, provider intent, budget, recovery receipt or current lease.
+    A newer lease fences the attempt, or its own lease and grant have expired.
+    This recognizes only its queue redelivery; it does not settle the attempt
+    or change its grant, provider intent, budget, receipt or current lease.
     """
     invocation = envelope["message_id"]
     principal = invocation + "#1"
@@ -301,12 +303,22 @@ async def superseded_execution_delivery(connection, binding, envelope, store, op
         operation["workspace_id"],
         principal,
     )
-    if len(claims) != 1 or not 0 < claims[0]["fence_token"] < lease["fence_token"] or lease["holder"] == principal:
+    if len(claims) != 1 or claims[0]["fence_token"] <= 0:
+        return False
+    now = datetime.now(UTC)
+    superseded = claims[0]["fence_token"] < lease["fence_token"] and lease["holder"] != principal
+    expired_current = (
+        claims[0]["fence_token"] == lease["fence_token"]
+        and lease["holder"] == lease["attempt_id"] == principal
+        and lease["closed_at"] is None
+        and lease["expires_at"] is not None
+        and lease["expires_at"] <= now
+    )
+    if not (superseded or expired_current):
         return False
     record = await run_in_threadpool(store.authority.load_execution, invocation_id=invocation, tenant_id=binding.adp_org_id)
     grant = await run_in_threadpool(store.authority.load_grant, principal=principal, tenant_id=binding.adp_org_id)
     identity = envelope["domain_operation"]
-    now = datetime.now(UTC)
     if (
         record is None
         or record.current_attempt != 1
