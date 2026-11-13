@@ -917,6 +917,37 @@ async def test_paused_reviewer_waits_and_resume_dispatches_once(cycle):
     assert len(cycle.calls) == 1
 
 
+async def test_failed_reviewer_waiting_on_flow_pause_is_visible_and_resumes_the_same_lane(cycle):
+    assert (await tick(cycle)).effects_succeeded == 1
+    failed_run = cycle.calls[-1]["message_id"]
+    raw = cycle.store._read(f"TENANT#{ORG}", f"EXEC#{failed_run}")
+    raw.update(status={"S": "completed"}, terminal_outcome={"S": "failed"})
+    cycle.store.client.put_item(TableName=cycle.store.table, Item=raw)
+    async with cycle.factory() as db:
+        flow = await db.get(OrchestrationFlow, cycle.node.flow_id)
+        flow.execution_paused = True
+        execution = await db.get(OrchestrationExecution, cycle.execution.id)
+        execution.progress_note = "Waiting for the current protected worker to finish."
+        await db.commit()
+    for _ in range(2):
+        result = await tick(cycle)
+        assert result.effects_attempted == 0 and result.errors == 0
+    execution, claim, node, actions = await state(cycle)
+    assert execution.progress_note == "Flow is paused; the next action is ready to dispatch."
+    assert execution.attempts == 1 and len(actions) == 1
+    assert claim.active_run_id == failed_run and claim.generation == 5 and node.attempts == 1
+    async with cycle.factory() as db:
+        flow = await db.get(OrchestrationFlow, cycle.node.flow_id)
+        flow.execution_paused = False
+        await db.commit()
+    assert (await tick(cycle)).effects_succeeded == 1
+    execution, claim, node, actions = await state(cycle)
+    assert len(actions) == 2 and actions[-1].detail["review_retry_of"] == failed_run
+    assert not actions[-1].detail.get("recovery_decision_id")
+    assert claim.generation == 5 and node.attempts == 1
+    assert cycle.store._read(f"TENANT#{ORG}", f"EXEC#{failed_run}")["terminal_outcome"] == {"S": "failed"}
+
+
 async def test_final_developer_attempt_still_admits_first_review(cycle):
     # Development has spent its only attempt; review has spent none.
     async with cycle.factory() as db:
