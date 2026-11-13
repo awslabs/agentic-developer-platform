@@ -37,11 +37,17 @@ not an installed-image qualification.
 3. Under the existing Installer owner lock, use
    `installation.bootstrap_observer.plan` with that response, a new 24-hex-character
    attempt ID, and the reviewed image/source qualification SHA256. Review the
-   exact Job before `apply`. It derives from the installed paused worker,
-   preserves its image, entrypoint, role, network, policy and database mounts,
+   exact Job and its temporary NetworkPolicy before `apply`. It derives from the installed paused worker,
+   preserves its image, entrypoint, role, network identity, policy and database mounts,
    mounts retained lifecycle state read-only, and adds an exact recovery-only
    selector. It has one pod, no retry and a ten-minute maximum lifetime. It
    changes neither the API nor ScaledJob, and does not join the API Service.
+   The v2 plan creates the NetworkPolicy before the Job, using the existing
+   reviewed native egress rules and a selector containing both the installation
+   and this observer's unique attempt label. Ordinary workers remain covered by
+   their preparation deny policy. No ingress is granted. Both create intents and
+   returned UIDs are recorded; neither create can be replayed after an uncertain
+   response. Old v1 plans must not be applied with this entrypoint.
    If the paused queue also contains another operation's deliveries, the native
    `expired_delivery.maintain` selection may defer at most four exact recorded
    body SHA-256 values from the same domain organization for at most 300 seconds.
@@ -64,12 +70,21 @@ not an installed-image qualification.
    workspace nor eligibility for later cleanup/retry. No attempt is added and no
    original Terraform apply or `/resume` is repeated.
 6. `observe` retains the original Job/Pod UIDs and terminal state. `teardown`
-   removes only that terminal Job with UID/resourceVersion preconditions and
-   foreground pod deletion. `verify_absence` independently proves both absent,
+   first removes the exact recorded NetworkPolicy, then removes only that terminal
+   Job, both with UID/resourceVersion preconditions, using foreground pod deletion.
+   `verify_absence` independently proves the policy, Job and pods absent,
    including after a lost deletion response; repeat absence reads, never an
    uncertain delete. Retain the native settlement and evidence. A lost create
    remains unresolved until its exact identity is independently established;
    `apply` cannot replay it. Preserve the ordinary owner-lock recovery protocol.
+   If policy creation completed but Job creation failed, `abandon_uncreated_job`
+   can remove the recorded policy only after proving the exact Job and every
+   attempt-labelled pod absent, with the original owner lock and unchanged paid
+   runtime. For a lost policy-create response it reconciles the original create
+   intent against the exact live scope and any previously captured UID, records
+   the readback UID for teardown only, and refuses drift. No Job can be started
+   from that reconciliation. None of these cleanup results
+   establishes native operation closure or authorizes a new observation request.
 
 Fresh original-source/expiry/grant cleanup qualification and the original human's
 native recovery decision remain separate gates before any later paid execution.
