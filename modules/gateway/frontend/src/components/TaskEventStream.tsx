@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { readTaskEvents, type TaskEvent } from '@/services/taskActivity';
+import { applyTaskBoardUpdate, type TaskBoardSnapshot } from '@/services/taskBoard';
+import { TaskBoard } from './TaskBoard';
 
 function terminalStatus(value?: string) {
   return value && ['completed', 'failed', 'cancelled'].includes(value) ? value : undefined;
@@ -13,42 +15,86 @@ export function TaskEventStream({ taskId, isOpen, onTerminal, presentation = 'ev
   const [status, setStatus] = useState('Connecting…');
   const [gap, setGap] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const [board, setBoard] = useState<TaskBoardSnapshot | null>(null);
+  const [boardStale, setBoardStale] = useState(false);
+  const [taskStatus, setTaskStatus] = useState<string>();
+  const currentBoard = useRef<TaskBoardSnapshot | null>(null);
   const cursor = useRef<string | undefined>(undefined);
   const sequence = useRef(0);
   const history = useRef<TaskEvent[]>([]);
   const callback = useRef(onTerminal); callback.current = onTerminal;
-  useEffect(() => { cursor.current = undefined; sequence.current = 0; history.current = []; setEvents([]); setGap(false); }, [taskId]);
+  useEffect(() => {
+    cursor.current = undefined; sequence.current = 0; history.current = []; currentBoard.current = null;
+    setEvents([]); setGap(false); setBoard(null); setBoardStale(false); setTaskStatus(undefined);
+  }, [taskId]);
   useEffect(() => {
     if (!isOpen) return;
     const controller = new AbortController();
     let terminal: string | undefined;
+    let reconnect: number | undefined;
     setStatus('Connecting…');
     void readTaskEvents(taskId, cursor.current, controller.signal, update => {
       if (controller.signal.aborted) return;
       if (update.kind === 'snapshot') {
         terminal = terminalStatus(update.status);
+        setTaskStatus(update.status);
+        currentBoard.current = update.taskBoard ?? null;
+        setBoard(currentBoard.current); setBoardStale(false);
         setStatus(terminal ? `Task ${terminal}` : `Connected; Task ${update.status ?? 'status unknown'}`);
         if (terminal) callback.current?.();
         return;
       }
       const event = update.event!;
       if (event.sequence <= sequence.current) return;
-      if ((event.sequence !== sequence.current + 1) || event.type === 'history.gap') setGap(true);
+      const missingEvents = event.sequence !== sequence.current + 1 || event.type === 'history.gap';
+      if (missingEvents) setGap(true);
       sequence.current = event.sequence; cursor.current = update.cursor;
+      if (event.type === 'board.item.updated') {
+        try {
+          currentBoard.current = applyTaskBoardUpdate(currentBoard.current, event.data);
+          setBoard(currentBoard.current);
+        } catch {
+          // The next authenticated snapshot repairs missing item updates. Do
+          // not guess the states of cards omitted from retained event history.
+          setBoardStale(true); controller.abort();
+          setAttempt(value => value + 1);
+          return;
+        }
+      }
       const next = [...history.current, event];
       let size = next.reduce((total, item) => total + JSON.stringify(item).length, 0);
       while (next.length > 128 || size > 262144) { size -= JSON.stringify(next.shift()).length; setGap(true); }
       history.current = next; setEvents(next);
+      if (missingEvents && currentBoard.current) {
+        setBoardStale(true); controller.abort(); setAttempt(value => value + 1);
+        return;
+      }
       const wasTerminal = terminal;
       terminal = terminal ?? (event.type.startsWith('task.') ? terminalStatus(event.type.slice(5)) : undefined);
+      if (terminal) setTaskStatus(terminal);
       setStatus(terminal ? `Task ${terminal}` : 'Connected');
       if (terminal && !wasTerminal) callback.current?.();
     }).then(() => {
-      if (!controller.signal.aborted && !terminal) setStatus('Stream disconnected. Reconnect to resume retained events.');
-    }).catch(() => {
-      if (!controller.signal.aborted) setStatus('Task stream unavailable. Access may have changed or retained history may have expired.');
+      if (!controller.signal.aborted && !terminal) {
+        setStatus('Reconnecting to Task updates…'); setBoardStale(true);
+        // The canonical stream deliberately closes its connection window.
+        // Reconnect with the last actual event cursor to keep the board live.
+        reconnect = window.setTimeout(() => setAttempt(value => value + 1), 1500);
+      }
+    }).catch((error: unknown) => {
+      if (!controller.signal.aborted) {
+        if (cursor.current && typeof error === 'object' && error !== null && 'status' in error && error.status === 410) {
+          // Expired retained history requires a fresh authorized snapshot; an
+          // expired cursor is never silently promoted to a newer event ID.
+          cursor.current = undefined; sequence.current = 0; history.current = [];
+          setEvents([]); setGap(true); setBoardStale(true); setAttempt(value => value + 1);
+          return;
+        }
+        setStatus('Task stream unavailable. Access may have changed or retained history may have expired.');
+        setBoardStale(true);
+      }
     });
-    return () => controller.abort();
+    return () => { controller.abort(); window.clearTimeout(reconnect); };
   }, [taskId, isOpen, attempt]);
   if (!isOpen) return null;
   return <section aria-label={presentation === 'progress' ? 'Repair Task progress' : 'Task event stream'} className="mt-4 space-y-2">
@@ -57,10 +103,11 @@ export function TaskEventStream({ taskId, isOpen, onTerminal, presentation = 'ev
       ? 'Live updates from the ADP developer Task. Repository checks and security verification are confirmed separately above.'
       : 'Retained Task events; this is not a full native agent transcript.'}</p>
     <p role="status">{status}</p>
+    {board && <TaskBoard taskId={taskId} board={board} taskStatus={taskStatus} stale={boardStale} />}
     {gap && <p role="status">Some event history is omitted from this view.</p>}
     <button type="button" className="text-blue-600 underline" onClick={() => setAttempt(value => value + 1)}>Reconnect stream</button>
     <div className="max-h-96 overflow-auto" tabIndex={0} aria-label="Task events">
-      {events.map(event => <article key={event.sequence} className="py-2">
+      {events.filter(event => event.type !== 'board.item.updated').map(event => <article key={event.sequence} className="py-2">
         {presentation === 'progress' ? <>
           <p>{typeof event.data.stage === 'string' ? event.data.stage.replace(/[_.-]/g, ' ') : event.type.replace(/[_.-]/g, ' ')} · {event.timestamp}</p>
           {typeof event.data.message === 'string' && <p className="whitespace-pre-wrap break-words">{event.data.message}</p>}

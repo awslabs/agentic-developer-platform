@@ -183,6 +183,7 @@ async def stream_events(
             status=record.status,
             high_water_cursor=record.latest_event_cursor,
             oldest_event_cursor=record.oldest_event_cursor,
+            task_board=record.task_board,
         )
     )
 

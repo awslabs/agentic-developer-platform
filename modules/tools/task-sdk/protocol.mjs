@@ -1,5 +1,5 @@
 /** Credential-free bounded Task IPC. Model/tool outcomes stay host-owned. */
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
 export const MAX_FRAME_BYTES = 65536;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -99,7 +99,25 @@ export class HostBridge {
     return this.exclusive(async () => {
       const turn_id = this.nextTurn || randomUUID();
       this.nextTurn = null;
-      const response = await this.request('model.request', turn_id, { turn_id, responses_request });
+      const transport = this.start.harness?.model_input_transport;
+      const bytes = Buffer.from(JSON.stringify(responses_request));
+      let fields = { turn_id, responses_request };
+      if (transport !== undefined) {
+        if (transport.version !== 1 || transport.max_request_bytes !== 1048576 || transport.chunk_bytes !== 32768)
+          throw new ProtocolError('invalid admitted model input transport');
+        if (bytes.length > transport.max_request_bytes) throw new ProtocolError('model logical input quota exceeded');
+        // Every v4 request uses the same digest-bound transfer, including small
+        // ones. Staging is not a model call and never consumes a turn receipt.
+        const content_sha256 = createHash('sha256').update(bytes).digest('hex');
+        for (let offset = 0, sequence = 1; offset < bytes.length; offset += transport.chunk_bytes, sequence++) {
+          if (this.controller.signal.aborted) throw new Cancelled();
+          const chunk = bytes.subarray(offset, offset + transport.chunk_bytes);
+          this.send('model.input.chunk', { turn_id, sequence, total_bytes: bytes.length, content_sha256,
+            data_base64: chunk.toString('base64'), last: offset + chunk.length === bytes.length });
+        }
+        fields = { turn_id, responses_transfer: { content_sha256, total_bytes: bytes.length } };
+      }
+      const response = await this.request('model.request', turn_id, fields);
       if (response.operation_status !== 'confirmed') throw new ProtocolError(response.operation_status === 'unknown' ? 'model_outcome_unknown' : 'model request rejected');
       if (!response.responses_response || typeof response.responses_response !== 'object') throw new ProtocolError('missing confirmed Responses content');
       return { operationStatus: 'confirmed', turnId: turn_id, response: response.responses_response };

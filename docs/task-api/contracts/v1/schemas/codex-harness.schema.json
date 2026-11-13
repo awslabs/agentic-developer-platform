@@ -164,6 +164,33 @@
       "title": "Limits",
       "type": "object"
     },
+    "ModelInputTransport": {
+      "additionalProperties": false,
+      "properties": {
+        "version": {
+          "const": 1,
+          "title": "Version",
+          "type": "integer"
+        },
+        "max_request_bytes": {
+          "const": 1048576,
+          "title": "Max Request Bytes",
+          "type": "integer"
+        },
+        "chunk_bytes": {
+          "const": 32768,
+          "title": "Chunk Bytes",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "max_request_bytes",
+        "chunk_bytes"
+      ],
+      "title": "ModelInputTransport",
+      "type": "object"
+    },
     "Policy": {
       "additionalProperties": false,
       "properties": {
@@ -313,6 +340,17 @@
   },
   "additionalProperties": false,
   "properties": {
+    "model_input_transport": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ModelInputTransport"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
     "traceparent": {
       "anyOf": [
         {

@@ -465,7 +465,8 @@ def remediation_request(args, client, path):
         identifier(patch_id)
     return {"repository_alias": context["repository_alias"], "acceptance_criteria": context["acceptance_criteria"],
             "review_constraints": context.get("review_constraints", []), "patch_artifact_ids": selected,
-            "auto_rescan": context.get("auto_rescan") is True, "delivery_mode": context.get("delivery_mode", "pull_request")}
+            "auto_rescan": context.get("auto_rescan") is True, "delivery_mode": context.get("delivery_mode", "pull_request"),
+            "task_board": True}
 
 
 def wait_for_remediation(args, client, path, *, advance, receipt=None):
@@ -527,23 +528,29 @@ def start_remediation(args, client, path):
                 "patch_artifact_ids": saved.get("patch_artifact_ids", [args.artifact_id]),
                 "review_constraints": saved.get("review_constraints", []), "auto_rescan": saved.get("auto_rescan") is True,
                 "delivery_mode": saved.get("delivery_mode", "pull_request")}
+        if saved.get("task_board_enabled") is True:
+            body["task_board"] = True
     else:
         body = remediation_request(args, client, path)
     prepared = client.request("POST", path + "/prepare", body,
                               extra_headers={"Idempotency-Key": f"continuum:{args.result_id}:{args.artifact_id}"})
     if prepared["state"] == "delivery_limit_exceeded":
         return common.envelope("failed", "service remediation " + args.verb, prepared,
-                               "Patch review retained. The selected patches exceed four 256 KiB Task artifacts; review the retained delivery limit.")
+                               "Patch review retained. The evidence exceeds the Task artifact limits; "
+                               "board repairs reserve one artifact for the plan.")
     if prepared["state"] == "awaiting_artifacts":
         artifact_ids = []
         content = prepared["patch_upload"]["patch"].encode()
         for part in prepared["patch_upload"]["parts"]:
             boundary = "adp-continuum-" + part["content_sha256"]
-            metadata = {"schema_version": "1.0", "content_type": "text/plain", "content_sha256": part["content_sha256"],
+            content_type = prepared["patch_upload"].get("content_type", "text/plain")
+            if content_type not in {"text/plain", "application/json"}:
+                raise common.CliError("Unsupported evidence artifact type.", "invalid_response", 5)
+            metadata = {"schema_version": "1.0", "content_type": content_type, "content_sha256": part["content_sha256"],
                         "content_length": part["content_length"]}
             multipart = (f'--{boundary}\r\nContent-Disposition: form-data; name="metadata"\r\n\r\n'.encode()
                 + json.dumps(metadata).encode() + f'\r\n--{boundary}\r\n'.encode()
-                + b'Content-Disposition: form-data; name="content"; filename="continuum.patch-part"\r\nContent-Type: text/plain\r\n\r\n'
+                + f'Content-Disposition: form-data; name="content"; filename="continuum.patch-part"\r\nContent-Type: {content_type}\r\n\r\n'.encode()
                 + content[part["offset"]:part["offset"] + part["content_length"]] + f'\r\n--{boundary}--\r\n'.encode())
             uploaded = client.request("POST", "/v1/task-artifacts", multipart,
                                       extra_headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
@@ -552,6 +559,27 @@ def start_remediation(args, client, path):
             artifact_ids.append(uploaded["artifact_id"])
         prepared = client.request("POST", path + "/prepare", {**body, "artifact_ids": artifact_ids},
                                   extra_headers={"Idempotency-Key": f"continuum:{args.result_id}:{args.artifact_id}"})
+    if prepared["state"] == "awaiting_board":
+        board = prepared.get("board_upload") or {}
+        content = board.get("content", "").encode()
+        digest = hashlib.sha256(content).hexdigest()
+        if not content or len(content) != board.get("content_length") or digest != board.get("content_sha256"):
+            raise common.CliError("Task board differs from the prepared plan.", "invalid_response", 5)
+        boundary = "adp-task-board-" + digest
+        metadata = {"schema_version": "1.0", "content_type": "application/json", "content_sha256": digest, "content_length": len(content)}
+        multipart = (f'--{boundary}\r\nContent-Disposition: form-data; name="metadata"\r\n\r\n'.encode()
+            + json.dumps(metadata).encode() + f'\r\n--{boundary}\r\n'.encode()
+            + b'Content-Disposition: form-data; name="content"; filename="task-board.json"\r\nContent-Type: application/json\r\n\r\n'
+            + content + f'\r\n--{boundary}--\r\n'.encode())
+        uploaded = client.request("POST", "/v1/task-artifacts", multipart,
+                                  extra_headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
+        if uploaded.get("content_sha256") != digest:
+            raise common.CliError("Task board upload digest differs.", "invalid_response", 5)
+        prepared = client.request("POST", path + "/prepare", {**body, "task_board": True,
+                                  "artifact_ids": prepared["task_request"]["artifact_ids"], "board_artifact_id": uploaded["artifact_id"]},
+                                  extra_headers={"Idempotency-Key": f"continuum:{args.result_id}:{args.artifact_id}"})
+    if prepared["state"] in {"awaiting_artifacts", "awaiting_board", "delivery_limit_exceeded"}:
+        raise common.CliError("Task inputs are not fully attached; inspect the retained repair before retrying.", "invalid_response", 5)
     if not prepared.get("task_id"):
         task = client.request("POST", "/v1/tasks", prepared["task_request"], extra_headers={"Idempotency-Key": prepared["idempotency_key"]})
         prepared = client.request("POST", path + "/verify", {"task_id": task["task_id"]})

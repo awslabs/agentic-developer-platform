@@ -41,7 +41,16 @@ TASK_CYBER_REQUEST_SHAPE = TASK_PERSONAS[TASK_CYBER_PERSONA].request_shape_sha25
 
 
 async def resolve_task_model(
-    db, *, tenant, principal, deadline, expected_policy_version, include_context=False, persona=TASK_PERSONA, responses_tools=False
+    db,
+    *,
+    tenant,
+    principal,
+    deadline,
+    expected_policy_version,
+    include_context=False,
+    persona=TASK_PERSONA,
+    responses_tools=False,
+    responses_input_transport=False,
 ):
     from src.agentauth.task_responses_contract import TASK_RESPONSES_REVISION, TASK_RESPONSES_TRANSPORT
 
@@ -59,6 +68,12 @@ async def resolve_task_model(
         if not responses:
             raise ModelPolicyError("task_model_transport_unsupported")
         revision, shape = TASK_RESPONSES_TOOLS_REVISION, TASK_RESPONSES_TOOLS_REQUEST_SHAPE
+    if responses_input_transport:
+        from src.agentauth.task_model_input import TASK_MODEL_INPUT_REQUEST_SHAPE, TASK_MODEL_INPUT_REVISION
+
+        if not responses_tools:
+            raise ModelPolicyError("task_model_transport_unsupported")
+        revision, shape = TASK_MODEL_INPUT_REVISION, TASK_MODEL_INPUT_REQUEST_SHAPE
     from src.tasks.human_authority import require_current_owner
 
     principal_kind, owner_id = await require_current_owner(db, tenant=tenant, principal=principal)

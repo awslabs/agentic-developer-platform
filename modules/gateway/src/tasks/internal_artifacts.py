@@ -9,8 +9,10 @@ import json
 import re
 
 from fastapi import APIRouter, Depends, Request
+from starlette.concurrency import run_in_threadpool
 
 from src.agentauth.routes import require_agent_transport
+from src.shared.database import get_db
 from src.tasks import errors, http
 from src.tasks.read_store import ArtifactCapacityError, SequenceFencedError, TaskStoreError
 from src.tasks.routes import get_store
@@ -20,7 +22,7 @@ router = APIRouter(prefix="/internal/v1/agent/task", tags=["task-api"], dependen
 
 @router.post("/artifact")
 @http.contract_errors
-async def artifact(request: Request):
+async def artifact(request: Request, db=Depends(get_db)):
     http.require_flag(http.FLAG_WORKER)
     from src.agentauth.task_runtime_routes import authenticate_task_attempt
 
@@ -36,12 +38,17 @@ async def artifact(request: Request):
         raise errors.invalid_request("Artifact request must be JSON.") from None
     if not isinstance(body, dict):
         raise errors.invalid_request("Artifact request must be an object.")
-    read = body.get("operation") == "read"
+    from src.tasks.internal_board import OPERATIONS, required_fields
+
+    operation = body.get("operation")
+    read = operation == "read"
     required = (
         {"schema_version", "operation", "run", "artifact_id"}
         if read
         else {"schema_version", "run", "content_type", "content_sha256", "content_base64"}
     )
+    if isinstance(operation, str) and operation in OPERATIONS:
+        required = required_fields(operation)
     if set(body) != required or body.get("schema_version") != "1.0":
         raise errors.invalid_request("Artifact request does not match the contract.")
     binding = {"task_id": attempt.task_id, "invocation_id": attempt.invocation_id, "generation": attempt.generation}
@@ -50,6 +57,21 @@ async def artifact(request: Request):
         raise errors.state_conflict("Artifact request does not match the verified run.")
     store = get_store()
     try:
+        if isinstance(operation, str) and operation in OPERATIONS:
+            from src.agentauth.task_service_policy import TaskServicePolicyStore
+            from src.agentauth.task_tool_routes import authorize_tool
+            from src.tasks.human_authority import require_current_owner
+            from src.tasks.internal_board import execute
+
+            policies = TaskServicePolicyStore(table_name=store.repository.authority_table_name, client=store.repository._client)
+            await require_current_owner(db, tenant=attempt.tenant, principal=attempt.canonical_principal)
+            await run_in_threadpool(authorize_tool, store.repository, policies, attempt, OPERATIONS[operation])
+            result = await run_in_threadpool(execute, store, attempt, body)
+            if await authenticate_task_attempt(request) != attempt:
+                raise errors.state_conflict("Task artifact identity changed.")
+            await require_current_owner(db, tenant=attempt.tenant, principal=attempt.canonical_principal)
+            await run_in_threadpool(authorize_tool, store.repository, policies, attempt, OPERATIONS[operation])
+            return http.ok(result, status=200)
         if read:
             if not isinstance(body["artifact_id"], str) or not re.fullmatch(
                 r"art_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", body["artifact_id"]

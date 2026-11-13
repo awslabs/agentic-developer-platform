@@ -75,7 +75,12 @@ def authorize_tool(repo, policies, identity, tool, *, cleanup=False, env=None):
             or task["persona"] not in policy.get("allowed_personas", [])
         ):
             raise HTTPException(403, "Task tool policy refused")
-        if tool not in frozen or tool not in policy.get("allowed_tools", []) or tool not in persona_tools(task["persona"], env):
+        from src.tasks.board_tools import admitted_board_tools
+
+        intrinsic = admitted_board_tools(task)
+        if tool not in frozen or (
+            tool not in intrinsic and (tool not in policy.get("allowed_tools", []) or tool not in persona_tools(task["persona"], env))
+        ):
             raise HTTPException(403, "Task tool permission refused")
         if tool.startswith("l5."):
             from src.internal.tools_l5 import available_l5_catalogue

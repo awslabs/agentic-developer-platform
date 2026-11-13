@@ -21,7 +21,7 @@ from l5_services.continuum_review_context import encoded, review_constraints, re
 
 def public_receipt(receipt):
     """Keep internal configuration/CAS journal details off the client boundary."""
-    return deepcopy({key: value for key, value in receipt.items() if key not in {"rescan_workflow", "merge_workflow"}})
+    return deepcopy({key: value for key, value in receipt.items() if key not in {"rescan_workflow", "merge_workflow", "task_board_request_sha256"}})
 
 
 async def selection(store, result_id, artifact_id):
@@ -55,12 +55,13 @@ async def product_preferences(store, run):
 
 async def prepare(store, result_id, artifact_id, body):
     result, run, artifact = await selection(store, result_id, artifact_id)
-    if (set(body) - {"repository_alias", "acceptance_criteria", "artifact_ids", "patch_artifact_ids", "review_constraints", "auto_rescan", "delivery_mode"}
+    if (set(body) - {"repository_alias", "acceptance_criteria", "artifact_ids", "patch_artifact_ids", "review_constraints", "auto_rescan", "delivery_mode", "task_board", "board_artifact_id"}
             or not {"repository_alias", "acceptance_criteria"}.issubset(body)
             or not isinstance(body["repository_alias"], str) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", body["repository_alias"])
             or not isinstance(body["acceptance_criteria"], list) or not 1 <= len(body["acceptance_criteria"]) <= 10
             or any(not isinstance(item, str) or not 1 <= len(item.strip()) <= 1000 for item in body["acceptance_criteria"])
             or "auto_rescan" in body and type(body["auto_rescan"]) is not bool
+            or "task_board" in body and type(body["task_board"]) is not bool
             or "delivery_mode" in body and body["delivery_mode"] not in ("pull_request", "auto_merge")):
         raise HTTPException(422, detail={"code": "validation_error"})
     constraints = review_constraints(body)
@@ -71,6 +72,11 @@ async def prepare(store, result_id, artifact_id, body):
         raise HTTPException(422, detail={"code": "remediation_patch_selection_invalid"})
     key = (run.tenant_id, result_id, artifact_id)
     prior = await store.session.get(SecurityRemediation, key, with_for_update=True, populate_existing=True)
+    board_mode = body.get("task_board", prior.receipt.get("task_board_enabled", False) if prior else False)
+    if prior and board_mode != prior.receipt.get("task_board_enabled", False):
+        raise HTTPException(409, detail={"code": "remediation_already_prepared"})
+    if not board_mode and "board_artifact_id" in body:
+        raise HTTPException(422, detail={"code": "remediation_artifacts_invalid"})
     legacy = (prior is not None and "review_context_sha256" not in
               prior.receipt["task_request"]["inputs"]["continuum_remediation"])
     if legacy and constraints:
@@ -139,6 +145,10 @@ async def prepare(store, result_id, artifact_id, body):
             "idempotent retries, immutable source lineage and fresh authority checks. Report incompatible proposals instead of "
             "weakening the enrolled validation or silently dropping findings."
         )
+    if board_mode:
+        from l5_services.continuum_task_board import prepare_board
+        return await prepare_board(store, run, result_id, artifact_id, body, prior, request, patches, context, constraints,
+                                   preferences_reader=product_preferences, public=public_receipt)
     patch_upload = None
     state = "reviewed"
     if len(json.dumps(request).encode()) > 30000:
@@ -245,7 +255,7 @@ async def inspect(store, result_id, artifact_id, *, task_id=None, candidate_resu
     if task_id is None and (refresh or candidate_result_id or candidate_run_id):
         task_id = receipt.get("task_id")
     if task_id is not None:
-        if receipt["state"] in {"awaiting_artifacts", "delivery_limit_exceeded"}:
+        if receipt["state"] in {"awaiting_artifacts", "awaiting_board", "delivery_limit_exceeded"}:
             raise HTTPException(409, detail={"code": "remediation_artifacts_required"})
         if not re.fullmatch(r"tsk_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", task_id) or receipt.get("task_id", task_id) != task_id:
             raise HTTPException(409, detail={"code": "remediation_task_changed"})

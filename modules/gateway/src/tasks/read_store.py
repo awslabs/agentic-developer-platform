@@ -85,6 +85,7 @@ class TaskRecord:
     external_reference: str | None = None
     product_id: str | None = None
     project_id: str | None = None
+    task_board: dict | None = None
     result: dict | None = None
     error: dict | None = None
     input_request: dict | None = None

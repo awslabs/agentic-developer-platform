@@ -40437,6 +40437,14 @@
                 "pull_request",
                 "auto_merge"
               ]
+            },
+            "task_board": {
+              "type": "boolean"
+            },
+            "board_artifact_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
             }
           },
           "required": [
@@ -40478,6 +40486,7 @@
               "enum": [
                 "reviewed",
                 "awaiting_artifacts",
+                "awaiting_board",
                 "delivery_limit_exceeded",
                 "task_pending",
                 "pr_ready_unverified",
@@ -40493,6 +40502,21 @@
             },
             "patch_upload": {
               "type": "object"
+            },
+            "task_board_enabled": {
+              "type": "boolean"
+            },
+            "board_upload": {
+              "type": "object"
+            },
+            "evidence_artifact_ids": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 255
+              },
+              "maxItems": 3
             },
             "idempotency_key": {
               "type": "string",
@@ -41364,6 +41388,7 @@
               "enum": [
                 "reviewed",
                 "awaiting_artifacts",
+                "awaiting_board",
                 "delivery_limit_exceeded",
                 "task_pending",
                 "pr_ready_unverified",
@@ -41379,6 +41404,21 @@
             },
             "patch_upload": {
               "type": "object"
+            },
+            "task_board_enabled": {
+              "type": "boolean"
+            },
+            "board_upload": {
+              "type": "object"
+            },
+            "evidence_artifact_ids": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 255
+              },
+              "maxItems": 3
             },
             "idempotency_key": {
               "type": "string",
@@ -42029,6 +42069,7 @@
               "enum": [
                 "reviewed",
                 "awaiting_artifacts",
+                "awaiting_board",
                 "delivery_limit_exceeded",
                 "task_pending",
                 "pr_ready_unverified",
@@ -42044,6 +42085,21 @@
             },
             "patch_upload": {
               "type": "object"
+            },
+            "task_board_enabled": {
+              "type": "boolean"
+            },
+            "board_upload": {
+              "type": "object"
+            },
+            "evidence_artifact_ids": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 255
+              },
+              "maxItems": 3
             },
             "idempotency_key": {
               "type": "string",
@@ -42694,6 +42750,7 @@
               "enum": [
                 "reviewed",
                 "awaiting_artifacts",
+                "awaiting_board",
                 "delivery_limit_exceeded",
                 "task_pending",
                 "pr_ready_unverified",
@@ -42709,6 +42766,21 @@
             },
             "patch_upload": {
               "type": "object"
+            },
+            "task_board_enabled": {
+              "type": "boolean"
+            },
+            "board_upload": {
+              "type": "object"
+            },
+            "evidence_artifact_ids": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 255
+              },
+              "maxItems": 3
             },
             "idempotency_key": {
               "type": "string",
@@ -43359,6 +43431,7 @@
               "enum": [
                 "reviewed",
                 "awaiting_artifacts",
+                "awaiting_board",
                 "delivery_limit_exceeded",
                 "task_pending",
                 "pr_ready_unverified",
@@ -43374,6 +43447,21 @@
             },
             "patch_upload": {
               "type": "object"
+            },
+            "task_board_enabled": {
+              "type": "boolean"
+            },
+            "board_upload": {
+              "type": "object"
+            },
+            "evidence_artifact_ids": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 255
+              },
+              "maxItems": 3
             },
             "idempotency_key": {
               "type": "string",
@@ -44041,6 +44129,7 @@
               "enum": [
                 "reviewed",
                 "awaiting_artifacts",
+                "awaiting_board",
                 "delivery_limit_exceeded",
                 "task_pending",
                 "pr_ready_unverified",
@@ -44056,6 +44145,21 @@
             },
             "patch_upload": {
               "type": "object"
+            },
+            "task_board_enabled": {
+              "type": "boolean"
+            },
+            "board_upload": {
+              "type": "object"
+            },
+            "evidence_artifact_ids": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 255
+              },
+              "maxItems": 3
             },
             "idempotency_key": {
               "type": "string",

@@ -1,5 +1,6 @@
 import { runTaskProbe } from './task-runner';
 import profiles from './task-profiles.json';
+import { taskInputProfile } from './task-input-profile';
 
 function fixture(persona: keyof typeof profiles = 'agent-task-investigator') {
   const profile = profiles[persona];
@@ -111,4 +112,30 @@ it.each([undefined, 202, 500])('rejects unconfirmed HTTP status %s despite valid
   await runTaskProbe('agent-task-investigator', gateway, call);
   expect(call).toHaveBeenCalledTimes(1);
   expect(gateway.complete.mock.calls[0][2].outcome).toBe('error');
+});
+
+
+it('qualifies the pinned v4 large-input profile only on the explicit selector', async () => {
+  const { claim, gateway } = fixture('agent-task-gpt-developer');
+  Object.assign(claim, { harness_contract_revision: taskInputProfile.revision,
+    task_probe_json: taskInputProfile.body, expected_request_shape_sha256: taskInputProfile.digest });
+  const response = { object: 'response', id: 'resp_fixture', status: 'completed', output: [
+    { type: 'function_call', namespace: 'mcp__adp', name: 'task_probe', call_id: 'call_fixture', arguments: '{"value":"OK"}' },
+  ] };
+  const call = jest.fn().mockResolvedValue({ status: 200, requestId: 'v4-provider-receipt', body: Buffer.from(JSON.stringify(response)) });
+  await runTaskProbe('agent-task-gpt-developer', gateway, call, 'chunked-v1');
+  expect(gateway.claim).toHaveBeenCalledWith('scheduled', 'agent-task-gpt-developer', undefined, 'chunked-v1');
+  expect(call).toHaveBeenCalledTimes(1);
+  expect(Buffer.byteLength(call.mock.calls[0][1])).toBeGreaterThan(65536);
+  expect(call.mock.calls[0][1]).toBe(taskInputProfile.body);
+  expect(gateway.complete.mock.calls[0][2]).toMatchObject({ outcome: 'proven', provider_request_id: 'v4-provider-receipt' });
+});
+
+it('cannot reuse old v3 evidence or enable v4 on non-Codex Tasks', async () => {
+  const { gateway } = fixture('agent-task-gpt-developer');
+  const call = jest.fn();
+  await expect(runTaskProbe('agent-task-gpt-developer', gateway, call, 'chunked-v1')).rejects.toThrow('local bounded profile');
+  expect(gateway.start).not.toHaveBeenCalled();
+  await expect(runTaskProbe('agent-task-investigator', gateway, call, 'chunked-v1')).rejects.toThrow('Codex Task persona');
+  expect(call).not.toHaveBeenCalled();
 });

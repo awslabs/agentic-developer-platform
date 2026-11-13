@@ -201,6 +201,7 @@ class DynamoTaskReadStore:
                 external_reference=row.get("input_payload", {}).get("external_reference"),
                 product_id=row.get("product_id"),
                 project_id=row.get("project_id"),
+                task_board=_json(row.get("task_board")),
                 result=_json(row.get("result")),
                 error=_json(row.get("error")),
                 input_request=_json(row.get("input_request")),

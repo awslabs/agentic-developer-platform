@@ -213,7 +213,7 @@ class TaskModel:
         self.repository.resolve_work(task["dispatch_id"], expected_kind="dispatch")
         return task
 
-    def _claim(self, *, identity, turn_id, digest, model_id, max_turns=None, tool_history=None):
+    def _claim(self, *, identity, turn_id, digest, model_id, max_turns=None, tool_history=None, input_transport=None):
         task = self._current(identity)
         if tool_history is not None:
             from src.agentauth.task_service_policy import TaskServicePolicyStore
@@ -241,6 +241,7 @@ class TaskModel:
             "operation_status": "pending",
             "handoff": "not_started",
             "request_digest": digest,
+            **({"model_input_transport": input_transport} if input_transport is not None else {}),
             "model_id": model_id,
             "claimed_at": self.clock().strftime("%Y-%m-%dT%H:%M:%SZ"),
             "automatic_replay_permitted": False,
@@ -384,29 +385,51 @@ class TaskModel:
                     raise
         raise TaskStoreError("model receipt persistence unavailable")
 
-    async def execute(self, *, identity, turn_id, request_digest, request, sdk_request=False, responses_request=False):
+    async def execute(self, *, identity, turn_id, request_digest, request, sdk_request=False, responses_request=False, input_transport=None):
         if sdk_request and responses_request:
             raise TaskStoreError("ambiguous model transport")
         if responses_request:
+            from src.agentauth.task_model_input import TaskBoardResponsesRequest
             from src.agentauth.task_responses_contract import TaskResponsesRequest
             from src.agentauth.task_responses_tools_contract import TaskToolsResponsesRequest
 
-            (TaskToolsResponsesRequest if "tools" in request else TaskResponsesRequest).model_validate(request)
+            contract = (
+                TaskBoardResponsesRequest
+                if input_transport is not None
+                else TaskToolsResponsesRequest
+                if "tools" in request
+                else TaskResponsesRequest
+            )
+            contract.model_validate(request)
         if payload_digest(request) != request_digest:
             raise TaskStoreError("model request digest mismatch")
         task = await run_in_threadpool(self._current, identity)
         if sdk_request and task["persona"] not in {"agent-task-cyber", "agent-task-claude-developer", "agent-task-codex-developer"}:
             raise TaskStoreError("SDK model request requires an SDK Task persona")
-        if len(json.dumps(request, ensure_ascii=False).encode()) > 65536:
+        import rfc8785
+
+        from src.agentauth.task_model_input import TASK_MODEL_INPUT_MAX_BYTES, TASK_MODEL_INPUT_POLICY, TASK_MODEL_INPUT_REQUEST_SHAPE
+
+        grant = await run_in_threadpool(
+            self.repository._get_authority, "TENANT#" + identity.tenant, f"TASK_RUN#{identity.invocation_id}#GEN#{identity.generation:010d}"
+        )
+        extended = grant["model_binding"].get("request_shape_version") == TASK_MODEL_INPUT_REQUEST_SHAPE
+        if extended:
+            canonical = rfc8785.dumps(request)
+            if (
+                not responses_request
+                or grant.get("harness", {}).get("model_input_transport") != TASK_MODEL_INPUT_POLICY
+                or input_transport != {"version": 1, "byte_length": len(canonical), "content_sha256": request_digest}
+                or len(canonical) > TASK_MODEL_INPUT_MAX_BYTES
+            ):
+                raise TaskStoreError("model input transport binding or quota differs")
+        elif input_transport is not None or len(json.dumps(request, ensure_ascii=False).encode()) > 65536:
             raise TaskStoreError("model request exceeds task frame bound")
         existing = await run_in_threadpool(self._read, identity.task_id, turn_id)
         if existing:
             if existing["request_digest"] != request_digest:
                 raise TaskStoreError("model turn already has another request")
             return self.receipt(existing)
-        grant = await run_in_threadpool(
-            self.repository._get_authority, "TENANT#" + identity.tenant, f"TASK_RUN#{identity.invocation_id}#GEN#{identity.generation:010d}"
-        )
         transport = "openai_responses" if responses_request else "anthropic_messages"
         if grant["model_binding"].get("transport") != transport:
             raise TaskStoreError("task model transport does not match grant")
@@ -465,6 +488,7 @@ class TaskModel:
             include_context=True,
             persona=task["persona"],
             **({"responses_tools": True} if tool_profile else {}),
+            **({"responses_input_transport": True} if extended else {}),
         )
         # Admission records the then-current pricing evidence. A validated
         # pricing refresh may reach gateway processes between admission and a
@@ -482,6 +506,10 @@ class TaskModel:
             or binding != expected_binding
         ):
             raise TaskStoreError("task model binding changed")
+        if extended:
+            from src.agentauth.task_model_input import require_context_capacity
+
+            require_context_capacity(binding["model_id"], request)
         operation, owned = await run_in_threadpool(
             self._claim,
             identity=identity,
@@ -490,6 +518,7 @@ class TaskModel:
             model_id=binding["model_id"],
             max_turns=max_persona_turns,
             tool_history=tool_history,
+            **({"input_transport": input_transport} if input_transport is not None else {}),
         )
         if not owned:
             return self.receipt(operation)

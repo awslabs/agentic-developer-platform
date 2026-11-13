@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 /** Embedded Task lifecycle. Stdout is bounded IPC; no child-owned credentials. */
+import { createHash } from 'node:crypto';
 import { ArtifactTransfers } from './task-contracts/artifact-transfer.js';
 import { parseHostFrame, assertInvestigatorReport } from './task-contracts/protocol.js';
 import { HostBridge, decode, encode, MAX_FRAME_BYTES } from './task-sdk/protocol.mjs';
@@ -29,7 +30,7 @@ function finish(error, report) {
 }
 
 async function run() {
-  const { snapshot, policy, tools, repository } = taskHarness(start);
+  const { snapshot, policy, tools, repository, modelInputTransport } = taskHarness(start);
   policy.deadlineMs = Math.min(policy.deadlineMs, Date.now() + Math.min(policy.limits.maxDurationMs, JSON.parse(snapshot.definition).limits.maxDurationMs));
   bridge.progress('Validated the task and persona bindings.', 'evidence_inventory');
   const amendments = [];
@@ -38,12 +39,15 @@ async function run() {
   let clarifications = 0;
   let operations = 0;
   let analysisStarted = false;
-  const maxOperations = Math.min(start.limits.max_turns, policy.limits.maxTurns, JSON.parse(snapshot.definition).limits.maxTurns);
-  const taskTools = tools.length ? new TaskTools(tools, bridge, maxOperations, repository?.capabilities ?? []) : undefined;
+  const definition = JSON.parse(snapshot.definition);
+  const personaTurns = modelInputTransport ? (definition.taskBoardMaxTurns ?? definition.limits.maxTurns) : definition.limits.maxTurns;
+  const maxOperations = Math.min(start.limits.max_turns, policy.limits.maxTurns, personaTurns);
+  const taskTools = tools.length ? new TaskTools(tools, bridge, maxOperations, repository?.capabilities ?? [], modelInputTransport ? 256 : 64) : undefined;
   let repair = false;
   let previous;
   let reportFailure;
-  const input = { instructions: start.instructions, inputs: start.inputs ?? {}, acceptance_criteria: start.acceptance_criteria ?? [], artifacts: start.artifacts ?? [] };
+  const input = { instructions: start.instructions, inputs: start.inputs ?? {}, acceptance_criteria: start.acceptance_criteria ?? [], artifacts: modelInputTransport ? (start.artifacts ?? []).map(({ content, ...artifact }) => ({ ...artifact, byte_length: Buffer.byteLength(content), content_sha256: createHash("sha256").update(content).digest("hex") })) : start.artifacts ?? [],
+    ...(modelInputTransport ? { work_plan: "Begin by reading the admitted Task board through task_board.read. Follow its acceptance criteria and dependencies. Retrieve referenced evidence through task_artifacts.read and continue until next_offset is null; a digest or excerpt is not proof of review. Keep each work item current through task_board.update with observed evidence; batch related items in one atomic update. Group related items when changes overlap. Report blocked items honestly; only the host verifies overall completion. The complete evidence remains attached; never silently omit criteria or patch tails." } : {}) };
   const outputContract = {
     instruction: 'Return only one JSON object, without Markdown fences or extra fields. Report only observed results; address unmet requirements in uncertainties. Each finding.evidence_refs is an array of ref STRINGS. Top-level evidence_refs is an array of exact objects from the supplied evidence list. Do not invent provenance or use URLs as ref IDs. Confidence, if included, must be low, medium or high, never numeric.',
     shape: { summary: 'nonempty string, at most 4000 characters', findings: [{ statement: 'nonempty string, at most 2000 characters', evidence_refs: ['existing ref string'], confidence: 'high' }], uncertainties: ['nonempty string, at most 1000 characters'], recommendations: ['nonempty string, at most 1000 characters'], evidence_refs: [{ ref: 'instructions', source: 'instructions' }] },
@@ -58,6 +62,7 @@ async function run() {
       runId: start.invocation_id, snapshot, policy, source: { kind: 'task-api', taskId: start.task_id, generation: start.generation },
       prompt: JSON.stringify({ task: input, amendments, evidence_refs: [...bridge.evidence.values()], output_contract: planner ? planningContract(planner) : outputContract, previous_artifact: previousArtifact,
         ...(repair ? { correction: planner ? reportFailure : 'Previous output failed the report schema or cited unsupported evidence. Produce a corrected grounded report. Use the current evidence list and exact report shape.', failure_code: reportFailure, previous_output: previous } : {}) }),
+      modelInputTransport,
       maxOutputTokens: start.limits.max_output_tokens_per_turn, maxResponseBytes: 48000, signal: bridge.controller.signal,
     }, {
       ...(toolSession ? { toolBroker: toolSession.toolBroker } : {}),
@@ -133,7 +138,7 @@ if (!process.argv.includes('--embedded') || process.env.ADP_TASK_NETWORK !== 'ho
         else if (value.type === 'start') {
           if (start) throw new Error('repeated start');
           const { harness, model_binding, persona, deadline_at, repository, ...task } = value;
-          start = { ...transfers.start(parseHostFrame(JSON.stringify(task), 32)), harness, model_binding, persona, deadline_at, repository };
+          start = { ...transfers.start(parseHostFrame(JSON.stringify(task), harness?.model_input_transport ? 100 : 32)), harness, model_binding, persona, deadline_at, repository };
           taskHarness(start);
           bridge = new HostBridge(start, write, { allowSteering: true, traceContext: activeTraceparent });
           bridge.send('ready', { capabilities: ['input', 'cancel'] });

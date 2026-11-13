@@ -844,7 +844,8 @@ def schemas():
         "patch_artifact_ids": {**array(text(255), 20), "minItems": 1, "uniqueItems": True},
         "review_constraints": array({**text(2000), "pattern": r"\S"}, 20),
         "auto_rescan": {"type": "boolean"}, "delivery_mode": enum("pull_request", "auto_merge"),
-    }, optional=("artifact_ids", "patch_artifact_ids", "review_constraints", "auto_rescan", "delivery_mode"))
+        "task_board": {"type": "boolean"}, "board_artifact_id": text(255),
+    }, optional=("artifact_ids", "patch_artifact_ids", "review_constraints", "auto_rescan", "delivery_mode", "task_board", "board_artifact_id"))
     definitions["ContinuumVerificationInput"] = obj({"task_id": text(255), "candidate_result_id": ref("Id"), "candidate_run_id": ref("Id")},
                                                        optional=("task_id", "candidate_result_id", "candidate_run_id"))
     definitions["ContinuumMergeReceipt"] = obj({
@@ -860,8 +861,9 @@ def schemas():
         "else": {"not": {"required": ["merge_commit"]}},
     }]
     definitions["ContinuumRemediationReceipt"] = obj({
-        "state": enum("reviewed", "awaiting_artifacts", "delivery_limit_exceeded", "task_pending", "pr_ready_unverified", "awaiting_rescan", "rescan_preparing", "rescan_pending", "verified_in_revision", "findings_remain"),
-        "task_request": {"type": "object"}, "patch_upload": {"type": "object"}, "idempotency_key": text(255), "fixed": {"type": "boolean"},
+        "state": enum("reviewed", "awaiting_artifacts", "awaiting_board", "delivery_limit_exceeded", "task_pending", "pr_ready_unverified", "awaiting_rescan", "rescan_preparing", "rescan_pending", "verified_in_revision", "findings_remain"),
+        "task_request": {"type": "object"}, "patch_upload": {"type": "object"},
+        "task_board_enabled": {"type": "boolean"}, "board_upload": {"type": "object"}, "evidence_artifact_ids": array(text(255), 3), "idempotency_key": text(255), "fixed": {"type": "boolean"},
         "task_id": text(255), "task_observation": {"type": "object"}, "candidate_result_id": ref("Id"),
         "verified_revision": {"oneOf": [ref("Revision"), {"type": "null"}]}, "rescan_native_ref": ref("RecordRef"),
         "deployment_verified": {"const": False}, "merge_verified": {"type": "boolean"},
@@ -871,7 +873,7 @@ def schemas():
         "delivery_mode": enum("pull_request", "auto_merge"), "merge": ref("ContinuumMergeReceipt"),
         "candidate_run_id": ref("Id"), "candidate_run_state": text(64),
         "rescan_plan": ref("ContinuumRemediationRescanPlan"), "rescan_readiness": ref("ContinuumRemediationReadiness"),
-    }, optional=("task_id", "patch_upload", "task_observation", "candidate_result_id", "verified_revision", "rescan_native_ref", "deployment_verified", "merge_verified", "patch_artifact_ids", "review_constraints", "auto_rescan", "publication", "candidate_run_id", "candidate_run_state", "rescan_plan", "rescan_readiness", "delivery_mode", "merge"))
+    }, optional=("task_id", "patch_upload", "task_board_enabled", "board_upload", "evidence_artifact_ids", "task_observation", "candidate_result_id", "verified_revision", "rescan_native_ref", "deployment_verified", "merge_verified", "patch_artifact_ids", "review_constraints", "auto_rescan", "publication", "candidate_run_id", "candidate_run_state", "rescan_plan", "rescan_readiness", "delivery_mode", "merge"))
     definitions["ContinuumRemediationReceipt"]["allOf"] = [{
         "if": {"required": ["merge"]},
         "then": {"required": ["delivery_mode", "publication", "task_id"],
