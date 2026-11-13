@@ -66,6 +66,7 @@ async def test_flow_separates_recorded_cost_from_held_exposure_without_writes(di
     assert result.balance.model_dump() == dict(
         limit_usd=Decimal(2000),
         spent_usd=Decimal(40),
+        estimated_spend_usd=Decimal(0),
         reserved_usd=Decimal("30.25"),
         remaining_usd=Decimal("1929.75"),
         request_reserved_usd=Decimal("30.25"),
@@ -129,6 +130,7 @@ async def test_run_balances_use_current_tighter_tenant_limit_and_preserve_expire
     assert result.runs[0].balance.model_dump() == dict(
         limit_usd=Decimal(60),
         spent_usd=Decimal(40),
+        estimated_spend_usd=Decimal(0),
         reserved_usd=Decimal(5),
         remaining_usd=Decimal(15),
         request_reserved_usd=None,

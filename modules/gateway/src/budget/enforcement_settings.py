@@ -40,6 +40,9 @@ class BudgetAccountingGap(Base):
     request_id: Mapped[str] = mapped_column(String(255), primary_key=True)
     scope_key: Mapped[str] = mapped_column(String(512), nullable=False, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    # Verified receipts, a retained full bound, or an explicit audited human
+    # write-off estimate may resolve a gap. Existing rows stay unresolved across the migration.
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 def flow_key(org_id: str, flow_id: str) -> str:
@@ -74,7 +77,13 @@ async def read_enforcement(session, *, org_id: str | None = None, flow_id: str |
     # binding; it has no accumulator behind it and stays an audit record. Gating on
     # it blocked every request on the deployment the moment one unbound chat turn was
     # cancelled by a pod restart, with no code path that ever cleared the row.
-    gap = await session.scalar(select(BudgetAccountingGap.request_id).where(BudgetAccountingGap.scope_key == key).limit(1)) if key else None
+    gap = (
+        await session.scalar(
+            select(BudgetAccountingGap.request_id).where(BudgetAccountingGap.scope_key == key, BudgetAccountingGap.resolved_at.is_(None)).limit(1)
+        )
+        if key
+        else None
+    )
     return EnforcementPosture(
         global_enabled=global_row.enabled if global_row else environment_default(),
         flow_enabled=flow_row.enabled if flow_row else None,
