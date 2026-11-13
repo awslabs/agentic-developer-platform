@@ -169,7 +169,8 @@ async def successor(settled_bootstrap):
     assert current["generation"] == row["generation"]
     image = "qualified@sha256:" + (
         "91ab77776b8604a946e26b2ca541d3106538dbe83a1991b9839e0d17a1603598"
-        if first_components else "c1c26cc85a737b818b7d2b70483de8650483d0aa6edc18be1a80728c6f5e9a6c"
+        if first_components
+        else "c1c26cc85a737b818b7d2b70483de8650483d0aa6edc18be1a80728c6f5e9a6c"
     )
     source = qualified_source(image)
     value = {
@@ -227,9 +228,13 @@ async def test_first_reader_roster_preserves_acquisition_and_reopens_once(succes
     async with paid.connect() as connection:
         args = dict(
             principal=ResolvedPrincipal(operation["org_id"], operation["workspace_id"], operation["requester"], frozenset({"workspace:provision"})),
-            operation_id=operation["operation_id"], expected_version=operation["version"],
-            reauthorization_id="first-reader-roster-decision", recovery_scope="unstarted-bootstrap",
-            settled_bootstrap=True, authorize=authorize, prove_not_started=prove,
+            operation_id=operation["operation_id"],
+            expected_version=operation["version"],
+            reauthorization_id="first-reader-roster-decision",
+            recovery_scope="unstarted-bootstrap",
+            settled_bootstrap=True,
+            authorize=authorize,
+            prove_not_started=prove,
         )
         result = await recover_uncredentialed(connection, **args)
         assert await recover_uncredentialed(connection, **args) == result
