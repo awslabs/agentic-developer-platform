@@ -15,6 +15,7 @@ from redis.exceptions import RedisError
 from starlette.concurrency import run_in_threadpool
 
 from src.agentauth.task_budget import TaskBudgetError, _restore_target, task_budget
+from src.tasks.artifact_retention import validate_retention_marker
 from src.tasks.records import payload_digest, task_ops_partition, task_partition
 from src.tasks.store import TaskStoreError, _deserialize, _serialize
 
@@ -44,18 +45,13 @@ def _read(repository, task_id, tenant, principal, validation_table):
         return blocked("task_recovery_unconfirmed", "The owned Task recovery record is unavailable.")
     if task.get("state") != "failed":
         return blocked("task_not_failed", "Only a failed repair can create a linked successor.")
-    retention = task.get("artifact_retention")
-    if "artifact_retention" in task and (
-        not isinstance(retention, dict)
-        or retention.get("schema_version") != 1
-        or isinstance(retention.get("schema_version"), bool)
-        or retention.get("status") != "complete"
-        or not isinstance(retention.get("inventory"), list)
-        or retention.get("inventory_digest") != payload_digest(retention["inventory"])
-        or retention.get("next_index") != len(retention["inventory"])
-        or isinstance(retention.get("next_index"), bool)
-    ):
-        return blocked("task_artifact_retention_unconfirmed", "Native terminal artifact retention has not completed.")
+    if "artifact_retention" in task:
+        try:
+            retained = validate_retention_marker(task)["status"] == "complete"
+        except TaskStoreError:
+            retained = False
+        if not retained:
+            return blocked("task_artifact_retention_unconfirmed", "Native terminal artifact retention has not completed.")
     stop = task.get("stop_evidence") or {}
     stopped = (task.get("child_exit") or {}).get("confirmed") is True or (
         task.get("server_workload_terminated") is True and stop.get("workload_terminated") is True

@@ -1,6 +1,7 @@
 """Retry eligibility reads real native inventories and never manufactures cleanup."""
 
 from copy import deepcopy
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -244,14 +245,27 @@ async def test_linked_retry_requires_completed_native_artifact_retention(state, 
     state.budget.verify_settlement.assert_not_called()
 
 
-async def test_completed_retention_is_eligible_but_ledger_read_race_is_not(state):
+def complete_retention(state, inventory):
+    terminal = datetime(2026, 11, 13, tzinfo=UTC)
+    state.task.update(
+        terminal_at=terminal.isoformat(),
+        content_expires_at=int((terminal + timedelta(days=30)).timestamp()),
+        result_artifact_ids=[entry["artifact_id"] for entry in inventory],
+    )
     state.task["artifact_retention"] = {
         "schema_version": 1,
         "status": "complete",
-        "inventory": [],
-        "inventory_digest": payload_digest([]),
-        "next_index": 0,
+        "inventory": inventory,
+        "inventory_digest": payload_digest(inventory),
+        "next_index": len(inventory),
+        "terminal_at": state.task["terminal_at"],
+        "content_expires_at": state.task["content_expires_at"],
+        "tombstone_expires_at": int((terminal + timedelta(days=90)).timestamp()),
     }
+
+
+async def test_completed_retention_is_eligible_but_ledger_read_race_is_not(state):
+    complete_retention(state, [])
     assert (await inspect(state))["allowed"] is True
 
     async def changed(*_):
@@ -262,15 +276,20 @@ async def test_completed_retention_is_eligible_but_ledger_read_race_is_not(state
     assert result["allowed"] is False and result["blocker"]["code"] == "task_recovery_changed"
 
 
-@pytest.mark.parametrize("change", [{"inventory_digest": "forged"}, {"next_index": 0}, {"next_index": True}, {"inventory": None}])
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"inventory_digest": "forged"},
+        {"next_index": 0},
+        {"next_index": True},
+        {"inventory": None},
+        {"content_expires_at": 1},
+        {"tombstone_expires_at": 1},
+    ],
+)
 async def test_completed_retention_requires_matching_full_inventory_receipt(state, change):
-    inventory = [{"artifact_id": "art_native", "content_sha256": "f" * 64}]
-    state.task["artifact_retention"] = {
-        "schema_version": 1,
-        "status": "complete",
-        "inventory": inventory,
-        "inventory_digest": payload_digest(inventory),
-        "next_index": len(inventory),
-        **change,
-    }
+    inventory = [{"artifact_id": "art_10000000-0000-4000-8000-000000000004", "content_sha256": "f" * 64, "metadata": {}}]
+    complete_retention(state, inventory)
+    assert (await inspect(state))["allowed"] is True
+    state.task["artifact_retention"].update(change)
     assert (await inspect(state))["blocker"]["code"] == "task_artifact_retention_unconfirmed"
