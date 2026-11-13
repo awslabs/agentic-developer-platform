@@ -30,6 +30,7 @@ from src.shared.domain_bootstrap_recovery import validate
 from tests.internal.test_domain_settled_bootstrap import bootstrap_interrupted as bootstrap_interrupted
 from tests.internal.test_domain_settled_bootstrap import denied_bootstrap as denied_bootstrap
 from tests.internal.test_domain_settled_bootstrap import kubernetes as kubernetes
+from tests.internal.test_domain_settled_bootstrap import management_components
 from tests.internal.test_domain_settled_bootstrap import paid as paid
 from tests.internal.test_domain_settled_bootstrap import pg_server as pg_server
 from tests.internal.test_domain_settled_bootstrap import pg_url as pg_url
@@ -48,7 +49,10 @@ def successor_row(old, *, claim="f" * 64):
     target = SimpleNamespace(
         account_id=row["cluster_arn"].split(":")[4], cluster_arn=row["cluster_arn"], workspace_id=row["workspace_id"], is_adopted=False
     )
-    journal = SimpleNamespace(target=target, generation=row["generation"], original_allocation_id=old_plan["grants"][17]["original_allocation_id"])
+    allocation_index = 21 if len(old_plan["grants"]) == 29 else 17
+    journal = SimpleNamespace(
+        target=target, generation=row["generation"], original_allocation_id=old_plan["grants"][allocation_index]["original_allocation_id"]
+    )
     plan = compile_grants(
         journal,
         BootstrapRelease(
@@ -91,7 +95,12 @@ async def successor(settled_bootstrap):
     async with paid.connect() as connection:
         prior = dict(await connection.fetchrow("SELECT * FROM harness_provider_retries"))
         original = dict(await connection.fetchrow("SELECT * FROM workspace_bootstrap_authority"))
-        row = successor_row(original)
+        first_components = "components" not in json.loads(original["progress_json"])
+        row = successor_row(management_components(original) if first_components else original)
+        if first_components:
+            progress = json.loads(row["progress_json"])
+            progress["workspace-namespace"]["identity"] = json.loads(original["progress_json"])["workspace-namespace"]["identity"]
+            row["progress_json"] = json.dumps(progress)
         await connection.execute(
             "INSERT INTO workspace_bootstrap_authority VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)",
             *[
@@ -158,7 +167,10 @@ async def successor(settled_bootstrap):
     observed = await bootstrap.registrar_snapshot(binding, operation, calls[0]["idempotency_key"], calls[0]["fence_token"], reader_components=True)
     current = journals_bound(closure, observed["journals"])
     assert current["generation"] == row["generation"]
-    image = "qualified@sha256:c1c26cc85a737b818b7d2b70483de8650483d0aa6edc18be1a80728c6f5e9a6c"
+    image = "qualified@sha256:" + (
+        "91ab77776b8604a946e26b2ca541d3106538dbe83a1991b9839e0d17a1603598"
+        if first_components else "c1c26cc85a737b818b7d2b70483de8650483d0aa6edc18be1a80728c6f5e9a6c"
+    )
     source = qualified_source(image)
     value = {
         **evidence,
@@ -175,6 +187,98 @@ async def successor(settled_bootstrap):
     }
     value["record_id"] = record_id(value)
     return paid, binding, operation, dict(calls[0]), original, row, value
+
+
+@pytest.mark.parametrize("settled_bootstrap", ["acquisition"], indirect=True)
+async def test_first_reader_roster_preserves_acquisition_and_reopens_once(successor):
+    from datetime import UTC, datetime, timedelta
+
+    from harness_jobs.provider_retry import recover_uncredentialed
+
+    paid, _, operation, _, original, row, evidence = successor
+    assert validate(evidence) is evidence
+    assert "components" not in json.loads(original["progress_json"])
+    assert len(json.loads(row["progress_json"])["components"]) == 5
+    async with paid.connect() as connection:
+        first = dict(await connection.fetchrow("SELECT * FROM harness_provider_retries"))
+        budget = [dict(r) for r in await connection.fetch("SELECT * FROM operation_budget_reservations")]
+        approvals = [dict(r) for r in await connection.fetch("SELECT * FROM harness_approval_consumption")]
+        settlements = [dict(r) for r in await connection.fetch("SELECT * FROM harness_recovery_settlements ORDER BY receipt_id")]
+    proof = json.loads(first["proof"])
+    deadline = datetime.now(UTC) + timedelta(hours=3)
+    proof.update(
+        evidence_kind=KIND,
+        owner_evidence=evidence,
+        owner_evidence_id=evidence["record_id"],
+        revoked_bootstrap=evidence["revoked_bootstrap"],
+        settled_bootstrap=evidence["settled_bootstrap"],
+        bootstrap_components_started=True,
+        bootstrap_components_retained=True,
+        bootstrap_admission_started=False,
+        runtime_authority_expires_at=deadline.isoformat(),
+    )
+
+    async def authorize(*_):
+        return deadline
+
+    async def prove(*_):
+        return proof
+
+    async with paid.connect() as connection:
+        args = dict(
+            principal=ResolvedPrincipal(operation["org_id"], operation["workspace_id"], operation["requester"], frozenset({"workspace:provision"})),
+            operation_id=operation["operation_id"], expected_version=operation["version"],
+            reauthorization_id="first-reader-roster-decision", recovery_scope="unstarted-bootstrap",
+            settled_bootstrap=True, authorize=authorize, prove_not_started=prove,
+        )
+        result = await recover_uncredentialed(connection, **args)
+        assert await recover_uncredentialed(connection, **args) == result
+        assert result["restored_version"] == operation["version"] + 1
+        assert [dict(r) for r in await connection.fetch("SELECT * FROM operation_budget_reservations")] == budget
+        assert [dict(r) for r in await connection.fetch("SELECT * FROM harness_approval_consumption")] == approvals
+        assert [dict(r) for r in await connection.fetch("SELECT * FROM harness_recovery_settlements ORDER BY receipt_id")] == settlements
+        retained = await connection.fetchrow("SELECT * FROM harness_provider_retries WHERE reauthorization_id=$1", first["reauthorization_id"])
+        assert dict(retained) == first
+        assert dict(await connection.fetchrow("SELECT * FROM workspace_bootstrap_authority WHERE generation=$1", original["generation"])) == original
+
+
+@pytest.mark.parametrize("settled_bootstrap", ["acquisition"], indirect=True)
+@pytest.mark.parametrize("fault", ["source", "namespace", "partial", "retain-marker", "still-granted", "allocation", "old-journal"])
+async def test_first_reader_roster_refuses_unproven_boundaries(successor, fault):
+    paid, _, operation, _, original, row, evidence = successor
+    before = copy.deepcopy(evidence)
+    if fault == "source":
+        evidence["source_image"] = "qualified@sha256:c1c26cc85a737b818b7d2b70483de8650483d0aa6edc18be1a80728c6f5e9a6c"
+        source = qualified_source(evidence["source_image"])
+        evidence.update(source_revision=source["revision"], source_hashes=source["hashes"])
+        with pytest.raises(ValueError):
+            validate(evidence)
+        return
+    if fault == "old-journal":
+        altered = copy.deepcopy(original)
+        progress = json.loads(altered["progress_json"])
+        progress["workspace-namespace"]["identity"]["uid"] = "foreign"
+        altered["progress_json"] = json.dumps(progress)
+        with pytest.raises(Exception, match="settled bootstrap provenance unavailable"):
+            journals_bound(evidence["settled_bootstrap"], [altered, row])
+        return
+    progress = json.loads(row["progress_json"])
+    if fault == "namespace":
+        progress["workspace-namespace"]["identity"]["uid"] = "foreign"
+    elif fault == "partial":
+        progress["components"].pop(next(iter(progress["components"])))
+        progress.pop("component_inventory_complete")
+    elif fault == "retain-marker":
+        progress["retain_workspace"] = False
+    elif fault == "still-granted":
+        progress["installer-entry"]["phase"] = "granted"
+    elif fault == "allocation":
+        progress["system_workload_baseline"]["original_allocation_id"] = "foreign"
+    row["progress_json"] = json.dumps(progress)
+    prior = next(j for j in evidence["revoked_bootstrap"]["journals"] if j["generation"] == original["generation"])
+    with pytest.raises((ValueError, KeyError)):
+        transition(row, prior, complete=True)
+    assert evidence == before
 
 
 @pytest.mark.parametrize("settled_bootstrap", ["components-same-cap"], indirect=True)
@@ -315,7 +419,7 @@ async def test_partial_reader_preserves_only_actual_markers_and_qualified_roster
         }
 
 
-@pytest.mark.parametrize("settled_bootstrap", ["components-same-cap"], indirect=True)
+@pytest.mark.parametrize("settled_bootstrap", ["components-same-cap", "acquisition"], indirect=True)
 async def test_three_generation_native_snapshot_uses_oldest_complete_anchor(successor):
     from datetime import UTC, datetime, timedelta
 
@@ -334,6 +438,9 @@ async def test_three_generation_native_snapshot_uses_oldest_complete_anchor(succ
         revoked_bootstrap=evidence["revoked_bootstrap"],
         settled_bootstrap=evidence["settled_bootstrap"],
         runtime_authority_expires_at=deadline.isoformat(),
+        bootstrap_components_started=True,
+        bootstrap_components_retained=True,
+        bootstrap_admission_started=False,
     )
 
     async def authorize(*_):
@@ -354,7 +461,7 @@ async def test_three_generation_native_snapshot_uses_oldest_complete_anchor(succ
             authorize=authorize,
             prove_not_started=prove,
         )
-        row = successor_row(original, claim="9" * 64)
+        row = successor_row(previous_row, claim="9" * 64)
         progress = json.loads(row["progress_json"])
         progress["components"] = dict(list(progress["components"].items())[:2])
         for key in ("component_inventory_complete", "component_inventory_mode", "management_observation", "system_workload_baseline"):

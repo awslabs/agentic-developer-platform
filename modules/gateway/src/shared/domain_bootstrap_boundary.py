@@ -228,6 +228,27 @@ QUALIFIED_SOURCES["sha256:dbbf2eb4b51c61e387e6e4d13a2b141625ade8fa265d1d293fa6fc
 
 def qualified_source(image):
     image_digest = image.rsplit("@", 1)[-1]
+    if image_digest == "sha256:91ab77776b8604a946e26b2ca541d3106538dbe83a1991b9839e0d17a1603598":
+        import hashlib
+        import json
+        from pathlib import Path
+
+        here = Path(__file__).resolve()
+        path = here.parents[2] / "contracts/superplane-bootstrap-first-reader-qualification.json"
+        if not path.is_file():
+            path = here.parents[4] / "modules/domain-apps/superplane/installation/evidence/bootstrap-reader-worker-b00619e2.json"
+        raw = path.read_bytes()
+        if hashlib.sha256(raw).hexdigest() != "a410c96a7d471c03f8c4660e3f19c26e4c38994e2932df833d0c199790e0cccf":
+            raise ValueError("first reader bootstrap source qualification changed")
+        evidence = json.loads(raw)
+        if evidence["image_digest"] != image_digest or evidence["revision"] != "b00619e236dbf7008ddf30b48b40e6be94163e0f":
+            raise ValueError("first reader bootstrap source identity changed")
+        return {
+            "revision": evidence["revision"],
+            "hashes": evidence["hashes"],
+            "reader_management_components_recovery": True,
+            "first_reader_components_recovery": True,
+        }
     if image_digest == "sha256:12be55191d1a95e3d116e54c3651638b1c4132ddea2c98e745505053a2e58bf9":
         import hashlib
         import json
