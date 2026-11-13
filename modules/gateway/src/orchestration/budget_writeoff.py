@@ -227,6 +227,10 @@ async def accept_writeoff(db, *, flow_id, actor, request):
     if completed is not None:
         return {"accepted": True, "created": False, "decision_id": settled_id, **json.loads(completed.reason)}
     flow, plan = await current_plan(db, flow_id=flow_id, actor=actor, lock=True)
+    # Another retry may have completed while this request waited for the lock.
+    completed = await db.get(OrchestrationDecision, settled_id)
+    if completed is not None:
+        return {"accepted": True, "created": False, "decision_id": settled_id, **json.loads(completed.reason)}
     if (plan.version, plan.plan_hash) != (request.expected_plan_version, request.expected_plan_hash):
         raise BudgetWriteoffError("accepted_plan_changed")
     if not flow.execution_paused:
