@@ -659,6 +659,8 @@ class TestOrchestrationRouterIsOperatorPlane:
             # platform administration, budget update and authenticated humanity.
             ("/orchestration/flows/{flow_id}/budget/preview", "POST"): "Permission.PLAN_APPROVE",
             ("/orchestration/flows/{flow_id}/budget/accept", "POST"): "Permission.PLAN_APPROVE",
+            ("/orchestration/flows/{flow_id}/budget/writeoff/preview", "POST"): "Permission.PLAN_APPROVE",
+            ("/orchestration/flows/{flow_id}/budget/writeoff/accept", "POST"): "Permission.PLAN_APPROVE",
             # Live worker limits change execution authority and require plan approval.
             ("/orchestration/flows/{flow_id}/concurrency/preview", "POST"): "Permission.PLAN_APPROVE",
             ("/orchestration/flows/{flow_id}/concurrency/accept", "POST"): "Permission.PLAN_APPROVE",
