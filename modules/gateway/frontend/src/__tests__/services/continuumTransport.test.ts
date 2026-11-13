@@ -103,3 +103,71 @@ it.each(['length', 'digest', 'missing'])('stops board upload on %s failure befor
     ...(fault === 'missing' ? {} : { board_upload: { content: '{}', content_length: fault === 'length' ? 4 : 2, content_sha256: 'digest' } }) })).rejects.toThrow();
   expect(fetchMock.mock.calls.filter(([url]) => url.endsWith('/prepare') || url.endsWith('/v1/tasks'))).toHaveLength(0);
 });
+
+it('retries the expected predecessor with a stable key across repeated browser requests', async () => {
+  const { retryContinuumRemediation } = await import('@/services/l5Services');
+  const successor = { ...receipt, attempt_id: 'successor', attempt_number: 2, predecessor_task_id: 'original-task' };
+  fetchMock.mockImplementation(async () => new Response(JSON.stringify(successor)));
+  await retryContinuumRemediation('product/a', 'project/b', 'result/c', 'patch/d', 'original-task', 'Resume retained work.');
+  await retryContinuumRemediation('product/a', 'project/b', 'result/c', 'patch/d', 'original-task', 'Resume retained work.');
+  for (const [url, request] of fetchMock.mock.calls) {
+    expect(url).toContain('/products/product%2Fa/projects/project%2Fb/services/security/results/result%2Fc/continuum-patches/patch%2Fd/retry');
+    expect(request.method).toBe('POST');
+    expect(request.headers['Idempotency-Key']).toBe('continuum-retry-original-task');
+    expect(JSON.parse(request.body)).toEqual({ expected_predecessor_task_id: 'original-task', reason: 'Resume retained work.' });
+  }
+});
+
+it.each([{ ...receipt }, { ...receipt, attempt_id: 'successor', predecessor_task_id: 'different-task' }])(
+  'refuses an unlinked retry response before Task submission', async response => {
+    const { retryContinuumRemediation } = await import('@/services/l5Services');
+    fetchMock.mockResolvedValue(new Response(JSON.stringify(response)));
+    await expect(retryContinuumRemediation('product', 'project', 'result', 'patch', 'original-task', 'Retry retained work.')).rejects.toThrow('linked repair attempt');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+it('selects the same child for status, verification, rescan and merge and preserves root URLs when omitted', async () => {
+  const api = await import('@/services/l5Services');
+  const successor = { ...receipt, attempt_id: 'attempt/id' };
+  fetchMock.mockImplementation(async () => new Response(JSON.stringify(successor)));
+  await api.getContinuumRemediationStatus('product', 'project', 'result', 'patch', 'attempt/id');
+  await api.verifyContinuumRemediation('product', 'project', 'result', 'patch', 'new-task', undefined, 'attempt/id');
+  await api.planContinuumRemediationRescan('product', 'project', 'result', 'patch', 'attempt/id');
+  await api.startContinuumRemediationRescan('product', 'project', 'result', 'patch', 'attempt/id');
+  await api.mergeContinuumRemediation('product', 'project', 'result', 'patch', 'attempt/id');
+  expect(fetchMock.mock.calls.map(([url]) => url.split('/').pop())).toEqual([
+    'status?attempt_id=attempt%2Fid', 'verify?attempt_id=attempt%2Fid', 'rescan-plan?attempt_id=attempt%2Fid',
+    'rescan-start?attempt_id=attempt%2Fid', 'merge?attempt_id=attempt%2Fid',
+  ]);
+  expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ task_id: 'new-task' });
+  expect(fetchMock.mock.calls.slice(2).every(([, request]) => request.body === '{}')).toBe(true);
+  fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(receipt)));
+  await api.getContinuumRemediationStatus('product', 'project', 'result', 'patch');
+  expect(fetchMock.mock.calls.at(-1)![0]).toMatch(/\/status$/);
+});
+
+it('refuses a root receipt returned for a child stage', async () => {
+  const { getContinuumRemediationStatus, verifyContinuumRemediation, mergeContinuumRemediation } = await import('@/services/l5Services');
+  fetchMock.mockImplementation(async () => new Response(JSON.stringify(receipt)));
+  await expect(getContinuumRemediationStatus('product', 'project', 'result', 'patch', 'successor')).rejects.toThrow('repair attempt changed');
+  await expect(verifyContinuumRemediation('product', 'project', 'result', 'patch', 'new-task', undefined, 'successor')).rejects.toThrow('repair attempt changed');
+  await expect(mergeContinuumRemediation('product', 'project', 'result', 'patch', 'successor')).rejects.toThrow('repair attempt changed');
+});
+
+it('attaches fresh evidence and board only to the child attempt', async () => {
+  const successor = { ...receipt, attempt_id: 'successor', task_board_enabled: true };
+  const awaitingBoard = { ...successor, state: 'awaiting_board', task_request: { ...receipt.task_request, artifact_ids: ['new-evidence'] },
+    board_upload: { content: '{}', content_length: 2, content_sha256: 'board-sha' } };
+  fetchMock.mockResolvedValueOnce(new Response('{"artifact_id":"new-evidence","content_sha256":"data-sha"}'))
+    .mockResolvedValueOnce(new Response(JSON.stringify(awaitingBoard)))
+    .mockResolvedValueOnce(new Response('{"artifact_id":"new-board","content_sha256":"board-sha"}'))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ ...awaitingBoard, state: 'reviewed' })));
+  await uploadContinuumPatchArtifacts('product', 'project', 'result', 'patch', { ...successor, state: 'awaiting_artifacts',
+    patch_upload: { content_type: 'application/json', patch: '{}', parts: [{ offset: 0, content_length: 2, content_sha256: 'data-sha' }] } });
+  for (const index of [1, 3]) {
+    expect(fetchMock.mock.calls[index][0]).toMatch(/\/prepare\?attempt_id=successor$/);
+    expect(fetchMock.mock.calls[index][1].headers['Idempotency-Key']).toBe('continuum-prepare-successor');
+  }
+  expect(JSON.parse(fetchMock.mock.calls[3][1].body)).toMatchObject({ artifact_ids: ['new-evidence'], board_artifact_id: 'new-board' });
+  expect(fetchMock.mock.calls.some(([url]) => /\/(tasks|rescan-start|retry)$/.test(url))).toBe(false);
+});

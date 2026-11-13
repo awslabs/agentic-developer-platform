@@ -101,3 +101,33 @@ def test_merge_contract_requires_confirmed_provider_receipt_without_inventing_se
     for change in ({'fixed':True}, {'delivery_mode':'pull_request'}, {'merge_verified':False}, {'merge_workflow':{}},
                    {'merge':{k:v for k,v in receipt['merge'].items() if k != 'merge_commit'}}):
         assert not validator.is_valid({**receipt, **change})
+
+
+def test_linked_retry_contract_retains_explicit_selector_and_strict_original_input():
+    schema = json.loads((CONTRACT / "schemas.json").read_text())
+    original = Draft202012Validator({**schema, "$ref": "#/$defs/ContinuumRemediationInput"})
+    prepare = Draft202012Validator({**schema, "$ref": "#/$defs/ContinuumRemediationPrepareInput"})
+    for body in ({"artifact_ids": ["art_fresh"]}, {"board_artifact_id": "art_board"}):
+        prepare.validate(body)
+        assert not original.is_valid(body)
+    assert not prepare.is_valid({})
+    assert not prepare.is_valid({"artifact_ids": ["art_fresh"], "instructions": "Change the reviewed scope"})
+    tools = {item["x-http-operation"]: item for item in json.loads((CONTRACT / "mcp-tools.json").read_text())}
+    spec = json.loads((CONTRACT / "openapi.json").read_text())
+    operations = {item["operationId"]: item for methods in spec["paths"].values() for item in methods.values()}
+    for name in ("prepareContinuumRemediation", "getContinuumRemediationStatus", "prepareContinuumRemediationRescan",
+                 "startContinuumRemediationRescan", "verifyContinuumRemediation", "mergeContinuumRemediation"):
+        selector = next(item for item in operations[name]["parameters"] if item["name"] == "attempt_id")
+        assert selector["in"] == "query" and selector["required"] is False
+        assert "attempt_id" in tools[name]["inputSchema"]["properties"]
+        assert "attempt_id" not in tools[name]["inputSchema"]["required"]
+    assert tools["getContinuumRemediationAttempts"]["annotations"]["readOnlyHint"] is True
+    retry = Draft202012Validator(tools["retryContinuumRemediation"]["inputSchema"])
+    arguments = {"product_id": "product", "project_id": "project", "service_id": "security",
+                 "result_id": "result", "artifact_id": "patch", "idempotency_key": "continuum-retry-key",
+                 "input": {"expected_predecessor_task_id": "tsk_00000000-0000-4000-8000-000000000001", "reason": "Retry retained evidence"}}
+    retry.validate(arguments)
+    for key in ("short", "continuum retry key", "x" * 129):
+        assert not retry.is_valid({**arguments, "idempotency_key": key})
+    assert not retry.is_valid({**arguments, "attempt_id": "implicit-latest"})
+    assert not retry.is_valid({**arguments, "input": {**arguments["input"], "auto_rescan": True}})

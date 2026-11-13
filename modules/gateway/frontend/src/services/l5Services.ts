@@ -754,6 +754,11 @@ export const getWellArchitectedPublicationStatus = (productId: string, projectId
   apiClient.get<WellArchitectedPublicationStatus>(`${wellArchitectedPath(productId, projectId)}/results/${encodeURIComponent(resultId)}/publication-status`);
 
 export interface SecurityRemediationReceipt {
+  attempt_id?: string | null;
+  attempt_number?: number;
+  predecessor_task_id?: string | null;
+  retry_allowed?: boolean;
+  retry_blocker?: { code: string; message: string } | null;
   delivery_mode?: 'pull_request' | 'auto_merge';
   merge_verified?: boolean;
   merge?: { state: 'pending' | 'waiting' | 'blocked' | 'outcome_unknown' | 'queued' | 'merged';
@@ -773,6 +778,21 @@ export interface SecurityRemediationReceipt {
   task_observation?: { state: string; validated_commit?: string; publication_url?: string;
     error?: { code: string; message: string } };
 }
+export interface SecurityRemediationAttempt {
+  attempt_id: string | null;
+  attempt_number: number;
+  predecessor_task_id: string | null;
+  task_id?: string;
+  state: string;
+  error?: { code: string; message: string };
+  created_at?: string;
+  retry_allowed: boolean;
+  retry_blocker: { code: string; message: string } | null;
+}
+export interface SecurityRemediationAttempts {
+  current_attempt_id: string | null;
+  attempts: SecurityRemediationAttempt[];
+}
 export interface SecurityRemediationContext {
   delivery_mode?: 'pull_request' | 'auto_merge';
   auto_merge_allowed?: boolean;
@@ -786,30 +806,53 @@ export interface SecurityRemediationContext {
 }
 const continuumPatchPath = (productId: string, projectId: string, resultId: string, artifactId: string) =>
   `${securityPath(productId, projectId)}/results/${encodeURIComponent(resultId)}/continuum-patches/${encodeURIComponent(artifactId)}`;
+const continuumAttemptPath = (productId: string, projectId: string, resultId: string, artifactId: string,
+  operation: string, attemptId?: string | null) =>
+  `${continuumPatchPath(productId, projectId, resultId, artifactId)}/${operation}${attemptId ? `?attempt_id=${encodeURIComponent(attemptId)}` : ''}`;
+function requireRemediationAttempt(receipt: SecurityRemediationReceipt, attemptId?: string | null) {
+  if ((receipt.attempt_id ?? null) !== (attemptId ?? null)) throw new Error('The repair attempt changed');
+  return receipt;
+}
 export const getContinuumRemediationContext = (productId: string, projectId: string, resultId: string, artifactId: string) =>
   apiClient.get<SecurityRemediationContext>(`${continuumPatchPath(productId, projectId, resultId, artifactId)}/context`);
-export const getContinuumRemediationStatus = (productId: string, projectId: string, resultId: string, artifactId: string) =>
-  apiClient.get<SecurityRemediationReceipt>(`${continuumPatchPath(productId, projectId, resultId, artifactId)}/status`);
-export const planContinuumRemediationRescan = (productId: string, projectId: string, resultId: string, artifactId: string) =>
-  apiClient.post<SecurityRemediationReceipt>(`${continuumPatchPath(productId, projectId, resultId, artifactId)}/rescan-plan`, {});
-export const startContinuumRemediationRescan = (productId: string, projectId: string, resultId: string, artifactId: string) =>
-  apiClient.post<SecurityRemediationReceipt>(`${continuumPatchPath(productId, projectId, resultId, artifactId)}/rescan-start`, {});
-export const mergeContinuumRemediation = (productId: string, projectId: string, resultId: string, artifactId: string) =>
-  apiClient.post<SecurityRemediationReceipt>(`${continuumPatchPath(productId, projectId, resultId, artifactId)}/merge`, {});
+export const getContinuumRemediationAttempts = (productId: string, projectId: string, resultId: string, artifactId: string) =>
+  apiClient.get<SecurityRemediationAttempts>(`${continuumPatchPath(productId, projectId, resultId, artifactId)}/attempts`);
+export const retryContinuumRemediation = (productId: string, projectId: string, resultId: string, artifactId: string,
+  expectedPredecessorTaskId: string, reason: string, key = `continuum-retry-${expectedPredecessorTaskId}`) =>
+  apiClient.request<SecurityRemediationReceipt>(`${continuumPatchPath(productId, projectId, resultId, artifactId)}/retry`, {
+    method: 'POST', body: { expected_predecessor_task_id: expectedPredecessorTaskId, reason }, headers: { 'Idempotency-Key': key },
+  }).then(receipt => {
+    if (!receipt.attempt_id || receipt.predecessor_task_id !== expectedPredecessorTaskId) throw new Error('The linked repair attempt was not confirmed');
+    return receipt;
+  });
+export const getContinuumRemediationStatus = (productId: string, projectId: string, resultId: string, artifactId: string, attemptId?: string | null) =>
+  apiClient.get<SecurityRemediationReceipt>(continuumAttemptPath(productId, projectId, resultId, artifactId, 'status', attemptId))
+    .then(receipt => requireRemediationAttempt(receipt, attemptId));
+export const planContinuumRemediationRescan = (productId: string, projectId: string, resultId: string, artifactId: string, attemptId?: string | null) =>
+  apiClient.post<SecurityRemediationReceipt>(continuumAttemptPath(productId, projectId, resultId, artifactId, 'rescan-plan', attemptId), {})
+    .then(receipt => requireRemediationAttempt(receipt, attemptId));
+export const startContinuumRemediationRescan = (productId: string, projectId: string, resultId: string, artifactId: string, attemptId?: string | null) =>
+  apiClient.post<SecurityRemediationReceipt>(continuumAttemptPath(productId, projectId, resultId, artifactId, 'rescan-start', attemptId), {})
+    .then(receipt => requireRemediationAttempt(receipt, attemptId));
+export const mergeContinuumRemediation = (productId: string, projectId: string, resultId: string, artifactId: string, attemptId?: string | null) =>
+  apiClient.post<SecurityRemediationReceipt>(continuumAttemptPath(productId, projectId, resultId, artifactId, 'merge', attemptId), {})
+    .then(receipt => requireRemediationAttempt(receipt, attemptId));
 export const prepareContinuumRemediation = (productId: string, projectId: string, resultId: string, artifactId: string,
   repositoryAlias: string, acceptanceCriteria: string[], artifactIds?: string[], patchArtifactIds?: string[], reviewConstraints?: string[], autoRescan?: boolean,
-  deliveryMode?: 'pull_request' | 'auto_merge', taskBoard?: boolean, boardArtifactId?: string) => apiClient.request<SecurityRemediationReceipt>(
-  `${securityPath(productId, projectId)}/results/${encodeURIComponent(resultId)}/continuum-patches/${encodeURIComponent(artifactId)}/prepare`,
+  deliveryMode?: 'pull_request' | 'auto_merge', taskBoard?: boolean, boardArtifactId?: string, attemptId?: string | null) => apiClient.request<SecurityRemediationReceipt>(
+  continuumAttemptPath(productId, projectId, resultId, artifactId, 'prepare', attemptId),
   { method: 'POST', body: { repository_alias: repositoryAlias, acceptance_criteria: acceptanceCriteria,
       ...(artifactIds ? { artifact_ids: artifactIds } : {}), ...(patchArtifactIds ? { patch_artifact_ids: patchArtifactIds } : {}),
       ...(reviewConstraints ? { review_constraints: reviewConstraints } : {}), ...(autoRescan !== undefined ? { auto_rescan: autoRescan } : {}),
       ...(deliveryMode ? { delivery_mode: deliveryMode } : {}), ...(taskBoard !== undefined ? { task_board: taskBoard } : {}),
       ...(boardArtifactId ? { board_artifact_id: boardArtifactId } : {}) },
-    headers: { 'Idempotency-Key': `continuum:${resultId}:${artifactId}` } });
+    headers: { 'Idempotency-Key': attemptId ? `continuum-prepare-${attemptId}` : `continuum:${resultId}:${artifactId}` } })
+    .then(receipt => requireRemediationAttempt(receipt, attemptId));
 export const verifyContinuumRemediation = (productId: string, projectId: string, resultId: string, artifactId: string,
-  taskId?: string, candidateResultId?: string) => apiClient.post<SecurityRemediationReceipt>(
-  `${securityPath(productId, projectId)}/results/${encodeURIComponent(resultId)}/continuum-patches/${encodeURIComponent(artifactId)}/verify`,
-  { ...(taskId ? { task_id: taskId } : {}), ...(candidateResultId ? { candidate_result_id: candidateResultId } : {}) });
+  taskId?: string, candidateResultId?: string, attemptId?: string | null) => apiClient.post<SecurityRemediationReceipt>(
+  continuumAttemptPath(productId, projectId, resultId, artifactId, 'verify', attemptId),
+  { ...(taskId ? { task_id: taskId } : {}), ...(candidateResultId ? { candidate_result_id: candidateResultId } : {}) })
+    .then(receipt => requireRemediationAttempt(receipt, attemptId));
 export const startContinuumRemediationTask = (receipt: SecurityRemediationReceipt) => apiClient.request<{ task_id: string }>(
   '/v1/tasks', { method: 'POST', body: receipt.task_request, headers: { 'Idempotency-Key': receipt.idempotency_key } });
 
@@ -834,7 +877,7 @@ export async function uploadContinuumPatchArtifacts(productId: string, projectId
     const inputs = saved.task_request.inputs as { repository_binding: string };
     saved = await prepareContinuumRemediation(productId, projectId, resultId, artifactId, inputs.repository_binding,
       saved.task_request.acceptance_criteria as string[], artifactIds, saved.patch_artifact_ids, saved.review_constraints,
-      saved.auto_rescan, saved.delivery_mode ?? 'pull_request', saved.task_board_enabled);
+      saved.auto_rescan, saved.delivery_mode ?? 'pull_request', saved.task_board_enabled, undefined, saved.attempt_id);
   }
   if (saved.state !== 'awaiting_board') return saved;
   if (!saved.task_board_enabled || !saved.board_upload) throw new Error('Retained Task board is unavailable');
@@ -850,5 +893,5 @@ export async function uploadContinuumPatchArtifacts(productId: string, projectId
   const inputs = saved.task_request.inputs as { repository_binding: string };
   return prepareContinuumRemediation(productId, projectId, resultId, artifactId, inputs.repository_binding,
     saved.task_request.acceptance_criteria as string[], saved.task_request.artifact_ids as string[], saved.patch_artifact_ids,
-    saved.review_constraints, saved.auto_rescan, saved.delivery_mode ?? 'pull_request', true, uploaded.artifact_id);
+    saved.review_constraints, saved.auto_rescan, saved.delivery_mode ?? 'pull_request', true, uploaded.artifact_id, saved.attempt_id);
 }

@@ -749,6 +749,10 @@ jobs:
           ADP_TASK_API_WORKER_ENABLED=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/task-api-worker-enabled" "false")
           ADP_TASK_API_RECOVERY_ENABLED=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/task-api-recovery-enabled" "false")
           TASK_ARTIFACT_BUCKET_NAME=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/task-artifact-bucket-name" "")
+          ADP_VALIDATION_TABLE=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/task-validation-table-name" "")
+          if [[ -n "$ADP_VALIDATION_TABLE" && ! "$ADP_VALIDATION_TABLE" =~ ^[A-Za-z0-9_.-]{3,255}$ ]]; then
+            echo "::error::Invalid Task validation inventory table name"; exit 1
+          fi
           # Delegated chat memory/artifact stores (#8028): agent-factory publishes the table
           # names (chat-agent-infra.tf); the bucket is the task-api artifact bucket read above.
           # Validated as names, with the deterministic defaults so a fresh environment is
@@ -944,6 +948,7 @@ jobs:
               -e "s|__ADP_TASK_API_WORKER_ENABLED__|${ADP_TASK_API_WORKER_ENABLED}|g" \
               -e "s|__ADP_TASK_API_RECOVERY_ENABLED__|${ADP_TASK_API_RECOVERY_ENABLED}|g" \
               -e "s|__TASK_ARTIFACT_BUCKET_NAME__|${TASK_ARTIFACT_BUCKET_NAME}|g" \
+              -e "s|__ADP_VALIDATION_TABLE__|${ADP_VALIDATION_TABLE}|g" \
               -e "s|__MEMORY_TABLE__|${MEMORY_TABLE}|g" \
               -e "s|__ARTIFACTS_TABLE__|${ARTIFACTS_TABLE}|g" \
               -e "s|__ARTIFACTS_BUCKET__|${ARTIFACTS_BUCKET}|g" \

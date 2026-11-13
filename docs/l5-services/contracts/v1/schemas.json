@@ -9183,6 +9183,52 @@
         "acceptance_criteria"
       ]
     },
+    "ContinuumSuccessorArtifactsInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "artifact_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "maxItems": 4,
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "board_artifact_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        }
+      },
+      "required": [],
+      "anyOf": [
+        {
+          "required": [
+            "artifact_ids"
+          ]
+        },
+        {
+          "required": [
+            "board_artifact_id"
+          ]
+        }
+      ],
+      "description": "Fresh artifact references for an existing linked successor. Requires attempt_id; the original attempt still requires the full reviewed input."
+    },
+    "ContinuumRemediationPrepareInput": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/ContinuumRemediationInput"
+        },
+        {
+          "$ref": "#/$defs/ContinuumSuccessorArtifactsInput"
+        }
+      ]
+    },
     "ContinuumVerificationInput": {
       "type": "object",
       "additionalProperties": false,
@@ -9200,6 +9246,133 @@
         }
       },
       "required": []
+    },
+    "ContinuumRemediationRetryInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "expected_predecessor_task_id": {
+          "type": "string",
+          "pattern": "^tsk_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000,
+          "pattern": "\\S"
+        }
+      },
+      "required": [
+        "expected_predecessor_task_id",
+        "reason"
+      ]
+    },
+    "ContinuumRetryBlocker": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ]
+    },
+    "ContinuumRemediationAttempt": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "attempt_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "attempt_number": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 32
+        },
+        "predecessor_task_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 255
+        },
+        "task_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "state": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "error": {
+          "$ref": "#/$defs/ContinuumRetryBlocker"
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "retry_allowed": {
+          "type": "boolean"
+        },
+        "retry_blocker": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/ContinuumRetryBlocker"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "attempt_id",
+        "attempt_number",
+        "predecessor_task_id",
+        "state",
+        "retry_allowed",
+        "retry_blocker"
+      ]
+    },
+    "ContinuumRemediationAttempts": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "current_attempt_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "attempts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ContinuumRemediationAttempt"
+          },
+          "maxItems": 32
+        }
+      },
+      "required": [
+        "current_attempt_id",
+        "attempts"
+      ]
     },
     "ContinuumMergeReceipt": {
       "type": "object",
@@ -9411,6 +9584,25 @@
         },
         "rescan_readiness": {
           "$ref": "#/$defs/ContinuumRemediationReadiness"
+        },
+        "attempt_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "attempt_number": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 32
+        },
+        "predecessor_task_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 255
         }
       },
       "required": [

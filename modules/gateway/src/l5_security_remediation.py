@@ -321,3 +321,11 @@ async def task_observation(actor, run, task_id, request, *, db, with_repository=
         if fresh != published:
             raise HTTPException(409, detail={"code": "remediation_publication_changed"})
     return (observed, frozen) if with_repository else observed
+
+
+async def recovery_eligibility(actor, run, task_id, request, *, db):
+    """Preserve Product/source ownership before reading generic recovery proof."""
+    from src.agentauth.task_recovery_eligibility import inspect_recovery
+
+    await task_observation(actor, run, task_id, request, db=db)
+    return await inspect_recovery(TaskStore(), task_id=task_id, tenant=actor.org_id, principal="human:" + actor.user_id)

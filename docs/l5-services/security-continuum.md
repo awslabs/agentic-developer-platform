@@ -196,6 +196,49 @@ PR or commit. `context` reads the saved repair settings, `status` reads current 
 `wait --wait-seconds 300` watches progress without advancing or launching a scan.
 All commands support `--json`; no request file is needed for the normal workflow.
 
+Failed Tasks keep their original evidence and history. When native termination,
+validation cleanup and accounting are confirmed, **Retry repair** creates a
+linked attempt using the same findings, source revision, checks and delivery
+settings. The Product view shows both attempts and follows the new Task's board.
+Retry preparation does not launch another initial Continuum scan. The successor
+uses ordinary Task admission, and the original optional verification-scan identity
+and allowance remain unchanged.
+
+The CLI exposes the same recovery:
+
+```bash
+adp service remediation attempts \
+  --product example-product --project example-project \
+  --result-id example-result --artifact-id example-patch
+
+adp service remediation retry \
+  --product example-product --project example-project \
+  --result-id example-result --artifact-id example-patch \
+  --expected-task-id tsk_00000000-0000-4000-8000-000000000000 \
+  --idempotency-key example-repair-retry-0001
+```
+
+The response includes the new `attempt_id`. Use `--attempt-id` with `resume`,
+`status`, `wait`, or the advanced stage commands to retain that exact attempt.
+Omitting the selector continues to identify the original repair. If a retry
+response is lost, repeat its exact predecessor, reason and idempotency key;
+ADP returns the same successor. `resume` never creates a replacement for a
+terminal Task.
+
+Recovery stops if effects or accounting are uncertain, or if publication,
+verification-scan or merge work already exists. Those operations must be
+reconciled through their retained receipts. A stopped Task alone is insufficient
+proof that a new attempt is safe; the UI and API report the outstanding native
+condition.
+
+Deployments enable native cleanup verification by setting
+`task_api_runtime_bindings.validation_table_name` in Gateway Terraform to the
+installed validation service's DynamoDB table name. This adds only Task-partition
+`GetItem` and `Query` access on that table and publishes the
+`task-validation-table-name` SSM binding for the Gateway renderer. An empty
+binding leaves linked retry unavailable. It does not enable Tasks, purchase scans,
+or change their ownership and budget rules.
+
 Advanced `prepare`, `start`, and `verify` retain optional `--input` support for
 existing callers. A review input contains `repository_alias`, exact
 `acceptance_criteria`, optional `review_constraints`, and optional

@@ -53,7 +53,10 @@ async def product_preferences(store, run):
             "delivery_mode": version.settings.get("continuum_delivery_mode", "pull_request")}
 
 
-async def prepare(store, result_id, artifact_id, body):
+async def prepare(store, result_id, artifact_id, body, *, attempt_id=None):
+    if attempt_id is not None:
+        from l5_services.continuum_attempts import prepare_successor
+        return await prepare_successor(store, result_id, artifact_id, body, attempt_id)
     result, run, artifact = await selection(store, result_id, artifact_id)
     if (set(body) - {"repository_alias", "acceptance_criteria", "artifact_ids", "patch_artifact_ids", "review_constraints", "auto_rescan", "delivery_mode", "task_board", "board_artifact_id"}
             or not {"repository_alias", "acceptance_criteria"}.issubset(body)
@@ -72,6 +75,9 @@ async def prepare(store, result_id, artifact_id, body):
         raise HTTPException(422, detail={"code": "remediation_patch_selection_invalid"})
     key = (run.tenant_id, result_id, artifact_id)
     prior = await store.session.get(SecurityRemediation, key, with_for_update=True, populate_existing=True)
+    if prior:
+        from l5_services.continuum_attempts import resolve_row
+        await resolve_row(store.session, key, store.actor_id, write=True)
     board_mode = body.get("task_board", prior.receipt.get("task_board_enabled", False) if prior else False)
     if prior and board_mode != prior.receipt.get("task_board_enabled", False):
         raise HTTPException(409, detail={"code": "remediation_already_prepared"})
@@ -237,12 +243,11 @@ async def prepare(store, result_id, artifact_id, body):
 
 
 async def inspect(store, result_id, artifact_id, *, task_id=None, candidate_result_id=None,
-                  candidate_run_id=None, refresh=False, persist=True):
+                  candidate_run_id=None, refresh=False, persist=True, attempt_id=None):
     _, run, _ = await selection(store, result_id, artifact_id)
-    row = await store.session.get(SecurityRemediation, (run.tenant_id, result_id, artifact_id),
-                                  with_for_update=persist, populate_existing=True)
-    if row is None or row.actor_id != store.actor_id:
-        raise HTTPException(404, detail={"code": "not_found"})
+    from l5_services.continuum_attempts import resolve_row
+    _, row, _ = await resolve_row(store.session, (run.tenant_id, result_id, artifact_id), store.actor_id,
+                                   attempt_id=attempt_id, write=persist)
     receipt = deepcopy(row.receipt)
     # A journaled merge may already have closed the PR. Only the merge endpoint
     # reconciles that exact provider operation; ordinary status never mutates it.
@@ -423,15 +428,14 @@ async def context(store, result_id, artifact_id):
             "patch_artifact_ids": ids, "source_ref": run.input["sources"][0]}
 
 
-async def rescan_plan(store, result_id, artifact_id):
+async def rescan_plan(store, result_id, artifact_id, *, attempt_id=None):
     _, run, _ = await selection(store, result_id, artifact_id)
-    row = await store.session.get(SecurityRemediation, (run.tenant_id, result_id, artifact_id),
-                                  with_for_update=True, populate_existing=True)
-    if row is None or row.actor_id != store.actor_id:
-        raise HTTPException(404, detail={"code": "not_found"})
+    from l5_services.continuum_attempts import resolve_row
+    _, row, _ = await resolve_row(store.session, (run.tenant_id, result_id, artifact_id), store.actor_id,
+                                   attempt_id=attempt_id, write=True)
     # Keep the refreshed Task proof and frozen descriptor in one transaction.
     # A rejected changed publication must not partly rewrite the old receipt.
-    receipt = await inspect(store, result_id, artifact_id, refresh=True, persist=False)
+    receipt = await inspect(store, result_id, artifact_id, refresh=True, persist=False, attempt_id=attempt_id)
     commit = (receipt.get("task_observation") or {}).get("validated_commit")
     publication = receipt.get("publication")
     if (not commit or commit == run.input["sources"][0]["record_revision"]

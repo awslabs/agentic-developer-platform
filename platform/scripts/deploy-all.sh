@@ -1618,6 +1618,10 @@ print(json.dumps(v, separators=(",", ":")))')
   ADP_TASK_API_WORKER_ENABLED=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/task-api-worker-enabled" "false")
   ADP_TASK_API_RECOVERY_ENABLED=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/task-api-recovery-enabled" "false")
   TASK_ARTIFACT_BUCKET_NAME=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/task-artifact-bucket-name" "")
+  ADP_VALIDATION_TABLE=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/task-validation-table-name" "")
+  if [[ -n "$ADP_VALIDATION_TABLE" && ! "$ADP_VALIDATION_TABLE" =~ ^[A-Za-z0-9_.-]{3,255}$ ]]; then
+    fail "Invalid Task validation inventory table name"
+  fi
   PRODUCT_SOURCE_SNAPSHOT_BUCKET=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/product-source-snapshot-bucket" "")
   [[ "$PRODUCT_SOURCE_SNAPSHOT_BUCKET" =~ ^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$ ]] || PRODUCT_SOURCE_SNAPSHOT_BUCKET=""
   # Delegated chat memory/artifact stores (#8028): agent-factory publishes the table
@@ -1766,6 +1770,7 @@ print(json.dumps(v, separators=(",", ":")))')
       -e "s|__ADP_TASK_API_WORKER_ENABLED__|${ADP_TASK_API_WORKER_ENABLED}|g" \
       -e "s|__ADP_TASK_API_RECOVERY_ENABLED__|${ADP_TASK_API_RECOVERY_ENABLED}|g" \
       -e "s|__TASK_ARTIFACT_BUCKET_NAME__|${TASK_ARTIFACT_BUCKET_NAME}|g" \
+      -e "s|__ADP_VALIDATION_TABLE__|${ADP_VALIDATION_TABLE}|g" \
       -e "s|__PRODUCT_SOURCE_SNAPSHOT_BUCKET__|${PRODUCT_SOURCE_SNAPSHOT_BUCKET}|g" \
       -e "s|__MEMORY_TABLE__|${MEMORY_TABLE}|g" \
       -e "s|__ARTIFACTS_TABLE__|${ARTIFACTS_TABLE}|g" \

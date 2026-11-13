@@ -12,11 +12,11 @@ from hashlib import sha256
 
 from fastapi import HTTPException, Response
 from l5_services.continuum_admission import TERMINAL, _reservation
+from l5_services.continuum_attempts import resolve_row
 from l5_services.models.attempt import WorkerAttempt
 from l5_services.models.configuration import Configuration
 from l5_services.models.receipt import RunReceipt
 from l5_services.models.run import Run
-from l5_services.models.security_remediation import SecurityRemediation
 from l5_services.well_architected_sources import canonical_source
 from sqlalchemy import select
 
@@ -83,14 +83,13 @@ def transition(settings, project_configuration, original, candidate, binding_id)
 
 
 class Journal:
-    def __init__(self, backend, result_id, artifact_id):
+    def __init__(self, backend, result_id, artifact_id, *, attempt_id=None):
         self.backend = backend
         self.key = (backend.actor.org_id, result_id, artifact_id)
+        self.attempt_id = attempt_id
 
     async def row(self):
-        row = await self.backend.db.get(SecurityRemediation, self.key, with_for_update=True, populate_existing=True)
-        if row is None or row.actor_id != self.backend.actor.user_id:
-            raise HTTPException(404, detail={"code": "not_found"})
+        _, row, _ = await resolve_row(self.backend.db, self.key, self.backend.actor.user_id, attempt_id=self.attempt_id, write=True)
         return row
 
     async def read(self):
@@ -334,25 +333,26 @@ async def retained_run(backend, product_id, project_id, plan, run_input):
     return run
 
 
-async def start(backend, product_id, project_id, result_id, artifact_id):
+async def start(backend, product_id, project_id, result_id, artifact_id, *, attempt_id=None):
     from l5_services.security_remediation import inspect, rescan_plan, selection
 
     from src.products.repository_pin import repin
     from src.products.routes import ProjectPatch, update_project
 
+    selector = {"attempt_id": attempt_id} if attempt_id is not None else {}
     store = await backend.result_store(product_id, project_id, "security")
-    receipt = await rescan_plan(store, result_id, artifact_id)
+    receipt = await rescan_plan(store, result_id, artifact_id, **selector)
     if receipt.get("auto_rescan") is not True:
         raise conflict("remediation_rescan_not_requested", "Start or resume repair with verification before launching a scan.")
     plan = receipt["rescan_plan"]
     _, original_run, _ = await selection(store, result_id, artifact_id)
-    journal = Journal(backend, result_id, artifact_id)
+    journal = Journal(backend, result_id, artifact_id, attempt_id=attempt_id)
     workflow = await journal.read()
     if workflow.get("run_input"):
         existing = await retained_run(backend, product_id, project_id, plan, workflow["run_input"])
         if existing is not None:
             current = await backend.result_store(product_id, project_id, "security")
-            return await inspect(current, result_id, artifact_id, candidate_run_id=existing.run_id)
+            return await inspect(current, result_id, artifact_id, candidate_run_id=existing.run_id, **selector)
     initial = workflow.get("initial")
     if initial is None:
         initial = await journal.once("initial", await initial_state(backend, product_id, project_id, original_run, plan))
@@ -411,4 +411,4 @@ async def start(backend, product_id, project_id, result_id, artifact_id):
         run = await backend.submit(product_id, project_id, "security", run_input, plan["idempotency_key"])
     await journal.once("run", {"run_id": run.run_id})
     current = await backend.result_store(product_id, project_id, "security")
-    return await inspect(current, result_id, artifact_id, candidate_run_id=run.run_id)
+    return await inspect(current, result_id, artifact_id, candidate_run_id=run.run_id, **selector)

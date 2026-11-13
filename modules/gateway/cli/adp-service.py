@@ -89,15 +89,20 @@ def parser():
     command(publication, "show", target="publication_id")
     command(publication, "retry", target="publication_id", input_file=True, key=True)
     remediation = groups.add_parser("remediation").add_subparsers(dest="verb", required=True, parser_class=common.Parser)
-    for name in ("prepare", "start", "verify", "context", "status", "resume", "wait", "merge"):
-        command(remediation, name, target="result_id")
+    for name in ("prepare", "start", "verify", "context", "status", "resume", "wait", "merge", "attempts", "retry"):
+        command(remediation, name, target="result_id", key=name == "retry")
         leaf = remediation.choices[name]
         leaf.add_argument("--artifact-id", required=True)
+        if name not in {"context", "attempts", "retry"}:
+            leaf.add_argument("--attempt-id", help="Select a linked repair attempt; omitted selects the original repair")
+        if name == "retry":
+            leaf.add_argument("--expected-task-id", required=True, help="Failed predecessor Task to replace with a linked attempt")
+            leaf.add_argument("--reason", default="Retry repair with the retained findings and scope.")
         if name in {"prepare", "start", "verify"}:
             leaf.add_argument("--input", help="Optional advanced request JSON; saved Product settings are used when omitted")
         if name in {"prepare", "start"}:
             leaf.add_argument("--include-patch", action="append", default=[], help="Include another patch from the same scan")
-        if name in {"start", "resume", "wait"}:
+        if name in {"start", "resume", "wait", "retry"}:
             leaf.add_argument("--wait-seconds", type=int, required=name == "wait",
                               help="Watch for up to 3600 seconds; defaults to 3600 with saved settings, 0 with --input")
             leaf.add_argument("--poll-seconds", type=int, default=5)
@@ -430,17 +435,65 @@ def remediation_display(receipt):
     if publication.get("url"):
         result["pull_request"] = publication["url"]
         result["validation"] = publication.get("validation_status")
-    for key in ("task_id", "candidate_run_id", "candidate_run_state", "candidate_result_id", "verified_revision"):
+    for key in ("attempt_id", "attempt_number", "predecessor_task_id", "task_id", "candidate_run_id",
+                "candidate_run_state", "candidate_result_id", "verified_revision"):
         if receipt.get(key):
             result[key] = receipt[key]
     return result
 
 
-def remediation_recovery(receipt):
+def remediation_recovery(receipt, client=None, path=None, *, timeout=10):
     if ((receipt or {}).get("task_observation") or {}).get("state") in {"failed", "cancelled"}:
-        return ("Read remediation status and the retained Task evidence. This Task has stopped; "
-                "remediation resume cannot restart it. Ask an ADP operator to resolve the stopped Task.")
+        eligibility = None
+        if client is not None and path is not None and timeout > 0 and isinstance(receipt.get("task_id"), str):
+            try:
+                history = client.request("GET", path + "/attempts", timeout=timeout)
+            except common.CliError:
+                history = None
+            if isinstance(history, dict) and isinstance(history.get("attempts"), list):
+                matches = [item for item in history["attempts"] if isinstance(item, dict)
+                           and item.get("task_id") == receipt.get("task_id")
+                           and item.get("attempt_id") == receipt.get("attempt_id")]
+                if len(matches) == 1:
+                    eligibility = matches[0]
+                    if history.get("current_attempt_id") != receipt.get("attempt_id"):
+                        return "This Task is retained in repair history. Read remediation attempts and continue the current linked attempt."
+        if eligibility and eligibility.get("retry_allowed") is True:
+            return ("This Task has stopped; remediation resume cannot restart it. Use remediation retry with "
+                    "--expected-task-id " + receipt["task_id"] + " and a stable --idempotency-key to create a linked attempt.")
+        if eligibility and isinstance(eligibility.get("retry_blocker"), dict):
+            return "The stopped Task is retained. " + eligibility["retry_blocker"].get("message", "Recovery is not yet confirmed.")
+        return ("This Task has stopped; remediation resume cannot restart it. "
+                "Read remediation attempts for current retry eligibility and any outstanding cleanup condition.")
     return "Read remediation status or use remediation resume with the same Product, result and patch. The original repair and scan are retained."
+
+
+class RemediationAttemptClient:
+    """Keep an explicit repair selector on every stage, never on ordinary Tasks."""
+
+    STAGES = {"prepare", "status", "verify", "rescan-plan", "rescan-start", "merge"}
+
+    def __init__(self, client, path, attempt_id=None):
+        self.client, self.path = client, path
+        self.select(attempt_id)
+
+    def select(self, attempt_id):
+        if attempt_id is not None and (not isinstance(attempt_id, str) or not re.fullmatch(
+                r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", attempt_id)):
+            raise common.CliError("Repair attempt ID must be a UUID.", "validation_error", 2)
+        self.attempt_id = attempt_id
+
+    def __getattr__(self, name):
+        return getattr(self.client, name)
+
+    def request(self, method, path, *args, **kwargs):
+        selected = self.attempt_id is not None and path in {self.path + "/" + stage for stage in self.STAGES}
+        if selected:
+            path += "?" + urlencode({"attempt_id": self.attempt_id})
+        result = self.client.request(method, path, *args, **kwargs)
+        if selected and (not isinstance(result, dict) or result.get("attempt_id") != self.attempt_id):
+            raise common.CliError("The response does not identify the selected repair attempt.", "invalid_response", 5)
+        return result
 
 
 def validate_remediation_wait(args, *, required=False):
@@ -480,7 +533,8 @@ def wait_for_remediation(args, client, path, *, advance, receipt=None):
             receipt = client.request("GET", path + "/status", timeout=min(remaining, 10))
             outcome = remediation_outcome(receipt)
             if outcome != "pending":
-                return common.envelope(outcome, command, receipt, None if outcome == "ok" else remediation_recovery(receipt))
+                return common.envelope(outcome, command, receipt, None if outcome == "ok" else
+                                       remediation_recovery(receipt, client, path, timeout=max(0, min(deadline - time.monotonic(), 10))))
             if (advance and receipt.get("auto_rescan") is True and receipt["state"] in {"awaiting_rescan", "rescan_preparing"}
                     and not receipt.get("candidate_run_id")):
                 receipt = begin_remediation_rescan(client, path)
@@ -513,23 +567,17 @@ def begin_remediation_rescan(client, path):
     return receipt
 
 
-def start_remediation(args, client, path):
+def start_remediation(args, client, path, *, saved=None):
     validate_remediation_wait(args)
     if hasattr(client, "last_etag"):
         common.ensure_can_mutate("service.mutate", refresh=True, request=client.request, require_known=True)
-    if args.verb == "resume":
-        saved = client.request("GET", path + "/status")
+    if args.verb in {"resume", "retry"} or getattr(client, "attempt_id", None):
+        saved = saved if saved is not None else client.request("GET", path + "/status")
         outcome = remediation_outcome(saved)
         if outcome != "pending":
-            return common.envelope(outcome, "service remediation resume", saved, None if outcome == "ok" else remediation_recovery(saved))
-        request = saved.get("task_request") or {}
-        body = {"repository_alias": request.get("inputs", {}).get("repository_binding"),
-                "acceptance_criteria": request.get("acceptance_criteria"),
-                "patch_artifact_ids": saved.get("patch_artifact_ids", [args.artifact_id]),
-                "review_constraints": saved.get("review_constraints", []), "auto_rescan": saved.get("auto_rescan") is True,
-                "delivery_mode": saved.get("delivery_mode", "pull_request")}
-        if saved.get("task_board_enabled") is True:
-            body["task_board"] = True
+            return common.envelope(outcome, "service remediation " + args.verb, saved,
+                                   None if outcome == "ok" else remediation_recovery(saved, client, path))
+        body = retained_remediation_request(saved, args.artifact_id)
     else:
         body = remediation_request(args, client, path)
     prepared = client.request("POST", path + "/prepare", body,
@@ -585,7 +633,8 @@ def start_remediation(args, client, path):
         prepared = client.request("POST", path + "/verify", {"task_id": task["task_id"]})
     outcome = remediation_outcome(prepared)
     if outcome != "pending":
-        return common.envelope(outcome, "service remediation " + args.verb, prepared, None if outcome == "ok" else remediation_recovery(prepared))
+        return common.envelope(outcome, "service remediation " + args.verb, prepared,
+                               None if outcome == "ok" else remediation_recovery(prepared, client, path))
     if prepared.get("auto_rescan") is True and prepared["state"] in {"awaiting_rescan", "rescan_preparing"} and not prepared.get("candidate_run_id"):
         prepared = begin_remediation_rescan(client, path)
     if prepared.get("delivery_mode") == "auto_merge" and (prepared["fixed"] or prepared["state"] == "pr_ready_unverified"):
@@ -596,8 +645,21 @@ def start_remediation(args, client, path):
     if args.wait_seconds:
         return wait_for_remediation(args, client, path, advance=True, receipt=prepared)
     return common.envelope("accepted", "service remediation " + args.verb, prepared,
-                           "Use remediation resume --wait-seconds 3600 to follow the selected workflow. "
+                           "Use remediation resume " + ("--attempt-id " + client.attempt_id + " " if getattr(client, "attempt_id", None) else "")
+                           + "--wait-seconds 3600 to follow the selected workflow. "
                            "Use remediation status for a read-only refresh.")
+
+
+def retained_remediation_request(receipt, artifact_id):
+    request = receipt.get("task_request") or {}
+    body = {"repository_alias": request.get("inputs", {}).get("repository_binding"),
+            "acceptance_criteria": request.get("acceptance_criteria"),
+            "patch_artifact_ids": receipt.get("patch_artifact_ids", [artifact_id]),
+            "review_constraints": receipt.get("review_constraints", []), "auto_rescan": receipt.get("auto_rescan") is True,
+            "delivery_mode": receipt.get("delivery_mode", "pull_request")}
+    if receipt.get("task_board_enabled") is True:
+        body["task_board"] = True
+    return body
 
 
 def execute(args, client):
@@ -640,6 +702,21 @@ def execute(args, client):
         if args.service != "security":
             raise common.CliError("Continuum remediation requires --service security.", "usage_error", 2)
         path += "/results/" + identifier(args.result_id) + "/continuum-patches/" + identifier(args.artifact_id)
+        client = RemediationAttemptClient(client, path, getattr(args, "attempt_id", None))
+        if args.verb == "retry":
+            validate_remediation_wait(args)
+            if not re.fullmatch(r"tsk_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", args.expected_task_id):
+                raise common.CliError("Expected predecessor must be a Task ID.", "validation_error", 2)
+            if not 1 <= len(args.reason.strip()) <= 1000:
+                raise common.CliError("Retry reason must contain 1–1000 characters.", "validation_error", 2)
+            if hasattr(client, "last_etag"):
+                common.ensure_can_mutate("service.mutate", refresh=True, request=client.request, require_known=True)
+            saved = client.request("POST", path + "/retry", {"expected_predecessor_task_id": args.expected_task_id, "reason": args.reason},
+                                   extra_headers=headers(args))
+            if not isinstance(saved, dict) or saved.get("predecessor_task_id") != args.expected_task_id or not saved.get("attempt_id"):
+                raise common.CliError("Linked retry was not confirmed. Reuse the same request and idempotency key.", "invalid_response", 5)
+            client.select(saved["attempt_id"])
+            return start_remediation(args, client, path, saved=saved)
         if args.verb in {"start", "resume"}:
             return start_remediation(args, client, path)
         if args.verb == "wait":
@@ -648,11 +725,14 @@ def execute(args, client):
         if args.verb == "merge":
             receipt = client.request("POST", path + "/merge", {})
             return common.envelope(remediation_outcome(receipt), "service remediation merge", receipt)
-        if args.verb in {"context", "status"}:
+        if args.verb in {"context", "status", "attempts"}:
             path += "/" + args.verb
         else:
             method = "POST"
-            body = remediation_request(args, client, path) if args.verb == "prepare" else input_json(args.input) if args.input else {}
+            if args.verb == "prepare" and client.attempt_id and not args.input:
+                body = retained_remediation_request(client.request("GET", path + "/status"), args.artifact_id)
+            else:
+                body = remediation_request(args, client, path) if args.verb == "prepare" else input_json(args.input) if args.input else {}
             path += "/" + args.verb
     elif args.category == "prevention":
         if args.service != "devops":
@@ -781,6 +861,8 @@ def execute(args, client):
                                if args.service == "transform" and args.category == "run" else None)
     if etag:
         response["etag"] = etag
+    if args.category == "remediation" and args.verb == "status" and remediation_outcome(result) == "failed":
+        response["next_action"] = remediation_recovery(result, client, client.path)
     return response
 
 
@@ -795,7 +877,7 @@ def main(argv=None):
         emitted = common.emit(displayed, args.json)
         if not args.json and response.get("etag"):
             print("ETag:", response["etag"])
-        if ((args.category == "wait" or (args.category == "remediation" and args.verb in {"wait", "start", "resume", "merge"}))
+        if ((args.category == "wait" or (args.category == "remediation" and args.verb in {"wait", "start", "resume", "merge", "retry"}))
                 and response["status"] in {"pending", "failed", "unknown"}):
             return {"pending": 7, "failed": 6, "unknown": 8}[response["status"]]
         return emitted

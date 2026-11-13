@@ -254,13 +254,38 @@ def create_results_router(backend_dependency):
     async def prepare_continuum_remediation(product_id: str, project_id: str, service_id: str,
                                             result_id: str, artifact_id: str, body: dict, response: Response,
                                             idempotency_key: str = Header(..., alias="Idempotency-Key", min_length=1, max_length=255),
-                                            backend=Depends(backend_dependency)):
+                                            backend=Depends(backend_dependency), attempt_id: str | None = None):
         if service_id != "security":
             raise HTTPException(404, detail={"code": "not_found"})
         from l5_services.security_remediation import prepare
         store = await scoped(backend, product_id, project_id, service_id)
         response.headers["Cache-Control"] = "no-store"
-        return await prepare(store, result_id, artifact_id, body)
+        return await prepare(store, result_id, artifact_id, body, attempt_id=attempt_id)
+
+    @router.post("/results/{result_id}/continuum-patches/{artifact_id}/retry", operation_id="retryContinuumRemediation")
+    async def retry_continuum_remediation(product_id: str, project_id: str, service_id: str,
+                                          result_id: str, artifact_id: str, body: dict, response: Response,
+                                          idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
+                                          backend=Depends(backend_dependency)):
+        if service_id != "security":
+            raise HTTPException(404, detail={"code": "not_found"})
+        if idempotency_key is None:
+            raise HTTPException(428, detail={"code": "precondition_required"})
+        from l5_services.continuum_attempts import retry
+        store = await scoped(backend, product_id, project_id, service_id)
+        response.headers["Cache-Control"] = "no-store"
+        return await retry(store, result_id, artifact_id, body, idempotency_key)
+
+    @router.get("/results/{result_id}/continuum-patches/{artifact_id}/attempts", operation_id="getContinuumRemediationAttempts")
+    async def continuum_remediation_attempts(product_id: str, project_id: str, service_id: str,
+                                             result_id: str, artifact_id: str, response: Response,
+                                             backend=Depends(backend_dependency)):
+        if service_id != "security":
+            raise HTTPException(404, detail={"code": "not_found"})
+        from l5_services.continuum_attempts import history
+        store = await scoped(backend, product_id, project_id, service_id)
+        response.headers["Cache-Control"] = "no-store"
+        return await history(store, result_id, artifact_id)
 
     @router.get("/results/{result_id}/continuum-patches/{artifact_id}/context", operation_id="getContinuumRemediationContext")
     async def continuum_remediation_context(product_id: str, project_id: str, service_id: str,
@@ -276,18 +301,18 @@ def create_results_router(backend_dependency):
     @router.get("/results/{result_id}/continuum-patches/{artifact_id}/status", operation_id="getContinuumRemediationStatus")
     async def continuum_remediation_status(product_id: str, project_id: str, service_id: str,
                                            result_id: str, artifact_id: str, response: Response,
-                                           backend=Depends(backend_dependency)):
+                                           backend=Depends(backend_dependency), attempt_id: str | None = None):
         if service_id != "security":
             raise HTTPException(404, detail={"code": "not_found"})
         from l5_services.security_remediation import inspect
         store = await scoped(backend, product_id, project_id, service_id)
         response.headers["Cache-Control"] = "no-store"
-        return await inspect(store, result_id, artifact_id, refresh=True, persist=False)
+        return await inspect(store, result_id, artifact_id, refresh=True, persist=False, attempt_id=attempt_id)
 
     @router.post("/results/{result_id}/continuum-patches/{artifact_id}/rescan-plan", operation_id="prepareContinuumRemediationRescan")
     async def continuum_remediation_rescan_plan(product_id: str, project_id: str, service_id: str,
                                                 result_id: str, artifact_id: str, body: dict, response: Response,
-                                                backend=Depends(backend_dependency)):
+                                                backend=Depends(backend_dependency), attempt_id: str | None = None):
         if service_id != "security":
             raise HTTPException(404, detail={"code": "not_found"})
         if body:
@@ -295,34 +320,36 @@ def create_results_router(backend_dependency):
         from l5_services.security_remediation import rescan_plan
         store = await scoped(backend, product_id, project_id, service_id)
         response.headers["Cache-Control"] = "no-store"
-        return await rescan_plan(store, result_id, artifact_id)
+        return await rescan_plan(store, result_id, artifact_id, attempt_id=attempt_id)
 
     @router.post("/results/{result_id}/continuum-patches/{artifact_id}/rescan-start", operation_id="startContinuumRemediationRescan")
     async def continuum_remediation_rescan_start(product_id: str, project_id: str, service_id: str,
                                                  result_id: str, artifact_id: str, body: dict, response: Response,
-                                                 backend=Depends(backend_dependency)):
+                                                 backend=Depends(backend_dependency), attempt_id: str | None = None):
         if service_id != "security":
             raise HTTPException(404, detail={"code": "not_found"})
         if body:
             raise HTTPException(422, detail={"code": "validation_error"})
         response.headers["Cache-Control"] = "no-store"
-        return await backend.security_remediation_rescan(product_id, project_id, result_id, artifact_id)
+        return await backend.security_remediation_rescan(product_id, project_id, result_id, artifact_id,
+                                                        **({"attempt_id": attempt_id} if attempt_id is not None else {}))
 
     @router.post("/results/{result_id}/continuum-patches/{artifact_id}/merge", operation_id="mergeContinuumRemediation")
     async def continuum_remediation_merge(product_id: str, project_id: str, service_id: str,
                                           result_id: str, artifact_id: str, body: dict, response: Response,
-                                          backend=Depends(backend_dependency)):
+                                          backend=Depends(backend_dependency), attempt_id: str | None = None):
         if service_id != "security":
             raise HTTPException(404, detail={"code": "not_found"})
         if body:
             raise HTTPException(422, detail={"code": "validation_error"})
         response.headers["Cache-Control"] = "no-store"
-        return await backend.security_remediation_merge(product_id, project_id, result_id, artifact_id)
+        return await backend.security_remediation_merge(product_id, project_id, result_id, artifact_id,
+                                                       **({"attempt_id": attempt_id} if attempt_id is not None else {}))
 
     @router.post("/results/{result_id}/continuum-patches/{artifact_id}/verify", operation_id="verifyContinuumRemediation")
     async def verify_continuum_remediation(product_id: str, project_id: str, service_id: str,
                                            result_id: str, artifact_id: str, body: dict, response: Response,
-                                           backend=Depends(backend_dependency)):
+                                           backend=Depends(backend_dependency), attempt_id: str | None = None):
         if service_id != "security":
             raise HTTPException(404, detail={"code": "not_found"})
         if set(body) - {"task_id", "candidate_result_id", "candidate_run_id"} or any(not isinstance(value, str) or not value for value in body.values()):
@@ -330,6 +357,6 @@ def create_results_router(backend_dependency):
         from l5_services.security_remediation import inspect
         store = await scoped(backend, product_id, project_id, service_id)
         response.headers["Cache-Control"] = "no-store"
-        return await inspect(store, result_id, artifact_id, refresh=True, **body)
+        return await inspect(store, result_id, artifact_id, refresh=True, attempt_id=attempt_id, **body)
 
     return router

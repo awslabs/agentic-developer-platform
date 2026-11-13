@@ -3,7 +3,9 @@ import { TaskEventStream } from '@/components/TaskEventStream';
 import { getContinuumRemediationContext, getContinuumRemediationStatus, planContinuumRemediationRescan,
   prepareContinuumRemediation, startContinuumRemediationRescan, startContinuumRemediationTask,
   verifyContinuumRemediation, uploadContinuumPatchArtifacts, mergeContinuumRemediation,
-  type SecurityResult, type SecurityRemediationReceipt, type SecurityRemediationContext, type ContinuumArtifact } from '@/services/l5Services';
+  getContinuumRemediationAttempts, retryContinuumRemediation,
+  type SecurityResult, type SecurityRemediationReceipt, type SecurityRemediationContext, type ContinuumArtifact,
+  type SecurityRemediationAttempt } from '@/services/l5Services';
 
 const stopped = new Set(['failed', 'partial', 'cancelled', 'blocked', 'expired', 'outcome_unknown']);
 function finished(receipt: SecurityRemediationReceipt) {
@@ -45,6 +47,43 @@ function pullRequestUrl(receipt: SecurityRemediationReceipt): string | undefined
   } catch { /* Show a link only for an actual GitHub pull request URL. */ }
 }
 
+type RepairScope = readonly [string, string, string, string];
+async function currentRepair(scope: RepairScope) {
+  const original = await getContinuumRemediationStatus(...scope);
+  try {
+    const history = await getContinuumRemediationAttempts(...scope);
+    if (!Array.isArray(history.attempts) || (history.current_attempt_id !== null && typeof history.current_attempt_id !== 'string')) {
+      throw new Error('Repair history was not confirmed');
+    }
+    const receipt = history.current_attempt_id ? await getContinuumRemediationStatus(...scope, history.current_attempt_id) : original;
+    const current = history.attempts.find(attempt => attempt.attempt_id === history.current_attempt_id);
+    return { receipt: { ...receipt, retry_allowed: current?.retry_allowed === true, retry_blocker: current?.retry_blocker ?? null },
+      attempts: history.attempts, historyConfirmed: true };
+  } catch {
+    return { receipt: { ...original, retry_allowed: false, retry_blocker: null }, attempts: [], historyConfirmed: false };
+  }
+}
+
+function RepairHistory({ attempts, currentAttemptId }: { attempts: SecurityRemediationAttempt[]; currentAttemptId?: string | null }) {
+  const [openTask, setOpenTask] = useState<string>();
+  const earlier = attempts.filter(attempt => attempt.attempt_id !== (currentAttemptId ?? null));
+  if (!earlier.length) return null;
+  return <section aria-label="Repair attempt history">
+    <h6>Earlier repair attempts</h6>
+    <ol>{earlier.map(attempt => <li key={attempt.attempt_id ?? 'original'}>
+      <p>Attempt {attempt.attempt_number}: {attempt.state.replace(/_/g, ' ')}.</p>
+      {attempt.error && <p>{attempt.error.message} ({attempt.error.code})</p>}
+      {attempt.task_id && <>
+        <button type="button" aria-expanded={openTask === attempt.task_id}
+          onClick={() => setOpenTask(openTask === attempt.task_id ? undefined : attempt.task_id)}>
+          {openTask === attempt.task_id ? 'Hide' : 'View'} attempt {attempt.attempt_number} Task updates
+        </button>
+        {openTask === attempt.task_id && <TaskEventStream taskId={attempt.task_id} isOpen />}
+      </>}
+    </li>)}</ol>
+  </section>;
+}
+
 function Patch({ productId, projectId, result, artifact, patches, productAutoRescan, productDeliveryMode }: {
   productId: string; projectId: string; result: SecurityResult; artifact: ContinuumArtifact; patches: ContinuumArtifact[];
   productAutoRescan?: boolean;
@@ -52,6 +91,7 @@ function Patch({ productId, projectId, result, artifact, patches, productAutoRes
 }) {
   const [context, setContext] = useState<SecurityRemediationContext | null>(null);
   const [receipt, setReceipt] = useState<SecurityRemediationReceipt | null>(null);
+  const [attempts, setAttempts] = useState<SecurityRemediationAttempt[]>([]);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [ready, setReady] = useState(false);
@@ -59,6 +99,7 @@ function Patch({ productId, projectId, result, artifact, patches, productAutoRes
   const [error, setError] = useState('');
   const [selectedIds, setSelectedIds] = useState([artifact.artifactId]);
   const alive = useRef(true);
+  const action = useRef(false);
   const patch = artifact.body?.patch ?? artifact.body?.remediationProposal;
   const scope = [productId, projectId, result.result_id, artifact.artifactId] as const;
   const autoRescan = receipt ? receipt.auto_rescan === true : (productAutoRescan ?? context?.auto_rescan) === true;
@@ -69,14 +110,15 @@ function Patch({ productId, projectId, result, artifact, patches, productAutoRes
     let current = true;
     void Promise.allSettled([
       getContinuumRemediationContext(productId, projectId, result.result_id, artifact.artifactId),
-      getContinuumRemediationStatus(productId, projectId, result.result_id, artifact.artifactId),
+      currentRepair([productId, projectId, result.result_id, artifact.artifactId]),
     ]).then(([defaults, saved]) => {
       if (!current) return;
       if (defaults.status === 'fulfilled') setContext(defaults.value);
       if (saved.status === 'fulfilled') {
-        setReceipt(saved.value);
-        setSelectedIds(saved.value.patch_artifact_ids ?? [artifact.artifactId]);
-        setReady(true);
+        setReceipt(saved.value.receipt); setAttempts(saved.value.attempts);
+        setSelectedIds(saved.value.receipt.patch_artifact_ids ?? [artifact.artifactId]);
+        setReady(saved.value.historyConfirmed);
+        if (!saved.value.historyConfirmed) setError('Repair history could not be confirmed. Showing the original attempt; refresh before continuing.');
       } else if (saved.reason?.status === 404 && defaults.status === 'fulfilled') {
         setReady(true);
       } else {
@@ -88,25 +130,25 @@ function Patch({ productId, projectId, result, artifact, patches, productAutoRes
   }, [productId, projectId, result.result_id, artifact.artifactId]);
 
   useEffect(() => {
-    if (!watching || !receipt?.task_id || busy || finished(receipt)) return;
+    if (!watching || !ready || !receipt?.task_id || busy || finished(receipt)) return;
     let current = true;
     const timer = window.setTimeout(async () => {
       try {
-        let saved = await getContinuumRemediationStatus(productId, projectId, result.result_id, artifact.artifactId);
+        let saved = await getContinuumRemediationStatus(productId, projectId, result.result_id, artifact.artifactId, receipt.attempt_id);
         if (!current) return;
         // This is continuation of the persisted repair/rescan intent. The
         // manual Refresh action below performs only a status read.
         if (saved.auto_rescan && ['awaiting_rescan', 'rescan_preparing'].includes(saved.state) && !saved.candidate_run_id && !finished(saved)) {
-          saved = await planContinuumRemediationRescan(productId, projectId, result.result_id, artifact.artifactId);
+          saved = await planContinuumRemediationRescan(productId, projectId, result.result_id, artifact.artifactId, receipt.attempt_id);
           if (!current) return;
-          saved = await startContinuumRemediationRescan(productId, projectId, result.result_id, artifact.artifactId);
+          saved = await startContinuumRemediationRescan(productId, projectId, result.result_id, artifact.artifactId, receipt.attempt_id);
           if (!current) return;
           const preparing = saved.state === 'rescan_preparing' && Boolean(saved.rescan_readiness?.operation_id)
             && ['accepted', 'running'].includes(saved.rescan_readiness?.state ?? '');
           if (!saved.candidate_run_id && !preparing) throw new Error('Verification scan admission was not confirmed');
         }
         if (saved.delivery_mode === 'auto_merge' && (saved.fixed || saved.state === 'pr_ready_unverified') && !finished(saved)) {
-          saved = await mergeContinuumRemediation(productId, projectId, result.result_id, artifact.artifactId);
+          saved = await mergeContinuumRemediation(productId, projectId, result.result_id, artifact.artifactId, receipt.attempt_id);
           if (!current) return;
         }
         // Keep the watch scheduled even when the transport returns the same
@@ -120,64 +162,106 @@ function Patch({ productId, projectId, result, artifact, patches, productAutoRes
       }
     }, 5000);
     return () => { current = false; window.clearTimeout(timer); };
-  }, [productId, projectId, result.result_id, artifact.artifactId, watching, receipt, busy]);
+  }, [productId, projectId, result.result_id, artifact.artifactId, watching, receipt, busy, ready]);
 
   if (!patch) return null;
+  async function submitPrepared(prepared: SecurityRemediationReceipt) {
+    let saved = prepared;
+    setReceipt(saved);
+    if (saved.state === 'delivery_limit_exceeded') {
+      throw new Error('The selected fixes exceed the repair input limit');
+    }
+    if (!saved.task_id) {
+      saved = await uploadContinuumPatchArtifacts(...scope, saved);
+      if (!alive.current) return;
+      setReceipt(saved);
+      if (['awaiting_artifacts', 'awaiting_board', 'delivery_limit_exceeded'].includes(saved.state)) {
+        throw new Error('Repair inputs are not ready');
+      }
+      const task = await startContinuumRemediationTask(saved);
+      if (!alive.current) return;
+      saved = await verifyContinuumRemediation(...scope, task.task_id, undefined, saved.attempt_id);
+      if (!alive.current) return;
+    }
+    setReceipt(saved); setWatching(!finished(saved));
+  }
   async function handoff() {
-    if (!ready || busy) return;
+    if (!ready || action.current) return;
+    action.current = true;
     setBusy(true); setError('');
     try {
       const inputs = receipt?.task_request.inputs as { repository_binding?: string } | undefined;
       const criteria = receipt ? receipt.task_request.acceptance_criteria as string[] | undefined : context?.acceptance_criteria;
       const alias = receipt ? inputs?.repository_binding : context?.repository_alias;
       if (!alias || !criteria?.length) throw new Error('Saved repair settings are unavailable');
-      let saved = await prepareContinuumRemediation(...scope, alias, criteria, undefined, selectedIds,
+      const saved = await prepareContinuumRemediation(...scope, alias, criteria, undefined,
+        receipt ? receipt.patch_artifact_ids ?? [artifact.artifactId] : selectedIds,
         receipt ? receipt.review_constraints ?? [] : context?.review_constraints,
-        autoRescan, deliveryMode, receipt ? receipt.task_board_enabled : true);
+        autoRescan, deliveryMode, receipt ? receipt.task_board_enabled : true, undefined, receipt?.attempt_id);
       if (!alive.current) return;
       setReceipt(saved);
       if (saved.state === 'delivery_limit_exceeded') {
         setError('The selected fixes exceed the repair input limit. The proposals and review remain retained.');
         return;
       }
-      if (!saved.task_id) {
-        saved = await uploadContinuumPatchArtifacts(...scope, saved);
-        if (!alive.current) return;
-        setReceipt(saved);
-        if (['awaiting_artifacts', 'awaiting_board', 'delivery_limit_exceeded'].includes(saved.state)) {
-          throw new Error('Repair inputs are not ready');
-        }
-        const task = await startContinuumRemediationTask(saved);
-        if (!alive.current) return;
-        saved = await verifyContinuumRemediation(...scope, task.task_id);
-        if (!alive.current) return;
-      }
-      setReceipt(saved);
-      setWatching(!finished(saved));
+      await submitPrepared(saved);
     } catch {
       if (alive.current) setError('Repair was not confirmed. Continue the same repair to recover its retained request.');
-    } finally { if (alive.current) setBusy(false); }
+    } finally { action.current = false; if (alive.current) setBusy(false); }
+  }
+  async function retry() {
+    if (action.current || !ready || receipt?.retry_allowed !== true || !receipt.task_id) return;
+    action.current = true; setBusy(true); setError(''); setWatching(false);
+    const predecessor = receipt;
+    try {
+      const saved = await retryContinuumRemediation(...scope, predecessor.task_id!,
+        'Continue the repair with a task board using the retained scan evidence.');
+      if (!alive.current) return;
+      setAttempts(previous => {
+        if (previous.some(item => item.attempt_id === (predecessor.attempt_id ?? null))) return previous;
+        return [...previous, { attempt_id: predecessor.attempt_id ?? null, attempt_number: predecessor.attempt_number ?? 1,
+          predecessor_task_id: predecessor.predecessor_task_id ?? null, task_id: predecessor.task_id,
+          state: predecessor.task_observation?.state ?? predecessor.state, error: predecessor.task_observation?.error,
+          retry_allowed: false, retry_blocker: null }];
+      });
+      await submitPrepared(saved);
+    } catch {
+      if (alive.current) setError('Retry was not fully confirmed. Refresh repair status or continue the retained attempt; no new initial scan is needed.');
+    } finally { action.current = false; if (alive.current) setBusy(false); }
   }
   async function refresh() {
+    if (action.current) return;
+    action.current = true;
     setBusy(true); setError('');
     try {
-      const saved = await getContinuumRemediationStatus(...scope);
+      const { receipt: saved, attempts: history, historyConfirmed } = await currentRepair(scope);
       if (!alive.current) return;
-      setReceipt(saved);
+      if (!historyConfirmed) {
+        setReady(false);
+        throw new Error('Repair history was not confirmed');
+      }
+      setReceipt(saved); setAttempts(history);
+      setReady(true);
+      setSelectedIds(saved.patch_artifact_ids ?? [artifact.artifactId]);
       if (finished(saved)) setWatching(false);
     } catch {
-      if (alive.current) setError('Saved repair progress could not be read. No new scan was requested.');
-    } finally { if (alive.current) setBusy(false); }
+      if (alive.current) {
+        setReady(false);
+        setWatching(false);
+        setError('Saved repair progress could not be read. No new scan was requested.');
+      }
+    } finally { action.current = false; if (alive.current) setBusy(false); }
   }
   async function continueMerge() {
-    if (busy) return;
+    if (action.current || !ready) return;
+    action.current = true;
     setBusy(true); setError('');
     try {
-      const saved = await mergeContinuumRemediation(...scope);
+      const saved = await mergeContinuumRemediation(...scope, receipt?.attempt_id);
       if (!alive.current) return;
       setReceipt(saved); setWatching(!finished(saved));
     } catch { if (alive.current) setError('Automatic merge could not be confirmed. The saved PR and merge request are retained.'); }
-    finally { if (alive.current) setBusy(false); }
+    finally { action.current = false; if (alive.current) setBusy(false); }
   }
   const criteria = receipt ? receipt.task_request.acceptance_criteria as string[] | undefined : context?.acceptance_criteria;
   const constraints = receipt ? receipt.review_constraints ?? [] : context?.review_constraints;
@@ -215,11 +299,18 @@ function Patch({ productId, projectId, result, artifact, patches, productAutoRes
       {receipt ? (autoRescan ? 'Continue repair and verification' : 'Continue repair') : deliveryMode === 'auto_merge' ? 'Repair and merge' : (autoRescan ? 'Repair and verify' : 'Repair and open PR')}
     </button>}
     {receipt && <div aria-live="polite">
+      {receipt.attempt_number && receipt.attempt_number > 1 && <p>Repair attempt {receipt.attempt_number}. This attempt uses the original scan findings; the previous Task is retained below.</p>}
       <p role="status">{progress(receipt)}</p>
       {receipt.task_observation?.state === 'failed' && receipt.task_observation.error && <p role="alert">
         {receipt.task_observation.error.message} ({receipt.task_observation.error.code})
-        {' '}This Task has stopped. Ask an ADP operator to resolve the failure; continuing this saved repair cannot restart it.
+        {' '}This Task has stopped; continuing this saved repair cannot restart it.
       </p>}
+      {receipt.retry_allowed === true && receipt.task_id && <>
+        <p>Retry repair starts a linked attempt using the same findings and saved repair settings. It does not request another initial scan.</p>
+        <button type="button" disabled={busy || !ready} onClick={() => void retry()}>Retry repair</button>
+      </>}
+      {receipt.retry_allowed === false && receipt.retry_blocker && ['failed', 'cancelled'].includes(receipt.task_observation?.state ?? receipt.state)
+        && <p>Retry unavailable: {receipt.retry_blocker.message}</p>}
       {prUrl && <p><a href={prUrl} target="_blank" rel="noopener noreferrer">Open pull request{receipt.publication?.number ? ` #${receipt.publication.number}` : ''}</a></p>}
       {receipt.publication?.validation_status === 'passed' && <p>Repository checks passed. The pull request follows the repository’s normal review process.</p>}
       <button type="button" disabled={busy} onClick={() => void refresh()}>Refresh repair status</button>
@@ -227,7 +318,7 @@ function Patch({ productId, projectId, result, artifact, patches, productAutoRes
       {receipt.state === 'findings_remain' && <p>The complete verification scan still reports findings. Review its results before treating this repair as complete.</p>}
       {receipt.state === 'pr_ready_unverified' && <p>Repository checks passed. No verification rescan was requested; the vulnerabilities remain unverified.</p>}
       {receipt.merge?.reason_codes.length ? <p>Merge: {receipt.merge.reason_codes.map(reason => reason.replace(/_/g, ' ')).join(', ')}.</p> : null}
-      {receipt.merge && ['blocked', 'outcome_unknown'].includes(receipt.merge.state) && <button type="button" disabled={busy}
+      {receipt.merge && ['blocked', 'outcome_unknown'].includes(receipt.merge.state) && <button type="button" disabled={busy || !ready}
         onClick={() => void continueMerge()}>{receipt.merge.state === 'outcome_unknown' ? 'Reconcile merge outcome' : 'Continue automatic merge'}</button>}
       {receipt.merge?.merge_commit && <p>Merged commit: {receipt.merge.merge_commit}. Deployment status is tracked separately.</p>}
       <details><summary>Repair references</summary><p>State: {receipt.state}. Task: {receipt.task_id ?? 'not submitted'}.</p>
@@ -236,6 +327,7 @@ function Patch({ productId, projectId, result, artifact, patches, productAutoRes
       </details>
     </div>}
     {receipt?.task_id && <TaskEventStream taskId={receipt.task_id} isOpen presentation="progress" onTerminal={() => void refresh()} />}
+    {receipt && <RepairHistory attempts={attempts} currentAttemptId={receipt.attempt_id} />}
     {error && <p role="alert">{error}</p>}
   </article>;
 }

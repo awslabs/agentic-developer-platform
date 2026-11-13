@@ -78,7 +78,8 @@ def board_definition(documents, artifact_ids, acceptance_criteria):
             "acceptance_criteria": acceptance_criteria, "items": items}
 
 
-async def prepare_board(store, run, result_id, artifact_id, body, prior, request, patches, context, constraints, *, preferences_reader, public):
+def board_plan(request, patches, context):
+    """Construct immutable transport from supplied, already sealed evidence."""
     documents = evidence_parts(patches, context)
     request = deepcopy(request)
     payload = request["inputs"]["continuum_remediation"]
@@ -101,6 +102,11 @@ async def prepare_board(store, run, result_id, artifact_id, body, prior, request
         raw += content
     payload["patch_parts"] = parts
     request_hash = sha256(encoded(request)).hexdigest()
+    return request, documents, parts, raw, request_hash
+
+
+async def prepare_board(store, run, result_id, artifact_id, body, prior, request, patches, context, constraints, *, preferences_reader, public):
+    request, documents, parts, raw, request_hash = board_plan(request, patches, context)
     if prior and (prior.actor_id != store.actor_id or prior.receipt.get("task_board_request_sha256") != request_hash):
         raise HTTPException(409, detail={"code": "remediation_already_prepared"})
     receipt = deepcopy(prior.receipt) if prior else {

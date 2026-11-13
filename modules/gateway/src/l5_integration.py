@@ -2191,15 +2191,15 @@ class GatewayConfigurationBackend:
             raise HTTPException(404, detail={"code": "not_found"})
         return run
 
-    async def security_remediation_rescan(self, product_id, project_id, result_id, artifact_id):
+    async def security_remediation_rescan(self, product_id, project_id, result_id, artifact_id, *, attempt_id=None):
         from src.l5_security_remediation_rescan import start
 
-        return await start(self, product_id, project_id, result_id, artifact_id)
+        return await start(self, product_id, project_id, result_id, artifact_id, attempt_id=attempt_id)
 
-    async def security_remediation_merge(self, product_id, project_id, result_id, artifact_id):
+    async def security_remediation_merge(self, product_id, project_id, result_id, artifact_id, *, attempt_id=None):
         from src.l5_security_remediation_merge import start
 
-        return await start(self, product_id, project_id, result_id, artifact_id)
+        return await start(self, product_id, project_id, result_id, artifact_id, attempt_id=attempt_id)
 
     async def wa_native_observations(self, product_id, project_id, run_id):
         from src.l5_backend_well_architected import WellArchitectedService
@@ -2376,6 +2376,11 @@ class GatewayConfigurationBackend:
 
             return await remediation_defaults(self.actor, run, db=self.db)
 
+        async def security_remediation_recovery(run, task_id, request):
+            from src.l5_security_remediation import recovery_eligibility
+
+            return await recovery_eligibility(self.actor, run, task_id, request, db=self.db)
+
         async def security_remediation_run(run_id):
             return await self.get_run(product_id, project_id, "security", run_id)
 
@@ -2388,6 +2393,7 @@ class GatewayConfigurationBackend:
             contribution_authority=self.contribution_authority if service_id in {"devops", "finops", "transform"} else None,
             service_id=service_id,
             security_remediation_task=security_remediation_task if service_id == "security" else None,
+            security_remediation_recovery=security_remediation_recovery if service_id == "security" else None,
             security_remediation_defaults=security_remediation_defaults if service_id == "security" else None,
             security_remediation_run=security_remediation_run if service_id == "security" else None,
             wa_source_authority=wa_source_authority if service_id == "well_architected" else None,
