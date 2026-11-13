@@ -8,6 +8,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from starlette.concurrency import run_in_threadpool
 
+from src.agentauth.execution import ExecutionStatus
 from src.agentauth.grants import AUTHORITY_PAID_DOMAIN_OPERATION
 from src.internal.domain_current_identity import revalidate_original_humans
 from src.internal.domain_operation_approval import current_approval
@@ -278,12 +279,73 @@ async def recovered_delivery(binding, envelope, store):
             return False
         if identity["mode"] == "execution" and await superseded_execution_delivery(connection, binding, envelope, store, operation, lease):
             return True
+        if identity["mode"] == "recovery" and await unused_recovery_delivery(connection, binding, envelope, store, operation, lease):
+            return True
         if lease["holder"] == invocation + "#1":
             return False
     for receipt in receipts:
         if await _recovered_receipt_delivery(binding, envelope, store, expected, receipt, lease["fence_token"]):
             return True
     return False
+
+
+async def unused_recovery_delivery(connection, binding, envelope, store, operation, lease):
+    """An expired, never-bound recovery delivery cannot observe its source lease.
+
+    Keep its grant, execution and the complete native retry history unchanged.
+    This applies only to exact mappings of the current expired, still-open fence.
+    """
+    invocation, identity = envelope["message_id"], envelope["domain_operation"]
+    principal, now = invocation + "#1", datetime.now(UTC)
+    if (
+        lease["closed_at"] is not None
+        or lease["expires_at"] is None
+        or lease["expires_at"] > now
+        or principal in (lease["holder"], lease["attempt_id"])
+        or await connection.fetchval(
+            "SELECT EXISTS(SELECT 1 FROM harness_execution_audit WHERE operation_id=$1 AND actor=$2 AND allowed)",
+            operation["operation_id"],
+            principal,
+        )
+    ):
+        return False
+    record = await run_in_threadpool(store.authority.load_execution, invocation_id=invocation, tenant_id=binding.adp_org_id)
+    grant = await run_in_threadpool(store.authority.load_grant, principal=principal, tenant_id=binding.adp_org_id)
+    if (
+        record is None
+        or record.status != ExecutionStatus.PENDING
+        or record.current_attempt != 1
+        or record.workload_binding is not None
+        or record.tenant_id != binding.adp_org_id
+        or await run_in_threadpool(metadata, store, record) != identity
+        or grant is None
+        or grant.principal != principal
+        or grant.tenant_id != binding.adp_org_id
+        or grant.authority.kind != AUTHORITY_PAID_DOMAIN_OPERATION
+        or grant.expires_at is None
+        or grant.expires_at > now
+    ):
+        return False
+    digests = [
+        hashlib.sha256(canonical({**identity, "generation": lease["fence_token"], "bootstrap_retry": retry}).encode()).hexdigest()
+        for retry in range(6)
+    ]
+    matches = [digest for digest in digests if grant.authority.reference_id == "paid-domain:" + digest]
+    if len(matches) != 1:
+        return False
+    raw = await run_in_threadpool(store._read, "TENANT#" + binding.adp_org_id, "DOMAIN_OPERATION#" + matches[0])
+    if raw is None:
+        return False
+    mapping = json.loads(raw["mapping"]["S"])
+    expiry = datetime.fromisoformat(mapping["not_after"].replace("Z", "+00:00"))
+    return bool(
+        mapping["envelope"] == envelope
+        and mapping["identity"] == identity
+        and mapping["plan_digest"] == operation["plan_digest"]
+        and mapping["approval_id"] == operation["approval_id"]
+        and expiry.tzinfo is not None
+        and datetime.fromisoformat(envelope["arrived_at"].replace("Z", "+00:00")) <= grant.expires_at <= expiry <= now
+    )
 
 
 async def superseded_execution_delivery(connection, binding, envelope, store, operation, lease):
