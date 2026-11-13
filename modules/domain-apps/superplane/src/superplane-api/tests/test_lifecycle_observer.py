@@ -53,6 +53,121 @@ UNBOUND_CONTINUATION = {
 }
 
 
+async def test_management_http_lifecycle_observation_keeps_native_gates(
+    client, monkeypatch
+):
+    import uuid
+    from types import SimpleNamespace
+
+    from superplane_auth.policy import Permission
+
+    from app.config import settings
+    from app.models.workspace import Workspace
+    from app.models.workspace_grant import WorkspaceGrantRecord
+    from app.routers import lifecycle_observation
+    from tests.conftest import async_session_test
+    from tests.test_organization_grants import seed
+
+    org, _, headers = await seed(monkeypatch)
+    workspace, operation = uuid.uuid4(), uuid.uuid4()
+    async with async_session_test() as db:
+        db.add(
+            Workspace(
+                id=workspace,
+                org_id=org,
+                name="stopped-lifecycle",
+                isolation_mode="dedicated",
+                status="Provisioning",
+            )
+        )
+        await db.flush()
+        db.add(
+            WorkspaceGrantRecord(
+                workspace_id=workspace,
+                org_id=org,
+                principal="verified-human",
+                principal_type="human",
+                permissions=Permission.PROVISION.value,
+            )
+        )
+        await db.commit()
+    dispatcher, row, _ = lifecycle_source(monkeypatch, "bootstrap-workspace")
+    row.update(
+        org_id=str(org),
+        workspace_id=str(workspace),
+        operation_id=str(operation),
+        requester="verified-human",
+    )
+    original = deepcopy(row)
+    original_post = dispatcher.transport.post.side_effect
+
+    async def post(route, body):
+        result = await original_post(route, body)
+        return {**result, "continuation": continuation_receipt(result["not_after"])}
+
+    dispatcher.transport.post.side_effect = post
+    composition = SimpleNamespace(
+        operation_connect=dispatcher.connect, dispatcher=dispatcher
+    )
+    monkeypatch.setattr(lifecycle_observation, "_composition", lambda _: composition)
+    monkeypatch.setattr(
+        lifecycle_observation, "async_session_factory", async_session_test
+    )
+    monkeypatch.setenv("SUPERPLANE_MANAGEMENT_ONLY", "true")
+    path = f"/workspaces/{workspace}/lifecycle-recovery/{operation}/observe"
+    body = {
+        "expected_version": 6,
+        "expected_fence": 11,
+        "observation_continuation": UNBOUND_CONTINUATION,
+    }
+    assert (await client.post(path, json=body)).status_code == 401
+    foreign = path.replace(str(workspace), str(uuid.uuid4()))
+    assert (await client.post(foreign, headers=headers, json=body)).status_code == 403
+    dispatcher.transport.post.assert_not_awaited()
+    response = await client.post(path, headers=headers, json=body)
+    assert response.status_code == 200, response.text
+    assert response.json()["observation_only"] is True
+    assert response.json()["selector"]["operation_id"] == str(operation)
+    route, published = dispatcher.transport.post.await_args.args
+    assert route == "/dispatch" and published["mode"] == "recovery"
+    assert published["observation_continuation"] == UNBOUND_CONTINUATION
+    assert row == original
+    assert dispatcher.enabled is False
+    assert settings.superplane_operation_dispatch_enabled is False
+    dispatcher.transport.post.reset_mock()
+    assert (
+        await client.post(path, headers=headers, json={**body, "expected_fence": 10})
+    ).status_code == 403
+    row["requester"] = "another-human"
+    assert (await client.post(path, headers=headers, json=body)).status_code == 403
+    row["requester"] = original["requester"]
+    dispatcher.enabled = True
+    assert (await client.post(path, headers=headers, json=body)).status_code == 403
+    dispatcher.enabled = False
+    for suffix, request_body in (
+        ("resume", {"reauthorization_id": str(uuid.uuid4())}),
+        (
+            "decision",
+            {"reauthorization_id": str(uuid.uuid4()), "result": "allowed-once"},
+        ),
+    ):
+        assert (
+            await client.post(
+                f"/workspaces/{workspace}/bootstrap-recovery/{suffix}",
+                headers=headers,
+                json=request_body,
+            )
+        ).status_code == 503
+    assert (
+        await client.post(
+            path.removesuffix("observe") + "cancel-unstarted-preparation",
+            headers=headers,
+            json={"expected_version": 6, "expected_fence": 11},
+        )
+    ).status_code == 503
+    dispatcher.transport.post.assert_not_awaited()
+
+
 def continuation_receipt(not_after):
     return {
         "predecessor_invocation_id": CONTINUATION["predecessor_invocation_id"],
