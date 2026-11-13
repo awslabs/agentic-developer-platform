@@ -213,13 +213,31 @@ locals {
       }
     ])
   }
+  # Retain authored statement IDs for composition and review, but omit these
+  # optional logging/metrics IDs from both deployed documents. Exact tool routes
+  # occur in the Allow and Deny exception lists and must not be shortened to fit
+  # the managed-policy quota. No permission-bearing field is removed here.
+  agent_authority_boundary_document = {
+    Version = local.agent_authority_boundary.Version
+    Statement = [for statement in local.agent_authority_boundary.Statement : {
+      for key, value in statement : key => value
+      if key != "Sid" || !contains(["CloudWatchLogGroups", "BootstrapLogging", "ProvenanceMetrics"], try(statement.Sid, ""))
+    }]
+  }
 }
 
 resource "aws_iam_policy" "agent_authority_boundary" {
   count       = local.agent_authority_provisioned ? 1 : 0
   name        = "${local.name_prefix}-agent-authority-boundary"
   description = "Maximum permissions for workers using verified delegated authority"
-  policy      = jsonencode(local.agent_authority_boundary)
+  policy      = jsonencode(local.agent_authority_boundary_document)
+
+  lifecycle {
+    precondition {
+      condition     = length(jsonencode(local.agent_authority_boundary_document)) <= 6144
+      error_message = "Worker permissions boundary exceeds IAM's 6144-character quota; preserve exact permissions when reducing optional metadata."
+    }
+  }
 }
 
 # The legacy role can have an EKS ClusterAdmin access entry. IAM boundaries do
@@ -254,7 +272,7 @@ resource "aws_iam_role_policy" "agent_authority_worker" {
   count  = local.agent_authority_provisioned ? 1 : 0
   name   = "agent-worker-scoped-permissions"
   role   = aws_iam_role.agent_authority_worker[0].id
-  policy = jsonencode(local.agent_authority_boundary)
+  policy = jsonencode(local.agent_authority_boundary_document)
 }
 
 resource "kubernetes_service_account" "agent_authority_worker" {
