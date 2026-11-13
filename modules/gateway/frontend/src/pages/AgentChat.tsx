@@ -18,6 +18,7 @@ import { useSearchParams } from 'react-router-dom';
 import { assignChatProject } from '@/services/products';
 import { useLocalStorage } from '@/hooks/useLocalStorage';
 import { useFeatures } from '@/hooks/useFeatures';
+import { useAuth } from '@/hooks/useAuth';
 import CrewRuntimeAction from '@/components/chat/CrewRuntimeAction';
 import { EXECUTOR_LABELS, runtimeChoiceFor, sessionSelectionFor, useCrewRuntime, type CrewRuntimeChoice } from '@/hooks/useCrewRuntime';
 import { useAgUiEvents } from '@/hooks/useAgUiEvents';
@@ -94,15 +95,28 @@ function createConversation(sessionId: string, title?: string): Conversation {
 
 export default function AgentChat({ activityId, installationId }: { activityId?: string; installationId?: string }) {
   const [searchParams] = useSearchParams();
+  const { user } = useAuth();
   const productId = !activityId && !installationId ? searchParams.get('product') : null;
   const projectId = productId ? searchParams.get('project') : null;
+  const scope = productId ? JSON.stringify([user?.orgId, user?.id, productId, projectId]) : 'personal';
+  return <AgentChatContent key={scope} activityId={activityId} installationId={installationId} productId={productId} projectId={projectId} scope={scope} />;
+}
+
+function AgentChatContent({ activityId, installationId, productId, projectId, scope }: {
+  activityId?: string; installationId?: string; productId: string | null; projectId: string | null; scope: string;
+}) {
   const selectedProjectScope = productId ? `${productId}:${projectId ?? ''}` : null;
   const currentProjectScope = useRef(selectedProjectScope);
   currentProjectScope.current = selectedProjectScope;
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   const features = useFeatures();
   const contextPrefix = activityId ? `Regarding my activity ${activityId}: ` : installationId ? `Regarding installation ${installationId}: ` : '';
   // Persisted conversations
-  const [conversations, setConversations] = useLocalStorage<Conversation[]>(STORAGE_KEY, []);
+  const [conversations, setConversations] = useLocalStorage<Conversation[]>(productId ? `${STORAGE_KEY}:product:${scope}` : STORAGE_KEY, []);
   const [activeConvId, setActiveConvId] = useState<string | null>(() => {
     return conversations.length > 0 ? conversations[0].id : null;
   });
@@ -144,6 +158,7 @@ export default function AgentChat({ activityId, installationId }: { activityId?:
 
   const handleMessagesChange = useCallback(
     (sessionId: string, messages: ChatMessage[], cursor?: string) => {
+      if (!mounted.current) return;
       setConversations((prev) =>
         prev.map((c) => {
           if (c.id !== sessionId) return c;
@@ -188,14 +203,15 @@ export default function AgentChat({ activityId, installationId }: { activityId?:
     setStartError(null);
     try {
       const sessionId = await requestServerSessionId();
+      if (!mounted.current) return null;
       if (productId) await assignChatProject(sessionId, productId, projectId ?? undefined);
-      if (currentProjectScope.current !== (productId ? `${productId}:${projectId ?? ''}` : null)) return null;
+      if (!mounted.current || currentProjectScope.current !== (productId ? `${productId}:${projectId ?? ''}` : null)) return null;
       const conv = createConversation(sessionId);
       setConversations((prev) => [conv, ...prev]);
       setActiveConvId(conv.id);
       return conv.id;
     } catch (err) {
-      setStartError(
+      if (mounted.current) setStartError(
         err instanceof Error ? err.message : 'Could not start a conversation. Please try again.',
       );
       return null;

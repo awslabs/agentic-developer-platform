@@ -13,6 +13,8 @@ from src.shared.schemas.auth import TokenContext
 
 def requested_product(operation: str, arguments: dict) -> str | None:
     if "product_id" not in arguments:
+        if operation == "explain":
+            raise HTTPException(422, "Product explain requires product_id")
         return None
     product_id = arguments["product_id"]
     if not isinstance(product_id, str) or not re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", product_id):
@@ -20,6 +22,8 @@ def requested_product(operation: str, arguments: dict) -> str | None:
     # Legacy code/graph stores have only repository-name identity. They cannot
     # express independent Product registrations, so never fall through to them.
     if operation in {"configuration_show", "configuration_configure"}:
+        return product_id
+    if operation == "explain":
         return product_id
     if operation == "understand":
         asset_id = arguments.get("asset_id")

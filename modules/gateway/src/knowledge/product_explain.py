@@ -3,8 +3,10 @@
 import hashlib
 import json
 from collections import deque
+from collections.abc import Awaitable, Callable
 from copy import deepcopy
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -294,7 +296,7 @@ def _rank_claims(claims):
         groups.setdefault(claim["source_id"], deque()).append(claim)
     ranked = []
     while groups:
-        for source_id in list(groups):
+        for source_id in sorted(groups):
             ranked.append(groups[source_id].popleft())
             if not groups[source_id]:
                 del groups[source_id]
@@ -323,7 +325,31 @@ def _bound_claims(claims, body, model_token_limit):
     }
 
 
-async def assemble_answer(body, context_db, gateway_db, actor, product_id, request):
+async def verify_answer_current(answer, context_db, gateway_db, actor, product_id):
+    """Fence the exact cited claims, without a second search or a second budget admission."""
+    await require_product_access(gateway_db, actor, product_id, lock=True)
+    rows = await context_db.execute(
+        text("""SELECT id FROM knowledge_assets WHERE tenant_id=:tenant_id AND product_id=:product_id
+            AND status IN ('complete','partial') ORDER BY id LIMIT 1001 FOR SHARE"""),
+        {"tenant_id": actor.org_id, "product_id": product_id},
+    )
+    asset_ids = rows.scalars().all()
+    if len(asset_ids) > 1000:
+        raise HTTPException(503, "Product source fence exceeds bound")
+    claims, _ = await _collect_claims(
+        SimpleNamespace(source_filters=[]), context_db, gateway_db, actor, product_id,
+        SimpleNamespace(items=[SimpleNamespace(asset=SimpleNamespace(id=asset_id)) for asset_id in asset_ids]), lock=True,
+    )
+    current = _cite(claims)
+    for section in answer.sections:
+        for cited in section.claims:
+            expected = cited.model_dump(exclude_unset=True)
+            if not any(all(claim.get(field, [] if field == "corrections" else None) == value for field, value in expected.items())
+                       for claim in current):
+                raise HTTPException(404, "Product evidence is no longer available")
+
+
+async def assemble_answer(body, context_db, gateway_db, actor, product_id, request, *, before_release: Callable[[], Awaitable[None]] | None = None):
     await require_product_access(gateway_db, actor, product_id, lock=True)
     _, configuration = await capability_configuration.load(context_db, actor.org_id, product_id)
     if not configuration.capabilities.search:
@@ -344,6 +370,8 @@ async def assemble_answer(body, context_db, gateway_db, actor, product_id, reque
     ]
     claims, truncation = _bound_claims(_cite(deepcopy(current_claims)), body, configuration.limits.model_tokens)
     formatted = format_claims(deepcopy(claims))
+    if before_release is not None:
+        await before_release()
     await require_product_access(gateway_db, actor, product_id, lock=True)
     if (all_claims, source_coverage) != await _collect_claims(body, context_db, gateway_db, actor, product_id, result, lock=True):
         raise HTTPException(404, "Product evidence is no longer available")

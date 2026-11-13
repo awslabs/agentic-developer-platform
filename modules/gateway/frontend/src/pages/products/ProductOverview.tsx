@@ -424,7 +424,7 @@ export default function ProductOverview() {
         {productWorkspaces.map(([value, label]) =>
           <button type="button" key={value} aria-current={tab === value ? 'page' : undefined} onClick={() => setTab(value)}>{label}</button>)}
       </nav>
-      {tab === 'knowledge' && productId && <Knowledge productId={productId} />}
+      {tab === 'knowledge' && productId && <Knowledge productId={productId} projectId={projectId} />}
       <div hidden={tab !== 'budget'} className="space-y-5">
         {tab === 'budget' && productId && projectId && <ProductBudget key={key} productId={productId} projectId={projectId} />}
         <details id="financial-planning" className="blueprint-card product-card product-financial-planning" open={financialsOpen} onToggle={event => {

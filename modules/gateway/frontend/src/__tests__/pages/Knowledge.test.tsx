@@ -300,10 +300,19 @@ describe('Context page', () => {
   it('opens personal context without sharing or category controls', async () => {
     renderKnowledge();
     await screen.findByText('API Docs');
+    expect(screen.queryByRole('link', { name: 'Ask about this Product' })).not.toBeInTheDocument();
     expect(mockListAssets).toHaveBeenCalledWith(expect.objectContaining({ scope: 'personal', productId: undefined }));
     expect(screen.queryByRole('tab')).not.toBeInTheDocument();
     expect(screen.getByRole('searchbox', { name: 'Search context' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Bulk Upload' })).not.toBeInTheDocument();
+  });
+
+  it('opens Ask in Chat with the selected Product and Project, without carrying an authority-bearing prompt', async () => {
+    render(<MemoryRouter><Knowledge productId="product/one" projectId="release & docs" /></MemoryRouter>);
+    expect(screen.getByRole('link', { name: 'Ask about this Product' })).toHaveAttribute(
+      'href', '/chat?product=product%2Fone&project=release+%26+docs',
+    );
+    expect(screen.getByRole('searchbox', { name: 'Search context' })).toBeInTheDocument();
   });
 
   it('requests product context using Product identity', async () => {
@@ -478,18 +487,23 @@ describe('Context page', () => {
     expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
   });
 
-  it('discards late content results after switching Products' , async () => {
+  it('discards late content results after switching Products', async () => {
     let finish!: (value: Awaited<ReturnType<typeof searchKnowledge>>) => void;
     mockSearchKnowledge.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
     const view = render(<Knowledge productId="old-product" />);
     await screen.findByText('API Docs');
     await userEvent.type(screen.getByRole('searchbox'), 'API{Enter}');
     expect(await screen.findByRole('status')).toHaveAttribute('aria-label', 'Searching context');
+    expect(mockSearchKnowledge).toHaveBeenCalledWith({ scope: 'product', productId: 'old-product', query: 'API' });
     view.rerender(<Knowledge productId="new-product" />);
     await screen.findByText('API Docs');
+    await userEvent.type(screen.getByRole('searchbox'), 'API{Enter}');
+    expect(await screen.findByText('Deploy changes in stages.')).toBeInTheDocument();
+    expect(mockSearchKnowledge).toHaveBeenCalledWith({ scope: 'product', productId: 'new-product', query: 'API' });
     await act(async () => finish({ items: [{ asset: mockAsset1, excerpt: 'Old product confidential snippet', heading: '' }], query: 'API' }));
     expect(screen.queryByText('Old product confidential snippet')).not.toBeInTheDocument();
-    expect(screen.getByRole('searchbox')).toHaveValue('');
+    expect(screen.getByText('Deploy changes in stages.')).toBeInTheDocument();
+    expect(screen.getByRole('searchbox')).toHaveValue('API');
   });
 
   it('shows Load More when hasMore is true', async () => {

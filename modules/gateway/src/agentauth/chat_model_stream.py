@@ -29,7 +29,9 @@ class ModelStreamingResponse(StreamingResponse):
                 await self.body_iterator.aclose()
 
 
-def model_stream_response(service, *, launch, operation_id, model_id, request, authorize, on_event=None, crew_identity=None, recalled_request=None):
+def model_stream_response(
+    service, *, launch, operation_id, model_id, request, authorize, on_event=None, crew_identity=None, recalled_request=None, release=None
+):
     try:
         encoded = canonical_model_json(request)
     except rfc8785.CanonicalizationError as error:
@@ -49,6 +51,7 @@ def model_stream_response(service, *, launch, operation_id, model_id, request, a
         text_bytes = 0
         sequence = 0
         stream_bytes = 0
+        held_events = []
 
         async def emit(event):
             nonlocal text_bytes
@@ -64,6 +67,11 @@ def model_stream_response(service, *, launch, operation_id, model_id, request, a
             text_bytes += len(event["text"].encode("utf-8"))
             if text_bytes > MAX_FRAME_BYTES:
                 raise ChatAuthorizationUnavailableError("model text exceeds bound")
+            if release is not None:
+                if len(held_events) >= 16_000:
+                    raise ChatAuthorizationUnavailableError("model event count exceeds bound")
+                held_events.append(event)
+                return
             if on_event is not None:
                 await on_event(event)
             for offset in range(0, len(event["text"]), 1024):
@@ -99,6 +107,14 @@ def model_stream_response(service, *, launch, operation_id, model_id, request, a
                     crew_identity=crew_identity,
                     **({"recalled_request": recalled_request} if recalled_request is not None else {}),
                 )
+                if release is not None and receipt["status"] == "confirmed" and receipt["reservation_status"] == "settled":
+                    async with release():
+                        await authorize()
+                        for event in held_events:
+                            if on_event is not None:
+                                await on_event(event)
+                            for offset in range(0, len(event["text"]), 1024):
+                                await queue.put({**event, "text": event["text"][offset : offset + 1024]})
                 await queue.put({"type": "receipt", "receipt": receipt})
             except Exception as error:
                 await queue.put(error_frame(error))

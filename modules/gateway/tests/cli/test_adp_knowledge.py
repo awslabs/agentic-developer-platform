@@ -24,6 +24,53 @@ spec.loader.exec_module(k)
 ASSET_ID = "11111111-1111-4111-8111-111111111111"
 
 
+def test_product_explain_preserves_citations_revisions_and_coverage(client):
+    answer = {
+        "sections": [{"title": "Evidence", "claims": [{
+            "text": "Pinned answer", "citation_id": "citation-a", "source_id": "repo-a", "kind": "repository",
+            "native_revision": "rev-a", "analyzed_revision": "rev-b", "evidence": [{"ref": "app.py:7"}],
+        }]}],
+        "coverage": {"status": "partial", "missing_sources": ["guide"]},
+        "mixed_revisions": [{"source_id": "repo-a", "revisions": ["rev-a", "rev-b"]}],
+        "corrections": [{"source_id": "repo-a", "entries": ["Corrected"]}],
+        "truncation": {"truncated": False},
+    }
+    client.request.return_value = answer
+    result = run(client, "knowledge", "explain", "What changed?", "--product", ASSET_ID,
+                 "--source-filter", "repo-a", "--max-items", "2", "--max-tokens", "8000", "--freshness", "include_stale", "--json")
+    assert result == k.common.envelope("ok", "knowledge explain", answer)
+    client.request.assert_called_once_with("POST", f"/agent-context/products/{ASSET_ID}/explain", {
+        "question": "What changed?", "source_filters": ["repo-a"], "max_items": 2,
+        "max_tokens": 8000, "freshness_policy": "include_stale",
+    })
+
+
+@pytest.mark.parametrize("options", [
+    [" ", "--product", ASSET_ID],
+    ["A" * 4097, "--product", ASSET_ID],
+    ["question", "--product", ASSET_ID, "--max-items", "51"],
+    ["question", "--product", ASSET_ID, "--max-tokens", "16001"],
+    ["question", "--product", ASSET_ID, "--source-filter", "A" * 129],
+    ["question", "--product", "not-a-product"],
+])
+def test_product_explain_rejects_invalid_input_before_transport(client, options):
+    with pytest.raises(k.common.CliError) as refusal:
+        run(client, "knowledge", "explain", *options)
+    assert refusal.value.exit_code == 1
+    client.request.assert_not_called()
+
+
+def test_product_explain_exits_nonzero_on_denial_and_invalid_response(client, monkeypatch, capsys):
+    monkeypatch.setattr(k.common, "Api", lambda: client)
+    client.request.side_effect = k.common.CliError("Product not found", "access_denied", 3)
+    assert k.main(["knowledge", "explain", "question", "--product", ASSET_ID, "--json"]) == 3
+    assert json.loads(capsys.readouterr().out)["error"]["code"] == "access_denied"
+    client.request.side_effect = None
+    client.request.return_value = {"sections": [{"claims": [{"text": "uncited"}]}], "coverage": {}}
+    assert k.main(["knowledge", "explain", "question", "--product", ASSET_ID, "--json"]) != 0
+    assert json.loads(capsys.readouterr().out)["error"]["code"] == "invalid_response"
+
+
 def test_product_guides_list_and_read_share_source_revision(client):
     guide_id = "11111111-1111-4111-8111-111111111112"
     guide = {

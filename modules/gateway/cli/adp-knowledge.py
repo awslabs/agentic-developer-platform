@@ -53,6 +53,14 @@ def parser():
         if name == "watch":
             p.add_argument("--timeout", type=int, choices=range(1, 3601), default=300)
             p.add_argument("--interval", type=int, choices=range(1, 61), default=5)
+    explain = commands.add_parser("explain")
+    explain.add_argument("question")
+    explain.add_argument("--product", required=True)
+    explain.add_argument("--source-filter", action="append", default=[])
+    explain.add_argument("--max-items", type=int, default=20)
+    explain.add_argument("--max-tokens", type=int, default=4000)
+    explain.add_argument("--freshness", choices=("current", "include_stale"), default="current")
+    explain.add_argument("--json", action="store_true")
     adp_context_storage.add_parser(commands)
     guides = commands.add_parser("guides").add_subparsers(dest="guide_action", required=True)
     for action in ("list", "read"):
@@ -354,6 +362,8 @@ def execute(args, client):
         return configuration_command(args, client)
     if action == "guides":
         return guides_command(args, client)
+    if action == "explain":
+        return explain_command(args, client)
     if action == "storage":
         return adp_context_storage.execute(args, client)
     if action == "bulk":
@@ -408,6 +418,28 @@ def execute(args, client):
     value = client.request("POST", path + "/reindex?" + urllib.parse.urlencode({"request_id": key}))
     asset_response(value, asset, mutation=True)
     return common.envelope("pending", "knowledge reindex", safe(value), "Reuse the same --key after an uncertain response; inspect knowledge status.")
+
+
+def explain_command(args, client):
+    product = identifier(args.product)
+    question = args.question.strip()
+    if (not 0 < len(question) <= 4096 or not 1 <= args.max_items <= 50 or not 1 <= args.max_tokens <= 16000
+            or len(args.source_filter) > 50 or any(not 0 < len(source) <= 128 for source in args.source_filter)):
+        raise common.CliError("Explain question, source filters or limits are invalid.", "usage_error", 1)
+    answer = client.request("POST", "/agent-context/products/" + product + "/explain", {
+        "question": question, "source_filters": args.source_filter, "max_items": args.max_items,
+        "max_tokens": args.max_tokens, "freshness_policy": args.freshness,
+    })
+    if (not isinstance(answer, dict) or not isinstance(answer.get("sections"), list)
+            or not isinstance(answer.get("coverage"), dict) or not isinstance(answer.get("mixed_revisions"), list)
+            or not isinstance(answer.get("corrections"), list) or not isinstance(answer.get("truncation"), dict)
+            or any(not isinstance(section, dict) or not isinstance(section.get("claims"), list)
+                   or any(not isinstance(claim, dict) or not all(isinstance(claim.get(key), str) for key in
+                              ("text", "citation_id", "source_id", "native_revision", "analyzed_revision"))
+                          or not isinstance(claim.get("evidence"), list) for claim in section["claims"])
+                   for section in answer["sections"])):
+        invalid_response("Explain answer is incomplete.")
+    return common.envelope("ok", "knowledge explain", answer)
 
 
 def guides_command(args, client):
@@ -628,7 +660,7 @@ def refuse_malformed_target(args):
     `identifier` is pure, so a well-formed value is unaffected by being checked
     here as well as inside `execute`.
     """
-    for name in ("asset_id", "run", "upload_id", "guide_id"):
+    for name in ("asset_id", "run", "upload_id", "guide_id", "product"):
         value = getattr(args, name, None)
         if value is not None:
             identifier(value)

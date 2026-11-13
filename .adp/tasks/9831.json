@@ -1,0 +1,635 @@
+{
+  "version": 2,
+  "issue": 9831,
+  "updated_at": "2026-11-13T19:13:36.334Z",
+  "node_address": "adp-8149/epic-8149/w1/s15",
+  "flow_id": "483b74aa-8da8-462e-a73b-395c91eb4558",
+  "scope_hash": "d11ec0d388a460ca55827f71136af33f5dcc3afa529572f440f0b234f0c799a4",
+  "plan": [
+    {
+      "id": "clients",
+      "title": "Make cited Product answers available through existing clients",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-c2",
+        "AC-01-c3",
+        "AC-01-t1",
+        "AC-01-t2",
+        "AC-01-t3",
+        "AC-01-t4",
+        "AC-01-t5",
+        "AC-01-t6",
+        "F2-repair",
+        "F2-regression"
+      ],
+      "completed": 12,
+      "total": 12
+    },
+    {
+      "id": "isolation",
+      "title": "Keep revoked and foreign evidence out of answers",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c2",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "AC-02-t4",
+        "F1-repair",
+        "F1-regression"
+      ],
+      "completed": 8,
+      "total": 8
+    },
+    {
+      "id": "quality",
+      "title": "Keep citations usable and existing limits intact",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c2",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3"
+      ],
+      "completed": 5,
+      "total": 5
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Expose explain through Product-scoped tool discovery and mediation",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Preserved supplied implementation status.",
+      "planStep": {
+        "id": "clients",
+        "title": "Make cited Product answers available through existing clients"
+      },
+      "commits": [
+        "f526d1b"
+      ],
+      "started_at": "2026-11-13T16:22:53.481Z",
+      "finished_at": "2026-11-13T16:27:42.512Z",
+      "run_id": "orch:087bd212-3530-5599-a9f3-508a19edc18b",
+      "attempt": 1,
+      "checkpoint_note": "Preserved supplied implementation status."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect the discovered explain tool to real Chat generation",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Preserved supplied implementation status.",
+      "planStep": {
+        "id": "clients",
+        "title": "Make cited Product answers available through existing clients"
+      },
+      "commits": [
+        "374609f",
+        "337fd39"
+      ],
+      "started_at": "2026-11-13T17:41:16.691Z",
+      "finished_at": "2026-11-13T17:50:13.113Z",
+      "run_id": "orch:087bd212-3530-5599-a9f3-508a19edc18b",
+      "attempt": 2,
+      "checkpoint_note": "Preserved supplied implementation status."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Add bounded JSON explain command to the existing CLI",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Preserved supplied implementation status.",
+      "planStep": {
+        "id": "clients",
+        "title": "Make cited Product answers available through existing clients"
+      },
+      "commits": [
+        "62a868d"
+      ],
+      "started_at": "2026-11-13T16:32:55.196Z",
+      "finished_at": "2026-11-13T16:35:33.186Z",
+      "run_id": "orch:087bd212-3530-5599-a9f3-508a19edc18b",
+      "attempt": 1,
+      "checkpoint_note": "Preserved supplied implementation status."
+    },
+    {
+      "id": "AC-01-c3",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Reuse server-bound Product Chat for Ask",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Preserved supplied implementation status.",
+      "planStep": {
+        "id": "clients",
+        "title": "Make cited Product answers available through existing clients"
+      },
+      "commits": [
+        "6ed03df"
+      ],
+      "started_at": "2026-11-13T16:35:33.186Z",
+      "finished_at": "2026-11-13T16:41:06.410Z",
+      "run_id": "orch:087bd212-3530-5599-a9f3-508a19edc18b",
+      "attempt": 1,
+      "checkpoint_note": "Preserved supplied implementation status."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run independent gateway client-parity integration assertions on pinned source fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-c2",
+        "AC-01-c3"
+      ],
+      "files": [
+        "modules/gateway/tests/knowledge/test_product_answer_clients.py"
+      ],
+      "note": "Client-parity selector passed again; the complete file passed all 14 tests with synthetic fixtures.",
+      "planStep": {
+        "id": "clients",
+        "title": "Make cited Product answers available through existing clients"
+      },
+      "commits": [
+        "a9c5ad5",
+        "93df677"
+      ],
+      "started_at": "2026-11-13T17:50:13.113Z",
+      "finished_at": "2026-11-13T17:53:21.603Z",
+      "run_id": "orch:087bd212-3530-5599-a9f3-508a19edc18b",
+      "attempt": 2,
+      "checkpoint_note": "Client-parity selector passed again; the complete file passed all 14 tests with synthetic fixtures."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Recheck source authority before Chat emits cited claims",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Extended by the F1 repair to retain provenance across follow-up turns.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Keep revoked and foreign evidence out of answers"
+      },
+      "commits": [
+        "75b1a8e",
+        "ecca73c"
+      ],
+      "started_at": "2026-11-13T17:53:21.603Z",
+      "finished_at": "2026-11-13T18:25:49.157Z",
+      "run_id": "orch:087bd212-3530-5599-a9f3-508a19edc18b",
+      "attempt": 2,
+      "checkpoint_note": "Extended by the F1 repair to retain provenance across follow-up turns."
+    },
+    {
+      "id": "AC-02-c2",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Discard delayed Ask and Chat results after switching Products",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Preserved supplied implementation status; frontend code was not changed.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Keep revoked and foreign evidence out of answers"
+      },
+      "commits": [
+        "0e08e5f"
+      ],
+      "started_at": "2026-11-13T17:03:42.928Z",
+      "finished_at": "2026-11-13T17:20:56.856Z",
+      "run_id": "orch:087bd212-3530-5599-a9f3-508a19edc18b",
+      "attempt": 1,
+      "checkpoint_note": "Preserved supplied implementation status; frontend code was not changed."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run paused-generation revocation integration assertions",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Gateway paused-generation assertions passed again.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Keep revoked and foreign evidence out of answers"
+      },
+      "started_at": "2026-11-13T17:03:42.928Z",
+      "finished_at": "2026-11-13T17:03:42.928Z",
+      "run_id": "orch:087bd212-3530-5599-a9f3-508a19edc18b",
+      "attempt": 1,
+      "checkpoint_note": "Gateway paused-generation assertions passed again."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run cross-Product and wrong-scope denial assertions",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c2"
+      ],
+      "files": [],
+      "note": "Gateway story selectors passed; added provenance ownership refusal coverage also passed.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Keep revoked and foreign evidence out of answers"
+      },
+      "commits": [
+        "d5d76d8"
+      ],
+      "started_at": "2026-11-13T17:20:56.856Z",
+      "finished_at": "2026-11-13T17:24:43.590Z",
+      "run_id": "orch:087bd212-3530-5599-a9f3-508a19edc18b",
+      "attempt": 1,
+      "checkpoint_note": "Gateway story selectors passed; added provenance ownership refusal coverage also passed."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run delayed-response Product-switch frontend assertions",
+      "status": "done",
+      "covers": [
+        "AC-02-c2"
+      ],
+      "files": [],
+      "note": "Preserved supplied completion status; frontend tests were not rerun.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Keep revoked and foreign evidence out of answers"
+      },
+      "started_at": "2026-11-13T17:20:56.856Z",
+      "finished_at": "2026-11-13T17:20:56.856Z",
+      "run_id": "orch:087bd212-3530-5599-a9f3-508a19edc18b",
+      "attempt": 1,
+      "checkpoint_note": "Preserved supplied completion status; frontend tests were not rerun."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Render accessible claim citations, coverage and corrections",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Preserved supplied implementation status; rendering code was not changed.",
+      "planStep": {
+        "id": "quality",
+        "title": "Keep citations usable and existing limits intact"
+      },
+      "commits": [
+        "42e0b75"
+      ],
+      "started_at": "2026-11-13T17:24:43.590Z",
+      "finished_at": "2026-11-13T17:41:16.691Z",
+      "run_id": "orch:087bd212-3530-5599-a9f3-508a19edc18b",
+      "attempt": 1,
+      "checkpoint_note": "Preserved supplied implementation status; rendering code was not changed."
+    },
+    {
+      "id": "AC-03-c2",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Preserve response bounds and personal Knowledge behavior across clients",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/knowledge/product_explain.py"
+      ],
+      "note": "Preserved supplied implementation status; the assembler was not changed.",
+      "planStep": {
+        "id": "quality",
+        "title": "Keep citations usable and existing limits intact"
+      },
+      "commits": [
+        "5a82805"
+      ],
+      "started_at": "2026-11-13T18:25:49.157Z",
+      "finished_at": "2026-11-13T18:29:43.266Z",
+      "run_id": "orch:087bd212-3530-5599-a9f3-508a19edc18b",
+      "attempt": 1,
+      "checkpoint_note": "Preserved supplied implementation status; the assembler was not changed."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run gateway bounds, coverage and legacy-personal integration assertions",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/knowledge/test_product_answer_clients.py"
+      ],
+      "note": "Story selectors passed again with the session-store fixture.",
+      "planStep": {
+        "id": "quality",
+        "title": "Keep citations usable and existing limits intact"
+      },
+      "started_at": "2026-11-13T18:29:43.266Z",
+      "finished_at": "2026-11-13T18:29:43.266Z",
+      "run_id": "orch:087bd212-3530-5599-a9f3-508a19edc18b",
+      "attempt": 1,
+      "checkpoint_note": "Story selectors passed again with the session-store fixture."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run oversized and invalid-request rejection with budget-accounting assertions",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/knowledge/test_product_answer_clients.py"
+      ],
+      "note": "Bounds and budget-accounting story selectors passed again.",
+      "planStep": {
+        "id": "quality",
+        "title": "Keep citations usable and existing limits intact"
+      },
+      "commits": [
+        "9f5c7c0",
+        "c3fe8ee"
+      ],
+      "started_at": "2026-11-13T18:29:43.266Z",
+      "finished_at": "2026-11-13T18:46:13.940Z",
+      "run_id": "orch:087bd212-3530-5599-a9f3-508a19edc18b",
+      "attempt": 1,
+      "checkpoint_note": "Bounds and budget-accounting story selectors passed again."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run keyboard navigation, mixed-revision and partial-coverage component assertions",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Preserved supplied completion status; component tests were not rerun.",
+      "planStep": {
+        "id": "quality",
+        "title": "Keep citations usable and existing limits intact"
+      },
+      "started_at": "2026-11-13T17:41:16.691Z",
+      "finished_at": "2026-11-13T17:41:16.691Z",
+      "run_id": "orch:087bd212-3530-5599-a9f3-508a19edc18b",
+      "attempt": 1,
+      "checkpoint_note": "Preserved supplied completion status; component tests were not rerun."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run signed-mediator and bounded-assembler adapter tests with synthetic fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Preserved supplied completion status.",
+      "planStep": {
+        "id": "clients",
+        "title": "Make cited Product answers available through existing clients"
+      },
+      "started_at": "2026-11-13T16:27:42.512Z",
+      "finished_at": "2026-11-13T16:27:42.512Z",
+      "run_id": "orch:087bd212-3530-5599-a9f3-508a19edc18b",
+      "attempt": 1,
+      "checkpoint_note": "Preserved supplied completion status."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run actual Chat data-plane tool-list and tool-call tests with pinned source claims",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Affected Gateway tool and data-route suites passed.",
+      "planStep": {
+        "id": "clients",
+        "title": "Make cited Product answers available through existing clients"
+      },
+      "started_at": "2026-11-13T16:32:55.196Z",
+      "finished_at": "2026-11-13T16:32:55.196Z",
+      "run_id": "orch:087bd212-3530-5599-a9f3-508a19edc18b",
+      "attempt": 1,
+      "checkpoint_note": "Affected Gateway tool and data-route suites passed."
+    },
+    {
+      "id": "AC-01-t4",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run CLI bounds, cited-response, denial and command-manifest tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [],
+      "note": "Preserved supplied completion status; the standalone CLI suite was not rerun.",
+      "planStep": {
+        "id": "clients",
+        "title": "Make cited Product answers available through existing clients"
+      },
+      "started_at": "2026-11-13T16:35:33.186Z",
+      "finished_at": "2026-11-13T16:35:33.186Z",
+      "run_id": "orch:087bd212-3530-5599-a9f3-508a19edc18b",
+      "attempt": 1,
+      "checkpoint_note": "Preserved supplied completion status; the standalone CLI suite was not rerun."
+    },
+    {
+      "id": "AC-01-t5",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run Product Knowledge Ask routing and bound-Chat frontend tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c3"
+      ],
+      "files": [],
+      "note": "Preserved supplied completion status; frontend tests were not rerun.",
+      "planStep": {
+        "id": "clients",
+        "title": "Make cited Product answers available through existing clients"
+      },
+      "started_at": "2026-11-13T16:41:06.410Z",
+      "finished_at": "2026-11-13T16:41:06.410Z",
+      "run_id": "orch:087bd212-3530-5599-a9f3-508a19edc18b",
+      "attempt": 1,
+      "checkpoint_note": "Preserved supplied completion status; frontend tests were not rerun."
+    },
+    {
+      "id": "AC-01-t6",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run sandbox-generated explain invocation and cited-evidence delivery contract tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Generated-turn and scoped-client suites passed with the repairs.",
+      "planStep": {
+        "id": "clients",
+        "title": "Make cited Product answers available through existing clients"
+      },
+      "started_at": "2026-11-13T17:50:13.113Z",
+      "finished_at": "2026-11-13T17:50:13.113Z",
+      "run_id": "orch:087bd212-3530-5599-a9f3-508a19edc18b",
+      "attempt": 1,
+      "checkpoint_note": "Generated-turn and scoped-client suites passed with the repairs."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run source-revocation assertions across a delayed generated Chat reply",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "JSON and streaming release assertions passed, including new follow-up cases without current-turn evidence.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Keep revoked and foreign evidence out of answers"
+      },
+      "started_at": "2026-11-13T18:25:49.157Z",
+      "finished_at": "2026-11-13T18:25:49.157Z",
+      "run_id": "orch:087bd212-3530-5599-a9f3-508a19edc18b",
+      "attempt": 1,
+      "checkpoint_note": "JSON and streaming release assertions passed, including new follow-up cases without current-turn evidence."
+    },
+    {
+      "id": "F1-repair",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Retain and revalidate Product provenance across follow-up turns",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/src/agentauth/chat_product_release.py",
+        "modules/gateway/src/agentauth/chat_data_routes.py",
+        "modules/gateway/src/agentauth/chat_model.py"
+      ],
+      "note": "Local repair complete. Owner-bound session provenance survives runtime reloads, deduplicates claims and preserves concurrent updates. Follow-up release checks no longer depend on optional current-turn evidence.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Keep revoked and foreign evidence out of answers"
+      },
+      "started_at": "2026-11-13T19:13:36.334Z",
+      "finished_at": "2026-11-13T19:13:36.334Z",
+      "run_id": "24b10843-2b22-5266-928f-5caf902d570c",
+      "attempt": 1,
+      "checkpoint_note": "Local repair complete. Owner-bound session provenance survives runtime reloads, deduplicates claims and preserves concurrent updates. Follow-up release checks no longer depend on optional current-turn evidence."
+    },
+    {
+      "id": "F1-regression",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify follow-up revocation fences and durable provenance bounds",
+      "status": "done",
+      "covers": [
+        "F1-repair"
+      ],
+      "files": [
+        "modules/gateway/tests/agentauth/test_chat_delivery.py",
+        "modules/gateway/tests/knowledge/test_product_answer_clients.py"
+      ],
+      "note": "Reproduced the original leak. New JSON/streaming follow-up cases, concurrent persistence, deduplication, bounds and failure-closure checks pass. Existing client parity passes with an emulated session store.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Keep revoked and foreign evidence out of answers"
+      },
+      "started_at": "2026-11-13T19:13:36.334Z",
+      "finished_at": "2026-11-13T19:13:36.334Z",
+      "run_id": "24b10843-2b22-5266-928f-5caf902d570c",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced the original leak. New JSON/streaming follow-up cases, concurrent persistence, deduplication, bounds and failure-closure checks pass. Existing client parity passes with an emulated session store."
+    },
+    {
+      "id": "F2-repair",
+      "kind": "code",
+      "criterion": "AC-01/AC-03",
+      "title": "Make repeated explain requests recoverable before another search",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire",
+        "AC-03-c2"
+      ],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/platform/tools.ts"
+      ],
+      "note": "Local repair complete. A per-turn gate returns explain_turn_limit before a duplicate or concurrent request reaches Gateway, preserving the first answer and its evidence.",
+      "planStep": {
+        "id": "clients",
+        "title": "Make cited Product answers available through existing clients"
+      },
+      "started_at": "2026-11-13T19:13:36.334Z",
+      "finished_at": "2026-11-13T19:13:36.334Z",
+      "run_id": "24b10843-2b22-5266-928f-5caf902d570c",
+      "attempt": 1,
+      "checkpoint_note": "Local repair complete. A per-turn gate returns explain_turn_limit before a duplicate or concurrent request reaches Gateway, preserving the first answer and its evidence."
+    },
+    {
+      "id": "F2-regression",
+      "kind": "test",
+      "criterion": "AC-01/AC-03",
+      "title": "Verify generated Chat recovers from duplicate and distinct-filter explain calls",
+      "status": "done",
+      "covers": [
+        "F2-repair"
+      ],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/platform/tools.test.ts",
+        "modules/agent-factory/agent/src/complex-task-chat/sandbox-data.test.ts"
+      ],
+      "note": "Both generated-turn regressions reproduced invalid_response before repair and now pass. Concurrent-call coverage confirms only one request is admitted. Relevant sandbox/client suites and TypeScript build pass.",
+      "planStep": {
+        "id": "clients",
+        "title": "Make cited Product answers available through existing clients"
+      },
+      "started_at": "2026-11-13T19:13:36.334Z",
+      "finished_at": "2026-11-13T19:13:36.334Z",
+      "run_id": "24b10843-2b22-5266-928f-5caf902d570c",
+      "attempt": 1,
+      "checkpoint_note": "Both generated-turn regressions reproduced invalid_response before repair and now pass. Concurrent-call coverage confirms only one request is admitted. Relevant sandbox/client suites and TypeScript build pass."
+    }
+  ]
+}

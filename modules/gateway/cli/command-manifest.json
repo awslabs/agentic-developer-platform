@@ -13333,6 +13333,19 @@
       ]
     },
     {
+      "command": "adp knowledge explain",
+      "helper": "adp-knowledge.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": null,
+      "flags": ["--freshness", "--json", "--max-items", "--max-tokens", "--product", "--source-filter"],
+      "arguments": ["question"],
+      "request": {"kind": "http", "methods": ["POST"], "paths": ["/agent-context/products/{product_id}/explain"]},
+      "response": {"stdout": "envelope-json-or-text", "stderr": "errors", "exit_codes": [0, 1, 2, 3, 4, 5, 130], "stream": "single-json"},
+      "required_capabilities": [],
+      "tests": ["tests/cli/test_adp_knowledge.py"]
+    },
+    {
       "command": "adp knowledge guides list",
       "helper": "adp-knowledge.py",
       "status": "shipped",

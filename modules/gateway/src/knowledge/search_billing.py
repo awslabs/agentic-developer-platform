@@ -167,7 +167,7 @@ class SearchAdmission:
 async def admit_search(request, context, *, human_id, subject, aliases=()):
     """The context is resolved from live membership, never a search-body field."""
     aliases = tuple(value for value in {context.user_id, human_id, *aliases} if value)
-    await require_ordinary_tool_identity(request, human_id=human_id, subject_id=subject, aliases=aliases)
+    await require_search_identity(request, context, human_id, subject, aliases)
     price = SearchPrice.load()
     # Refuse active/unknown metering modes before spending. The normal usage
     # writer performs this check again in its settlement transaction.
@@ -195,11 +195,22 @@ async def admit_search(request, context, *, human_id, subject, aliases=()):
             request_id=admission.request_id,
         )
         admission.recorded = True
-        await require_ordinary_tool_identity(request, human_id=human_id, subject_id=subject, aliases=aliases)
+        await require_search_identity(request, context, human_id, subject, aliases)
     except BaseException:
         await finalize_search(admission)
         raise
     return admission
+
+
+async def require_search_identity(request, context, human_id, subject, aliases):
+    from src.agentauth.chat_capability import ChatLaunch
+
+    launch = getattr(request.state, "chat_launch", None)
+    if isinstance(launch, ChatLaunch):
+        if launch.user_id != human_id or launch.tenant_id != context.org_id:
+            raise HTTPException(403, "Context search identity changed")
+        return
+    await require_ordinary_tool_identity(request, human_id=human_id, subject_id=subject, aliases=aliases)
 
 
 async def finalize_search(admission):

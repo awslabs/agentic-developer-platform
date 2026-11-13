@@ -3,6 +3,7 @@
  */
 
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import { Link } from 'react-router-dom';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
@@ -52,12 +53,12 @@ function formatDate(dateStr: string | null): string {
 // Main page component
 // ---------------------------------------------------------------------------
 
-export default function Knowledge({ productId }: { productId?: string }) {
+export default function Knowledge({ productId, projectId }: { productId?: string; projectId?: string }) {
   const { user } = useAuth();
-  return <KnowledgeContent key={`${user?.orgId}:${user?.id}:${productId ?? 'personal'}`} productId={productId} />;
+  return <KnowledgeContent key={`${user?.orgId}:${user?.id}:${productId ?? 'personal'}:${projectId ?? ''}`} productId={productId} projectId={projectId} />;
 }
 
-function KnowledgeContent({ productId }: { productId?: string }) {
+function KnowledgeContent({ productId, projectId }: { productId?: string; projectId?: string }) {
   const scope = productId ? 'product' : 'personal';
   const toast = useToast();
   const toastRef = useRef(toast);
@@ -240,6 +241,7 @@ function KnowledgeContent({ productId }: { productId?: string }) {
           {productId && <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">Shared with the Product team and platform admins.</p>}
         </div>
         <div className="flex shrink-0 flex-wrap gap-2">
+          {productId && projectId && <Link className="product-action-link" to={`/chat?${new URLSearchParams({ product: productId, project: projectId })}`}>Ask about this Product</Link>}
           <Button onClick={() => setShowAddDialog(true)}>Add information</Button>
         </div>
       </div>

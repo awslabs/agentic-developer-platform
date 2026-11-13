@@ -11,6 +11,8 @@ vi.mock('@/pages/products/ProductGitlabHome', () => ({ default: () => null }));
 vi.mock('@/pages/products/JiraContextSources', () => ({ default: () => null }));
 vi.mock('@/pages/products/ProductOnboarding', () => ({ default: () => <div>Financial planning form</div> }));
 vi.mock('@/pages/products/ProductBuild', () => ({ default: () => <div>Build workspace</div> }));
+vi.mock('@/pages/Knowledge', () => ({ default: ({ productId, projectId }: { productId?: string; projectId?: string }) =>
+  <output aria-label="Knowledge scope">{productId}:{projectId}</output> }));
 vi.mock('@/services/products', async original => ({
   ...await original<typeof import('@/services/products')>(), getSharedProductProfile: vi.fn(), getProduct: vi.fn(), getProductPeople: vi.fn(),
   getProjectBudget: vi.fn(), listProductScopes: vi.fn(), listProductSources: vi.fn(), listSourceBindings: vi.fn(),
@@ -45,6 +47,11 @@ describe('Product profile navigation', () => {
     vi.mocked(listProductSources).mockResolvedValue({ items: [], next_cursor: null });
     vi.mocked(listSourceBindings).mockResolvedValue({ items: [] });
     vi.mocked(getProjectBudget).mockResolvedValue({ product_id: 'product-one', project_id: 'project-one', project_name: 'General', is_base: true, budget_usd: 100, spent_usd: 0, reserved_usd: 0, available_usd: 100, accounting_status: 'current', can_manage: false, flows: [] });
+  });
+
+  it('passes the current Product and Project to Knowledge for Ask', async () => {
+    mount(base + '/knowledge');
+    expect(await screen.findByRole('status', { name: 'Knowledge scope' })).toHaveTextContent('product-one:project-one');
   });
 
   it('opens one profile with details, connections and projects and edits in place', async () => {
