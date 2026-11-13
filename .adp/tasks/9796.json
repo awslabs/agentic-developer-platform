@@ -1,0 +1,385 @@
+{
+  "version": 2,
+  "issue": 9796,
+  "updated_at": "2026-11-13T15:37:53.050Z",
+  "node_address": "adp-8149/epic-8149/w1/s3",
+  "flow_id": "483b74aa-8da8-462e-a73b-395c91eb4558",
+  "scope_hash": "5e286279eeaa40d8b3d7f8852a0453d664acacabf8528013f4c1419105a71993",
+  "plan": [
+    {
+      "id": "answer",
+      "title": "Answer Product questions with evidence from authorized sources",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "protect",
+      "title": "Prevent revoked or cross-scope evidence from escaping",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "coverage",
+      "title": "Show uncertainty and reject unsupported claims",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "bounds",
+      "title": "Keep answers bounded without changing existing readers",
+      "status": "done",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "ci",
+      "title": "Restore required Gateway CI",
+      "status": "in_progress",
+      "taskIds": [
+        "CI-format"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Assemble scoped answers from authorized repositories, guides and L5 evidence",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/knowledge/product_explain.py"
+      ],
+      "note": "Existing implementation preserved; formatting changes leave its Python syntax tree unchanged.",
+      "planStep": {
+        "id": "answer",
+        "title": "Answer Product questions with evidence from authorized sources"
+      },
+      "commits": [
+        "5c67173"
+      ],
+      "started_at": "2026-11-12T15:53:36.263Z",
+      "finished_at": "2026-11-12T16:01:27.502Z",
+      "run_id": "orch:e613b201-3c59-59cd-b88f-dc216c366cea",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; formatting changes leave its Python syntax tree unchanged."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Register the human-authorized Product explain API",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/knowledge/routes.py",
+        "modules/gateway/src/knowledge/product_explain.py"
+      ],
+      "note": "Existing route registration preserved; focused API tests pass.",
+      "planStep": {
+        "id": "answer",
+        "title": "Answer Product questions with evidence from authorized sources"
+      },
+      "started_at": "2026-11-12T16:01:27.502Z",
+      "finished_at": "2026-11-12T16:01:27.502Z",
+      "run_id": "orch:e613b201-3c59-59cd-b88f-dc216c366cea",
+      "attempt": 1,
+      "checkpoint_note": "Existing route registration preserved; focused API tests pass."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run multi-source API integration test with pinned repository, guide and L5 fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/agent-context/tests/integration/test_product_explain.py"
+      ],
+      "note": "Revalidated within the passing 30-test explain API suite.",
+      "planStep": {
+        "id": "answer",
+        "title": "Answer Product questions with evidence from authorized sources"
+      },
+      "started_at": "2026-11-12T16:01:27.502Z",
+      "finished_at": "2026-11-12T16:01:27.502Z",
+      "run_id": "orch:e613b201-3c59-59cd-b88f-dc216c366cea",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated within the passing 30-test explain API suite."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Reauthorize evidence before model input and answer release",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/knowledge/product_explain.py",
+        "modules/gateway/src/knowledge/guide_routes.py"
+      ],
+      "note": "Prior authority-locking and expiry repair preserved without behavioral changes.",
+      "planStep": {
+        "id": "protect",
+        "title": "Prevent revoked or cross-scope evidence from escaping"
+      },
+      "commits": [
+        "770241c"
+      ],
+      "started_at": "2026-11-12T16:01:27.502Z",
+      "finished_at": "2026-11-12T16:04:02.505Z",
+      "run_id": "orch:e613b201-3c59-59cd-b88f-dc216c366cea",
+      "attempt": 1,
+      "checkpoint_note": "Prior authority-locking and expiry repair preserved without behavioral changes."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run revocation-during-answer integration test",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/agent-context/tests/integration/test_product_explain.py",
+        "modules/gateway/tests/knowledge/test_product_explain_authority.py"
+      ],
+      "note": "Revocation regressions and all 12 authority tests pass, including PostgreSQL locks, expiry and retained consent.",
+      "planStep": {
+        "id": "protect",
+        "title": "Prevent revoked or cross-scope evidence from escaping"
+      },
+      "started_at": "2026-11-12T16:04:02.505Z",
+      "finished_at": "2026-11-12T16:04:02.505Z",
+      "run_id": "orch:e613b201-3c59-59cd-b88f-dc216c366cea",
+      "attempt": 1,
+      "checkpoint_note": "Revocation regressions and all 12 authority tests pass, including PostgreSQL locks, expiry and retained consent."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run cross-Product and cross-role isolation integration assertions",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/agent-context/tests/integration/test_product_explain.py"
+      ],
+      "note": "Cross-Product, tenant and service-role denial assertions pass in the focused rerun.",
+      "planStep": {
+        "id": "protect",
+        "title": "Prevent revoked or cross-scope evidence from escaping"
+      },
+      "started_at": "2026-11-12T16:04:02.505Z",
+      "finished_at": "2026-11-12T16:04:02.505Z",
+      "run_id": "orch:e613b201-3c59-59cd-b88f-dc216c366cea",
+      "attempt": 1,
+      "checkpoint_note": "Cross-Product, tenant and service-role denial assertions pass in the focused rerun."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Expose conflicting revisions and partial coverage while rejecting unsupported citations",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/knowledge/product_explain.py",
+        "modules/gateway/src/knowledge/guide_routes.py"
+      ],
+      "note": "Prior freshness and partial-coverage repairs preserved; syntax-tree comparison confirms no behavioral change.",
+      "planStep": {
+        "id": "coverage",
+        "title": "Show uncertainty and reject unsupported claims"
+      },
+      "commits": [
+        "a2fb4d4"
+      ],
+      "started_at": "2026-11-12T16:04:02.505Z",
+      "finished_at": "2026-11-12T16:08:58.092Z",
+      "run_id": "orch:e613b201-3c59-59cd-b88f-dc216c366cea",
+      "attempt": 1,
+      "checkpoint_note": "Prior freshness and partial-coverage repairs preserved; syntax-tree comparison confirms no behavioral change."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run conflicting-revision and unavailable-provider integration test",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/agent-context/tests/integration/test_product_explain.py"
+      ],
+      "note": "Freshness-policy and source-coverage regressions pass in the focused rerun.",
+      "planStep": {
+        "id": "coverage",
+        "title": "Show uncertainty and reject unsupported claims"
+      },
+      "started_at": "2026-11-12T16:08:58.092Z",
+      "finished_at": "2026-11-12T16:08:58.092Z",
+      "run_id": "orch:e613b201-3c59-59cd-b88f-dc216c366cea",
+      "attempt": 1,
+      "checkpoint_note": "Freshness-policy and source-coverage regressions pass in the focused rerun."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run generated unsupported-citation rejection test",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/agent-context/tests/integration/test_product_explain.py"
+      ],
+      "note": "Unsupported-citation and forged-text rejection tests pass.",
+      "planStep": {
+        "id": "coverage",
+        "title": "Show uncertainty and reject unsupported claims"
+      },
+      "commits": [
+        "efdcea9"
+      ],
+      "started_at": "2026-11-12T16:08:58.092Z",
+      "finished_at": "2026-11-12T16:08:58.092Z",
+      "run_id": "orch:e613b201-3c59-59cd-b88f-dc216c366cea",
+      "attempt": 1,
+      "checkpoint_note": "Unsupported-citation and forged-text rejection tests pass."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Enforce explain request limits and disclose bounded-output omissions",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/knowledge/product_explain.py",
+        "modules/gateway/docs/product-explain.md"
+      ],
+      "note": "Existing limits and documentation preserved; no documentation changes in this batch.",
+      "planStep": {
+        "id": "bounds",
+        "title": "Keep answers bounded without changing existing readers"
+      },
+      "commits": [
+        "8014590",
+        "2b44784"
+      ],
+      "started_at": "2026-11-12T16:08:58.092Z",
+      "finished_at": "2026-11-12T16:20:45.946Z",
+      "run_id": "orch:e613b201-3c59-59cd-b88f-dc216c366cea",
+      "attempt": 1,
+      "checkpoint_note": "Existing limits and documentation preserved; no documentation changes in this batch."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run invalid-bounds and truncation API integration test",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/agent-context/tests/integration/test_product_explain.py"
+      ],
+      "note": "Invalid-bound and output-truncation assertions pass in the focused rerun.",
+      "planStep": {
+        "id": "bounds",
+        "title": "Keep answers bounded without changing existing readers"
+      },
+      "started_at": "2026-11-12T16:20:45.946Z",
+      "finished_at": "2026-11-12T16:20:45.946Z",
+      "run_id": "orch:e613b201-3c59-59cd-b88f-dc216c366cea",
+      "attempt": 1,
+      "checkpoint_note": "Invalid-bound and output-truncation assertions pass in the focused rerun."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run personal search, target-understand and budget compatibility tests",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/agent-context/tests/integration/test_product_explain.py",
+        "modules/agent-context/tests/unit/test_product_knowledge_retrieval.py",
+        "modules/agent-context/tests/unit/test_door_auth.py"
+      ],
+      "note": "Prior broader compatibility evidence retained. The explain compatibility selector was rerun and passes; unchanged broader suites were not repeated.",
+      "planStep": {
+        "id": "bounds",
+        "title": "Keep answers bounded without changing existing readers"
+      },
+      "started_at": "2026-11-12T16:20:45.946Z",
+      "finished_at": "2026-11-12T16:20:45.946Z",
+      "run_id": "orch:e613b201-3c59-59cd-b88f-dc216c366cea",
+      "attempt": 1,
+      "checkpoint_note": "Prior broader compatibility evidence retained. The explain compatibility selector was rerun and passes; unchanged broader suites were not repeated."
+    },
+    {
+      "id": "CI-format",
+      "kind": "code",
+      "criterion": "Required Gateway CI",
+      "title": "Correct the formatting failure that prevents Gateway tests from running",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/src/knowledge/product_explain.py",
+        "modules/gateway/tests/knowledge/test_product_explain_authority.py"
+      ],
+      "note": "Applied only Ruff-requested layout changes. Full lint and formatting checks pass, both syntax trees are unchanged, and 42 focused tests pass. Remote CI remains pending.",
+      "planStep": {
+        "id": "ci",
+        "title": "Restore required Gateway CI"
+      },
+      "started_at": "2026-11-13T15:37:53.050Z",
+      "finished_at": "2026-11-13T15:37:53.050Z",
+      "run_id": "49b90245-31b2-5ac3-ae22-90c3e3919a3b",
+      "attempt": 1,
+      "checkpoint_note": "Applied only Ruff-requested layout changes. Full lint and formatting checks pass, both syntax trees are unchanged, and 42 focused tests pass. Remote CI remains pending."
+    }
+  ]
+}

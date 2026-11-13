@@ -1,0 +1,544 @@
+"""SCN-01 through SCN-04: source-backed Product answers over HTTP."""
+
+import asyncio
+import json
+import os
+import sys
+from importlib import import_module
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import httpx
+import pytest
+from fastapi import FastAPI, HTTPException
+
+ROOT = Path(__file__).resolve().parents[4]
+sys.path.insert(0, str(ROOT / "libs" / "python" / "adp-common" / "src"))
+sys.path.insert(0, str(ROOT / "modules" / "L5-services" / "src"))
+sys.path.insert(0, str(ROOT / "modules" / "gateway"))
+
+# This test tree has no conftest.py in common with modules/gateway/tests/, whose
+# conftest is what normally sets this for gateway's own suite. Importing gateway's
+# src.auth.dependencies directly (below) still requires it at import time.
+os.environ.setdefault("BG_TOKEN_SECRET_KEY", "test-secret-key-do-not-use-in-production")
+
+get_current_user = import_module("src.auth.dependencies").get_current_user
+product_explain = import_module("src.knowledge.product_explain")
+get_db = import_module("src.shared.database").get_db
+get_agent_context_db = import_module("src.shared.database_agent_context").get_agent_context_db
+
+
+PRODUCT = "00000000-0000-0000-0000-000000000011"
+REPOSITORIES = ["00000000-0000-0000-0000-000000000021", "00000000-0000-0000-0000-000000000022"]
+
+
+@pytest.fixture(autouse=True)
+def configured_product(monkeypatch):
+    monkeypatch.setattr(product_explain.capability_configuration, "load", AsyncMock(return_value=(1, SimpleNamespace(
+        capabilities=SimpleNamespace(search=True), limits=SimpleNamespace(model_tokens=8192),
+    ))))
+
+
+@pytest.mark.asyncio
+async def test_multi_source_answer_api(monkeypatch):
+    app = FastAPI()
+    app.include_router(product_explain.router)
+    actor = SimpleNamespace(account_type="human", org_id="tenant-one")
+    gateway_db = SimpleNamespace()
+
+    class Records:
+        async def execute(self, query, params):
+            assert params["tenant"] == "tenant-one" and params["product"] == PRODUCT
+            assert set(params["assets"]) == set(REPOSITORIES)
+            return SimpleNamespace(mappings=lambda: [
+                {"asset_id": asset, "source_revision": "native-" + str(index),
+                 "native_ref": {"native_revision": "native-" + str(index)},
+                 "kind": "entity", "payload": {"type": "symbol", "kind": "function", "name": fact,
+                 "file": "app.py" if index == 0 else "app.ts"},
+                 "evidence_refs": [{"start": 2, "end": 18, "version_id": "v1"}],
+                 "coverage": {"status": "complete"}, "product_source": None, "binding_generation": 1,
+                 "record_id": "record-" + str(index)}
+                for index, (asset, fact) in enumerate(zip(REPOSITORIES, ["serve", "render"]))
+            ])
+
+    app.dependency_overrides[get_current_user] = lambda: actor
+    app.dependency_overrides[get_db] = lambda: gateway_db
+    app.dependency_overrides[get_agent_context_db] = Records
+    access = AsyncMock()
+    monkeypatch.setattr(product_explain, "require_product_access", access)
+
+    async def search(body, context_db, gateway, current_actor, request):
+        assert body.scope == "product" and body.product_id == PRODUCT and body.query == "How is the app built?"
+        assert gateway is gateway_db and current_actor is actor
+        return SimpleNamespace(items=[SimpleNamespace(asset=SimpleNamespace(id=asset)) for asset in REPOSITORIES])
+
+    monkeypatch.setattr(product_explain, "search_knowledge", search)
+    monkeypatch.setattr(product_explain, "read_guides", AsyncMock(return_value=[{
+        "source_id": "doc-one", "analyzed_revision": "guide-v2", "sections": [
+            {"body": "Setup documents the architecture", "citations": [{"start": 0, "end": 32, "version_id": "v2"}],
+             "coverage": {"status": "complete"}}
+        ],
+    }]))
+    monkeypatch.setattr(product_explain, "_service_claims", AsyncMock(return_value=[{
+        "text": "L5 confirmed the release", "source_id": "contribution-one", "kind": "service",
+        "native_revision": "result-3", "analyzed_revision": "result-3",
+        "evidence": [{"record_key": "l5-key", "start": 0, "end": 24}], "coverage": {"status": "complete"},
+    }]))
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.post(f"/agent-context/products/{PRODUCT}/explain", json={"question": "How is the app built?"})
+
+    assert response.status_code == 200, response.text
+    assert response.headers["cache-control"] == "no-store"
+    claims = response.json()["sections"][0]["claims"]
+    assert {claim["text"] for claim in claims} == {
+        "function serve is defined in app.py", "function render is defined in app.ts",
+        "Setup documents the architecture", "L5 confirmed the release",
+    }
+    assert {claim["kind"] for claim in claims} == {"repository", "guide", "service"}
+    assert {claim["native_revision"] for claim in claims} == {"native-0", "native-1", "guide-v2", "result-3"}
+    assert all(claim["evidence"] for claim in claims)
+    assert response.json()["coverage"] == {"status": "complete", "missing_sources": [], "unavailable_services": []}
+    assert access.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_qualified_source_filter_keeps_bound_repository(monkeypatch):
+    body = product_explain.ExplainRequest(question="What does this repository do?", source_filters=["binding-one"])
+    entry = {"text": "function serve", "source_id": "binding-one", "kind": "repository",
+             "native_revision": "1", "analyzed_revision": "1", "evidence": [{"start": 0, "end": 8}], "coverage": {}}
+    records = AsyncMock(return_value=[entry])
+    guides = AsyncMock(return_value=[])
+    services = AsyncMock(return_value=[])
+    monkeypatch.setattr(product_explain, "_source_records", records)
+    monkeypatch.setattr(product_explain, "read_guides", guides)
+    monkeypatch.setattr(product_explain, "_service_claims", services)
+    search = SimpleNamespace(items=[SimpleNamespace(asset=SimpleNamespace(id=REPOSITORIES[0]))])
+    claims, coverage = await product_explain._collect_claims(body, object(), object(), SimpleNamespace(org_id="tenant-one"), PRODUCT, search)
+    assert claims == [entry]
+    assert coverage == [{"source_id": "binding-one", "kind": "repository", "coverage": {}}]
+    assert records.await_args.kwargs == {"lock": False}
+    assert records.await_args.args[-1] == [REPOSITORIES[0]]
+
+
+@pytest.mark.asyncio
+async def test_revoked_source_binding_is_not_a_citable_record(monkeypatch):
+    binding = {"binding_id": "binding-one"}
+    row = {"asset_id": REPOSITORIES[0], "source_revision": "2", "record_id": "record-one",
+           "kind": "entity", "native_ref": {"native_revision": "2"},
+           "payload": {"type": "symbol", "kind": "function", "name": "serve", "file": "app.py"},
+           "evidence_refs": [{"version_id": "revision-two", "start": 0, "end": 5}],
+           "coverage": {}, "product_source": binding, "binding_generation": 2}
+
+    class Records:
+        async def execute(self, query, parameters):
+            assert "p.tenant_id=:tenant AND p.product_id=:product" in str(query)
+            assert "asset.status IN ('complete','partial')" in str(query)
+            assert "FOR SHARE OF p, asset" in str(query)
+            assert parameters == {"tenant": "tenant-one", "product": PRODUCT, "assets": [REPOSITORIES[0]]}
+            return SimpleNamespace(mappings=lambda: [row])
+
+    grant = AsyncMock(side_effect=HTTPException(409, "Binding revoked"))
+    monkeypatch.setattr(product_explain, "current_grant", grant)
+    claims = await product_explain._source_records(
+        Records(), object(), SimpleNamespace(org_id="tenant-one"), PRODUCT, [REPOSITORIES[0]], lock=True,
+    )
+    assert claims == []
+    assert grant.await_args.kwargs["lock"] is True
+
+
+@pytest.mark.parametrize("revoked", ["entry", "guide", "service", "membership"])
+@pytest.mark.asyncio
+async def test_revocation_during_answer_and_cache_isolation(monkeypatch, revoked):
+    app = FastAPI()
+    app.include_router(product_explain.router)
+    actor = SimpleNamespace(account_type="human", org_id="tenant-one")
+    gateway_db = object()
+    app.dependency_overrides[get_current_user] = lambda: actor
+    app.dependency_overrides[get_db] = lambda: gateway_db
+    app.dependency_overrides[get_agent_context_db] = lambda: object()
+    state = {"access": 0, "reads": 0}
+
+    async def access(db, caller, product_id, *, lock):
+        state["access"] += 1
+        if product_id != PRODUCT or caller.org_id != "tenant-one" or (revoked == "membership" and state["access"] == 2):
+            raise HTTPException(404, "Product not found")
+        assert db is gateway_db and lock
+
+    async def search(body, context_db, db, caller, request):
+        assert caller is actor and db is gateway_db and body.product_id == PRODUCT
+        return SimpleNamespace(items=[SimpleNamespace(asset=SimpleNamespace(id=REPOSITORIES[0]))])
+
+    evidence = [{"start": 0, "end": 10, "version_id": "fixture-revision"}]
+    entry = {"text": "Named function", "source_id": REPOSITORIES[0], "kind": "repository",
+             "native_revision": "one", "analyzed_revision": "one", "evidence": evidence, "coverage": {}}
+    guide = {"source_id": "doc-one", "analyzed_revision": "one", "sections": [
+        {"body": "Documented behavior", "citations": evidence, "coverage": {}}]}
+    service = {"text": "Admitted result", "source_id": "contribution-one", "kind": "service",
+               "native_revision": "one", "analyzed_revision": "one", "evidence": evidence, "coverage": {}}
+
+    async def records(context_db, db, caller, product_id, asset_ids, *, lock):
+        state["reads"] += 1
+        assert asset_ids == [REPOSITORIES[0]]
+        return [] if revoked == "entry" and lock else [entry]
+
+    async def guides(context_db, db, caller, product_id, *, lock):
+        return [] if revoked == "guide" and lock else [guide]
+
+    async def services(db, caller, product_id, *, lock):
+        return [] if revoked == "service" and lock else [service]
+
+    monkeypatch.setattr(product_explain, "require_product_access", access)
+    monkeypatch.setattr(product_explain, "search_knowledge", search)
+    monkeypatch.setattr(product_explain, "_source_records", records)
+    monkeypatch.setattr(product_explain, "read_guides", guides)
+    monkeypatch.setattr(product_explain, "_service_claims", services)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.post(f"/agent-context/products/{PRODUCT}/explain", json={"question": "What changed?"})
+        assert response.status_code == 404
+        assert "Named function" not in response.text and "Admitted result" not in response.text
+        assert state["access"] == 2
+        actor.org_id = "tenant-two"
+        response = await client.post(f"/agent-context/products/{PRODUCT}/explain", json={"question": "What changed?"})
+        assert response.status_code == 404 and "Named function" not in response.text
+    assert state["reads"] <= 2
+
+
+@pytest.mark.asyncio
+async def test_cross_product_and_role_cannot_reuse_evidence(monkeypatch):
+    app = FastAPI()
+    app.include_router(product_explain.router)
+    actor = SimpleNamespace(account_type="service", org_id="tenant-one")
+    app.dependency_overrides[get_current_user] = lambda: actor
+    app.dependency_overrides[get_db] = lambda: object()
+    app.dependency_overrides[get_agent_context_db] = lambda: object()
+    access = AsyncMock(side_effect=HTTPException(404, "Product not found"))
+    search = AsyncMock()
+    monkeypatch.setattr(product_explain, "require_product_access", access)
+    monkeypatch.setattr(product_explain, "search_knowledge", search)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.post(f"/agent-context/products/{PRODUCT}/explain", json={"question": "Private fact?"})
+        assert response.status_code == 404
+        actor.account_type = "human"
+        response = await client.post(
+            "/agent-context/products/00000000-0000-0000-0000-000000000012/explain", json={"question": "Private fact?"}
+        )
+        assert response.status_code == 404
+    assert access.await_count == 1
+    search.assert_not_awaited()
+
+
+def conflict_app(monkeypatch):
+    app = FastAPI()
+    app.include_router(product_explain.router)
+    actor = SimpleNamespace(account_type="human", org_id="tenant-one")
+    app.dependency_overrides[get_current_user] = lambda: actor
+    app.dependency_overrides[get_db] = lambda: object()
+    app.dependency_overrides[get_agent_context_db] = lambda: object()
+    monkeypatch.setattr(product_explain, "require_product_access", AsyncMock())
+
+    async def search(body, context_db, gateway_db, caller, request):
+        assert body.product_id == PRODUCT and caller is actor
+        return SimpleNamespace(items=[SimpleNamespace(asset=SimpleNamespace(id=REPOSITORIES[0]))])
+
+    evidence = [{"bucket": "fixture", "version_id": "v2", "start": 1, "end": 8}]
+    stale = {"text": "Earlier fact", "source_id": REPOSITORIES[0], "kind": "repository",
+             "native_revision": "1", "analyzed_revision": "2", "evidence": evidence, "coverage": {}}
+    current = {**stale, "text": "Current fact", "native_revision": "2"}
+    service = {"text": "Admitted result", "source_id": "contribution-one", "kind": "service",
+               "native_revision": "3", "analyzed_revision": "3", "evidence": evidence, "coverage": {},
+               "service_status": "unavailable", "conflicting_revisions": ["4"]}
+    guide = {"source_id": "doc-one", "analyzed_revision": "2", "sections": [
+        {"record_id": "item-one", "body": "Documented fact", "citations": evidence, "coverage": {}}]}
+    monkeypatch.setattr(product_explain, "search_knowledge", search)
+    monkeypatch.setattr(product_explain, "_source_records", AsyncMock(return_value=[stale, current]))
+    monkeypatch.setattr(product_explain, "read_guides", AsyncMock(return_value=[guide]))
+    monkeypatch.setattr(product_explain, "_service_claims", AsyncMock(return_value=[service]))
+    monkeypatch.setattr(product_explain.understanding_corrections, "read", AsyncMock(return_value={
+        "corrections": [{"record_revision": 2}], "revision": 2,
+        "effective": {"body": "Corrected fact"}, "conflicting_inference": True,
+    }))
+    return app
+
+
+@pytest.mark.asyncio
+async def test_conflicts_missing_provider_and_citation_validation(monkeypatch):
+    app = conflict_app(monkeypatch)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.post(f"/agent-context/products/{PRODUCT}/explain", json={
+            "question": "What changed?", "freshness_policy": "include_stale",
+        })
+        assert response.status_code == 200, response.text
+        answer = response.json()
+        assert {claim["text"] for claim in answer["sections"][0]["claims"]} == {
+            "Earlier fact", "Current fact", "Documented fact", "Admitted result",
+        }
+        assert answer["mixed_revisions"] == [
+            {"source_id": REPOSITORIES[0], "revisions": ["1", "2"]},
+            {"source_id": "contribution-one", "revisions": ["3", "4"]},
+        ]
+        assert answer["coverage"]["status"] == "partial"
+        assert answer["coverage"]["unavailable_services"] == ["contribution-one"]
+        assert answer["corrections"] == [{"source_id": "doc-one", "entries": [
+            {"revision": 2, "effective": {"body": "Corrected fact"}, "conflicting_inference": True},
+        ]}]
+        response = await client.post(f"/agent-context/products/{PRODUCT}/explain", json={"question": "What changed?"})
+        assert response.status_code == 200
+        assert "Earlier fact" not in [claim["text"] for claim in response.json()["sections"][0]["claims"]]
+        assert response.json()["coverage"]["status"] == "partial"
+
+
+@pytest.mark.parametrize("fabrication", [
+    {"text": "Invented fact", "citation_ids": ["outside-admitted-set"]},
+    {"text": "Invented fact", "citation_ids": ["admitted-id"]},
+    {"text": "Invented fact", "citation_ids": []},
+    {"text": ["invalid"], "citation_ids": ["outside-admitted-set"]},
+])
+@pytest.mark.asyncio
+async def test_reject_generated_unsupported_claim(monkeypatch, fabrication):
+    app = conflict_app(monkeypatch)
+    def forge(admitted):
+        if fabrication["citation_ids"] == ["admitted-id"]:
+            return [{**fabrication, "citation_ids": [admitted[0]["citation_id"]]}]
+        return [fabrication]
+
+    monkeypatch.setattr(product_explain, "format_claims", forge)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.post(f"/agent-context/products/{PRODUCT}/explain", json={"question": "What changed?"})
+    assert response.status_code == 503
+    assert "Invented fact" not in response.text
+
+
+@pytest.mark.parametrize("body", [
+    {"max_items": 0}, {"max_items": 51}, {"max_tokens": 0}, {"max_tokens": 16001},
+    {"source_filters": ["a" * 129]}, {"source_filters": ["valid"] * 51},
+])
+@pytest.mark.asyncio
+async def test_explain_invalid_bounds(monkeypatch, body):
+    app = conflict_app(monkeypatch)
+    access = product_explain.require_product_access
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.post(f"/agent-context/products/{PRODUCT}/explain", json={"question": "Why?", **body})
+    assert response.status_code == 422
+    access.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_bounds_billing_and_legacy_compatibility(monkeypatch):
+    from src.knowledge import routes
+    from src.knowledge.search import KnowledgeSearchRequest
+
+    app = conflict_app(monkeypatch)
+    assert any(route.path == "/agent-context/assets/search" for route in routes._router.routes)
+    assert any(route.path == "/agent-context/products/{product_id}/explain" for route in routes._router.routes)
+    assert KnowledgeSearchRequest(query="personal lookup").scope == "personal"
+    assert KnowledgeSearchRequest(query="personal lookup").product_id is None
+    original_search = product_explain.search_knowledge
+    billed = AsyncMock(wraps=original_search)
+    monkeypatch.setattr(product_explain, "search_knowledge", billed)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.post(f"/agent-context/products/{PRODUCT}/explain", json={
+            "question": "Why?", "max_items": 1, "max_tokens": 16000,
+        })
+        assert response.status_code == 200, response.text
+        answer = response.json()
+        assert len(answer["sections"][0]["claims"]) == 1
+        assert answer["truncation"]["truncated"] is True
+        assert answer["truncation"]["omitted_at_least"]["items"] == 1
+        assert answer["truncation"]["effective_max_tokens"] == 8192
+        assert answer["coverage"]["status"] == "partial"
+        assert answer["truncation"]["accounting"] == "claim_json_utf8_bytes_upper_bound"
+        assert sum(len(json.dumps(claim, sort_keys=True, ensure_ascii=False).encode("utf-8"))
+                   for claim in answer["sections"][0]["claims"]) <= 8192
+        response = await client.post(f"/agent-context/products/{PRODUCT}/explain", json={
+            "question": "Why?", "max_items": 50, "max_tokens": 700,
+        })
+        assert response.status_code == 200
+        answer = response.json()
+        assert answer["sections"][0]["claims"]
+        assert answer["truncation"]["omitted_at_least"]["tokens"] >= 1
+        assert sum(len(json.dumps(claim, sort_keys=True, ensure_ascii=False).encode("utf-8"))
+                   for claim in answer["sections"][0]["claims"]) <= 700
+        response = await client.post(f"/agent-context/products/{PRODUCT}/explain", json={
+            "question": "Why?", "max_tokens": 120,
+        })
+        assert response.status_code == 200
+        answer = response.json()
+        assert answer["sections"][0]["claims"] == []
+        assert answer["truncation"]["omitted_at_least"]["tokens"] >= 1
+        assert answer["truncation"]["truncated"] is True
+        assert answer["coverage"]["status"] == "partial"
+    assert billed.await_count == 3
+    assert all(call.args[0].scope == "product" for call in billed.await_args_list)
+
+
+@pytest.mark.asyncio
+async def test_required_search_capability_unavailable(monkeypatch):
+    app = conflict_app(monkeypatch)
+    monkeypatch.setattr(product_explain.capability_configuration, "load", AsyncMock(return_value=(1, SimpleNamespace(
+        capabilities=SimpleNamespace(search=False), limits=SimpleNamespace(model_tokens=8192),
+    ))))
+    search = AsyncMock()
+    monkeypatch.setattr(product_explain, "search_knowledge", search)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.post(f"/agent-context/products/{PRODUCT}/explain", json={"question": "Why?"})
+    assert response.status_code == 503
+    search.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_service_read_uses_admitted_publication(monkeypatch):
+    from src.knowledge import understanding_l5_reads
+
+    class Publications:
+        async def execute(self, query, parameters):
+            assert "tenant_id=:tenant" in str(query) and "payload->'scope'->>'product_id'=:product" in str(query)
+            assert parameters == {"tenant": "tenant-one", "product": PRODUCT}
+            return [SimpleNamespace(publication_id="contribution-one")]
+
+    async def comparison(db, actor, product_id, contribution_id, *, publication_reader):
+        assert product_id == PRODUCT and actor.org_id == "tenant-one" and contribution_id == "contribution-one"
+        assert callable(publication_reader)
+        return {
+            "contribution_id": contribution_id, "detail_status": "unavailable", "entries": [{
+                "native_revision": "3", "publication": {
+                    "summary": {"finding_count": 2}, "evidence_refs": [{"record_key": "receipt", "start": 0, "end": 12}],
+                    "coverage": {"status": "complete"},
+                },
+            }, {"native_revision": "4", "service": {"summary": {"finding_count": 1}}}],
+        }
+
+    monkeypatch.setattr(understanding_l5_reads, "read_comparison", comparison)
+    claims = await product_explain._service_claims(Publications(), SimpleNamespace(org_id="tenant-one"), PRODUCT)
+    assert claims == [{
+        "text": '{"finding_count": 2}', "source_id": "contribution-one", "kind": "service",
+        "native_revision": "3", "analyzed_revision": "3",
+        "evidence": [{"record_key": "receipt", "start": 0, "end": 12}], "coverage": {"status": "complete"},
+        "service_status": "unavailable", "conflicting_revisions": ["4"],
+    }]
+
+
+def service_answer_app(monkeypatch, *, entries, comparison_hook=None):
+    from src import l5_consumer_authority
+    from src.knowledge import understanding_l5_reads
+
+    app = FastAPI()
+    app.include_router(product_explain.router)
+    actor = SimpleNamespace(account_type="human", org_id="tenant-one")
+    state = {"reads": [], "revoked": set()}
+
+    class Publications:
+        async def execute(self, query, parameters):
+            return [SimpleNamespace(publication_id=identifier) for identifier in entries]
+
+    async def comparison(db, caller, product_id, contribution_id, *, publication_reader):
+        state["reads"].append(contribution_id)
+        if comparison_hook:
+            await comparison_hook(state, contribution_id)
+        if contribution_id in state["revoked"]:
+            raise HTTPException(404)
+        return {"contribution_id": contribution_id, "detail_status": "available", "entries": entries[contribution_id]}
+
+    async def authority(db, caller, **kwargs):
+        if kwargs["contribution_id"] in state["revoked"]:
+            raise HTTPException(404)
+        return SimpleNamespace(product_id=PRODUCT), object()
+
+    app.dependency_overrides[get_current_user] = lambda: actor
+    app.dependency_overrides[get_db] = Publications
+    app.dependency_overrides[get_agent_context_db] = object
+    monkeypatch.setattr(product_explain, "require_product_access", AsyncMock())
+    monkeypatch.setattr(product_explain, "search_knowledge", AsyncMock(return_value=SimpleNamespace(items=[])))
+    monkeypatch.setattr(product_explain, "_source_records", AsyncMock(return_value=[]))
+    monkeypatch.setattr(product_explain, "read_guides", AsyncMock(return_value=[]))
+    monkeypatch.setattr(understanding_l5_reads, "read_comparison", comparison)
+    monkeypatch.setattr(l5_consumer_authority, "current", authority)
+    return app, state
+
+
+def service_entry(summary="Protected contribution A", coverage=None):
+    return {"native_revision": "3", "publication": {
+        "summary": summary, "evidence_refs": [{"record_key": "receipt", "start": 0, "end": len(summary)}],
+        "coverage": coverage if coverage is not None else {"status": "complete"},
+    }}
+
+
+@pytest.mark.asyncio
+async def test_contribution_revoked_while_last_comparison_is_pending(monkeypatch):
+    last_reader = asyncio.Event()
+    revoked = asyncio.Event()
+
+    async def block_last_reader(state, contribution_id):
+        if state["reads"] == ["contribution-a", "contribution-b"] * 2:
+            last_reader.set()
+            await revoked.wait()
+
+    app, state = service_answer_app(monkeypatch, entries={
+        "contribution-a": [service_entry()], "contribution-b": [service_entry("Contribution B")],
+    }, comparison_hook=block_last_reader)
+
+    async def revoke_first():
+        await last_reader.wait()
+        state["revoked"].add("contribution-a")
+        revoked.set()
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        async with asyncio.timeout(10):
+            response, _ = await asyncio.gather(
+                client.post(f"/agent-context/products/{PRODUCT}/explain", json={"question": "What changed?"}), revoke_first(),
+            )
+    assert response.status_code == 404
+    assert "Protected contribution A" not in response.text and "receipt" not in response.text
+
+
+@pytest.mark.asyncio
+async def test_service_freshness_requires_explicit_stale_policy(monkeypatch):
+    app, _ = service_answer_app(monkeypatch, entries={"contribution-a": [
+        service_entry(), {"native_revision": "4", "service": {"summary": {"finding_count": 1}}},
+    ]})
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        for policy in ("current", "include_stale"):
+            response = await client.post(f"/agent-context/products/{PRODUCT}/explain", json={
+                "question": "What changed?", "freshness_policy": policy,
+            })
+            assert response.status_code == 200, response.text
+            answer = response.json()
+            assert answer["mixed_revisions"] == [{"source_id": "contribution-a", "revisions": ["3", "4"]}]
+            claims = answer["sections"][0]["claims"]
+            if policy == "current":
+                assert claims == []
+            else:
+                assert len(claims) == 1 and claims[0]["text"] == "Protected contribution A"
+                assert claims[0]["analyzed_revision"] == "3"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("partial_kind", ["repository", "service", "guide"])
+@pytest.mark.parametrize("native_coverage", [False, True])
+async def test_all_source_kinds_do_not_hide_reader_omissions(monkeypatch, partial_kind, native_coverage):
+    coverage = {"status": "partial", "omitted_items": 7, "truncated": True}
+    if native_coverage:
+        coverage = {"native": coverage}
+    app, _ = service_answer_app(monkeypatch, entries={
+        "contribution-a": [service_entry(coverage=coverage if partial_kind == "service" else None)],
+    })
+    evidence = [{"start": 0, "end": 10, "version_id": "fixture-revision"}]
+    monkeypatch.setattr(product_explain, "_source_records", AsyncMock(return_value=[{
+        "text": "Repository fact", "source_id": REPOSITORIES[0], "kind": "repository", "native_revision": "one",
+        "analyzed_revision": "one", "evidence": evidence, "coverage": coverage if partial_kind == "repository" else {"status": "complete"},
+    }]))
+    monkeypatch.setattr(product_explain, "read_guides", AsyncMock(return_value=[{
+        "source_id": "doc-one", "analyzed_revision": "one", "coverage": coverage if partial_kind == "guide" else {"status": "complete"},
+        "sections": [{"body": "Documented fact", "citations": evidence, "coverage": {"status": "complete"}}],
+    }]))
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.post(f"/agent-context/products/{PRODUCT}/explain", json={"question": "What changed?"})
+    assert response.status_code == 200, response.text
+    answer = response.json()
+    assert {claim["kind"] for claim in answer["sections"][0]["claims"]} == {"repository", "guide", "service"}
+    assert answer["coverage"]["status"] == "partial"
+    assert answer["coverage"]["partial_sources"] == [{
+        "source_id": {"repository": REPOSITORIES[0], "service": "contribution-a", "guide": "doc-one"}[partial_kind],
+        "kind": partial_kind, "coverage": coverage,
+    }]

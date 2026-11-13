@@ -16,7 +16,7 @@ from src.shared.schemas.auth import TokenContext
 router = APIRouter(prefix="/agent-context/products/{product_id}/guides", tags=["product-context"])
 
 
-async def read_guides(context_db, gateway_db, actor, product_id, *, guide_id=None, source=None, role=None, objective=None):
+async def read_guides(context_db, gateway_db, actor, product_id, *, guide_id=None, source=None, role=None, objective=None, lock=False):
     await require_product_access(gateway_db, actor, product_id)
     filters = []
     parameters = {"tenant": actor.org_id, "product": product_id, "guide": guide_id}
@@ -48,7 +48,8 @@ async def read_guides(context_db, gateway_db, actor, product_id, *, guide_id=Non
     truncated = False
     while True:
         cursor = " AND (p.id, r.record_id) > (CAST(:after_guide AS uuid), :after_record)" if "after_guide" in parameters else ""
-        result = await context_db.execute(text(query + cursor + " ORDER BY p.id, r.record_id LIMIT 1001"), parameters)
+        row_lock = " FOR SHARE OF p, asset" if lock else ""
+        result = await context_db.execute(text(query + cursor + " ORDER BY p.id, r.record_id LIMIT 1001" + row_lock), parameters)
         rows = list(result.mappings())
         for row in rows:
             binding = row["product_source"]
@@ -58,7 +59,7 @@ async def read_guides(context_db, gateway_db, actor, product_id, *, guide_id=Non
             if binding:
                 if row["asset_id"] not in checked_bindings:
                     try:
-                        current = await current_grant(gateway_db, actor.org_id, product_id, binding, lock=False)
+                        current = await current_grant(gateway_db, actor.org_id, product_id, binding, lock=lock)
                         checked_bindings[row["asset_id"]] = current.binding.generation
                     except HTTPException:
                         checked_bindings[row["asset_id"]] = None
@@ -83,7 +84,15 @@ async def read_guides(context_db, gateway_db, actor, product_id, *, guide_id=Non
                     "sections": [],
                 },
             )
-            guide["sections"].append({**section, "guide_id": row["guide_id"], "citations": row["evidence_refs"], "coverage": row["coverage"]})
+            guide["sections"].append(
+                {
+                    **section,
+                    "guide_id": row["guide_id"],
+                    "record_id": row["record_id"],
+                    "citations": row["evidence_refs"],
+                    "coverage": row["coverage"],
+                }
+            )
             section_count += 1
         if truncated or len(rows) < 1001:
             break
