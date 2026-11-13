@@ -763,11 +763,13 @@ export interface SecurityRemediationReceipt {
   auto_rescan?: boolean;
   rescan_readiness?: { operation_id: string; state: string; binding_id: string; binding_generation: number };
   patch_artifact_ids?: string[];
+  task_board_enabled?: boolean;
+  board_upload?: { content: string; content_sha256: string; content_length: number };
   review_constraints?: string[];
   task_id?: string; verified_revision?: string;
   candidate_run_id?: string; candidate_result_id?: string; candidate_run_state?: string;
   publication?: { provider: 'github'; url: string; number: number; branch: string; head_revision: string; validation_status: 'passed' };
-  patch_upload?: { patch: string; parts: { offset: number; content_length: number; content_sha256: string }[] };
+  patch_upload?: { patch: string; content_type?: 'application/json' | 'text/plain'; parts: { offset: number; content_length: number; content_sha256: string }[] };
   task_observation?: { state: string; validated_commit?: string; publication_url?: string;
     error?: { code: string; message: string } };
 }
@@ -796,12 +798,13 @@ export const mergeContinuumRemediation = (productId: string, projectId: string, 
   apiClient.post<SecurityRemediationReceipt>(`${continuumPatchPath(productId, projectId, resultId, artifactId)}/merge`, {});
 export const prepareContinuumRemediation = (productId: string, projectId: string, resultId: string, artifactId: string,
   repositoryAlias: string, acceptanceCriteria: string[], artifactIds?: string[], patchArtifactIds?: string[], reviewConstraints?: string[], autoRescan?: boolean,
-  deliveryMode?: 'pull_request' | 'auto_merge') => apiClient.request<SecurityRemediationReceipt>(
+  deliveryMode?: 'pull_request' | 'auto_merge', taskBoard?: boolean, boardArtifactId?: string) => apiClient.request<SecurityRemediationReceipt>(
   `${securityPath(productId, projectId)}/results/${encodeURIComponent(resultId)}/continuum-patches/${encodeURIComponent(artifactId)}/prepare`,
   { method: 'POST', body: { repository_alias: repositoryAlias, acceptance_criteria: acceptanceCriteria,
       ...(artifactIds ? { artifact_ids: artifactIds } : {}), ...(patchArtifactIds ? { patch_artifact_ids: patchArtifactIds } : {}),
       ...(reviewConstraints ? { review_constraints: reviewConstraints } : {}), ...(autoRescan !== undefined ? { auto_rescan: autoRescan } : {}),
-      ...(deliveryMode ? { delivery_mode: deliveryMode } : {}) },
+      ...(deliveryMode ? { delivery_mode: deliveryMode } : {}), ...(taskBoard !== undefined ? { task_board: taskBoard } : {}),
+      ...(boardArtifactId ? { board_artifact_id: boardArtifactId } : {}) },
     headers: { 'Idempotency-Key': `continuum:${resultId}:${artifactId}` } });
 export const verifyContinuumRemediation = (productId: string, projectId: string, resultId: string, artifactId: string,
   taskId?: string, candidateResultId?: string) => apiClient.post<SecurityRemediationReceipt>(
@@ -812,20 +815,40 @@ export const startContinuumRemediationTask = (receipt: SecurityRemediationReceip
 
 export async function uploadContinuumPatchArtifacts(productId: string, projectId: string, resultId: string,
   artifactId: string, receipt: SecurityRemediationReceipt): Promise<SecurityRemediationReceipt> {
-  if (receipt.state !== 'awaiting_artifacts') return receipt;
-  if (!receipt.patch_upload) throw new Error('Retained patch bytes are unavailable');
-  const content = new TextEncoder().encode(receipt.patch_upload.patch);
-  const artifactIds: string[] = [];
-  for (const [index, part] of receipt.patch_upload.parts.entries()) {
-    const form = new FormData();
-    form.append('metadata', JSON.stringify({ schema_version: '1.0', content_type: 'text/plain',
-      content_sha256: part.content_sha256, content_length: part.content_length, filename: `continuum-${index}.patch-part` }));
-    form.append('content', new Blob([content.slice(part.offset, part.offset + part.content_length)], { type: 'text/plain' }), `continuum-${index}.patch-part`);
-    const uploaded = await apiClient.request<{ artifact_id: string; content_sha256: string }>('/v1/task-artifacts', { method: 'POST', body: form });
-    if (uploaded.content_sha256 !== part.content_sha256) throw new Error('Patch upload digest differs');
-    artifactIds.push(uploaded.artifact_id);
+  let saved = receipt;
+  if (saved.state === 'awaiting_artifacts') {
+    if (!saved.patch_upload) throw new Error('Retained patch bytes are unavailable');
+    const content = new TextEncoder().encode(saved.patch_upload.patch);
+    const contentType = saved.patch_upload.content_type ?? 'text/plain';
+    const artifactIds: string[] = [];
+    for (const [index, part] of saved.patch_upload.parts.entries()) {
+      const filename = contentType === 'application/json' ? `continuum-${index}.json` : `continuum-${index}.patch-part`;
+      const form = new FormData();
+      form.append('metadata', JSON.stringify({ schema_version: '1.0', content_type: contentType,
+        content_sha256: part.content_sha256, content_length: part.content_length, filename }));
+      form.append('content', new Blob([content.slice(part.offset, part.offset + part.content_length)], { type: contentType }), filename);
+      const uploaded = await apiClient.request<{ artifact_id: string; content_sha256: string }>('/v1/task-artifacts', { method: 'POST', body: form });
+      if (uploaded.content_sha256 !== part.content_sha256) throw new Error('Patch upload digest differs');
+      artifactIds.push(uploaded.artifact_id);
+    }
+    const inputs = saved.task_request.inputs as { repository_binding: string };
+    saved = await prepareContinuumRemediation(productId, projectId, resultId, artifactId, inputs.repository_binding,
+      saved.task_request.acceptance_criteria as string[], artifactIds, saved.patch_artifact_ids, saved.review_constraints,
+      saved.auto_rescan, saved.delivery_mode ?? 'pull_request', saved.task_board_enabled);
   }
-  const inputs = receipt.task_request.inputs as { repository_binding: string };
+  if (saved.state !== 'awaiting_board') return saved;
+  if (!saved.task_board_enabled || !saved.board_upload) throw new Error('Retained Task board is unavailable');
+  const board = saved.board_upload;
+  const bytes = new TextEncoder().encode(board.content);
+  if (bytes.byteLength !== board.content_length) throw new Error('Task board upload length differs');
+  const form = new FormData();
+  form.append('metadata', JSON.stringify({ schema_version: '1.0', content_type: 'application/json',
+    content_sha256: board.content_sha256, content_length: board.content_length, filename: 'task-board.json' }));
+  form.append('content', new Blob([bytes], { type: 'application/json' }), 'task-board.json');
+  const uploaded = await apiClient.request<{ artifact_id: string; content_sha256: string }>('/v1/task-artifacts', { method: 'POST', body: form });
+  if (uploaded.content_sha256 !== board.content_sha256) throw new Error('Task board upload digest differs');
+  const inputs = saved.task_request.inputs as { repository_binding: string };
   return prepareContinuumRemediation(productId, projectId, resultId, artifactId, inputs.repository_binding,
-    receipt.task_request.acceptance_criteria as string[], artifactIds, receipt.patch_artifact_ids, receipt.review_constraints, receipt.auto_rescan, receipt.delivery_mode ?? 'pull_request');
+    saved.task_request.acceptance_criteria as string[], saved.task_request.artifact_ids as string[], saved.patch_artifact_ids,
+    saved.review_constraints, saved.auto_rescan, saved.delivery_mode ?? 'pull_request', true, uploaded.artifact_id);
 }

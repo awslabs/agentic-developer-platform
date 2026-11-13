@@ -184,6 +184,7 @@ _REPORT_EVENT_TYPES: Final = frozenset(
     {
         "run.started",
         "progress.updated",
+        "board.item.updated",
         "artifact.created",
         "input.required",
         "input.accepted",
@@ -355,6 +356,7 @@ class AcceptanceRequest:
     generation: int = 1
     tool_grants: tuple[str, ...] = field(default_factory=tuple)
     harness: dict[str, Any] | None = None
+    task_board: dict[str, Any] | None = None
     repository_binding: dict[str, Any] | None = None
     input_reference: dict[str, Any] | None = None
     artifact_ids: tuple[str, ...] = field(default_factory=tuple)
@@ -532,6 +534,8 @@ class TaskStore:
         }
         if request.input_reference is not None:
             metadata["input_reference"] = request.input_reference
+        if request.task_board is not None:
+            metadata["task_board"] = request.task_board
 
         idempotency = base_item(
             partition=idempotency_pk,
@@ -1957,6 +1961,30 @@ class TaskStore:
         sequence = current_sequence + allocated
         now_iso = _iso(self._clock())
         scope = dict(snapshot["scope"])
+        board = None
+        if kind == "board.item.updated":
+            from src.tasks.board import apply_updates
+
+            def attached(ref, *, result_only):
+                attached_ids = snapshot.get("result_artifact_ids", [])
+                if not result_only:
+                    attached_ids = attached_ids + snapshot.get("artifact_ids", [])
+                if ref["artifact_id"] not in attached_ids:
+                    return False
+                artifact = self._get(task_artifact_partition(ref["artifact_id"]), META_SORT_KEY)
+                return bool(
+                    artifact
+                    and artifact.get("scope") == scope
+                    and artifact.get("task_id") == task_id
+                    and artifact.get("content_sha256") == ref["content_sha256"]
+                )
+
+            try:
+                if not snapshot.get("task_board"):
+                    raise ValueError("Task has no admitted board")
+                board, data = apply_updates(snapshot["task_board"], data, timestamp=now_iso, evidence_is_attached=attached)
+            except (ValueError, TypeError, KeyError) as exc:
+                raise TaskStoreError("Task board update refused") from exc
         report = base_item(
             partition=task_report_partition(task_id),
             sort_key=report_key,
@@ -1998,6 +2026,11 @@ class TaskStore:
             ":attempt": runtime_attempt_id,
             ":version": int(snapshot["version"]),
         }
+        if board is not None:
+            # The event sequence fence covers progress as well as lifecycle CAS:
+            # concurrent item updates cannot replace one another's snapshot.
+            meta_expression += ", task_board = :task_board"
+            meta_values[":task_board"] = board
         if starts_run or kind == "input.required":
             meta_expression += ", #state = :running, #version = :next_version"
             meta_values.update(
@@ -3212,7 +3245,7 @@ class TaskStore:
             self._client.update_item(
                 TableName=self._table_name,
                 Key=_serialize_authority({"event_id": task_partition(task_id), "arrived_at": META_SORT_KEY}),
-                UpdateExpression=("SET history_expired = :true, compacted_at = :now REMOVE input_payload, input_reference, artifact_ids"),
+                UpdateExpression=("SET history_expired = :true, compacted_at = :now REMOVE input_payload, input_reference, artifact_ids, task_board"),
                 ConditionExpression=(
                     "version = :version AND terminal_at = :terminal AND content_expires_at <= :now_epoch AND recovery_required = :false"
                 ),
@@ -3599,6 +3632,31 @@ def _validate_run_bindings(request: AcceptanceRequest) -> None:
 
     if not isinstance(request.tool_grants, tuple) or not valid_tools(list(request.tool_grants)):
         raise TaskStoreError("invalid frozen tool grants")
+    from src.tasks.board import BoardSnapshot
+    from src.tasks.board_tools import TASK_BOARD_TOOLS, admitted_board_tools
+
+    if request.task_board is not None:
+        from src.agentauth.task_model_input import TASK_MODEL_INPUT_POLICY
+
+        if (
+            request.model_binding.get("transport") != "openai_responses"
+            or (request.harness or {}).get("model_input_transport") != TASK_MODEL_INPUT_POLICY
+        ):
+            raise TaskStoreError("Task board requires the qualified model input transport")
+        try:
+            board = BoardSnapshot.model_validate(request.task_board)
+            if board.revision != 1 or any(item.status != "pending" or item.activity or item.evidence_refs for item in board.items):
+                raise ValueError("initial Task board already has progress")
+        except ValueError:
+            raise TaskStoreError("invalid initial Task board") from None
+        if not admitted_board_tools(
+            {"task_board": request.task_board, "input_payload": request.request_payload, "artifact_ids": request.artifact_ids}
+        ):
+            raise TaskStoreError("Task board differs from its accepted artifact reference")
+    if bool(set(request.tool_grants) & TASK_BOARD_TOOLS) != (request.task_board is not None) or (
+        request.task_board is not None and not TASK_BOARD_TOOLS.issubset(request.tool_grants)
+    ):
+        raise TaskStoreError("Task board tools differ from the admitted board")
     if request.repository_binding is not None:
         from src.agentauth.task_repository_policy import validate_frozen_repository
 

@@ -348,3 +348,25 @@ for (const code of ['operation_claim_failed', 'operation_settlement_failed', 'mo
     } finally { await proxy.close(); }
   });
 }
+
+test("v4 SDK envelope accepts complete input above 256 KiB while old Task bounds remain", async () => {
+  const received: unknown[] = [];
+  const large = "x".repeat(300000);
+  const proxy = await startTextResponsesProxy(async request => {
+    received.push(request);
+    return { operationStatus: "confirmed", response: { id: "r", status: "completed", output: [{
+      type: "message", id: "m", role: "assistant", status: "completed",
+      content: [{ type: "output_text", text: "done", annotations: [] }],
+    }], usage: { input_tokens: 1, output_tokens: 1 } } };
+  }, { model: "fixture", effort: "medium", timeoutMs: 1000, maxRequestBytes: 1048576, modelInputTransportVersion: 1 });
+  try {
+    const response = await fetch(`${proxy.baseUrl}/responses`, { method: "POST", headers: {
+      Authorization: `Bearer ${proxy.token}`, "Content-Type": "application/json",
+    }, body: JSON.stringify({ model: "fixture", input: [{ role: "user", content: large }],
+      reasoning: { effort: "medium" }, stream: true, store: false }) });
+    assert.equal(response.status, 200);
+    await response.text();
+    const request = received[0] as { input: { content: { text: string }[] }[] };
+    assert.equal(request.input[0]!.content.map(part => part.text).join(""), large);
+  } finally { await proxy.close(); }
+});

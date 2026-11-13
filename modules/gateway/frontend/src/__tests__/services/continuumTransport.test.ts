@@ -63,3 +63,43 @@ it('advances merge only through the empty Product-scoped request', async () => {
   expect(fetchMock.mock.calls[0][1].method).toBe('POST');
   expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({});
 });
+
+it('uploads JSON evidence, then the immutable board, preserving exact retained review and artifact references', async () => {
+  const boardContent = '{"schema_version":"1.0","items":[]}';
+  const boardReceipt: SecurityRemediationReceipt = { ...receipt, state: 'awaiting_board', task_board_enabled: true,
+    task_request: { ...receipt.task_request, artifact_ids: ['art_evidence'] },
+    review_constraints: [' Preserve exact review text. '], auto_rescan: false, delivery_mode: 'auto_merge',
+    board_upload: { content: boardContent, content_length: new TextEncoder().encode(boardContent).length, content_sha256: 'board-digest' } };
+  const ready = { ...boardReceipt, state: 'reviewed', task_request: { ...boardReceipt.task_request, artifact_ids: ['art_evidence', 'art_board'] } };
+  fetchMock.mockResolvedValueOnce(new Response('{"artifact_id":"art_evidence","content_sha256":"data-digest"}'))
+    .mockResolvedValueOnce(new Response(JSON.stringify(boardReceipt)))
+    .mockResolvedValueOnce(new Response('{"artifact_id":"art_board","content_sha256":"board-digest"}'))
+    .mockResolvedValueOnce(new Response(JSON.stringify(ready)));
+  expect(await uploadContinuumPatchArtifacts('product', 'project', 'result', 'patch', { ...receipt, task_board_enabled: true,
+    state: 'awaiting_artifacts', patch_upload: { patch: '{}', content_type: 'application/json',
+      parts: [{ offset: 0, content_length: 2, content_sha256: 'data-digest' }] } })).toEqual(ready);
+  const first = fetchMock.mock.calls[0][1].body as FormData;
+  expect(JSON.parse(first.get('metadata') as string)).toMatchObject({ content_type: 'application/json', filename: 'continuum-0.json' });
+  const board = fetchMock.mock.calls[2][1].body as FormData;
+  expect(JSON.parse(board.get('metadata') as string)).toMatchObject({ content_type: 'application/json', filename: 'task-board.json', content_sha256: 'board-digest' });
+  expect(JSON.parse(fetchMock.mock.calls[3][1].body)).toEqual({ repository_alias: 'repo', acceptance_criteria: ['check'],
+    artifact_ids: ['art_evidence'], board_artifact_id: 'art_board', task_board: true,
+    review_constraints: [' Preserve exact review text. '], auto_rescan: false, delivery_mode: 'auto_merge' });
+});
+
+it('resumes an awaiting-board receipt without uploading evidence again', async () => {
+  fetchMock.mockResolvedValueOnce(new Response('{"artifact_id":"art_board","content_sha256":"digest"}'))
+    .mockResolvedValueOnce(new Response(JSON.stringify(receipt)));
+  await uploadContinuumPatchArtifacts('product', 'project', 'result', 'patch', { ...receipt, state: 'awaiting_board', task_board_enabled: true,
+    task_request: { ...receipt.task_request, artifact_ids: ['art_original'] },
+    board_upload: { content: '{}', content_length: 2, content_sha256: 'digest' } });
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect(JSON.parse(fetchMock.mock.calls[1][1].body).artifact_ids).toEqual(['art_original']);
+});
+
+it.each(['length', 'digest', 'missing'])('stops board upload on %s failure before a Task can start', async fault => {
+  fetchMock.mockResolvedValueOnce(new Response('{"artifact_id":"art_board","content_sha256":"wrong-digest"}'));
+  await expect(uploadContinuumPatchArtifacts('product', 'project', 'result', 'patch', { ...receipt, state: 'awaiting_board', task_board_enabled: true,
+    ...(fault === 'missing' ? {} : { board_upload: { content: '{}', content_length: fault === 'length' ? 4 : 2, content_sha256: 'digest' } }) })).rejects.toThrow();
+  expect(fetchMock.mock.calls.filter(([url]) => url.endsWith('/prepare') || url.endsWith('/v1/tasks'))).toHaveLength(0);
+});

@@ -66,6 +66,85 @@ async def prepared(store):
     return await remediation.prepare(store, 'original','patch', {'repository_alias':'product-repo','acceptance_criteria':['vulnerability regression passes']})
 
 
+async def test_board_keeps_full_evidence_and_requires_both_upload_stages(store):
+    from l5_services.continuum_review_context import encoded
+    first = store.results['original']['continuum']['artifacts'][0]
+    second = deepcopy(first)
+    second.update(artifactId='patch-2', issue_id='issue-2')
+    store.results['original']['continuum']['artifacts'].append(second)
+    finding = deepcopy(store.finding_rows[0])
+    finding.update(finding_id='finding-2', claim='Second original finding')
+    finding['continuum']['issue_id'] = 'issue-2'
+    store.finding_rows.append(finding)
+    for index, artifact in enumerate((first, second)):
+        patch = 'diff --git a/shared.py b/shared.py\n--- a/shared.py\n+++ b/shared.py\n' + str(index) * 140000
+        artifact['body']['patch'] = {'patch': patch, 'patchSha256': sha256(patch.encode()).hexdigest()}
+    body = {'repository_alias': 'product-repo', 'acceptance_criteria': ['All original checks pass without skips.'],
+            'review_constraints': ['Keep the complete original evidence.'], 'patch_artifact_ids': ['patch', 'patch-2'], 'task_board': True}
+    receipt = await remediation.prepare(store, 'original', 'patch', body)
+    assert receipt['state'] == 'awaiting_artifacts' and receipt['task_board_enabled'] is True
+    assert receipt['patch_upload']['content_type'] == 'application/json'
+    raw = receipt['patch_upload']['patch'].encode()
+    documents = []
+    for part in receipt['patch_upload']['parts']:
+        content = raw[part['offset']:part['offset'] + part['content_length']]
+        assert sha256(content).hexdigest() == part['content_sha256']
+        documents.append(json.loads(content))
+    assert len(documents) == 2
+    evidence = [item for document in documents for item in document['items']]
+    assert [item['patch']['patch'] for item in evidence] == [first['body']['patch']['patch'], second['body']['patch']['patch']]
+    payload = receipt['task_request']['inputs']['continuum_remediation']
+    assert sha256(encoded([item['patch'] for item in evidence])).hexdigest() == payload['patch_set_sha256']
+    context = {'schema_version': '1.0', 'owner_constraints': body['review_constraints'],
+               'issues': sorted([item['issue'] for item in evidence], key=lambda item: item['issue_id'])}
+    assert sha256(encoded(context)).hexdigest() == payload['review_context_sha256']
+    ids = ['art_' + str(uuid4()) for _ in documents]
+    attached = await remediation.prepare(store, 'original', 'patch', {**body, 'artifact_ids': ids})
+    assert attached['state'] == 'awaiting_board'
+    board = json.loads(attached['board_upload']['content'])
+    assert len(board['items']) == 2 and all(item['dependencies'] == [] for item in board['items'])
+    assert board['items'][0]['id'] in board['items'][1]['description']
+    assert board['acceptance_criteria'] == body['acceptance_criteria']
+    for item in board['items']:
+        for ref in item['input_refs']:
+            assert ref['artifact_id'] in ids
+            assert ref['content_sha256'] == receipt['patch_upload']['parts'][ids.index(ref['artifact_id'])]['content_sha256']
+    with pytest.raises(HTTPException) as error:
+        await remediation.inspect(store, 'original', 'patch', task_id=TASK)
+    assert error.value.detail['code'] == 'remediation_artifacts_required'
+    board_id = 'art_' + str(uuid4())
+    complete = await remediation.prepare(store, 'original', 'patch', {**body, 'board_artifact_id': board_id})
+    assert complete['state'] == 'reviewed'
+    assert complete['task_request']['artifact_ids'] == [*ids, board_id]
+    assert complete['task_request']['inputs']['task_board'] == {
+        'artifact_id': board_id, 'version': 1, 'content_sha256': attached['board_upload']['content_sha256']}
+    assert await remediation.prepare(store, 'original', 'patch', body) == complete
+    with pytest.raises(HTTPException) as error:
+        await remediation.prepare(store, 'original', 'patch', {**body, 'board_artifact_id': 'art_' + str(uuid4())})
+    assert error.value.detail['code'] == 'remediation_artifacts_changed'
+    with pytest.raises(HTTPException):
+        await remediation.prepare(store, 'original', 'patch', {**body, 'artifact_ids': [[]]})
+
+
+async def test_existing_remediation_cannot_be_replaced_by_a_new_board(store):
+    original = await prepared(store)
+    with pytest.raises(HTTPException) as error:
+        await remediation.prepare(store, 'original', 'patch', {'repository_alias': 'product-repo',
+            'acceptance_criteria': ['vulnerability regression passes'], 'task_board': True})
+    assert error.value.detail['code'] == 'remediation_already_prepared'
+    assert await prepared(store) == original
+
+
+async def test_board_refuses_a_single_oversized_finding_without_truncation(store):
+    patch = store.results['original']['continuum']['artifacts'][0]['body']['patch']
+    patch['patch'] = 'x' * 262144
+    patch['patchSha256'] = sha256(patch['patch'].encode()).hexdigest()
+    receipt = await remediation.prepare(store, 'original', 'patch', {'repository_alias': 'product-repo',
+        'acceptance_criteria': ['Original checks pass.'], 'task_board': True})
+    assert receipt['state'] == 'delivery_limit_exceeded'
+    assert 'patch_upload' not in receipt and 'task_id' not in receipt
+
+
 @pytest.mark.parametrize('preference', [None, False, True])
 async def test_new_repair_inherits_current_product_choice_and_resume_keeps_it(store, preference):
     version = await store.session.get(ConfigurationVersion, ('tenant', 'config', 1))
@@ -238,7 +317,8 @@ async def test_unvalidated_or_remaining_findings_never_close(store):
 @pytest.mark.parametrize('changed',[None,'foreign_task','different_request','other_repository','no_receipt','report_only','stale_attempt','unapproved_requirements','artifact_valid','artifact_digest','artifact_owner',
     'source_revision','publication_source','publication_digest','publication_identity','publication_pending','publication_head','publication_number','publication_url','publication_branch','publication_closed','publication_draft','staged_binding',
     'scoped_valid','scoped_source','scoped_tree','scoped_paths','mapped_valid','mapped_request','mapped_provider_paths',
-    'live_closed','live_head','live_unavailable','live_revoked','live_receipt'])
+    'live_closed','live_head','live_unavailable','live_revoked','live_receipt',
+    'board_valid','board_digest','board_type','board_oversized','board_missing','board_owner'])
 async def test_task_completion_uses_independent_receipt(monkeypatch, store, changed):
     from src import l5_security_remediation as bridge
     from src.tasks.records import payload_digest
@@ -266,6 +346,25 @@ async def test_task_completion_uses_independent_receipt(monkeypatch, store, chan
                         'scope':{'tenant':'tenant','canonical_principal':'human:owner'},'task_id':TASK}
         if changed == 'artifact_digest': artifact_row['content_sha256'] = 'f'*64
         if changed == 'artifact_owner': artifact_row['scope']['canonical_principal'] = 'human:other'
+    board_row = None
+    if changed and changed.startswith('board_'):
+        data_id, board_id = ('art_' + str(uuid4()) for _ in range(2))
+        request['artifact_ids'] = [data_id, board_id]
+        request['inputs']['task_board'] = {'artifact_id': board_id, 'version': 1, 'content_sha256': 'b' * 64}
+        request['inputs']['continuum_remediation']['patch_parts'] = [{'content_sha256': 'a' * 64, 'content_length': 5, 'offset': 0}]
+        artifact_row = {'content_sha256': 'a' * 64, 'size_bytes': 5, 'content_type': 'application/json',
+                        'binding_state': 'bound', 'scope': {'tenant': 'tenant', 'canonical_principal': 'human:owner'}, 'task_id': TASK}
+        board_row = {**deepcopy(artifact_row), 'content_sha256': 'b' * 64, 'size_bytes': 1000}
+        if changed == 'board_digest':
+            board_row['content_sha256'] = 'c' * 64
+        if changed == 'board_type':
+            artifact_row['content_type'] = 'text/plain'
+        if changed == 'board_oversized':
+            board_row['size_bytes'] = 32769
+        if changed == 'board_missing':
+            request['artifact_ids'].pop()
+        if changed == 'board_owner':
+            board_row['scope']['canonical_principal'] = 'human:other'
     task = {'scope':{'tenant':'tenant','canonical_principal':'human:owner'},'persona':request['persona'],'product_id':'product','project_id':'project','input_payload':deepcopy(request),'invocation_id':'invocation','generation':1,'runtime_attempt_id':'attempt','state':'completed'}
     identity = {'task_id':TASK,'invocation_id':'invocation','generation':1,'runtime_attempt_id':'attempt','tenant':'tenant','canonical_principal':'human:owner'}
     source_binding = {'identity':identity,'repository_binding':{'binding':binding}}
@@ -311,6 +410,8 @@ async def test_task_completion_uses_independent_receipt(monkeypatch, store, chan
         def read_task(self, _): return task
         def _get_authority(self, *_): return {'repository_binding':{'binding':binding},'harness':harness}
         def _get(self, partition, key):
+            if board_row is not None and partition == 'TASK_ARTIFACT#' + board_id:
+                return board_row
             if partition.startswith('TASK_ARTIFACT#'): return artifact_row
             if key.startswith('SOURCE#'): return staged
             if key == 'PUBLICATION#v1': return publication
@@ -329,7 +430,7 @@ async def test_task_completion_uses_independent_receipt(monkeypatch, store, chan
         return {**kwargs['receipt'],'provider_head':'c'*40} if changed == 'live_receipt' else kwargs['receipt']
     monkeypatch.setattr(bridge, 'observe_task_change', observer)
     actor = SimpleNamespace(account_type='human',user_id='owner',org_id='tenant')
-    if changed and changed not in {"artifact_valid", "scoped_valid", "mapped_valid"}:
+    if changed and changed not in {"artifact_valid", "scoped_valid", "mapped_valid", "board_valid"}:
         with pytest.raises(HTTPException) as error:
             await bridge.task_observation(actor,store.runs['original'],TASK,request,db=object())
         if changed.startswith('live_'):

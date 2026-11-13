@@ -36,7 +36,8 @@ export class TaskTools {
   private readonly definitions: HostTool[];
   private readonly completed: ToolHistory[] = [];
   constructor(descriptors: readonly Descriptor[], private readonly bridge: TaskBridge, private readonly maxCalls: number,
-    private readonly repositoryCapabilities: NonNullable<SessionHost["toolBroker"]>["repositoryCapabilities"] = []) {
+    private readonly repositoryCapabilities: NonNullable<SessionHost["toolBroker"]>["repositoryCapabilities"] = [],
+    private readonly maxInputItems: 64 | 256 = 64) {
     this.descriptors = descriptors.map(value => taskRuntimeToolSchema.parse(structuredClone(value)));
     this.definitions = this.descriptors.map(compileTool);
     if (!Number.isSafeInteger(maxCalls) || maxCalls < 1 || maxCalls > 128) throw new Error("Invalid Task tool limit");
@@ -49,6 +50,7 @@ export class TaskTools {
         signal.throwIfAborted();
         if (pending) throw new Error("Task tool settlement is still outstanding");
         const input = typeof request.input === "string" ? [{ type: "message" as const, role: "user" as const, content: request.input }] : request.input;
+        if (prior.length + input.length > this.maxInputItems) throw new Error("Task history item quota exceeded");
         const receipt = await this.bridge.responses({ ...request, input: [...prior, ...input] });
         signal.throwIfAborted();
         const calls = receipt.response.output.filter(item => item.type === "function_call");

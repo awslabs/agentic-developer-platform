@@ -47,6 +47,8 @@ export interface AdmittedSession {
   maxResponseBytes?: number;
   /** Host transport ceiling; Task IPC retains its 63 KiB payload default. */
   maxRequestBytes?: number;
+  /** Frozen v4 host transport, never inferred from task text. */
+  modelInputTransport?: { version: 1; max_request_bytes: 1048576; chunk_bytes: 32768 };
   signal: AbortSignal;
 }
 
@@ -64,9 +66,12 @@ export async function runAdmittedSession(input: AdmittedSession, host: SessionHo
   const { runId, prompt, maxOutputTokens, maxResponseBytes, signal: callerSignal } = input;
   // Only Task API uses the bounded IPC frame. Direct HTTP hosts need no
   // additional prompt/history byte ceiling in front of the model provider.
-  const maxRequestBytes = input.maxRequestBytes ?? (input.source.kind === "task-api" ? 63 * 1024 : undefined);
+  const transport = input.modelInputTransport;
+  if (transport && (input.source.kind !== "task-api" || transport.version !== 1 || transport.max_request_bytes !== 1048576 || transport.chunk_bytes !== 32768)) throw new Error("Invalid host input transport");
+  const hostCeiling = transport?.max_request_bytes ?? 63 * 1024;
+  const maxRequestBytes = input.maxRequestBytes ?? (input.source.kind === "task-api" ? hostCeiling : undefined);
   if (maxRequestBytes !== undefined && (!Number.isSafeInteger(maxRequestBytes) || maxRequestBytes < 1024
-    || (input.source.kind === "task-api" && maxRequestBytes > 63 * 1024))) throw new Error("Invalid host request bound");
+    || (input.source.kind === "task-api" && maxRequestBytes > hostCeiling))) throw new Error("Invalid host request bound");
   const snapshot = verifySnapshot(input.snapshot);
   const policy = structuredClone(input.policy);
   const source = structuredClone(input.source);
@@ -84,7 +89,7 @@ export async function runAdmittedSession(input: AdmittedSession, host: SessionHo
       || JSON.parse(snapshot.definition).completionPolicy !== "report" || !repository)))
     throw new Error("Invalid host planning capabilities");
   const plan = planVerifiedRun(snapshot, policy, source, repository,
-    [...(broker?.repositoryCapabilities ?? []), ...planningCapabilities], Date.now());
+    [...(broker?.repositoryCapabilities ?? []), ...planningCapabilities], Date.now(), transport !== undefined);
   if ((plan.persona.completionPolicy !== "report" && (!broker || !verifyCompletion))
     || plan.capabilities.some(value => value !== "artifacts.publish" && !planningCapabilities.includes(value as "story.create" | "agents.delegate") && !broker?.definitions.some(tool => tool.capability === value))) {
     throw new Error("Session requires the executable capability broker");
@@ -149,6 +154,7 @@ export async function runAdmittedSession(input: AdmittedSession, host: SessionHo
       maxOutputTokens: maxOutputTokens,
       // Reserve wrapper space within the existing 64 KiB Task IPC contract.
       maxRequestBytes, maxResponseBytes: maxResponseBytes,
+      ...(transport ? { modelInputTransportVersion: 1 as const } : {}),
       maxOperations, timeoutMs: source.kind === "task-api" ? Math.min(plan.limits.maxDurationMs, 120000) : plan.limits.maxDurationMs,
     });
     // Shared ADP personas already contain the maintained workflow and tool

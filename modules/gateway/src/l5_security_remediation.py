@@ -167,12 +167,22 @@ async def task_observation(actor, run, task_id, request, *, db, with_repository=
             or any(binding.get(key) != value for key, value in expected_repository.items())
         ):
             raise HTTPException(404, detail={"code": "not_found"})
-        for artifact_id, part in zip(request.get("artifact_ids", []), request["inputs"]["continuum_remediation"].get("patch_parts", []), strict=True):
+        board = request["inputs"].get("task_board")
+        ids = request.get("artifact_ids", [])
+        expected = request["inputs"]["continuum_remediation"].get("patch_parts", [])
+        if board:
+            if not ids or ids[-1] != board["artifact_id"]:
+                raise HTTPException(409, detail={"code": "remediation_artifact_unconfirmed"})
+            expected = [*expected, {"content_sha256": board["content_sha256"]}]
+        if len(ids) != len(expected):
+            raise HTTPException(409, detail={"code": "remediation_artifact_unconfirmed"})
+        for artifact_id, part in zip(ids, expected, strict=True):
             artifact = repository._get(task_artifact_partition(artifact_id), "META") or {}
             if (
                 artifact.get("content_sha256") != part["content_sha256"]
-                or artifact.get("size_bytes") != part["content_length"]
-                or artifact.get("content_type") != "text/plain"
+                or (artifact.get("size_bytes") != part["content_length"] if "content_length" in part
+                    else not isinstance(artifact.get("size_bytes"), int) or not 0 < artifact["size_bytes"] <= 32768)
+                or artifact.get("content_type") != ("application/json" if board else "text/plain")
                 or artifact.get("binding_state") != "bound"
                 or artifact.get("task_id") != task_id
                 or artifact.get("scope") != task["scope"]

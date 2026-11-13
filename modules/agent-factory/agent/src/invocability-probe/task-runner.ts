@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { BedrockRuntimeClient, InvokeModelCommand } from '@aws-sdk/client-bedrock-runtime';
 import { ProbeGateway, SigV4ProbeGateway, ProbeCompletion, ProbeStart } from './gateway-client';
 import profiles from './task-profiles.json';
+import { taskInputProfile } from './task-input-profile';
 import { invokeTaskResponses, validResponsesProbe } from './task-responses';
 
 type Receipt = { body: Uint8Array; requestId?: string; status?: number };
@@ -19,12 +20,14 @@ const invoke: Invoke = async (start, body, timeout) => {
   } finally { client.destroy(); }
 };
 
-export async function runTaskProbe(persona: string, gateway: ProbeGateway = new SigV4ProbeGateway(), call?: Invoke) {
-  const profile = profiles[persona as keyof typeof profiles];
+export async function runTaskProbe(persona: string, gateway: ProbeGateway = new SigV4ProbeGateway(), call?: Invoke, inputTransport?: "chunked-v1") {
+  const ordinary = profiles[persona as keyof typeof profiles];
+  if (inputTransport && (!ordinary || !("transport" in ordinary) || ordinary.transport !== "openai_responses")) throw new Error("Chunked input requires a Codex Task persona");
+  const profile = inputTransport ? taskInputProfile : ordinary;
   if (!profile) throw new Error('Unknown Task probe persona');
   const responses = 'transport' in profile && profile.transport === 'openai_responses';
   const transport = call ?? (responses ? invokeTaskResponses : invoke);
-  const claim = await gateway.claim('scheduled', persona);
+  const claim = inputTransport ? await gateway.claim('scheduled', persona, undefined, inputTransport) : await gateway.claim('scheduled', persona);
   if (!claim.claimed) return claim;
   const digest = createHash('sha256').update(profile.body).digest('hex');
   if (claim.compatibility_class !== (responses ? 'codex-sdk' : 'anthropic_messages') || claim.harness_contract_revision !== profile.revision ||
@@ -50,7 +53,7 @@ export async function runTaskProbe(persona: string, gateway: ProbeGateway = new 
     if (receipt.body.length > 65536) throw new Error('oversize_response');
     const response = JSON.parse(Buffer.from(receipt.body).toString('utf8'));
     const content = Array.isArray(response.content) ? response.content : [];
-    const valid = responses ? validResponsesProbe(response, persona === 'agent-task-gpt-developer')
+    const valid = responses ? validResponsesProbe(response, inputTransport !== undefined || persona === 'agent-task-gpt-developer')
       : persona === 'agent-task-investigator'
       ? response.type === 'message' && response.role === 'assistant' && response.stop_reason === 'end_turn' &&
         content.length === 1 && content[0]?.type === 'text' && typeof content[0].text === 'string' &&

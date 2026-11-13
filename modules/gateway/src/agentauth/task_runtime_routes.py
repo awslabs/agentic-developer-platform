@@ -14,6 +14,7 @@ from src.agentauth.bootstrap import BootstrapRefusedError
 from src.agentauth.routes import require_agent_transport
 from src.agentauth.run_credential import CredentialError
 from src.agentauth.task_agent_runtime import get_task_agent_runtime as get_agent_runtime
+from src.agentauth.task_model_input import TaskBoardResponsesRequest
 from src.agentauth.task_responses_contract import TaskResponsesRequest
 from src.agentauth.task_responses_tools_contract import TaskToolsResponsesRequest
 from src.agentauth.task_routes import task_delivery
@@ -318,6 +319,20 @@ class SdkRequest(BaseModel):
         return self
 
 
+class ModelInputManifest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    version: Literal[1]
+    byte_length: int = Field(ge=1, le=1048576)
+    content_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+    @model_validator(mode="before")
+    @classmethod
+    def strict_version(cls, value):
+        if isinstance(value, dict) and type(value.get("version")) is not int:
+            raise ValueError("model input version must be an integer")
+        return value
+
+
 class ModelBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     schema_version: Literal["1.0"]
@@ -328,12 +343,15 @@ class ModelBody(BaseModel):
     max_tokens: int | None = Field(default=None, ge=1, le=10000, strict=True)
     system: str | None = Field(default=None, max_length=16000)
     sdk_request: SdkRequest | None = None
-    responses_request: TaskResponsesRequest | TaskToolsResponsesRequest | None = None
+    responses_request: TaskResponsesRequest | TaskToolsResponsesRequest | TaskBoardResponsesRequest | None = None
+    model_input_transport: ModelInputManifest | None = None
 
     @model_validator(mode="after")
     def exclusive_request(self):
         if sum(value is not None for value in (self.messages, self.sdk_request, self.responses_request)) != 1:
             raise ValueError("supply exactly one model request form")
+        if self.model_input_transport is not None and self.responses_request is None:
+            raise ValueError("model input transfer requires Responses")
         if self.responses_request is not None:
             if self.max_tokens is not None or self.system is not None:
                 raise ValueError("Responses fields belong inside responses_request")
@@ -362,7 +380,8 @@ async def model(body: ModelBody, request: Request, runtime=Depends(get_agent_run
     invocation = body.invocation()
     import json
 
-    if len(json.dumps(invocation, ensure_ascii=False).encode()) > 65536:
+    from src.agentauth.task_model_input import TASK_MODEL_INPUT_HTTP_BYTES
+    if len(await request.body()) > (TASK_MODEL_INPUT_HTTP_BYTES if body.model_input_transport is not None else 65536):
         raise HTTPException(413, "task model request too large")
     try:
         return await TaskModel(task_runtime(runtime).repository, db=db).execute(
@@ -372,6 +391,7 @@ async def model(body: ModelBody, request: Request, runtime=Depends(get_agent_run
             request=invocation,
             sdk_request=body.sdk_request is not None,
             responses_request=body.responses_request is not None,
+            **({"input_transport": body.model_input_transport.model_dump()} if body.model_input_transport is not None else {}),
         )
     except (TaskStoreError, WorkBindingError, ModelPolicyError, TaskBudgetError):
         raise HTTPException(409, "task model refused") from None

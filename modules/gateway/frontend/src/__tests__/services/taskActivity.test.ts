@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readTaskEvents, getMyTaskActivity } from '@/services/taskActivity';
+import { taskBoard } from '../fixtures/taskBoard';
 vi.mock('@/services/auth', () => ({ getAccessToken: () => 'test-token' }));
 const task = 'tsk_12345678-1234-4123-8123-123456789abc';
 const snapshot = { schema_version: '1.0', frame: 'snapshot', task_id: task, status: 'running', advances_last_event_id: false };
@@ -37,6 +38,16 @@ describe('canonical Task activity', () => {
     if (fault === 'oversize') text = 'x'.repeat(131073);
     if (fault === 'bad_event_id') text = text.replace('"event_id":"' + task + ':2"', '"event_id":"wrong"');
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response(text)));
+    await expect(readTaskEvents(task, undefined, new AbortController().signal, vi.fn())).rejects.toThrow();
+  });
+  it('hydrates an optional board from the authenticated snapshot without advancing the cursor', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response(`event: snapshot\ndata: ${JSON.stringify({ ...snapshot, task_board: taskBoard })}\n\n`)));
+    const update = vi.fn();
+    await readTaskEvents(task, undefined, new AbortController().signal, update);
+    expect(update).toHaveBeenCalledWith({ kind: 'snapshot', status: 'running', taskBoard });
+  });
+  it('rejects an unsupported board snapshot instead of displaying misleading progress', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response(`event: snapshot\ndata: ${JSON.stringify({ ...snapshot, task_board: { ...taskBoard, schema_version: '9.0' } })}\n\n`)));
     await expect(readTaskEvents(task, undefined, new AbortController().signal, vi.fn())).rejects.toThrow();
   });
 });

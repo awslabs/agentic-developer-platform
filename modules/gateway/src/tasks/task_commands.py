@@ -352,6 +352,12 @@ class TaskCommands:
         if outcome == "completed" and pending:
             raise errors.state_conflict("Pending input must be consumed before completion.")
         if outcome == "completed":
+            from src.tasks.board import require_board_completion
+
+            try:
+                require_board_completion(snapshot)
+            except ValueError:
+                raise errors.state_conflict("Task board contains unfinished work.") from None
             from src.agentauth.task_completion_service import require_completion_receipt
             from src.tasks.store import TaskStoreError
 

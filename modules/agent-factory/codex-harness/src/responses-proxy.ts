@@ -66,6 +66,8 @@ export interface TextResponsesPolicy {
   maxOutputTokens?: number;
   /** Only set for hosts with a bounded IPC transport. Direct HTTP has no local size gate. */
   maxRequestBytes?: number;
+  /** V4 allows a bounded SDK envelope around its complete logical input. */
+  modelInputTransportVersion?: 1;
   maxResponseBytes?: number;
   maxOperations?: number;
   timeoutMs: number;
@@ -298,7 +300,7 @@ export async function startTextResponsesProxy(host: TextResponsesHost, policy: T
       for await (const chunk of req) {
         bytes += chunk.length;
         // SDK metadata is removed before the unchanged gateway/IPC request bound.
-        if (policy.maxRequestBytes !== undefined && bytes > Math.min(256 * 1024, policy.maxRequestBytes * 4)) throw new Error("Responses HTTP body exceeds bound");
+        if (policy.maxRequestBytes !== undefined && bytes > (policy.modelInputTransportVersion === 1 ? Math.min(4 * 1048576, policy.maxRequestBytes * 4) : Math.min(256 * 1024, policy.maxRequestBytes * 4))) throw new Error("Responses HTTP body exceeds bound");
         chunks.push(chunk);
       }
       controller.signal.throwIfAborted();

@@ -108,10 +108,52 @@ def test_start_without_json_uses_saved_policy_and_verifies_one_rescan(clock):
         "review_constraints": CONSTRAINTS,
         "patch_artifact_ids": ["patch", "second"],
         "auto_rescan": True,
+        "task_board": True,
     }
     assert client.calls[2][2] == REQUEST
     assert client.calls[2][3]["extra_headers"] == {"Idempotency-Key": "retained-task-key"}
     assert [body for _, path, body, _ in client.calls if path.endswith("/rescan-start")] == [{}]
+
+
+def test_resume_attaches_retained_board_before_submitting_without_reuploading_evidence(clock):
+    import json
+    from hashlib import sha256
+    from uuid import uuid4
+    evidence_id, board_id = ('art_' + str(uuid4()) for _ in range(2))
+    board = json.dumps({'schema_version': '1.0', 'kind': 'task_board', 'title': 'Review selected work', 'items': []})
+    digest = sha256(board.encode()).hexdigest()
+    waiting = {**REVIEW, 'state': 'awaiting_board', 'task_board_enabled': True,
+               'task_request': {**REQUEST, 'artifact_ids': [evidence_id]},
+               'board_upload': {'content': board, 'content_length': len(board.encode()), 'content_sha256': digest}}
+    final_request = {**REQUEST, 'artifact_ids': [evidence_id, board_id],
+                     'inputs': {**REQUEST['inputs'], 'task_board': {'artifact_id': board_id, 'version': 1, 'content_sha256': digest}}}
+    class BoardClient(Client):
+        def request(self, method, path, body=None, **kwargs):
+            if path == '/v1/task-artifacts':
+                self.calls.append((method, path, body, kwargs))
+                assert b'filename="task-board.json"' in body and board.encode() in body
+                return {'artifact_id': board_id, 'content_sha256': digest}
+            if path.endswith('/prepare') and body.get('board_artifact_id'):
+                self.calls.append((method, path, body, kwargs))
+                assert body['artifact_ids'] == [evidence_id] and body['board_artifact_id'] == board_id
+                assert body['task_board'] is True
+                return {**waiting, 'state': 'reviewed', 'task_request': final_request}
+            return super().request(method, path, body, **kwargs)
+    client = BoardClient([waiting], prepared=waiting)
+    result = run(client, 'resume', '--wait-seconds', '0')
+    assert result['status'] == 'accepted'
+    uploads = [body for _, path, body, _ in client.calls if path == '/v1/task-artifacts']
+    assert len(uploads) == 1
+    assert [body for _, path, body, _ in client.calls if path == '/v1/tasks'] == [final_request]
+
+
+def test_changed_board_content_stops_before_upload_or_task_submission(clock):
+    waiting = {**REVIEW, 'state': 'awaiting_board', 'task_board_enabled': True,
+               'board_upload': {'content': '{}', 'content_length': 2, 'content_sha256': '0' * 64}}
+    client = Client([waiting], prepared=waiting)
+    with pytest.raises(service.common.CliError):
+        run(client, 'resume', '--wait-seconds', '0')
+    assert not any(path in {'/v1/task-artifacts', '/v1/tasks'} for _, path, _, _ in client.calls)
 
 
 def test_status_and_wait_do_not_advance_a_previously_authorized_scan(clock):

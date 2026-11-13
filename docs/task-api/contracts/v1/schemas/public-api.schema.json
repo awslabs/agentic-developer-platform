@@ -22,7 +22,8 @@
         },
         "inputs": {
           "type": "object",
-          "description": "Free-form caller-supplied task content. Task content is not authority."
+          "description": "Free-form caller-supplied task content. Task content is not authority.",
+          "properties": { "task_board": { "$ref": "task-board.schema.json#/$defs/BoardReference" } }
         },
         "artifact_ids": {
           "type": "array",
@@ -108,6 +109,7 @@
         "request_id"
       ],
       "properties": {
+        "task_board": { "$ref": "task-board.schema.json#/$defs/BoardSnapshot" },
         "product_id": { "type": "string", "minLength": 1, "maxLength": 36 },
         "project_id": { "type": "string", "minLength": 1, "maxLength": 255 },
         "schema_version": { "$ref": "common.schema.json#/$defs/schema_version" },

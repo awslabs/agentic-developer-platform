@@ -423,6 +423,17 @@ class TaskRunClient:
         self._publication_tool = publication_tool
 
     def tool(self, name: str, body: dict) -> dict:
+        builtins = {"task_artifacts.list": "list", "task_artifacts.read": "read_range",
+                    "task_board.read": "board_read", "task_board.update": "board_update"}
+        if name in builtins:
+            from lib.task_tool_artifacts import publish_tool_result
+            payload = {"schema_version": "1.0", "operation": builtins[name], "run": body["attempt"]["run"], **body["payload"]}
+            if name == "task_board.update":
+                payload["report_id"] = body["operation_id"]
+            result = self.artifact(payload)
+            return {"schema_version": "1.0", "task_id": body["attempt"]["run"]["task_id"],
+                    "operation_id": body["operation_id"], "operation_status": "confirmed", "result": result,
+                    "artifact": publish_tool_result(self, attempt=body["attempt"], result=result)}
         if self._publication_tool is not None and name == "change.create":
             return self._publication_tool.invoke(body)
         if self._validation_tool is not None and name == "validation.run":

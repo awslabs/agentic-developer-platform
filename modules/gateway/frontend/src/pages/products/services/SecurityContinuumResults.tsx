@@ -133,17 +133,20 @@ function Patch({ productId, projectId, result, artifact, patches, productAutoRes
       if (!alias || !criteria?.length) throw new Error('Saved repair settings are unavailable');
       let saved = await prepareContinuumRemediation(...scope, alias, criteria, undefined, selectedIds,
         receipt ? receipt.review_constraints ?? [] : context?.review_constraints,
-        autoRescan, deliveryMode);
+        autoRescan, deliveryMode, receipt ? receipt.task_board_enabled : true);
       if (!alive.current) return;
       setReceipt(saved);
       if (saved.state === 'delivery_limit_exceeded') {
-        setError('The selected patches exceed the delivery limit of four 256 KiB Task artifacts. The patches and review remain retained.');
+        setError('The selected fixes exceed the repair input limit. The proposals and review remain retained.');
         return;
       }
       if (!saved.task_id) {
         saved = await uploadContinuumPatchArtifacts(...scope, saved);
         if (!alive.current) return;
         setReceipt(saved);
+        if (['awaiting_artifacts', 'awaiting_board', 'delivery_limit_exceeded'].includes(saved.state)) {
+          throw new Error('Repair inputs are not ready');
+        }
         const task = await startContinuumRemediationTask(saved);
         if (!alive.current) return;
         saved = await verifyContinuumRemediation(...scope, task.task_id);
@@ -242,7 +245,7 @@ export default function SecurityContinuumResults(props: { productId: string; pro
   if (!continuum) return null;
   const patches = continuum.artifacts.filter(item => ['PATCH', 'REMEDIATION_PROPOSAL'].includes(item.artifactType));
   return <section aria-label="Continuum remediation"><h4>Vulnerability remediation</h4>
-    <p>{patches.length ? 'Review the proposed fixes, then start a repair. ADP applies the changes, runs repository checks, and opens a pull request. A verification rescan is optional in the Product’s Security settings. Task progress appears below while this page is open; continue the saved repair when you return.' : 'No patch was returned for this scan. Review the validation evidence and findings.'}</p>
+    <p>{patches.length ? 'Review the proposed fixes, then start a repair. ADP works through related findings together, runs repository checks, and opens one pull request for the selected fixes. New repairs show a task board below as the agent works. A verification rescan is optional in the Product’s Security settings; continue the saved repair when you return.' : 'No patch was returned for this scan. Review the validation evidence and findings.'}</p>
     {patches.map(artifact => <Patch key={`${props.productId}:${props.projectId}:${props.result.result_id}:${artifact.artifactId}`} {...props} artifact={artifact} patches={patches} />)}
   </section>;
 }

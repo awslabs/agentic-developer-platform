@@ -38,7 +38,7 @@ export interface VerifiedRunPolicy {
 export function planVerifiedRun(
   snapshot: ReturnType<typeof snapshotPersona>, policy: VerifiedRunPolicy,
   source: InvocationSource, repository: RepositoryBinding | undefined,
-  providerCapabilities: readonly Capability[], nowMs: number,
+  providerCapabilities: readonly Capability[], nowMs: number, taskBoard = false,
 ): { persona: Persona; capabilities: Capability[]; limits: Persona["limits"]; options: ThreadOptions;
   sdkConfig: ReturnType<typeof restrictedSdkConfig>; unavailableOptionalCapabilities: Capability[] } {
   if (sha256(snapshot.definition) !== snapshot.digest) throw new Error("Snapshot digest mismatch");
@@ -77,8 +77,9 @@ export function planVerifiedRun(
       throw new Error(`Required skill capabilities unavailable: ${skill.id}`);
     }
   }
+  if (taskBoard && source.kind !== "task-api") throw new Error("Task board limit requires Task API");
   const limits = {
-    maxTurns: Math.min(persona.limits.maxTurns, policy.limits.maxTurns),
+    maxTurns: Math.min(taskBoard ? (persona.taskBoardMaxTurns ?? persona.limits.maxTurns) : persona.limits.maxTurns, policy.limits.maxTurns),
     maxContextBytes: Math.min(persona.limits.maxContextBytes, policy.limits.maxContextBytes),
     maxDurationMs: Math.min(persona.limits.maxDurationMs, policy.limits.maxDurationMs, policy.deadlineMs - nowMs),
   };

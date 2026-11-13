@@ -513,8 +513,8 @@ function requireEnvelope(
  * a returned error object invites a caller to carry on with a partially trusted
  * frame. The contract is explicit that invalid protocol fails the run.
  */
-export function parseHostFrame(line: string, maxTurns: 8 | 32 | 1000 = 1000): HostFrame {
-  if (maxTurns !== 8 && maxTurns !== 32 && maxTurns !== 1000) throw new ProtocolViolation("Unsupported Task turn profile");
+export function parseHostFrame(line: string, maxTurns: 8 | 32 | 100 | 1000 = 1000): HostFrame {
+  if (maxTurns !== 8 && maxTurns !== 32 && maxTurns !== 100 && maxTurns !== 1000) throw new ProtocolViolation("Unsupported Task turn profile");
   const bytes = Buffer.byteLength(line, 'utf8');
   if (bytes > MAX_FRAME_BYTES) {
     throw new ProtocolViolation(`host frame of ${bytes} bytes exceeds the ${MAX_FRAME_BYTES}-byte bound`);

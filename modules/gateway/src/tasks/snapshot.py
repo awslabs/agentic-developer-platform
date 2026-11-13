@@ -87,4 +87,7 @@ def render(record: TaskRecord, *, request_id: str) -> dict:
     if record.product_id and record.project_id:
         body.update(product_id=record.product_id, project_id=record.project_id)
 
+    if record.task_board is not None:
+        body["task_board"] = record.task_board
+
     return body

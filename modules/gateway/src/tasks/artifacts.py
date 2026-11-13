@@ -314,5 +314,6 @@ async def download_artifact(task_id: str, artifact_id: str, request: Request, db
             # received against what the investigator's report cited, without a
             # second authorized request to fetch the metadata.
             "X-Adp-Content-Sha256": artifact.content_sha256,
+            "Access-Control-Expose-Headers": "X-Adp-Content-Sha256",
         },
     )

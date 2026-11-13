@@ -34,7 +34,7 @@ it('delivers selected same-scan patches with saved repository policy in one reta
   fireEvent.click(patch.getByRole('checkbox', {name:'Include patch second for issue two'}));
   fireEvent.click(patch.getByRole('button', {name:'Repair and verify'}));
   await waitFor(() => expect(api.startContinuumRemediationTask).toHaveBeenCalledWith(receipt));
-  expect(api.prepareContinuumRemediation).toHaveBeenCalledWith('product','project','result','patch','repo',['regression passes'],undefined,['patch','second'],[],true,'pull_request');
+  expect(api.prepareContinuumRemediation).toHaveBeenCalledWith('product','project','result','patch','repo',['regression passes'],undefined,['patch','second'],[],true,'pull_request',true);
   expect(api.startContinuumRemediationTask).toHaveBeenCalledTimes(1);
   expect(screen.queryByLabelText('Enrolled repository alias')).not.toBeInTheDocument();
   expect(screen.queryByLabelText('Rescan result ID')).not.toBeInTheDocument();

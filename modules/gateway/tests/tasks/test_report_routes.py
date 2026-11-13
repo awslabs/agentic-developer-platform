@@ -303,6 +303,26 @@ async def test_a_host_may_not_author_server_owned_evidence(client, store, contra
 
 
 @pytest.mark.parametrize(
+    "data",
+    [
+        {
+            "expected_revision": 1,
+            "updates": [{"item_id": "finding-1", "status": "done", "activity": "Forged completion", "evidence_refs": []}],
+        },
+        {"board_revision": 2, "board_items": []},
+    ],
+    ids=["raw-command", "forged-committed-delta"],
+)
+async def test_host_report_cannot_bypass_authorized_board_tool(client, store, data) -> None:
+    """Board evidence/pointers must pass the intrinsic tool's live checks first."""
+    response = await client.post(PATH, json=report_body(event_type="board.item.updated", data=data))
+
+    assert response.status_code == 403
+    assert response.json()["code"] == "disallowed_scope"
+    assert store.events[TASK] == []
+
+
+@pytest.mark.parametrize(
     ("kind", "data"),
     [
         ("progress.updated", {"message": "Correlating pool timeouts.", "stage": "analysis"}),

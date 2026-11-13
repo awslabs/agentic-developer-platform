@@ -191,3 +191,18 @@ test('SDK receives the complete prompt beyond the legacy input allowance', async
   assert.equal(received, prompt);
   assert.equal(result.response, 'done');
 });
+
+
+test("signed Task board turn allowance preserves ordinary limits and policy ceilings", () => {
+  const snapshot = snapshotPersona(JSON.stringify({ ...definition, taskBoardMaxTurns: 100,
+    limits: { ...definition.limits, maxTurns: 20 } }), new Map());
+  const grant = policy(snapshot.digest);
+  grant.limits.maxTurns = 100;
+  assert.equal(planVerifiedRun(snapshot, grant, source, undefined, [], 1000).limits.maxTurns, 20);
+  assert.equal(planVerifiedRun(snapshot, grant, source, undefined, [], 1000, true).limits.maxTurns, 100);
+  grant.limits.maxTurns = 37;
+  assert.equal(planVerifiedRun(snapshot, grant, source, undefined, [], 1000, true).limits.maxTurns, 37);
+  assert.throws(() => planVerifiedRun(snapshot, grant, { kind: "github", eventId: "event" }, undefined, [], 1000, true), /requires Task API/);
+  assert.throws(() => snapshotPersona(JSON.stringify({ ...definition, taskBoardMaxTurns: 101 }), new Map()));
+  assert.throws(() => snapshotPersona(JSON.stringify({ ...definition, taskBoardMaxTurns: true }), new Map()));
+});

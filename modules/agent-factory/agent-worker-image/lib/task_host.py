@@ -316,7 +316,7 @@ class TaskHost:
         )
         self._pending_turn_id = turn_id
 
-    def _model_request(self, assignment, attempt: dict, frame: dict, max_tokens: int) -> dict:
+    def _model_request(self, assignment, attempt: dict, frame: dict, max_tokens: int, *, input_transport=None) -> dict:
         if self._pending_turn_id is not None and frame["turn_id"] != self._pending_turn_id:
             raise TaskProtocolError("child model request skipped its assigned input turn")
         if "responses_request" in frame:
@@ -357,11 +357,21 @@ class TaskHost:
             prepared = {"schema_version": SCHEMA_VERSION, "attempt": attempt,
                         "turn_id": frame["turn_id"], "request_digest": _canonical_digest(request),
                         "max_tokens": request["max_tokens"], "sdk_request": frame["sdk_request"]}
-        # Match both the transport bytes and the gateway's invocation-size check.
-        # The child reserves wrapper headroom while selecting labelled excerpts.
-        if (len(json.dumps(prepared, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")) > MAX_FRAME_BYTES
-                or len(json.dumps(request, ensure_ascii=False).encode("utf-8")) > MAX_FRAME_BYTES):
-            raise TaskProtocolError("wrapped model request exceeds 65536-byte bound")
+        if input_transport is not None:
+            from lib.task_model_input import POLICY
+            if input_transport != POLICY or "responses_request" not in frame:
+                raise TaskProtocolError("invalid model input transport binding")
+            canonical = rfc8785.dumps(request)
+            if len(canonical) > input_transport["max_request_bytes"]:
+                raise TaskProtocolError("model logical input quota exceeded")
+            prepared["model_input_transport"] = {"version": 1, "byte_length": len(canonical), "content_sha256": _canonical_digest(request)}
+            wrapper_limit = input_transport["max_request_bytes"] + 4096
+        else:
+            wrapper_limit = MAX_FRAME_BYTES
+            if len(json.dumps(request, ensure_ascii=False).encode("utf-8")) > MAX_FRAME_BYTES:
+                raise TaskProtocolError("wrapped model request exceeds 65536-byte bound")
+        if len(json.dumps(prepared, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")) > wrapper_limit:
+            raise TaskProtocolError("wrapped model request exceeds admitted byte bound")
         turn = self._turn(assignment, attempt, frame["turn_id"], allow_autonomous="sdk_request" in frame or "responses_request" in frame)
         if turn is None:
             raise TaskProtocolError("child requested a model without a committed turn")
@@ -903,6 +913,8 @@ class TaskHost:
             deferred_model: dict | None = None
             deferred_tool: dict | None = None
 
+            from lib.task_model_input import ModelInputTransfer
+            input_transfer = ModelInputTransfer(bootstrap.get("harness", {}).get("model_input_transport"))
             model_job = None
             cyber_job = None
             cyber_started = None
@@ -931,7 +943,7 @@ class TaskHost:
                 if admission["cancel_requested"] or cancel_started is not None:
                     return
                 body = self._model_request(assignment, attempt, model_frame,
-                    bootstrap["limits"]["max_output_tokens_per_turn"])
+                    bootstrap["limits"]["max_output_tokens_per_turn"], input_transport=input_transfer.policy)
                 model_job = {"frame": model_frame, "body": body, "responses": queue.Queue(maxsize=1),
                     "inflight": False, "started": time.monotonic(), "next_poll": 0.0}
                 launch_model_call(model_job)
@@ -1031,6 +1043,7 @@ class TaskHost:
                 raise TaskProtocolError("task deadline is invalid") from None
             while process.poll() is None or selector.get_map() or pending_reports:
                 now = time.monotonic()
+                input_transfer.check_deadline()
                 if report_outage_started is not None:
                     if now - report_outage_started >= _REPORT_BUFFER_MAX_SECONDS:
                         raise TaskRunClientError("task report storage did not recover in time")
@@ -1081,6 +1094,7 @@ class TaskHost:
                             },
                         )
                         cancel_started = now
+                        input_transfer.clear()
                     if cancel_started is not None and now - cancel_started >= _TERM_AFTER_SECONDS:
                         try:
                             os.killpg(process.pid, signal.SIGTERM)
@@ -1197,7 +1211,24 @@ class TaskHost:
                                     value = exc
                                 job.put(value)
                             threading.Thread(target=call_completion, daemon=True, name="task-completion").start()
+                        elif frame["type"] == "model.input.chunk":
+                            if not responses or model_job is not None or cyber_job is not None or deferred_model is not None or deferred_tool is not None:
+                                raise TaskProtocolError("model input staging requires an idle Responses runtime")
+                            current = self._control(assignment, attempt, cursor)
+                            if cancel_started is not None or current["cancel_requested"]:
+                                input_transfer.clear()
+                                continue
+                            input_transfer.accept(frame)
                         elif frame["type"] == "model.request":
+                            if input_transfer.policy is not None:
+                                current = self._control(assignment, attempt, cursor)
+                                if cancel_started is not None or current["cancel_requested"]:
+                                    input_transfer.clear()
+                                    continue
+                            if "responses_transfer" in frame:
+                                frame = input_transfer.commit(frame)
+                            elif input_transfer.policy is not None or input_transfer.active is not None:
+                                raise TaskProtocolError("admitted model input requires verified transfer")
                             if report_outage_started is not None:
                                 if deferred_model is not None or deferred_tool is not None:
                                     raise TaskProtocolError(
@@ -1208,6 +1239,8 @@ class TaskHost:
                                 deliver_model(frame)
 
                         elif frame["type"] in {"cyber.request", "tool.request"}:
+                            if input_transfer.active is not None:
+                                raise TaskProtocolError("tool cannot interleave model input staging")
                             if "model_call" in frame and not responses:
                                 raise TaskProtocolError("Codex tool claim requires Responses profile")
                             if responses and (frame["type"] != "tool.request" or "model_call" not in frame):
@@ -1224,6 +1257,8 @@ class TaskHost:
                         elif frame["type"] == "result":
                             if cancel_started is None and (cyber_job is not None or model_job is not None or deferred_model is not None or deferred_tool is not None):
                                 raise TaskProtocolError("child finished with an operation in flight")
+                            if input_transfer.active is not None:
+                                raise TaskProtocolError("child finished with incomplete model input")
                             if result_report is not None:
                                 raise TaskProtocolError("task child emitted more than one result")
                             result_report = frame["report"]
