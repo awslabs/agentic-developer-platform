@@ -13529,7 +13529,8 @@
           "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/verify",
           "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/status",
           "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/rescan-plan",
-          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/rescan-start"
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/rescan-start",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/merge"
         ],
         "schema": "Saved Product repair settings and retained validated PR/rescan workflow"
       },
@@ -13575,6 +13576,44 @@
       "response": {
         "stream": "single-json",
         "schema": "Retained repair and PR/verification progress; fixed requires complete exact-revision rescan"
+      },
+      "required_capabilities": [
+        "service.mutate"
+      ],
+      "tests": [
+        "tests/cli/test_continuum_workflow.py",
+        "../L5-services/tests/security/test_continuum_delivery.py",
+        "tests/cli/test_command_manifest.py"
+      ]
+    },
+    {
+      "command": "adp service remediation merge",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "service.mutate",
+      "flags": [
+        "--artifact-id",
+        "--json",
+        "--product",
+        "--project",
+        "--result-id",
+        "--service"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "POST"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/merge"
+        ],
+        "schema": "Advance or reconcile the selected automatic merge of the exact validated Task pull request"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Retained merge outcome; repository checks, branch rules and saved repair choices remain enforced"
       },
       "required_capabilities": [
         "service.mutate"
@@ -13691,7 +13730,8 @@
           "/v1/tasks",
           "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/verify",
           "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/rescan-plan",
-          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/rescan-start"
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/rescan-start",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/merge"
         ],
         "schema": "Saved Product repair settings and retained validated PR/rescan workflow"
       },

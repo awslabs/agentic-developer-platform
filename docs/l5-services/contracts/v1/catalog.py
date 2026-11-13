@@ -949,6 +949,34 @@ OPERATIONS = [
 SERVER_IDEMPOTENT = {"prepareContinuumRemediationRescan", "startContinuumRemediationRescan", "verifyContinuumRemediation", "mergeContinuumRemediation"}
 
 
+def compact_mcp_schema(value):
+    """Omit redundant string types beside string enums, retaining every value.
+
+    MCP sends each tool's self-contained schema. Repeating a type already
+    enforced by enum consumes the eager catalogue budget without adding a
+    constraint. Instance-valued keywords must remain byte-for-byte equivalent.
+    """
+    if not isinstance(value, dict):
+        return value
+    compact = dict(value)
+    # Traverse schema positions only. Property/definition names can themselves
+    # be keywords, and const/enum/default/examples contain instances, not schemas.
+    for name in ("$defs", "definitions", "properties", "patternProperties", "dependentSchemas"):
+        if name in compact:
+            compact[name] = {key: compact_mcp_schema(item) for key, item in compact[name].items()}
+    for name in ("additionalProperties", "unevaluatedProperties", "propertyNames", "items",
+                 "contains", "unevaluatedItems", "contentSchema", "not", "if", "then", "else"):
+        if name in compact:
+            compact[name] = compact_mcp_schema(compact[name])
+    for name in ("allOf", "anyOf", "oneOf", "prefixItems"):
+        if name in compact:
+            compact[name] = [compact_mcp_schema(item) for item in compact[name]]
+    choices = compact.get("enum")
+    if compact.get("type") == "string" and isinstance(choices, list) and choices and all(isinstance(item, str) for item in choices):
+        compact.pop("type")
+    return compact
+
+
 def with_definitions(value, definitions):
     """Make each MCP input/output schema independently resolvable."""
     import re
@@ -960,7 +988,7 @@ def with_definitions(value, definitions):
         if name not in required:
             required[name] = definitions[name]
             pending.extend(re.findall(r'"\$ref": "#/\$defs/([^\"]+)"', json.dumps(definitions[name])))
-    return {**value, **({"$defs": required} if required else {})}
+    return compact_mcp_schema({**value, **({"$defs": required} if required else {})})
 
 
 def artifacts():

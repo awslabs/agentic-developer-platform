@@ -80,7 +80,6 @@
               "$ref": "#/$defs/ServiceId"
             },
             "availability": {
-              "type": "string",
               "enum": [
                 "available",
                 "unavailable"
@@ -158,7 +157,6 @@
           ]
         },
         "Capability": {
-          "type": "string",
           "enum": [
             "threat_model",
             "code_review",
@@ -166,13 +164,11 @@
           ]
         },
         "WellArchitectedCapability": {
-          "type": "string",
           "enum": [
             "architecture_review"
           ]
         },
         "DevopsCapability": {
-          "type": "string",
           "enum": [
             "investigation",
             "release_readiness",
@@ -181,7 +177,6 @@
           ]
         },
         "SharedCapability": {
-          "type": "string",
           "enum": [
             "threat_model",
             "code_review",
@@ -197,7 +192,6 @@
           ]
         },
         "ServiceId": {
-          "type": "string",
           "enum": [
             "security",
             "devops",
@@ -282,7 +276,6 @@
               "$ref": "#/$defs/Scope"
             },
             "state": {
-              "type": "string",
               "enum": [
                 "draft",
                 "needs_input",
@@ -312,7 +305,6 @@
               "maxItems": 100
             },
             "handoff_state": {
-              "type": "string",
               "enum": [
                 "pending",
                 "linked",
@@ -340,7 +332,6 @@
           ]
         },
         "ServiceId": {
-          "type": "string",
           "enum": [
             "security",
             "devops",
@@ -426,7 +417,6 @@
               "maxLength": 10000
             },
             "classification": {
-              "type": "string",
               "enum": [
                 "public",
                 "internal",
@@ -462,7 +452,6 @@
           "additionalProperties": false,
           "properties": {
             "agent_mode": {
-              "type": "string",
               "enum": [
                 "create",
                 "adopt"
@@ -565,7 +554,6 @@
               "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"
             },
             "currency": {
-              "type": "string",
               "enum": [
                 "USD"
               ]
@@ -636,7 +624,6 @@
               "$ref": "#/$defs/Id"
             },
             "kind": {
-              "type": "string",
               "enum": [
                 "manual",
                 "pull_request",
@@ -729,7 +716,6 @@
           "additionalProperties": false,
           "properties": {
             "field": {
-              "type": "string",
               "enum": [
                 "purpose",
                 "classification",
@@ -799,7 +785,6 @@
               "then": {
                 "properties": {
                   "value": {
-                    "type": "string",
                     "enum": [
                       "public",
                       "internal",
@@ -883,7 +868,6 @@
           ]
         },
         "Visibility": {
-          "type": "string",
           "enum": [
             "only_me",
             "product_team"
@@ -1056,7 +1040,6 @@
           "additionalProperties": false,
           "properties": {
             "kind": {
-              "type": "string",
               "enum": [
                 "dependency",
                 "runtime"
@@ -1076,7 +1059,6 @@
           ]
         },
         "TransformCapability": {
-          "type": "string",
           "enum": [
             "refactor",
             "dependency_upgrade"
@@ -1183,7 +1165,6 @@
               "maxLength": 10000
             },
             "classification": {
-              "type": "string",
               "enum": [
                 "public",
                 "internal",
@@ -1211,7 +1192,6 @@
               "default": false
             },
             "continuum_delivery_mode": {
-              "type": "string",
               "enum": [
                 "pull_request",
                 "auto_merge"
@@ -1467,7 +1447,6 @@
               "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"
             },
             "currency": {
-              "type": "string",
               "enum": [
                 "USD"
               ]
@@ -1487,7 +1466,6 @@
           "description": "DevOps execution limits. Manual investigation costs are planning estimates; automated work still requires a budget policy at admission."
         },
         "Capability": {
-          "type": "string",
           "enum": [
             "threat_model",
             "code_review",
@@ -1537,13 +1515,11 @@
           ]
         },
         "WellArchitectedCapability": {
-          "type": "string",
           "enum": [
             "architecture_review"
           ]
         },
         "DevopsCapability": {
-          "type": "string",
           "enum": [
             "investigation",
             "release_readiness",
@@ -1589,7 +1565,6 @@
             "pillars": {
               "type": "array",
               "items": {
-                "type": "string",
                 "enum": [
                   "COST_OPTIMIZATION",
                   "SECURITY",
@@ -1634,7 +1609,6 @@
               "maxLength": 64
             },
             "space_mode": {
-              "type": "string",
               "enum": [
                 "create",
                 "adopt"
@@ -1661,7 +1635,6 @@
               "$ref": "#/$defs/RecordRef"
             },
             "authentication_mode": {
-              "type": "string",
               "enum": [
                 "scoped_iam_federation"
               ]
@@ -1707,7 +1680,6 @@
               "maximum": 3650
             },
             "browser_launch_policy": {
-              "type": "string",
               "enum": [
                 "disabled",
                 "scoped_session"
@@ -1820,7 +1792,6 @@
               "$ref": "#/$defs/DevopsCapability"
             },
             "kind": {
-              "type": "string",
               "enum": [
                 "manual",
                 "native_event",
@@ -2022,7 +1993,6 @@
               "type": "boolean"
             },
             "refresh": {
-              "type": "string",
               "enum": [
                 "manual",
                 "on_change"
@@ -2071,14 +2041,12 @@
               "$ref": "#/$defs/RecordRef"
             },
             "kind": {
-              "type": "string",
               "enum": [
                 "instruction",
                 "skill"
               ]
             },
             "scope": {
-              "type": "string",
               "enum": [
                 "global",
                 "agent"
@@ -2137,7 +2105,6 @@
           ]
         },
         "DevopsKnowledgeAgentType": {
-          "type": "string",
           "enum": [
             "GENERIC",
             "CHAT",
@@ -2173,7 +2140,6 @@
               "uniqueItems": true
             },
             "status": {
-              "type": "string",
               "enum": [
                 "ACTIVE",
                 "INACTIVE"
@@ -2194,7 +2160,6 @@
           "additionalProperties": false,
           "properties": {
             "kind": {
-              "type": "string",
               "enum": [
                 "github",
                 "cloudwatch"
@@ -2204,7 +2169,6 @@
               "$ref": "#/$defs/RecordRef"
             },
             "access_mode": {
-              "type": "string",
               "enum": [
                 "read",
                 "read_write"
@@ -2273,7 +2237,6 @@
               "$ref": "#/$defs/RecordRef"
             },
             "purpose": {
-              "type": "string",
               "enum": [
                 "source",
                 "monitor"
@@ -2306,7 +2269,6 @@
               "$ref": "#/$defs/RecordRef"
             },
             "workload_kind": {
-              "type": "string",
               "enum": [
                 "eks",
                 "aws_resource"
@@ -2370,7 +2332,6 @@
               "$ref": "#/$defs/Id"
             },
             "kind": {
-              "type": "string",
               "enum": [
                 "manual",
                 "pull_request",
@@ -2465,7 +2426,6 @@
           ]
         },
         "SharedCapability": {
-          "type": "string",
           "enum": [
             "threat_model",
             "code_review",
@@ -2622,7 +2582,6 @@
               "$ref": "#/$defs/Scope"
             },
             "state": {
-              "type": "string",
               "enum": [
                 "draft",
                 "needs_input",
@@ -2652,7 +2611,6 @@
               "maxItems": 100
             },
             "handoff_state": {
-              "type": "string",
               "enum": [
                 "pending",
                 "linked",
@@ -2680,7 +2638,6 @@
           ]
         },
         "ServiceId": {
-          "type": "string",
           "enum": [
             "security",
             "devops",
@@ -2766,7 +2723,6 @@
               "maxLength": 10000
             },
             "classification": {
-              "type": "string",
               "enum": [
                 "public",
                 "internal",
@@ -2802,7 +2758,6 @@
           "additionalProperties": false,
           "properties": {
             "agent_mode": {
-              "type": "string",
               "enum": [
                 "create",
                 "adopt"
@@ -2905,7 +2860,6 @@
               "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"
             },
             "currency": {
-              "type": "string",
               "enum": [
                 "USD"
               ]
@@ -2976,7 +2930,6 @@
               "$ref": "#/$defs/Id"
             },
             "kind": {
-              "type": "string",
               "enum": [
                 "manual",
                 "pull_request",
@@ -3069,7 +3022,6 @@
           "additionalProperties": false,
           "properties": {
             "field": {
-              "type": "string",
               "enum": [
                 "purpose",
                 "classification",
@@ -3139,7 +3091,6 @@
               "then": {
                 "properties": {
                   "value": {
-                    "type": "string",
                     "enum": [
                       "public",
                       "internal",
@@ -3223,7 +3174,6 @@
           ]
         },
         "Visibility": {
-          "type": "string",
           "enum": [
             "only_me",
             "product_team"
@@ -3396,7 +3346,6 @@
           "additionalProperties": false,
           "properties": {
             "kind": {
-              "type": "string",
               "enum": [
                 "dependency",
                 "runtime"
@@ -3416,7 +3365,6 @@
           ]
         },
         "TransformCapability": {
-          "type": "string",
           "enum": [
             "refactor",
             "dependency_upgrade"
@@ -3523,7 +3471,6 @@
               "maxLength": 10000
             },
             "classification": {
-              "type": "string",
               "enum": [
                 "public",
                 "internal",
@@ -3551,7 +3498,6 @@
               "default": false
             },
             "continuum_delivery_mode": {
-              "type": "string",
               "enum": [
                 "pull_request",
                 "auto_merge"
@@ -3807,7 +3753,6 @@
               "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"
             },
             "currency": {
-              "type": "string",
               "enum": [
                 "USD"
               ]
@@ -3827,7 +3772,6 @@
           "description": "DevOps execution limits. Manual investigation costs are planning estimates; automated work still requires a budget policy at admission."
         },
         "Capability": {
-          "type": "string",
           "enum": [
             "threat_model",
             "code_review",
@@ -3877,13 +3821,11 @@
           ]
         },
         "WellArchitectedCapability": {
-          "type": "string",
           "enum": [
             "architecture_review"
           ]
         },
         "DevopsCapability": {
-          "type": "string",
           "enum": [
             "investigation",
             "release_readiness",
@@ -3929,7 +3871,6 @@
             "pillars": {
               "type": "array",
               "items": {
-                "type": "string",
                 "enum": [
                   "COST_OPTIMIZATION",
                   "SECURITY",
@@ -3974,7 +3915,6 @@
               "maxLength": 64
             },
             "space_mode": {
-              "type": "string",
               "enum": [
                 "create",
                 "adopt"
@@ -4001,7 +3941,6 @@
               "$ref": "#/$defs/RecordRef"
             },
             "authentication_mode": {
-              "type": "string",
               "enum": [
                 "scoped_iam_federation"
               ]
@@ -4047,7 +3986,6 @@
               "maximum": 3650
             },
             "browser_launch_policy": {
-              "type": "string",
               "enum": [
                 "disabled",
                 "scoped_session"
@@ -4160,7 +4098,6 @@
               "$ref": "#/$defs/DevopsCapability"
             },
             "kind": {
-              "type": "string",
               "enum": [
                 "manual",
                 "native_event",
@@ -4362,7 +4299,6 @@
               "type": "boolean"
             },
             "refresh": {
-              "type": "string",
               "enum": [
                 "manual",
                 "on_change"
@@ -4411,14 +4347,12 @@
               "$ref": "#/$defs/RecordRef"
             },
             "kind": {
-              "type": "string",
               "enum": [
                 "instruction",
                 "skill"
               ]
             },
             "scope": {
-              "type": "string",
               "enum": [
                 "global",
                 "agent"
@@ -4477,7 +4411,6 @@
           ]
         },
         "DevopsKnowledgeAgentType": {
-          "type": "string",
           "enum": [
             "GENERIC",
             "CHAT",
@@ -4513,7 +4446,6 @@
               "uniqueItems": true
             },
             "status": {
-              "type": "string",
               "enum": [
                 "ACTIVE",
                 "INACTIVE"
@@ -4534,7 +4466,6 @@
           "additionalProperties": false,
           "properties": {
             "kind": {
-              "type": "string",
               "enum": [
                 "github",
                 "cloudwatch"
@@ -4544,7 +4475,6 @@
               "$ref": "#/$defs/RecordRef"
             },
             "access_mode": {
-              "type": "string",
               "enum": [
                 "read",
                 "read_write"
@@ -4613,7 +4543,6 @@
               "$ref": "#/$defs/RecordRef"
             },
             "purpose": {
-              "type": "string",
               "enum": [
                 "source",
                 "monitor"
@@ -4646,7 +4575,6 @@
               "$ref": "#/$defs/RecordRef"
             },
             "workload_kind": {
-              "type": "string",
               "enum": [
                 "eks",
                 "aws_resource"
@@ -4710,7 +4638,6 @@
               "$ref": "#/$defs/Id"
             },
             "kind": {
-              "type": "string",
               "enum": [
                 "manual",
                 "pull_request",
@@ -4805,7 +4732,6 @@
           ]
         },
         "SharedCapability": {
-          "type": "string",
           "enum": [
             "threat_model",
             "code_review",
@@ -4938,7 +4864,6 @@
               "$ref": "#/$defs/Scope"
             },
             "state": {
-              "type": "string",
               "enum": [
                 "draft",
                 "needs_input",
@@ -4968,7 +4893,6 @@
               "maxItems": 100
             },
             "handoff_state": {
-              "type": "string",
               "enum": [
                 "pending",
                 "linked",
@@ -4996,7 +4920,6 @@
           ]
         },
         "ServiceId": {
-          "type": "string",
           "enum": [
             "security",
             "devops",
@@ -5082,7 +5005,6 @@
               "maxLength": 10000
             },
             "classification": {
-              "type": "string",
               "enum": [
                 "public",
                 "internal",
@@ -5118,7 +5040,6 @@
           "additionalProperties": false,
           "properties": {
             "agent_mode": {
-              "type": "string",
               "enum": [
                 "create",
                 "adopt"
@@ -5221,7 +5142,6 @@
               "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"
             },
             "currency": {
-              "type": "string",
               "enum": [
                 "USD"
               ]
@@ -5292,7 +5212,6 @@
               "$ref": "#/$defs/Id"
             },
             "kind": {
-              "type": "string",
               "enum": [
                 "manual",
                 "pull_request",
@@ -5385,7 +5304,6 @@
           "additionalProperties": false,
           "properties": {
             "field": {
-              "type": "string",
               "enum": [
                 "purpose",
                 "classification",
@@ -5455,7 +5373,6 @@
               "then": {
                 "properties": {
                   "value": {
-                    "type": "string",
                     "enum": [
                       "public",
                       "internal",
@@ -5539,7 +5456,6 @@
           ]
         },
         "Visibility": {
-          "type": "string",
           "enum": [
             "only_me",
             "product_team"
@@ -5712,7 +5628,6 @@
           "additionalProperties": false,
           "properties": {
             "kind": {
-              "type": "string",
               "enum": [
                 "dependency",
                 "runtime"
@@ -5732,7 +5647,6 @@
           ]
         },
         "TransformCapability": {
-          "type": "string",
           "enum": [
             "refactor",
             "dependency_upgrade"
@@ -5839,7 +5753,6 @@
               "maxLength": 10000
             },
             "classification": {
-              "type": "string",
               "enum": [
                 "public",
                 "internal",
@@ -5867,7 +5780,6 @@
               "default": false
             },
             "continuum_delivery_mode": {
-              "type": "string",
               "enum": [
                 "pull_request",
                 "auto_merge"
@@ -6123,7 +6035,6 @@
               "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"
             },
             "currency": {
-              "type": "string",
               "enum": [
                 "USD"
               ]
@@ -6143,7 +6054,6 @@
           "description": "DevOps execution limits. Manual investigation costs are planning estimates; automated work still requires a budget policy at admission."
         },
         "Capability": {
-          "type": "string",
           "enum": [
             "threat_model",
             "code_review",
@@ -6193,13 +6103,11 @@
           ]
         },
         "WellArchitectedCapability": {
-          "type": "string",
           "enum": [
             "architecture_review"
           ]
         },
         "DevopsCapability": {
-          "type": "string",
           "enum": [
             "investigation",
             "release_readiness",
@@ -6245,7 +6153,6 @@
             "pillars": {
               "type": "array",
               "items": {
-                "type": "string",
                 "enum": [
                   "COST_OPTIMIZATION",
                   "SECURITY",
@@ -6290,7 +6197,6 @@
               "maxLength": 64
             },
             "space_mode": {
-              "type": "string",
               "enum": [
                 "create",
                 "adopt"
@@ -6317,7 +6223,6 @@
               "$ref": "#/$defs/RecordRef"
             },
             "authentication_mode": {
-              "type": "string",
               "enum": [
                 "scoped_iam_federation"
               ]
@@ -6363,7 +6268,6 @@
               "maximum": 3650
             },
             "browser_launch_policy": {
-              "type": "string",
               "enum": [
                 "disabled",
                 "scoped_session"
@@ -6476,7 +6380,6 @@
               "$ref": "#/$defs/DevopsCapability"
             },
             "kind": {
-              "type": "string",
               "enum": [
                 "manual",
                 "native_event",
@@ -6678,7 +6581,6 @@
               "type": "boolean"
             },
             "refresh": {
-              "type": "string",
               "enum": [
                 "manual",
                 "on_change"
@@ -6727,14 +6629,12 @@
               "$ref": "#/$defs/RecordRef"
             },
             "kind": {
-              "type": "string",
               "enum": [
                 "instruction",
                 "skill"
               ]
             },
             "scope": {
-              "type": "string",
               "enum": [
                 "global",
                 "agent"
@@ -6793,7 +6693,6 @@
           ]
         },
         "DevopsKnowledgeAgentType": {
-          "type": "string",
           "enum": [
             "GENERIC",
             "CHAT",
@@ -6829,7 +6728,6 @@
               "uniqueItems": true
             },
             "status": {
-              "type": "string",
               "enum": [
                 "ACTIVE",
                 "INACTIVE"
@@ -6850,7 +6748,6 @@
           "additionalProperties": false,
           "properties": {
             "kind": {
-              "type": "string",
               "enum": [
                 "github",
                 "cloudwatch"
@@ -6860,7 +6757,6 @@
               "$ref": "#/$defs/RecordRef"
             },
             "access_mode": {
-              "type": "string",
               "enum": [
                 "read",
                 "read_write"
@@ -6929,7 +6825,6 @@
               "$ref": "#/$defs/RecordRef"
             },
             "purpose": {
-              "type": "string",
               "enum": [
                 "source",
                 "monitor"
@@ -6962,7 +6857,6 @@
               "$ref": "#/$defs/RecordRef"
             },
             "workload_kind": {
-              "type": "string",
               "enum": [
                 "eks",
                 "aws_resource"
@@ -7026,7 +6920,6 @@
               "$ref": "#/$defs/Id"
             },
             "kind": {
-              "type": "string",
               "enum": [
                 "manual",
                 "pull_request",
@@ -7121,7 +7014,6 @@
           ]
         },
         "SharedCapability": {
-          "type": "string",
           "enum": [
             "threat_model",
             "code_review",
@@ -7303,7 +7195,6 @@
               "maxLength": 10000
             },
             "classification": {
-              "type": "string",
               "enum": [
                 "public",
                 "internal",
@@ -7339,7 +7230,6 @@
           "additionalProperties": false,
           "properties": {
             "agent_mode": {
-              "type": "string",
               "enum": [
                 "create",
                 "adopt"
@@ -7442,7 +7332,6 @@
               "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"
             },
             "currency": {
-              "type": "string",
               "enum": [
                 "USD"
               ]
@@ -7513,7 +7402,6 @@
               "$ref": "#/$defs/Id"
             },
             "kind": {
-              "type": "string",
               "enum": [
                 "manual",
                 "pull_request",
@@ -7606,7 +7494,6 @@
           "additionalProperties": false,
           "properties": {
             "field": {
-              "type": "string",
               "enum": [
                 "purpose",
                 "classification",
@@ -7676,7 +7563,6 @@
               "then": {
                 "properties": {
                   "value": {
-                    "type": "string",
                     "enum": [
                       "public",
                       "internal",
@@ -7760,7 +7646,6 @@
           ]
         },
         "Visibility": {
-          "type": "string",
           "enum": [
             "only_me",
             "product_team"
@@ -7933,7 +7818,6 @@
           "additionalProperties": false,
           "properties": {
             "kind": {
-              "type": "string",
               "enum": [
                 "dependency",
                 "runtime"
@@ -7953,7 +7837,6 @@
           ]
         },
         "TransformCapability": {
-          "type": "string",
           "enum": [
             "refactor",
             "dependency_upgrade"
@@ -8060,7 +7943,6 @@
               "maxLength": 10000
             },
             "classification": {
-              "type": "string",
               "enum": [
                 "public",
                 "internal",
@@ -8088,7 +7970,6 @@
               "default": false
             },
             "continuum_delivery_mode": {
-              "type": "string",
               "enum": [
                 "pull_request",
                 "auto_merge"
@@ -8344,7 +8225,6 @@
               "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"
             },
             "currency": {
-              "type": "string",
               "enum": [
                 "USD"
               ]
@@ -8364,7 +8244,6 @@
           "description": "DevOps execution limits. Manual investigation costs are planning estimates; automated work still requires a budget policy at admission."
         },
         "Capability": {
-          "type": "string",
           "enum": [
             "threat_model",
             "code_review",
@@ -8414,13 +8293,11 @@
           ]
         },
         "WellArchitectedCapability": {
-          "type": "string",
           "enum": [
             "architecture_review"
           ]
         },
         "DevopsCapability": {
-          "type": "string",
           "enum": [
             "investigation",
             "release_readiness",
@@ -8466,7 +8343,6 @@
             "pillars": {
               "type": "array",
               "items": {
-                "type": "string",
                 "enum": [
                   "COST_OPTIMIZATION",
                   "SECURITY",
@@ -8511,7 +8387,6 @@
               "maxLength": 64
             },
             "space_mode": {
-              "type": "string",
               "enum": [
                 "create",
                 "adopt"
@@ -8538,7 +8413,6 @@
               "$ref": "#/$defs/RecordRef"
             },
             "authentication_mode": {
-              "type": "string",
               "enum": [
                 "scoped_iam_federation"
               ]
@@ -8584,7 +8458,6 @@
               "maximum": 3650
             },
             "browser_launch_policy": {
-              "type": "string",
               "enum": [
                 "disabled",
                 "scoped_session"
@@ -8697,7 +8570,6 @@
               "$ref": "#/$defs/DevopsCapability"
             },
             "kind": {
-              "type": "string",
               "enum": [
                 "manual",
                 "native_event",
@@ -8899,7 +8771,6 @@
               "type": "boolean"
             },
             "refresh": {
-              "type": "string",
               "enum": [
                 "manual",
                 "on_change"
@@ -8948,14 +8819,12 @@
               "$ref": "#/$defs/RecordRef"
             },
             "kind": {
-              "type": "string",
               "enum": [
                 "instruction",
                 "skill"
               ]
             },
             "scope": {
-              "type": "string",
               "enum": [
                 "global",
                 "agent"
@@ -9014,7 +8883,6 @@
           ]
         },
         "DevopsKnowledgeAgentType": {
-          "type": "string",
           "enum": [
             "GENERIC",
             "CHAT",
@@ -9050,7 +8918,6 @@
               "uniqueItems": true
             },
             "status": {
-              "type": "string",
               "enum": [
                 "ACTIVE",
                 "INACTIVE"
@@ -9071,7 +8938,6 @@
           "additionalProperties": false,
           "properties": {
             "kind": {
-              "type": "string",
               "enum": [
                 "github",
                 "cloudwatch"
@@ -9081,7 +8947,6 @@
               "$ref": "#/$defs/RecordRef"
             },
             "access_mode": {
-              "type": "string",
               "enum": [
                 "read",
                 "read_write"
@@ -9150,7 +9015,6 @@
               "$ref": "#/$defs/RecordRef"
             },
             "purpose": {
-              "type": "string",
               "enum": [
                 "source",
                 "monitor"
@@ -9183,7 +9047,6 @@
               "$ref": "#/$defs/RecordRef"
             },
             "workload_kind": {
-              "type": "string",
               "enum": [
                 "eks",
                 "aws_resource"
@@ -9240,7 +9103,6 @@
           ]
         },
         "ServiceId": {
-          "type": "string",
           "enum": [
             "security",
             "devops",
@@ -9257,7 +9119,6 @@
               "$ref": "#/$defs/Id"
             },
             "kind": {
-              "type": "string",
               "enum": [
                 "manual",
                 "pull_request",
@@ -9352,7 +9213,6 @@
           ]
         },
         "SharedCapability": {
-          "type": "string",
           "enum": [
             "threat_model",
             "code_review",
@@ -9411,7 +9271,6 @@
               "$ref": "#/$defs/Scope"
             },
             "state": {
-              "type": "string",
               "enum": [
                 "draft",
                 "needs_input",
@@ -9441,7 +9300,6 @@
               "maxItems": 100
             },
             "handoff_state": {
-              "type": "string",
               "enum": [
                 "pending",
                 "linked",
@@ -9469,7 +9327,6 @@
           ]
         },
         "ServiceId": {
-          "type": "string",
           "enum": [
             "security",
             "devops",
@@ -9555,7 +9412,6 @@
               "maxLength": 10000
             },
             "classification": {
-              "type": "string",
               "enum": [
                 "public",
                 "internal",
@@ -9591,7 +9447,6 @@
           "additionalProperties": false,
           "properties": {
             "agent_mode": {
-              "type": "string",
               "enum": [
                 "create",
                 "adopt"
@@ -9694,7 +9549,6 @@
               "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"
             },
             "currency": {
-              "type": "string",
               "enum": [
                 "USD"
               ]
@@ -9765,7 +9619,6 @@
               "$ref": "#/$defs/Id"
             },
             "kind": {
-              "type": "string",
               "enum": [
                 "manual",
                 "pull_request",
@@ -9858,7 +9711,6 @@
           "additionalProperties": false,
           "properties": {
             "field": {
-              "type": "string",
               "enum": [
                 "purpose",
                 "classification",
@@ -9928,7 +9780,6 @@
               "then": {
                 "properties": {
                   "value": {
-                    "type": "string",
                     "enum": [
                       "public",
                       "internal",
@@ -10012,7 +9863,6 @@
           ]
         },
         "Visibility": {
-          "type": "string",
           "enum": [
             "only_me",
             "product_team"
@@ -10185,7 +10035,6 @@
           "additionalProperties": false,
           "properties": {
             "kind": {
-              "type": "string",
               "enum": [
                 "dependency",
                 "runtime"
@@ -10205,7 +10054,6 @@
           ]
         },
         "TransformCapability": {
-          "type": "string",
           "enum": [
             "refactor",
             "dependency_upgrade"
@@ -10312,7 +10160,6 @@
               "maxLength": 10000
             },
             "classification": {
-              "type": "string",
               "enum": [
                 "public",
                 "internal",
@@ -10340,7 +10187,6 @@
               "default": false
             },
             "continuum_delivery_mode": {
-              "type": "string",
               "enum": [
                 "pull_request",
                 "auto_merge"
@@ -10596,7 +10442,6 @@
               "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"
             },
             "currency": {
-              "type": "string",
               "enum": [
                 "USD"
               ]
@@ -10616,7 +10461,6 @@
           "description": "DevOps execution limits. Manual investigation costs are planning estimates; automated work still requires a budget policy at admission."
         },
         "Capability": {
-          "type": "string",
           "enum": [
             "threat_model",
             "code_review",
@@ -10666,13 +10510,11 @@
           ]
         },
         "WellArchitectedCapability": {
-          "type": "string",
           "enum": [
             "architecture_review"
           ]
         },
         "DevopsCapability": {
-          "type": "string",
           "enum": [
             "investigation",
             "release_readiness",
@@ -10718,7 +10560,6 @@
             "pillars": {
               "type": "array",
               "items": {
-                "type": "string",
                 "enum": [
                   "COST_OPTIMIZATION",
                   "SECURITY",
@@ -10763,7 +10604,6 @@
               "maxLength": 64
             },
             "space_mode": {
-              "type": "string",
               "enum": [
                 "create",
                 "adopt"
@@ -10790,7 +10630,6 @@
               "$ref": "#/$defs/RecordRef"
             },
             "authentication_mode": {
-              "type": "string",
               "enum": [
                 "scoped_iam_federation"
               ]
@@ -10836,7 +10675,6 @@
               "maximum": 3650
             },
             "browser_launch_policy": {
-              "type": "string",
               "enum": [
                 "disabled",
                 "scoped_session"
@@ -10949,7 +10787,6 @@
               "$ref": "#/$defs/DevopsCapability"
             },
             "kind": {
-              "type": "string",
               "enum": [
                 "manual",
                 "native_event",
@@ -11151,7 +10988,6 @@
               "type": "boolean"
             },
             "refresh": {
-              "type": "string",
               "enum": [
                 "manual",
                 "on_change"
@@ -11200,14 +11036,12 @@
               "$ref": "#/$defs/RecordRef"
             },
             "kind": {
-              "type": "string",
               "enum": [
                 "instruction",
                 "skill"
               ]
             },
             "scope": {
-              "type": "string",
               "enum": [
                 "global",
                 "agent"
@@ -11266,7 +11100,6 @@
           ]
         },
         "DevopsKnowledgeAgentType": {
-          "type": "string",
           "enum": [
             "GENERIC",
             "CHAT",
@@ -11302,7 +11135,6 @@
               "uniqueItems": true
             },
             "status": {
-              "type": "string",
               "enum": [
                 "ACTIVE",
                 "INACTIVE"
@@ -11323,7 +11155,6 @@
           "additionalProperties": false,
           "properties": {
             "kind": {
-              "type": "string",
               "enum": [
                 "github",
                 "cloudwatch"
@@ -11333,7 +11164,6 @@
               "$ref": "#/$defs/RecordRef"
             },
             "access_mode": {
-              "type": "string",
               "enum": [
                 "read",
                 "read_write"
@@ -11402,7 +11232,6 @@
               "$ref": "#/$defs/RecordRef"
             },
             "purpose": {
-              "type": "string",
               "enum": [
                 "source",
                 "monitor"
@@ -11435,7 +11264,6 @@
               "$ref": "#/$defs/RecordRef"
             },
             "workload_kind": {
-              "type": "string",
               "enum": [
                 "eks",
                 "aws_resource"
@@ -11499,7 +11327,6 @@
               "$ref": "#/$defs/Id"
             },
             "kind": {
-              "type": "string",
               "enum": [
                 "manual",
                 "pull_request",
@@ -11594,7 +11421,6 @@
           ]
         },
         "SharedCapability": {
-          "type": "string",
           "enum": [
             "threat_model",
             "code_review",
@@ -12020,7 +11846,6 @@
           "maxLength": 255
         },
         "Capability": {
-          "type": "string",
           "enum": [
             "threat_model",
             "code_review",
@@ -12028,20 +11853,17 @@
           ]
         },
         "TransformCapability": {
-          "type": "string",
           "enum": [
             "refactor",
             "dependency_upgrade"
           ]
         },
         "WellArchitectedCapability": {
-          "type": "string",
           "enum": [
             "architecture_review"
           ]
         },
         "DevopsCapability": {
-          "type": "string",
           "enum": [
             "investigation",
             "release_readiness",
@@ -12057,7 +11879,6 @@
               "$ref": "#/$defs/TransformCapability"
             },
             "status": {
-              "type": "string",
               "enum": [
                 "ready",
                 "missing_input",
@@ -12096,14 +11917,12 @@
               "maxLength": 255
             },
             "owner": {
-              "type": "string",
               "enum": [
                 "product",
                 "executor"
               ]
             },
             "affected_step": {
-              "type": "string",
               "enum": [
                 "test",
                 "execute"
@@ -12118,7 +11937,6 @@
           ]
         },
         "ServiceId": {
-          "type": "string",
           "enum": [
             "security",
             "devops",
@@ -12128,7 +11946,6 @@
           ]
         },
         "SharedCapability": {
-          "type": "string",
           "enum": [
             "threat_model",
             "code_review",
@@ -12301,7 +12118,6 @@
               "$ref": "#/$defs/Scope"
             },
             "state": {
-              "type": "string",
               "enum": [
                 "draft",
                 "needs_input",
@@ -12331,7 +12147,6 @@
               "maxItems": 100
             },
             "handoff_state": {
-              "type": "string",
               "enum": [
                 "pending",
                 "linked",
@@ -12359,7 +12174,6 @@
           ]
         },
         "ServiceId": {
-          "type": "string",
           "enum": [
             "security",
             "devops",
@@ -12445,7 +12259,6 @@
               "maxLength": 10000
             },
             "classification": {
-              "type": "string",
               "enum": [
                 "public",
                 "internal",
@@ -12481,7 +12294,6 @@
           "additionalProperties": false,
           "properties": {
             "agent_mode": {
-              "type": "string",
               "enum": [
                 "create",
                 "adopt"
@@ -12584,7 +12396,6 @@
               "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"
             },
             "currency": {
-              "type": "string",
               "enum": [
                 "USD"
               ]
@@ -12655,7 +12466,6 @@
               "$ref": "#/$defs/Id"
             },
             "kind": {
-              "type": "string",
               "enum": [
                 "manual",
                 "pull_request",
@@ -12748,7 +12558,6 @@
           "additionalProperties": false,
           "properties": {
             "field": {
-              "type": "string",
               "enum": [
                 "purpose",
                 "classification",
@@ -12818,7 +12627,6 @@
               "then": {
                 "properties": {
                   "value": {
-                    "type": "string",
                     "enum": [
                       "public",
                       "internal",
@@ -12902,7 +12710,6 @@
           ]
         },
         "Visibility": {
-          "type": "string",
           "enum": [
             "only_me",
             "product_team"
@@ -13075,7 +12882,6 @@
           "additionalProperties": false,
           "properties": {
             "kind": {
-              "type": "string",
               "enum": [
                 "dependency",
                 "runtime"
@@ -13095,7 +12901,6 @@
           ]
         },
         "TransformCapability": {
-          "type": "string",
           "enum": [
             "refactor",
             "dependency_upgrade"
@@ -13202,7 +13007,6 @@
               "maxLength": 10000
             },
             "classification": {
-              "type": "string",
               "enum": [
                 "public",
                 "internal",
@@ -13230,7 +13034,6 @@
               "default": false
             },
             "continuum_delivery_mode": {
-              "type": "string",
               "enum": [
                 "pull_request",
                 "auto_merge"
@@ -13486,7 +13289,6 @@
               "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"
             },
             "currency": {
-              "type": "string",
               "enum": [
                 "USD"
               ]
@@ -13506,7 +13308,6 @@
           "description": "DevOps execution limits. Manual investigation costs are planning estimates; automated work still requires a budget policy at admission."
         },
         "Capability": {
-          "type": "string",
           "enum": [
             "threat_model",
             "code_review",
@@ -13556,13 +13357,11 @@
           ]
         },
         "WellArchitectedCapability": {
-          "type": "string",
           "enum": [
             "architecture_review"
           ]
         },
         "DevopsCapability": {
-          "type": "string",
           "enum": [
             "investigation",
             "release_readiness",
@@ -13608,7 +13407,6 @@
             "pillars": {
               "type": "array",
               "items": {
-                "type": "string",
                 "enum": [
                   "COST_OPTIMIZATION",
                   "SECURITY",
@@ -13653,7 +13451,6 @@
               "maxLength": 64
             },
             "space_mode": {
-              "type": "string",
               "enum": [
                 "create",
                 "adopt"
@@ -13680,7 +13477,6 @@
               "$ref": "#/$defs/RecordRef"
             },
             "authentication_mode": {
-              "type": "string",
               "enum": [
                 "scoped_iam_federation"
               ]
@@ -13726,7 +13522,6 @@
               "maximum": 3650
             },
             "browser_launch_policy": {
-              "type": "string",
               "enum": [
                 "disabled",
                 "scoped_session"
@@ -13839,7 +13634,6 @@
               "$ref": "#/$defs/DevopsCapability"
             },
             "kind": {
-              "type": "string",
               "enum": [
                 "manual",
                 "native_event",
@@ -14041,7 +13835,6 @@
               "type": "boolean"
             },
             "refresh": {
-              "type": "string",
               "enum": [
                 "manual",
                 "on_change"
@@ -14090,14 +13883,12 @@
               "$ref": "#/$defs/RecordRef"
             },
             "kind": {
-              "type": "string",
               "enum": [
                 "instruction",
                 "skill"
               ]
             },
             "scope": {
-              "type": "string",
               "enum": [
                 "global",
                 "agent"
@@ -14156,7 +13947,6 @@
           ]
         },
         "DevopsKnowledgeAgentType": {
-          "type": "string",
           "enum": [
             "GENERIC",
             "CHAT",
@@ -14192,7 +13982,6 @@
               "uniqueItems": true
             },
             "status": {
-              "type": "string",
               "enum": [
                 "ACTIVE",
                 "INACTIVE"
@@ -14213,7 +14002,6 @@
           "additionalProperties": false,
           "properties": {
             "kind": {
-              "type": "string",
               "enum": [
                 "github",
                 "cloudwatch"
@@ -14223,7 +14011,6 @@
               "$ref": "#/$defs/RecordRef"
             },
             "access_mode": {
-              "type": "string",
               "enum": [
                 "read",
                 "read_write"
@@ -14292,7 +14079,6 @@
               "$ref": "#/$defs/RecordRef"
             },
             "purpose": {
-              "type": "string",
               "enum": [
                 "source",
                 "monitor"
@@ -14325,7 +14111,6 @@
               "$ref": "#/$defs/RecordRef"
             },
             "workload_kind": {
-              "type": "string",
               "enum": [
                 "eks",
                 "aws_resource"
@@ -14389,7 +14174,6 @@
               "$ref": "#/$defs/Id"
             },
             "kind": {
-              "type": "string",
               "enum": [
                 "manual",
                 "pull_request",
@@ -14484,7 +14268,6 @@
           ]
         },
         "SharedCapability": {
-          "type": "string",
           "enum": [
             "threat_model",
             "code_review",
@@ -14637,7 +14420,6 @@
               "$ref": "#/$defs/TransformCapability"
             },
             "status": {
-              "type": "string",
               "enum": [
                 "ready",
                 "missing_input",
@@ -14676,14 +14458,12 @@
               "maxLength": 255
             },
             "owner": {
-              "type": "string",
               "enum": [
                 "product",
                 "executor"
               ]
             },
             "affected_step": {
-              "type": "string",
               "enum": [
                 "test",
                 "execute"
@@ -14698,7 +14478,6 @@
           ]
         },
         "TransformCapability": {
-          "type": "string",
           "enum": [
             "refactor",
             "dependency_upgrade"
@@ -14816,7 +14595,6 @@
               "$ref": "#/$defs/Version"
             },
             "state": {
-              "type": "string",
               "enum": [
                 "unconfigured",
                 "checking",
@@ -14833,7 +14611,6 @@
               ]
             },
             "ownership": {
-              "type": "string",
               "enum": [
                 "adp_created",
                 "customer_linked"
@@ -15056,7 +14833,6 @@
               "$ref": "#/$defs/Scope"
             },
             "ownership": {
-              "type": "string",
               "enum": [
                 "adp_created",
                 "adopted",
@@ -15064,7 +14840,6 @@
               ]
             },
             "state": {
-              "type": "string",
               "enum": [
                 "active",
                 "suspended",
@@ -15223,7 +14998,6 @@
           ]
         },
         "Visibility": {
-          "type": "string",
           "enum": [
             "only_me",
             "product_team"
@@ -15237,7 +15011,6 @@
               "$ref": "#/$defs/DevopsReadinessKey"
             },
             "state": {
-              "type": "string",
               "enum": [
                 "ready",
                 "needs_input",
@@ -15317,7 +15090,6 @@
           ]
         },
         "ReadinessReason": {
-          "type": "string",
           "enum": [
             "needs_space",
             "needs_membership",
@@ -15347,7 +15119,6 @@
           ]
         },
         "DevopsReadinessKey": {
-          "type": "string",
           "enum": [
             "investigation",
             "release_readiness",
@@ -15358,7 +15129,6 @@
           ]
         },
         "ServiceId": {
-          "type": "string",
           "enum": [
             "security",
             "devops",
@@ -15455,7 +15225,6 @@
               "$ref": "#/$defs/Version"
             },
             "state": {
-              "type": "string",
               "enum": [
                 "unconfigured",
                 "checking",
@@ -15472,7 +15241,6 @@
               ]
             },
             "ownership": {
-              "type": "string",
               "enum": [
                 "adp_created",
                 "customer_linked"
@@ -15695,7 +15463,6 @@
               "$ref": "#/$defs/Scope"
             },
             "ownership": {
-              "type": "string",
               "enum": [
                 "adp_created",
                 "adopted",
@@ -15703,7 +15470,6 @@
               ]
             },
             "state": {
-              "type": "string",
               "enum": [
                 "active",
                 "suspended",
@@ -15862,7 +15628,6 @@
           ]
         },
         "Visibility": {
-          "type": "string",
           "enum": [
             "only_me",
             "product_team"
@@ -15876,7 +15641,6 @@
               "$ref": "#/$defs/DevopsReadinessKey"
             },
             "state": {
-              "type": "string",
               "enum": [
                 "ready",
                 "needs_input",
@@ -15956,7 +15720,6 @@
           ]
         },
         "ReadinessReason": {
-          "type": "string",
           "enum": [
             "needs_space",
             "needs_membership",
@@ -15986,7 +15749,6 @@
           ]
         },
         "DevopsReadinessKey": {
-          "type": "string",
           "enum": [
             "investigation",
             "release_readiness",
@@ -15997,7 +15759,6 @@
           ]
         },
         "ServiceId": {
-          "type": "string",
           "enum": [
             "security",
             "devops",
@@ -16097,7 +15858,6 @@
               ]
             },
             "status": {
-              "type": "string",
               "enum": [
                 "ready",
                 "blocked"
@@ -16106,7 +15866,6 @@
             "reason": {
               "oneOf": [
                 {
-                  "type": "string",
                   "enum": [
                     "prevention_readback_missing",
                     "native_schedule_unqualified",
@@ -16159,14 +15918,12 @@
               "$ref": "#/$defs/Id"
             },
             "goal_type": {
-              "type": "string",
               "enum": [
                 "CUSTOMER_DEFINED",
                 "ONCALL_REPORT"
               ]
             },
             "state": {
-              "type": "string",
               "enum": [
                 "ENABLED",
                 "DISABLED"
@@ -16276,7 +16033,6 @@
               "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"
             },
             "currency": {
-              "type": "string",
               "enum": [
                 "USD"
               ]
@@ -16413,7 +16169,6 @@
               "$ref": "#/$defs/Version"
             },
             "action": {
-              "type": "string",
               "enum": [
                 "enable",
                 "pause",
@@ -16480,7 +16235,6 @@
               ]
             },
             "status": {
-              "type": "string",
               "enum": [
                 "ready",
                 "blocked"
@@ -16489,7 +16243,6 @@
             "reason": {
               "oneOf": [
                 {
-                  "type": "string",
                   "enum": [
                     "prevention_readback_missing",
                     "native_schedule_unqualified",
@@ -16542,14 +16295,12 @@
               "$ref": "#/$defs/Id"
             },
             "goal_type": {
-              "type": "string",
               "enum": [
                 "CUSTOMER_DEFINED",
                 "ONCALL_REPORT"
               ]
             },
             "state": {
-              "type": "string",
               "enum": [
                 "ENABLED",
                 "DISABLED"
@@ -16659,7 +16410,6 @@
               "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"
             },
             "currency": {
-              "type": "string",
               "enum": [
                 "USD"
               ]
@@ -16847,7 +16597,6 @@
               "$ref": "#/$defs/Instant"
             },
             "state": {
-              "type": "string",
               "enum": [
                 "received",
                 "processing",
@@ -16956,7 +16705,6 @@
           ]
         },
         "Visibility": {
-          "type": "string",
           "enum": [
             "only_me",
             "product_team"
@@ -17199,7 +16947,6 @@
           "maxLength": 255
         },
         "BindingAction": {
-          "type": "string",
           "enum": [
             "create",
             "link",
@@ -17249,7 +16996,6 @@
               "$ref": "#/$defs/BindingAction"
             },
             "state": {
-              "type": "string",
               "enum": [
                 "accepted",
                 "running",
@@ -17385,7 +17131,6 @@
           "maxLength": 255
         },
         "ServiceId": {
-          "type": "string",
           "enum": [
             "security",
             "devops",
@@ -17399,7 +17144,6 @@
           "minimum": 1
         },
         "BindingAction": {
-          "type": "string",
           "enum": [
             "create",
             "link",
@@ -17490,7 +17234,6 @@
               "$ref": "#/$defs/BindingAction"
             },
             "state": {
-              "type": "string",
               "enum": [
                 "accepted",
                 "running",
@@ -17626,7 +17369,6 @@
           "maxLength": 255
         },
         "ServiceId": {
-          "type": "string",
           "enum": [
             "security",
             "devops",
@@ -17640,7 +17382,6 @@
           "minimum": 1
         },
         "BindingAction": {
-          "type": "string",
           "enum": [
             "create",
             "link",
@@ -17757,7 +17498,6 @@
               "$ref": "#/$defs/BindingAction"
             },
             "state": {
-              "type": "string",
               "enum": [
                 "accepted",
                 "running",
@@ -17893,7 +17633,6 @@
           "maxLength": 255
         },
         "ServiceId": {
-          "type": "string",
           "enum": [
             "security",
             "devops",
@@ -17907,7 +17646,6 @@
           "minimum": 1
         },
         "BindingAction": {
-          "type": "string",
           "enum": [
             "create",
             "link",
@@ -18279,7 +18017,6 @@
           "additionalProperties": false,
           "properties": {
             "kind": {
-              "type": "string",
               "enum": [
                 "dependency",
                 "runtime"
@@ -18299,7 +18036,6 @@
           ]
         },
         "TransformCapability": {
-          "type": "string",
           "enum": [
             "refactor",
             "dependency_upgrade"
@@ -18847,7 +18583,6 @@
           ]
         },
         "Capability": {
-          "type": "string",
           "enum": [
             "threat_model",
             "code_review",
@@ -18865,7 +18600,6 @@
           ]
         },
         "WellArchitectedCapability": {
-          "type": "string",
           "enum": [
             "architecture_review"
           ]
@@ -18884,7 +18618,6 @@
           ]
         },
         "ServiceId": {
-          "type": "string",
           "enum": [
             "security",
             "devops",
@@ -18894,7 +18627,6 @@
           ]
         },
         "SharedCapability": {
-          "type": "string",
           "enum": [
             "threat_model",
             "code_review",
@@ -18955,7 +18687,6 @@
               "$ref": "#/$defs/StoredRunInput"
             },
             "state": {
-              "type": "string",
               "enum": [
                 "admitted",
                 "materializing",
@@ -18974,7 +18705,6 @@
               ]
             },
             "provider_state": {
-              "type": "string",
               "enum": [
                 "not_started",
                 "running",
@@ -19003,7 +18733,6 @@
               "$ref": "#/$defs/ServiceId"
             },
             "origin": {
-              "type": "string",
               "enum": [
                 "adp_submitted",
                 "native"
@@ -19016,7 +18745,6 @@
               "$ref": "#/$defs/ArtifactRef"
             },
             "attribution": {
-              "type": "string",
               "enum": [
                 "observed",
                 "unverified"
@@ -19286,7 +19014,6 @@
               "$ref": "#/$defs/Visibility"
             },
             "classification": {
-              "type": "string",
               "enum": [
                 "public",
                 "internal",
@@ -19459,7 +19186,6 @@
               "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"
             },
             "currency": {
-              "type": "string",
               "enum": [
                 "USD"
               ]
@@ -19556,7 +19282,6 @@
               "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"
             },
             "currency": {
-              "type": "string",
               "enum": [
                 "USD"
               ]
@@ -19749,7 +19474,6 @@
           "pattern": "Z$"
         },
         "ServiceId": {
-          "type": "string",
           "enum": [
             "security",
             "devops",
@@ -19864,7 +19588,6 @@
           ]
         },
         "Visibility": {
-          "type": "string",
           "enum": [
             "only_me",
             "product_team"
@@ -19940,7 +19663,6 @@
               "$ref": "#/$defs/Visibility"
             },
             "classification": {
-              "type": "string",
               "enum": [
                 "public",
                 "internal",
@@ -19997,7 +19719,6 @@
               "$ref": "#/$defs/FinopsBillingScope"
             },
             "actor_type": {
-              "type": "string",
               "enum": [
                 "human",
                 "service"
@@ -20208,7 +19929,6 @@
           "additionalProperties": false,
           "properties": {
             "state": {
-              "type": "string",
               "enum": [
                 "not_started",
                 "current",
@@ -20219,7 +19939,6 @@
               ]
             },
             "progress_state": {
-              "type": "string",
               "enum": [
                 "unknown",
                 "observed",
@@ -20278,7 +19997,6 @@
           "additionalProperties": false,
           "properties": {
             "state": {
-              "type": "string",
               "enum": [
                 "settled",
                 "pending",
@@ -20286,7 +20004,6 @@
               ]
             },
             "code": {
-              "type": "string",
               "enum": [
                 "continuum_work_settled",
                 "continuum_work_pending",
@@ -20400,7 +20117,6 @@
           "additionalProperties": false,
           "properties": {
             "state": {
-              "type": "string",
               "enum": [
                 "verified",
                 "rejected",
@@ -20408,7 +20124,6 @@
               ]
             },
             "code": {
-              "type": "string",
               "enum": [
                 "continuum_source_verified",
                 "continuum_context_unselected",
@@ -20450,7 +20165,6 @@
               "maxLength": 128
             },
             "outcome": {
-              "type": "string",
               "enum": [
                 "running",
                 "completed",
@@ -20479,7 +20193,6 @@
               "$ref": "#/$defs/TaskSummary"
             },
             "progress_coverage": {
-              "type": "string",
               "enum": [
                 "complete",
                 "partial",
@@ -20953,7 +20666,6 @@
           "additionalProperties": false,
           "properties": {
             "kind": {
-              "type": "string",
               "enum": [
                 "dependency",
                 "runtime"
@@ -20973,7 +20685,6 @@
           ]
         },
         "TransformCapability": {
-          "type": "string",
           "enum": [
             "refactor",
             "dependency_upgrade"
@@ -21482,7 +21193,6 @@
           ]
         },
         "Capability": {
-          "type": "string",
           "enum": [
             "threat_model",
             "code_review",
@@ -21500,7 +21210,6 @@
           ]
         },
         "WellArchitectedCapability": {
-          "type": "string",
           "enum": [
             "architecture_review"
           ]
@@ -21519,7 +21228,6 @@
           ]
         },
         "SharedCapability": {
-          "type": "string",
           "enum": [
             "threat_model",
             "code_review",
@@ -21548,7 +21256,6 @@
               "pattern": "^s3://"
             },
             "provider_coverage": {
-              "type": "string",
               "enum": [
                 "verified",
                 "provider_coverage_unverified"
@@ -21803,7 +21510,6 @@
               "$ref": "#/$defs/StoredRunInput"
             },
             "state": {
-              "type": "string",
               "enum": [
                 "admitted",
                 "materializing",
@@ -21822,7 +21528,6 @@
               ]
             },
             "provider_state": {
-              "type": "string",
               "enum": [
                 "not_started",
                 "running",
@@ -21851,7 +21556,6 @@
               "$ref": "#/$defs/ServiceId"
             },
             "origin": {
-              "type": "string",
               "enum": [
                 "adp_submitted",
                 "native"
@@ -21864,7 +21568,6 @@
               "$ref": "#/$defs/ArtifactRef"
             },
             "attribution": {
-              "type": "string",
               "enum": [
                 "observed",
                 "unverified"
@@ -22134,7 +21837,6 @@
               "$ref": "#/$defs/Visibility"
             },
             "classification": {
-              "type": "string",
               "enum": [
                 "public",
                 "internal",
@@ -22307,7 +22009,6 @@
               "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"
             },
             "currency": {
-              "type": "string",
               "enum": [
                 "USD"
               ]
@@ -22404,7 +22105,6 @@
               "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"
             },
             "currency": {
-              "type": "string",
               "enum": [
                 "USD"
               ]
@@ -22597,7 +22297,6 @@
           "pattern": "Z$"
         },
         "ServiceId": {
-          "type": "string",
           "enum": [
             "security",
             "devops",
@@ -22712,7 +22411,6 @@
           ]
         },
         "Visibility": {
-          "type": "string",
           "enum": [
             "only_me",
             "product_team"
@@ -22788,7 +22486,6 @@
               "$ref": "#/$defs/Visibility"
             },
             "classification": {
-              "type": "string",
               "enum": [
                 "public",
                 "internal",
@@ -22845,7 +22542,6 @@
               "$ref": "#/$defs/FinopsBillingScope"
             },
             "actor_type": {
-              "type": "string",
               "enum": [
                 "human",
                 "service"
@@ -23056,7 +22752,6 @@
           "additionalProperties": false,
           "properties": {
             "state": {
-              "type": "string",
               "enum": [
                 "not_started",
                 "current",
@@ -23067,7 +22762,6 @@
               ]
             },
             "progress_state": {
-              "type": "string",
               "enum": [
                 "unknown",
                 "observed",
@@ -23126,7 +22820,6 @@
           "additionalProperties": false,
           "properties": {
             "state": {
-              "type": "string",
               "enum": [
                 "settled",
                 "pending",
@@ -23134,7 +22827,6 @@
               ]
             },
             "code": {
-              "type": "string",
               "enum": [
                 "continuum_work_settled",
                 "continuum_work_pending",
@@ -23248,7 +22940,6 @@
           "additionalProperties": false,
           "properties": {
             "state": {
-              "type": "string",
               "enum": [
                 "verified",
                 "rejected",
@@ -23256,7 +22947,6 @@
               ]
             },
             "code": {
-              "type": "string",
               "enum": [
                 "continuum_source_verified",
                 "continuum_context_unselected",
@@ -23298,7 +22988,6 @@
               "maxLength": 128
             },
             "outcome": {
-              "type": "string",
               "enum": [
                 "running",
                 "completed",
@@ -23327,7 +23016,6 @@
               "$ref": "#/$defs/TaskSummary"
             },
             "progress_coverage": {
-              "type": "string",
               "enum": [
                 "complete",
                 "partial",
@@ -23801,7 +23489,6 @@
           "additionalProperties": false,
           "properties": {
             "kind": {
-              "type": "string",
               "enum": [
                 "dependency",
                 "runtime"
@@ -23821,7 +23508,6 @@
           ]
         },
         "TransformCapability": {
-          "type": "string",
           "enum": [
             "refactor",
             "dependency_upgrade"
@@ -24330,7 +24016,6 @@
           ]
         },
         "Capability": {
-          "type": "string",
           "enum": [
             "threat_model",
             "code_review",
@@ -24348,7 +24033,6 @@
           ]
         },
         "WellArchitectedCapability": {
-          "type": "string",
           "enum": [
             "architecture_review"
           ]
@@ -24367,7 +24051,6 @@
           ]
         },
         "SharedCapability": {
-          "type": "string",
           "enum": [
             "threat_model",
             "code_review",
@@ -24396,7 +24079,6 @@
               "pattern": "^s3://"
             },
             "provider_coverage": {
-              "type": "string",
               "enum": [
                 "verified",
                 "provider_coverage_unverified"
@@ -24626,7 +24308,6 @@
               "$ref": "#/$defs/StoredRunInput"
             },
             "state": {
-              "type": "string",
               "enum": [
                 "admitted",
                 "materializing",
@@ -24645,7 +24326,6 @@
               ]
             },
             "provider_state": {
-              "type": "string",
               "enum": [
                 "not_started",
                 "running",
@@ -24674,7 +24354,6 @@
               "$ref": "#/$defs/ServiceId"
             },
             "origin": {
-              "type": "string",
               "enum": [
                 "adp_submitted",
                 "native"
@@ -24687,7 +24366,6 @@
               "$ref": "#/$defs/ArtifactRef"
             },
             "attribution": {
-              "type": "string",
               "enum": [
                 "observed",
                 "unverified"
@@ -24957,7 +24635,6 @@
               "$ref": "#/$defs/Visibility"
             },
             "classification": {
-              "type": "string",
               "enum": [
                 "public",
                 "internal",
@@ -25130,7 +24807,6 @@
               "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"
             },
             "currency": {
-              "type": "string",
               "enum": [
                 "USD"
               ]
@@ -25227,7 +24903,6 @@
               "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"
             },
             "currency": {
-              "type": "string",
               "enum": [
                 "USD"
               ]
@@ -25420,7 +25095,6 @@
           "pattern": "Z$"
         },
         "ServiceId": {
-          "type": "string",
           "enum": [
             "security",
             "devops",
@@ -25535,7 +25209,6 @@
           ]
         },
         "Visibility": {
-          "type": "string",
           "enum": [
             "only_me",
             "product_team"
@@ -25611,7 +25284,6 @@
               "$ref": "#/$defs/Visibility"
             },
             "classification": {
-              "type": "string",
               "enum": [
                 "public",
                 "internal",
@@ -25668,7 +25340,6 @@
               "$ref": "#/$defs/FinopsBillingScope"
             },
             "actor_type": {
-              "type": "string",
               "enum": [
                 "human",
                 "service"
@@ -25879,7 +25550,6 @@
           "additionalProperties": false,
           "properties": {
             "state": {
-              "type": "string",
               "enum": [
                 "not_started",
                 "current",
@@ -25890,7 +25560,6 @@
               ]
             },
             "progress_state": {
-              "type": "string",
               "enum": [
                 "unknown",
                 "observed",
@@ -25949,7 +25618,6 @@
           "additionalProperties": false,
           "properties": {
             "state": {
-              "type": "string",
               "enum": [
                 "settled",
                 "pending",
@@ -25957,7 +25625,6 @@
               ]
             },
             "code": {
-              "type": "string",
               "enum": [
                 "continuum_work_settled",
                 "continuum_work_pending",
@@ -26071,7 +25738,6 @@
           "additionalProperties": false,
           "properties": {
             "state": {
-              "type": "string",
               "enum": [
                 "verified",
                 "rejected",
@@ -26079,7 +25745,6 @@
               ]
             },
             "code": {
-              "type": "string",
               "enum": [
                 "continuum_source_verified",
                 "continuum_context_unselected",
@@ -26121,7 +25786,6 @@
               "maxLength": 128
             },
             "outcome": {
-              "type": "string",
               "enum": [
                 "running",
                 "completed",
@@ -26150,7 +25814,6 @@
               "$ref": "#/$defs/TaskSummary"
             },
             "progress_coverage": {
-              "type": "string",
               "enum": [
                 "complete",
                 "partial",
@@ -26624,7 +26287,6 @@
           "additionalProperties": false,
           "properties": {
             "kind": {
-              "type": "string",
               "enum": [
                 "dependency",
                 "runtime"
@@ -26644,7 +26306,6 @@
           ]
         },
         "TransformCapability": {
-          "type": "string",
           "enum": [
             "refactor",
             "dependency_upgrade"
@@ -27153,7 +26814,6 @@
           ]
         },
         "Capability": {
-          "type": "string",
           "enum": [
             "threat_model",
             "code_review",
@@ -27171,7 +26831,6 @@
           ]
         },
         "WellArchitectedCapability": {
-          "type": "string",
           "enum": [
             "architecture_review"
           ]
@@ -27190,7 +26849,6 @@
           ]
         },
         "SharedCapability": {
-          "type": "string",
           "enum": [
             "threat_model",
             "code_review",
@@ -27219,7 +26877,6 @@
               "pattern": "^s3://"
             },
             "provider_coverage": {
-              "type": "string",
               "enum": [
                 "verified",
                 "provider_coverage_unverified"
@@ -27475,7 +27132,6 @@
               "$ref": "#/$defs/StoredRunInput"
             },
             "state": {
-              "type": "string",
               "enum": [
                 "admitted",
                 "materializing",
@@ -27494,7 +27150,6 @@
               ]
             },
             "provider_state": {
-              "type": "string",
               "enum": [
                 "not_started",
                 "running",
@@ -27523,7 +27178,6 @@
               "$ref": "#/$defs/ServiceId"
             },
             "origin": {
-              "type": "string",
               "enum": [
                 "adp_submitted",
                 "native"
@@ -27536,7 +27190,6 @@
               "$ref": "#/$defs/ArtifactRef"
             },
             "attribution": {
-              "type": "string",
               "enum": [
                 "observed",
                 "unverified"
@@ -27806,7 +27459,6 @@
               "$ref": "#/$defs/Visibility"
             },
             "classification": {
-              "type": "string",
               "enum": [
                 "public",
                 "internal",
@@ -27979,7 +27631,6 @@
               "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"
             },
             "currency": {
-              "type": "string",
               "enum": [
                 "USD"
               ]
@@ -28076,7 +27727,6 @@
               "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"
             },
             "currency": {
-              "type": "string",
               "enum": [
                 "USD"
               ]
@@ -28269,7 +27919,6 @@
           "pattern": "Z$"
         },
         "ServiceId": {
-          "type": "string",
           "enum": [
             "security",
             "devops",
@@ -28384,7 +28033,6 @@
           ]
         },
         "Visibility": {
-          "type": "string",
           "enum": [
             "only_me",
             "product_team"
@@ -28460,7 +28108,6 @@
               "$ref": "#/$defs/Visibility"
             },
             "classification": {
-              "type": "string",
               "enum": [
                 "public",
                 "internal",
@@ -28517,7 +28164,6 @@
               "$ref": "#/$defs/FinopsBillingScope"
             },
             "actor_type": {
-              "type": "string",
               "enum": [
                 "human",
                 "service"
@@ -28728,7 +28374,6 @@
           "additionalProperties": false,
           "properties": {
             "state": {
-              "type": "string",
               "enum": [
                 "not_started",
                 "current",
@@ -28739,7 +28384,6 @@
               ]
             },
             "progress_state": {
-              "type": "string",
               "enum": [
                 "unknown",
                 "observed",
@@ -28798,7 +28442,6 @@
           "additionalProperties": false,
           "properties": {
             "state": {
-              "type": "string",
               "enum": [
                 "settled",
                 "pending",
@@ -28806,7 +28449,6 @@
               ]
             },
             "code": {
-              "type": "string",
               "enum": [
                 "continuum_work_settled",
                 "continuum_work_pending",
@@ -28920,7 +28562,6 @@
           "additionalProperties": false,
           "properties": {
             "state": {
-              "type": "string",
               "enum": [
                 "verified",
                 "rejected",
@@ -28928,7 +28569,6 @@
               ]
             },
             "code": {
-              "type": "string",
               "enum": [
                 "continuum_source_verified",
                 "continuum_context_unselected",
@@ -28970,7 +28610,6 @@
               "maxLength": 128
             },
             "outcome": {
-              "type": "string",
               "enum": [
                 "running",
                 "completed",
@@ -28999,7 +28638,6 @@
               "$ref": "#/$defs/TaskSummary"
             },
             "progress_coverage": {
-              "type": "string",
               "enum": [
                 "complete",
                 "partial",
@@ -29473,7 +29111,6 @@
           "additionalProperties": false,
           "properties": {
             "kind": {
-              "type": "string",
               "enum": [
                 "dependency",
                 "runtime"
@@ -29493,7 +29130,6 @@
           ]
         },
         "TransformCapability": {
-          "type": "string",
           "enum": [
             "refactor",
             "dependency_upgrade"
@@ -30002,7 +29638,6 @@
           ]
         },
         "Capability": {
-          "type": "string",
           "enum": [
             "threat_model",
             "code_review",
@@ -30020,7 +29655,6 @@
           ]
         },
         "WellArchitectedCapability": {
-          "type": "string",
           "enum": [
             "architecture_review"
           ]
@@ -30039,7 +29673,6 @@
           ]
         },
         "SharedCapability": {
-          "type": "string",
           "enum": [
             "threat_model",
             "code_review",
@@ -30068,7 +29701,6 @@
               "pattern": "^s3://"
             },
             "provider_coverage": {
-              "type": "string",
               "enum": [
                 "verified",
                 "provider_coverage_unverified"
@@ -30324,7 +29956,6 @@
               "$ref": "#/$defs/StoredRunInput"
             },
             "state": {
-              "type": "string",
               "enum": [
                 "admitted",
                 "materializing",
@@ -30343,7 +29974,6 @@
               ]
             },
             "provider_state": {
-              "type": "string",
               "enum": [
                 "not_started",
                 "running",
@@ -30372,7 +30002,6 @@
               "$ref": "#/$defs/ServiceId"
             },
             "origin": {
-              "type": "string",
               "enum": [
                 "adp_submitted",
                 "native"
@@ -30385,7 +30014,6 @@
               "$ref": "#/$defs/ArtifactRef"
             },
             "attribution": {
-              "type": "string",
               "enum": [
                 "observed",
                 "unverified"
@@ -30655,7 +30283,6 @@
               "$ref": "#/$defs/Visibility"
             },
             "classification": {
-              "type": "string",
               "enum": [
                 "public",
                 "internal",
@@ -30828,7 +30455,6 @@
               "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"
             },
             "currency": {
-              "type": "string",
               "enum": [
                 "USD"
               ]
@@ -30925,7 +30551,6 @@
               "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"
             },
             "currency": {
-              "type": "string",
               "enum": [
                 "USD"
               ]
@@ -31118,7 +30743,6 @@
           "pattern": "Z$"
         },
         "ServiceId": {
-          "type": "string",
           "enum": [
             "security",
             "devops",
@@ -31233,7 +30857,6 @@
           ]
         },
         "Visibility": {
-          "type": "string",
           "enum": [
             "only_me",
             "product_team"
@@ -31309,7 +30932,6 @@
               "$ref": "#/$defs/Visibility"
             },
             "classification": {
-              "type": "string",
               "enum": [
                 "public",
                 "internal",
@@ -31366,7 +30988,6 @@
               "$ref": "#/$defs/FinopsBillingScope"
             },
             "actor_type": {
-              "type": "string",
               "enum": [
                 "human",
                 "service"
@@ -31577,7 +31198,6 @@
           "additionalProperties": false,
           "properties": {
             "state": {
-              "type": "string",
               "enum": [
                 "not_started",
                 "current",
@@ -31588,7 +31208,6 @@
               ]
             },
             "progress_state": {
-              "type": "string",
               "enum": [
                 "unknown",
                 "observed",
@@ -31647,7 +31266,6 @@
           "additionalProperties": false,
           "properties": {
             "state": {
-              "type": "string",
               "enum": [
                 "settled",
                 "pending",
@@ -31655,7 +31273,6 @@
               ]
             },
             "code": {
-              "type": "string",
               "enum": [
                 "continuum_work_settled",
                 "continuum_work_pending",
@@ -31769,7 +31386,6 @@
           "additionalProperties": false,
           "properties": {
             "state": {
-              "type": "string",
               "enum": [
                 "verified",
                 "rejected",
@@ -31777,7 +31393,6 @@
               ]
             },
             "code": {
-              "type": "string",
               "enum": [
                 "continuum_source_verified",
                 "continuum_context_unselected",
@@ -31819,7 +31434,6 @@
               "maxLength": 128
             },
             "outcome": {
-              "type": "string",
               "enum": [
                 "running",
                 "completed",
@@ -31848,7 +31462,6 @@
               "$ref": "#/$defs/TaskSummary"
             },
             "progress_coverage": {
-              "type": "string",
               "enum": [
                 "complete",
                 "partial",
@@ -32322,7 +31935,6 @@
           "additionalProperties": false,
           "properties": {
             "kind": {
-              "type": "string",
               "enum": [
                 "dependency",
                 "runtime"
@@ -32342,7 +31954,6 @@
           ]
         },
         "TransformCapability": {
-          "type": "string",
           "enum": [
             "refactor",
             "dependency_upgrade"
@@ -32851,7 +32462,6 @@
           ]
         },
         "Capability": {
-          "type": "string",
           "enum": [
             "threat_model",
             "code_review",
@@ -32869,7 +32479,6 @@
           ]
         },
         "WellArchitectedCapability": {
-          "type": "string",
           "enum": [
             "architecture_review"
           ]
@@ -32888,7 +32497,6 @@
           ]
         },
         "SharedCapability": {
-          "type": "string",
           "enum": [
             "threat_model",
             "code_review",
@@ -32917,7 +32525,6 @@
               "pattern": "^s3://"
             },
             "provider_coverage": {
-              "type": "string",
               "enum": [
                 "verified",
                 "provider_coverage_unverified"
@@ -33173,7 +32780,6 @@
               "$ref": "#/$defs/StoredRunInput"
             },
             "state": {
-              "type": "string",
               "enum": [
                 "admitted",
                 "materializing",
@@ -33192,7 +32798,6 @@
               ]
             },
             "provider_state": {
-              "type": "string",
               "enum": [
                 "not_started",
                 "running",
@@ -33221,7 +32826,6 @@
               "$ref": "#/$defs/ServiceId"
             },
             "origin": {
-              "type": "string",
               "enum": [
                 "adp_submitted",
                 "native"
@@ -33234,7 +32838,6 @@
               "$ref": "#/$defs/ArtifactRef"
             },
             "attribution": {
-              "type": "string",
               "enum": [
                 "observed",
                 "unverified"
@@ -33504,7 +33107,6 @@
               "$ref": "#/$defs/Visibility"
             },
             "classification": {
-              "type": "string",
               "enum": [
                 "public",
                 "internal",
@@ -33677,7 +33279,6 @@
               "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"
             },
             "currency": {
-              "type": "string",
               "enum": [
                 "USD"
               ]
@@ -33774,7 +33375,6 @@
               "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"
             },
             "currency": {
-              "type": "string",
               "enum": [
                 "USD"
               ]
@@ -33967,7 +33567,6 @@
           "pattern": "Z$"
         },
         "ServiceId": {
-          "type": "string",
           "enum": [
             "security",
             "devops",
@@ -34082,7 +33681,6 @@
           ]
         },
         "Visibility": {
-          "type": "string",
           "enum": [
             "only_me",
             "product_team"
@@ -34158,7 +33756,6 @@
               "$ref": "#/$defs/Visibility"
             },
             "classification": {
-              "type": "string",
               "enum": [
                 "public",
                 "internal",
@@ -34215,7 +33812,6 @@
               "$ref": "#/$defs/FinopsBillingScope"
             },
             "actor_type": {
-              "type": "string",
               "enum": [
                 "human",
                 "service"
@@ -34426,7 +34022,6 @@
           "additionalProperties": false,
           "properties": {
             "state": {
-              "type": "string",
               "enum": [
                 "not_started",
                 "current",
@@ -34437,7 +34032,6 @@
               ]
             },
             "progress_state": {
-              "type": "string",
               "enum": [
                 "unknown",
                 "observed",
@@ -34496,7 +34090,6 @@
           "additionalProperties": false,
           "properties": {
             "state": {
-              "type": "string",
               "enum": [
                 "settled",
                 "pending",
@@ -34504,7 +34097,6 @@
               ]
             },
             "code": {
-              "type": "string",
               "enum": [
                 "continuum_work_settled",
                 "continuum_work_pending",
@@ -34618,7 +34210,6 @@
           "additionalProperties": false,
           "properties": {
             "state": {
-              "type": "string",
               "enum": [
                 "verified",
                 "rejected",
@@ -34626,7 +34217,6 @@
               ]
             },
             "code": {
-              "type": "string",
               "enum": [
                 "continuum_source_verified",
                 "continuum_context_unselected",
@@ -34668,7 +34258,6 @@
               "maxLength": 128
             },
             "outcome": {
-              "type": "string",
               "enum": [
                 "running",
                 "completed",
@@ -34697,7 +34286,6 @@
               "$ref": "#/$defs/TaskSummary"
             },
             "progress_coverage": {
-              "type": "string",
               "enum": [
                 "complete",
                 "partial",
@@ -35171,7 +34759,6 @@
           "additionalProperties": false,
           "properties": {
             "kind": {
-              "type": "string",
               "enum": [
                 "dependency",
                 "runtime"
@@ -35191,7 +34778,6 @@
           ]
         },
         "TransformCapability": {
-          "type": "string",
           "enum": [
             "refactor",
             "dependency_upgrade"
@@ -35700,7 +35286,6 @@
           ]
         },
         "Capability": {
-          "type": "string",
           "enum": [
             "threat_model",
             "code_review",
@@ -35718,7 +35303,6 @@
           ]
         },
         "WellArchitectedCapability": {
-          "type": "string",
           "enum": [
             "architecture_review"
           ]
@@ -35737,7 +35321,6 @@
           ]
         },
         "SharedCapability": {
-          "type": "string",
           "enum": [
             "threat_model",
             "code_review",
@@ -35766,7 +35349,6 @@
               "pattern": "^s3://"
             },
             "provider_coverage": {
-              "type": "string",
               "enum": [
                 "verified",
                 "provider_coverage_unverified"
@@ -36414,7 +35996,6 @@
           ]
         },
         "Visibility": {
-          "type": "string",
           "enum": [
             "only_me",
             "product_team"
@@ -36497,7 +36078,6 @@
               "maxItems": 100
             },
             "provider_state": {
-              "type": "string",
               "enum": [
                 "not_started",
                 "running",
@@ -36508,7 +36088,6 @@
               ]
             },
             "cost_status": {
-              "type": "string",
               "enum": [
                 "observed",
                 "unknown"
@@ -36593,7 +36172,6 @@
               "$ref": "#/$defs/Id"
             },
             "status": {
-              "type": "string",
               "enum": [
                 "passed",
                 "failed",
@@ -36672,7 +36250,6 @@
               "$ref": "#/$defs/Instant"
             },
             "coverage": {
-              "type": "string",
               "enum": [
                 "complete",
                 "partial",
@@ -36680,7 +36257,6 @@
               ]
             },
             "coverage_mode": {
-              "type": "string",
               "enum": [
                 "documents",
                 "full_snapshot",
@@ -36710,7 +36286,6 @@
               "$ref": "#/$defs/ServiceId"
             },
             "origin": {
-              "type": "string",
               "enum": [
                 "adp_submitted",
                 "native"
@@ -36723,7 +36298,6 @@
               "$ref": "#/$defs/RecordRef"
             },
             "provider_outcome": {
-              "type": "string",
               "enum": [
                 "completed",
                 "failed",
@@ -37099,7 +36673,6 @@
               "$ref": "#/$defs/ContinuumSourcePathMapping"
             },
             "remediation_state": {
-              "type": "string",
               "enum": [
                 "unfixed",
                 "review_required"
@@ -37226,7 +36799,6 @@
               "$ref": "#/$defs/Id"
             },
             "status": {
-              "type": "string",
               "enum": [
                 "passed",
                 "failed"
@@ -37326,7 +36898,6 @@
               "$ref": "#/$defs/Visibility"
             },
             "classification": {
-              "type": "string",
               "enum": [
                 "public",
                 "internal",
@@ -37383,7 +36954,6 @@
               "$ref": "#/$defs/FinopsBillingScope"
             },
             "actor_type": {
-              "type": "string",
               "enum": [
                 "human",
                 "service"
@@ -37654,7 +37224,6 @@
               "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"
             },
             "currency": {
-              "type": "string",
               "enum": [
                 "USD"
               ]
@@ -37711,7 +37280,6 @@
               "$ref": "#/$defs/Visibility"
             },
             "classification": {
-              "type": "string",
               "enum": [
                 "public",
                 "internal",
@@ -37884,7 +37452,6 @@
               "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"
             },
             "currency": {
-              "type": "string",
               "enum": [
                 "USD"
               ]
@@ -38037,7 +37604,6 @@
           ]
         },
         "ServiceId": {
-          "type": "string",
           "enum": [
             "security",
             "devops",
@@ -38081,7 +37647,6 @@
           "additionalProperties": false,
           "properties": {
             "kind": {
-              "type": "string",
               "enum": [
                 "unknown",
                 "estimated",
@@ -38089,7 +37654,6 @@
               ]
             },
             "currency": {
-              "type": "string",
               "enum": [
                 "USD"
               ]
@@ -38610,7 +38174,6 @@
           ]
         },
         "Visibility": {
-          "type": "string",
           "enum": [
             "only_me",
             "product_team"
@@ -38693,7 +38256,6 @@
               "maxItems": 100
             },
             "provider_state": {
-              "type": "string",
               "enum": [
                 "not_started",
                 "running",
@@ -38704,7 +38266,6 @@
               ]
             },
             "cost_status": {
-              "type": "string",
               "enum": [
                 "observed",
                 "unknown"
@@ -38789,7 +38350,6 @@
               "$ref": "#/$defs/Id"
             },
             "status": {
-              "type": "string",
               "enum": [
                 "passed",
                 "failed",
@@ -38868,7 +38428,6 @@
               "$ref": "#/$defs/Instant"
             },
             "coverage": {
-              "type": "string",
               "enum": [
                 "complete",
                 "partial",
@@ -38876,7 +38435,6 @@
               ]
             },
             "coverage_mode": {
-              "type": "string",
               "enum": [
                 "documents",
                 "full_snapshot",
@@ -38906,7 +38464,6 @@
               "$ref": "#/$defs/ServiceId"
             },
             "origin": {
-              "type": "string",
               "enum": [
                 "adp_submitted",
                 "native"
@@ -38919,7 +38476,6 @@
               "$ref": "#/$defs/RecordRef"
             },
             "provider_outcome": {
-              "type": "string",
               "enum": [
                 "completed",
                 "failed",
@@ -39295,7 +38851,6 @@
               "$ref": "#/$defs/ContinuumSourcePathMapping"
             },
             "remediation_state": {
-              "type": "string",
               "enum": [
                 "unfixed",
                 "review_required"
@@ -39422,7 +38977,6 @@
               "$ref": "#/$defs/Id"
             },
             "status": {
-              "type": "string",
               "enum": [
                 "passed",
                 "failed"
@@ -39522,7 +39076,6 @@
               "$ref": "#/$defs/Visibility"
             },
             "classification": {
-              "type": "string",
               "enum": [
                 "public",
                 "internal",
@@ -39579,7 +39132,6 @@
               "$ref": "#/$defs/FinopsBillingScope"
             },
             "actor_type": {
-              "type": "string",
               "enum": [
                 "human",
                 "service"
@@ -39850,7 +39402,6 @@
               "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"
             },
             "currency": {
-              "type": "string",
               "enum": [
                 "USD"
               ]
@@ -39907,7 +39458,6 @@
               "$ref": "#/$defs/Visibility"
             },
             "classification": {
-              "type": "string",
               "enum": [
                 "public",
                 "internal",
@@ -40080,7 +39630,6 @@
               "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"
             },
             "currency": {
-              "type": "string",
               "enum": [
                 "USD"
               ]
@@ -40233,7 +39782,6 @@
           ]
         },
         "ServiceId": {
-          "type": "string",
           "enum": [
             "security",
             "devops",
@@ -40277,7 +39825,6 @@
           "additionalProperties": false,
           "properties": {
             "kind": {
-              "type": "string",
               "enum": [
                 "unknown",
                 "estimated",
@@ -40285,7 +39832,6 @@
               ]
             },
             "currency": {
-              "type": "string",
               "enum": [
                 "USD"
               ]
@@ -40421,7 +39967,6 @@
           "additionalProperties": false,
           "properties": {
             "destination": {
-              "type": "string",
               "enum": [
                 "product-context",
                 "engineering-insights"
@@ -40574,7 +40119,6 @@
               "$ref": "#/$defs/RecordRef"
             },
             "kind": {
-              "type": "string",
               "enum": [
                 "candidate_threat",
                 "static_finding"
@@ -40591,7 +40135,6 @@
               "maxLength": 64
             },
             "validation": {
-              "type": "string",
               "enum": [
                 "candidate",
                 "supported",
@@ -40890,7 +40433,6 @@
               "type": "boolean"
             },
             "delivery_mode": {
-              "type": "string",
               "enum": [
                 "pull_request",
                 "auto_merge"
@@ -40933,7 +40475,6 @@
           "additionalProperties": false,
           "properties": {
             "state": {
-              "type": "string",
               "enum": [
                 "reviewed",
                 "awaiting_artifacts",
@@ -41019,7 +40560,6 @@
               "$ref": "#/$defs/ContinuumRemediationPublication"
             },
             "delivery_mode": {
-              "type": "string",
               "enum": [
                 "pull_request",
                 "auto_merge"
@@ -41067,7 +40607,6 @@
                     "const": "auto_merge"
                   },
                   "state": {
-                    "type": "string",
                     "enum": [
                       "pr_ready_unverified",
                       "verified_in_revision"
@@ -41405,7 +40944,6 @@
           "additionalProperties": false,
           "properties": {
             "state": {
-              "type": "string",
               "enum": [
                 "pending",
                 "waiting",
@@ -41437,7 +40975,6 @@
               "pattern": "^[a-f0-9]{40}$"
             },
             "method": {
-              "type": "string",
               "enum": [
                 "squash",
                 "merge",
@@ -41615,7 +41152,6 @@
               "type": "boolean"
             },
             "delivery_mode": {
-              "type": "string",
               "enum": [
                 "pull_request",
                 "auto_merge"
@@ -41825,7 +41361,6 @@
           "additionalProperties": false,
           "properties": {
             "state": {
-              "type": "string",
               "enum": [
                 "reviewed",
                 "awaiting_artifacts",
@@ -41911,7 +41446,6 @@
               "$ref": "#/$defs/ContinuumRemediationPublication"
             },
             "delivery_mode": {
-              "type": "string",
               "enum": [
                 "pull_request",
                 "auto_merge"
@@ -41959,7 +41493,6 @@
                     "const": "auto_merge"
                   },
                   "state": {
-                    "type": "string",
                     "enum": [
                       "pr_ready_unverified",
                       "verified_in_revision"
@@ -42297,7 +41830,6 @@
           "additionalProperties": false,
           "properties": {
             "state": {
-              "type": "string",
               "enum": [
                 "pending",
                 "waiting",
@@ -42329,7 +41861,6 @@
               "pattern": "^[a-f0-9]{40}$"
             },
             "method": {
-              "type": "string",
               "enum": [
                 "squash",
                 "merge",
@@ -42495,7 +42026,6 @@
           "additionalProperties": false,
           "properties": {
             "state": {
-              "type": "string",
               "enum": [
                 "reviewed",
                 "awaiting_artifacts",
@@ -42581,7 +42111,6 @@
               "$ref": "#/$defs/ContinuumRemediationPublication"
             },
             "delivery_mode": {
-              "type": "string",
               "enum": [
                 "pull_request",
                 "auto_merge"
@@ -42629,7 +42158,6 @@
                     "const": "auto_merge"
                   },
                   "state": {
-                    "type": "string",
                     "enum": [
                       "pr_ready_unverified",
                       "verified_in_revision"
@@ -42967,7 +42495,6 @@
           "additionalProperties": false,
           "properties": {
             "state": {
-              "type": "string",
               "enum": [
                 "pending",
                 "waiting",
@@ -42999,7 +42526,6 @@
               "pattern": "^[a-f0-9]{40}$"
             },
             "method": {
-              "type": "string",
               "enum": [
                 "squash",
                 "merge",
@@ -43165,7 +42691,6 @@
           "additionalProperties": false,
           "properties": {
             "state": {
-              "type": "string",
               "enum": [
                 "reviewed",
                 "awaiting_artifacts",
@@ -43251,7 +42776,6 @@
               "$ref": "#/$defs/ContinuumRemediationPublication"
             },
             "delivery_mode": {
-              "type": "string",
               "enum": [
                 "pull_request",
                 "auto_merge"
@@ -43299,7 +42823,6 @@
                     "const": "auto_merge"
                   },
                   "state": {
-                    "type": "string",
                     "enum": [
                       "pr_ready_unverified",
                       "verified_in_revision"
@@ -43637,7 +43160,6 @@
           "additionalProperties": false,
           "properties": {
             "state": {
-              "type": "string",
               "enum": [
                 "pending",
                 "waiting",
@@ -43669,7 +43191,6 @@
               "pattern": "^[a-f0-9]{40}$"
             },
             "method": {
-              "type": "string",
               "enum": [
                 "squash",
                 "merge",
@@ -43835,7 +43356,6 @@
           "additionalProperties": false,
           "properties": {
             "state": {
-              "type": "string",
               "enum": [
                 "reviewed",
                 "awaiting_artifacts",
@@ -43921,7 +43441,6 @@
               "$ref": "#/$defs/ContinuumRemediationPublication"
             },
             "delivery_mode": {
-              "type": "string",
               "enum": [
                 "pull_request",
                 "auto_merge"
@@ -43969,7 +43488,6 @@
                     "const": "auto_merge"
                   },
                   "state": {
-                    "type": "string",
                     "enum": [
                       "pr_ready_unverified",
                       "verified_in_revision"
@@ -44307,7 +43825,6 @@
           "additionalProperties": false,
           "properties": {
             "state": {
-              "type": "string",
               "enum": [
                 "pending",
                 "waiting",
@@ -44339,7 +43856,6 @@
               "pattern": "^[a-f0-9]{40}$"
             },
             "method": {
-              "type": "string",
               "enum": [
                 "squash",
                 "merge",
@@ -44522,7 +44038,6 @@
           "additionalProperties": false,
           "properties": {
             "state": {
-              "type": "string",
               "enum": [
                 "reviewed",
                 "awaiting_artifacts",
@@ -44608,7 +44123,6 @@
               "$ref": "#/$defs/ContinuumRemediationPublication"
             },
             "delivery_mode": {
-              "type": "string",
               "enum": [
                 "pull_request",
                 "auto_merge"
@@ -44656,7 +44170,6 @@
                     "const": "auto_merge"
                   },
                   "state": {
-                    "type": "string",
                     "enum": [
                       "pr_ready_unverified",
                       "verified_in_revision"
@@ -44994,7 +44507,6 @@
           "additionalProperties": false,
           "properties": {
             "state": {
-              "type": "string",
               "enum": [
                 "pending",
                 "waiting",
@@ -45026,7 +44538,6 @@
               "pattern": "^[a-f0-9]{40}$"
             },
             "method": {
-              "type": "string",
               "enum": [
                 "squash",
                 "merge",
@@ -45175,7 +44686,6 @@
           "additionalProperties": false,
           "properties": {
             "decision": {
-              "type": "string",
               "enum": [
                 "open",
                 "accepted_risk",
@@ -45254,7 +44764,6 @@
           "additionalProperties": false,
           "properties": {
             "decision": {
-              "type": "string",
               "enum": [
                 "open",
                 "accepted_risk",
@@ -45425,7 +44934,6 @@
           "additionalProperties": false,
           "properties": {
             "decision": {
-              "type": "string",
               "enum": [
                 "open",
                 "accepted_risk",
@@ -45551,7 +45059,6 @@
           "additionalProperties": false,
           "properties": {
             "comparability": {
-              "type": "string",
               "enum": [
                 "comparable",
                 "partial",
@@ -45737,7 +45244,6 @@
               "$ref": "#/$defs/Id"
             },
             "state": {
-              "type": "string",
               "enum": [
                 "pending",
                 "publishing",
@@ -45912,7 +45418,6 @@
               "$ref": "#/$defs/Id"
             },
             "state": {
-              "type": "string",
               "enum": [
                 "pending",
                 "publishing",
