@@ -47,22 +47,38 @@ from domain_ownership import validate_plan  # noqa: E402
 class Commands:
     def call(self, args, *, data=None, env=None, timeout=120, allow_failure=False):
         try:
-            result = subprocess.run(
-                args,
-                input=data,
-                text=True,
-                capture_output=True,
-                timeout=timeout,
-                env={
-                    k: v
-                    for k, v in (os.environ if env is None else env).items()
-                    if k
-                    not in {
-                        "SUPERPLANE_VERIFICATION_TOKEN",
-                        "SUPERPLANE_DATABASE_ADMIN_URL",
-                    }
-                },
-            )
+            with contextlib.ExitStack() as stack:
+                transport = {"input": data}
+                if (
+                    data is not None
+                    and Path(args[0]).name == "aws"
+                    and ("--cli-input-json", "file:///dev/stdin") in zip(args, args[1:])
+                ):
+                    # AWS CLI v2 opens its JSON input more than once. A pipe is
+                    # exhausted after the first read; an anonymous private file
+                    # can be reopened without exposing credentials in argv.
+                    stream = stack.enter_context(
+                        tempfile.TemporaryFile(mode="w+", encoding="utf-8")
+                    )
+                    stream.write(data)
+                    stream.seek(0)
+                    transport = {"stdin": stream}
+                result = subprocess.run(
+                    args,
+                    **transport,
+                    text=True,
+                    capture_output=True,
+                    timeout=timeout,
+                    env={
+                        k: v
+                        for k, v in (os.environ if env is None else env).items()
+                        if k
+                        not in {
+                            "SUPERPLANE_VERIFICATION_TOKEN",
+                            "SUPERPLANE_DATABASE_ADMIN_URL",
+                        }
+                    },
+                )
         except (OSError, subprocess.TimeoutExpired):
             raise Refusal(
                 f"{Path(args[0]).name} unavailable or timed out; stage did not complete"

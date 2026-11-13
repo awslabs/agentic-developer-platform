@@ -54,10 +54,14 @@ MANAGEMENT_ROUTES = frozenset(
         ("GET", "/operation-approvals/{approval_id}"),
         ("POST", "/operation-approvals/{approval_id}/decision"),
         ("GET", "/workspaces/{workspace_id}"),
-        # This route requires paused dispatch and publishes only a bounded
+        # These routes require paused dispatch and publish only a bounded
         # recovery observer. Workspace authorization and the original expired
         # operation checks still run before Gateway can issue the task.
         ("POST", "/workspaces/{workspace_id}/bootstrap-recovery/observe"),
+        (
+            "POST",
+            "/workspaces/{workspace_id}/lifecycle-recovery/{operation_id}/observe",
+        ),
         ("GET", "/workspaces/{workspace_id}/provider-connections"),
         ("POST", "/workspaces/{workspace_id}/provider-connections"),
         ("POST", "/workspaces/{workspace_id}/provider-connections/{connection_id}"),
