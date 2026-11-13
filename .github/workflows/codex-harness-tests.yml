@@ -19,6 +19,7 @@ on:
       - 'modules/agent-factory/agent-worker-image/lib/codex*.py'
       - 'modules/agent-factory/agent-worker-image/Dockerfile'
       - 'modules/agent-factory/task-agents/investigator/**'
+      - 'codebuild/bs-task-board-acceptance.yml'
       - '.github/workflows/codex-harness-tests.yml'
       # Documentation-only changes do not start this workflow.
       - '!docs/**'
@@ -44,6 +45,7 @@ on:
       - 'modules/agent-factory/agent-worker-image/lib/codex*.py'
       - 'modules/agent-factory/agent-worker-image/Dockerfile'
       - 'modules/agent-factory/task-agents/investigator/**'
+      - 'codebuild/bs-task-board-acceptance.yml'
       - '.github/workflows/codex-harness-tests.yml'
       # Documentation-only changes do not start this workflow.
       - '!docs/**'
@@ -111,16 +113,31 @@ jobs:
         run: python3 test/run-isolated.py -- "$RUNNER_TEMP/codex-task-fixtures/bin/python" -m pip install -e "../../gateway[dev]"
       - name: Dedicated validation service admission and cancellation
         run: python3 test/run-isolated.py -- env AWS_ACCESS_KEY_ID=testing AWS_SECRET_ACCESS_KEY=testing AWS_DEFAULT_REGION=us-east-1 "$RUNNER_TEMP/codex-task-fixtures/bin/python" -m pytest ../../tools/validation/tests -q
-      - name: Build immutable detached validation fixture for Task board acceptance
-        run: |
-          docker pull public.ecr.aws/docker/library/alpine@sha256:85fe1e81d6758c208f3e1eed4338a1997e19d4be002d4dd32d3100c9a8c010a0
-          docker build --network=none --pull=false --build-arg BASE_IMAGE=public.ecr.aws/docker/library/alpine@sha256:85fe1e81d6758c208f3e1eed4338a1997e19d4be002d4dd32d3100c9a8c010a0 -t adp-task-board-validation:ci test/fixtures/detached-checks
-          echo "TASK_BOARD_VALIDATION_IMAGE=$(docker image inspect --format='{{.Id}}' adp-task-board-validation:ci)" >> "$GITHUB_ENV"
-      - name: Seven finding Task board through packaged SDK, worker, gateway and real detached validation
-        run: |
-          test -n "$TASK_BOARD_VALIDATION_IMAGE"
-          python3 test/run-isolated.py -- env ADP_CODEX_DETACHED_IMAGE="$TASK_BOARD_VALIDATION_IMAGE" AWS_ACCESS_KEY_ID=testing AWS_SECRET_ACCESS_KEY=testing AWS_DEFAULT_REGION=us-east-1 "$RUNNER_TEMP/codex-task-fixtures/bin/python" -m pytest 'integration/test_gateway_runtime.py::test_real_gateway_worker_sdk_completion[tools_developer_board]' -q
       - name: Combined gateway, worker and SDK lifecycle with fixture inference
         run: python3 test/run-isolated.py -- env AWS_ACCESS_KEY_ID=testing AWS_SECRET_ACCESS_KEY=testing AWS_DEFAULT_REGION=us-east-1 "$RUNNER_TEMP/codex-task-fixtures/bin/python" -m pytest integration/test_gateway_runtime.py -q
       - name: Task repository authority and staged source transfer
         run: python3 test/run-isolated.py -- env AWS_ACCESS_KEY_ID=testing AWS_SECRET_ACCESS_KEY=testing AWS_DEFAULT_REGION=us-east-1 "$RUNNER_TEMP/codex-task-fixtures/bin/python" -m pytest ../../gateway/tests/agentauth/test_task_repository_policy.py ../../gateway/tests/agentauth/test_task_repository_source.py ../../gateway/tests/agentauth/test_task_source_staging.py ../../gateway/tests/agentauth/test_task_completion_service.py ../../gateway/tests/agentauth/test_task_harness.py ../../gateway/tests/agentauth/test_task_responses_tools_contract.py ../../gateway/tests/agentauth/test_task_tool_receipts.py ../../gateway/tests/agentauth/test_task_model_input.py -q
+
+  board-acceptance:
+    name: Packaged Task board acceptance
+    runs-on: arc-runner-org
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      # ARC has no Docker daemon. Reuse the existing nonpublishing PR build
+      # identity and its isolated source prefix, as Gateway CI does.
+      - name: Resolve build account
+        id: identity
+        run: |
+          set -euo pipefail
+          ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+          [[ "$ACCOUNT_ID" =~ ^[0-9]{12}$ ]]
+          echo "id=$ACCOUNT_ID" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/codebuild-run
+        with:
+          project_name: adp-dev-gateway-build
+          region: us-east-1
+          state_bucket: adp-terraform-state-${{ steps.identity.outputs.id }}
+          source_namespace: adp-dev-gateway-build-pr
+          service_role_arn: arn:aws:iam::${{ steps.identity.outputs.id }}:role/adp-dev-codebuild-gateway-pr
+          buildspec: codebuild/bs-task-board-acceptance.yml

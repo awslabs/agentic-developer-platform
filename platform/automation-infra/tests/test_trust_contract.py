@@ -747,6 +747,27 @@ def test_tools_smoke_build_preserves_nonpublishing_gateway_pr_boundary():
     }
 
 
+def test_task_board_acceptance_preserves_nonpublishing_gateway_pr_boundary():
+    workflow = yaml.safe_load((ROOT / '.github/workflows/codex-harness-tests.yml').read_text())
+    job = workflow['jobs']['board-acceptance']
+    assert job.get('permissions', workflow['permissions']) == {'contents': 'read'}
+    assert 'environment' not in job
+    build = next(step for step in job['steps'] if step.get('uses') == './.github/actions/codebuild-run')
+    assert build['with'] == {
+        'project_name': 'adp-dev-gateway-build',
+        'region': 'us-east-1',
+        'state_bucket': 'adp-terraform-state-${{ steps.identity.outputs.id }}',
+        'source_namespace': 'adp-dev-gateway-build-pr',
+        'service_role_arn': 'arn:aws:iam::${{ steps.identity.outputs.id }}:role/adp-dev-codebuild-gateway-pr',
+        'buildspec': 'codebuild/bs-task-board-acceptance.yml',
+    }
+    spec = yaml.safe_load((ROOT / build['with']['buildspec']).read_text())
+    command = spec['phases']['build']['commands'][0]
+    assert 'test/run-isolated.py -- env ADP_CODEX_DETACHED_IMAGE=' in command
+    assert 'test_real_gateway_worker_sdk_completion[tools_developer_board]' in command
+    assert 'docker push' not in command and 'continue-on-error' not in job
+
+
 def test_generated_workflow_job_uses_org_pool():
     source = (ROOT / "modules/agent-factory/runner-infra/scripts/add-auto-fix-to-repo.sh").read_text()
     generated = source.split("AUTO_FIX_JOB=$(cat << 'EOF'\n", 1)[1].split("\nEOF", 1)[0]
