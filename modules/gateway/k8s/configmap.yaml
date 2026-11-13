@@ -157,6 +157,12 @@ data:
   BG_CHAT_LOGGING_BUCKET: "__CHAT_LOGGING_BUCKET__"
   BG_CHAT_LOGGING_SCRUB_LEVEL: "__CHAT_LOGGING_SCRUB_LEVEL__"
   BG_CHAT_LOGGING_EXCLUDE_MODELS: ""
+  # Comprehend DetectPiiEntities is billed per character and is not attributed
+  # to users in Cost Explorer. This caps billed characters per org per UTC day,
+  # per gateway pod (effective cap is this value x replicas). 0 = unlimited.
+  # Over the cap, transcripts fail closed to [PII:DETECTION_FAILED] (the
+  # redaction level is never weakened). See docs/chat-logging-comprehend-cost.md.
+  BG_CHAT_LOGGING_COMPREHEND_DAILY_CHAR_BUDGET_PER_ORG: "0"
 
   # =============================================================================
   # API Gateway Authentication Headers (Issue #241)
