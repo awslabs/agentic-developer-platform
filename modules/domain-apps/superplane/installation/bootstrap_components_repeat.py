@@ -46,9 +46,14 @@ def _qualify(
     row = repeat.journals_bound(closure, before["journals"])
     if source_options.get("provenance_assumption") is not None:
         source_options["provenance_assumption"].bind_journal(row)
+    anchor = repeat.component_anchor(closure)
+    if "retained_progress" not in anchor:
+        schema.validate_first_source(
+            source_contract().qualified_source(evidence["source_image"])
+        )
     identity = schema.transition(
         row,
-        repeat.component_anchor(closure),
+        anchor,
         complete=row["revoked"] if not complete else True,
         grant_identity=acquisition_contract().journal_identity,
     )

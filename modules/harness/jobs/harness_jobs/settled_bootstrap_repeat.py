@@ -9,6 +9,8 @@ import json
 KIND = "settled-bootstrap-component-successor-v1"
 COMPONENTS_KIND = "bootstrap-reader-components-revoked-v1"
 ORIGINAL_COMPONENTS_KIND = "bootstrap-management-components-revoked-v1"
+ACQUISITION_KIND = "bootstrap-acquisition-revoked-v1"
+FIRST_KINDS = frozenset({ORIGINAL_COMPONENTS_KIND, ACQUISITION_KIND})
 MAX_PREDECESSORS = 4
 
 
@@ -47,16 +49,12 @@ def validate(value):
     prior = value["predecessor"]
     require(isinstance(prior, dict))
     proof = decoded(prior["proof"])
-    require(proof.get("evidence_kind") in {ORIGINAL_COMPONENTS_KIND, COMPONENTS_KIND})
+    require(proof.get("evidence_kind") in FIRST_KINDS | {COMPONENTS_KIND})
     bootstrap_boundary_identity(proof)
     old = original.validate(proof["settled_bootstrap"])
     require(
         old["kind"]
-        == (
-            original.KIND
-            if proof["evidence_kind"] == ORIGINAL_COMPONENTS_KIND
-            else KIND
-        )
+        == (original.KIND if proof["evidence_kind"] in FIRST_KINDS else KIND)
     )
     operation, call = value["operation"], value["call"]
     require(prior["recovery_scope"] == "unstarted-bootstrap")
@@ -131,7 +129,7 @@ async def predecessor(connection, operation, receipts):
     require(1 <= len(receipts) <= MAX_PREDECESSORS)
     prior = receipts[-1]
     proof = decoded(prior["proof"])
-    require(proof.get("evidence_kind") in {ORIGINAL_COMPONENTS_KIND, COMPONENTS_KIND})
+    require(proof.get("evidence_kind") in FIRST_KINDS | {COMPONENTS_KIND})
     old = original_validate(proof["settled_bootstrap"])
     require([snapshot(dict(r)) for r in receipts[:-1]] == lineage(old))
     for receipt in receipts:
@@ -154,15 +152,46 @@ def retained_journals(value):
 
 
 def component_anchor(value):
-    """The original complete roster is history, never a new component journal."""
+    """Return the first retained roster, or its sole acquisition predecessor.
+
+    A first component-bearing successor has no earlier roster to inherit. Its
+    full journal must establish that roster; subsequent successors must retain
+    it unchanged. An acquisition predecessor is never a partial component proof.
+    """
     validate(value)
-    first = lineage(value)[0]
-    proof = decoded(first["proof"])
-    journals = proof["revoked_bootstrap"]["journals"]
     from .settled_bootstrap import require
 
-    require(proof["evidence_kind"] == ORIGINAL_COMPONENTS_KIND and len(journals) == 1)
-    return journals[0]
+    receipts = lineage(value)
+    proof = decoded(receipts[0]["proof"])
+    journals = proof["revoked_bootstrap"]["journals"]
+    require(proof["evidence_kind"] in FIRST_KINDS and len(journals) == 1)
+    anchor = journals[0]
+    if proof["evidence_kind"] == ORIGINAL_COMPONENTS_KIND:
+        return anchor
+    require("retained_progress" not in anchor and "acquisition_prefix" in anchor)
+    for receipt in receipts[1:]:
+        following = decoded(receipt["proof"])
+        require(following["evidence_kind"] == COMPONENTS_KIND)
+        current = following["revoked_bootstrap"]
+        roster = [
+            j
+            for j in current["journals"]
+            if j["generation"] == current["current_generation"]
+        ]
+        require(len(roster) == 1 and "inherited_components" not in roster[0])
+        require(roster[0]["retained_progress"]["component_inventory_complete"] is True)
+        return roster[0]
+    return anchor
+
+
+def anchor_progress(anchor):
+    """Read retained namespace identity without inventing a historical journal."""
+    if "retained_progress" in anchor:
+        return anchor["retained_progress"]
+    from .settled_bootstrap import require
+
+    require("acquisition_prefix" in anchor and "retained_namespace" in anchor)
+    return {"workspace-namespace": anchor["retained_namespace"]["progress"]}
 
 
 def recoverable(proof):
@@ -243,8 +272,10 @@ def recoverable(proof):
             and progress["complete"] is True
             and "retain_workspace" not in progress
         )
-        old_progress = component_anchor(closure)["retained_progress"]
+        old_progress = anchor_progress(component_anchor(closure))
+        first_components = "components" not in old_progress
         if "inherited_components" in journal:
+            require(not first_components)
             inherited = journal["inherited_components"]
             require(inherited == old_progress["components"] and len(inherited) == 5)
             require(
@@ -267,7 +298,22 @@ def recoverable(proof):
                 progress["component_inventory_complete"] is True
                 and progress["component_inventory_mode"] == "management"
             )
-            require(progress["components"] == old_progress["components"])
+            if first_components:
+                require(
+                    isinstance(progress["components"], dict)
+                    and len(progress["components"]) == 5
+                )
+                require(
+                    all(
+                        isinstance(c, dict)
+                        and c.get("phase") == "owned"
+                        and isinstance(c.get("identity"), dict)
+                        and c["identity"].get("uid")
+                        for c in progress["components"].values()
+                    )
+                )
+            else:
+                require(progress["components"] == old_progress["components"])
         require(progress["workspace-namespace"]["phase"] == "adopted")
         require(
             progress["workspace-namespace"]["identity"]
@@ -310,8 +356,18 @@ def journals_bound(value, rows):
         require(len(retained) == 1)
         prior_row = retained[0]
         require(prior_row["revoked"] is True)
-        require(decoded(prior_row["plan_json"]) == old["retained_plan"])
-        require(decoded(prior_row["progress_json"]) == old["retained_progress"])
+        if "retained_plan" in old:
+            require(decoded(prior_row["plan_json"]) == old["retained_plan"])
+            require(decoded(prior_row["progress_json"]) == old["retained_progress"])
+        else:
+            # Older acquisition receipts retain full document digests, plus
+            # their exact acquired prefix/namespace, rather than raw journals.
+            require("acquisition_prefix" in old)
+            require(digest(decoded(prior_row["plan_json"])) == old["plan_sha256"])
+            require(
+                digest(decoded(prior_row["progress_json"]))
+                == old["revoked_progress_sha256"]
+            )
         require(
             all(
                 prior_row[k] == old[k]
