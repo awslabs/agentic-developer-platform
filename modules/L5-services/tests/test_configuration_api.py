@@ -114,12 +114,13 @@ class MountedConfigurationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.provider_attempts, [])
 
     async def test_product_rescan_preference_round_trips_without_provider_work(self):
-        created = await self.client.put(self.path, json={"capabilities": ["threat_model"], "continuum_auto_rescan": True}, headers={
+        created = await self.client.put(self.path, json={"capabilities": ["threat_model"], "continuum_auto_rescan": True, "continuum_delivery_mode": "auto_merge"}, headers={
             "Idempotency-Key": "rescan-preference-00001", "If-None-Match": "*",
         })
         self.assertEqual(created.status_code, 201, created.text)
         saved = await self.client.get(self.path)
         self.assertIs(saved.json()["settings"]["continuum_auto_rescan"], True)
+        self.assertEqual(saved.json()["settings"]["continuum_delivery_mode"], "auto_merge")
         self.assertEqual(self.provider_attempts, [])
 
     async def test_rejects_other_service_without_creating_configuration(self):

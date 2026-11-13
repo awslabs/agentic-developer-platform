@@ -2196,6 +2196,11 @@ class GatewayConfigurationBackend:
 
         return await start(self, product_id, project_id, result_id, artifact_id)
 
+    async def security_remediation_merge(self, product_id, project_id, result_id, artifact_id):
+        from src.l5_security_remediation_merge import start
+
+        return await start(self, product_id, project_id, result_id, artifact_id)
+
     async def wa_native_observations(self, product_id, project_id, run_id):
         from src.l5_backend_well_architected import WellArchitectedService
         from src.l5_wa_observations import read_native_observations

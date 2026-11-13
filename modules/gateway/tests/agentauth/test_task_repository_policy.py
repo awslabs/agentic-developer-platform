@@ -175,3 +175,16 @@ def test_remediation_defaults_cannot_invent_or_weaken_approved_checks(change):
         defaults["review_constraints"] = ["x" * 2001]
     with pytest.raises(ValueError):
         freeze_repository({"repository_binding": "app"}, {"repositories": {"app": binding}})
+
+
+def test_remediation_merge_is_explicit_standing_authority_and_preserves_old_grant_digests():
+    old = freeze_repository({"repository_binding": "app"}, {"repositories": {"app": BINDING}})
+    assert "remediation_auto_merge" not in old["binding"]
+    assert freeze_repository({"repository_binding": "app"}, {"repositories": {"app": {**BINDING, "remediation_auto_merge": False}}}) == old
+    policy = {"repositories": {"app": {**BINDING, "remediation_auto_merge": True}}}
+    enrolled = freeze_repository({"repository_binding": "app"}, policy)
+    assert enrolled["binding"]["remediation_auto_merge"] is True
+    with pytest.raises(ValueError):
+        require_current_repository(old, policy)
+    with pytest.raises(ValueError):
+        freeze_repository({"repository_binding": "app"}, {"repositories": {"app": {**BINDING, "remediation_auto_merge": "true"}}})

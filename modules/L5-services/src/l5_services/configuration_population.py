@@ -16,7 +16,7 @@ SOURCE_TYPES = frozenset({"document", "repository", "repository_commit"})
 CHOICE_FIELDS = frozenset({
     "source_refs", "connection_ref", "region", "capabilities", "enabled",
     "visibility", "exclusions", "overrides", "triggers", "limits",
-    "purpose", "classification", "monitoring", "continuum", "continuum_auto_rescan", "service_id", "devops", "finops", "well_architected", "transform",
+    "purpose", "classification", "monitoring", "continuum", "continuum_auto_rescan", "continuum_delivery_mode", "service_id", "devops", "finops", "well_architected", "transform",
 })
 
 
@@ -175,6 +175,10 @@ def populate_settings(
         service_id != "security" or type(choices["continuum_auto_rescan"]) is not bool
     ):
         raise ValueError("continuum_auto_rescan must be a Security boolean preference")
+    if "continuum_delivery_mode" in choices and (
+        service_id != "security" or choices["continuum_delivery_mode"] not in ("pull_request", "auto_merge")
+    ):
+        raise ValueError("continuum_delivery_mode must select pull_request or auto_merge for Security")
     if service_id == "finops":
         if choices.get("service_id") != "finops" or not isinstance(choices.get("finops"), dict):
             raise ValueError("FinOps settings and service_id are required")
@@ -355,7 +359,7 @@ def populate_settings(
         if service_id != "security" or not _scoped_ref(reference, tenant_id, project_id) or reference["source_connection_id"] != (connection or {}).get("source_connection_id"):
             raise ValueError("Continuum integration must use the selected Product connection")
         settings["continuum"] = selected.model_dump()
-    for field in ("connection_ref", "region", "limits", "monitoring", "continuum_auto_rescan"):
+    for field in ("connection_ref", "region", "limits", "monitoring", "continuum_auto_rescan", "continuum_delivery_mode"):
         if field in choices:
             settings[field] = deepcopy(choices[field])
     if service_id == "devops":

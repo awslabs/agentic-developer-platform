@@ -2,17 +2,24 @@ import { useEffect, useRef, useState } from 'react';
 import { TaskEventStream } from '@/components/TaskEventStream';
 import { getContinuumRemediationContext, getContinuumRemediationStatus, planContinuumRemediationRescan,
   prepareContinuumRemediation, startContinuumRemediationRescan, startContinuumRemediationTask,
-  verifyContinuumRemediation, uploadContinuumPatchArtifacts,
+  verifyContinuumRemediation, uploadContinuumPatchArtifacts, mergeContinuumRemediation,
   type SecurityResult, type SecurityRemediationReceipt, type SecurityRemediationContext, type ContinuumArtifact } from '@/services/l5Services';
 
 const stopped = new Set(['failed', 'partial', 'cancelled', 'blocked', 'expired', 'outcome_unknown']);
 function finished(receipt: SecurityRemediationReceipt) {
-  return receipt.fixed || (receipt.state === 'pr_ready_unverified' && !receipt.auto_rescan)
+  if (receipt.merge && ['merged', 'blocked', 'outcome_unknown'].includes(receipt.merge.state)) return true;
+  return (receipt.delivery_mode !== 'auto_merge' && (receipt.fixed || (receipt.state === 'pr_ready_unverified' && !receipt.auto_rescan)))
     || receipt.state === 'findings_remain' || stopped.has(receipt.state)
     || stopped.has(receipt.task_observation?.state ?? '') || stopped.has(receipt.candidate_run_state ?? '')
     || stopped.has(receipt.rescan_readiness?.state ?? '');
 }
 function progress(receipt: SecurityRemediationReceipt) {
+  if (receipt.merge?.state === 'merged') return receipt.fixed ? 'Merged; fix verified in the scanned revision' : 'Merged; security verification pending';
+  if (receipt.merge?.state === 'queued') return 'Waiting in the GitHub merge queue';
+  if (receipt.merge?.state === 'outcome_unknown') return 'Merge outcome needs confirmation';
+  if (receipt.merge?.state === 'blocked') return 'Automatic merge needs attention';
+  if (receipt.merge?.state === 'waiting') return 'Waiting for GitHub checks before merging';
+  if (receipt.delivery_mode === 'auto_merge' && (receipt.fixed || receipt.state === 'pr_ready_unverified')) return 'Checks passed; preparing automatic merge';
   if (receipt.fixed) return 'Fix verified by a complete scan';
   if (receipt.state === 'findings_remain') return 'Verification scan completed; findings remain';
   if (stopped.has(receipt.candidate_run_state ?? '')) return 'Verification scan needs attention';
@@ -36,9 +43,10 @@ function pullRequestUrl(receipt: SecurityRemediationReceipt): string | undefined
   } catch { /* Show a link only for an actual GitHub pull request URL. */ }
 }
 
-function Patch({ productId, projectId, result, artifact, patches, productAutoRescan }: {
+function Patch({ productId, projectId, result, artifact, patches, productAutoRescan, productDeliveryMode }: {
   productId: string; projectId: string; result: SecurityResult; artifact: ContinuumArtifact; patches: ContinuumArtifact[];
   productAutoRescan?: boolean;
+  productDeliveryMode?: 'pull_request' | 'auto_merge';
 }) {
   const [context, setContext] = useState<SecurityRemediationContext | null>(null);
   const [receipt, setReceipt] = useState<SecurityRemediationReceipt | null>(null);
@@ -52,6 +60,7 @@ function Patch({ productId, projectId, result, artifact, patches, productAutoRes
   const patch = artifact.body?.patch ?? artifact.body?.remediationProposal;
   const scope = [productId, projectId, result.result_id, artifact.artifactId] as const;
   const autoRescan = receipt ? receipt.auto_rescan === true : (productAutoRescan ?? context?.auto_rescan) === true;
+  const deliveryMode = receipt ? receipt.delivery_mode ?? 'pull_request' : productDeliveryMode ?? context?.delivery_mode ?? 'pull_request';
 
   useEffect(() => {
     alive.current = true;
@@ -94,6 +103,10 @@ function Patch({ productId, projectId, result, artifact, patches, productAutoRes
             && ['accepted', 'running'].includes(saved.rescan_readiness?.state ?? '');
           if (!saved.candidate_run_id && !preparing) throw new Error('Verification scan admission was not confirmed');
         }
+        if (saved.delivery_mode === 'auto_merge' && (saved.fixed || saved.state === 'pr_ready_unverified') && !finished(saved)) {
+          saved = await mergeContinuumRemediation(productId, projectId, result.result_id, artifact.artifactId);
+          if (!current) return;
+        }
         // Keep the watch scheduled even when the transport returns the same
         // retained object for an unchanged pending operation.
         setReceipt({ ...saved });
@@ -118,7 +131,7 @@ function Patch({ productId, projectId, result, artifact, patches, productAutoRes
       if (!alias || !criteria?.length) throw new Error('Saved repair settings are unavailable');
       let saved = await prepareContinuumRemediation(...scope, alias, criteria, undefined, selectedIds,
         receipt ? receipt.review_constraints ?? [] : context?.review_constraints,
-        autoRescan);
+        autoRescan, deliveryMode);
       if (!alive.current) return;
       setReceipt(saved);
       if (saved.state === 'delivery_limit_exceeded') {
@@ -151,6 +164,16 @@ function Patch({ productId, projectId, result, artifact, patches, productAutoRes
       if (alive.current) setError('Saved repair progress could not be read. No new scan was requested.');
     } finally { if (alive.current) setBusy(false); }
   }
+  async function continueMerge() {
+    if (busy) return;
+    setBusy(true); setError('');
+    try {
+      const saved = await mergeContinuumRemediation(...scope);
+      if (!alive.current) return;
+      setReceipt(saved); setWatching(!finished(saved));
+    } catch { if (alive.current) setError('Automatic merge could not be confirmed. The saved PR and merge request are retained.'); }
+    finally { if (alive.current) setBusy(false); }
+  }
   const criteria = receipt ? receipt.task_request.acceptance_criteria as string[] | undefined : context?.acceptance_criteria;
   const constraints = receipt ? receipt.review_constraints ?? [] : context?.review_constraints;
   const prUrl = receipt && pullRequestUrl(receipt);
@@ -172,6 +195,8 @@ function Patch({ productId, projectId, result, artifact, patches, productAutoRes
     </fieldset>}
     {loading && <p role="status">Loading saved repair settings…</p>}
     {context && <p>Repository: {context.repository.repository}. Repairs use this Product’s saved validation checks and GitHub connection.</p>}
+    {!loading && <p>Delivery: {deliveryMode === 'auto_merge' ? 'Automatically merge after checks pass.' : 'Create a PR for review.'}</p>}
+    {!receipt && deliveryMode === 'auto_merge' && context && !context.auto_merge_allowed && <p role="alert">Automatic merge is not enabled in this repository’s ADP policy. Choose Create a PR or have the repository owner enable it.</p>}
     {Boolean(criteria?.length) && <details><summary>Required validation</summary><ul>{criteria?.map((item, index) => <li key={index}>{item}</li>)}</ul></details>}
     {Boolean(constraints?.length) && <details><summary>Retained review constraints</summary>
       <ul>{constraints?.map((constraint, index) => <li key={index}>{constraint}</li>)}</ul>
@@ -179,10 +204,10 @@ function Patch({ productId, projectId, result, artifact, patches, productAutoRes
     {!loading && <p>{autoRescan
       ? 'Verification rescan selected: this repair includes one additional paid scan under the Product’s existing limits. ADP updates the Security source to the published PR commit for this scan.'
       : 'Verification rescan not selected: ADP will open a pull request after repository checks pass. Security verification will remain pending.'}
-      {' '}Change the default for new repairs in this Product’s Security settings. Review and merge the pull request through the repository’s usual process.</p>}
+      {' '}Change the default for new repairs in this Product’s Security settings. {deliveryMode === 'auto_merge' ? 'ADP merges after the selected checks pass, subject to GitHub’s required approvals.' : 'Review and merge the pull request through the repository’s usual process.'}</p>}
     {(!receipt?.task_id || (!watching && !finished(receipt))) && <button type="button"
-      disabled={busy || loading || !ready || receipt?.state === 'delivery_limit_exceeded'} onClick={() => void handoff()}>
-      {receipt ? (autoRescan ? 'Continue repair and verification' : 'Continue repair') : (autoRescan ? 'Repair and verify' : 'Repair and open PR')}
+      disabled={busy || loading || !ready || receipt?.state === 'delivery_limit_exceeded' || (!receipt && deliveryMode === 'auto_merge' && !context?.auto_merge_allowed)} onClick={() => void handoff()}>
+      {receipt ? (autoRescan ? 'Continue repair and verification' : 'Continue repair') : deliveryMode === 'auto_merge' ? 'Repair and merge' : (autoRescan ? 'Repair and verify' : 'Repair and open PR')}
     </button>}
     {receipt && <div aria-live="polite">
       <p role="status">{progress(receipt)}</p>
@@ -192,6 +217,10 @@ function Patch({ productId, projectId, result, artifact, patches, productAutoRes
       {receipt.fixed && <p>Verified in revision {receipt.verified_revision}. Merge and deployment status are tracked separately.</p>}
       {receipt.state === 'findings_remain' && <p>The complete verification scan still reports findings. Review its results before treating this repair as complete.</p>}
       {receipt.state === 'pr_ready_unverified' && <p>Repository checks passed. No verification rescan was requested; the vulnerabilities remain unverified.</p>}
+      {receipt.merge?.reason_codes.length ? <p>Merge: {receipt.merge.reason_codes.map(reason => reason.replace(/_/g, ' ')).join(', ')}.</p> : null}
+      {receipt.merge && ['blocked', 'outcome_unknown'].includes(receipt.merge.state) && <button type="button" disabled={busy}
+        onClick={() => void continueMerge()}>{receipt.merge.state === 'outcome_unknown' ? 'Reconcile merge outcome' : 'Continue automatic merge'}</button>}
+      {receipt.merge?.merge_commit && <p>Merged commit: {receipt.merge.merge_commit}. Deployment status is tracked separately.</p>}
       <details><summary>Repair references</summary><p>State: {receipt.state}. Task: {receipt.task_id ?? 'not submitted'}.</p>
         {receipt.candidate_run_id && <p>Verification run: {receipt.candidate_run_id}. State: {receipt.candidate_run_state ?? 'pending'}.</p>}
         {receipt.candidate_result_id && <p>Verification result: {receipt.candidate_result_id}.</p>}
@@ -202,7 +231,7 @@ function Patch({ productId, projectId, result, artifact, patches, productAutoRes
   </article>;
 }
 
-export default function SecurityContinuumResults(props: { productId: string; projectId: string; result: SecurityResult; productAutoRescan?: boolean }) {
+export default function SecurityContinuumResults(props: { productId: string; projectId: string; result: SecurityResult; productAutoRescan?: boolean; productDeliveryMode?: 'pull_request' | 'auto_merge' }) {
   const continuum = props.result.continuum;
   if (!continuum) return null;
   const patches = continuum.artifacts.filter(item => ['PATCH', 'REMEDIATION_PROPOSAL'].includes(item.artifactType));

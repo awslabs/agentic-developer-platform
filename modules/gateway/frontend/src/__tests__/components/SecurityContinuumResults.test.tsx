@@ -7,7 +7,7 @@ import type { SecurityResult } from '@/services/l5Services';
 
 const api = vi.hoisted(() => ({ prepareContinuumRemediation: vi.fn(), startContinuumRemediationTask: vi.fn(),
   verifyContinuumRemediation: vi.fn(), uploadContinuumPatchArtifacts: vi.fn(), getContinuumRemediationContext: vi.fn(),
-  getContinuumRemediationStatus: vi.fn(), planContinuumRemediationRescan: vi.fn(), startContinuumRemediationRescan: vi.fn() }));
+  getContinuumRemediationStatus: vi.fn(), planContinuumRemediationRescan: vi.fn(), startContinuumRemediationRescan: vi.fn(), mergeContinuumRemediation: vi.fn() }));
 vi.mock('@/services/l5Services', () => api);
 const result = { result_id:'result', continuum:{ remediation_state:'proposed', fixed:false, artifacts:[
   {artifactId:'patch',artifactType:'PATCH',issue_id:'one',body:{patch:{patch:'first diff'}}},
@@ -34,7 +34,7 @@ it('delivers selected same-scan patches with saved repository policy in one reta
   fireEvent.click(patch.getByRole('checkbox', {name:'Include patch second for issue two'}));
   fireEvent.click(patch.getByRole('button', {name:'Repair and verify'}));
   await waitFor(() => expect(api.startContinuumRemediationTask).toHaveBeenCalledWith(receipt));
-  expect(api.prepareContinuumRemediation).toHaveBeenCalledWith('product','project','result','patch','repo',['regression passes'],undefined,['patch','second'],[],true);
+  expect(api.prepareContinuumRemediation).toHaveBeenCalledWith('product','project','result','patch','repo',['regression passes'],undefined,['patch','second'],[],true,'pull_request');
   expect(api.startContinuumRemediationTask).toHaveBeenCalledTimes(1);
   expect(screen.queryByLabelText('Enrolled repository alias')).not.toBeInTheDocument();
   expect(screen.queryByLabelText('Rescan result ID')).not.toBeInTheDocument();

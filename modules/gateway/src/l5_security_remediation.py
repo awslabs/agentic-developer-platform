@@ -53,6 +53,7 @@ async def remediation_defaults(actor, run, *, db, policy_store=None, repository_
     alias, binding = candidates[0]
     return {
         "repository_alias": alias,
+        "auto_merge_allowed": binding.get("remediation_auto_merge") is True,
         "repository": {key: binding[key] for key in ("provider", "repository_id", "repository")},
         **binding["remediation_defaults"],
         "validation_checks": [{"name": check["name"]} for check in binding["validation_checks"]],
@@ -138,7 +139,7 @@ async def source_repository(db, actor, run, *, github_client=None):
             await github_client.aclose()
 
 
-async def task_observation(actor, run, task_id, request, *, db):
+async def task_observation(actor, run, task_id, request, *, db, with_repository=False):
     if actor.account_type != "human" or actor.user_id != run.admission["scope"].get("owner_id"):
         raise HTTPException(404, detail={"code": "not_found"})
     expected_repository = await source_repository(db, actor, run)
@@ -292,4 +293,4 @@ async def task_observation(actor, run, task_id, request, *, db):
             raise HTTPException(409, detail={"code": "remediation_publication_changed"}) from None
         if fresh != published:
             raise HTTPException(409, detail={"code": "remediation_publication_changed"})
-    return observed
+    return (observed, frozen) if with_repository else observed

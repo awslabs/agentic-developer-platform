@@ -56,6 +56,18 @@ class ConfigurationPopulationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             populate_settings(self.profile, self.profile_ref, self.sources, {"continuum_auto_rescan": True}, 'well_architected')
 
+    def test_delivery_mode_is_security_only_and_cannot_change_native_selection(self):
+        for value in ('pull_request', 'auto_merge'):
+            settings, inherited = populate_settings(self.profile, self.profile_ref, self.sources, {'continuum_delivery_mode': value})
+            self.assertEqual(settings['continuum_delivery_mode'], value)
+            self.assertNotIn('continuum', settings)
+            self.assertNotIn('continuum_delivery_mode', inherited)
+        for value in (True, None, 'merge', {}):
+            with self.assertRaises(ValueError):
+                populate_settings(self.profile, self.profile_ref, self.sources, {'continuum_delivery_mode': value})
+        with self.assertRaises(ValueError):
+            populate_settings(self.profile, self.profile_ref, self.sources, {'continuum_delivery_mode': 'auto_merge'}, 'well_architected')
+
     def test_security_uses_commit_type_for_profile_options_consent_and_triggers(self):
         repository = self.reference("repository", "repo-a", "a" * 40)
         commit = {**repository, "record_type": "repository_commit"}

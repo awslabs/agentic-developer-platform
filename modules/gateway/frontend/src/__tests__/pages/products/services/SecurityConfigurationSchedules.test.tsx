@@ -74,18 +74,22 @@ describe('Security scheduled assessments in the configuration page', () => {
     const label = 'Run a Continuum verification rescan after each repair';
     const view = mount();
     expect(await screen.findByRole('checkbox', {name: label})).not.toBeChecked();
+    expect(screen.getByRole('combobox', {name: 'Repair delivery'})).toHaveValue('pull_request');
+    await userEvent.selectOptions(screen.getByRole('combobox', {name: 'Repair delivery'}), 'auto_merge');
     await userEvent.click(screen.getByRole('checkbox', {name: label}));
     await userEvent.click(screen.getByRole('button', {name: 'Save setup'}));
     await waitFor(() => expect(saveSecurityConfiguration).toHaveBeenCalledWith('product-one', 'project-one',
-      expect.objectContaining({continuum_auto_rescan: true, continuum}), '"configuration-four"', undefined, undefined));
+      expect.objectContaining({continuum_auto_rescan: true, continuum_delivery_mode: 'auto_merge', continuum}), '"configuration-four"', undefined, undefined));
     await screen.findByText(/Security setup saved/);
     view.unmount();
     mount();
     expect(await screen.findByRole('checkbox', {name: label})).toBeChecked();
+    expect(screen.getByRole('combobox', {name: 'Repair delivery'})).toHaveValue('auto_merge');
+    await userEvent.selectOptions(screen.getByRole('combobox', {name: 'Repair delivery'}), 'pull_request');
     await userEvent.click(screen.getByRole('checkbox', {name: label}));
     await userEvent.click(screen.getByRole('button', {name: 'Save setup'}));
     await waitFor(() => expect(saveSecurityConfiguration).toHaveBeenLastCalledWith('product-one', 'project-one',
-      expect.objectContaining({continuum_auto_rescan: false, continuum}), '"configuration-four"', undefined, undefined));
+      expect.objectContaining({continuum_auto_rescan: false, continuum_delivery_mode: 'pull_request', continuum}), '"configuration-four"', undefined, undefined));
   });
 
   it('renders the readiness the Security adapter really stores for a saved schedule', async () => {

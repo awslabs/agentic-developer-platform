@@ -777,9 +777,10 @@ def schemas():
     })
     definitions["LegacyConfigurationInput"]["properties"]["continuum"] = ref("ContinuumSettings")
     definitions["LegacyConfigurationInput"]["properties"]["continuum_auto_rescan"] = {"type": "boolean", "default": False}
+    definitions["LegacyConfigurationInput"]["properties"]["continuum_delivery_mode"] = {**enum("pull_request", "auto_merge"), "default": "pull_request"}
     definitions["LegacyConfigurationInput"]["allOf"].append({
         "if": {"required": ["service_id"], "properties": {"service_id": {"not": {"const": "security"}}}},
-        "then": {"not": {"anyOf": [{"required": ["continuum"]}, {"required": ["continuum_auto_rescan"]}]}},
+        "then": {"not": {"anyOf": [{"required": ["continuum"]}, {"required": ["continuum_auto_rescan"]}, {"required": ["continuum_delivery_mode"]}]}},
     })
     definitions["LegacyAdmission"]["properties"]["continuum"] = ref("ContinuumSettings")
     definitions["LegacyRunInput"]["allOf"].append({
@@ -811,6 +812,7 @@ def schemas():
     definitions["ContinuumRemediationContext"] = obj({
         **definitions["ContinuumRemediationDefaults"]["properties"],
         "auto_rescan": {"type": "boolean"},
+        "delivery_mode": enum("pull_request", "auto_merge"), "auto_merge_allowed": {"type": "boolean"},
         "repository_alias": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}$"},
         "repository": obj({"provider": {"const": "github"}, "repository_id": text(32), "repository": text(512)}),
         "validation_checks": array(obj({"name": text(64)}), 32),
@@ -841,23 +843,47 @@ def schemas():
         "artifact_ids": {**array(text(255), 4), "minItems": 1, "uniqueItems": True},
         "patch_artifact_ids": {**array(text(255), 20), "minItems": 1, "uniqueItems": True},
         "review_constraints": array({**text(2000), "pattern": r"\S"}, 20),
-        "auto_rescan": {"type": "boolean"},
-    }, optional=("artifact_ids", "patch_artifact_ids", "review_constraints", "auto_rescan"))
+        "auto_rescan": {"type": "boolean"}, "delivery_mode": enum("pull_request", "auto_merge"),
+    }, optional=("artifact_ids", "patch_artifact_ids", "review_constraints", "auto_rescan", "delivery_mode"))
     definitions["ContinuumVerificationInput"] = obj({"task_id": text(255), "candidate_result_id": ref("Id"), "candidate_run_id": ref("Id")},
                                                        optional=("task_id", "candidate_result_id", "candidate_run_id"))
+    definitions["ContinuumMergeReceipt"] = obj({
+        "state": enum("pending", "waiting", "blocked", "outcome_unknown", "queued", "merged"),
+        "head_revision": {"type": "string", "pattern": "^[a-f0-9]{40}$"}, "reason_codes": array(text(128), 32),
+        "observed_at": {"type": "string", "format": "date-time"},
+        "merge_commit": {"type": "string", "pattern": "^[a-f0-9]{40}$"},
+        "method": enum("squash", "merge", "rebase", "queue"), "queue_entry_id": text(255),
+    }, optional=("observed_at", "merge_commit", "method", "queue_entry_id"))
+    definitions["ContinuumMergeReceipt"]["allOf"] = [{
+        "if": {"properties": {"state": {"const": "merged"}}},
+        "then": {"required": ["merge_commit", "observed_at"]},
+        "else": {"not": {"required": ["merge_commit"]}},
+    }]
     definitions["ContinuumRemediationReceipt"] = obj({
         "state": enum("reviewed", "awaiting_artifacts", "delivery_limit_exceeded", "task_pending", "pr_ready_unverified", "awaiting_rescan", "rescan_preparing", "rescan_pending", "verified_in_revision", "findings_remain"),
         "task_request": {"type": "object"}, "patch_upload": {"type": "object"}, "idempotency_key": text(255), "fixed": {"type": "boolean"},
         "task_id": text(255), "task_observation": {"type": "object"}, "candidate_result_id": ref("Id"),
         "verified_revision": {"oneOf": [ref("Revision"), {"type": "null"}]}, "rescan_native_ref": ref("RecordRef"),
-        "deployment_verified": {"const": False}, "merge_verified": {"const": False},
+        "deployment_verified": {"const": False}, "merge_verified": {"type": "boolean"},
         "patch_artifact_ids": {**array(text(255), 20), "minItems": 1, "uniqueItems": True},
         "review_constraints": array({**text(2000), "pattern": r"\S"}, 20),
         "auto_rescan": {"type": "boolean"}, "publication": ref("ContinuumRemediationPublication"),
+        "delivery_mode": enum("pull_request", "auto_merge"), "merge": ref("ContinuumMergeReceipt"),
         "candidate_run_id": ref("Id"), "candidate_run_state": text(64),
         "rescan_plan": ref("ContinuumRemediationRescanPlan"), "rescan_readiness": ref("ContinuumRemediationReadiness"),
-    }, optional=("task_id", "patch_upload", "task_observation", "candidate_result_id", "verified_revision", "rescan_native_ref", "deployment_verified", "merge_verified", "patch_artifact_ids", "review_constraints", "auto_rescan", "publication", "candidate_run_id", "candidate_run_state", "rescan_plan", "rescan_readiness"))
+    }, optional=("task_id", "patch_upload", "task_observation", "candidate_result_id", "verified_revision", "rescan_native_ref", "deployment_verified", "merge_verified", "patch_artifact_ids", "review_constraints", "auto_rescan", "publication", "candidate_run_id", "candidate_run_state", "rescan_plan", "rescan_readiness", "delivery_mode", "merge"))
     definitions["ContinuumRemediationReceipt"]["allOf"] = [{
+        "if": {"required": ["merge"]},
+        "then": {"required": ["delivery_mode", "publication", "task_id"],
+                 "properties": {"delivery_mode": {"const": "auto_merge"}, "state": enum("pr_ready_unverified", "verified_in_revision")}},
+    }, {
+        "if": {"required": ["merge_verified"], "properties": {"merge_verified": {"const": True}}},
+        "then": {"required": ["merge", "publication", "task_id", "delivery_mode"],
+                 "properties": {"delivery_mode": {"const": "auto_merge"}, "merge": {"properties": {"state": {"const": "merged"}}}}},
+    }, {
+        "if": {"required": ["merge"], "properties": {"merge": {"properties": {"state": {"const": "merged"}}}}},
+        "then": {"required": ["merge_verified"], "properties": {"merge_verified": {"const": True}}},
+    }, {
         "if": {"properties": {"state": {"const": "pr_ready_unverified"}}},
         "then": {"required": ["task_id", "task_observation", "publication"],
                  "properties": {"fixed": {"const": False}, "auto_rescan": {"const": False}},
@@ -907,6 +933,7 @@ OPERATIONS = [
     ("getContinuumRemediationStatus", "get", "/results/{result_id}/continuum-patches/{artifact_id}/status", None, "ContinuumRemediationReceipt", "read", "remediation status", "Read current Task, validated PR and rescan proof without starting work"),
     ("prepareContinuumRemediationRescan", "post", "/results/{result_id}/continuum-patches/{artifact_id}/rescan-plan", "ContinuumRemediationAdvanceInput", "ContinuumRemediationReceipt", "receipt", "remediation rescan-plan", "Freeze one rescan of the validated published revision without starting native work"),
     ("startContinuumRemediationRescan", "post", "/results/{result_id}/continuum-patches/{artifact_id}/rescan-start", "ContinuumRemediationAdvanceInput", "ContinuumRemediationReceipt", "receipt", "remediation rescan", "Advance the authorized single rescan workflow; may incur paid provider work"),
+    ("mergeContinuumRemediation", "post", "/results/{result_id}/continuum-patches/{artifact_id}/merge", "ContinuumRemediationAdvanceInput", "ContinuumRemediationReceipt", "receipt", "remediation merge", "Advance or reconcile the selected automatic merge of the exact validated Task PR"),
     ("verifyContinuumRemediation", "post", "/results/{result_id}/continuum-patches/{artifact_id}/verify", "ContinuumVerificationInput", "ContinuumRemediationReceipt", "receipt", "remediation verify", "Retain validated Task publication and exact-revision rescan proof"),
     ("setTriage", "put", "/results/{result_id}/findings/{finding_id}/triage", "TriageInput", "Triage", "conditional", "triage set", "Human triage"),
     ("listTriage", "get", "/results/{result_id}/findings/{finding_id}/triage", None, "TriageList", "read", "triage history", "Triage history"),
@@ -919,7 +946,7 @@ OPERATIONS = [
 
 # These workflows derive durable idempotency from the immutable remediation
 # receipt. A caller cannot substitute another key to start a second rescan.
-SERVER_IDEMPOTENT = {"prepareContinuumRemediationRescan", "startContinuumRemediationRescan", "verifyContinuumRemediation"}
+SERVER_IDEMPOTENT = {"prepareContinuumRemediationRescan", "startContinuumRemediationRescan", "verifyContinuumRemediation", "mergeContinuumRemediation"}
 
 
 def with_definitions(value, definitions):

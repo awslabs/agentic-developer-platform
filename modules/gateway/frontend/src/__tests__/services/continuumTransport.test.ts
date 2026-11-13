@@ -54,3 +54,12 @@ it('retains the explicit auto-rescan intent across artifact upload', async () =>
     patch_upload:{patch:'[]',parts:[{offset:0,content_length:2,content_sha256:'digest'}]}});
   expect(JSON.parse(fetchMock.mock.calls[1][1].body).auto_rescan).toBe(true);
 });
+
+it('advances merge only through the empty Product-scoped request', async () => {
+  const {mergeContinuumRemediation} = await import('@/services/l5Services');
+  fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(receipt)));
+  await mergeContinuumRemediation('product/a','project/b','result/c','patch/d');
+  expect(fetchMock.mock.calls[0][0]).toContain('/products/product%2Fa/projects/project%2Fb/services/security/results/result%2Fc/continuum-patches/patch%2Fd/merge');
+  expect(fetchMock.mock.calls[0][1].method).toBe('POST');
+  expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({});
+});
