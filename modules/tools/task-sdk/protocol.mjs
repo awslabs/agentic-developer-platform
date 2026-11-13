@@ -13,6 +13,17 @@ export class ModelRefusal extends ProtocolError {
   }
 }
 
+function requireConfirmedModel(response) {
+  if (response.operation_status === 'rejected' && response.usage == null
+      && response.content == null && response.stop_reason == null
+      && response.responses_response == null
+      && ['budget_exceeded', 'model_access_denied'].includes(response.pre_provider_refusal)
+      && response.error_code === response.pre_provider_refusal) {
+    throw new ModelRefusal(response.pre_provider_refusal);
+  }
+  if (response.operation_status !== 'confirmed') throw new ProtocolError(response.operation_status === 'unknown' ? 'model_outcome_unknown' : 'model request rejected');
+}
+
 export function frame(type, task_id, fields = {}) {
   return { protocol_version: 1, type, request_id: randomUUID(), task_id, ...fields };
 }
@@ -118,7 +129,7 @@ export class HostBridge {
         fields = { turn_id, responses_transfer: { content_sha256, total_bytes: bytes.length } };
       }
       const response = await this.request('model.request', turn_id, fields);
-      if (response.operation_status !== 'confirmed') throw new ProtocolError(response.operation_status === 'unknown' ? 'model_outcome_unknown' : 'model request rejected');
+      requireConfirmedModel(response);
       if (!response.responses_response || typeof response.responses_response !== 'object') throw new ProtocolError('missing confirmed Responses content');
       return { operationStatus: 'confirmed', turnId: turn_id, response: response.responses_response };
     });
@@ -128,13 +139,7 @@ export class HostBridge {
     const turn_id = this.nextTurn || randomUUID();
     this.nextTurn = null;
     const response = await this.request('model.request', turn_id, { turn_id, max_tokens, sdk_request });
-    if (response.operation_status === 'rejected' && response.usage == null
-        && response.content == null && response.stop_reason == null
-        && ['budget_exceeded', 'model_access_denied'].includes(response.pre_provider_refusal)
-        && response.error_code === response.pre_provider_refusal) {
-      throw new ModelRefusal(response.pre_provider_refusal);
-    }
-    if (response.operation_status !== 'confirmed') throw new ProtocolError(response.operation_status === 'unknown' ? 'model_outcome_unknown' : 'model request rejected');
+    requireConfirmedModel(response);
     if (!Array.isArray(response.content) || typeof response.stop_reason !== 'string') throw new ProtocolError('missing confirmed model content');
     return { ...response, turn_id };
   }
