@@ -1,7 +1,7 @@
 <h1 align="center">ADP · Agentic Developer Platform</h1>
 
 <p align="center">
-  <b>Run Claude Code and Codex for your whole engineering org, from one laptop to thousands of cloud agents, on your own AWS account.</b>
+  <b>AI agents that deliver software from idea to production, self-hosted on your own AWS account — from one laptop to thousands of agents.</b>
 </p>
 
 <p align="center">
