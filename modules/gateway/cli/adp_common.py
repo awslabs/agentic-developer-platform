@@ -296,6 +296,18 @@ class Api:
         self.opener = urllib.request.build_opener(NoRedirect())
         self.last_etag = None
 
+    def identity(self):
+        """The deployment this process acts against, as a value safe to store locally.
+
+        ``self.base`` is not that value on a Dev Box: in host-run mode it is the boot's
+        loopback adapter and its port is fresh every boot, so anything that recorded it
+        would see a different deployment on the next start. The owner session names the
+        real gateway, which is the same string a laptop CLI would record.
+        """
+        if self.binding:
+            return owner_session(self.binding, self.opener)["gateway_url"]
+        return self.base
+
     def request(self, method, path, body=None, *, authenticated=True, token=None, timeout=120, extra_headers=None):
         self.last_etag = None
         if not path.startswith("/") or path.startswith("//"):
