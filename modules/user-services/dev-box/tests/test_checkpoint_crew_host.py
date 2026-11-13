@@ -361,3 +361,14 @@ def test_receipts_directory_still_requires_root_even_when_the_home_is_agent_owne
         HELPER.run_checkpoint("periodic", home=home, root=root, uid=os.getuid() + 7, opener=World(),
                               run=lambda command, **kwargs: None, agent_uid=os.getuid() + 5000)
 
+def test_archive_bound_fits_a_real_developer_home():
+    """The bound must exceed a measured owner home, or it silently destroys backups.
+
+    Measured on the owner box 2026-11-13 with the vendored-release exclusion live: the
+    Crew home alone is 465.9 MiB across 17,266 files, ~478 MiB as a tar, and the owner
+    home is added on top. At 512 MiB every capture was refused for five days (33
+    consecutive failures) while reporting success to the stop path. The remaining bulk
+    is genuine owner state -- git object stores hold unpushed commits and stashes -- so
+    it cannot be excluded away. Guard the floor rather than the exact value.
+    """
+    assert HELPER.MAX_ARCHIVE_BYTES >= 1024 * 1024 * 1024
