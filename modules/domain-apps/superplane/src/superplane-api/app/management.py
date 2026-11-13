@@ -58,6 +58,10 @@ MANAGEMENT_ROUTES = frozenset(
         # recovery observer. Workspace authorization and the original expired
         # operation checks still run before Gateway can issue the task.
         ("POST", "/workspaces/{workspace_id}/bootstrap-recovery/observe"),
+        # Original-human review may prepare recovery while execution stays off.
+        # Resume remains behind normal runtime activation.
+        ("POST", "/workspaces/{workspace_id}/settled-bootstrap-recovery/review"),
+        ("POST", "/workspaces/{workspace_id}/settled-bootstrap-recovery/decision"),
         (
             "POST",
             "/workspaces/{workspace_id}/lifecycle-recovery/{operation_id}/observe",
@@ -87,6 +91,9 @@ MANAGEMENT_ROUTES = frozenset(
         ("POST", "/internal/observations/leases"),
         ("POST", "/internal/observations/leases/release"),
         ("POST", "/internal/controller/reconcile"),
+        # Deliver only an authenticated immutable closed-operation receipt.
+        # This neither admits work nor resumes an expired execution.
+        ("POST", "/internal/controller/recovery/settlement"),
     }
 )
 

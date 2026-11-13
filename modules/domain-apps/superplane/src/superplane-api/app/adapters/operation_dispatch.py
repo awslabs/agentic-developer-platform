@@ -125,6 +125,7 @@ class OperationDispatcher:
         self.interval = interval
         self.settlement_delivery = settlement_delivery
         self._task = None
+        self._settlement_task = None
         self._recovery_cursor = ""
         self._dispatch_cursor = ""
 
@@ -549,6 +550,7 @@ class OperationDispatcher:
             )
 
     def start(self):
+        self.start_settlement_delivery()
         if not self.enabled or not dispatch_enabled():
             return
         if self._task is None:
@@ -556,18 +558,32 @@ class OperationDispatcher:
                 self._run(), name="superplane-operation-outbox"
             )
 
+    def start_settlement_delivery(self):
+        if self.settlement_delivery is not None and self._settlement_task is None:
+            self._settlement_task = asyncio.create_task(
+                self._run_settlements(), name="superplane-recovery-settlements"
+            )
+
     async def settle_once(self):
-        if (
-            not self.enabled
-            or not dispatch_enabled()
-            or self.settlement_delivery is None
-        ):
+        # Native terminal receipts must remain deliverable while paid work is
+        # paused. The receiver still checks their closed claim and ownership.
+        if self.settlement_delivery is None:
             return ()
         return await self.settlement_delivery.drain_once()
 
+    async def _run_settlements(self):
+        while True:
+            try:
+                await self.settle_once()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.warning("Recovery settlement delivery deferred", exc_info=False)
+            await asyncio.sleep(self.interval)
+
     async def _run(self):
         while True:
-            for deliver in (self.drain_once, self.recover_once, self.settle_once):
+            for deliver in (self.drain_once, self.recover_once):
                 try:
                     await deliver()
                 except asyncio.CancelledError:
@@ -578,11 +594,15 @@ class OperationDispatcher:
             await asyncio.sleep(self.interval)
 
     async def aclose(self):
-        if self._task is not None:
-            self._task.cancel()
+        for task in (self._task, self._settlement_task):
+            if task is not None:
+                task.cancel()
+        for task in (self._task, self._settlement_task):
+            if task is None:
+                continue
             try:
-                await self._task
+                await task
             except asyncio.CancelledError:
                 pass
-            self._task = None
+        self._task = self._settlement_task = None
         await self.transport.aclose()

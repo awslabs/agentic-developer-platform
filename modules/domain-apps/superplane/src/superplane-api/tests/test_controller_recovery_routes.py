@@ -5,7 +5,9 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
+
+from app.management import enforce_management_surface
 
 from app.routers import controller_recovery as routes
 
@@ -77,8 +79,12 @@ async def test_unscoped_recovery_cannot_open_store_or_provider(path, body):
         assert invalid.status_code == 422
 
 
-async def test_exact_recovery_receipt_reaches_owning_ledger_without_relabelling():
-    app = FastAPI()
+@pytest.mark.parametrize("management", ["false", "true"])
+async def test_exact_recovery_receipt_reaches_owning_ledger_without_relabelling(
+    monkeypatch, management
+):
+    monkeypatch.setenv("SUPERPLANE_MANAGEMENT_ONLY", management)
+    app = FastAPI(dependencies=[Depends(enforce_management_surface)])
     app.include_router(routes.router)
     app.dependency_overrides[routes._authenticated_submitter] = lambda: SimpleNamespace(
         lease_scopes=frozenset({"controller_recovery/domain-uuid"})
@@ -100,11 +106,22 @@ async def test_exact_recovery_receipt_reaches_owning_ledger_without_relabelling(
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="https://domain.example"
     ) as client:
+        refused = await client.post(
+            "/internal/controller/recovery/settlement",
+            json={**body, "org_id": "other-domain"},
+        )
+        assert refused.status_code == 403
+        ledger.deliver_settlement.assert_not_awaited()
         response = await client.post(
             "/internal/controller/recovery/settlement", json=body
         )
         assert response.status_code == 200
         assert response.json() == {"receipt_id": "receipt"}
+        if management == "true":
+            blocked = await client.post(
+                "/internal/controller/recovery/observe", json={}
+            )
+            assert blocked.status_code == 503
     ledger.deliver_settlement.assert_awaited_once_with(**body)
 
 

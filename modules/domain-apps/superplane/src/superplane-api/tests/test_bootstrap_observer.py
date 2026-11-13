@@ -207,3 +207,46 @@ async def test_management_http_observer_preserves_authorization_and_pause(
             resume, headers=headers, json={"reauthorization_id": str(uuid.uuid4())}
         )
     ).status_code == 503
+
+    recovery = SimpleNamespace(
+        request=AsyncMock(return_value={"review": "native-review"}),
+        decide=AsyncMock(return_value={"decision": "native-decision"}),
+        resume=AsyncMock(),
+    )
+    monkeypatch.setattr(
+        provider_recovery, "settled_bootstrap_service", lambda _: recovery
+    )
+    base = f"/workspaces/{workspace}/settled-bootstrap-recovery/"
+    for suffix, payload, method in [
+        (
+            "review",
+            {
+                "expected_version": 7,
+                "idempotency_key": str(uuid.uuid4()),
+                "max_runtime_seconds": 10800,
+            },
+            recovery.request,
+        ),
+        (
+            "decision",
+            {"reauthorization_id": str(uuid.uuid4()), "result": "allowed-once"},
+            recovery.decide,
+        ),
+    ]:
+        assert (await client.post(base + suffix, json=payload)).status_code == 401
+        foreign = base.replace(str(workspace), str(uuid.uuid4())) + suffix
+        assert (
+            await client.post(foreign, headers=headers, json=payload)
+        ).status_code == 403
+        method.assert_not_awaited()
+        accepted = await client.post(base + suffix, headers=headers, json=payload)
+        assert accepted.status_code == 200, accepted.text
+        assert method.await_count == 1
+    blocked = await client.post(
+        base + "resume",
+        headers=headers,
+        json={"reauthorization_id": str(uuid.uuid4())},
+    )
+    assert blocked.status_code == 503
+    recovery.resume.assert_not_awaited()
+    assert settings.superplane_operation_dispatch_enabled is False
