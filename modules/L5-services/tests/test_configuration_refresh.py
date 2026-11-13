@@ -28,7 +28,7 @@ class RefreshTests(unittest.IsolatedAsyncioTestCase):
             store = ConfigurationStore(session, "tenant-a", "user-a")
             configuration, version = await store.create(
                 "product-a", "project-a", "security", 1, self.profile, self.profile_ref,
-                self.sources, {"capabilities": ["threat_model"], "exclusions": ["legacy/"]},
+                self.sources, {"capabilities": ["threat_model"], "exclusions": ["legacy/"], "continuum_auto_rescan": True},
             )
             self.configuration_id = configuration.configuration_id
             self.etag = f'"{version.hash}"'
@@ -64,6 +64,7 @@ class RefreshTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(current.settings["profile_ref"], new_ref)
             self.assertEqual(current.settings["classification"], "restricted")
             self.assertEqual(current.settings["exclusions"], ["legacy/"])
+            self.assertIs(current.settings["continuum_auto_rescan"], True)
             self.assertEqual(current.settings["source_refs"], [self.document])
             self.assertIn("source_scope_changed", current.gaps)
         async with self.sessions() as reader:

@@ -9,8 +9,11 @@ import hashlib
 import json
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from jsonschema import Draft202012Validator, FormatChecker
+
+from catalog import artifacts, compact_mcp_schema
 
 ROOT = Path(__file__).resolve().parent
 RECORD = {
@@ -71,6 +74,85 @@ class ReviewContractChecks(unittest.TestCase):
         validator = Draft202012Validator(self.tools[operation][direction + "Schema"], format_checker=FormatChecker())
         errors = list(validator.iter_errors(value))
         self.assertEqual(not errors, expected, [error.message for error in errors])
+
+    def test_mcp_compaction_preserves_enum_and_const_acceptance(self):
+        cases = [
+            ({"type": "string", "enum": ["ready", "blocked"], "minLength": 6},
+             ["blocked"], ["ready", "other", 0, 1, True, False, None, [], {}]),
+            ({"type": "string", "enum": ["ready", 1, True]},
+             ["ready"], [1, True, False, "1", None]),
+            ({"type": "boolean", "const": False}, [False], [0, True, "false"]),
+            ({"type": "integer", "const": 0}, [0, 0.0], [False, True, "0"]),
+            ({"enum": [True, 0]}, [True, 0], [False, 1, "true"]),
+        ]
+        for schema, accepted, rejected in cases:
+            with self.subTest(schema=schema):
+                before = json.dumps(schema, sort_keys=True)
+                compact = json.loads(json.dumps(compact_mcp_schema(schema)))
+                Draft202012Validator.check_schema(compact)
+                for value in accepted + rejected:
+                    self.assertEqual(Draft202012Validator(schema).is_valid(value),
+                                     Draft202012Validator(compact).is_valid(value))
+                for value in accepted:
+                    self.assertTrue(Draft202012Validator(compact).is_valid(value), value)
+                for value in rejected:
+                    self.assertFalse(Draft202012Validator(compact).is_valid(value), value)
+                self.assertEqual(json.dumps(schema, sort_keys=True), before)
+                if schema.get("type") == "string" and all(isinstance(item, str) for item in schema["enum"]):
+                    self.assertNotIn("type", compact)
+                else:
+                    self.assertEqual(json.dumps(compact, sort_keys=True), before)
+
+    def test_mcp_compaction_preserves_instances_and_keyword_property_names(self):
+        literal = {"type": "string", "enum": ["literal"], "nested": {"const": False, "default": 0}}
+        schema = {"type": "object", "additionalProperties": False,
+                  "properties": {"enum": {"type": "string", "enum": ["allowed"]},
+                                 "const": {"const": literal}}, "required": ["enum", "const"],
+                  "default": literal, "examples": [literal], "x-metadata": literal}
+        compact = json.loads(json.dumps(compact_mcp_schema(schema)))
+        self.assertNotIn("type", compact["properties"]["enum"])
+        for name in ("default", "examples", "x-metadata"):
+            self.assertEqual(json.dumps(compact[name], sort_keys=True), json.dumps(schema[name], sort_keys=True))
+        self.assertEqual(json.dumps(compact["properties"]["const"], sort_keys=True),
+                         json.dumps(schema["properties"]["const"], sort_keys=True))
+        validator = Draft202012Validator(compact)
+        self.assertTrue(validator.is_valid({"enum": "allowed", "const": literal}))
+        for value in ({"enum": True, "const": literal}, {"enum": "other", "const": literal},
+                      {"enum": "allowed", "const": {**literal, "nested": {"const": 0, "default": False}}}):
+            self.assertFalse(validator.is_valid(value))
+
+    def test_mcp_compaction_preserves_canonical_contracts_and_all_other_schema_content(self):
+        compact = artifacts()
+        with patch("catalog.compact_mcp_schema", side_effect=lambda value: value):
+            original = artifacts()
+        for filename in original:
+            if filename != "mcp-tools.json":
+                self.assertEqual(compact[filename], original[filename], filename)
+
+        # Compare serialized catalogues recursively: every differing node must
+        # be exactly one redundant string type, with every enum value retained.
+        removed = []
+        def compare(before, after):
+            if isinstance(before, dict):
+                missing = before.keys() - after.keys()
+                self.assertFalse(after.keys() - before.keys())
+                if missing:
+                    self.assertEqual(missing, {"type"})
+                    self.assertEqual(before["type"], "string")
+                    self.assertTrue(before["enum"])
+                    self.assertTrue(all(isinstance(item, str) for item in before["enum"]))
+                    removed.append(before)
+                for key in after:
+                    compare(before[key], after[key])
+            elif isinstance(before, list):
+                self.assertEqual(len(before), len(after))
+                for old, new in zip(before, after):
+                    compare(old, new)
+            else:
+                self.assertEqual(type(before), type(after))
+                self.assertEqual(before, after)
+        compare(json.loads(original["mcp-tools.json"]), json.loads(compact["mcp-tools.json"]))
+        self.assertTrue(removed)
 
     def test_continuum_source_mapping_is_explicit_and_backwards_compatible(self):
         result = {"environment_id": "environment-example", "scan_id": "scan-example", "issues": [],

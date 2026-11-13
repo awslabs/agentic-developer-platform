@@ -3,6 +3,8 @@ import { afterEach, expect, it, vi } from 'vitest';
 import SecurityContinuumResults from '@/pages/products/services/SecurityContinuumResults';
 import type { SecurityRemediationReceipt, SecurityResult } from '@/services/l5Services';
 
+vi.mock('@/services/taskActivity', () => ({ readTaskEvents: vi.fn(async () => {}) }));
+
 afterEach(() => vi.unstubAllGlobals());
 
 it.each(['reviewed', 'awaiting_artifacts'])('resumes a CLI-prepared %s receipt through real UI API calls without changing review constraints', async state => {
@@ -34,7 +36,7 @@ it.each(['reviewed', 'awaiting_artifacts'])('resumes a CLI-prepared %s receipt t
     if (operation === 'prepare') {
       const body = JSON.parse(init.body as string);
       expect(body).toEqual({ repository_alias: 'product-repo', acceptance_criteria: criteria,
-        review_constraints: constraints, patch_artifact_ids: ['patch'], auto_rescan: true,
+        review_constraints: constraints, patch_artifact_ids: ['patch'], auto_rescan: true, delivery_mode: 'pull_request',
         ...(body.artifact_ids ? { artifact_ids: ['uploaded-artifact'] } : {}) });
       return response(body.artifact_ids ? { ...receipt, state: 'reviewed', task_request: taskBody } : receipt);
     }
