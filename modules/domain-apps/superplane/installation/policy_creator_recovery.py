@@ -6,7 +6,8 @@ fields owned exclusively by superplane-installer may transfer ownership. The
 ScaledJob pause flag can transfer only at verified activation/compensation, with
 the entire reviewed worker spec unchanged. The
 immutable network revision and workload release are preserved. Default is read-only.
-An ordinary compensated installation can review only the worker pause transfer;
+An ordinary compensated installation can review the worker pause and API dispatch
+transfers; API activation still requires a fresh native executable proof.
 NetworkPolicy transfers still require the original network revision.
 """
 
@@ -36,6 +37,34 @@ ALLOWED = {
     PREFIX + "installation/policy_creator_recovery.py",
     PREFIX + "tests/installer_checks/test_policy_creator_recovery.py",
 }
+READ_ONLY_PREFLIGHT = {
+    "target",
+    "management_network_policy",
+    "images",
+    "secrets",
+    "database",
+    "gateway",
+    "api_producer_role_preflight",
+    "api_adapter_prerequisites",
+    "terraform",
+}
+
+
+def compensated_boundary(previous):
+    """Allow a cleaned read-only preflight after genuine disabled compensation."""
+    completed = previous.get("completed", [])
+    if "adapter-disabled-compensation" not in completed:
+        return False
+    last = len(completed) - 1 - completed[::-1].index("adapter-disabled-compensation")
+    return (
+        previous.get("stage") in READ_ONLY_PREFLIGHT | {"adapter-disabled-compensation"}
+        and set(completed[last + 1 :]) <= READ_ONLY_PREFLIGHT
+        and previous.get("adapter_stage", {}).get("state") == "disabled-restored"
+        and not previous.get("remote_lock")
+        and not previous.get("lock_attempt")
+        and previous.get("public_route_enabled") is False
+        and previous.get("temporary_preflight", {}).get("cleanup_required") is False
+    )
 
 
 def source_proof(baseline):
@@ -84,8 +113,7 @@ def recovery_boundary(previous):
         }
     stage = previous.get("adapter_stage", {})
     require(
-        previous.get("stage") == "adapter-disabled-compensation"
-        and stage.get("state") == "disabled-restored"
+        compensated_boundary(previous)
         and {"rollout", "adapter-stage-verification", "adapter-disabled-compensation"}
         <= set(previous.get("completed", []))
         and env.get("paid_worker", {}).get("mode") == "native-lifecycle"
@@ -94,7 +122,7 @@ def recovery_boundary(previous):
         "Ordinary pause recovery requires verified rollout and disabled compensation",
     )
     return {
-        "mode": "native-worker-pause-only",
+        "mode": "native-activation-flags-only",
         "baseline": release["source_revision"],
         "network_revision_sha256": None,
         "policy_names": [],
@@ -316,7 +344,143 @@ def scaled_job_args(owner, namespace, desired, current, reviewed, stage, prepare
     )
 
 
+DISPATCH = "SUPERPLANE_OPERATION_DISPATCH_ENABLED"
+MANAGEMENT = "SUPERPLANE_MANAGEMENT_ONLY"
+
+
+def api_flag(doc, name):
+    containers = doc["spec"]["template"]["spec"]["containers"]
+    selected = [c for c in containers if c["name"] == "superplane-api"]
+    require(len(selected) == 1, "Exact API container required")
+    values = [v for v in selected[0]["env"] if v["name"] == name]
+    require(
+        len(values) == 1
+        and set(values[0]) == {"name", "value"}
+        and values[0]["value"] in {"true", "false"},
+        "Exact literal API activation flag required",
+    )
+    return values[0]
+
+
+def api_spec(doc):
+    normalized = copy.deepcopy(doc)
+    api_flag(normalized, DISPATCH)["value"] = "false"
+    api_flag(normalized, MANAGEMENT)["value"] = "true"
+    # API projection reorders these map-list entries; no value is discarded.
+    for c in normalized["spec"]["template"]["spec"]["containers"]:
+        if c["name"] == "superplane-api":
+            c["env"] = sorted(c["env"], key=lambda v: v["name"])
+    return normalized["spec"]
+
+
+def dispatch_owners(current):
+    path = (
+        "f:spec",
+        "f:template",
+        "f:spec",
+        "f:containers",
+        'k:{"name":"superplane-api"}',
+        "f:env",
+        'k:{"name":"SUPERPLANE_OPERATION_DISPATCH_ENABLED"}',
+        "f:value",
+    )
+    owners = []
+    for entry in current["metadata"].get("managedFields", []):
+        fields = entry.get("fieldsV1", {})
+        for part in path:
+            if part not in fields:
+                break
+            fields = fields[part]
+        else:
+            owners.append(
+                (
+                    entry.get("manager"),
+                    entry.get("operation"),
+                    entry.get("subresource", ""),
+                )
+            )
+    return owners
+
+
+def api_dispatch_args(owner, namespace, desired, current, reviewed, stage, executable):
+    meta, target = current["metadata"], desired["metadata"]
+    require(
+        current["kind"] == desired["kind"] == "Deployment"
+        and meta["name"] == target["name"] == "superplane-api"
+        and meta["namespace"] == target["namespace"] == namespace
+        and meta.get("labels", {}).get(LABEL) == owner
+        and meta.get("uid") == target.get("uid") == reviewed["uid"]
+        and meta.get("resourceVersion")
+        and meta["resourceVersion"] == target.get("resourceVersion")
+        and not meta.get("deletionTimestamp"),
+        "API identity/owner changed",
+    )
+    before, after = (
+        api_flag(current, DISPATCH)["value"],
+        api_flag(desired, DISPATCH)["value"],
+    )
+    if before == after:
+        return []
+    require(
+        stage in {"adapter-activation", "adapter-disabled-compensation"}
+        and (after == "false" or executable)
+        and api_flag(desired, MANAGEMENT)["value"]
+        == ("false" if after == "true" else "true"),
+        "API dispatch transfer requires native executable activation or compensation",
+    )
+    require(
+        digest(api_spec(current)) == reviewed["spec_sha256"]
+        and digest(api_spec(desired)) == reviewed["desired_spec_sha256"],
+        "API recovery cannot change other Deployment fields",
+    )
+    require(
+        all(
+            meta.get(field, {}).get(k) == v
+            for field in ("labels", "annotations")
+            for k, v in target.get(field, {}).items()
+        ),
+        "API recovery cannot change other metadata",
+    )
+    owners = dispatch_owners(current)
+    require(
+        owners
+        and all(
+            manager == "superplane-installer"
+            and operation in {"Apply", "Update"}
+            and not subresource
+            for manager, operation, subresource in owners
+        ),
+        "API dispatch flag has foreign or missing ownership",
+    )
+    return ["--force-conflicts"] if any(op == "Update" for _, op, _ in owners) else []
+
+
 class PolicyCreatorRecoveryInstaller(Installer):
+    def save(self):
+        # Identity verification also saves on server dry runs. A review must not
+        # replace the stopped run's receipt with this new review object's state.
+        if not getattr(self, "review_only", False):
+            super().save()
+
+    def held_dispatch_dry_run(self, desired, current):
+        held = copy.deepcopy(desired)
+        for key in ("uid", "resourceVersion"):
+            held["metadata"][key] = current["metadata"][key]
+        api_flag(held, DISPATCH)["value"] = api_flag(current, DISPATCH)["value"]
+        return self.json(
+            super().kube(
+                "apply",
+                "--server-side",
+                "--dry-run=server",
+                "--field-manager=superplane-installer",
+                "-f",
+                "-",
+                "-o",
+                "json",
+                data=yaml.safe_dump(held),
+            )
+        )
+
     def target(self, verify_source=True):
         require(
             source_proof(self.recovery_source["baseline_operator_source"])
@@ -330,6 +494,77 @@ class PolicyCreatorRecoveryInstaller(Installer):
             self.verify_image_sources()
 
     def kube(self, *args, data=None, **kwargs):
+        if args[:2] == ("apply", "--server-side") and data:
+            doc = yaml.safe_load(data)
+            if (
+                doc.get("kind") == "Deployment"
+                and doc["metadata"]["name"] == "superplane-api"
+                and getattr(self, "reviewed_api", None)
+            ):
+                current = self.json(
+                    super().kube(
+                        "get",
+                        "deployment",
+                        "superplane-api",
+                        "-n",
+                        self.env["namespace"],
+                        "-o",
+                        "json",
+                        "--show-managed-fields",
+                    )
+                )
+                enabling = (
+                    api_flag(doc, DISPATCH)["value"] == "true"
+                    and api_flag(current, DISPATCH)["value"] == "false"
+                )
+                if enabling:
+                    from .lifecycle_worker import validate_proof
+
+                    validate_proof(
+                        self,
+                        self.receipt.get("adapter_stage", {}).get(
+                            "native_executable_proof", {}
+                        ),
+                        "executable",
+                    )
+                extra = api_dispatch_args(
+                    self.owner,
+                    self.env["namespace"],
+                    doc,
+                    current,
+                    self.reviewed_api,
+                    self.receipt.get("stage"),
+                    enabling,
+                )
+                if extra:
+                    require(
+                        "--force-conflicts" not in args, "Unreviewed forced API apply"
+                    )
+                    dry = self.held_dispatch_dry_run(doc, current)
+                    require(
+                        digest(api_spec(dry)) == self.reviewed_api["spec_sha256"],
+                        "API dry run changes fields outside activation flags",
+                    )
+                    self.receipt.setdefault(
+                        "api_dispatch_creator_transfers", []
+                    ).append(
+                        {
+                            "uid": current["metadata"]["uid"],
+                            "resource_version": current["metadata"]["resourceVersion"],
+                            "desired_dispatch": api_flag(doc, DISPATCH)["value"],
+                            "stage": self.receipt["stage"],
+                            "desired_sha256": digest(doc),
+                            "held_dispatch_dry_run_sha256": digest(dry),
+                        }
+                    )
+                    self.save()
+                    if enabling:
+                        validate_proof(
+                            self,
+                            self.receipt["adapter_stage"]["native_executable_proof"],
+                            "executable",
+                        )
+                    args = (*args, *extra)
         if args[:2] == ("apply", "--server-side") and data:
             doc = yaml.safe_load(data)
             if (
@@ -439,9 +674,7 @@ def main():
                 and previous.get("public_route_enabled") is False
                 and (
                     previous.get("stage") == "shared-execution-quiescence"
-                    or previous.get("stage") == "adapter-disabled-compensation"
-                    and previous.get("adapter_stage", {}).get("state")
-                    == "disabled-restored"
+                    or compensated_boundary(previous)
                 ),
                 "Stopped lock-recovered disabled installation required",
             )
@@ -454,6 +687,7 @@ def main():
             installer = PolicyCreatorRecoveryInstaller(
                 env, release, args.output.resolve()
             )
+            installer.review_only = True
             # Read-only review never saves or resumes the receipt.
             installer.cluster_dns_ip = previous["management_dns_configuration"][
                 "resolver"
@@ -520,6 +754,51 @@ def main():
                 "desired_spec_sha256": digest(active_job["spec"]),
                 "pause_owners": pause_owners(current_job),
             }
+            api = None
+            if boundary["mode"] == "native-activation-flags-only":
+                from .api_adapters import project
+                from .adapter_staging import api_document
+
+                project(env, installer.docs, active=True)
+                desired_api = api_document(installer)
+                require(
+                    previous.get("secret_versions"), "Recorded secret versions required"
+                )
+                desired_api["spec"]["template"]["metadata"]["annotations"][
+                    "adp.aws-e.io/secret-versions"
+                ] = digest(previous["secret_versions"])
+                current_api = installer.json(
+                    installer.kube(
+                        "get",
+                        "deployment",
+                        "superplane-api",
+                        "-n",
+                        env["namespace"],
+                        "-o",
+                        "json",
+                        "--show-managed-fields",
+                    )
+                )
+                require(
+                    current_api["metadata"].get("labels", {}).get(LABEL)
+                    == installer.owner
+                    and current_api["metadata"].get("uid")
+                    == previous["adapter_stage"]["deployment_uid"]
+                    and api_flag(current_api, DISPATCH)["value"] == "false"
+                    and api_flag(current_api, MANAGEMENT)["value"] == "true",
+                    "Reviewed API must remain owned and disabled",
+                )
+                api = {
+                    "uid": current_api["metadata"]["uid"],
+                    "spec_sha256": digest(api_spec(current_api)),
+                    "desired_spec_sha256": digest(api_spec(desired_api)),
+                    "dispatch_owners": dispatch_owners(current_api),
+                }
+                dry = installer.held_dispatch_dry_run(desired_api, current_api)
+                require(
+                    digest(api_spec(dry)) == api["spec_sha256"],
+                    "Reviewed API projection changes fields outside activation flags",
+                )
             review = {
                 "version": 1,
                 "run_id": previous["run_id"],
@@ -528,6 +807,7 @@ def main():
                 "mode": boundary["mode"],
                 "policies": policies,
                 "scaled_job": scaled_job,
+                "api": api,
                 "approved_plan_sha256": previous["plan_sha256"],
                 "network_revision_sha256": boundary["network_revision_sha256"],
             }
@@ -549,6 +829,8 @@ def main():
                 name: value["uid"] for name, value in policies.items()
             }
             installer.reviewed_scaled_job = scaled_job
+            installer.reviewed_api = api
+            installer.review_only = False
             installer.resume(previous)
             installer.receipt.setdefault("policy_creator_recoveries", []).append(
                 {"review_sha256": pin, "review": review}
