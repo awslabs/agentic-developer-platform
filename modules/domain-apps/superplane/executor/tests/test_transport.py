@@ -259,6 +259,11 @@ async def test_bounded_authority_responses_and_route_specific_retries(
             "event": "paid_authority_transport_failed",
             "exception_type": "ReadTimeout",
             "path": "/internal/v1/controller-execution/" + route,
+            **(
+                {"acquisition_response": {"phase": "request"}}
+                if route == "task/acquire"
+                else {}
+            ),
         }
 
 
