@@ -1,5 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
+import { readTaskEvents } from '@/services/taskActivity';
+vi.mock('@/services/taskActivity', () => ({ readTaskEvents: vi.fn() }));
 import SecurityContinuumResults from '@/pages/products/services/SecurityContinuumResults';
 import type { SecurityResult } from '@/services/l5Services';
 
@@ -15,8 +17,10 @@ const receipt = {state:'reviewed',fixed:false,idempotency_key:'key',patch_artifa
   task_request:{inputs:{repository_binding:'repo'},acceptance_criteria:['regression passes']}};
 beforeEach(() => {
   vi.resetAllMocks();
+  vi.mocked(readTaskEvents).mockImplementation(async (_task, _cursor, signal) =>
+    new Promise(resolve => signal.addEventListener('abort', () => resolve())));
   api.getContinuumRemediationStatus.mockRejectedValue({status:404});
-  api.getContinuumRemediationContext.mockResolvedValue({repository_alias:'repo',repository:{repository:'example/app'},
+  api.getContinuumRemediationContext.mockResolvedValue({auto_rescan:true,repository_alias:'repo',repository:{repository:'example/app'},
     acceptance_criteria:['regression passes'],review_constraints:[],patch_artifact_ids:['patch','second'],validation_checks:[]});
   api.prepareContinuumRemediation.mockResolvedValue(receipt);
   api.uploadContinuumPatchArtifacts.mockImplementation(async (_p, _j, _r, _a, saved) => saved);

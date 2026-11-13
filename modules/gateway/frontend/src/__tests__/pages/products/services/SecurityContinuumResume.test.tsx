@@ -3,6 +3,8 @@ import { afterEach, expect, it, vi } from 'vitest';
 import SecurityContinuumResults from '@/pages/products/services/SecurityContinuumResults';
 import type { SecurityRemediationReceipt, SecurityResult } from '@/services/l5Services';
 
+vi.mock('@/services/taskActivity', () => ({ readTaskEvents: vi.fn(async () => {}) }));
+
 afterEach(() => vi.unstubAllGlobals());
 
 it.each(['reviewed', 'awaiting_artifacts'])('resumes a CLI-prepared %s receipt through real UI API calls without changing review constraints', async state => {

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { TaskEventStream } from '@/components/TaskEventStream';
 import { getContinuumRemediationContext, getContinuumRemediationStatus, planContinuumRemediationRescan,
   prepareContinuumRemediation, startContinuumRemediationRescan, startContinuumRemediationTask,
   verifyContinuumRemediation, uploadContinuumPatchArtifacts,
@@ -6,7 +7,8 @@ import { getContinuumRemediationContext, getContinuumRemediationStatus, planCont
 
 const stopped = new Set(['failed', 'partial', 'cancelled', 'blocked', 'expired', 'outcome_unknown']);
 function finished(receipt: SecurityRemediationReceipt) {
-  return receipt.fixed || receipt.state === 'findings_remain' || stopped.has(receipt.state)
+  return receipt.fixed || (receipt.state === 'pr_ready_unverified' && !receipt.auto_rescan)
+    || receipt.state === 'findings_remain' || stopped.has(receipt.state)
     || stopped.has(receipt.task_observation?.state ?? '') || stopped.has(receipt.candidate_run_state ?? '')
     || stopped.has(receipt.rescan_readiness?.state ?? '');
 }
@@ -16,6 +18,7 @@ function progress(receipt: SecurityRemediationReceipt) {
   if (stopped.has(receipt.candidate_run_state ?? '')) return 'Verification scan needs attention';
   if (stopped.has(receipt.rescan_readiness?.state ?? '')) return 'Provider readiness check needs attention';
   if (stopped.has(receipt.task_observation?.state ?? '')) return 'Repository validation or PR publication needs attention';
+  if (receipt.state === 'pr_ready_unverified') return 'Pull request ready; security verification pending';
   if (receipt.candidate_run_id) return 'Verification scan in progress';
   if (receipt.state === 'rescan_preparing') return 'Checking provider readiness for the verification scan';
   if (receipt.publication || receipt.task_observation?.validated_commit) return 'Pull request validated; preparing verification scan';
@@ -33,8 +36,9 @@ function pullRequestUrl(receipt: SecurityRemediationReceipt): string | undefined
   } catch { /* Show a link only for an actual GitHub pull request URL. */ }
 }
 
-function Patch({ productId, projectId, result, artifact, patches }: {
+function Patch({ productId, projectId, result, artifact, patches, productAutoRescan }: {
   productId: string; projectId: string; result: SecurityResult; artifact: ContinuumArtifact; patches: ContinuumArtifact[];
+  productAutoRescan?: boolean;
 }) {
   const [context, setContext] = useState<SecurityRemediationContext | null>(null);
   const [receipt, setReceipt] = useState<SecurityRemediationReceipt | null>(null);
@@ -47,6 +51,7 @@ function Patch({ productId, projectId, result, artifact, patches }: {
   const alive = useRef(true);
   const patch = artifact.body?.patch ?? artifact.body?.remediationProposal;
   const scope = [productId, projectId, result.result_id, artifact.artifactId] as const;
+  const autoRescan = receipt ? receipt.auto_rescan === true : (productAutoRescan ?? context?.auto_rescan) === true;
 
   useEffect(() => {
     alive.current = true;
@@ -78,7 +83,7 @@ function Patch({ productId, projectId, result, artifact, patches }: {
       try {
         let saved = await getContinuumRemediationStatus(productId, projectId, result.result_id, artifact.artifactId);
         if (!current) return;
-        // This is continuation of the persisted Repair and verify intent. The
+        // This is continuation of the persisted repair/rescan intent. The
         // manual Refresh action below performs only a status read.
         if (saved.auto_rescan && ['awaiting_rescan', 'rescan_preparing'].includes(saved.state) && !saved.candidate_run_id && !finished(saved)) {
           saved = await planContinuumRemediationRescan(productId, projectId, result.result_id, artifact.artifactId);
@@ -112,7 +117,8 @@ function Patch({ productId, projectId, result, artifact, patches }: {
       const alias = receipt ? inputs?.repository_binding : context?.repository_alias;
       if (!alias || !criteria?.length) throw new Error('Saved repair settings are unavailable');
       let saved = await prepareContinuumRemediation(...scope, alias, criteria, undefined, selectedIds,
-        receipt ? receipt.review_constraints ?? [] : context?.review_constraints, true);
+        receipt ? receipt.review_constraints ?? [] : context?.review_constraints,
+        autoRescan);
       if (!alive.current) return;
       setReceipt(saved);
       if (saved.state === 'delivery_limit_exceeded') {
@@ -170,10 +176,13 @@ function Patch({ productId, projectId, result, artifact, patches }: {
     {Boolean(constraints?.length) && <details><summary>Retained review constraints</summary>
       <ul>{constraints?.map((constraint, index) => <li key={index}>{constraint}</li>)}</ul>
     </details>}
-    {!receipt?.task_id && <p>Starting a repair includes one verification scan under the Product’s existing limits. ADP updates the Security source to the published PR commit for this scan. Review and merge the pull request through the repository’s usual process.</p>}
+    {!loading && <p>{autoRescan
+      ? 'Verification rescan selected: this repair includes one additional paid scan under the Product’s existing limits. ADP updates the Security source to the published PR commit for this scan.'
+      : 'Verification rescan not selected: ADP will open a pull request after repository checks pass. Security verification will remain pending.'}
+      {' '}Change the default for new repairs in this Product’s Security settings. Review and merge the pull request through the repository’s usual process.</p>}
     {(!receipt?.task_id || (!watching && !finished(receipt))) && <button type="button"
       disabled={busy || loading || !ready || receipt?.state === 'delivery_limit_exceeded'} onClick={() => void handoff()}>
-      {receipt ? 'Continue repair and verification' : 'Repair and verify'}
+      {receipt ? (autoRescan ? 'Continue repair and verification' : 'Continue repair') : (autoRescan ? 'Repair and verify' : 'Repair and open PR')}
     </button>}
     {receipt && <div aria-live="polite">
       <p role="status">{progress(receipt)}</p>
@@ -182,21 +191,23 @@ function Patch({ productId, projectId, result, artifact, patches }: {
       <button type="button" disabled={busy} onClick={() => void refresh()}>Refresh repair status</button>
       {receipt.fixed && <p>Verified in revision {receipt.verified_revision}. Merge and deployment status are tracked separately.</p>}
       {receipt.state === 'findings_remain' && <p>The complete verification scan still reports findings. Review its results before treating this repair as complete.</p>}
+      {receipt.state === 'pr_ready_unverified' && <p>Repository checks passed. No verification rescan was requested; the vulnerabilities remain unverified.</p>}
       <details><summary>Repair references</summary><p>State: {receipt.state}. Task: {receipt.task_id ?? 'not submitted'}.</p>
         {receipt.candidate_run_id && <p>Verification run: {receipt.candidate_run_id}. State: {receipt.candidate_run_state ?? 'pending'}.</p>}
         {receipt.candidate_result_id && <p>Verification result: {receipt.candidate_result_id}.</p>}
       </details>
     </div>}
+    {receipt?.task_id && <TaskEventStream taskId={receipt.task_id} isOpen presentation="progress" onTerminal={() => void refresh()} />}
     {error && <p role="alert">{error}</p>}
   </article>;
 }
 
-export default function SecurityContinuumResults(props: { productId: string; projectId: string; result: SecurityResult }) {
+export default function SecurityContinuumResults(props: { productId: string; projectId: string; result: SecurityResult; productAutoRescan?: boolean }) {
   const continuum = props.result.continuum;
   if (!continuum) return null;
   const patches = continuum.artifacts.filter(item => ['PATCH', 'REMEDIATION_PROPOSAL'].includes(item.artifactType));
   return <section aria-label="Continuum remediation"><h4>Vulnerability remediation</h4>
-    <p>{patches.length ? 'Review the proposed fixes, then start a repair. ADP validates the changes, opens a pull request, and scans the validated revision to verify the fix. Keep this page open to follow progress, or continue the saved repair when you return.' : 'No patch was returned for this scan. Review the validation evidence and findings.'}</p>
+    <p>{patches.length ? 'Review the proposed fixes, then start a repair. ADP applies the changes, runs repository checks, and opens a pull request. A verification rescan is optional in the Product’s Security settings. Task progress appears below while this page is open; continue the saved repair when you return.' : 'No patch was returned for this scan. Review the validation evidence and findings.'}</p>
     {patches.map(artifact => <Patch key={`${props.productId}:${props.projectId}:${props.result.result_id}:${artifact.artifactId}`} {...props} artifact={artifact} patches={patches} />)}
   </section>;
 }

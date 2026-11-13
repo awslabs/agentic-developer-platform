@@ -57,6 +57,7 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
   const [connection, setConnection] = useState('');
   const [region, setRegion] = useState('');
   const [continuum, setContinuum] = useState<Configuration['settings']['continuum']>();
+  const [autoRescan, setAutoRescan] = useState(false);
   const [sources, setSources] = useState<string[]>([]);
   const [sourceSelectionTouched, setSourceSelectionTouched] = useState(false);
   const [overrideReason, setOverrideReason] = useState('');
@@ -138,6 +139,7 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
       setConnection(selectedConnection ? String(choices.connections.findIndex(item => referenceKey(item) === referenceKey(selectedConnection))) : '');
       setRegion(current?.value.settings.region ?? '');
       setContinuum(current?.value.settings.continuum);
+      setAutoRescan(current?.value.settings.continuum_auto_rescan === true);
       setVisibility(current?.value.settings.visibility ?? 'only_me');
       setEnabled(current?.value.settings.enabled ?? false);
       setLimits(limitsDraft(current?.value.settings.limits));
@@ -251,6 +253,7 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
       }
       const saved = await saveSecurityConfiguration(productId, projectId, {
         capabilities, enabled, visibility,
+        continuum_auto_rescan: autoRescan,
         ...(continuum ? { continuum } : {}),
         exclusions: previous?.exclusions ?? [],
         overrides,
@@ -274,6 +277,8 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
       setRegion(saved.value.settings.region ?? '');
       setSources(options.sources.flatMap((source, index) => saved.value.settings.source_refs.some(item => referenceKey(item) === referenceKey(source)) ? [String(index)] : []));
       setCapabilities(saved.value.settings.capabilities.filter(isSecurityCapability));
+      setContinuum(saved.value.settings.continuum);
+      setAutoRescan(saved.value.settings.continuum_auto_rescan === true);
       setEnabled(saved.value.settings.enabled);
       setVisibility(saved.value.settings.visibility);
       setLimits(limitsDraft(saved.value.settings.limits));
@@ -357,6 +362,11 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
                 {!options.capabilities.includes(capability) && <small>Not enabled for this Product.</small>}</span>
             </label>)}</div>
             {capabilities.includes("vulnerability_remediation") && <SecurityContinuumFields value={continuum} connection={options.connections[Number(connection)]} onChange={setContinuum} />}
+            {capabilities.includes('vulnerability_remediation') && <div>
+              <label><input type="checkbox" checked={autoRescan} disabled={editingLocked}
+                onChange={event => setAutoRescan(event.target.checked)} /> Run a Continuum verification rescan after each repair</label>
+              <p>Applies to new repairs for this Product after saving. Adds one paid scan of the validated PR revision using the original scan scope and existing limits. Off by default. Without it, ADP opens a PR after repository checks pass and leaves security verification pending. Existing repairs retain their saved choice.</p>
+            </div>}
             <p className="security-unavailable">Pen testing · Not available yet</p>
           </section>
           <section className="security-setup-step" aria-labelledby="security-inputs-title">

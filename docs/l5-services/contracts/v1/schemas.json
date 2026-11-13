@@ -2043,6 +2043,10 @@
         },
         "continuum": {
           "$ref": "#/$defs/ContinuumSettings"
+        },
+        "continuum_auto_rescan": {
+          "type": "boolean",
+          "default": false
         }
       },
       "required": [
@@ -2242,8 +2246,17 @@
           },
           "then": {
             "not": {
-              "required": [
-                "continuum"
+              "anyOf": [
+                {
+                  "required": [
+                    "continuum"
+                  ]
+                },
+                {
+                  "required": [
+                    "continuum_auto_rescan"
+                  ]
+                }
               ]
             }
           }
@@ -8869,6 +8882,9 @@
           },
           "maxItems": 20
         },
+        "auto_rescan": {
+          "type": "boolean"
+        },
         "repository_alias": {
           "type": "string",
           "pattern": "^[a-z][a-z0-9_-]{0,63}$"
@@ -8933,6 +8949,7 @@
       "required": [
         "acceptance_criteria",
         "review_constraints",
+        "auto_rescan",
         "repository_alias",
         "repository",
         "validation_checks",
@@ -9155,6 +9172,7 @@
             "awaiting_artifacts",
             "delivery_limit_exceeded",
             "task_pending",
+            "pr_ready_unverified",
             "awaiting_rescan",
             "rescan_preparing",
             "rescan_pending",
@@ -9255,6 +9273,44 @@
         "fixed"
       ],
       "allOf": [
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "pr_ready_unverified"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "task_id",
+              "task_observation",
+              "publication"
+            ],
+            "properties": {
+              "fixed": {
+                "const": false
+              },
+              "auto_rescan": {
+                "const": false
+              }
+            },
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "candidate_run_id"
+                  ]
+                },
+                {
+                  "required": [
+                    "candidate_result_id"
+                  ]
+                }
+              ]
+            }
+          }
+        },
         {
           "if": {
             "properties": {

@@ -44,6 +44,18 @@ class ConfigurationPopulationTests(unittest.TestCase):
         settings["source_refs"].clear()
         self.assertEqual(self.profile["configuration"]["basic"]["repositories"], [self.repository])
 
+    def test_rescan_preference_is_optional_boolean_and_separate_from_provider_selection(self):
+        for value in (False, True):
+            settings, inherited = populate_settings(self.profile, self.profile_ref, self.sources, {"continuum_auto_rescan": value})
+            self.assertIs(settings["continuum_auto_rescan"], value)
+            self.assertNotIn("continuum", settings)
+            self.assertNotIn("continuum_auto_rescan", inherited)
+        for value in ("true", 1, None):
+            with self.assertRaises(ValueError):
+                populate_settings(self.profile, self.profile_ref, self.sources, {"continuum_auto_rescan": value})
+        with self.assertRaises(ValueError):
+            populate_settings(self.profile, self.profile_ref, self.sources, {"continuum_auto_rescan": True}, 'well_architected')
+
     def test_security_uses_commit_type_for_profile_options_consent_and_triggers(self):
         repository = self.reference("repository", "repo-a", "a" * 40)
         commit = {**repository, "record_type": "repository_commit"}

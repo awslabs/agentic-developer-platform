@@ -776,9 +776,10 @@ def schemas():
         "source_bucket": {"type": "string", "pattern": "^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$"},
     })
     definitions["LegacyConfigurationInput"]["properties"]["continuum"] = ref("ContinuumSettings")
+    definitions["LegacyConfigurationInput"]["properties"]["continuum_auto_rescan"] = {"type": "boolean", "default": False}
     definitions["LegacyConfigurationInput"]["allOf"].append({
         "if": {"required": ["service_id"], "properties": {"service_id": {"not": {"const": "security"}}}},
-        "then": {"not": {"required": ["continuum"]}},
+        "then": {"not": {"anyOf": [{"required": ["continuum"]}, {"required": ["continuum_auto_rescan"]}]}},
     })
     definitions["LegacyAdmission"]["properties"]["continuum"] = ref("ContinuumSettings")
     definitions["LegacyRunInput"]["allOf"].append({
@@ -809,6 +810,7 @@ def schemas():
     })
     definitions["ContinuumRemediationContext"] = obj({
         **definitions["ContinuumRemediationDefaults"]["properties"],
+        "auto_rescan": {"type": "boolean"},
         "repository_alias": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}$"},
         "repository": obj({"provider": {"const": "github"}, "repository_id": text(32), "repository": text(512)}),
         "validation_checks": array(obj({"name": text(64)}), 32),
@@ -844,7 +846,7 @@ def schemas():
     definitions["ContinuumVerificationInput"] = obj({"task_id": text(255), "candidate_result_id": ref("Id"), "candidate_run_id": ref("Id")},
                                                        optional=("task_id", "candidate_result_id", "candidate_run_id"))
     definitions["ContinuumRemediationReceipt"] = obj({
-        "state": enum("reviewed", "awaiting_artifacts", "delivery_limit_exceeded", "task_pending", "awaiting_rescan", "rescan_preparing", "rescan_pending", "verified_in_revision", "findings_remain"),
+        "state": enum("reviewed", "awaiting_artifacts", "delivery_limit_exceeded", "task_pending", "pr_ready_unverified", "awaiting_rescan", "rescan_preparing", "rescan_pending", "verified_in_revision", "findings_remain"),
         "task_request": {"type": "object"}, "patch_upload": {"type": "object"}, "idempotency_key": text(255), "fixed": {"type": "boolean"},
         "task_id": text(255), "task_observation": {"type": "object"}, "candidate_result_id": ref("Id"),
         "verified_revision": {"oneOf": [ref("Revision"), {"type": "null"}]}, "rescan_native_ref": ref("RecordRef"),
@@ -856,6 +858,11 @@ def schemas():
         "rescan_plan": ref("ContinuumRemediationRescanPlan"), "rescan_readiness": ref("ContinuumRemediationReadiness"),
     }, optional=("task_id", "patch_upload", "task_observation", "candidate_result_id", "verified_revision", "rescan_native_ref", "deployment_verified", "merge_verified", "patch_artifact_ids", "review_constraints", "auto_rescan", "publication", "candidate_run_id", "candidate_run_state", "rescan_plan", "rescan_readiness"))
     definitions["ContinuumRemediationReceipt"]["allOf"] = [{
+        "if": {"properties": {"state": {"const": "pr_ready_unverified"}}},
+        "then": {"required": ["task_id", "task_observation", "publication"],
+                 "properties": {"fixed": {"const": False}, "auto_rescan": {"const": False}},
+                 "not": {"anyOf": [{"required": ["candidate_run_id"]}, {"required": ["candidate_result_id"]}]}},
+    }, {
         "if": {"properties": {"fixed": {"const": True}}},
         "then": {"required": ["task_id", "task_observation", "candidate_result_id", "verified_revision", "rescan_native_ref", "deployment_verified", "merge_verified"],
                  "properties": {"state": {"const": "verified_in_revision"}, "verified_revision": ref("Revision")}},

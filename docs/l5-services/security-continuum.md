@@ -92,7 +92,7 @@ remediation still in progress keeps ADP monitoring the native job. Failed native
 produces partial coverage.
 
 Review the proposed patches in the Product Security result, then choose **Repair
-and verify**. ADP uses the repository's saved repair settings: the existing GitHub
+and open PR** (or **Repair and verify** when the rescan is selected). ADP uses the repository's saved repair settings: the existing GitHub
 App connection, exact acceptance criteria, independent checks, and review
 constraints. The owner enrolls these defaults on the existing Task repository
 binding; they must match its already authorized acceptance checks. The repair
@@ -101,13 +101,30 @@ When a scan has multiple vulnerabilities, include other fixes from that result t
 deliver them together in one Task and one validated change. Select at most one
 proposal per issue.
 
-The workflow retains the selected patches and Task request before submission.
-It shows the actual pull-request link when publication is verified. Once checks
-pass, it updates the Security source to the published PR commit and prepares one
-verification scan using the Product's existing execution limits. Keep the page open to follow the workflow;
-after returning, choose **Continue repair and verification** to resume the saved
-request. **Refresh repair status** only reads progress. The pull request follows
-the repository's normal review and merge process.
+In Product → Security settings, **Run a Continuum verification rescan after each
+repair** is a saved checkbox, off by default. It adds one paid scan of the validated
+PR revision using the same complete source scope as the original scan. It uses the
+normal Continuum scan-and-patch pipeline, not a dedicated validation API. Save the
+setting before starting a repair. The setting is stored as
+`continuum_auto_rescan` on the Product's Security configuration, separately from
+its native integration selection. Existing repairs retain their original choice.
+
+The workflow retains the selected patches, rescan choice and Task request before
+submission. The result screen streams the Task API's periodic progress messages
+and stages, with retained event history and reconnect support. Task completion
+triggers a status read; only server-validated repository and publication evidence
+can confirm checks passed and expose the actual PR link.
+
+With rescan off, the repair ends at **Pull request ready; security verification
+pending** (`pr_ready_unverified`, `fixed: false`). No source update, provider
+readiness check or additional scan is requested. Original findings remain recorded.
+With rescan on, after repository checks pass, ADP updates the Security source to
+the published PR commit and prepares one verification scan using existing limits.
+The screen shows provider readiness and scan progress separately from Task events.
+Keep the page open to follow the workflow; after returning, choose **Continue
+repair** or **Continue repair and verification** to resume the saved request.
+**Refresh repair status** only reads progress. The pull request follows the
+repository's normal review and merge process.
 
 Before the verification scan, ADP checks that the saved AWS readiness still
 applies. If it has expired, the workflow performs one ordinary provider check
@@ -126,7 +143,9 @@ adp service remediation start \
 
 Add `--include-patch another-patch` for each additional fix from the same result.
 Normal `start` and `resume` watch for up to 3,600 seconds and advance the explicitly
-requested repair through validation and one verification scan. Set
+requested repair through repository validation and PR publication, followed by one
+verification scan only when selected. A PR ready without rescan returns `ok` with
+`fixed: false`; it does not report a security-verified fix. Set
 `--wait-seconds 0` to detach. Following a timeout or interruption, use
 `adp service remediation resume` with the same Product, Project, result and patch
 arguments. It recovers the retained Task and scan instead of starting new work.
@@ -146,7 +165,9 @@ Replaying an unchanged selection in a different order is safe; replacing selecte
 patches is refused. `artifact_ids` is reserved for uploaded Task payload parts.
 The CLI and UI upload large patch sets as digest-verified JSON parts, preserving
 each patch and its issue identity. An explicit `auto_rescan: true` opts an advanced
-review into the same bounded verification workflow; advanced `start --input`
+review into the same bounded verification workflow; `false` skips the scan. When
+omitted on a new repair, the server inherits the saved Product choice (default
+false). Omitting it on a replay preserves the retained choice; advanced `start --input`
 remains detached unless `--wait-seconds` is supplied. Verification input accepts
 `task_id`, `candidate_run_id`, or `candidate_result_id`; normal users do not copy
 these identifiers. The result ID always identifies the original finding's result.

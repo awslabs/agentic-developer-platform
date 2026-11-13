@@ -12,6 +12,7 @@ from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
 
 from l5_services.models.base import Base
+from l5_services.models.configuration import Configuration, ConfigurationVersion
 from l5_services.models.setup import BindingOperation, SetupIntent
 from l5_services import security_remediation as remediation
 from l5_services.continuum_source_paths import ContinuumSourcePaths
@@ -41,6 +42,12 @@ async def store():
     original = {'run_id':'original','continuum':{'artifacts':[{'artifactId':'patch','artifactType':'PATCH','issue_id':'issue','body':{'patch':{'patch':'diff\n','patchSha256':sha256(b'diff\n').hexdigest()}}}]}}
     results = {'original':original, 'candidate':{'run_id':'candidate','coverage':'complete','coverage_mode':'full_snapshot','finding_count':0}}
     async with async_sessionmaker(engine, expire_on_commit=False)() as session:
+        session.add(Configuration(tenant_id='tenant', configuration_id='config', product_id='product',
+            project_id='project', service_id='security', relationship_revision='1', owner_id='owner',
+            current_revision=1, handoff_state='linked'))
+        session.add(ConfigurationVersion(tenant_id='tenant', configuration_id='config', revision=1,
+            settings={}, inherited_fields=[], gaps=[], state='ready', hash='a' * 64))
+        await session.commit()
         async def get(result_id):
             return results[result_id]
         finding_rows = [{'finding_id': 'finding-1', 'native_id': 'native-1', 'claim': 'Original provider description.',
@@ -57,6 +64,61 @@ async def store():
 
 async def prepared(store):
     return await remediation.prepare(store, 'original','patch', {'repository_alias':'product-repo','acceptance_criteria':['vulnerability regression passes']})
+
+
+@pytest.mark.parametrize('preference', [None, False, True])
+async def test_new_repair_inherits_current_product_choice_and_resume_keeps_it(store, preference):
+    version = await store.session.get(ConfigurationVersion, ('tenant', 'config', 1))
+    version.settings = {} if preference is None else {'continuum_auto_rescan': preference}
+    await store.session.commit()
+    first = await prepared(store)
+    assert first['auto_rescan'] is (preference is True)
+    configuration = await store.session.get(Configuration, ('tenant', 'config'))
+    configuration.current_revision = 2
+    store.session.add(ConfigurationVersion(tenant_id='tenant', configuration_id='config', revision=2,
+        settings={'continuum_auto_rescan': preference is not True}, inherited_fields=[], gaps=[], state='ready', hash='b' * 64))
+    await store.session.commit()
+    assert await prepared(store) == first
+
+
+async def test_new_request_uses_current_configuration_instead_of_original_scan_revision(store):
+    configuration = await store.session.get(Configuration, ('tenant', 'config'))
+    configuration.current_revision = 2
+    store.session.add(ConfigurationVersion(tenant_id='tenant', configuration_id='config', revision=2,
+        settings={'continuum_auto_rescan': True}, inherited_fields=[], gaps=[], state='ready', hash='b' * 64))
+    await store.session.commit()
+    assert (await prepared(store))['auto_rescan'] is True
+
+
+async def test_unselected_rescan_finishes_at_validated_pr_without_claiming_fixed(store):
+    from unittest.mock import AsyncMock
+    store.security_remediation_task = AsyncMock(return_value=published_observation())
+    await prepared(store)
+    result = await remediation.inspect(store, 'original', 'patch', task_id=TASK)
+    assert result['state'] == 'pr_ready_unverified' and result['fixed'] is False
+    assert result['publication']['validation_status'] == 'passed'
+    assert 'candidate_run_id' not in result and 'candidate_result_id' not in result
+    assert (await remediation.inspect(store, 'original', 'patch', refresh=True)) == result
+    opted_in = await remediation.prepare(store, 'original', 'patch', {
+        'repository_alias': 'product-repo', 'acceptance_criteria': ['vulnerability regression passes'], 'auto_rescan': True})
+    assert opted_in['state'] == 'awaiting_rescan' and opted_in['auto_rescan'] is True
+    assert opted_in['task_id'] == TASK and opted_in['task_request'] == result['task_request']
+    assert opted_in['idempotency_key'] == result['idempotency_key'] and opted_in['fixed'] is False
+
+
+async def test_task_completion_without_publication_does_not_finish_repair(store):
+    await prepared(store)
+    result = await remediation.inspect(store, 'original', 'patch', task_id=TASK)
+    assert result['state'] != 'pr_ready_unverified' and result['fixed'] is False
+
+
+async def test_product_rescan_preference_requires_same_configuration_owner(store):
+    configuration = await store.session.get(Configuration, ('tenant', 'config'))
+    configuration.owner_id = 'other'
+    await store.session.commit()
+    with pytest.raises(HTTPException) as error:
+        await prepared(store)
+    assert error.value.status_code == 404
 
 
 def mapped_source(store):
@@ -547,7 +609,7 @@ async def test_conflicting_artifact_request_cannot_partly_opt_in_to_paid_rescan(
             'artifact_ids':['art_' + str(uuid4()) for _ in ids]})
     assert error.value.detail['code'] == 'remediation_artifacts_changed'
     row = await store.session.get(remediation.SecurityRemediation, ('tenant','original','patch'))
-    assert row.receipt == receipt and 'auto_rescan' not in row.receipt
+    assert row.receipt == receipt and row.receipt['auto_rescan'] is False
 
 
 def published_observation():
@@ -724,7 +786,7 @@ async def test_public_workflow_routes_keep_reads_inert_and_server_rescan_keys_sc
     async with AsyncClient(transport=ASGITransport(app=app),base_url='http://test') as client:
         context = await client.get(path + '/context')
         assert context.status_code == 200 and context.headers['cache-control'] == 'no-store'
-        assert context.json() == {**defaults,'patch_artifact_ids':['patch'],'source_ref':store.runs['original'].input['sources'][0]}
+        assert context.json() == {**defaults,'auto_rescan':False,'patch_artifact_ids':['patch'],'source_ref':store.runs['original'].input['sources'][0]}
         assert (await client.get(path + '/status')).status_code == 404
         receipt = await prepared(store)
         commit = store.session.commit
@@ -763,7 +825,7 @@ async def test_context_uses_enrolled_defaults_and_selects_each_issue_once(store)
         return expected
     store.security_remediation_defaults = defaults
     result = await remediation.context(store, 'original', 'patch')
-    assert result == {**expected, 'patch_artifact_ids': ['patch'], 'source_ref': store.runs['original'].input['sources'][0]}
+    assert result == {**expected, 'auto_rescan': False, 'patch_artifact_ids': ['patch'], 'source_ref': store.runs['original'].input['sources'][0]}
     duplicate = deepcopy(store.results['original']['continuum']['artifacts'][0])
     duplicate['artifactId'] = 'another'
     store.results['original']['continuum']['artifacts'].append(duplicate)

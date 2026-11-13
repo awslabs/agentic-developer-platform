@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { readTaskEvents, type TaskEvent } from '@/services/taskActivity';
 
 /** Durable Task events are bounded evidence, not a native client transcript. */
-export function TaskEventStream({ taskId, isOpen, onTerminal }: {
-  taskId: string; isOpen: boolean; onTerminal?: () => void;
+export function TaskEventStream({ taskId, isOpen, onTerminal, presentation = 'evidence' }: {
+  taskId: string; isOpen: boolean; onTerminal?: () => void; presentation?: 'evidence' | 'progress';
 }) {
   const [events, setEvents] = useState<TaskEvent[]>([]);
   const [status, setStatus] = useState('Connecting…');
@@ -21,7 +21,12 @@ export function TaskEventStream({ taskId, isOpen, onTerminal }: {
     setStatus('Connecting…');
     void readTaskEvents(taskId, cursor.current, controller.signal, update => {
       if (controller.signal.aborted) return;
-      if (update.kind === 'snapshot') { setStatus(`Connected; Task ${update.status ?? 'status unknown'}`); return; }
+      if (update.kind === 'snapshot') {
+        terminal = ['completed', 'failed', 'cancelled'].includes(update.status ?? '');
+        setStatus(`Connected; Task ${update.status ?? 'status unknown'}`);
+        if (terminal) callback.current?.();
+        return;
+      }
       const event = update.event!;
       if (event.sequence <= sequence.current) return;
       if ((event.sequence !== sequence.current + 1) || event.type === 'history.gap') setGap(true);
@@ -30,9 +35,10 @@ export function TaskEventStream({ taskId, isOpen, onTerminal }: {
       let size = next.reduce((total, item) => total + JSON.stringify(item).length, 0);
       while (next.length > 128 || size > 262144) { size -= JSON.stringify(next.shift()).length; setGap(true); }
       history.current = next; setEvents(next);
-      terminal = ['task.completed', 'task.failed', 'task.cancelled'].includes(event.type);
+      const wasTerminal = terminal;
+      terminal = terminal || ['task.completed', 'task.failed', 'task.cancelled'].includes(event.type);
       setStatus(terminal ? 'Task finished' : 'Connected');
-      if (terminal) callback.current?.();
+      if (terminal && !wasTerminal) callback.current?.();
     }).then(() => {
       if (!controller.signal.aborted && !terminal) setStatus('Stream disconnected. Reconnect to resume retained events.');
     }).catch(() => {
@@ -41,16 +47,24 @@ export function TaskEventStream({ taskId, isOpen, onTerminal }: {
     return () => controller.abort();
   }, [taskId, isOpen, attempt]);
   if (!isOpen) return null;
-  return <section aria-label="Task event stream" className="mt-4 space-y-2">
-    <h3 className="font-semibold">Task event stream</h3>
-    <p className="text-sm">Retained Task events; this is not a full native agent transcript.</p>
+  return <section aria-label={presentation === 'progress' ? 'Repair Task progress' : 'Task event stream'} className="mt-4 space-y-2">
+    <h3 className="font-semibold">{presentation === 'progress' ? 'Repair Task progress' : 'Task event stream'}</h3>
+    <p className="text-sm">{presentation === 'progress'
+      ? 'Live updates from the ADP developer Task. Repository checks and security verification are confirmed separately above.'
+      : 'Retained Task events; this is not a full native agent transcript.'}</p>
     <p role="status">{status}</p>
     {gap && <p role="status">Some event history is omitted from this view.</p>}
     <button type="button" className="text-blue-600 underline" onClick={() => setAttempt(value => value + 1)}>Reconnect stream</button>
     <div className="max-h-96 overflow-auto" tabIndex={0} aria-label="Task events">
       {events.map(event => <article key={event.sequence} className="py-2">
-        <p>{event.type} · {event.timestamp}</p>
-        <pre className="whitespace-pre-wrap break-words text-sm">{JSON.stringify(event.data, null, 2)}</pre>
+        {presentation === 'progress' ? <>
+          <p>{typeof event.data.stage === 'string' ? event.data.stage.replace(/[_.-]/g, ' ') : event.type.replace(/[_.-]/g, ' ')} · {event.timestamp}</p>
+          {typeof event.data.message === 'string' && <p className="whitespace-pre-wrap break-words">{event.data.message}</p>}
+          <details><summary>Event details</summary><pre className="whitespace-pre-wrap break-words text-sm">{JSON.stringify(event.data, null, 2)}</pre></details>
+        </> : <>
+          <p>{event.type} · {event.timestamp}</p>
+          <pre className="whitespace-pre-wrap break-words text-sm">{JSON.stringify(event.data, null, 2)}</pre>
+        </>}
       </article>)}
     </div>
   </section>;

@@ -51,6 +51,7 @@ class Client:
         if path.endswith("/context"):
             return {
                 "repository_alias": "product-repo",
+                "auto_rescan": True,
                 "acceptance_criteria": CRITERIA,
                 "review_constraints": CONSTRAINTS,
                 "patch_artifact_ids": ["patch", "second"],
@@ -132,6 +133,39 @@ def test_resume_reuses_existing_task_and_exact_constraints(clock):
         "auto_rescan": True,
     }
     assert sum(path.endswith("/rescan-start") for _, path, _, _ in client.calls) == 1
+
+
+def test_unselected_rescan_finishes_with_pr_ready_and_fixed_false(clock):
+    ready = {**VALIDATED, "state": "pr_ready_unverified", "auto_rescan": False}
+    client = Client([ready], prepared={**REVIEW, "auto_rescan": False})
+    result = run(client, "start")
+    assert result["status"] == "ok" and result["detail"]["fixed"] is False
+    assert "security verification pending" in service.remediation_display(ready)["progress"]
+    assert not any(path.endswith(("/rescan-plan", "/rescan-start")) for _, path, _, _ in client.calls)
+    client.calls.clear()
+    assert run(client, "resume")["detail"] == ready
+    assert [(method, path) for method, path, _, _ in client.calls] == [("GET", BASE + "/status")]
+
+
+@pytest.mark.parametrize("preference", [None, False, True])
+def test_new_cli_request_honors_product_default_and_resume_preserves_retained_choice(preference, clock):
+    class SettingsClient(Client):
+        def request(self, method, path, body=None, **kwargs):
+            result = super().request(method, path, body, **kwargs)
+            if path.endswith('/context'):
+                result.pop('auto_rescan')
+                if preference is not None:
+                    result['auto_rescan'] = preference
+            return result
+    client = SettingsClient(prepared={**REVIEW, 'auto_rescan': preference is True})
+    run(client, 'start', '--wait-seconds', '0')
+    body = next(body for _, path, body, _ in client.calls if path.endswith('/prepare'))
+    assert body['auto_rescan'] is (preference is True)
+    client = SettingsClient([dict(PENDING, auto_rescan=False)], prepared=dict(PENDING, auto_rescan=False))
+    run(client, 'resume', '--wait-seconds', '0')
+    body = next(body for _, path, body, _ in client.calls if path.endswith('/prepare'))
+    assert body['auto_rescan'] is False
+    assert not any(path == '/v1/tasks' or path.endswith('/rescan-start') for _, path, _, _ in client.calls)
 
 
 @pytest.mark.parametrize("state,expected", [("outcome_unknown", "unknown"), ("failed", "failed"), ("blocked", "failed"), ("partial", "failed")])

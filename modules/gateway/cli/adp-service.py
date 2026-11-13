@@ -387,15 +387,18 @@ def remediation_outcome(receipt):
         return "unknown"
     if states & (REMEDIATION_STOP_STATES | {"findings_remain", "delivery_limit_exceeded"}):
         return "failed"
+    if receipt["state"] == "pr_ready_unverified" and receipt.get("auto_rescan") is not True:
+        return "ok"
     return "pending"
 
 
 def remediation_display(receipt):
     """Keep patch payloads and Task internals out of the ordinary CLI display."""
     outcome = remediation_outcome(receipt)
-    progress = ("Fix verified by a complete scan" if outcome == "ok" else
+    progress = ("Fix verified by a complete scan" if receipt["fixed"] else
                 "Verification scan completed; findings remain" if receipt["state"] == "findings_remain" else
                 "Repair or verification needs attention" if outcome in {"failed", "unknown"} else
+                "Pull request ready; security verification pending (rescan not selected)" if receipt["state"] == "pr_ready_unverified" else
                 "Verification scan in progress" if receipt.get("candidate_run_id") else
                 "Checking provider readiness for the verification scan" if receipt["state"] == "rescan_preparing" else
                 "Pull request validated; verification scan pending" if receipt.get("publication") else
@@ -434,7 +437,7 @@ def remediation_request(args, client, path):
         identifier(patch_id)
     return {"repository_alias": context["repository_alias"], "acceptance_criteria": context["acceptance_criteria"],
             "review_constraints": context.get("review_constraints", []), "patch_artifact_ids": selected,
-            "auto_rescan": args.verb == "start"}
+            "auto_rescan": context.get("auto_rescan") is True}
 
 
 def wait_for_remediation(args, client, path, *, advance, receipt=None):
@@ -489,7 +492,7 @@ def start_remediation(args, client, path):
         body = {"repository_alias": request.get("inputs", {}).get("repository_binding"),
                 "acceptance_criteria": request.get("acceptance_criteria"),
                 "patch_artifact_ids": saved.get("patch_artifact_ids", [args.artifact_id]),
-                "review_constraints": saved.get("review_constraints", []), "auto_rescan": True}
+                "review_constraints": saved.get("review_constraints", []), "auto_rescan": saved.get("auto_rescan") is True}
     else:
         body = remediation_request(args, client, path)
     prepared = client.request("POST", path + "/prepare", body,

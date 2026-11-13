@@ -37,6 +37,21 @@ async def selection(store, result_id, artifact_id):
     return result, run, matches[0]
 
 
+async def product_auto_rescan(store, run):
+    """Read the current Product preference, separate from native source identity.
+
+    Only new repairs inherit it. Retained repairs keep their original intent.
+    """
+    from l5_services.api.configuration import ConfigurationStore
+
+    configuration, version = await ConfigurationStore(store.session, run.tenant_id, store.actor_id).current(
+        run.product_id, run.project_id, "security"
+    )
+    if configuration.configuration_id != run.configuration_id or configuration.owner_id != store.actor_id:
+        raise HTTPException(404, detail={"code": "not_found"})
+    return version.settings.get("continuum_auto_rescan") is True
+
+
 async def prepare(store, result_id, artifact_id, body):
     result, run, artifact = await selection(store, result_id, artifact_id)
     if (set(body) - {"repository_alias", "acceptance_criteria", "artifact_ids", "patch_artifact_ids", "review_constraints", "auto_rescan"}
@@ -167,6 +182,8 @@ async def prepare(store, result_id, artifact_id, body):
             if prior.receipt.get("auto_rescan") is True and body["auto_rescan"] is not True:
                 raise HTTPException(409, detail={"code": "remediation_rescan_intent_changed"})
             updated["auto_rescan"] = body["auto_rescan"]
+            if body["auto_rescan"] and updated["state"] == "pr_ready_unverified":
+                updated["state"] = "awaiting_rescan"
         if artifact_ids is not None:
             existing_ids = prior.receipt["task_request"].get("artifact_ids")
             if existing_ids is not None and existing_ids != artifact_ids:
@@ -182,7 +199,7 @@ async def prepare(store, result_id, artifact_id, body):
         state = "reviewed"
     receipt = {"state": state, "task_request": request,
                "idempotency_key": str(uuid5(NAMESPACE_URL, ":".join(key))), "fixed": False,
-               **({"auto_rescan": body["auto_rescan"]} if "auto_rescan" in body else {}),
+               "auto_rescan": body["auto_rescan"] if "auto_rescan" in body else await product_auto_rescan(store, run),
                **({"review_constraints": constraints} if context is not None else {}),
                **({"patch_artifact_ids": sorted(selected_ids)} if multiple else {}),
                **({"patch_upload": patch_upload} if patch_upload else {})}
@@ -221,6 +238,9 @@ async def inspect(store, result_id, artifact_id, *, task_id=None, candidate_resu
                        fixed=retained_verification)
         if observed.get("publication"):
             receipt["publication"] = observed["publication"]
+            if (receipt["state"] == "awaiting_rescan" and receipt.get("auto_rescan") is not True
+                    and not (receipt.get("candidate_run_id") or candidate_run_id or candidate_result_id)):
+                receipt["state"] = "pr_ready_unverified"
     if candidate_run_id is not None and receipt.get("candidate_run_id", candidate_run_id) != candidate_run_id:
         raise HTTPException(409, detail={"code": "remediation_rescan_changed"})
     candidate_run_id = candidate_run_id or (receipt.get("candidate_run_id") if refresh else None)
@@ -368,7 +388,8 @@ async def context(store, result_id, artifact_id):
     ids = sorted(item["artifactId"] for item in selected.values())
     if artifact_id not in ids or not 1 <= len(ids) <= 20:
         raise HTTPException(409, detail={"code": "remediation_patch_selection_ambiguous"})
-    return {**defaults, "patch_artifact_ids": ids, "source_ref": run.input["sources"][0]}
+    return {**defaults, "auto_rescan": await product_auto_rescan(store, run),
+            "patch_artifact_ids": ids, "source_ref": run.input["sources"][0]}
 
 
 async def rescan_plan(store, result_id, artifact_id):

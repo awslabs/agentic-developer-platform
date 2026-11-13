@@ -62,6 +62,32 @@ describe('Security scheduled assessments in the configuration page', () => {
     vi.mocked(saveSecurityConfiguration).mockResolvedValue({ value: { ...configurationValue, revision: 5 }, etag: '"configuration-five"' } as never);
   });
 
+  it('saves and reloads the product rescan checkbox with version protection, defaulting off', async () => {
+    const continuum = {source_bucket: 'example-source', integration_ref: {...connection, record_type: 'continuum_integration', record_id: 'integration', record_revision: 'created'}};
+    let saved = {...configurationValue, settings: {...configurationValue.settings, continuum, capabilities: ['vulnerability_remediation'], triggers: []}};
+    vi.mocked(getSecurityOptions).mockResolvedValue({...options, capabilities: ['vulnerability_remediation']} as never);
+    vi.mocked(getSecurityConfiguration).mockImplementation(async () => ({value: saved, etag: '"configuration-four"'}) as never);
+    vi.mocked(saveSecurityConfiguration).mockImplementation(async (_p, _j, choices) => {
+      saved = {...saved, settings: {...saved.settings, ...choices}} as typeof saved;
+      return {value: saved, etag: '"configuration-five"'} as never;
+    });
+    const label = 'Run a Continuum verification rescan after each repair';
+    const view = mount();
+    expect(await screen.findByRole('checkbox', {name: label})).not.toBeChecked();
+    await userEvent.click(screen.getByRole('checkbox', {name: label}));
+    await userEvent.click(screen.getByRole('button', {name: 'Save setup'}));
+    await waitFor(() => expect(saveSecurityConfiguration).toHaveBeenCalledWith('product-one', 'project-one',
+      expect.objectContaining({continuum_auto_rescan: true, continuum}), '"configuration-four"', undefined, undefined));
+    await screen.findByText(/Security setup saved/);
+    view.unmount();
+    mount();
+    expect(await screen.findByRole('checkbox', {name: label})).toBeChecked();
+    await userEvent.click(screen.getByRole('checkbox', {name: label}));
+    await userEvent.click(screen.getByRole('button', {name: 'Save setup'}));
+    await waitFor(() => expect(saveSecurityConfiguration).toHaveBeenLastCalledWith('product-one', 'project-one',
+      expect.objectContaining({continuum_auto_rescan: false, continuum}), '"configuration-four"', undefined, undefined));
+  });
+
   it('renders the readiness the Security adapter really stores for a saved schedule', async () => {
     mount();
     const threatRow = await screen.findByLabelText('Scheduled threat_model');

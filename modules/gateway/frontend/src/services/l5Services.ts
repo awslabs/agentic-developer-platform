@@ -10,6 +10,7 @@ export interface SecurityOptions {
 }
 
 export interface SecuritySettings {
+  continuum_auto_rescan?: boolean;
   limits?: SecurityLimits;
   continuum?: { integration_ref: RecordReference; source_bucket: string };
   purpose?: string;
@@ -764,6 +765,7 @@ export interface SecurityRemediationReceipt {
   task_observation?: { state: string; validated_commit?: string; publication_url?: string };
 }
 export interface SecurityRemediationContext {
+  auto_rescan?: boolean;
   repository_alias: string;
   repository: { provider: string; repository_id: string; repository: string };
   acceptance_criteria: string[];
