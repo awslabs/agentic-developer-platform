@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { readTaskEvents, type TaskEvent } from '@/services/taskActivity';
 
+function terminalStatus(value?: string) {
+  return value && ['completed', 'failed', 'cancelled'].includes(value) ? value : undefined;
+}
+
 /** Durable Task events are bounded evidence, not a native client transcript. */
 export function TaskEventStream({ taskId, isOpen, onTerminal, presentation = 'evidence' }: {
   taskId: string; isOpen: boolean; onTerminal?: () => void; presentation?: 'evidence' | 'progress';
@@ -17,13 +21,13 @@ export function TaskEventStream({ taskId, isOpen, onTerminal, presentation = 'ev
   useEffect(() => {
     if (!isOpen) return;
     const controller = new AbortController();
-    let terminal = false;
+    let terminal: string | undefined;
     setStatus('Connecting…');
     void readTaskEvents(taskId, cursor.current, controller.signal, update => {
       if (controller.signal.aborted) return;
       if (update.kind === 'snapshot') {
-        terminal = ['completed', 'failed', 'cancelled'].includes(update.status ?? '');
-        setStatus(`Connected; Task ${update.status ?? 'status unknown'}`);
+        terminal = terminalStatus(update.status);
+        setStatus(terminal ? `Task ${terminal}` : `Connected; Task ${update.status ?? 'status unknown'}`);
         if (terminal) callback.current?.();
         return;
       }
@@ -36,8 +40,8 @@ export function TaskEventStream({ taskId, isOpen, onTerminal, presentation = 'ev
       while (next.length > 128 || size > 262144) { size -= JSON.stringify(next.shift()).length; setGap(true); }
       history.current = next; setEvents(next);
       const wasTerminal = terminal;
-      terminal = terminal || ['task.completed', 'task.failed', 'task.cancelled'].includes(event.type);
-      setStatus(terminal ? 'Task finished' : 'Connected');
+      terminal = terminal ?? (event.type.startsWith('task.') ? terminalStatus(event.type.slice(5)) : undefined);
+      setStatus(terminal ? `Task ${terminal}` : 'Connected');
       if (terminal && !wasTerminal) callback.current?.();
     }).then(() => {
       if (!controller.signal.aborted && !terminal) setStatus('Stream disconnected. Reconnect to resume retained events.');

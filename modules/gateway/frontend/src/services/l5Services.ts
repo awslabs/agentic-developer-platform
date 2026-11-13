@@ -768,7 +768,8 @@ export interface SecurityRemediationReceipt {
   candidate_run_id?: string; candidate_result_id?: string; candidate_run_state?: string;
   publication?: { provider: 'github'; url: string; number: number; branch: string; head_revision: string; validation_status: 'passed' };
   patch_upload?: { patch: string; parts: { offset: number; content_length: number; content_sha256: string }[] };
-  task_observation?: { state: string; validated_commit?: string; publication_url?: string };
+  task_observation?: { state: string; validated_commit?: string; publication_url?: string;
+    error?: { code: string; message: string } };
 }
 export interface SecurityRemediationContext {
   delivery_mode?: 'pull_request' | 'auto_merge';
