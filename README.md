@@ -42,8 +42,8 @@ ADP grows with you in **three stages**. Start with Stage 1 on day one and add th
 
 | Capability | What it does |
 |---|---|
-| <img src="docs/assets/icons/identity.svg" width="28" alt=""> **Any tool, one way in** | Claude Code and Codex connect through one gateway. You sign in with GitHub and get short-lived credentials, so no API keys ever sit on a laptop. |
-| <img src="docs/assets/icons/aws-agentcore.png" width="28" alt=""> **Tools, not just models** | One MCP tool gateway (Amazon Bedrock AgentCore) gives every agent web search, a code sandbox, a browser, code search and GitHub/Jira — using the same sign-in as model access, so there's one login for tools and models. |
+| <img src="docs/assets/icons/identity.svg" width="28" alt=""> **Any coding agent, one unified login** | One `adp login` is all it takes to use Claude Code, Codex, Kimi Code, or the Claude and ChatGPT desktop apps. Sign in once with GitHub and every tool gets short-lived credentials — no API keys ever sit on a laptop. |
+| <img src="docs/assets/icons/aws-agentcore.png" width="28" alt=""> **Tools, not just models** | One MCP tool gateway (Amazon Bedrock AgentCore) gives every agent [web search and cited web answers](docs/tools/web-answer.md), a [code sandbox](docs/tools/shared-agentcore-tools.md), a [browser](docs/tools/shared-agentcore-tools.md), [code search](docs/agent-context/knowledge-layer-design.md), [GitHub](docs/tools/connections-onboarding.md) and [Jira](modules/tools/atlassian-forge/README.md) — using the same sign-in as model access, so there's one login for tools and models. |
 | <img src="docs/assets/icons/aws-ec2.svg" width="28" alt=""> **Cloud Dev Box** | A per-developer cloud desktop on EC2, pre-loaded with Claude Code, Codex and [Kiro Crew](docs/kiro-crew/), already signed in to GitHub and GitLab. It backs up its memory to S3 every few minutes, so a crash or a lost box never loses your work. |
 | <img src="docs/assets/icons/budget.svg" width="28" alt=""> **Budgets before the call** | Per-run, daily and team caps are checked *before* each Bedrock call. Each team can **bring its own AWS account**, so its usage lands on its own bill and uses its own quota. |
 | <img src="docs/assets/icons/measure.svg" width="28" alt=""> **Measure what it delivered** | Cost is joined to stories and delivery: lead time, cost per story, rework. |
@@ -52,7 +52,7 @@ ADP grows with you in **three stages**. Start with Stage 1 on day one and add th
 
 | Capability | What it does |
 |---|---|
-| <img src="docs/assets/icons/agent.svg" width="28" alt=""> **@mention an agent** | Tag `@agent-developer` on a GitHub issue. A persona agent (developer, architect, reviewer, ops) starts on EKS and opens a PR. You can pause, steer or abort it while it runs. |
+| <img src="docs/assets/icons/agent.svg" width="28" alt=""> **@mention an agent** | Tag `@agent-developer` on a GitHub issue. A persona agent (developer, architect, reviewer, ops) starts on EKS and opens a PR. Each persona runs on either harness — tag `@agent-codex-developer` instead of `@agent-developer` to run it on Codex rather than Claude Code. See the [agent catalogue](docs/agent-catalogue.md) for every persona and its exact mention string. You can pause, steer or abort it while it runs. |
 | <img src="docs/assets/icons/engine.svg" width="28" alt=""> **Delivery engine** | Turn an epic into a plan graph. A person approves the plan, and agents run its stories in parallel. **No agent ever approves its own PR.** |
 | <img src="docs/assets/icons/aws-eventbridge.svg" width="28" alt=""> **Self-healing CI** | A broken pipeline raises an event and a fix agent opens a PR. The Task API lets any app or agent start work the same way. |
 | <img src="docs/assets/icons/aws-eks.svg" width="28" alt=""> **Fleet scale** | KEDA plus EKS Auto Mode, scaling from 0 to thousands of sessions by turning settings, not by redesigning. |
@@ -83,7 +83,7 @@ adp claude setup    # or: adp codex setup
 adp claude          # or: adp codex
 ```
 
-Kimi Code also uses the ADP login, with a separately configured Kimi adapter. See **CLI Setup** in your deployment for tool-specific instructions.
+Kimi Code, the Claude desktop app and the ChatGPT desktop app all use this same ADP login — no second sign-in. Each needs a short one-time setup step (Kimi needs a separately configured adapter; the desktop apps need `adp claude-desktop setup` or the equivalent). See **Apps & CLI Setup** in your deployment for tool-specific instructions.
 
 ### Deploy ADP in your AWS account: choose your depth
 
