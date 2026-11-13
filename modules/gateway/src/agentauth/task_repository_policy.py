@@ -161,7 +161,12 @@ def repositories(policy):
         excluded = {
             name
             for name in (
-                "validation_checks", "acceptance_checks", "source_revision", "path_prefixes", "remediation_defaults", "remediation_auto_merge"
+                "validation_checks",
+                "acceptance_checks",
+                "source_revision",
+                "path_prefixes",
+                "remediation_defaults",
+                "remediation_auto_merge",
             )
             if not getattr(binding, name)
         }
