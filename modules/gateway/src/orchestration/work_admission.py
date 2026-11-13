@@ -24,7 +24,6 @@ from src.agentauth.abort_reconciliation import (
     TRANSIENT_REPAIR_FAILURE,
     AbortRepair,
     repair_aborted_terminal_status,
-    repair_vanished_terminal_status,
 )
 from src.agentauth.composition import WEBHOOK_EVENTS_TABLE_ENV
 from src.agentauth.grants import AUTHORITY_GATE_DECISION, AUTHORITY_GITHUB_EVENT, AUTHORITY_GITLAB_EVENT, AUTHORITY_SERVICE_POLICY
@@ -485,24 +484,6 @@ def cancel_unstarted_claim(store, raw: dict, *, now: datetime) -> bool:
     return True
 
 
-#: How long a bound pod must have been silent before its absence from the API counts as
-#: exit evidence. Long enough that a pod which is merely between heartbeats, or whose
-#: object the API briefly cannot serve, is never mistaken for a vanished one.
-VANISHED_POD_GRACE_SECONDS = 300
-
-
-async def _pod_vanished(workloads, *, name: str, heartbeat_at: datetime | None, now: datetime) -> bool:
-    """Positive 404/NotFound for a bound pod whose claim has been silent for the grace period."""
-    is_absent = getattr(workloads, "is_absent", None)
-    if is_absent is None or heartbeat_at is None:
-        return False
-    if heartbeat_at.tzinfo is None:  # SQLite test sessions hand back naive UTC timestamps
-        heartbeat_at = heartbeat_at.replace(tzinfo=UTC)
-    if (now - heartbeat_at).total_seconds() < VANISHED_POD_GRACE_SECONDS:
-        return False
-    return bool(await run_in_threadpool(is_absent, name=name))
-
-
 async def recover_exited_claims(session, *, store, workloads, limit: int = 50, after_id: str | None = None) -> ClaimRecoveryReport:
     """Bounded recovery after a worker dies before its terminal callback.
 
@@ -591,25 +572,16 @@ async def recover_exited_claims(session, *, store, workloads, limit: int = 50, a
                     # and releases instead of wedging the lane indefinitely.
                     logger.warning("holding work claim to retry an aborted run's terminal repair invocation=%s", row.active_run_id)
                     continue
-        elif name and uid and await _pod_vanished(workloads, name=name, heartbeat_at=row.heartbeat_at, now=datetime.now(UTC)):
-            # The pod object is gone (404 NotFound), the run had been bound to it, and
-            # nothing has heartbeated for a full grace period: GC of a completed Job,
-            # an operator deletion or a lost node. Without this the claim stays held
-            # until the lease-lapse stall fence hours later, and a reviewer run has no
-            # settlement path at all (#7783). A transport error is never "vanished".
-            evidence = f"kubernetes pod vanished:{uid} run:{row.active_run_id}"
-            # The run can never report now. Record its exit on the events row first so
-            # liveness readers (review recovery, continuation discharge, the dashboard)
-            # see a terminal run instead of refusing forever with "unverified"; the
-            # claim release below may legitimately stay blocked while a committed
-            # continuation is outstanding — the recorded exit is what lets that
-            # continuation be recovered.
-            repair = await _repair_vanished_before_release(store=store, invocation_id=row.active_run_id, tenant_id=row.org_id, raw=raw)
-            repaired += int(repair.repaired)
-            if repair.reason == TRANSIENT_REPAIR_FAILURE:
-                logger.warning("holding work claim to retry a vanished run's terminal repair invocation=%s", row.active_run_id)
-                continue
         else:
+            # A bound pod the API reports 404/NotFound (#9930 B1: `is_absent`) is not exit
+            # evidence by itself — a force-deleted pod on a partitioned node can still have
+            # a running process (kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/
+            # #pod-termination: forced deletion does not wait for kubelet confirmation).
+            # This cohort previously settled here as `abandoned` on 404 + a stale heartbeat
+            # alone (#7783); that was exactly the unproven-exit inference `has_exited` above
+            # exists to avoid. Hold the claim; recovery for a pod that has already vanished
+            # from the API needs independently retained proof (design for #9930, R2 — not
+            # yet built) or an operator, not a second inference of the same missing fact.
             continue
         parent_grant = raw.get("parent_grant_id", {}).get("S")
         reservation = raw.get("dispatch_reservation_id", {}).get("S")
@@ -678,22 +650,6 @@ async def _conclude_superseded_continuation(session, *, org_id: str, claim_id: s
         return False
     logger.warning("concluded superseded node's open continuation execution=%s node=%s", pending.execution_id, node.id)
     return True
-
-
-async def _repair_vanished_before_release(*, store, invocation_id: str, tenant_id: str, raw: dict) -> AbortRepair:
-    """Record a vanished pod's run as failed on the events row; never raises (#7783)."""
-    client = getattr(store, "client", None)
-    if client is None:
-        return AbortRepair(False, "events_client_unavailable")
-    return await run_in_threadpool(
-        repair_vanished_terminal_status,
-        authority_client=client,
-        events_table=os.environ.get(WEBHOOK_EVENTS_TABLE_ENV, ""),
-        execution=raw,
-        invocation_id=invocation_id,
-        tenant_id=tenant_id,
-        authority_table=getattr(store, "table", None),
-    )
 
 
 async def _repair_before_release(*, store, invocation_id: str, tenant_id: str, raw: dict) -> AbortRepair:
