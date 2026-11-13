@@ -179,6 +179,20 @@ async def task_observation(actor, run, task_id, request, *, db, with_repository=
             ):
                 raise HTTPException(409, detail={"code": "remediation_artifact_unconfirmed"})
         result = {"task_id": task_id, "state": task.get("state"), "validated_commit": None}
+        if task.get("state") == "failed":
+            # The owned Task record is evidence; provider error text is not a
+            # public diagnostic. Recognize only this exact bounded failure.
+            error = task.get("error")
+            exceeded = (
+                isinstance(error, dict)
+                and error.get("code") == "process_failed"
+                and error.get("message") == "Codex Task model bridge failed: request_bound_exceeded."
+                and error.get("child_exit_confirmed") is True
+            )
+            result["error"] = {
+                "code": "request_bound_exceeded" if exceeded else "task_failed",
+                "message": "The Task model request exceeded its supported size limit." if exceeded else "The repair Task stopped before completion.",
+            }
         if task.get("state") != "completed":
             return result, None, None
         identity = SimpleNamespace(task_id=task_id, runtime_attempt_id=task.get("runtime_attempt_id"))

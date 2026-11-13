@@ -106,6 +106,34 @@ it('does not trust a Task completion event as proof of repository or security va
   expect(api.startContinuumRemediationRescan).not.toHaveBeenCalled();
 });
 
+it('shows an owned pre-model failure without claiming repository validation ran or offering to resume it', async () => {
+  vi.mocked(api.getContinuumRemediationStatus).mockResolvedValue({...receipt, task_id: 'task', state: 'task_pending',
+    task_observation: {state: 'failed', error: {code: 'request_bound_exceeded',
+      message: 'The Task model request exceeded its supported size limit.'}}});
+  render(<SecurityContinuumResults productId="product" projectId="project" result={result} />);
+  expect(await screen.findByText('Repair Task failed')).toBeVisible();
+  expect(screen.getByRole('alert')).toHaveTextContent('The Task model request exceeded its supported size limit. (request_bound_exceeded)');
+  expect(screen.getByRole('alert')).toHaveTextContent('continuing this saved repair cannot restart it');
+  expect(screen.queryByText('Repository validation or PR publication needs attention')).not.toBeInTheDocument();
+  expect(screen.queryByText('Repository checks passed.')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', {name: /Continue repair/})).not.toBeInTheDocument();
+  expect(api.startContinuumRemediationTask).not.toHaveBeenCalled();
+  expect(api.startContinuumRemediationRescan).not.toHaveBeenCalled();
+  expect(api.mergeContinuumRemediation).not.toHaveBeenCalled();
+});
+
+it.each([['failed', 'Repair Task failed'], ['cancelled', 'Repair Task cancelled']])(
+  'renders a legacy %s receipt without inventing an error or completed stage', async (state, label) => {
+    vi.mocked(api.getContinuumRemediationStatus).mockResolvedValue({...receipt, task_id: 'task', state: 'task_pending',
+      task_observation: {state}});
+    render(<SecurityContinuumResults productId="product" projectId="project" result={result} />);
+    expect(await screen.findByText(label)).toBeVisible();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.queryByText('Repository validation or PR publication needs attention')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', {name: /Continue repair/})).not.toBeInTheDocument();
+  },
+);
+
 describe('Continuum repair workflow', () => {
   it('uses saved policy and starts the retained Task without manual setup', async () => {
     await start();

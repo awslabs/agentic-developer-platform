@@ -23,6 +23,36 @@ it('refreshes confirmed status once for a terminal snapshot even when the termin
   });
   expect(terminal).toHaveBeenCalledTimes(1);
   expect(screen.getByRole('region', {name: 'Repair Task progress'})).toBeVisible();
+  expect(screen.getByText('Task completed')).toBeVisible();
+});
+it.each(['completed', 'failed', 'cancelled'])('preserves the %s snapshot outcome while replaying earlier progress', status => {
+  const terminal = vi.fn();
+  render(<TaskEventStream taskId="task" isOpen onTerminal={terminal} presentation="progress" />);
+  act(() => {
+    send({kind: 'snapshot', status});
+    send({kind: 'event', cursor: 'task:1', event: {
+      task_id: 'task', sequence: 1, type: 'progress.updated', timestamp: 'now', data: {stage: 'analysis'},
+    }});
+  });
+  expect(screen.getByText(`Task ${status}`)).toBeVisible();
+  expect(terminal).toHaveBeenCalledTimes(1);
+  act(() => send({kind: 'event', cursor: 'task:2', event: {
+    task_id: 'task', sequence: 2, type: `task.${status}`, timestamp: 'now', data: {status},
+  }}));
+  expect(screen.getByText(`Task ${status}`)).toBeVisible();
+  expect(terminal).toHaveBeenCalledTimes(1);
+});
+it.each(['completed', 'failed', 'cancelled'])('names the %s outcome received on a live stream', status => {
+  const terminal = vi.fn();
+  render(<TaskEventStream taskId="task" isOpen onTerminal={terminal} />);
+  act(() => {
+    send({kind: 'snapshot', status: 'running'});
+    send({kind: 'event', cursor: 'task:1', event: {
+      task_id: 'task', sequence: 1, type: `task.${status}`, timestamp: 'now', data: {status},
+    }});
+  });
+  expect(screen.getByText(`Task ${status}`)).toBeVisible();
+  expect(terminal).toHaveBeenCalledTimes(1);
 });
 it('renders safe event evidence, deduplicates, reconnects with real cursor and aborts on close', () => {
   const view = render(<TaskEventStream taskId="task" isOpen />);
@@ -45,7 +75,7 @@ it('marks missing history and reports terminal outcome', () => {
     send({ kind: 'event', event: { task_id: 'task', sequence: 4, type: 'task.cancelled', timestamp: 'now', data: {} }, cursor: 'task:4' });
   });
   expect(screen.getByText(/Some event history/)).toBeInTheDocument();
-  expect(screen.getByText('Task finished')).toBeInTheDocument();
+  expect(screen.getByText('Task cancelled')).toBeInTheDocument();
   expect(finished).toHaveBeenCalledOnce();
 });
 it('marks truncation when the first retained event starts after sequence one', () => {

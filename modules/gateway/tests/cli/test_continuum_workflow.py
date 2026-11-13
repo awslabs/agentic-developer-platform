@@ -332,3 +332,31 @@ def test_read_only_wait_never_advances_auto_merge(clock):
     result = run(client, "wait", "--wait-seconds", "1", "--poll-seconds", "1")
     assert result["status"] == "pending"
     assert all(method == "GET" for method, _, _, _ in client.calls)
+
+
+@pytest.mark.parametrize("verb", ["wait", "resume"])
+@pytest.mark.parametrize("state", ["failed", "cancelled"])
+def test_stopped_task_explains_native_stop_without_recommending_resume(verb, state, clock):
+    error = {"code": "request_bound_exceeded", "message": "The Task model request exceeded its supported size limit."}
+    saved = {**PENDING, "task_observation": {"state": state, **({"error": error} if state == "failed" else {})}}
+    client = Client([saved])
+    result = run(client, verb, "--wait-seconds", "10")
+    assert result["status"] == "failed" and result["detail"] == saved
+    assert "This Task has stopped" in result["next_action"]
+    assert "remediation resume cannot restart it" in result["next_action"]
+    assert "or use remediation resume" not in result["next_action"]
+    assert [(method, path) for method, path, _, _ in client.calls] == [("GET", BASE + "/status")]
+    display = service.remediation_display(saved)
+    assert display["progress"] == "Repair Task " + state
+    assert display.get("task_error") == (error if state == "failed" else None)
+    assert display["fixed"] is False
+    assert "validation" not in display and "task_request" not in display
+
+
+def test_unknown_task_outcome_does_not_claim_execution_stopped(clock):
+    saved = {**PENDING, "task_observation": {"state": "outcome_unknown"}}
+    client = Client([saved])
+    result = run(client, "wait", "--wait-seconds", "10")
+    assert result["status"] == "unknown"
+    assert "This Task has stopped" not in result["next_action"]
+    assert all(method == "GET" for method, _, _, _ in client.calls)

@@ -24,7 +24,9 @@ function progress(receipt: SecurityRemediationReceipt) {
   if (receipt.state === 'findings_remain') return 'Verification scan completed; findings remain';
   if (stopped.has(receipt.candidate_run_state ?? '')) return 'Verification scan needs attention';
   if (stopped.has(receipt.rescan_readiness?.state ?? '')) return 'Provider readiness check needs attention';
-  if (stopped.has(receipt.task_observation?.state ?? '')) return 'Repository validation or PR publication needs attention';
+  if (receipt.task_observation?.state === 'failed') return 'Repair Task failed';
+  if (receipt.task_observation?.state === 'cancelled') return 'Repair Task cancelled';
+  if (stopped.has(receipt.task_observation?.state ?? '')) return 'Repair Task needs attention';
   if (receipt.state === 'pr_ready_unverified') return 'Pull request ready; security verification pending';
   if (receipt.candidate_run_id) return 'Verification scan in progress';
   if (receipt.state === 'rescan_preparing') return 'Checking provider readiness for the verification scan';
@@ -211,6 +213,10 @@ function Patch({ productId, projectId, result, artifact, patches, productAutoRes
     </button>}
     {receipt && <div aria-live="polite">
       <p role="status">{progress(receipt)}</p>
+      {receipt.task_observation?.state === 'failed' && receipt.task_observation.error && <p role="alert">
+        {receipt.task_observation.error.message} ({receipt.task_observation.error.code})
+        {' '}This Task has stopped. Ask an ADP operator to resolve the failure; continuing this saved repair cannot restart it.
+      </p>}
       {prUrl && <p><a href={prUrl} target="_blank" rel="noopener noreferrer">Open pull request{receipt.publication?.number ? ` #${receipt.publication.number}` : ''}</a></p>}
       {receipt.publication?.validation_status === 'passed' && <p>Repository checks passed. The pull request follows the repository’s normal review process.</p>}
       <button type="button" disabled={busy} onClick={() => void refresh()}>Refresh repair status</button>
