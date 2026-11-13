@@ -1,0 +1,143 @@
+# ruff: noqa: F811 -- imported pytest fixtures are injected by name.
+"""A consumed retry's older execution delivery must not starve its observer."""
+
+import json
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from src.internal import domain_provider_recovery as owner
+from src.internal.domain_operation_runtime import tasks
+from src.internal.domain_operation_store import binding_for
+from tests.internal.test_domain_provider_recovery import (
+    interrupted as interrupted,
+)
+from tests.internal.test_domain_provider_recovery import (
+    kubernetes as kubernetes,
+)
+from tests.internal.test_domain_provider_recovery import (
+    paid as paid,
+)
+from tests.internal.test_domain_provider_recovery import (
+    pg_server as pg_server,
+)
+from tests.internal.test_domain_provider_recovery import (
+    pg_url as pg_url,
+)
+from tests.internal.test_domain_provider_recovery import (
+    recovery as recovery,
+)
+from tests.internal.test_domain_provider_recovery import (
+    store as store,
+)
+from tests.internal.test_domain_provider_recovery import (
+    unstarted as unstarted,
+)
+from tests.internal.test_paid_domain_operation_postgres import ORG, start
+
+
+@pytest.fixture
+async def superseded(unstarted, monkeypatch):
+    paid, body, *_ = unstarted
+    assert (await paid.post("/recover-unstarted-planning", body, role="producer")).status_code == 200
+    paid.kubernetes[1].update(uid="pod-retry-execution", token_uid="pod-retry-execution")
+    dispatched, credential = await start(paid)
+    result = await paid.post("/lease", {"operation_id": body["operation_id"]}, credential=credential)
+    assert result.status_code == 200, result.text
+    invocation = dispatched["invocation_id"]
+    item = next(
+        row
+        for row in paid.store.client.scan(TableName=paid.store.table)["Items"]
+        if row["sk"]["S"].startswith("DOMAIN_OPERATION#") and json.loads(row["mapping"]["S"])["envelope"]["message_id"] == invocation
+    )
+    envelope = json.loads(item["mapping"]["S"])["envelope"]
+    # Isolated PostgreSQL: represent the next native claim, without issuing a
+    # new recovery receipt covering this execution. Its real acquire audit stays.
+    async with paid.connect() as connection:
+        await connection.execute(
+            "UPDATE harness_operation_leases SET fence_token=fence_token+1,holder='newer-native-holder',"
+            "attempt_id='newer-native-holder',expires_at=clock_timestamp()-interval '1 second'"
+        )
+    future = datetime.now(UTC) + timedelta(hours=2)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return future
+
+    monkeypatch.setattr(owner, "datetime", Clock)
+    paid.sqs.purge_queue(QueueUrl=paid.queue)  # Test queue only.
+    return paid, envelope, item, future
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [None, "no-audit", "denied-audit", "current-holder", "same-fence", "live-grant", "missing-mapping", "approval", "envelope", "no-workload"],
+)
+async def test_expired_acquired_delivery_needs_exact_supersession(superseded, fault):
+    paid, envelope, item, future = superseded
+    invocation = envelope["message_id"]
+    principal = invocation + "#1"
+    async with paid.connect() as connection:
+        if fault == "no-audit":
+            await connection.execute("DELETE FROM harness_execution_audit WHERE actor=$1", principal)
+        elif fault == "denied-audit":
+            await connection.execute("UPDATE harness_execution_audit SET allowed=false WHERE actor=$1", principal)
+        elif fault == "current-holder":
+            await connection.execute("UPDATE harness_operation_leases SET holder=$1", principal)
+        elif fault == "same-fence":
+            await connection.execute("UPDATE harness_operation_leases SET fence_token=fence_token-1")
+    if fault == "live-grant":
+        grant = paid.store._read("TENANT#tenant", "GRANT#" + principal)
+        grant["expires_at"] = {"S": (future + timedelta(hours=1)).isoformat()}
+        paid.store.client.put_item(TableName=paid.store.table, Item=grant)
+    elif fault == "missing-mapping":
+        paid.store.client.delete_item(TableName=paid.store.table, Key={k: item[k] for k in ("pk", "sk")})
+    elif fault in {"approval", "envelope"}:
+        mapping = json.loads(item["mapping"]["S"])
+        if fault == "approval":
+            mapping["approval_id"] = "another-approval"
+        else:
+            mapping["envelope"]["persona"] = "another-persona"
+        item["mapping"]["S"] = json.dumps(mapping)
+        paid.store.client.put_item(TableName=paid.store.table, Item=item)
+    elif fault == "no-workload":
+        raw = paid.store._read("TENANT#tenant", "EXEC#" + invocation)
+        raw.pop("workload_binding")
+        paid.store.client.put_item(TableName=paid.store.table, Item=raw)
+    native_tables = (
+        "harness_operations",
+        "harness_operation_leases",
+        "harness_provider_retries",
+        "harness_provider_call_intent",
+        "harness_approval_consumption",
+        "operation_budget_reservations",
+    )
+
+    async def snapshot():
+        async with paid.connect() as connection:
+            return {table: [dict(r) for r in await connection.fetch("SELECT * FROM " + table)] for table in native_tables}
+
+    before = await snapshot()
+    authority = paid.store.client.scan(TableName=paid.store.table)["Items"]
+    assert await owner.recovered_delivery(binding_for("superplane", ORG), envelope, paid.store) is (fault is None)
+    assert await snapshot() == before
+    assert paid.store.client.scan(TableName=paid.store.table)["Items"] == authority
+
+
+async def test_obsolete_execution_is_archived_before_assigning_native_observer(superseded):
+    paid, envelope, _, _ = superseded
+    paid.sqs.send_message(QueueUrl=paid.queue, MessageBody=json.dumps(envelope))
+    response = await paid.post("/dispatch", {**paid.body, "mode": "recovery"}, role="producer")
+    assert response.status_code == 200, response.text
+    fresh = response.json()["invocation_id"]
+    paid.kubernetes[1].update(uid="pod-observer", token_uid="pod-observer")
+    response = await paid.post("/task/acquire")
+    assert response.status_code == 200, response.text
+    assert json.loads(response.json()["body"])["message_id"] == fresh
+    journal = tasks(paid.runtime, binding_for("superplane", ORG)).read("pod-observer")
+    assert len(journal["discarded_acknowledgements"]) == 1
+    archive = paid.store._read("PODTASK#pod-observer", "DISCARDED#" + journal["discarded_acknowledgements"][0])
+    assert archive["invocation_id"] == {"S": envelope["message_id"]}
+    assert archive["sqs_http_status"] == {"N": "200"}
+    assert paid.store._read("POD#pod-observer", "BINDING") is None
