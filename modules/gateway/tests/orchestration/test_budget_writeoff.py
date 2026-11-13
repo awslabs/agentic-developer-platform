@@ -1,0 +1,230 @@
+"""Explicit estimates survive cross-store failures without becoming measured usage."""
+
+from dataclasses import replace
+from decimal import Decimal
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import select
+
+from src.budget.enforcement_settings import BudgetAccountingGap, flow_key, read_enforcement
+from src.orchestration import budget_writeoff as w
+from src.orchestration.budget_read import read_flow_budget
+from src.orchestration.models import OrchestrationDecision
+from src.orchestration.state import ActorKind
+from src.shared.models.budget import BudgetSettlementReceipt
+from tests.orchestration.test_cost import _usage
+from tests.orchestration.test_shared_budget import budget, engine, session, shared  # noqa: F401
+
+
+@pytest.fixture
+async def candidate(budget):  # noqa: F811
+    b, s = budget, budget.s
+    s.flow.execution_paused = True
+    rid = str(uuid4())
+    row = _usage(org_id=s.flow.org_id, address=s.flow.slug + "/story", cost="0", run_id="cancelled-run")
+    row.request_id, row.status_code = rid, 499
+    gap = BudgetAccountingGap(request_id=rid, scope_key=flow_key(s.flow.org_id, s.flow.id))
+    s.session.add_all([row, gap])
+    await s.session.flush()
+    assert await s.store.observe(rid, [s.target])
+    b.request = w.BudgetWriteoffRequest(
+        expected_plan_version=s.plan.version,
+        expected_plan_hash=s.plan.plan_hash,
+        request_id=rid,
+        estimated_usd="10",
+        reason="Owner approves a conservative USD 10 write-off estimate; actual provider cost remains unknown.",
+    )
+    b.gap, b.usage, b.rid = gap, row, rid
+    return b
+
+
+async def preview(b):
+    result = await w.preview_writeoff(b.s.session, flow_id=b.s.flow.id, actor=b.actor, request=b.request)
+    b.request = b.request.model_copy(update={"expected_snapshot": result["snapshot"]})
+    return result
+
+
+async def accept(b):
+    return await w.accept_writeoff(b.s.session, flow_id=b.s.flow.id, actor=b.actor, request=b.request)
+
+
+async def test_exact_gap_audited_without_changing_measured_usage_or_other_fields(candidate):
+    b = candidate
+    other = BudgetAccountingGap(request_id=str(uuid4()), scope_key=flow_key(b.s.flow.org_id, b.s.flow.id))
+    b.s.session.add(other)
+    await b.s.session.flush()
+    original = await b.s.client.hgetall(b.s.target.key())
+    expiry = await b.s.client.pexpiretime(b.s.target.key())
+    proposal = await preview(b)
+    assert not proposal["measured"] and proposal["basis"] == "owner_approved_writeoff_estimate"
+    assert await b.s.client.hgetall(b.s.target.key()) == original
+    result = await accept(b)
+    assert result["created"] and b.gap.resolved_at is not None and other.resolved_at is None
+    assert (await read_enforcement(b.s.session, org_id=b.s.flow.org_id, flow_id=b.s.flow.id)).accounting_incomplete
+    assert await b.s.session.get(BudgetSettlementReceipt, (b.s.flow.org_id, b.rid)) is None
+    assert b.usage.cost_usd == 0 and b.usage.status_code == 499
+    expected = {**original, b.rid: "10:" + original[b.rid].split(":")[1]}
+    expected.pop("unbounded:" + b.rid)
+    assert await b.s.client.hgetall(b.s.target.key()) == expected
+    assert await b.s.client.pexpiretime(b.s.target.key()) == expiry
+    assert (await accept(b))["created"] is False
+    decisions = list(await b.s.session.scalars(select(OrchestrationDecision).where(OrchestrationDecision.kind.in_([w.AUTHORIZED, w.SETTLED]))))
+    assert len(decisions) == 2 and all(d.actor_kind == "human" and d.actor_id == b.actor.actor_id for d in decisions)
+
+
+async def test_separate_estimate_and_honest_headroom(candidate):
+    b = candidate
+    await preview(b)
+    await accept(b)
+    result = await read_flow_budget(b.s.session, b.s.flow)
+    assert not result.accounting_incomplete
+    assert result.balance.spent_usd == 0 and result.balance.estimated_spend_usd == 10
+    assert result.balance.reserved_usd == 0
+    assert result.balance.remaining_usd == b.s.policy.limits.max_spend_usd - 30
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "service",
+        "org_admin",
+        "other_tenant",
+        "plan",
+        "running",
+        "wrong_gap",
+        "settled",
+        "priced",
+        "success",
+        "missing",
+        "changed_amount",
+        "bounded",
+        "expired",
+    ],
+)
+async def test_ineligible_evidence_cannot_authorize_or_touch_meter(candidate, case):
+    b = candidate
+    if case == "service":
+        b.actor = replace(b.actor, actor_kind=ActorKind.SERVICE)
+    elif case == "org_admin":
+        b.actor = replace(b.actor, actor_role="org_admin")
+    elif case == "other_tenant":
+        b.actor = replace(b.actor, org_id="foreign")
+    elif case == "plan":
+        b.request = b.request.model_copy(update={"expected_plan_version": 999})
+    elif case == "running":
+        b.s.flow.execution_paused = False
+    elif case == "wrong_gap":
+        b.gap.scope_key = "flow:foreign:other"
+    elif case == "settled":
+        from src.shared.models.base import utcnow
+
+        b.gap.resolved_at = utcnow()
+    elif case == "priced":
+        b.usage.cost_usd = Decimal(3)
+    elif case == "success":
+        b.usage.status_code = 200
+    elif case == "missing":
+        await b.s.client.delete(b.s.target.key())
+    elif case == "changed_amount":
+        await b.s.client.hset(b.s.target.key(), b.rid, "1:9999999999")
+    elif case == "bounded":
+        await b.s.client.hset(b.s.target.key(), "bounded:" + b.rid, "0:9999999999")
+    elif case == "expired":
+        await b.s.client.hset(b.s.target.key(), b.rid, "0:1")
+    await b.s.session.flush()
+    before = await b.s.client.hgetall(b.s.target.key())
+    with pytest.raises(ValueError):
+        await preview(b)
+    assert await b.s.client.hgetall(b.s.target.key()) == before
+    assert not list(await b.s.session.scalars(select(OrchestrationDecision).where(OrchestrationDecision.kind == w.AUTHORIZED)))
+
+
+async def test_stale_preview_never_authorizes(candidate):
+    b = candidate
+    await preview(b)
+    b.request = b.request.model_copy(update={"estimated_usd": Decimal(11)})
+    with pytest.raises(w.BudgetWriteoffError, match="preview_changed"):
+        await accept(b)
+    assert b.gap.resolved_at is None
+
+
+async def test_redis_success_sql_interruption_replays_durable_authorization(candidate, monkeypatch):
+    b = candidate
+    await preview(b)
+    original = w.retain_writeoff
+
+    async def interrupted(*args):
+        assert await original(*args)
+        raise RuntimeError("interrupted before SQL resolution")
+
+    monkeypatch.setattr(w, "retain_writeoff", interrupted)
+    with pytest.raises(RuntimeError):
+        await accept(b)
+    await b.s.session.rollback()
+    await b.s.session.refresh(b.s.flow)
+    monkeypatch.setattr(w, "retain_writeoff", original)
+    assert (await accept(b))["created"]
+    assert (await b.s.store.snapshot(b.s.target)).total_usd == 30
+    assert (await accept(b))["created"] is False
+
+
+async def test_changed_meter_after_authorization_retains_gap(candidate, monkeypatch):
+    b = candidate
+    await preview(b)
+    original = w.retain_writeoff
+
+    async def changed(store, target, data, decision):
+        await b.s.client.hset(target.key(), b.rid, "7:9999999999")
+        return await original(store, target, data, decision)
+
+    monkeypatch.setattr(w, "retain_writeoff", changed)
+    with pytest.raises(w.BudgetWriteoffError, match="meter_changed"):
+        await accept(b)
+    assert b.gap.resolved_at is None
+    auth, done = w.identities(b.actor.org_id, b.s.flow.id, b.rid)
+    assert await b.s.session.get(OrchestrationDecision, auth)
+    assert await b.s.session.get(OrchestrationDecision, done) is None
+
+
+async def test_completed_writeoff_rejects_changed_amount(candidate):
+    b = candidate
+    await preview(b)
+    await accept(b)
+    b.request = b.request.model_copy(update={"estimated_usd": Decimal(12)})
+    with pytest.raises(w.BudgetWriteoffError, match="authorization_conflict"):
+        await accept(b)
+    assert (await b.s.store.snapshot(b.s.target)).total_usd == 30
+
+
+@pytest.mark.parametrize("verb", ["preview", "accept"])
+async def test_routes_refuse_non_admin_before_reading_evidence(verb):
+    from types import SimpleNamespace
+
+    from src.admin.exceptions import AccessDeniedError
+    from src.orchestration import shared_budget_routes
+
+    with pytest.raises(AccessDeniedError):
+        await getattr(shared_budget_routes, verb + "_budget_writeoff")(
+            flow_id="flow", body=None, current_user=SimpleNamespace(is_admin=False), db=None
+        )
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "NaN", "Infinity", "0.0000001", "100001"])
+def test_estimate_must_be_a_positive_finite_dollar_amount(value):
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        w.BudgetWriteoffRequest(
+            expected_plan_version=1, expected_plan_hash="a" * 64, request_id=uuid4(), estimated_usd=value, reason="Owner-approved explicit estimate"
+        )
+
+
+async def test_existing_receipt_requires_measured_reconciliation(candidate):
+    from src.budget.settlement import settle_usage
+
+    b = candidate
+    await settle_usage(b.s.session, org_id=b.actor.org_id, request_id=b.rid, user_id=b.usage.user_id, cost=Decimal(2), total_tokens=2, entities=[])
+    with pytest.raises(w.BudgetWriteoffError, match="measured_receipt"):
+        await preview(b)
+    assert b.gap.resolved_at is None

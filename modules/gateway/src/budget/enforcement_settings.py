@@ -40,8 +40,8 @@ class BudgetAccountingGap(Base):
     request_id: Mapped[str] = mapped_column(String(255), primary_key=True)
     scope_key: Mapped[str] = mapped_column(String(512), nullable=False, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    # Only verified receipt reconciliation or a newly retained full bound may
-    # resolve a gap. Existing rows stay unresolved across the migration.
+    # Verified receipts, a retained full bound, or an explicit audited human
+    # write-off estimate may resolve a gap. Existing rows stay unresolved across the migration.
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
