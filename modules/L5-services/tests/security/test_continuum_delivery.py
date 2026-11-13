@@ -186,11 +186,19 @@ def test_cli_retains_artifact_request_before_task(tmp_path, monkeypatch, selecte
     }
     calls = []
     preflights = []
+    capability_reads = []
+    capability_document = {"operations": [{"id": "service.mutate"}]}
 
     class Client:
         last_etag = None
 
         def request(self, method, path, body=None, **kwargs):
+            if method == "GET" and path == cli.common.CAPABILITIES_PATH:
+                assert not calls and not preflights
+                assert body is None
+                assert kwargs == {"timeout": 30, "token": "fixture-session"}
+                capability_reads.append(path)
+                return capability_document
             assert preflights == ["service.mutate"]
             calls.append((method, path, body, kwargs))
             if path.endswith("/prepare"):
@@ -254,16 +262,19 @@ def test_cli_retains_artifact_request_before_task(tmp_path, monkeypatch, selecte
 
     def preflight(operation, **kwargs):
         assert not calls
-        assert kwargs == {
-            "refresh": True,
-            "request": client.request,
-            "require_known": True,
-        }
+        assert set(kwargs) == {"refresh", "request", "require_known"}
+        assert kwargs["refresh"] is True and kwargs["require_known"] is True
+        # The selected-attempt client must preserve the authenticated capability
+        # read before any artifact or Task mutation, including the original flow.
+        assert kwargs["request"](
+            "GET", cli.common.CAPABILITIES_PATH, timeout=30, token="fixture-session"
+        ) is capability_document
         preflights.append(operation)
 
     monkeypatch.setattr(cli.common, "ensure_can_mutate", preflight)
     cli.execute(args, client)
     assert preflights == ["service.mutate"]
+    assert capability_reads == [cli.common.CAPABILITIES_PATH]
     assert [path.split("/")[-1] for _, path, _, _ in calls] == [
         "prepare",
         "task-artifacts",

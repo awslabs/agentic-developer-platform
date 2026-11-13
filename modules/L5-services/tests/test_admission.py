@@ -304,8 +304,13 @@ class AtomicAdmissionTests(unittest.IsolatedAsyncioTestCase):
                 if not with_context:
                     devops = deepcopy(legacy["data"]["admission"])
                     devops["service_id"] = "devops"
-                    Draft202012Validator({"$ref": "#/$defs/Admission",
-                                          "$defs": tools[operation]["outputSchema"]["$defs"]}).validate(devops)
+                    output = tools[operation]["outputSchema"]
+                    run_ref = output["properties"]["data"]["$ref"]
+                    run_schema = output["$defs"][run_ref.removeprefix("#/$defs/")]
+                    # Admission is an internal definition; follow the public
+                    # Run contract instead of depending on its compact alias.
+                    Draft202012Validator({**run_schema["properties"]["admission"],
+                                          "$defs": output["$defs"]}).validate(devops)
 
     async def test_transform_admits_pinned_inputs_and_dispatches_only_committed_work(self):
         async with self.sessions() as session:
