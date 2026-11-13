@@ -19,13 +19,15 @@ from harness_jobs.execution_rpc import ExecutionGrant
 from harness_jobs.identity import (
     OperationRefused,
     ResolvedPrincipal,
-    decode_payload,
     admitted_credential_reference,
     admitted_credential_target,
+    decode_payload,
     payload_digest,
 )
 from harness_jobs.leases import ExecutionLease
 from harness_jobs.recovery_grant import RecoveryGrant
+
+from .acquisition_diagnostics import AcquisitionDiagnostics
 
 
 def read_token(path: Path) -> str:
@@ -129,6 +131,7 @@ class GatewayAuthority:
         data = json.dumps(payload, separators=(",", ":")).encode()
         headers = await asyncio.to_thread(self._headers, url, data, bootstrap=bootstrap)
         options = {}
+        acquisition_diagnostics = None
         if path in {
             "/internal/v1/controller-execution/authority",
             "/internal/v1/controller-execution/provider-session",
@@ -144,6 +147,8 @@ class GatewayAuthority:
         elif path == "/internal/v1/controller-execution/task/acquire":
             # SQS may long-poll for ten seconds before returning an empty queue.
             options["timeout"] = httpx.Timeout(10, read=15)
+            acquisition_diagnostics = AcquisitionDiagnostics()
+            options["extensions"] = {"trace": acquisition_diagnostics.trace}
         try:
             read_only = path in {
                 "/internal/v1/controller-execution/authority",
@@ -198,6 +203,11 @@ class GatewayAuthority:
                         "event": "paid_authority_transport_failed",
                         "exception_type": type(error).__name__,
                         "path": path,
+                        **(
+                            {"acquisition_response": acquisition_diagnostics.summary}
+                            if acquisition_diagnostics is not None
+                            else {}
+                        ),
                     }
                 ),
                 file=sys.stderr,
