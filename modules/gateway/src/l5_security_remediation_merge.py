@@ -135,8 +135,8 @@ async def start(backend, product_id, project_id, result_id, artifact_id):
     journal = Journal(backend, run, result_id, artifact_id)
     row = await journal.row()
     saved = deepcopy(row.receipt)
-    await backend.db.commit()
     if saved.get("merge", {}).get("state") == "merged":
+        await backend.db.commit()
         return public_receipt(saved)
     workflow = saved.get("merge_workflow")
     if not workflow:
@@ -158,9 +158,13 @@ async def start(backend, product_id, project_id, result_id, artifact_id):
         workflow = saved["merge_workflow"]
 
     async def current_authority():
+        # Verification locks the receipt before the Product source. Keep the
+        # same order, including after prepare/claim/record commit their locks.
+        await journal.row()
         await authorize(backend, run, workflow["plan"]["repository"])
 
     async def read_authority():
+        await journal.row()
         await authorize(backend, run, workflow["plan"]["repository"], read_only=True)
 
     return await advance(
