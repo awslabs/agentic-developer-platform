@@ -11,6 +11,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 from string import Template
 
@@ -37,9 +38,18 @@ def pool_update(pool: dict, accepted_members: set[str], *, enable_m2m: bool) -> 
     return payload
 
 
-def render_policy(**bindings: str) -> dict:
-    template = Path(__file__).resolve().parents[1] / "infra/policies/task-api.json.tftpl"
-    return json.loads(Template(template.read_text()).substitute(bindings))
+def render_policy(*, validation_table_arn: str = "", **bindings: str) -> dict:
+    templates = Path(__file__).resolve().parents[1] / "infra/policies"
+    policy = json.loads(Template((templates / "task-api.json.tftpl").read_text()).substitute(bindings))
+    if validation_table_arn:
+        # A table ARN only; never accept index/wildcard/foreign-account bindings.
+        partition = bindings["request_table_arn"].split(":", 2)[1]
+        expected = f"arn:{partition}:dynamodb:{bindings['region']}:{bindings['account_id']}:table/"
+        if not validation_table_arn.startswith(expected) or not re.fullmatch(r"[A-Za-z0-9_.-]{3,255}", validation_table_arn[len(expected) :]):
+            raise ValueError("Validation inventory requires one exact table in the deployment account and region")
+        statement = Template((templates / "task-validation-inventory.json.tftpl").read_text()).substitute(validation_table_arn=validation_table_arn)
+        policy["Statement"].append(json.loads(statement))
+    return policy
 
 
 def main() -> None:
@@ -49,6 +59,7 @@ def main() -> None:
     parser.add_argument("--environment", required=True)
     parser.add_argument("--user-pool-id", required=True)
     parser.add_argument("--artifact-bucket", required=True)
+    parser.add_argument("--validation-table", default="", help="Optional existing validation inventory table; grants Task-partition reads only")
     parser.add_argument("--output-dir", type=Path, required=True)
     args = parser.parse_args()
     session = boto3.Session(region_name=args.region)
@@ -60,6 +71,11 @@ def main() -> None:
     key_arns = {table.get("SSEDescription", {}).get("KMSMasterKeyArn") for table in tables}
     if len(key_arns) != 1 or None in key_arns:
         raise SystemExit("Expected both task tables to use the same real customer-managed DynamoDB key")
+    validation_table = None
+    if args.validation_table:
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{3,255}", args.validation_table):
+            raise SystemExit("Validation inventory requires one existing table name")
+        validation_table = dynamodb.describe_table(TableName=args.validation_table)["Table"]
     s3 = session.client("s3")
     s3.head_bucket(Bucket=args.artifact_bucket, ExpectedBucketOwner=args.account)
     encryption = s3.get_bucket_encryption(Bucket=args.artifact_bucket, ExpectedBucketOwner=args.account)
@@ -81,6 +97,7 @@ def main() -> None:
         dynamodb_key_arn=next(iter(key_arns)),
         region=args.region,
         account_id=args.account,
+        validation_table_arn=validation_table["TableArn"] if validation_table else "",
     )
     objects = {
         "gateway-task-api-policy.json": policy,
@@ -98,6 +115,7 @@ def main() -> None:
             "role_arn": role["Arn"],
             "request_table": tables[0]["TableName"],
             "authority_table": tables[1]["TableName"],
+            "validation_table": validation_table["TableName"] if validation_table else "",
             "dynamodb_key": next(iter(key_arns)),
             "artifact_bucket": args.artifact_bucket,
             "task_index_status": next(

@@ -42,6 +42,7 @@ def upgrade_l5_gateway_schema(connection, *, through_revision=None, after_revisi
             "179_l5_knowledge_effects",
             "180_l5_knowledge_evidence",
             "191_l5_security_remediation",
+            "197_l5_security_repair_attempts",
         )
         start = revisions.index(after_revision) + 1 if after_revision is not None else 0
         for revision in revisions[start:]:

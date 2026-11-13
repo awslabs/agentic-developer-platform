@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from uuid import NAMESPACE_URL, uuid5
 
 from fastapi import HTTPException
-from l5_services.models.security_remediation import SecurityRemediation
+from l5_services.continuum_attempts import resolve_row
 from l5_services.security_remediation import inspect, public_receipt, selection
 from starlette.concurrency import run_in_threadpool
 
@@ -37,14 +37,13 @@ def require_ready(receipt):
 
 
 class Journal:
-    def __init__(self, backend, run, result_id, artifact_id):
+    def __init__(self, backend, run, result_id, artifact_id, *, attempt_id=None):
         self.backend, self.run = backend, run
         self.key = (run.tenant_id, result_id, artifact_id)
+        self.attempt_id = attempt_id
 
     async def row(self):
-        row = await self.backend.db.get(SecurityRemediation, self.key, with_for_update=True, populate_existing=True)
-        if row is None or row.actor_id != self.backend.actor.user_id:
-            raise HTTPException(404, detail={"code": "not_found"})
+        _, row, _ = await resolve_row(self.backend.db, self.key, self.backend.actor.user_id, attempt_id=self.attempt_id, write=True)
         return row
 
     async def prepare(self, receipt, plan):
@@ -129,10 +128,11 @@ async def authorize(backend, run, frozen, *, policy_store=None, read_only=False)
         raise refused("remediation_merge_authority_changed") from error
 
 
-async def start(backend, product_id, project_id, result_id, artifact_id):
+async def start(backend, product_id, project_id, result_id, artifact_id, *, attempt_id=None):
+    selector = {"attempt_id": attempt_id} if attempt_id is not None else {}
     store = await backend.result_store(product_id, project_id, "security")
     _, run, _ = await selection(store, result_id, artifact_id)
-    journal = Journal(backend, run, result_id, artifact_id)
+    journal = Journal(backend, run, result_id, artifact_id, attempt_id=attempt_id)
     row = await journal.row()
     saved = deepcopy(row.receipt)
     if saved.get("merge", {}).get("state") == "merged":
@@ -140,7 +140,7 @@ async def start(backend, product_id, project_id, result_id, artifact_id):
         return public_receipt(saved)
     workflow = saved.get("merge_workflow")
     if not workflow:
-        receipt = await inspect(store, result_id, artifact_id, refresh=True, persist=False)
+        receipt = await inspect(store, result_id, artifact_id, refresh=True, persist=False, **selector)
         require_ready(receipt)
         observed, frozen = await task_observation(
             backend.actor, run, receipt["task_id"], receipt["task_request"], db=backend.db, with_repository=True

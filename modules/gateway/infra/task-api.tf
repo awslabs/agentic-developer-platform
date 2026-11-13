@@ -12,14 +12,19 @@ variable "task_api_artifact_bucket_name" {
 }
 
 locals {
-  task_api_policy = templatefile("${path.module}/policies/task-api.json.tftpl", {
+  task_api_base_policy = jsondecode(templatefile("${path.module}/policies/task-api.json.tftpl", {
     request_table_arn   = "arn:${data.aws_partition.current.partition}:dynamodb:${var.aws_region}:${data.aws_caller_identity.current.account_id}:table/${local.worker_events_table}"
     authority_table_arn = "arn:${data.aws_partition.current.partition}:dynamodb:${var.aws_region}:${data.aws_caller_identity.current.account_id}:table/adp-${var.environment}-agent-authority"
     artifact_bucket_arn = "arn:${data.aws_partition.current.partition}:s3:::${var.task_api_artifact_bucket_name}"
     dynamodb_key_arn    = local.worker_events_key
     region              = var.aws_region
     account_id          = data.aws_caller_identity.current.account_id
-  })
+  }))
+  task_api_policy = jsonencode(merge(local.task_api_base_policy, {
+    Statement = concat(local.task_api_base_policy.Statement, var.task_api_runtime_bindings.validation_table_name != "" ? [jsondecode(templatefile("${path.module}/policies/task-validation-inventory.json.tftpl", {
+      validation_table_arn = "arn:${data.aws_partition.current.partition}:dynamodb:${var.aws_region}:${data.aws_caller_identity.current.account_id}:table/${var.task_api_runtime_bindings.validation_table_name}"
+    }))] : [])
+  }))
 }
 
 resource "aws_iam_policy" "gateway_task_api" {
@@ -62,9 +67,15 @@ variable "task_api_runtime_bindings" {
     qualification_id         = optional(string, "")
     worker_image_digests     = optional(set(string), [])
     worker_service_account   = optional(string, "agent-scaledjob-sa")
+    validation_table_name    = optional(string, "")
   })
   default     = {}
-  description = "Optional durable bindings for the existing Task API queue, IAM producers and verified workload identity. Does not activate admission."
+  description = "Optional durable bindings for the existing Task API queue, IAM producers, verified workload identity and read-only validation inventory. Does not activate admission."
+
+  validation {
+    condition     = var.task_api_runtime_bindings.validation_table_name == "" || can(regex("^[A-Za-z0-9_.-]{3,255}$", var.task_api_runtime_bindings.validation_table_name))
+    error_message = "Task validation inventory requires one existing DynamoDB table name in this deployment account and region, or an empty binding."
+  }
 
   validation {
     condition     = alltrue([for digest in var.task_api_runtime_bindings.worker_image_digests : can(regex("^sha256:[0-9a-f]{64}$", digest))])
@@ -88,6 +99,7 @@ locals {
       "task-qualification-id"         = var.task_api_runtime_bindings.qualification_id
       "task-worker-image-digests"     = length(var.task_api_runtime_bindings.worker_image_digests) > 0 ? join(",", sort(tolist(var.task_api_runtime_bindings.worker_image_digests))) : "disabled"
       "task-worker-service-account"   = var.task_api_runtime_bindings.worker_service_account
+      "task-validation-table-name"    = var.task_api_runtime_bindings.validation_table_name
     }
   )
 }

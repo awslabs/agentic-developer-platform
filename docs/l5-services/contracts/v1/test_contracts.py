@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 from jsonschema import Draft202012Validator, FormatChecker
 
-from catalog import artifacts, compact_mcp_schema
+from catalog import artifacts, compact_mcp_definitions, compact_mcp_schema
 
 ROOT = Path(__file__).resolve().parent
 RECORD = {
@@ -153,6 +153,75 @@ class ReviewContractChecks(unittest.TestCase):
                 self.assertEqual(before, after)
         compare(json.loads(original["mcp-tools.json"]), json.loads(compact["mcp-tools.json"]))
         self.assertTrue(removed)
+
+    def test_mcp_definition_aliases_preserve_public_roots_literals_and_acceptance(self):
+        literal = {"$ref": "#/$defs/InternalLongName", "$defs": {"InternalLongName": {"const": False}}}
+        schema = {"$ref": "#/$defs/PublicRoot", "$defs": {
+            "PublicRoot": {"type": "object", "additionalProperties": False,
+                           "properties": {"InternalLongName": {"$ref": "#/$defs/InternalLongName"},
+                                          "literal": {"const": literal}}, "required": ["InternalLongName", "literal"]},
+            "InternalLongName": {"type": "string", "enum": ["accepted"], "minLength": 8},
+            "s0": {"const": "preserved"},
+        }, "examples": [literal], "x-metadata": literal}
+        before = json.dumps(schema, sort_keys=True)
+        compact = compact_mcp_definitions(schema)
+        Draft202012Validator.check_schema(compact)
+        self.assertEqual(json.dumps(schema, sort_keys=True), before)
+        self.assertEqual(compact["$ref"], "#/$defs/PublicRoot")
+        self.assertNotIn("InternalLongName", compact["$defs"])
+        self.assertEqual(compact["$defs"]["s0"], schema["$defs"]["s0"])
+        self.assertEqual(compact["$defs"]["PublicRoot"]["properties"]["literal"], {"const": literal})
+        self.assertEqual(compact["examples"], [literal])
+        self.assertEqual(compact["x-metadata"], literal)
+        for value in ({"InternalLongName": "accepted", "literal": literal},
+                      {"InternalLongName": "wrong", "literal": literal},
+                      {"InternalLongName": "accepted", "literal": {"$ref": "#/$defs/s1"}},
+                      {"InternalLongName": True, "literal": literal}, {}):
+            self.assertEqual(Draft202012Validator(schema).is_valid(value), Draft202012Validator(compact).is_valid(value))
+
+    def test_mcp_definition_aliases_only_rename_references_in_every_advertised_schema(self):
+        compact = artifacts()
+        with patch("catalog.compact_mcp_definitions", side_effect=lambda value: value):
+            original = artifacts()
+        for filename in original:
+            if filename != "mcp-tools.json":
+                self.assertEqual(compact[filename], original[filename], filename)
+        old_tools, new_tools = json.loads(original["mcp-tools.json"]), json.loads(compact["mcp-tools.json"])
+        self.assertLess(len(compact["mcp-tools.json"]), len(original["mcp-tools.json"]))
+        for old, new in zip(old_tools, new_tools):
+            self.assertEqual({key: value for key, value in old.items() if key not in {"inputSchema", "outputSchema"}},
+                             {key: value for key, value in new.items() if key not in {"inputSchema", "outputSchema"}})
+            for direction in ("inputSchema", "outputSchema"):
+                before, after = old[direction], new[direction]
+                definitions_before, definitions_after = before.get("$defs", {}), after.get("$defs", {})
+                self.assertEqual(len(definitions_before), len(definitions_after))
+                references = {}
+
+                def compare(left, right):
+                    self.assertEqual(type(left), type(right))
+                    if isinstance(left, dict):
+                        self.assertEqual(left.keys(), right.keys())
+                        for key in left:
+                            if key == "$ref" and left[key].startswith("#/$defs/"):
+                                previous, current = left[key][len("#/$defs/"):], right[key][len("#/$defs/"):]
+                                if previous in references:
+                                    self.assertEqual(references[previous], current)
+                                else:
+                                    self.assertNotIn(current, references.values())
+                                    references[previous] = current
+                                    compare(definitions_before[previous], definitions_after[current])
+                            else:
+                                compare(left[key], right[key])
+                    elif isinstance(left, list):
+                        self.assertEqual(len(left), len(right))
+                        for previous, current in zip(left, right):
+                            compare(previous, current)
+                    else:
+                        self.assertEqual(left, right)
+
+                compare({key: value for key, value in before.items() if key != "$defs"},
+                        {key: value for key, value in after.items() if key != "$defs"})
+                self.assertEqual(set(references), set(definitions_before))
 
     def test_continuum_source_mapping_is_explicit_and_backwards_compatible(self):
         result = {"environment_id": "environment-example", "scan_id": "scan-example", "issues": [],

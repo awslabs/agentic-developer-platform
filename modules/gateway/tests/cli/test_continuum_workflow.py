@@ -58,6 +58,8 @@ class Client:
             }
         if path.endswith("/status"):
             return self.statuses.pop(0) if len(self.statuses) > 1 else self.statuses[0]
+        if path.endswith("/attempts"):
+            raise service.common.CliError("Recovery history unavailable", "prerequisite_unavailable", 5)
         if path.endswith("/prepare"):
             return self.prepared
         if path == "/v1/tasks":
@@ -401,7 +403,7 @@ def test_stopped_task_explains_native_stop_without_recommending_resume(verb, sta
     assert "This Task has stopped" in result["next_action"]
     assert "remediation resume cannot restart it" in result["next_action"]
     assert "or use remediation resume" not in result["next_action"]
-    assert [(method, path) for method, path, _, _ in client.calls] == [("GET", BASE + "/status")]
+    assert [(method, path) for method, path, _, _ in client.calls] == [("GET", BASE + "/status"), ("GET", BASE + "/attempts")]
     display = service.remediation_display(saved)
     assert display["progress"] == "Repair Task " + state
     assert display.get("task_error") == (error if state == "failed" else None)

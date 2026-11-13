@@ -8,7 +8,7 @@ import type { SecurityResult, SecurityRemediationReceipt } from '@/services/l5Se
 import { taskBoard } from '../../../fixtures/taskBoard';
 vi.mock('@/services/l5Services', () => ({ prepareContinuumRemediation: vi.fn(), startContinuumRemediationTask: vi.fn(),
   uploadContinuumPatchArtifacts: vi.fn(), verifyContinuumRemediation: vi.fn(), getContinuumRemediationContext: vi.fn(),
-  getContinuumRemediationStatus: vi.fn(), planContinuumRemediationRescan: vi.fn(), startContinuumRemediationRescan: vi.fn(), mergeContinuumRemediation: vi.fn() }));
+  getContinuumRemediationStatus: vi.fn(), getContinuumRemediationAttempts: vi.fn(), retryContinuumRemediation: vi.fn(), planContinuumRemediationRescan: vi.fn(), startContinuumRemediationRescan: vi.fn(), mergeContinuumRemediation: vi.fn() }));
 const result = { result_id: 'result', continuum: { artifacts: [{ artifactId: 'patch', artifactType: 'PATCH', issue_id:'issue',
   body: { patch: { patch: 'reviewable diff', patchSha256: 'a'.repeat(64), delivery: { status: 'DELIVERED' } } } }] } } as SecurityResult;
 const receipt: SecurityRemediationReceipt = { state: 'reviewed', fixed: false, idempotency_key: 'retained-key',
@@ -20,6 +20,7 @@ beforeEach(() => {
   vi.mocked(readTaskEvents).mockImplementation(async (_task, _cursor, signal) =>
     new Promise(resolve => signal.addEventListener('abort', () => resolve())));
   vi.mocked(api.getContinuumRemediationStatus).mockRejectedValue({status:404});
+  vi.mocked(api.getContinuumRemediationAttempts).mockResolvedValue({current_attempt_id:null,attempts:[]});
   vi.mocked(api.getContinuumRemediationContext).mockResolvedValue({auto_rescan:true,repository_alias:'product-repo',
     repository:{provider:'github',repository_id:'repository',repository:'example/app'},acceptance_criteria:['regression passes'],
     review_constraints:['Preserve callback behavior.'],patch_artifact_ids:['patch'],validation_checks:[{name:'regression'}]});
@@ -40,6 +41,7 @@ it('shows durable work-item progress in the Product repair without treating done
   vi.mocked(api.getContinuumRemediationStatus).mockResolvedValue({ ...receipt, task_id: 'task', state: 'task_pending', task_board_enabled: true });
   render(<SecurityContinuumResults productId="product" projectId="project" result={result} />);
   await screen.findByRole('region', { name: 'Repair Task progress' });
+  await waitFor(() => expect(readTaskEvents).toHaveBeenCalled());
   const send = vi.mocked(readTaskEvents).mock.calls.at(-1)![3];
   act(() => send({ kind: 'snapshot', status: 'running', taskBoard }));
   expect(screen.getByRole('region', { name: 'Task board' })).toBeVisible();
@@ -68,7 +70,7 @@ it.each([false, undefined])('shows Task progress and finishes without a paid res
   await screen.findByRole('region', {name: 'Repair Task progress'});
   await waitFor(() => expect(readTaskEvents).toHaveBeenCalled());
   expect(api.prepareContinuumRemediation).toHaveBeenCalledWith('product','project','result','patch','product-repo',
-    ['regression passes'],undefined,['patch'],['Preserve callback behavior.'],false,'pull_request',true);
+    ['regression passes'],undefined,['patch'],['Preserve callback behavior.'],false,'pull_request',true,undefined,undefined);
   const [, , signal, send] = vi.mocked(readTaskEvents).mock.calls.at(-1)!;
   const update: TaskUpdate = {kind: 'event', cursor: 'task:1', event: {
     task_id: 'task', sequence: 1, type: 'progress.updated', timestamp: 'now',
@@ -100,7 +102,7 @@ it('does not enroll a saved repair in a rescan when the product default later be
   render(<SecurityContinuumResults productId="product" projectId="project" result={result} />);
   fireEvent.click(await screen.findByRole('button', {name: 'Continue repair'}));
   await waitFor(() => expect(api.prepareContinuumRemediation).toHaveBeenCalledWith('product','project','result','patch','product-repo',
-    ['regression passes'],undefined,['patch'],[],false,'pull_request',undefined));
+    ['regression passes'],undefined,['patch'],[],false,'pull_request',undefined,undefined,undefined));
   expect(api.startContinuumRemediationTask).not.toHaveBeenCalled();
   expect(api.startContinuumRemediationRescan).not.toHaveBeenCalled();
 });
@@ -111,7 +113,7 @@ it('uses a newly saved product choice while the same result remains open', async
   view.rerender(<SecurityContinuumResults productId="product" projectId="project" result={result} productAutoRescan />);
   fireEvent.click(screen.getByRole('button', {name: 'Repair and verify'}));
   await waitFor(() => expect(api.prepareContinuumRemediation).toHaveBeenCalledWith('product','project','result','patch','product-repo',
-    ['regression passes'],undefined,['patch'],['Preserve callback behavior.'],true,'pull_request',true));
+    ['regression passes'],undefined,['patch'],['Preserve callback behavior.'],true,'pull_request',true,undefined,undefined));
   expect(api.startContinuumRemediationTask).toHaveBeenCalledTimes(1);
 });
 
@@ -160,7 +162,7 @@ describe('Continuum repair workflow', () => {
   it('uses saved policy and starts the retained Task without manual setup', async () => {
     await start();
     expect(api.prepareContinuumRemediation).toHaveBeenCalledWith('product','project','result','patch','product-repo',
-      ['regression passes'],undefined,['patch'],['Preserve callback behavior.'],true,'pull_request',true);
+      ['regression passes'],undefined,['patch'],['Preserve callback behavior.'],true,'pull_request',true,undefined,undefined);
     expect(api.startContinuumRemediationTask).toHaveBeenCalledWith({...receipt,auto_rescan:true});
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
     expect(screen.queryByText(/Fix verified/)).not.toBeInTheDocument();
@@ -248,7 +250,7 @@ it('resumes a saved Task without a second Task submission', async () => {
   const resume = await screen.findByRole('button',{name:'Continue repair and verification'});
   fireEvent.click(resume);
   await waitFor(() => expect(api.prepareContinuumRemediation).toHaveBeenCalledWith('product','project','result','patch',
-    'product-repo',['regression passes'],undefined,['patch'],[],true,'pull_request',undefined));
+    'product-repo',['regression passes'],undefined,['patch'],[],true,'pull_request',undefined,undefined,undefined));
   expect(api.startContinuumRemediationTask).not.toHaveBeenCalled();
 });
 
@@ -293,7 +295,7 @@ it.each([false, true])('delivers one repair Task with automatic merge and rescan
   await screen.findByRole('region', {name: 'Repair Task progress'});
   expect(api.startContinuumRemediationTask).toHaveBeenCalledTimes(1);
   expect(api.prepareContinuumRemediation).toHaveBeenCalledWith('product','project','result','patch','product-repo',
-    ['regression passes'],undefined,['patch'],['Preserve callback behavior.'],autoRescan,'auto_merge',true);
+    ['regression passes'],undefined,['patch'],['Preserve callback behavior.'],autoRescan,'auto_merge',true,undefined,undefined);
   vi.useFakeTimers();
   const ready: SecurityRemediationReceipt = {...retained, task_id:'task', publication, state: autoRescan ? 'awaiting_rescan' : 'pr_ready_unverified'};
   vi.mocked(api.getContinuumRemediationStatus).mockResolvedValue(ready);
@@ -327,7 +329,7 @@ it('cannot upgrade an existing PR repair by changing the product delivery defaul
   render(<SecurityContinuumResults productId="product" projectId="project" result={result} productDeliveryMode="auto_merge" />);
   fireEvent.click(await screen.findByRole('button', {name:'Continue repair'}));
   await waitFor(() => expect(api.prepareContinuumRemediation).toHaveBeenCalledWith('product','project','result','patch','product-repo',
-    ['regression passes'],undefined,['patch'],[],false,'pull_request',undefined));
+    ['regression passes'],undefined,['patch'],[],false,'pull_request',undefined,undefined,undefined));
   expect(api.mergeContinuumRemediation).not.toHaveBeenCalled();
 });
 

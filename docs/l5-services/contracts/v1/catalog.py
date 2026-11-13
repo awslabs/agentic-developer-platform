@@ -846,8 +846,33 @@ def schemas():
         "auto_rescan": {"type": "boolean"}, "delivery_mode": enum("pull_request", "auto_merge"),
         "task_board": {"type": "boolean"}, "board_artifact_id": text(255),
     }, optional=("artifact_ids", "patch_artifact_ids", "review_constraints", "auto_rescan", "delivery_mode", "task_board", "board_artifact_id"))
+    definitions["ContinuumSuccessorArtifactsInput"] = obj({
+        key: definitions["ContinuumRemediationInput"]["properties"][key]
+        for key in ("artifact_ids", "board_artifact_id")
+    }, optional=("artifact_ids", "board_artifact_id"))
+    definitions["ContinuumSuccessorArtifactsInput"].update(
+        anyOf=[{"required": ["artifact_ids"]}, {"required": ["board_artifact_id"]}],
+        description="Fresh artifact references for an existing linked successor. Requires attempt_id; the original attempt still requires the full reviewed input.",
+    )
+    definitions["ContinuumRemediationPrepareInput"] = {"oneOf": [
+        ref("ContinuumRemediationInput"), ref("ContinuumSuccessorArtifactsInput"),
+    ]}
     definitions["ContinuumVerificationInput"] = obj({"task_id": text(255), "candidate_result_id": ref("Id"), "candidate_run_id": ref("Id")},
                                                        optional=("task_id", "candidate_result_id", "candidate_run_id"))
+    definitions["ContinuumRemediationRetryInput"] = obj({
+        "expected_predecessor_task_id": {"type": "string", "pattern": r"^tsk_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+        "reason": {**text(1000), "pattern": r"\S"},
+    })
+    definitions["ContinuumRetryBlocker"] = obj({"code": text(128), "message": text(1000)})
+    definitions["ContinuumRemediationAttempt"] = obj({
+        "attempt_id": {"type": ["string", "null"], "format": "uuid"}, "attempt_number": {"type": "integer", "minimum": 1, "maximum": 32},
+        "predecessor_task_id": {"type": ["string", "null"], "maxLength": 255}, "task_id": text(255), "state": text(64),
+        "error": ref("ContinuumRetryBlocker"), "created_at": {"type": "string", "format": "date-time"},
+        "retry_allowed": {"type": "boolean"}, "retry_blocker": {"oneOf": [ref("ContinuumRetryBlocker"), {"type": "null"}]},
+    }, optional=("task_id", "error", "created_at"))
+    definitions["ContinuumRemediationAttempts"] = obj({
+        "current_attempt_id": {"type": ["string", "null"], "format": "uuid"}, "attempts": array(ref("ContinuumRemediationAttempt"), 32),
+    })
     definitions["ContinuumMergeReceipt"] = obj({
         "state": enum("pending", "waiting", "blocked", "outcome_unknown", "queued", "merged"),
         "head_revision": {"type": "string", "pattern": "^[a-f0-9]{40}$"}, "reason_codes": array(text(128), 32),
@@ -873,7 +898,9 @@ def schemas():
         "delivery_mode": enum("pull_request", "auto_merge"), "merge": ref("ContinuumMergeReceipt"),
         "candidate_run_id": ref("Id"), "candidate_run_state": text(64),
         "rescan_plan": ref("ContinuumRemediationRescanPlan"), "rescan_readiness": ref("ContinuumRemediationReadiness"),
-    }, optional=("task_id", "patch_upload", "task_board_enabled", "board_upload", "evidence_artifact_ids", "task_observation", "candidate_result_id", "verified_revision", "rescan_native_ref", "deployment_verified", "merge_verified", "patch_artifact_ids", "review_constraints", "auto_rescan", "publication", "candidate_run_id", "candidate_run_state", "rescan_plan", "rescan_readiness", "delivery_mode", "merge"))
+        "attempt_id": {"type": ["string", "null"], "format": "uuid"}, "attempt_number": {"type": "integer", "minimum": 1, "maximum": 32},
+        "predecessor_task_id": {"type": ["string", "null"], "maxLength": 255},
+    }, optional=("task_id", "patch_upload", "task_board_enabled", "board_upload", "evidence_artifact_ids", "task_observation", "candidate_result_id", "verified_revision", "rescan_native_ref", "deployment_verified", "merge_verified", "patch_artifact_ids", "review_constraints", "auto_rescan", "publication", "candidate_run_id", "candidate_run_state", "rescan_plan", "rescan_readiness", "delivery_mode", "merge", "attempt_id", "attempt_number", "predecessor_task_id"))
     definitions["ContinuumRemediationReceipt"]["allOf"] = [{
         "if": {"required": ["merge"]},
         "then": {"required": ["delivery_mode", "publication", "task_id"],
@@ -930,9 +957,11 @@ OPERATIONS = [
     ("getResult", "get", "/results/{result_id}", None, "Result", "read", "result show", "Result detail and coverage"),
     ("getResultPublicationStatus", "get", "/results/{result_id}/publication-status", None, "ResultPublicationStatus", "read", "result publication", "Publication debt and acknowledged consumer receipts for one result revision"),
     ("listFindings", "get", "/results/{result_id}/findings", None, "FindingList", "read", "findings", "Findings"),
-    ("prepareContinuumRemediation", "post", "/results/{result_id}/continuum-patches/{artifact_id}/prepare", "ContinuumRemediationInput", "ContinuumRemediationReceipt", "receipt", "remediation prepare", "Retain reviewed patch and authenticated Task handoff"),
+    ("prepareContinuumRemediation", "post", "/results/{result_id}/continuum-patches/{artifact_id}/prepare", "ContinuumRemediationPrepareInput", "ContinuumRemediationReceipt", "receipt", "remediation prepare", "Retain reviewed patch and authenticated Task handoff"),
     ("getContinuumRemediationContext", "get", "/results/{result_id}/continuum-patches/{artifact_id}/context", None, "ContinuumRemediationContext", "read", "remediation context", "Enrolled Product repository, reviewed defaults and selected native patches"),
     ("getContinuumRemediationStatus", "get", "/results/{result_id}/continuum-patches/{artifact_id}/status", None, "ContinuumRemediationReceipt", "read", "remediation status", "Read current Task, validated PR and rescan proof without starting work"),
+    ("getContinuumRemediationAttempts", "get", "/results/{result_id}/continuum-patches/{artifact_id}/attempts", None, "ContinuumRemediationAttempts", "read", "remediation attempts", "Read linked repair history and native retry eligibility without starting work"),
+    ("retryContinuumRemediation", "post", "/results/{result_id}/continuum-patches/{artifact_id}/retry", "ContinuumRemediationRetryInput", "ContinuumRemediationReceipt", "receipt", "remediation retry", "Prepare one linked successor from the original sealed evidence after proven native cleanup"),
     ("prepareContinuumRemediationRescan", "post", "/results/{result_id}/continuum-patches/{artifact_id}/rescan-plan", "ContinuumRemediationAdvanceInput", "ContinuumRemediationReceipt", "receipt", "remediation rescan-plan", "Freeze one rescan of the validated published revision without starting native work"),
     ("startContinuumRemediationRescan", "post", "/results/{result_id}/continuum-patches/{artifact_id}/rescan-start", "ContinuumRemediationAdvanceInput", "ContinuumRemediationReceipt", "receipt", "remediation rescan", "Advance the authorized single rescan workflow; may incur paid provider work"),
     ("mergeContinuumRemediation", "post", "/results/{result_id}/continuum-patches/{artifact_id}/merge", "ContinuumRemediationAdvanceInput", "ContinuumRemediationReceipt", "receipt", "remediation merge", "Advance or reconcile the selected automatic merge of the exact validated Task PR"),
@@ -949,6 +978,8 @@ OPERATIONS = [
 # These workflows derive durable idempotency from the immutable remediation
 # receipt. A caller cannot substitute another key to start a second rescan.
 SERVER_IDEMPOTENT = {"prepareContinuumRemediationRescan", "startContinuumRemediationRescan", "verifyContinuumRemediation", "mergeContinuumRemediation"}
+ATTEMPT_SCOPED = {"prepareContinuumRemediation", "getContinuumRemediationStatus", "prepareContinuumRemediationRescan",
+                  "startContinuumRemediationRescan", "verifyContinuumRemediation", "mergeContinuumRemediation"}
 
 
 def compact_mcp_schema(value):
@@ -990,7 +1021,58 @@ def with_definitions(value, definitions):
         if name not in required:
             required[name] = definitions[name]
             pending.extend(re.findall(r'"\$ref": "#/\$defs/([^\"]+)"', json.dumps(definitions[name])))
-    return compact_mcp_schema({**value, **({"$defs": required} if required else {})})
+    return compact_mcp_definitions(compact_mcp_schema({**value, **({"$defs": required} if required else {})}))
+
+
+def compact_mcp_definitions(value):
+    """Alias internal schema references without changing any validation rule.
+
+    Public input/output definitions retain their names. Only private reference
+    labels in a self-contained MCP schema change; canonical contracts do not.
+    Traverse schema positions so instance data and property names stay intact.
+    """
+    maps = ("$defs", "definitions", "properties", "patternProperties", "dependentSchemas")
+    singles = ("additionalProperties", "unevaluatedProperties", "propertyNames", "items", "contains",
+               "unevaluatedItems", "contentSchema", "not", "if", "then", "else")
+    sequences = ("allOf", "anyOf", "oneOf", "prefixItems")
+    public = set()
+
+    def visit(node, aliases, *, root=False, collect=False):
+        if not isinstance(node, dict):
+            return node
+        result = dict(node)
+        reference = result.get("$ref")
+        if isinstance(reference, str) and reference.startswith("#/$defs/"):
+            name = reference[len("#/$defs/"):]
+            if collect:
+                public.add(name)
+            elif name in aliases:
+                result["$ref"] = "#/$defs/" + aliases[name]
+        for field in maps:
+            if field in result and not (root and field == "$defs" and collect):
+                result[field] = {(aliases.get(name, name) if root and field == "$defs" else name):
+                                 visit(child, aliases, collect=collect)
+                                 for name, child in result[field].items()}
+        for field in singles:
+            if field in result:
+                result[field] = visit(result[field], aliases, collect=collect)
+        for field in sequences:
+            if field in result:
+                result[field] = [visit(child, aliases, collect=collect) for child in result[field]]
+        return result
+
+    visit(value, {}, root=True, collect=True)
+    definitions = value.get("$defs", {})
+    aliases = {}
+    index = 0
+    for name in sorted(definitions):
+        while "s" + str(index) in definitions:
+            index += 1
+        alias = "s" + str(index)
+        if name not in public and len(name) > len(alias):
+            aliases[name] = alias
+            index += 1
+    return visit(value, aliases, root=True)
 
 
 def artifacts():
@@ -1002,12 +1084,16 @@ def artifacts():
     matrix = [["operation_id", "method", "path", "input", "output", "effect", "UI", "CLI (adp service)", "MCP"]]
     prefix = "/v1/products/{product_id}/projects/{project_id}/services/{service_id}"
     for name, method, suffix, request, response, effect, cli, ui in OPERATIONS:
+        key_schema = {"type": "string", "pattern": r"^[A-Za-z0-9_-]{16,128}$"} if name == "retryContinuumRemediation" else text(255)
         path = prefix.rsplit("/", 1)[0] if name == "listServices" else prefix + suffix
         parameters = [{"name": field, "in": "path", "required": True, "schema": text(255)} for field in re.findall(r"{([^}]+)}", path)]
         if response.endswith("List"):
             parameters += [{"name": "limit", "in": "query", "schema": {"type": "integer", "minimum": 1, "maximum": 100, "default": 25}}, {"name": "cursor", "in": "query", "schema": text(2048)}]
+        if name in ATTEMPT_SCOPED:
+            parameters.append({"name": "attempt_id", "in": "query", "required": False, "schema": {"type": "string", "format": "uuid"},
+                               "description": "Linked successor selector; omitted retains the original repair attempt."})
         if effect != "read" and name not in SERVER_IDEMPOTENT:
-            parameters.append({"name": "Idempotency-Key", "in": "header", "required": True, "schema": text(255)})
+            parameters.append({"name": "Idempotency-Key", "in": "header", "required": True, "schema": key_schema})
         if effect in {"conditional", "binding"}:
             parameters.append({"name": "If-Match", "in": "header", "required": effect == "conditional" and name != "saveConfiguration", "schema": schema["$defs"]["ETag"], "description": "Exact strong ETag from the target read. Required for existing-resource changes; binding create/link use pinned configuration revision instead."})
         if name == "saveConfiguration":
@@ -1029,10 +1115,13 @@ def artifacts():
         tool_name = "-" if effect == "launch" else "l5___" + re.sub(r"(?<!^)(?=[A-Z])", "_", name).lower()
         arguments = {("assessment_ref" if parameter["name"] == "run_id" else parameter["name"]): parameter["schema"] for parameter in parameters if parameter["in"] == "path"}
         optional = []
+        if name in ATTEMPT_SCOPED:
+            arguments["attempt_id"] = {"type": "string", "format": "uuid"}
+            optional.append("attempt_id")
         if request:
             arguments["input"] = ref(request)
         if effect != "read" and name not in SERVER_IDEMPOTENT:
-            arguments["idempotency_key"] = text(255)
+            arguments["idempotency_key"] = key_schema
         if effect in {"conditional", "binding"}:
             arguments["if_match"] = ref("ETag")
             if effect == "binding" or name == "saveConfiguration":

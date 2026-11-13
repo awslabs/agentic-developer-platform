@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock
 import pytest
 from l5_services import security_remediation
 from l5_services.models.security_remediation import SecurityRemediation
+from l5_services.models.security_remediation_attempt import SecurityRemediationAttempt
 from sqlalchemy import ForeignKeyConstraint, MetaData, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -29,8 +30,10 @@ async def test_twelve_concurrent_requests_claim_only_one_merge_and_cannot_erase_
     for constraint in list(table.constraints):
         if isinstance(constraint, ForeignKeyConstraint):
             table.constraints.remove(constraint)
+    attempts = SecurityRemediationAttempt.__table__.to_metadata(table.metadata)
     async with engine.begin() as conn:
         await conn.run_sync(table.create)
+        await conn.run_sync(attempts.create)
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     run = SimpleNamespace(tenant_id="tenant")
     async with sessions() as db:
@@ -81,7 +84,7 @@ async def test_merge_and_verify_lock_receipt_before_source_across_commits(pg_url
     """
     engine = create_async_engine(to_async_url(pg_url))
     async with engine.begin() as connection:
-        for model in (SecurityRemediation, ProductSourceBinding):
+        for model in (SecurityRemediation, SecurityRemediationAttempt, ProductSourceBinding):
             table = model.__table__.to_metadata(MetaData())
             for constraint in list(table.constraints):
                 if isinstance(constraint, ForeignKeyConstraint):
