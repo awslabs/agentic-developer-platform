@@ -67,7 +67,16 @@ STATE_FILE = "checkpoint.json"
 IMDS = "http://169.254.169.254"
 IMDS_TOKEN_TTL = "300"
 REQUEST_TIMEOUT = 60
-MAX_ARCHIVE_BYTES = 512 * 1024 * 1024
+# Measured on the owner box 2026-11-13, after the vendored-release exclusion was live: the
+# Crew home alone contributes 465.9 MiB of owner state across 17,266 files, about 478 MiB
+# once tar headers and padding are counted -- 93% of the old 512 MiB bound, before the
+# owner home is added, which tipped every capture over it. The dominant remainder is real
+# owner state (git object stores alone are 97.5 MiB), not re-downloadable payload, so there
+# is nothing further to exclude without risking work that exists only on the box: unpushed
+# commits and stashes live in .git/objects. A bound sized below a developer home turns a
+# cost guard into silent backup loss -- 33 consecutive refusals over five days (#9869).
+# 2 GiB restores headroom for growth while keeping a single-part S3 upload comfortable.
+MAX_ARCHIVE_BYTES = 2 * 1024 * 1024 * 1024
 MAX_MANIFEST_BYTES = 1024 * 1024
 CREW_UNITS = ("adp-crew-host.service", "adp-crew.service")
 GATEWAY_ARN = re.compile(r"^arn:aws:execute-api:([a-z0-9-]+):([0-9]{12}):([a-z0-9]+)/([A-Za-z0-9_-]+)$")
