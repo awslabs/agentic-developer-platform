@@ -350,7 +350,7 @@ def test_ac_03_operation_parity_and_catalog_block():
     tools = json.loads((contract / "mcp-tools.json").read_text())
     tool_operations = {tool["x-http-operation"]: tool for tool in tools}
     names = {entry["operation_id"] for entry in matrix}
-    assert len(names) == len(matrix) == 40
+    assert len(names) == len(matrix) == 41
     assert names == set(http_operations)
     assert names - {"launchNativeBrowser"} == set(tool_operations)
     for entry in matrix:
@@ -367,7 +367,7 @@ def test_ac_03_operation_parity_and_catalog_block():
     for operation_id in ("saveConfiguration", "submitRun", "getDevopsPrevention",
                          "configureDevopsPrevention", "prepareContinuumRemediation",
                          "getContinuumRemediationContext", "getContinuumRemediationStatus",
-                         "prepareContinuumRemediationRescan", "startContinuumRemediationRescan",
+                         "prepareContinuumRemediationRescan", "startContinuumRemediationRescan", "mergeContinuumRemediation",
                          "verifyContinuumRemediation"):
         assert operation_id in http_operations and operation_id in tool_operations
 

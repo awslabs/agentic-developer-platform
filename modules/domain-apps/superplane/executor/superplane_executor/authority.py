@@ -100,7 +100,12 @@ class GatewayAuthority:
         self.workload_file = Path(workload_token_file)
         self.session = session or botocore.session.get_session()
         self.client = client or httpx.AsyncClient(
-            timeout=10, follow_redirects=False, trust_env=False
+            timeout=10,
+            follow_redirects=False,
+            trust_env=False,
+            # Control calls are bounded and independently signed. Do not let
+            # credential bootstrap inherit the acquisition connection.
+            limits=httpx.Limits(max_keepalive_connections=0),
         )
 
     def _headers(self, url, data, *, bootstrap=False):
@@ -147,6 +152,9 @@ class GatewayAuthority:
         elif path == "/internal/v1/controller-execution/task/acquire":
             # SQS may long-poll for ten seconds before returning an empty queue.
             options["timeout"] = httpx.Timeout(10, read=15)
+            acquisition_diagnostics = AcquisitionDiagnostics()
+            options["extensions"] = {"trace": acquisition_diagnostics.trace}
+        elif path == "/internal/v1/controller-execution/bootstrap":
             acquisition_diagnostics = AcquisitionDiagnostics()
             options["extensions"] = {"trace": acquisition_diagnostics.trace}
         try:
@@ -204,7 +212,11 @@ class GatewayAuthority:
                         "exception_type": type(error).__name__,
                         "path": path,
                         **(
-                            {"acquisition_response": acquisition_diagnostics.summary}
+                            {
+                                "bootstrap_response"
+                                if path == "/internal/v1/controller-execution/bootstrap"
+                                else "acquisition_response": acquisition_diagnostics.summary
+                            }
                             if acquisition_diagnostics is not None
                             else {}
                         ),

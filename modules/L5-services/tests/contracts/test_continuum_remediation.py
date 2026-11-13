@@ -39,6 +39,31 @@ def test_rescan_receipt_proves_a_publication_and_never_exposes_internal_journal(
                 "deployment_verified":False, "merge_verified":False}
     validator.validate(verified)
     assert not validator.is_valid({**verified, "merge_verified":True})
+    ready = {"state": "pr_ready_unverified", "task_request": {}, "idempotency_key": "key", "fixed": False,
+             "task_id": "task", "task_observation": {}, "publication": publication, "auto_rescan": False}
+    validator.validate(ready)
+    for change in ({"fixed": True}, {"auto_rescan": True}, {"candidate_run_id": "unselected"}):
+        assert not validator.is_valid({**ready, **change})
+    assert not validator.is_valid({key: value for key, value in ready.items() if key != "publication"})
+
+
+def test_product_rescan_choice_is_optional_and_strictly_boolean():
+    schema = json.loads((CONTRACT / "schemas.json").read_text())
+    validator = Draft202012Validator({**schema, "$ref": "#/$defs/ConfigurationInput"})
+    source = {"tenant_id": "example", "project_id": "project", "source_connection_id": "connection",
+              "record_type": "repository_commit", "record_id": "repository", "record_revision": "a" * 40}
+    settings = {"profile_ref": {**source, "record_type": "product", "record_id": "product"},
+                "source_refs": [source], "capabilities": ["code_review"], "enabled": False,
+                "visibility": "only_me", "exclusions": [], "overrides": [], "triggers": []}
+    validator.validate(settings)
+    for value in (True, False):
+        validator.validate({**settings, "continuum_auto_rescan": value})
+    for value in ("true", 1, None):
+        assert not validator.is_valid({**settings, "continuum_auto_rescan": value})
+    native = Draft202012Validator({**schema, "$ref": "#/$defs/ContinuumSettings"})
+    selection = {"source_bucket": "example-source", "integration_ref": {**source, "record_type": "continuum_integration"}}
+    native.validate(selection)
+    assert not native.is_valid({**selection, "continuum_auto_rescan": True})
 
 
 def test_new_read_and_advance_operations_share_server_owned_rescan_idempotency():
@@ -49,7 +74,7 @@ def test_new_read_and_advance_operations_share_server_owned_rescan_idempotency()
         assert operations[name][0] == "get"
         assert tools[name]["annotations"]["readOnlyHint"] is True
         assert "input" not in tools[name]["inputSchema"]["properties"]
-    for name in ("prepareContinuumRemediationRescan", "startContinuumRemediationRescan"):
+    for name in ("prepareContinuumRemediationRescan", "startContinuumRemediationRescan", "mergeContinuumRemediation"):
         method, operation = operations[name]
         tool = tools[name]
         assert method == "post" and tool["annotations"]["readOnlyHint"] is False
@@ -61,3 +86,18 @@ def test_new_read_and_advance_operations_share_server_owned_rescan_idempotency()
         validator.validate(arguments)
         assert not validator.is_valid({**arguments,"input":{"commit":"c" * 40}})
         assert not validator.is_valid({**arguments,"idempotency_key":"another-key"})
+
+
+def test_merge_contract_requires_confirmed_provider_receipt_without_inventing_security_verification():
+    schema = json.loads((CONTRACT / 'schemas.json').read_text())
+    validator = Draft202012Validator({**schema, '$ref':'#/$defs/ContinuumRemediationReceipt'})
+    publication = {'provider':'github','url':'https://github.com/example/repository/pull/1','number':1,
+                   'branch':'repair','head_revision':'b' * 40,'validation_status':'passed'}
+    receipt = {'state':'pr_ready_unverified','task_request':{},'idempotency_key':'key','fixed':False,
+               'task_id':'task','task_observation':{},'auto_rescan':False,'delivery_mode':'auto_merge','publication':publication,
+               'merge_verified':True,'merge':{'state':'merged','head_revision':'b' * 40,'merge_commit':'c' * 40,
+                 'observed_at':'2026-01-01T00:00:00Z','reason_codes':[]}}
+    validator.validate(receipt)
+    for change in ({'fixed':True}, {'delivery_mode':'pull_request'}, {'merge_verified':False}, {'merge_workflow':{}},
+                   {'merge':{k:v for k,v in receipt['merge'].items() if k != 'merge_commit'}}):
+        assert not validator.is_valid({**receipt, **change})

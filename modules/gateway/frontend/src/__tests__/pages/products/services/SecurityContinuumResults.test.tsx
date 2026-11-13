@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { readTaskEvents, type TaskUpdate } from '@/services/taskActivity';
+vi.mock('@/services/taskActivity', () => ({ readTaskEvents: vi.fn() }));
 import SecurityContinuumResults from '@/pages/products/services/SecurityContinuumResults';
 import * as api from '@/services/l5Services';
 import type { SecurityResult, SecurityRemediationReceipt } from '@/services/l5Services';
 vi.mock('@/services/l5Services', () => ({ prepareContinuumRemediation: vi.fn(), startContinuumRemediationTask: vi.fn(),
   uploadContinuumPatchArtifacts: vi.fn(), verifyContinuumRemediation: vi.fn(), getContinuumRemediationContext: vi.fn(),
-  getContinuumRemediationStatus: vi.fn(), planContinuumRemediationRescan: vi.fn(), startContinuumRemediationRescan: vi.fn() }));
+  getContinuumRemediationStatus: vi.fn(), planContinuumRemediationRescan: vi.fn(), startContinuumRemediationRescan: vi.fn(), mergeContinuumRemediation: vi.fn() }));
 const result = { result_id: 'result', continuum: { artifacts: [{ artifactId: 'patch', artifactType: 'PATCH', issue_id:'issue',
   body: { patch: { patch: 'reviewable diff', patchSha256: 'a'.repeat(64), delivery: { status: 'DELIVERED' } } } }] } } as SecurityResult;
 const receipt: SecurityRemediationReceipt = { state: 'reviewed', fixed: false, idempotency_key: 'retained-key',
@@ -14,8 +16,10 @@ const publication = {provider:'github' as const,url:'https://github.com/example/
   head_revision:'b'.repeat(40),validation_status:'passed' as const};
 beforeEach(() => {
   vi.resetAllMocks();
+  vi.mocked(readTaskEvents).mockImplementation(async (_task, _cursor, signal) =>
+    new Promise(resolve => signal.addEventListener('abort', () => resolve())));
   vi.mocked(api.getContinuumRemediationStatus).mockRejectedValue({status:404});
-  vi.mocked(api.getContinuumRemediationContext).mockResolvedValue({repository_alias:'product-repo',
+  vi.mocked(api.getContinuumRemediationContext).mockResolvedValue({auto_rescan:true,repository_alias:'product-repo',
     repository:{provider:'github',repository_id:'repository',repository:'example/app'},acceptance_criteria:['regression passes'],
     review_constraints:['Preserve callback behavior.'],patch_artifact_ids:['patch'],validation_checks:[{name:'regression'}]});
   vi.mocked(api.prepareContinuumRemediation).mockResolvedValue({...receipt,auto_rescan:true});
@@ -30,11 +34,83 @@ async function start() {
   fireEvent.click(screen.getByRole('button',{name:'Repair and verify'}));
   await screen.findByText('Applying the repair, running checks, and opening a pull request');
 }
+
+it.each([false, undefined])('shows Task progress and finishes without a paid rescan when saved choice is %s', async autoRescan => {
+  const context = await vi.mocked(api.getContinuumRemediationContext)('product', 'project', 'result', 'patch');
+  vi.mocked(api.getContinuumRemediationContext).mockResolvedValue({...context, auto_rescan: autoRescan});
+  vi.mocked(api.prepareContinuumRemediation).mockResolvedValue({...receipt, auto_rescan: false});
+  vi.mocked(api.verifyContinuumRemediation).mockResolvedValue({...receipt, auto_rescan: false, task_id: 'task', state: 'task_pending'});
+  const view = render(<SecurityContinuumResults productId="product" projectId="project" result={result} />);
+  await waitFor(() => expect(screen.getByRole('button', {name: 'Repair and open PR'})).toBeEnabled());
+  fireEvent.click(screen.getByRole('button', {name: 'Repair and open PR'}));
+  await screen.findByRole('region', {name: 'Repair Task progress'});
+  await waitFor(() => expect(readTaskEvents).toHaveBeenCalled());
+  expect(api.prepareContinuumRemediation).toHaveBeenCalledWith('product','project','result','patch','product-repo',
+    ['regression passes'],undefined,['patch'],['Preserve callback behavior.'],false,'pull_request');
+  const [, , signal, send] = vi.mocked(readTaskEvents).mock.calls.at(-1)!;
+  const update: TaskUpdate = {kind: 'event', cursor: 'task:1', event: {
+    task_id: 'task', sequence: 1, type: 'progress.updated', timestamp: 'now',
+    data: {stage: 'repository_validation', message: 'Running regression tests for the proposed repair.'},
+  }};
+  act(() => send(update));
+  expect(screen.getByText('Running regression tests for the proposed repair.')).toBeVisible();
+  expect(screen.queryByText('Fix verified by a complete scan')).not.toBeInTheDocument();
+  vi.mocked(api.getContinuumRemediationStatus).mockResolvedValue({...receipt, task_id: 'task', publication,
+    auto_rescan: false, state: 'pr_ready_unverified'});
+  act(() => send({kind: 'event', cursor: 'task:2', event: {...update.event!, sequence: 2, type: 'task.completed', data: {}}}));
+  expect(await screen.findByText('Pull request ready; security verification pending')).toBeVisible();
+  expect(screen.getByRole('link', {name: 'Open pull request #42'})).toHaveAttribute('href', publication.url);
+  expect(screen.queryByRole('button', {name: 'Continue repair'})).not.toBeInTheDocument();
+  vi.useFakeTimers();
+  const reads = vi.mocked(api.getContinuumRemediationStatus).mock.calls.length;
+  await act(async () => { await vi.advanceTimersByTimeAsync(20000); });
+  expect(api.getContinuumRemediationStatus).toHaveBeenCalledTimes(reads);
+  expect(api.planContinuumRemediationRescan).not.toHaveBeenCalled();
+  expect(api.startContinuumRemediationRescan).not.toHaveBeenCalled();
+  expect(api.startContinuumRemediationTask).toHaveBeenCalledTimes(1);
+  view.unmount();
+  expect(signal.aborted).toBe(true);
+});
+
+it('does not enroll a saved repair in a rescan when the product default later becomes enabled', async () => {
+  vi.mocked(api.getContinuumRemediationStatus).mockResolvedValue({...receipt, task_id: 'task', state: 'task_pending', auto_rescan: false});
+  vi.mocked(api.prepareContinuumRemediation).mockResolvedValue({...receipt, task_id: 'task', state: 'task_pending', auto_rescan: false});
+  render(<SecurityContinuumResults productId="product" projectId="project" result={result} />);
+  fireEvent.click(await screen.findByRole('button', {name: 'Continue repair'}));
+  await waitFor(() => expect(api.prepareContinuumRemediation).toHaveBeenCalledWith('product','project','result','patch','product-repo',
+    ['regression passes'],undefined,['patch'],[],false,'pull_request'));
+  expect(api.startContinuumRemediationTask).not.toHaveBeenCalled();
+  expect(api.startContinuumRemediationRescan).not.toHaveBeenCalled();
+});
+
+it('uses a newly saved product choice while the same result remains open', async () => {
+  const view = render(<SecurityContinuumResults productId="product" projectId="project" result={result} productAutoRescan={false} />);
+  await waitFor(() => expect(screen.getByRole('button', {name: 'Repair and open PR'})).toBeEnabled());
+  view.rerender(<SecurityContinuumResults productId="product" projectId="project" result={result} productAutoRescan />);
+  fireEvent.click(screen.getByRole('button', {name: 'Repair and verify'}));
+  await waitFor(() => expect(api.prepareContinuumRemediation).toHaveBeenCalledWith('product','project','result','patch','product-repo',
+    ['regression passes'],undefined,['patch'],['Preserve callback behavior.'],true,'pull_request'));
+  expect(api.startContinuumRemediationTask).toHaveBeenCalledTimes(1);
+});
+
+it('does not trust a Task completion event as proof of repository or security validation', async () => {
+  await start();
+  vi.mocked(api.getContinuumRemediationStatus).mockRejectedValue({status: 503});
+  const send = vi.mocked(readTaskEvents).mock.calls.at(-1)![3];
+  act(() => send({kind: 'event', cursor: 'task:1', event: {
+    task_id: 'task', sequence: 1, type: 'task.completed', timestamp: 'now', data: {message: 'All fixed'},
+  }}));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Saved repair progress could not be read');
+  expect(screen.queryByText('Fix verified by a complete scan')).not.toBeInTheDocument();
+  expect(screen.queryByRole('link')).not.toBeInTheDocument();
+  expect(api.startContinuumRemediationRescan).not.toHaveBeenCalled();
+});
+
 describe('Continuum repair workflow', () => {
   it('uses saved policy and starts the retained Task without manual setup', async () => {
     await start();
     expect(api.prepareContinuumRemediation).toHaveBeenCalledWith('product','project','result','patch','product-repo',
-      ['regression passes'],undefined,['patch'],['Preserve callback behavior.'],true);
+      ['regression passes'],undefined,['patch'],['Preserve callback behavior.'],true,'pull_request');
     expect(api.startContinuumRemediationTask).toHaveBeenCalledWith({...receipt,auto_rescan:true});
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
     expect(screen.queryByText(/Fix verified/)).not.toBeInTheDocument();
@@ -116,13 +192,13 @@ it('stops an unfinished handoff after navigation without submitting a stale Task
   expect(api.startContinuumRemediationRescan).not.toHaveBeenCalled();
 });
 it('resumes a saved Task without a second Task submission', async () => {
-  vi.mocked(api.getContinuumRemediationStatus).mockResolvedValue({...receipt,state:'task_pending',task_id:'task'});
+  vi.mocked(api.getContinuumRemediationStatus).mockResolvedValue({...receipt,state:'task_pending',task_id:'task',auto_rescan:true});
   vi.mocked(api.prepareContinuumRemediation).mockResolvedValue({...receipt,state:'task_pending',task_id:'task',auto_rescan:true});
   render(<SecurityContinuumResults productId="product" projectId="project" result={result} />);
   const resume = await screen.findByRole('button',{name:'Continue repair and verification'});
   fireEvent.click(resume);
   await waitFor(() => expect(api.prepareContinuumRemediation).toHaveBeenCalledWith('product','project','result','patch',
-    'product-repo',['regression passes'],undefined,['patch'],[],true));
+    'product-repo',['regression passes'],undefined,['patch'],[],true,'pull_request'));
   expect(api.startContinuumRemediationTask).not.toHaveBeenCalled();
 });
 
@@ -152,5 +228,79 @@ it('stops on an uncertain provider check without requesting a scan', async () =>
   render(<SecurityContinuumResults productId="product" projectId="project" result={result} />);
   expect(await screen.findByText('Provider readiness check needs attention')).toBeInTheDocument();
   expect(screen.queryByRole('button', {name: 'Continue repair and verification'})).not.toBeInTheDocument();
+  expect(api.startContinuumRemediationRescan).not.toHaveBeenCalled();
+});
+
+it.each([false, true])('delivers one repair Task with automatic merge and rescan=%s', async autoRescan => {
+  const context = await vi.mocked(api.getContinuumRemediationContext)('product','project','result','patch');
+  vi.mocked(api.getContinuumRemediationContext).mockResolvedValue({...context, auto_rescan: autoRescan, delivery_mode: 'auto_merge', auto_merge_allowed: true});
+  const retained: SecurityRemediationReceipt = {...receipt, auto_rescan: autoRescan, delivery_mode: 'auto_merge'};
+  vi.mocked(api.prepareContinuumRemediation).mockResolvedValue(retained);
+  vi.mocked(api.verifyContinuumRemediation).mockResolvedValue({...retained, task_id: 'task', state: 'task_pending'});
+  render(<SecurityContinuumResults productId="product" projectId="project" result={result} />);
+  await waitFor(() => expect(screen.getByRole('button', {name: 'Repair and merge'})).toBeEnabled());
+  fireEvent.click(screen.getByRole('button', {name: 'Repair and merge'}));
+  await screen.findByRole('region', {name: 'Repair Task progress'});
+  expect(api.startContinuumRemediationTask).toHaveBeenCalledTimes(1);
+  expect(api.prepareContinuumRemediation).toHaveBeenCalledWith('product','project','result','patch','product-repo',
+    ['regression passes'],undefined,['patch'],['Preserve callback behavior.'],autoRescan,'auto_merge');
+  vi.useFakeTimers();
+  const ready: SecurityRemediationReceipt = {...retained, task_id:'task', publication, state: autoRescan ? 'awaiting_rescan' : 'pr_ready_unverified'};
+  vi.mocked(api.getContinuumRemediationStatus).mockResolvedValue(ready);
+  vi.mocked(api.planContinuumRemediationRescan).mockResolvedValue(ready);
+  vi.mocked(api.startContinuumRemediationRescan).mockResolvedValue({...ready, state:'rescan_pending', candidate_run_id:'scan', candidate_run_state:'running'});
+  fireEvent.click(screen.getByRole('button', {name:'Refresh repair status'}));
+  await act(async () => { await Promise.resolve(); });
+  expect(api.mergeContinuumRemediation).not.toHaveBeenCalled();
+  let eligible = ready;
+  if (autoRescan) {
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    expect(api.startContinuumRemediationRescan).toHaveBeenCalledTimes(1);
+    expect(api.mergeContinuumRemediation).not.toHaveBeenCalled();
+    eligible = {...ready, state:'verified_in_revision', fixed:true, verified_revision:publication.head_revision, candidate_run_id:'scan', candidate_result_id:'scan-result'};
+    vi.mocked(api.getContinuumRemediationStatus).mockResolvedValue(eligible);
+  }
+  vi.mocked(api.mergeContinuumRemediation).mockResolvedValue({...eligible, merge_verified:true, merge:{state:'merged', head_revision:publication.head_revision, merge_commit:'c'.repeat(40), reason_codes:[]}});
+  await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+  expect(api.mergeContinuumRemediation).toHaveBeenCalledTimes(1);
+  expect(screen.getByText(autoRescan ? 'Merged; fix verified in the scanned revision' : 'Merged; security verification pending')).toBeVisible();
+  await act(async () => { await vi.advanceTimersByTimeAsync(15000); });
+  expect(api.mergeContinuumRemediation).toHaveBeenCalledTimes(1);
+  expect(api.startContinuumRemediationTask).toHaveBeenCalledTimes(1);
+  expect(api.startContinuumRemediationRescan).toHaveBeenCalledTimes(autoRescan ? 1 : 0);
+});
+
+it('cannot upgrade an existing PR repair by changing the product delivery default', async () => {
+  const saved = {...receipt, task_id:'task', state:'task_pending', auto_rescan:false, delivery_mode:'pull_request' as const};
+  vi.mocked(api.getContinuumRemediationStatus).mockResolvedValue(saved);
+  vi.mocked(api.prepareContinuumRemediation).mockResolvedValue(saved);
+  render(<SecurityContinuumResults productId="product" projectId="project" result={result} productDeliveryMode="auto_merge" />);
+  fireEvent.click(await screen.findByRole('button', {name:'Continue repair'}));
+  await waitFor(() => expect(api.prepareContinuumRemediation).toHaveBeenCalledWith('product','project','result','patch','product-repo',
+    ['regression passes'],undefined,['patch'],[],false,'pull_request'));
+  expect(api.mergeContinuumRemediation).not.toHaveBeenCalled();
+});
+
+it('explains missing repository merge permission before starting a Task', async () => {
+  const context = await vi.mocked(api.getContinuumRemediationContext)('product','project','result','patch');
+  vi.mocked(api.getContinuumRemediationContext).mockResolvedValue({...context, delivery_mode:'auto_merge', auto_merge_allowed:false});
+  render(<SecurityContinuumResults productId="product" projectId="project" result={result} />);
+  expect(await screen.findByRole('alert')).toHaveTextContent('Automatic merge is not enabled');
+  expect(screen.getByRole('button', {name:'Repair and merge'})).toBeDisabled();
+  expect(api.startContinuumRemediationTask).not.toHaveBeenCalled();
+});
+
+it.each(['blocked','outcome_unknown'] as const)('requires explicit reconciliation after merge is %s and keeps refresh read-only', async state => {
+  const saved: SecurityRemediationReceipt = {...receipt, task_id:'task', state:'pr_ready_unverified', publication,
+    delivery_mode:'auto_merge', auto_rescan:false, merge:{state, head_revision:publication.head_revision, reason_codes:['provider_unavailable']}};
+  vi.mocked(api.getContinuumRemediationStatus).mockResolvedValue(saved);
+  vi.mocked(api.mergeContinuumRemediation).mockResolvedValue(saved);
+  render(<SecurityContinuumResults productId="product" projectId="project" result={result} />);
+  fireEvent.click(await screen.findByRole('button', {name:'Refresh repair status'}));
+  await waitFor(() => expect(api.getContinuumRemediationStatus).toHaveBeenCalledTimes(2));
+  expect(api.mergeContinuumRemediation).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', {name:state === 'blocked' ? 'Continue automatic merge' : 'Reconcile merge outcome'}));
+  await waitFor(() => expect(api.mergeContinuumRemediation).toHaveBeenCalledTimes(1));
+  expect(api.startContinuumRemediationTask).not.toHaveBeenCalled();
   expect(api.startContinuumRemediationRescan).not.toHaveBeenCalled();
 });
