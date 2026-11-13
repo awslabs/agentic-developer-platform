@@ -346,13 +346,71 @@ class MergeServices:
         """
         before = (binding.id, binding.revision, binding.head_sha, run_id)
         review = await self.review(session, context, node, binding, run_id, state)
+        from .reviewer_ci_receipt import accepted
+
+        saved = await accepted(session, context=context, binding=binding, run_id=run_id, review=review, state=state)
+        if saved is not None:
+            # The provider's identity-bound merge read and the recorded review
+            # still have to agree. CI was resolved and checked before merging;
+            # do not rediscover workflows against a later target-branch tip.
+            if not state.merged or state.head_sha != binding.head_sha:
+                raise CycleBlockedError("merged_pr_identity_changed")
+            _, current, current_run = await self.state(session, context)
+            if before != (current.id, current.revision, current.head_sha, current_run):
+                raise CycleBlockedError("merged_pr_binding_changed")
+            now = datetime.now(UTC)
+            verification = {
+                "verification_kind": "post_merge_verification",
+                "observed_at": now.isoformat(),
+                "head_sha": state.head_sha,
+                "merge_sha": state.merge_sha,
+                "merged_at": state.merged_at,
+                "checks_state": "SATISFIED" if saved["checks"] else "NOT_REQUIRED",
+                "check_requirements": saved["check_requirements"],
+                "checks": saved["checks"],
+                "check_sources": saved["check_sources"],
+                "review_ref": review.artifact_ref,
+                "pre_merge_ci": {key: value for key, value in saved.items() if key not in {"checks", "check_requirements", "check_sources"}},
+            }
+            serialized = encode(verification)
+            if len(serialized.encode()) > 65536:
+                raise CycleBlockedError("merge_evidence_bound_exceeded")
+            key = OperationIdentity.from_context(context, "observe_existing_merge", binding.id, str(binding.revision), state.merge_sha).key
+            receipt = MergeReceipt(
+                **asdict(context.identity),
+                execution_id=context.execution.id,
+                flow_id=context.execution.flow_id,
+                repo=binding.repo,
+                pr_number=binding.pr_number,
+                provider_repository_id=binding.provider_repository_id,
+                provider_pr_node_id=binding.provider_pr_node_id,
+                **artifact_fields(binding),
+                reviewed_head_sha=state.head_sha,
+                reviewed_base_sha=None,
+                merge_sha=state.merge_sha,
+                review_ref=review.artifact_ref,
+                operation_key=key,
+                method="external",
+                verification_kind="post_merge_verification",
+                eligibility_digest=hashlib.sha256(serialized.encode()).hexdigest(),
+                eligibility_observed_at=now,
+                merged_at=datetime.fromisoformat(state.merged_at.replace("Z", "+00:00")),
+                observed_at=now,
+                adopted=True,
+            )
+            return receipt, verification
         gitlab = artifact_scope(binding)[0] == "gitlab"
         if gitlab:
             from .gitlab_merge import observe_gitlab
 
             observation, evidence = await observe_gitlab(binding, client=self.provider.client)
         else:
-            token = await self.provider.token(binding, evidence=True)
+            try:
+                token = await self.provider.token(binding, evidence=True, actions=True)
+            except httpx.HTTPStatusError as error:
+                if error.response.status_code not in {403, 422} or "permission" not in error.response.text.lower():
+                    raise
+                token = await self.provider.token(binding, evidence=True)
             evidence = await GitHubEvidenceSource().bound_pull_request(
                 org_id=node.org_id,
                 installation_id=binding.installation_id,

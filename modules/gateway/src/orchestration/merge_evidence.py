@@ -388,6 +388,7 @@ class EligibilityReason(StrEnum):
     PROVIDER_BLOCKED = "provider_blocked"
     REVIEW_REQUIRED = "review_required"
     CHANGES_REQUESTED = "changes_requested"
+    CI_REQUIREMENTS_UNRESOLVED = "ci_requirements_unresolved"
     REQUIRED_CHECK_MISSING = "required_check_missing"
     REQUIRED_CHECK_PENDING = "required_check_pending"
     REQUIRED_CHECK_FAILED = "required_check_failed"
@@ -501,7 +502,9 @@ class MergeEligibility:
                 head_sha=self.observation.head_sha,
                 base_sha=self.observation.base_sha,
                 queue_required=self.observation.requirements.queue_required,
-                required_checks=len(self.observation.requirements.checks),
+                required_checks=len(self.observation.requirements.checks)
+                if self.observation.requirements.checks_declared
+                else len(self.observation.checks),
                 required_approvals=self.observation.requirements.required_approvals,
             )
         return value
@@ -786,9 +789,8 @@ def evaluate_observation(observation: PullRequestObservation) -> MergeEligibilit
         blocked.append(EligibilityReason.REVIEW_REQUIRED)
     if (req.code_owner_review or req.last_push_review) and observation.review_decision != "APPROVED":
         blocked.append(EligibilityReason.REVIEW_REQUIRED)
-    # An empty, complete provider response is valid for paths with no applicable
-    # CI and no required checks. Only a named requirement can be missing; inventing
-    # one here strands reviewed documentation/tooling changes indefinitely.
+    # The provider adapter resolves expected CI before returning an observation.
+    # An empty resolved set is valid; missing expected workflows are pending.
     if not req.allowed_merge_methods:
         blocked.append(EligibilityReason.UNSUPPORTED_RULE)
     check_reasons, _ = evaluate_required_checks(observation)
@@ -970,6 +972,11 @@ class GitHubMergeObserver:
         statuses = await self.pages(f"{root}/commits/{head}/statuses", kind="statuses")
         reviews = await self.pages(f"{path}/reviews", kind="reviews")
         checks = self._checks(check_runs, statuses, head)
+        if not requirements.checks:
+            from .github_ci import workflow_checks
+
+            requirements = replace(requirements, checks_declared=False)
+            checks += await workflow_checks(self, binding, pr, head, base, base_ref)
         opinions = self._reviews(reviews)
         owner, name = repo.split("/", 1)
         query = """query($owner:String!,$name:String!,$pr:Int!) {
@@ -1321,9 +1328,18 @@ async def observe_merge_eligibility(
         else:
             try:
                 app_id, key = await resolve_tenant_app_credentials(identity.org_id)
-                token, expires_at = await mint_installation_token_with_expiry(
-                    app_id, key, installation, repositories=[binding.repo.split("/", 1)[1]], permissions=dict(READ_PERMISSIONS)
-                )
+                try:
+                    token, expires_at = await mint_installation_token_with_expiry(
+                        app_id, key, installation, repositories=[binding.repo.split("/", 1)[1]], permissions={**READ_PERMISSIONS, "actions": "read"}
+                    )
+                except httpx.HTTPStatusError as error:
+                    if error.response.status_code not in {403, 422} or "permission" not in error.response.text.lower():
+                        raise
+                    # Native named checks can still be observed without Actions.
+                    # Workflow resolution will fail closed if it needs that scope.
+                    token, expires_at = await mint_installation_token_with_expiry(
+                        app_id, key, installation, repositories=[binding.repo.split("/", 1)[1]], permissions=dict(READ_PERMISSIONS)
+                    )
             except Exception:
                 _refuse(EligibilityReason.AUTHORITY_UNAVAILABLE)
             expires = datetime.fromisoformat(expires_at.replace("Z", "+00:00"))

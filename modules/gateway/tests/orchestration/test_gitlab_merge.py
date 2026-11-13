@@ -58,6 +58,8 @@ async def remote(monkeypatch):
         only_allow_merge_if_all_discussions_are_resolved=True,
         merge_method="merge",
         squash_option="default_off",
+        auto_devops_enabled=False,
+        ci_config_path=None,
     )
     pipeline = dict(id=123, sha=HEAD, project_id=27, status="success")
     job = dict(id=234, name="test", status="success", allow_failure=False, pipeline={"id": 123}, commit={"id": HEAD})
@@ -72,6 +74,7 @@ async def remote(monkeypatch):
         status=200,
         requests=[],
         move_on_recheck=False,
+        ci_config=None,
     )
     reads = 0
 
@@ -86,6 +89,11 @@ async def remote(monkeypatch):
         if path == "/merge_requests/9":
             reads += 1
             value = {**state.mr, "sha": BASE} if state.move_on_recheck and reads > 1 else state.mr
+        elif path == "/repository/files/.gitlab-ci.yml":
+            value = state.ci_config
+            if value is None:
+                return httpx.Response(404, json={"message": "not found"})
+            value = {**value, "ref": request.url.params["ref"]}
         else:
             value = {
                 "/": state.project,
@@ -237,3 +245,38 @@ async def test_engine_review_publication_is_independently_read(remote, monkeypat
             await gitlab_provider.verify_review_publication(remote.binding, result)
     else:
         await gitlab_provider.verify_review_publication(remote.binding, result)
+
+
+@pytest.mark.parametrize("configured", [False, True])
+async def test_missing_pipeline_checks_configuration_even_without_project_gate(remote, configured):
+    remote.project["only_allow_merge_if_pipeline_succeeds"] = False
+    remote.mr["head_pipeline"] = None
+    remote.pipelines.clear()
+    remote.ci_config = {"file_path": ".gitlab-ci.yml"} if configured else None
+    result = evaluate_observation(await GitlabMergeObserver(remote.api).observe(remote.binding))
+    assert result.state is (EligibilityState.WAITING if configured else EligibilityState.ELIGIBLE)
+    if configured:
+        assert result.reasons == (EligibilityReason.REQUIRED_CHECK_PENDING,)
+
+
+@pytest.mark.parametrize(
+    "setting,value", [("auto_devops_enabled", True), ("ci_config_path", "ci.yml@another/project"), ("ci_config_path", "https://example.test/ci.yml")]
+)
+async def test_native_or_external_ci_cannot_be_waived_by_empty_pipeline_list(remote, setting, value):
+    remote.project.update(only_allow_merge_if_pipeline_succeeds=False)
+    remote.project[setting] = value
+    remote.pipelines.clear()
+    remote.mr["head_pipeline"] = None
+    result = evaluate_observation(await GitlabMergeObserver(remote.api).observe(remote.binding))
+    assert result.state == EligibilityState.WAITING
+    assert result.reasons == (EligibilityReason.REQUIRED_CHECK_PENDING,)
+
+
+async def test_incomplete_project_ci_settings_cannot_claim_no_ci(remote):
+    remote.project.update(only_allow_merge_if_pipeline_succeeds=False)
+    del remote.project["auto_devops_enabled"]
+    remote.pipelines.clear()
+    remote.mr["head_pipeline"] = None
+    with pytest.raises(EvidenceUnavailableError) as error:
+        await GitlabMergeObserver(remote.api).observe(remote.binding)
+    assert error.value.reason == EligibilityReason.CI_REQUIREMENTS_UNRESOLVED

@@ -148,9 +148,7 @@ async def owner_tools(db, store, launch: ChatLaunch) -> OwnerTools:
     ]
     # Consented MCP-backed tools exist in the owner's policy but cannot run from this turn:
     # the façade relay requires a persistent Crew binding (chat_tools.verify_crew).
-    mcp_consented = [
-        tool for tool in consented if tool in allowed and tool not in PLATFORM_TOOL_NAMES and tool != KNOWLEDGE_TOOL
-    ]
+    mcp_consented = [tool for tool in consented if tool in allowed and tool not in PLATFORM_TOOL_NAMES and tool != KNOWLEDGE_TOOL]
     if mcp_consented:
         coverage.append({"source": "tools.mcp", "status": "unavailable", "reason": "crew_binding_required"})
     return OwnerTools(owner_id=owner.id, team_id=team_id, offered=offered, withheld=withheld, coverage=coverage, policy_revision=revision)
@@ -164,7 +162,8 @@ def tool_listing(tools: OwnerTools) -> dict:
                 "name": name,
                 "description": (
                     "Answer with cited evidence from the Product attached to this Chat session."
-                    if permission_name(name) == KNOWLEDGE_TOOL else PLATFORM_TOOLS[permission_name(name)]["description"]
+                    if permission_name(name) == KNOWLEDGE_TOOL
+                    else PLATFORM_TOOLS[permission_name(name)]["description"]
                 ),
                 "inputSchema": KNOWLEDGE_SCHEMA if permission_name(name) == KNOWLEDGE_TOOL else PLATFORM_TOOLS[permission_name(name)]["inputSchema"],
                 "kind": "first_party",

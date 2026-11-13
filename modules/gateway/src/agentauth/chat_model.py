@@ -654,7 +654,9 @@ async def sandbox_model_invoke(
     if body.evidence is not None and body.evidence.product_answer is not None:
         await run_in_threadpool(retain_product_answer, authority, launch, body.evidence.product_answer.model_dump(exclude_unset=True))
     product_answer = await run_in_threadpool(
-        retained_product_answer, authority, launch,
+        retained_product_answer,
+        authority,
+        launch,
     )
     if product_answer is not None:
         release = partial(product_answer_release, authority, launch, db, product_answer)

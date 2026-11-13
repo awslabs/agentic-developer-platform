@@ -61,7 +61,7 @@ class GitlabFlowClient:
         except Exception:
             raise CycleBlockedError("gitlab_repository_authority_unavailable") from None
 
-    async def request(self, method, path, *, body=None, params=None):
+    async def request(self, method, path, *, body=None, params=None, absent=False):
         if (
             not path.startswith("/")
             or path.startswith("//")
@@ -77,7 +77,7 @@ class GitlabFlowClient:
             async with client.stream(
                 method, self.root + path, params=params, json=body, headers={"PRIVATE-TOKEN": self.credential["token"]}, follow_redirects=False
             ) as response:
-                if response.status_code not in (200, 201, 204):
+                if response.status_code not in (200, 201, 204) and not (absent and method == "GET" and response.status_code == 404):
                     code = "gitlab_access_denied" if response.status_code in (401, 403) else "gitlab_provider_unavailable"
                     raise CycleBlockedError(code)
                 raw = bytearray()
@@ -89,7 +89,7 @@ class GitlabFlowClient:
                     self.observations.append(
                         {"url": str(response.url), "observed_at": datetime.now(UTC), "payload_sha256": hashlib.sha256(raw).hexdigest()}
                     )
-                return (json.loads(raw) if raw else None), response.headers
+                return (None if response.status_code == 404 else json.loads(raw) if raw else None), response.headers
         except CycleBlockedError:
             raise
         except Exception:
@@ -102,8 +102,8 @@ class GitlabFlowClient:
             if owned:
                 await client.aclose()
 
-    async def get(self, path, *, params=None):
-        value, _ = await self.request("GET", path, params=params)
+    async def get(self, path, *, params=None, absent=False):
+        value, _ = await self.request("GET", path, params=params, absent=absent)
         return value
 
     async def pages(self, path, *, params=None):

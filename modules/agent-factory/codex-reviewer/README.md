@@ -59,11 +59,38 @@ There is no mechanical file/line limit in this story repair path.
 
 Assignments with `reviewer_owned_delivery` keep the same controller and review/
 repair threads alive after each inspected push. The host polls the gateway's
-canonical merge-check policy every minute. No configured or observed CI means
-no CI wait. Required pending or missing checks wait; failing applicable checks
+canonical merge-check policy every minute. An empty provider check list does not
+prove that no CI applies. GitHub branch requirements are authoritative when
+declared; otherwise the gateway resolves workflows from immutable target/head
+configuration, target/source branches and the full PR diff (including renames).
+It waits for each expected workflow on the final head, even before jobs exist.
+GitLab uses its native pipeline/job results and checks for configured CI before
+accepting an empty pipeline list. Required pending or missing checks wait; failing applicable checks
 feed provider evidence to the retained repair thread. Optional checks remain
 optional under the existing repository policy. The controller never turns an
 unavailable observation into success.
+
+Both delivery-flow agents inspect provider CI configuration and run applicable
+local lint, format, type, build and test commands with pinned tools on the final
+tree. CI-only checks remain the retained reviewer's responsibility. Expected CI
+is re-evaluated after repairs and target changes; no story CI list is frozen at
+flow creation and no repository-specific check names live in platform code.
+
+Before allowing a flow reviewer to merge, the gateway records its CI observation
+in the existing execution ledger, bound to the assignment, provider, PR/MR,
+review artifact, source commit and target revision. The worker requires the
+receipt. On completion, the engine verifies the actual merge identity and reuses
+that evidence instead of rediscovering requirements against a later target tip.
+Merges without a matching receipt retain the existing external-merge verification.
+No new database schema is required. Deploy the gateway before the new worker;
+an older gateway cannot supply the required receipt.
+
+Resolution is deliberately bounded: unsupported GitHub filter syntax and
+`pull_request_target` workflows that need a separate PR-head attestation hold
+with `ci_requirements_unresolved`. GitLab rules/includes are evaluated by GitLab;
+a configured but absent pipeline stays pending, including when native rules
+suppress pipeline creation. A provider outage never establishes a no-CI exemption.
+Explicitly declared optional checks keep their existing repository policy.
 
 CI polling does not consume `CODEX_REVIEWER_TURN_TIMEOUT_MS`: that allowance covers
 cumulative model execution across retained review, repair and verification turns

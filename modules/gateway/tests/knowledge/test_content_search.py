@@ -182,7 +182,7 @@ async def call(content, *, scope="product", product_id=A, who=None):
             gateway,
             who or actor(),
             Response(),
-            SimpleNamespace(),
+            SimpleNamespace(state=SimpleNamespace()),
         )
 
 

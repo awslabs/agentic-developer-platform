@@ -26,33 +26,70 @@ ASSET_ID = "11111111-1111-4111-8111-111111111111"
 
 def test_product_explain_preserves_citations_revisions_and_coverage(client):
     answer = {
-        "sections": [{"title": "Evidence", "claims": [{
-            "text": "Pinned answer", "citation_id": "citation-a", "source_id": "repo-a", "kind": "repository",
-            "native_revision": "rev-a", "analyzed_revision": "rev-b", "evidence": [{"ref": "app.py:7"}],
-        }]}],
+        "sections": [
+            {
+                "title": "Evidence",
+                "claims": [
+                    {
+                        "text": "Pinned answer",
+                        "citation_id": "citation-a",
+                        "source_id": "repo-a",
+                        "kind": "repository",
+                        "native_revision": "rev-a",
+                        "analyzed_revision": "rev-b",
+                        "evidence": [{"ref": "app.py:7"}],
+                    }
+                ],
+            }
+        ],
         "coverage": {"status": "partial", "missing_sources": ["guide"]},
         "mixed_revisions": [{"source_id": "repo-a", "revisions": ["rev-a", "rev-b"]}],
         "corrections": [{"source_id": "repo-a", "entries": ["Corrected"]}],
         "truncation": {"truncated": False},
     }
     client.request.return_value = answer
-    result = run(client, "knowledge", "explain", "What changed?", "--product", ASSET_ID,
-                 "--source-filter", "repo-a", "--max-items", "2", "--max-tokens", "8000", "--freshness", "include_stale", "--json")
+    result = run(
+        client,
+        "knowledge",
+        "explain",
+        "What changed?",
+        "--product",
+        ASSET_ID,
+        "--source-filter",
+        "repo-a",
+        "--max-items",
+        "2",
+        "--max-tokens",
+        "8000",
+        "--freshness",
+        "include_stale",
+        "--json",
+    )
     assert result == k.common.envelope("ok", "knowledge explain", answer)
-    client.request.assert_called_once_with("POST", f"/agent-context/products/{ASSET_ID}/explain", {
-        "question": "What changed?", "source_filters": ["repo-a"], "max_items": 2,
-        "max_tokens": 8000, "freshness_policy": "include_stale",
-    })
+    client.request.assert_called_once_with(
+        "POST",
+        f"/agent-context/products/{ASSET_ID}/explain",
+        {
+            "question": "What changed?",
+            "source_filters": ["repo-a"],
+            "max_items": 2,
+            "max_tokens": 8000,
+            "freshness_policy": "include_stale",
+        },
+    )
 
 
-@pytest.mark.parametrize("options", [
-    [" ", "--product", ASSET_ID],
-    ["A" * 4097, "--product", ASSET_ID],
-    ["question", "--product", ASSET_ID, "--max-items", "51"],
-    ["question", "--product", ASSET_ID, "--max-tokens", "16001"],
-    ["question", "--product", ASSET_ID, "--source-filter", "A" * 129],
-    ["question", "--product", "not-a-product"],
-])
+@pytest.mark.parametrize(
+    "options",
+    [
+        [" ", "--product", ASSET_ID],
+        ["A" * 4097, "--product", ASSET_ID],
+        ["question", "--product", ASSET_ID, "--max-items", "51"],
+        ["question", "--product", ASSET_ID, "--max-tokens", "16001"],
+        ["question", "--product", ASSET_ID, "--source-filter", "A" * 129],
+        ["question", "--product", "not-a-product"],
+    ],
+)
 def test_product_explain_rejects_invalid_input_before_transport(client, options):
     with pytest.raises(k.common.CliError) as refusal:
         run(client, "knowledge", "explain", *options)

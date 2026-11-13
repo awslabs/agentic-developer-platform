@@ -161,6 +161,10 @@ async def prepared_merge(ctx, monkeypatch, *, merge_sha="c" * 40, reviewer_owned
             key = "branch"
         elif path.endswith("/check-runs"):
             key = "checks"
+        elif path.endswith("/files"):
+            key = "files"
+        elif path.endswith("/contents/.github/workflows"):
+            key = "workflows"
         elif path.endswith("/statuses"):
             key = "statuses"
         elif path.endswith("/reviews"):
@@ -930,3 +934,76 @@ async def test_inactive_container_still_prevents_protected_merge(merge, gate):
     assert result.blocked == 1
     assert merge.mutations == []
     assert (await state(merge))[2].state == "running"
+
+
+async def save_reviewer_ci(ctx):
+    from src.orchestration.merge_evidence import GitHubMergeObserver, evaluate_observation, evaluate_required_checks
+    from src.orchestration.reviewer_ci_receipt import record
+
+    execution, claim, node, _ = await state(ctx)
+    context = SimpleNamespace(execution=execution, identity=ctx.identity)
+    async with ctx.factory() as db:
+        binding = await db.get(OrchestrationPullRequestBinding, ctx.binding.id)
+        provider_state = await ctx.merge_services.provider.read(binding)
+        review = await ctx.merge_services.review(db, context, node, binding, claim.active_run_id, provider_state)
+        observation = await GitHubMergeObserver(ctx.merge_services.provider.client, "scoped-test-token", lambda: datetime.now(UTC)).observe(binding)
+        _, checks = evaluate_required_checks(observation)
+        await record(
+            db,
+            execution=execution,
+            identity=ctx.identity,
+            binding=binding,
+            run_id=claim.active_run_id,
+            review=review,
+            observation=observation,
+            eligibility=evaluate_observation(observation),
+            checks=checks,
+        )
+        await db.commit()
+    return context, review, claim.active_run_id
+
+
+async def test_reviewer_merge_consumes_pre_merge_ci_without_rediscovery(merge, monkeypatch):
+    await save_reviewer_ci(merge)
+    merge.merge_remote()
+    merge.remote["checks"]["check_runs"][0]["conclusion"] = "failure"
+    observer = AsyncMock(side_effect=AssertionError("must consume recorded CI"))
+    monkeypatch.setattr("src.orchestration.merge_controller.GitHubMergeObserver.observe", observer)
+    await tick(merge)
+    assert (await state(merge))[2].state == "passed"
+    observer.assert_not_awaited()
+    verification = (await merge_actions(merge))[0].detail["post_merge_verification"]
+    assert verification["pre_merge_ci"]["head_sha"] == merge.head
+    assert verification["pre_merge_ci"]["eligible"] is True
+
+
+@pytest.mark.parametrize("change", ["head", "run", "target", "review", "provider", "after_merge", "tamper", "new_failure"])
+async def test_ci_receipt_cannot_cover_another_delivery_or_override_later_failure(merge, change):
+    from src.orchestration.reviewer_ci_receipt import KIND, accepted
+
+    context, review, run_id = await save_reviewer_ci(merge)
+    merge.merge_remote()
+    async with merge.factory() as db:
+        binding = await db.get(OrchestrationPullRequestBinding, merge.binding.id)
+        provider_state = await merge.merge_services.provider.read(binding)
+        if change == "head":
+            provider_state = replace(provider_state, head_sha="e" * 40)
+        elif change == "target":
+            provider_state = replace(provider_state, base_ref="release")
+        elif change == "run":
+            run_id = "another-reviewer"
+        elif change == "review":
+            review = replace(review, artifact_ref="s3://different/review")
+        elif change == "provider":
+            binding.provider = "gitlab"
+            binding.provider_instance = "https://gitlab.example.test"
+        elif change == "after_merge":
+            provider_state = replace(provider_state, merged_at="2000-01-01T00:00:00+00:00")
+        elif change == "tamper":
+            action = await db.scalar(select(OrchestrationAction).where(OrchestrationAction.kind == KIND))
+            action.detail = {**action.detail, "base_sha": "e" * 40}
+            await db.flush()
+        elif change == "new_failure":
+            merge.remote["checks"]["check_runs"][0]["conclusion"] = "failure"
+            await save_reviewer_ci(merge)
+        assert await accepted(db, context=context, binding=binding, run_id=run_id, review=review, state=provider_state) is None

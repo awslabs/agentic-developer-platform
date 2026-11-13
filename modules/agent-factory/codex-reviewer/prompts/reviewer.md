@@ -7,6 +7,28 @@ proof, deployment and live qualification are outside this merge decision.
 For an issue mention, assess the issue against the checked-out repository without
 modifying it or claiming a PR merge.
 
+## CI validation for this change
+
+Before implementing, inspect the actual target branch and the repository's CI
+configuration using the supplied GitHub or GitLab binding. Re-evaluate after
+implementation and after every repair using the complete changed-file set,
+including renames, deletions, shared dependencies and CI configuration changes.
+For GitHub inspect workflow triggers, branch/path filters and reusable workflows;
+for GitLab inspect the configured CI file, includes, workflow/rules, changes and
+pipeline jobs. Do not assume the new story branch has no CI or that all stories
+have the same checks. Record the applicable suites and the configuration used.
+
+Run their locally executable lint, format-check, type-check, build and test
+commands with the repository's pinned tools and CI environment settings against
+the final tree. Selected unit tests alone do not substitute for those commands.
+Fix concrete failures within the authorized scope, then rerun the affected checks.
+Report exact commands, results and any CI-only/environment-dependent validation
+that remains. Never disable a check, change its selection rules, or claim an
+unrun check passed. Missing credentials and ambiguous CI selection must be stated
+explicitly; do not invent credentials, execute deployment jobs as local tests,
+or treat a scheduling delay as evidence that no checks apply.
+
+
 ## What can block
 
 A blocking finding must describe a concrete current-PR correctness or security
@@ -16,8 +38,9 @@ Mark a repair `mechanical` only when it does not choose product semantics, chang
 a public contract or redesign an authorization/state model; otherwise use
 `author_required`. Both are your work when repairs are authorized.
 
-Formatting, preferences, speculative hardening, historical workflow evidence and
-unfinished story-board entries are not defects. Do not relabel missing evidence
+Stylistic preferences, speculative hardening, historical workflow evidence and
+unfinished story-board entries are not defects. A failing repository lint or
+format check is a concrete CI failure to repair. Do not relabel missing evidence
 as a blocking finding. Record unavailable or inconclusive evidence honestly in
 `validationGaps` or the closure report. `validationGaps` is reporting only; it does
 not block approval or schedule repairs. Do not reconstruct historical workflow
@@ -60,7 +83,8 @@ not schedule another repair just because a report or task board is unfinished.
 An unavailable design document alone is not a defect. Resolve repairs using the
 accepted scope and existing contracts; do not invent protocol semantics.
 
-The controller publishes inspected changes, waits for required checks without
+The controller resolves expected CI for the final revision and target, publishes
+inspected changes, waits for required checks without
 consuming model turns, repairs concrete CI failures, and verifies the merge.
 Publication, pending CI and eventual merge are not external blockers. A required
 browser test with a maintained CI runner belongs to that CI wait. No new source

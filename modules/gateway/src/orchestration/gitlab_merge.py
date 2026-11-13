@@ -106,7 +106,7 @@ class GitlabMergeObserver:
                 state = ci_state(job.get("status"), optional=job["allow_failure"], skipped=pipeline_status == "success")
                 checks.append(CheckEvidence(name, None, state, job["id"], "gitlab_job", pipeline["id"]))
                 requirements.append(CheckRequirement(name))
-        elif require_ci or pipelines or advertised:
+        elif require_ci or pipelines or advertised or await self.configured_ci(project, head, base):
             checks.append(CheckEvidence("GitLab pipeline", None, "pending", 0, "gitlab_pipeline"))
             requirements.append(CheckRequirement("GitLab pipeline"))
         status = _text(mr.get("detailed_merge_status"))
@@ -177,6 +177,29 @@ class GitlabMergeObserver:
             observed_at=self.clock(),
             sources=tuple(SourceEvidence("gitlab_observation", **source) for source in api.observations),
         )
+
+    async def configured_ci(self, project, head, base):
+        """A missing pipeline is not proof that GitLab rules selected no jobs.
+
+        GitLab evaluates includes, workflow/rules, changes, manual jobs and child
+        pipelines. Wait for that native result; never emulate its expression
+        language or infer success from an empty pipelines response.
+        """
+        if type(project.get("auto_devops_enabled")) is not bool or "ci_config_path" not in project:
+            raise EvidenceUnavailableError(EligibilityReason.CI_REQUIREMENTS_UNRESOLVED)
+        if project["auto_devops_enabled"]:
+            return True
+        path = project.get("ci_config_path") or ".gitlab-ci.yml"
+        if not isinstance(path, str) or "://" in path or "@" in path:
+            # External configuration cannot establish a no-CI exemption locally.
+            return True
+        for revision in dict.fromkeys((base, head)):
+            config = await self.provider.get(f"/repository/files/{quote(path, safe='')}", params={"ref": revision}, absent=True)
+            if config is not None:
+                if not isinstance(config, dict) or config.get("file_path") != path or config.get("ref") != revision:
+                    raise EvidenceUnavailableError(EligibilityReason.CI_REQUIREMENTS_UNRESOLVED)
+                return True
+        return False
 
     def evidence(self, observation):
         reasons, _ = evaluate_required_checks(observation)

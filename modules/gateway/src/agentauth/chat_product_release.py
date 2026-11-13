@@ -18,7 +18,8 @@ from src.shared.identity.product_authority import stored_product_actor
 def _provenance_header(authority, launch):
     try:
         header = authority.context_table.get_item(
-            Key={"PK": f"session#{launch.session_id}", "SK": "header"}, ConsistentRead=True,
+            Key={"PK": f"session#{launch.session_id}", "SK": "header"},
+            ConsistentRead=True,
         ).get("Item")
     except (BotoCoreError, ClientError) as error:
         raise ChatAuthorizationUnavailableError("Product provenance unavailable") from error
@@ -45,10 +46,13 @@ def _combine_answers(retained, answer):
             document = claim.model_dump(exclude_unset=True)
             claims[json.dumps(document, sort_keys=True)] = document
     try:
-        return ProductAnswerEvidence.model_validate({
-            "sections": [{"claims": list(claims.values())}], "coverage": {"status": "complete"},
-            "truncation": {"truncated": False},
-        })
+        return ProductAnswerEvidence.model_validate(
+            {
+                "sections": [{"claims": list(claims.values())}],
+                "coverage": {"status": "complete"},
+                "truncation": {"truncated": False},
+            }
+        )
     except ValidationError as error:
         raise HTTPException(409, detail={"error": "product_context_limit", "message": "Start a new chat to consult more Product evidence"}) from error
 

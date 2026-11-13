@@ -68,6 +68,7 @@ export async function deliverEngineReview(
   if (observed.base_sha !== result.reviewed_base_sha) {
     return { state: "pending", reason: "Revalidate the current base before delivery" };
   }
+  if (!/^[a-f0-9]{64}$/.test(observed.ci_receipt ?? "")) return { state: "pending", reason: "Waiting for Gateway pre-merge CI receipt" };
   if (observed.state === "pending" || observed.merge_state === "waiting") return { state: "pending" };
   if (observed.merge_state !== "eligible" || !observed.merge_method || !observed.pr_node_id) {
     return { state: "blocked", reason: (observed.merge_reasons ?? ["Merge authorization unavailable"]).join(", ") };

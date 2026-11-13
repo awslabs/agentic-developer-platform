@@ -967,7 +967,7 @@ test("one reviewer fixes story and CI, publishes its evidence, merges, and repor
   const checks = async (head: string, forMerge = false) => {
     if (!forMerge) observations++;
     return { ...checkObservation(head, forMerge || repairs === 2 ? "passed" : observations === 1 ? "pending" : "failed", state.sha),
-      merge_state: "eligible" as const, merge_method: "squash" as const, merge_reasons: [], pr_node_id: "PR_7" };
+      merge_state: "eligible" as const, merge_method: "squash" as const, merge_reasons: [], pr_node_id: "PR_7", ci_receipt: "d".repeat(64) };
   };
   const result = await runEngineReview(state.envelope, state.runtime, {
     github, checks, wait: async () => {}, review: async () => repairs ? approved : blocked,
@@ -1538,7 +1538,7 @@ for (const race of ["merge observation", "last branch read"]) {
           return await deliverEngineReview(github, review, envelope, async () => {}, async head => {
             if (!moved && race === "merge observation") advance();
             return { ...checkObservation(head, "passed", state.pr.base.sha),
-              merge_state: "eligible", merge_reasons: [], merge_method: "rebase", pr_node_id: "PR_7" };
+              merge_state: "eligible", merge_reasons: [], merge_method: "rebase", pr_node_id: "PR_7", ci_receipt: "d".repeat(64) };
           });
         } finally { inDelivery = false; }
       },

@@ -428,24 +428,51 @@ async def test_product_claim_citations_are_bounded_and_delivered_with_the_answer
 
     monkeypatch.setattr(chat_model, "product_answer_release", release)
     answer = {
-        "sections": [{"title": "Evidence", "claims": [{
-            "text": "The guide requires a review.", "citation_id": "a" * 64, "source_id": "guide-one", "kind": "guide",
-            "native_revision": "guide-rev-4", "analyzed_revision": "guide-rev-4",
-            "evidence": [{"version_id": "guide-rev-4", "start": 0, "end": 20}],
-            "corrections": [{"revision": 2, "effective": {"correction": "Updated review"}, "conflicting_inference": True}],
-        }]}],
+        "sections": [
+            {
+                "title": "Evidence",
+                "claims": [
+                    {
+                        "text": "The guide requires a review.",
+                        "citation_id": "a" * 64,
+                        "source_id": "guide-one",
+                        "kind": "guide",
+                        "native_revision": "guide-rev-4",
+                        "analyzed_revision": "guide-rev-4",
+                        "evidence": [{"version_id": "guide-rev-4", "start": 0, "end": 20}],
+                        "corrections": [{"revision": 2, "effective": {"correction": "Updated review"}, "conflicting_inference": True}],
+                    }
+                ],
+            }
+        ],
         "coverage": {"status": "partial", "missing_sources": ["service"], "unavailable_services": []},
-        "mixed_revisions": [], "truncation": {"truncated": False},
+        "mixed_revisions": [],
+        "truncation": {"truncated": False},
     }
-    evidence = {"status": "partial", "product_answer": answer, "coverage": [
-        {"source": "knowledge___explain:product_context", "status": "partial"},
-    ]}
+    evidence = {
+        "status": "partial",
+        "product_answer": answer,
+        "coverage": [
+            {"source": "knowledge___explain:product_context", "status": "partial"},
+        ],
+    }
     streaming_provider(model)
     missing_reference = {**answer, "sections": [{"claims": [{**answer["sections"][0]["claims"][0], "evidence": [{}]}]}]}
     assert (await invoke(model, evidence={**evidence, "product_answer": missing_reference})).status_code == 422
-    assert (await invoke(model, evidence={**evidence, "product_answer": {**answer, "sections": [
-        {"claims": [{**answer["sections"][0]["claims"][0], "text": "x" * 24_001}]},
-    ]}})).status_code == 422
+    assert (
+        await invoke(
+            model,
+            evidence={
+                **evidence,
+                "product_answer": {
+                    **answer,
+                    "sections": [
+                        {"claims": [{**answer["sections"][0]["claims"][0], "text": "x" * 24_001}]},
+                    ],
+                },
+            },
+        )
+    ).status_code == 422
     transport.client.send_message.assert_not_called()
     unicode_answer = {**answer, "sections": [{"claims": [{**answer["sections"][0]["claims"][0], "text": "é" * 5000}]}]}
     assert (await invoke(model, deliver_response=False, evidence={**evidence, "product_answer": unicode_answer})).status_code == 200
@@ -472,10 +499,25 @@ async def test_product_claims_wait_for_current_sources_before_release(model, tra
     from src.agentauth.chat_model_stream import MEDIA_TYPE
     from src.knowledge import product_explain
 
-    answer = {"sections": [{"claims": [{
-        "text": "Revoked source claim", "citation_id": "a" * 64, "source_id": "source-a", "kind": "repository",
-        "native_revision": "rev-1", "analyzed_revision": "rev-1", "evidence": [{"ref": "https://example.test/source-a"}],
-    }]}], "coverage": {"status": "complete"}, "truncation": {"truncated": False}}
+    answer = {
+        "sections": [
+            {
+                "claims": [
+                    {
+                        "text": "Revoked source claim",
+                        "citation_id": "a" * 64,
+                        "source_id": "source-a",
+                        "kind": "repository",
+                        "native_revision": "rev-1",
+                        "analyzed_revision": "rev-1",
+                        "evidence": [{"ref": "https://example.test/source-a"}],
+                    }
+                ]
+            }
+        ],
+        "coverage": {"status": "complete"},
+        "truncation": {"truncated": False},
+    }
     evidence = {"status": "ok", "product_answer": answer}
     first_delta = asyncio.Event()
     continue_generation = asyncio.Event()
@@ -501,18 +543,35 @@ async def test_product_claims_wait_for_current_sources_before_release(model, tra
             raise HTTPException(404, "Product evidence is no longer available")
 
     monkeypatch.setattr(chat_product_release, "get_agent_context_db", contexts)
-    monkeypatch.setattr(chat_product_release, "owner_tools", AsyncMock(return_value=SimpleNamespace(
-        offered=["knowledge___explain"], owner_id="human",
-    )))
+    monkeypatch.setattr(
+        chat_product_release,
+        "owner_tools",
+        AsyncMock(
+            return_value=SimpleNamespace(
+                offered=["knowledge___explain"],
+                owner_id="human",
+            )
+        ),
+    )
     monkeypatch.setattr(chat_product_release, "bound_product", AsyncMock(return_value="product-a"))
     monkeypatch.setattr(chat_product_release, "stored_product_actor", AsyncMock(return_value=SimpleNamespace(org_id="tenant")))
     monkeypatch.setattr(product_explain, "verify_answer_current", verify)
     model.provider.side_effect = provider
-    body = {"run_id": "run-user", "session_id": "session-a", "operation_id": "revoked-product",
-            "request": execution_fixtures.REQUEST, "deliver_response": True, "evidence": evidence}
-    request = asyncio.create_task(model.client.post(
-        "/v1/chat/model/invoke", json=body, headers={"Accept": MEDIA_TYPE} if stream else None,
-    ))
+    body = {
+        "run_id": "run-user",
+        "session_id": "session-a",
+        "operation_id": "revoked-product",
+        "request": execution_fixtures.REQUEST,
+        "deliver_response": True,
+        "evidence": evidence,
+    }
+    request = asyncio.create_task(
+        model.client.post(
+            "/v1/chat/model/invoke",
+            json=body,
+            headers={"Accept": MEDIA_TYPE} if stream else None,
+        )
+    )
     try:
         async with asyncio.timeout(5):
             await first_delta.wait()
@@ -545,7 +604,12 @@ async def test_product_claims_wait_for_current_sources_before_release(model, tra
 @pytest.mark.parametrize("retained_tools", [False, True])
 @pytest.mark.parametrize("revocation", ["before", "during", "none"])
 async def test_followup_revalidates_retained_product_sources_without_new_evidence(
-    model, transport, monkeypatch, stream, retained_tools, revocation,
+    model,
+    transport,
+    monkeypatch,
+    stream,
+    retained_tools,
+    revocation,
 ):
     from src.agentauth import chat_data_routes, chat_product_release
     from src.agentauth.chat_model_stream import MEDIA_TYPE
@@ -553,13 +617,27 @@ async def test_followup_revalidates_retained_product_sources_without_new_evidenc
 
     claim_text = "Source A deploys in stages"
     source_url = "https://example.test/source-a"
-    answer = {"sections": [{"claims": [{
-        "text": claim_text, "citation_id": "a" * 64, "source_id": "source-a", "kind": "repository",
-        "native_revision": "rev-1", "analyzed_revision": "rev-1", "evidence": [{"ref": source_url}],
-    }]}], "coverage": {"status": "complete"}, "truncation": {"truncated": False}}
+    answer = {
+        "sections": [
+            {
+                "claims": [
+                    {
+                        "text": claim_text,
+                        "citation_id": "a" * 64,
+                        "source_id": "source-a",
+                        "kind": "repository",
+                        "native_revision": "rev-1",
+                        "analyzed_revision": "rev-1",
+                        "evidence": [{"ref": source_url}],
+                    }
+                ]
+            }
+        ],
+        "coverage": {"status": "complete"},
+        "truncation": {"truncated": False},
+    }
     tools = AsyncMock(return_value=SimpleNamespace(offered=["knowledge___explain"], owner_id="human"))
-    retrieved = AsyncMock(return_value={"tool": "knowledge___explain", "receipt_id": "receipt-a",
-                                       "status": "confirmed", "result": answer})
+    retrieved = AsyncMock(return_value={"tool": "knowledge___explain", "receipt_id": "receipt-a", "status": "confirmed", "result": answer})
     monkeypatch.setattr(chat_data_routes, "owner_tools", tools)
     monkeypatch.setattr(chat_data_routes, "execute_platform_tool", retrieved)
     monkeypatch.setattr(chat_product_release, "owner_tools", tools)
@@ -581,10 +659,15 @@ async def test_followup_revalidates_retained_product_sources_without_new_evidenc
 
     monkeypatch.setattr(chat_product_release, "get_agent_context_db", contexts)
     monkeypatch.setattr(product_explain, "verify_answer_current", verify)
-    tool_response = await model.client.post("/v1/chat/data/tools/call", json={
-        "run_id": "run-user", "tool": "knowledge___explain", "request_id": "retrieve-a",
-        "arguments": {"question": "How does source A deploy?"},
-    })
+    tool_response = await model.client.post(
+        "/v1/chat/data/tools/call",
+        json={
+            "run_id": "run-user",
+            "tool": "knowledge___explain",
+            "request_id": "retrieve-a",
+            "arguments": {"question": "How does source A deploy?"},
+        },
+    )
     assert tool_response.status_code == 200, tool_response.text
     model.provider.return_value["content"] = [{"type": "text", "text": f"{claim_text} {source_url}"}]
     first = await invoke(model, operation_id="first-turn", deliver_response=False)
@@ -592,10 +675,18 @@ async def test_followup_revalidates_retained_product_sources_without_new_evidenc
     prior = [{"role": "assistant", "content": f"{claim_text} {source_url}"}]
     if retained_tools:
         prior = [
-            {"role": "assistant", "content": [{"type": "tool_use", "id": "explain-a",
-                "name": "knowledge___explain", "input": {"question": "How does source A deploy?"}}]},
-            {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "explain-a",
-                "content": json.dumps(tool_response.json()["result"]), "is_error": False}]},
+            {
+                "role": "assistant",
+                "content": [
+                    {"type": "tool_use", "id": "explain-a", "name": "knowledge___explain", "input": {"question": "How does source A deploy?"}}
+                ],
+            },
+            {
+                "role": "user",
+                "content": [
+                    {"type": "tool_result", "tool_use_id": "explain-a", "content": json.dumps(tool_response.json()["result"]), "is_error": False}
+                ],
+            },
             *prior,
         ]
     checked.clear()
@@ -609,10 +700,19 @@ async def test_followup_revalidates_retained_product_sources_without_new_evidenc
 
     model.provider.side_effect = provider
     revoked = revocation == "before"
-    pending = asyncio.create_task(model.client.post("/v1/chat/model/invoke", json={
-        "run_id": "run-user", "session_id": "session-a", "operation_id": "followup-turn",
-        "deliver_response": True, "request": {"messages": [*prior, {"role": "user", "content": "Repeat that answer"}], "max_tokens": 64},
-    }, headers={"Accept": MEDIA_TYPE} if stream else None))
+    pending = asyncio.create_task(
+        model.client.post(
+            "/v1/chat/model/invoke",
+            json={
+                "run_id": "run-user",
+                "session_id": "session-a",
+                "operation_id": "followup-turn",
+                "deliver_response": True,
+                "request": {"messages": [*prior, {"role": "user", "content": "Repeat that answer"}], "max_tokens": 64},
+            },
+            headers={"Accept": MEDIA_TYPE} if stream else None,
+        )
+    )
     try:
         async with asyncio.timeout(5):
             await paused.wait()
@@ -639,10 +739,25 @@ async def test_followup_revalidates_retained_product_sources_without_new_evidenc
 
 
 def provenance_answer(source_id):
-    return {"sections": [{"claims": [{
-        "text": f"Claim from {source_id}", "citation_id": "a" * 64, "source_id": source_id, "kind": "repository",
-        "native_revision": "rev-1", "analyzed_revision": "rev-1", "evidence": [{"ref": f"https://example.test/{source_id}"}],
-    }]}], "coverage": {"status": "complete"}, "truncation": {"truncated": False}}
+    return {
+        "sections": [
+            {
+                "claims": [
+                    {
+                        "text": f"Claim from {source_id}",
+                        "citation_id": "a" * 64,
+                        "source_id": source_id,
+                        "kind": "repository",
+                        "native_revision": "rev-1",
+                        "analyzed_revision": "rev-1",
+                        "evidence": [{"ref": f"https://example.test/{source_id}"}],
+                    }
+                ]
+            }
+        ],
+        "coverage": {"status": "complete"},
+        "truncation": {"truncated": False},
+    }
 
 
 async def test_product_provenance_preserves_concurrent_sources_and_deduplicates(model, monkeypatch):
@@ -697,8 +812,9 @@ async def test_product_provenance_failures_never_reach_model_or_owner(model, tra
         monkeypatch.setattr(table, "get_item", Mock(side_effect=EndpointConnectionError(endpoint_url="https://example.test/store")))
     else:
         attribute, value = ("productAnswerProvenance", "invalid-json") if failure == "corrupt" else ("ownerUserId", "other-user")
-        table.update_item(Key={"PK": "session#session-a", "SK": "header"},
-                          UpdateExpression=f"SET {attribute} = :value", ExpressionAttributeValues={":value": value})
+        table.update_item(
+            Key={"PK": "session#session-a", "SK": "header"}, UpdateExpression=f"SET {attribute} = :value", ExpressionAttributeValues={":value": value}
+        )
     response = await invoke(model)
     assert response.status_code == (404 if failure == "foreign" else 503), response.text
     model.provider.assert_not_awaited()

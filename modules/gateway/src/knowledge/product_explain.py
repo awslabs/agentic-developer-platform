@@ -337,15 +337,21 @@ async def verify_answer_current(answer, context_db, gateway_db, actor, product_i
     if len(asset_ids) > 1000:
         raise HTTPException(503, "Product source fence exceeds bound")
     claims, _ = await _collect_claims(
-        SimpleNamespace(source_filters=[]), context_db, gateway_db, actor, product_id,
-        SimpleNamespace(items=[SimpleNamespace(asset=SimpleNamespace(id=asset_id)) for asset_id in asset_ids]), lock=True,
+        SimpleNamespace(source_filters=[]),
+        context_db,
+        gateway_db,
+        actor,
+        product_id,
+        SimpleNamespace(items=[SimpleNamespace(asset=SimpleNamespace(id=asset_id)) for asset_id in asset_ids]),
+        lock=True,
     )
     current = _cite(claims)
     for section in answer.sections:
         for cited in section.claims:
             expected = cited.model_dump(exclude_unset=True)
-            if not any(all(claim.get(field, [] if field == "corrections" else None) == value for field, value in expected.items())
-                       for claim in current):
+            if not any(
+                all(claim.get(field, [] if field == "corrections" else None) == value for field, value in expected.items()) for claim in current
+            ):
                 raise HTTPException(404, "Product evidence is no longer available")
 
 

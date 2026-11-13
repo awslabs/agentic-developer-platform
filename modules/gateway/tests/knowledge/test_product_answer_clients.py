@@ -61,8 +61,16 @@ def api(api):
             AttributeDefinitions=[{"AttributeName": "PK", "AttributeType": "S"}, {"AttributeName": "SK", "AttributeType": "S"}],
             BillingMode="PAY_PER_REQUEST",
         )
-        table.put_item(Item={"PK": "session#session-a", "SK": "header", "orgId": "tenant-a",
-                             "tenantId": "tenant-a", "teamId": "team-a", "ownerUserId": "owner-a"})
+        table.put_item(
+            Item={
+                "PK": "session#session-a",
+                "SK": "header",
+                "orgId": "tenant-a",
+                "tenantId": "tenant-a",
+                "teamId": "team-a",
+                "ownerUserId": "owner-a",
+            }
+        )
         authority, _capabilities = api.client.app.dependency_overrides[chat_data_routes.runtime]()
         authority.context_table = table
         yield api
@@ -86,10 +94,15 @@ async def generated_chat(api, headers):
                         raise AssertionError("Gateway test host did not start")
                     await asyncio.sleep(0.01)
             process = await asyncio.create_subprocess_exec(
-                node, "--require", str(register), str(Path(__file__).with_name("product_chat_turn.cjs")),
+                node,
+                "--require",
+                str(register),
+                str(Path(__file__).with_name("product_chat_turn.cjs")),
                 json.dumps({"agent": str(agent), "base": f"http://127.0.0.1:{listener.getsockname()[1]}", "headers": headers}),
-                cwd=agent, env={**os.environ, "NODE_ENV": "development", "TS_NODE_PROJECT": str(agent / "tsconfig.json")},
-                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+                cwd=agent,
+                env={**os.environ, "NODE_ENV": "development", "TS_NODE_PROJECT": str(agent / "tsconfig.json")},
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
             )
             try:
                 stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=30)
@@ -104,6 +117,7 @@ async def generated_chat(api, headers):
             await asyncio.wait_for(task, timeout=5)
 
 
+@pytest.mark.chat_ports
 async def test_real_client_parity(api, bridge, database, monkeypatch):
     from src.agentauth import chat_platform_tools, chat_product_release
     from src.agentauth.door_identity import sign_door_identity
@@ -132,30 +146,60 @@ async def test_real_client_parity(api, bridge, database, monkeypatch):
     timestamp = datetime(2030, 1, 1, tzinfo=UTC)
     assets = {
         asset_id: {
-            "id": UUID(asset_id), "asset_type": "repo", "source_ref": f"https://example.test/{asset_id}",
-            "display_name": "Fixture repository", "tags": {}, "metadata": {}, "tenant_id": tenant,
-            "owner_sub": None, "project_id": None, "product_id": PRODUCT, "status": "complete",
-            "last_error": None, "retry_count": 0, "registered_by": "owner-a", "created_at": timestamp,
-            "updated_at": timestamp, "ingestion_attempt_id": UUID(attempt),
+            "id": UUID(asset_id),
+            "asset_type": "repo",
+            "source_ref": f"https://example.test/{asset_id}",
+            "display_name": "Fixture repository",
+            "tags": {},
+            "metadata": {},
+            "tenant_id": tenant,
+            "owner_sub": None,
+            "project_id": None,
+            "product_id": PRODUCT,
+            "status": "complete",
+            "last_error": None,
+            "retry_count": 0,
+            "registered_by": "owner-a",
+            "created_at": timestamp,
+            "updated_at": timestamp,
+            "ingestion_attempt_id": UUID(attempt),
         }
         for asset_id in REPOSITORIES
     }
     assets[FOREIGN_SOURCE] = {
-        **assets[REPOSITORIES[0]], "id": UUID(FOREIGN_SOURCE), "product_id": FOREIGN_PRODUCT,
+        **assets[REPOSITORIES[0]],
+        "id": UUID(FOREIGN_SOURCE),
+        "product_id": FOREIGN_PRODUCT,
         "tenant_id": foreign_tenant,
     }
     hits = [
-        {"asset_id": asset_id, "ingestion_attempt_id": attempt, "product_id": PRODUCT, "tenant_id": tenant,
-         "owner_sub": "", "visibility": "product", "chunk_text": FACTS[asset_id][0], "section_heading": "Fixture"}
+        {
+            "asset_id": asset_id,
+            "ingestion_attempt_id": attempt,
+            "product_id": PRODUCT,
+            "tenant_id": tenant,
+            "owner_sub": "",
+            "visibility": "product",
+            "chunk_text": FACTS[asset_id][0],
+            "section_heading": "Fixture",
+        }
         for asset_id in REPOSITORIES
     ]
-    hits.append({**hits[0], "asset_id": FOREIGN_SOURCE, "product_id": FOREIGN_PRODUCT,
-                 "tenant_id": foreign_tenant, "chunk_text": "Foreign Product secret"})
+    hits.append(
+        {**hits[0], "asset_id": FOREIGN_SOURCE, "product_id": FOREIGN_PRODUCT, "tenant_id": foreign_tenant, "chunk_text": "Foreign Product secret"}
+    )
     records = [
-        {"asset_id": asset_id, "source_revision": revision, "kind": "item",
-         "native_ref": {"native_revision": revision}, "payload": {"summary": statement},
-         "evidence_refs": [{"ref": reference}], "coverage": "complete",
-         "product_source": None, "binding_generation": None}
+        {
+            "asset_id": asset_id,
+            "source_revision": revision,
+            "kind": "item",
+            "native_ref": {"native_revision": revision},
+            "payload": {"summary": statement},
+            "evidence_refs": [{"ref": reference}],
+            "coverage": "complete",
+            "product_source": None,
+            "binding_generation": None,
+        }
         for asset_id, (statement, revision, reference) in list(FACTS.items())[:2]
     ]
     records.append({**records[0], "asset_id": FOREIGN_SOURCE, "payload": {"summary": "Foreign Product secret"}})
@@ -186,12 +230,17 @@ async def test_real_client_parity(api, bridge, database, monkeypatch):
                 assert parameters["product_id"] == PRODUCT
                 assert parameters["tenant_id"] == tenant
             if "FROM understanding_publications" in query:
-                return Rows([row for row in records if row["asset_id"] in parameters["assets"]
-                             and row["asset_id"] != FOREIGN_SOURCE])
+                return Rows([row for row in records if row["asset_id"] in parameters["assets"] and row["asset_id"] != FOREIGN_SOURCE])
             assert "FROM knowledge_assets" in query
-            return Rows([SimpleNamespace(**assets[asset_id], _mapping=assets[asset_id]) for asset_id in parameters["ids"]
-                         if asset_id in assets and assets[asset_id]["tenant_id"] == parameters["tenant_id"]
-                         and assets[asset_id]["product_id"] == parameters["product_id"]])
+            return Rows(
+                [
+                    SimpleNamespace(**assets[asset_id], _mapping=assets[asset_id])
+                    for asset_id in parameters["ids"]
+                    if asset_id in assets
+                    and assets[asset_id]["tenant_id"] == parameters["tenant_id"]
+                    and assets[asset_id]["product_id"] == parameters["product_id"]
+                ]
+            )
 
     context_db = ContextDB()
     door_calls = []
@@ -203,8 +252,7 @@ async def test_real_client_parity(api, bridge, database, monkeypatch):
     @door.post("/call")
     async def door_search(request: Request):
         body = await request.body()
-        claims = verify_identity(request.headers["x-adp-door-identity"], PUBLIC_KEYS,
-                                 method="POST", path="/call", body=body, now=frozen_time)
+        claims = verify_identity(request.headers["x-adp-door-identity"], PUBLIC_KEYS, method="POST", path="/call", body=body, now=frozen_time)
         assert claims["tenant_id"] == tenant and claims["product_id"] == PRODUCT
         assert claims["asset_owner_id"] == "owner-a"
         arguments = json.loads(body)["arguments"]
@@ -222,27 +270,54 @@ async def test_real_client_parity(api, bridge, database, monkeypatch):
 
     monkeypatch.setattr(search, "forward_door", forward)
     monkeypatch.setattr(search, "sign_door_identity", sign_door_identity)
-    monkeypatch.setattr(search, "_search_identity", AsyncMock(return_value=(
-        {"x-owner-sub": owner_sub, "x-asset-owner-id": "owner-a", "x-product-id": PRODUCT}, actor, "owner-a"
-    )))
+    monkeypatch.setattr(
+        search,
+        "_search_identity",
+        AsyncMock(return_value=({"x-owner-sub": owner_sub, "x-asset-owner-id": "owner-a", "x-product-id": PRODUCT}, actor, "owner-a")),
+    )
     monkeypatch.setattr(search, "admit_search", AsyncMock(return_value=SimpleNamespace(dispatched=False, result=None)))
     monkeypatch.setattr(search, "finalize_search", AsyncMock(return_value=True))
     monkeypatch.setattr(work_scope, "resolve_project", AsyncMock(return_value="project-a"))
     monkeypatch.setattr(product_explain, "require_product_access", AsyncMock())
-    monkeypatch.setattr(product_explain.capability_configuration, "load", AsyncMock(return_value=(1, SimpleNamespace(
-        capabilities=SimpleNamespace(search=True), limits=SimpleNamespace(model_tokens=16000)
-    ))))
-    monkeypatch.setattr(product_explain, "read_guides", AsyncMock(return_value=[{
-        "source_id": GUIDE, "analyzed_revision": FACTS[GUIDE][1], "coverage": "complete",
-        "sections": [{"body": FACTS[GUIDE][0], "citations": [{"ref": FACTS[GUIDE][2]}], "coverage": "complete"}],
-    }]))
-    monkeypatch.setattr(product_explain, "_service_claims", AsyncMock(return_value=[product_explain._claim(
-        FACTS[SERVICE][0], source_id=SERVICE, kind="service", native_revision=FACTS[SERVICE][1],
-        analyzed_revision=FACTS[SERVICE][1], evidence=[{"ref": FACTS[SERVICE][2]}], coverage="complete",
-    )]))
-    stored_actor = AsyncMock(side_effect=lambda _database, **identity: SimpleNamespace(
-        org_id=identity["tenant_id"], user_id=identity["user_id"], account_type="human"
-    ))
+    monkeypatch.setattr(
+        product_explain.capability_configuration,
+        "load",
+        AsyncMock(return_value=(1, SimpleNamespace(capabilities=SimpleNamespace(search=True), limits=SimpleNamespace(model_tokens=16000)))),
+    )
+    monkeypatch.setattr(
+        product_explain,
+        "read_guides",
+        AsyncMock(
+            return_value=[
+                {
+                    "source_id": GUIDE,
+                    "analyzed_revision": FACTS[GUIDE][1],
+                    "coverage": "complete",
+                    "sections": [{"body": FACTS[GUIDE][0], "citations": [{"ref": FACTS[GUIDE][2]}], "coverage": "complete"}],
+                }
+            ]
+        ),
+    )
+    monkeypatch.setattr(
+        product_explain,
+        "_service_claims",
+        AsyncMock(
+            return_value=[
+                product_explain._claim(
+                    FACTS[SERVICE][0],
+                    source_id=SERVICE,
+                    kind="service",
+                    native_revision=FACTS[SERVICE][1],
+                    analyzed_revision=FACTS[SERVICE][1],
+                    evidence=[{"ref": FACTS[SERVICE][2]}],
+                    coverage="complete",
+                )
+            ]
+        ),
+    )
+    stored_actor = AsyncMock(
+        side_effect=lambda _database, **identity: SimpleNamespace(org_id=identity["tenant_id"], user_id=identity["user_id"], account_type="human")
+    )
     monkeypatch.setattr(product_authority, "stored_product_actor", stored_actor)
     monkeypatch.setattr(explain_tools, "stored_product_actor", stored_actor)
 
@@ -267,8 +342,11 @@ async def test_real_client_parity(api, bridge, database, monkeypatch):
     async with database() as db:
         await db.run_sync(lambda sync_db: ProjectRun.__table__.create(sync_db.bind))
         db.add(ToolEntitlement(org_id=tenant, team_id="", tool_name="knowledge.explain", enabled=True))
-        db.add(ProjectRun(tenant_id=tenant, run_id="session-a", product_id=PRODUCT,
-                          project_id="project-a", owner_user_id="owner-a", relationship_revision=1))
+        db.add(
+            ProjectRun(
+                tenant_id=tenant, run_id="session-a", product_id=PRODUCT, project_id="project-a", owner_user_id="owner-a", relationship_revision=1
+            )
+        )
         await db.commit()
     monkeypatch.setattr(chat_platform_tools, "authorize_project_selection", AsyncMock(return_value=SimpleNamespace(product_id=PRODUCT)))
 
@@ -308,10 +386,18 @@ async def test_real_client_parity(api, bridge, database, monkeypatch):
         check(cli["detail"])
 
     pause_mediator = True
-    mediated_task = asyncio.create_task(bridge.client.post(mediator.PATH, json=packet(
-        "explain", {"product_id": PRODUCT, "question": "What changed?"},
-        principal={"user_id": "owner-a", "tenant_id": tenant, "team_id": "team-a"}, root_human_id="owner-a",
-    ), headers=HEADERS))
+    mediated_task = asyncio.create_task(
+        bridge.client.post(
+            mediator.PATH,
+            json=packet(
+                "explain",
+                {"product_id": PRODUCT, "question": "What changed?"},
+                principal={"user_id": "owner-a", "tenant_id": tenant, "team_id": "team-a"},
+                root_human_id="owner-a",
+            ),
+            headers=HEADERS,
+        )
+    )
     try:
         async with asyncio.timeout(5):
             await held.wait()
@@ -323,9 +409,16 @@ async def test_real_client_parity(api, bridge, database, monkeypatch):
     check(json.loads(mediated.json()["result"]["content"][0]["text"]))
     listing = api.client.post("/v1/chat/data/tools/list", headers=CHAT_HEADERS, json={"run_id": "run-a"})
     assert "knowledge___explain" in [tool["name"] for tool in listing.json()["tools"]]
-    chat = api.client.post("/v1/chat/data/tools/call", headers=CHAT_HEADERS, json={
-        "run_id": "run-a", "tool": "knowledge___explain", "arguments": {"question": "What changed?"}, "request_id": "parity",
-    })
+    chat = api.client.post(
+        "/v1/chat/data/tools/call",
+        headers=CHAT_HEADERS,
+        json={
+            "run_id": "run-a",
+            "tool": "knowledge___explain",
+            "arguments": {"question": "What changed?"},
+            "request_id": "parity",
+        },
+    )
     assert chat.status_code == 200, chat.text
     check(chat.json()["result"])
     generated = await generated_chat(api, CHAT_HEADERS)
@@ -376,21 +469,36 @@ async def test_bounds_accessibility_and_legacy(monkeypatch):
     timestamp = datetime(2030, 1, 1, tzinfo=UTC)
     assets = {
         source_id: {
-            "id": UUID(source_id), "asset_type": "repo", "source_ref": f"https://example.test/{source_id}",
-            "display_name": "Fixture source", "tags": {}, "metadata": {}, "tenant_id": actor.org_id,
-            "owner_sub": "owner-a" if source_id == personal_id else None, "project_id": None,
-            "product_id": None if source_id == personal_id else PRODUCT, "status": "complete",
-            "last_error": None, "retry_count": 0, "registered_by": "owner-a", "created_at": timestamp,
-            "updated_at": timestamp, "ingestion_attempt_id": UUID(attempt),
+            "id": UUID(source_id),
+            "asset_type": "repo",
+            "source_ref": f"https://example.test/{source_id}",
+            "display_name": "Fixture source",
+            "tags": {},
+            "metadata": {},
+            "tenant_id": actor.org_id,
+            "owner_sub": "owner-a" if source_id == personal_id else None,
+            "project_id": None,
+            "product_id": None if source_id == personal_id else PRODUCT,
+            "status": "complete",
+            "last_error": None,
+            "retry_count": 0,
+            "registered_by": "owner-a",
+            "created_at": timestamp,
+            "updated_at": timestamp,
+            "ingestion_attempt_id": UUID(attempt),
         }
         for source_id in (*REPOSITORIES, personal_id)
     }
 
     class Registry:
         async def execute(self, statement, parameters):
-            rows = [SimpleNamespace(**assets[source_id], _mapping=assets[source_id]) for source_id in parameters["ids"]
-                    if source_id in assets and assets[source_id]["product_id"] == parameters["product_id"]
-                    and assets[source_id]["owner_sub"] == parameters["owner_id"]]
+            rows = [
+                SimpleNamespace(**assets[source_id], _mapping=assets[source_id])
+                for source_id in parameters["ids"]
+                if source_id in assets
+                and assets[source_id]["product_id"] == parameters["product_id"]
+                and assets[source_id]["owner_sub"] == parameters["owner_id"]
+            ]
             return SimpleNamespace(all=lambda: rows)
 
     registry = Registry()
@@ -400,31 +508,61 @@ async def test_bounds_accessibility_and_legacy(monkeypatch):
         arguments = json.loads(payload)["arguments"]
         door_calls.append(arguments)
         selected = [personal_id] if arguments["scope"] == "personal" else list(REPOSITORIES)
-        hits = [{"asset_id": source_id, "ingestion_attempt_id": attempt, "product_id": assets[source_id]["product_id"] or "",
-                 "tenant_id": actor.org_id, "owner_sub": assets[source_id]["owner_sub"] or "",
-                 "visibility": "personal" if source_id == personal_id else "product",
-                 "chunk_text": "Personal note" if source_id == personal_id else "Product fact"}
-                for source_id in selected]
+        hits = [
+            {
+                "asset_id": source_id,
+                "ingestion_attempt_id": attempt,
+                "product_id": assets[source_id]["product_id"] or "",
+                "tenant_id": actor.org_id,
+                "owner_sub": assets[source_id]["owner_sub"] or "",
+                "visibility": "personal" if source_id == personal_id else "product",
+                "chunk_text": "Personal note" if source_id == personal_id else "Product fact",
+            }
+            for source_id in selected
+        ]
         return Response(json.dumps({"results": hits}), media_type="application/json")
 
     monkeypatch.setenv("ADP_DOOR_SERVICE_URL", "http://door.test")
-    monkeypatch.setattr(search, "_search_identity", AsyncMock(side_effect=lambda _db, _actor, product_id: (
-        {"x-owner-sub": "login-a", "x-asset-owner-id": "owner-a", **({"x-product-id": PRODUCT} if product_id else {})},
-        actor, "owner-a",
-    )))
+    monkeypatch.setattr(
+        search,
+        "_search_identity",
+        AsyncMock(
+            side_effect=lambda _db, _actor, product_id: (
+                {"x-owner-sub": "login-a", "x-asset-owner-id": "owner-a", **({"x-product-id": PRODUCT} if product_id else {})},
+                actor,
+                "owner-a",
+            )
+        ),
+    )
     monkeypatch.setattr(search, "admit_search", AsyncMock(return_value=SimpleNamespace(dispatched=False, result=None)))
     monkeypatch.setattr(search, "finalize_search", AsyncMock(return_value=True))
     monkeypatch.setattr(search, "sign_door_identity", lambda **kwargs: "signed-fixture")
     monkeypatch.setattr(search, "forward_door", forward)
     monkeypatch.setattr("src.products.work_scope.resolve_project", AsyncMock(return_value="project-a"))
     monkeypatch.setattr(product_explain, "require_product_access", AsyncMock())
-    monkeypatch.setattr(product_explain.capability_configuration, "load", AsyncMock(return_value=(1, SimpleNamespace(
-        capabilities=SimpleNamespace(search=True), limits=SimpleNamespace(model_tokens=16000),
-    ))))
+    monkeypatch.setattr(
+        product_explain.capability_configuration,
+        "load",
+        AsyncMock(
+            return_value=(
+                1,
+                SimpleNamespace(
+                    capabilities=SimpleNamespace(search=True),
+                    limits=SimpleNamespace(model_tokens=16000),
+                ),
+            )
+        ),
+    )
     pinned = [
-        product_explain._claim(FACTS[source_id][0], source_id=source_id, kind=kind,
-                               native_revision=FACTS[source_id][1], analyzed_revision=FACTS[source_id][1],
-                               evidence=[{"ref": FACTS[source_id][2]}], coverage="partial" if kind == "guide" else "complete")
+        product_explain._claim(
+            FACTS[source_id][0],
+            source_id=source_id,
+            kind=kind,
+            native_revision=FACTS[source_id][1],
+            analyzed_revision=FACTS[source_id][1],
+            evidence=[{"ref": FACTS[source_id][2]}],
+            coverage="partial" if kind == "guide" else "complete",
+        )
         for source_id, kind in ((*[(source_id, "repository") for source_id in REPOSITORIES], (GUIDE, "guide"), (SERVICE, "service")))
     ]
     stale = {**pinned[0], "native_revision": "repo-a-rev-6"}
@@ -432,8 +570,14 @@ async def test_bounds_accessibility_and_legacy(monkeypatch):
 
     async def collect(body, _context_db, _gateway_db, _actor, _product_id, result, *, lock=False):
         assert {str(item.asset.id) for item in result.items} == set(REPOSITORIES)
-        return ([claim for claim in [pinned[3], pinned[1], pinned[0], stale, pinned[2]]
-                 if not body.source_filters or claim["source_id"] in body.source_filters], source_coverage)
+        return (
+            [
+                claim
+                for claim in [pinned[3], pinned[1], pinned[0], stale, pinned[2]]
+                if not body.source_filters or claim["source_id"] in body.source_filters
+            ],
+            source_coverage,
+        )
 
     monkeypatch.setattr(product_explain, "_collect_claims", collect)
     app = FastAPI()
@@ -442,18 +586,19 @@ async def test_bounds_accessibility_and_legacy(monkeypatch):
     app.dependency_overrides[get_db] = lambda: registry
     app.dependency_overrides[get_current_user] = lambda: actor
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://gateway.test") as client:
-        response = await client.post(f"/agent-context/products/{PRODUCT}/explain", json={
-            "question": "What changed?", "max_items": 2,
-        })
+        response = await client.post(
+            f"/agent-context/products/{PRODUCT}/explain",
+            json={
+                "question": "What changed?",
+                "max_items": 2,
+            },
+        )
         assert response.status_code == 200, response.text
         answer = response.json()
         assert response.headers["cache-control"] == "no-store"
         assert [claim["source_id"] for claim in answer["sections"][0]["claims"]] == list(REPOSITORIES)
-        assert [claim["native_revision"] for claim in answer["sections"][0]["claims"]] == [
-            FACTS[source_id][1] for source_id in REPOSITORIES
-        ]
-        assert all(claim["citation_id"] and claim["evidence"] == [{"ref": FACTS[claim["source_id"]][2]}]
-                   for claim in answer["sections"][0]["claims"])
+        assert [claim["native_revision"] for claim in answer["sections"][0]["claims"]] == [FACTS[source_id][1] for source_id in REPOSITORIES]
+        assert all(claim["citation_id"] and claim["evidence"] == [{"ref": FACTS[claim["source_id"]][2]}] for claim in answer["sections"][0]["claims"])
         assert answer["truncation"]["omitted_at_least"] == {"items": 2, "tokens": 0}
         assert answer["coverage"]["status"] == "partial"
         assert answer["coverage"]["missing_sources"] == ["guide", "service"]
@@ -461,8 +606,9 @@ async def test_bounds_accessibility_and_legacy(monkeypatch):
         assert answer["mixed_revisions"] == [{"source_id": REPOSITORIES[0], "revisions": ["repo-a-rev-6", "repo-a-rev-7"]}]
         assert all(call["scope"] == "docs" and call["product_id"] == PRODUCT for call in door_calls)
 
-        personal = await search.search_knowledge(search.KnowledgeSearchRequest(query="personal note", scope="personal"),
-                                                  registry, registry, actor, SimpleNamespace())
+        personal = await search.search_knowledge(
+            search.KnowledgeSearchRequest(query="personal note", scope="personal"), registry, registry, actor, SimpleNamespace()
+        )
         assert [str(item.asset.id) for item in personal.items] == [personal_id]
         assert personal.items[0].excerpt == "Personal note"
         assert door_calls[-1] == {"query": "personal note", "scope": "personal", "limit": 20}
@@ -477,21 +623,35 @@ async def test_explain_limits_reject_before_budget_and_valid_answers_use_existin
 
     actor = SimpleNamespace(org_id="tenant-a", user_id="owner-a", account_type="human")
     repository = product_explain._claim(
-        "Résumé from the first repository", source_id=REPOSITORIES[0], kind="repository",
-        native_revision="repo-a-rev-7", analyzed_revision="repo-a-rev-7",
-        evidence=[{"ref": "one/deploy.py:7"}], coverage="complete",
+        "Résumé from the first repository",
+        source_id=REPOSITORIES[0],
+        kind="repository",
+        native_revision="repo-a-rev-7",
+        analyzed_revision="repo-a-rev-7",
+        evidence=[{"ref": "one/deploy.py:7"}],
+        coverage="complete",
     )
     guide = product_explain._claim(
-        "The guide requires a review", source_id=GUIDE, kind="guide",
-        native_revision="guide-rev-4", analyzed_revision="guide-rev-4",
-        evidence=[{"ref": "guide.md:4"}], coverage="complete",
+        "The guide requires a review",
+        source_id=GUIDE,
+        kind="guide",
+        native_revision="guide-rev-4",
+        analyzed_revision="guide-rev-4",
+        evidence=[{"ref": "guide.md:4"}],
+        coverage="complete",
     )
     first_claim = product_explain._cite([repository.copy()])[0]
     max_bytes = len(json.dumps(first_claim, sort_keys=True, ensure_ascii=False).encode("utf-8")) + 1
     assert max_bytes < 16000
-    configuration = AsyncMock(return_value=(1, SimpleNamespace(
-        capabilities=SimpleNamespace(search=True), limits=SimpleNamespace(model_tokens=max_bytes),
-    )))
+    configuration = AsyncMock(
+        return_value=(
+            1,
+            SimpleNamespace(
+                capabilities=SimpleNamespace(search=True),
+                limits=SimpleNamespace(model_tokens=max_bytes),
+            ),
+        )
+    )
     access = AsyncMock()
     collect = AsyncMock(return_value=([repository, guide], []))
     monkeypatch.setattr(product_explain, "require_product_access", access)
@@ -499,9 +659,17 @@ async def test_explain_limits_reject_before_budget_and_valid_answers_use_existin
     monkeypatch.setattr(product_explain, "_collect_claims", collect)
     monkeypatch.setenv("ADP_DOOR_SERVICE_URL", "http://door.test")
     budget_context = SimpleNamespace(org_id="tenant-a", user_id="login-a")
-    monkeypatch.setattr(search, "_search_identity", AsyncMock(return_value=(
-        {"x-owner-sub": "login-a", "x-asset-owner-id": "owner-a", "x-product-id": PRODUCT}, budget_context, "owner-a",
-    )))
+    monkeypatch.setattr(
+        search,
+        "_search_identity",
+        AsyncMock(
+            return_value=(
+                {"x-owner-sub": "login-a", "x-asset-owner-id": "owner-a", "x-product-id": PRODUCT},
+                budget_context,
+                "owner-a",
+            )
+        ),
+    )
     monkeypatch.setattr(search, "admit_search", AsyncMock(return_value=SimpleNamespace(dispatched=False, result=None)))
     monkeypatch.setattr(search, "finalize_search", AsyncMock(return_value=True))
     monkeypatch.setattr(search, "sign_door_identity", lambda **kwargs: "signed-fixture")
@@ -516,10 +684,15 @@ async def test_explain_limits_reject_before_budget_and_valid_answers_use_existin
 
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://gateway.test") as client:
         for invalid in (
-            {"question": " "}, {"question": "x" * 4097}, {"question": "ok", "max_items": 0},
-            {"question": "ok", "max_items": 51}, {"question": "ok", "max_tokens": 0},
-            {"question": "ok", "max_tokens": 16001}, {"question": "ok", "source_filters": ["x"] * 51},
-            {"question": "ok", "source_filters": ["x" * 129]}, {"question": "ok", "project": "other"},
+            {"question": " "},
+            {"question": "x" * 4097},
+            {"question": "ok", "max_items": 0},
+            {"question": "ok", "max_items": 51},
+            {"question": "ok", "max_tokens": 0},
+            {"question": "ok", "max_tokens": 16001},
+            {"question": "ok", "source_filters": ["x"] * 51},
+            {"question": "ok", "source_filters": ["x" * 129]},
+            {"question": "ok", "project": "other"},
         ):
             refusal = await client.post(f"/agent-context/products/{PRODUCT}/explain", json=invalid)
             assert refusal.status_code == 422, (invalid, refusal.text)
@@ -529,17 +702,23 @@ async def test_explain_limits_reject_before_budget_and_valid_answers_use_existin
         search.finalize_search.assert_not_awaited()
         forward.assert_not_awaited()
 
-        response = await client.post(f"/agent-context/products/{PRODUCT}/explain", json={
-            "question": "What changed?", "max_tokens": 16000,
-        })
+        response = await client.post(
+            f"/agent-context/products/{PRODUCT}/explain",
+            json={
+                "question": "What changed?",
+                "max_tokens": 16000,
+            },
+        )
         assert response.status_code == 200, response.text
         answer = response.json()
         selected = answer["sections"][0]["claims"]
         assert [claim["text"] for claim in selected] == [repository["text"]]
         assert len(json.dumps(selected[0], sort_keys=True, ensure_ascii=False).encode("utf-8")) <= max_bytes
         assert answer["truncation"] == {
-            "truncated": True, "omitted_at_least": {"items": 0, "tokens": 1},
-            "effective_max_tokens": max_bytes, "accounting": "claim_json_utf8_bytes_upper_bound",
+            "truncated": True,
+            "omitted_at_least": {"items": 0, "tokens": 1},
+            "effective_max_tokens": max_bytes,
+            "accounting": "claim_json_utf8_bytes_upper_bound",
         }
         assert answer["coverage"]["status"] == "partial"
         assert answer["coverage"]["missing_sources"] == ["guide", "service"]
@@ -547,7 +726,10 @@ async def test_explain_limits_reject_before_budget_and_valid_answers_use_existin
         assert search.admit_search.await_args.args[1] is budget_context
         assert budget_context._project_attribution == "project-a"
         assert json.loads(forward.await_args.args[3])["arguments"] == {
-            "query": "What changed?", "scope": "docs", "product_id": PRODUCT, "limit": 20,
+            "query": "What changed?",
+            "scope": "docs",
+            "product_id": PRODUCT,
+            "limit": 20,
         }
         assert collect.await_count == 2
 
@@ -598,7 +780,11 @@ async def test_explain_adapter_reuses_bounded_http_assembler(monkeypatch):
     body, received_context, received_gateway, received_actor, received_product, received_request = assembler.await_args.args
     assert (body.question, body.max_items, body.max_tokens) == ("What changed?", 2, 4000)
     assert (received_context, received_gateway, received_actor, received_product, received_request) == (
-        context_db, gateway_db, actor, PRODUCT, request
+        context_db,
+        gateway_db,
+        actor,
+        PRODUCT,
+        request,
     )
 
 
@@ -617,9 +803,11 @@ async def test_chat_tool_retrieves_cited_answer_from_bound_session(api, database
     async with database() as db:
         await db.run_sync(lambda sync_db: ProjectRun.__table__.create(sync_db.bind))
         db.add(ToolEntitlement(org_id="tenant-a", team_id="", tool_name="knowledge.explain", enabled=True))
-        db.add(ProjectRun(
-            tenant_id="tenant-a", run_id="session-a", product_id=PRODUCT, project_id="project-a", owner_user_id="owner-a", relationship_revision=1
-        ))
+        db.add(
+            ProjectRun(
+                tenant_id="tenant-a", run_id="session-a", product_id=PRODUCT, project_id="project-a", owner_user_id="owner-a", relationship_revision=1
+            )
+        )
         await db.commit()
 
     selection = AsyncMock(return_value=SimpleNamespace(product_id=PRODUCT))
@@ -632,19 +820,31 @@ async def test_chat_tool_retrieves_cited_answer_from_bound_session(api, database
 
     monkeypatch.setattr("src.shared.database_agent_context.get_agent_context_db", context_sessions)
     monkeypatch.setattr(product_explain, "require_product_access", AsyncMock())
-    monkeypatch.setattr(product_explain.capability_configuration, "load", AsyncMock(return_value=(1, SimpleNamespace(
-        capabilities=SimpleNamespace(search=True), limits=SimpleNamespace(model_tokens=16000)
-    ))))
+    monkeypatch.setattr(
+        product_explain.capability_configuration,
+        "load",
+        AsyncMock(return_value=(1, SimpleNamespace(capabilities=SimpleNamespace(search=True), limits=SimpleNamespace(model_tokens=16000)))),
+    )
     search = AsyncMock(return_value=SimpleNamespace(items=[]))
     monkeypatch.setattr(product_explain, "search_knowledge", search)
     pinned_claims = [
         {
-            "text": "Pinned fact", "source_id": "repo-one", "kind": "repository", "native_revision": "rev-1",
-            "analyzed_revision": "rev-1", "evidence": [{"ref": "a.py:1"}], "coverage": "complete",
+            "text": "Pinned fact",
+            "source_id": "repo-one",
+            "kind": "repository",
+            "native_revision": "rev-1",
+            "analyzed_revision": "rev-1",
+            "evidence": [{"ref": "a.py:1"}],
+            "coverage": "complete",
         },
         {
-            "text": "Document fact", "source_id": "guide-one", "kind": "guide", "native_revision": "rev-2",
-            "analyzed_revision": "rev-2", "evidence": [{"ref": "guide:2"}], "coverage": "complete",
+            "text": "Document fact",
+            "source_id": "guide-one",
+            "kind": "guide",
+            "native_revision": "rev-2",
+            "analyzed_revision": "rev-2",
+            "evidence": [{"ref": "guide:2"}],
+            "coverage": "complete",
         },
     ]
     collect = AsyncMock(return_value=(pinned_claims, []))
@@ -653,9 +853,16 @@ async def test_chat_tool_retrieves_cited_answer_from_bound_session(api, database
     assert listing.status_code == 200, listing.text
     assert "knowledge___explain" in [tool["name"] for tool in listing.json()["tools"]]
     assert "product_id" not in next(tool for tool in listing.json()["tools"] if tool["name"] == "knowledge___explain")["inputSchema"]["properties"]
-    call = api.client.post("/v1/chat/data/tools/call", headers=CHAT_HEADERS, json={
-        "run_id": "run-a", "tool": "knowledge___explain", "arguments": {"question": "What changed?"}, "request_id": "chat-1",
-    })
+    call = api.client.post(
+        "/v1/chat/data/tools/call",
+        headers=CHAT_HEADERS,
+        json={
+            "run_id": "run-a",
+            "tool": "knowledge___explain",
+            "arguments": {"question": "What changed?"},
+            "request_id": "chat-1",
+        },
+    )
     assert call.status_code == 200, call.text
     claims = call.json()["result"]["sections"][0]["claims"]
     assert [(claim["text"], claim["native_revision"]) for claim in claims] == [("Document fact", "rev-2"), ("Pinned fact", "rev-1")]
@@ -664,11 +871,16 @@ async def test_chat_tool_retrieves_cited_answer_from_bound_session(api, database
     assert collect.await_count == 2
     assert selection.await_args.kwargs["product_id"] == PRODUCT
     assert api.activity.record_tool_call.call_args.kwargs["tool"] == "knowledge___explain"
-    denied = api.client.post("/v1/chat/data/tools/call", headers=CHAT_HEADERS, json={
-        "run_id": "run-a", "tool": "knowledge___explain",
-        "arguments": {"question": "What changed?", "product_id": "22222222-2222-4222-8222-222222222222"},
-        "request_id": "chat-2",
-    })
+    denied = api.client.post(
+        "/v1/chat/data/tools/call",
+        headers=CHAT_HEADERS,
+        json={
+            "run_id": "run-a",
+            "tool": "knowledge___explain",
+            "arguments": {"question": "What changed?", "product_id": "22222222-2222-4222-8222-222222222222"},
+            "request_id": "chat-2",
+        },
+    )
     assert denied.status_code == 422
     assert search.await_count == 1
     api.capabilities.verify_run.return_value.session_id = "other-session"
@@ -691,8 +903,11 @@ async def _paused_chat_generation_revokes_cited_source(api, database, monkeypatc
     async with database() as db:
         await db.run_sync(lambda sync_db: ProjectRun.__table__.create(sync_db.bind))
         db.add(ToolEntitlement(org_id="tenant-a", team_id="", tool_name="knowledge.explain", enabled=True))
-        db.add(ProjectRun(tenant_id="tenant-a", run_id="session-a", product_id=PRODUCT,
-                          project_id="project-a", owner_user_id="owner-a", relationship_revision=1))
+        db.add(
+            ProjectRun(
+                tenant_id="tenant-a", run_id="session-a", product_id=PRODUCT, project_id="project-a", owner_user_id="owner-a", relationship_revision=1
+            )
+        )
         await db.commit()
 
     monkeypatch.setattr(chat_platform_tools, "authorize_project_selection", AsyncMock(return_value=SimpleNamespace(product_id=PRODUCT)))
@@ -704,17 +919,23 @@ async def _paused_chat_generation_revokes_cited_source(api, database, monkeypatc
 
     monkeypatch.setattr("src.shared.database_agent_context.get_agent_context_db", context_sessions)
     monkeypatch.setattr(product_explain, "require_product_access", AsyncMock())
-    monkeypatch.setattr(product_explain.capability_configuration, "load", AsyncMock(return_value=(1, SimpleNamespace(
-        capabilities=SimpleNamespace(search=True), limits=SimpleNamespace(model_tokens=16000)
-    ))))
+    monkeypatch.setattr(
+        product_explain.capability_configuration,
+        "load",
+        AsyncMock(return_value=(1, SimpleNamespace(capabilities=SimpleNamespace(search=True), limits=SimpleNamespace(model_tokens=16000)))),
+    )
     search = AsyncMock(return_value=SimpleNamespace(items=[SimpleNamespace(asset=SimpleNamespace(id=REPOSITORIES[0]))]))
     monkeypatch.setattr(product_explain, "search_knowledge", search)
     monkeypatch.setattr(product_explain, "read_guides", AsyncMock(return_value=[]))
     monkeypatch.setattr(product_explain, "_service_claims", AsyncMock(return_value=[]))
     source = {
-        "text": "Revoked source claim", "source_id": REPOSITORIES[0], "kind": "repository",
-        "native_revision": "rev-1", "analyzed_revision": "rev-1",
-        "evidence": [{"ref": "private.test/source#L7", "snippet": "Revoked source snippet"}], "coverage": "complete",
+        "text": "Revoked source claim",
+        "source_id": REPOSITORIES[0],
+        "kind": "repository",
+        "native_revision": "rev-1",
+        "analyzed_revision": "rev-1",
+        "evidence": [{"ref": "private.test/source#L7", "snippet": "Revoked source snippet"}],
+        "coverage": "complete",
     }
     revoked = False
 
@@ -731,10 +952,19 @@ async def _paused_chat_generation_revokes_cited_source(api, database, monkeypatc
         assert continue_recording.wait(5)
 
     api.activity.record_tool_call.side_effect = paused_receipt
-    call = asyncio.create_task(asyncio.to_thread(api.client.post, "/v1/chat/data/tools/call", headers=CHAT_HEADERS, json={
-        "run_id": "run-a", "tool": "knowledge___explain", "arguments": {"question": "What changed?"},
-        "request_id": "revoked-source",
-    }))
+    call = asyncio.create_task(
+        asyncio.to_thread(
+            api.client.post,
+            "/v1/chat/data/tools/call",
+            headers=CHAT_HEADERS,
+            json={
+                "run_id": "run-a",
+                "tool": "knowledge___explain",
+                "arguments": {"question": "What changed?"},
+                "request_id": "revoked-source",
+            },
+        )
+    )
     try:
         assert await asyncio.to_thread(recording.wait, 5)
         assert not call.done()
@@ -767,8 +997,16 @@ async def test_chat_release_and_product_switch(api, bridge, database, monkeypatc
     denied_content = ("Revoked source claim", "Revoked source snippet", "private.test/source#L7", "Foreign Product secret")
 
     async with database() as db:
-        db.add(ProjectRun(tenant_id="tenant-a", run_id="session-b", product_id=FOREIGN_PRODUCT,
-                          project_id="project-b", owner_user_id="owner-a", relationship_revision=1))
+        db.add(
+            ProjectRun(
+                tenant_id="tenant-a",
+                run_id="session-b",
+                product_id=FOREIGN_PRODUCT,
+                project_id="project-b",
+                owner_user_id="owner-a",
+                relationship_revision=1,
+            )
+        )
         await db.commit()
 
     async def select_product(_db, **scope):
@@ -783,10 +1021,16 @@ async def test_chat_release_and_product_switch(api, bridge, database, monkeypatc
     listing = api.client.post("/v1/chat/data/tools/list", headers=CHAT_HEADERS, json={"run_id": "run-a"})
     assert listing.status_code == 200, listing.text
     assert "knowledge___explain" not in [tool["name"] for tool in listing.json()["tools"]]
-    denied_chat = api.client.post("/v1/chat/data/tools/call", headers=CHAT_HEADERS, json={
-        "run_id": "run-a", "tool": "knowledge___explain", "arguments": {"question": "What changed?"},
-        "request_id": "switched-product",
-    })
+    denied_chat = api.client.post(
+        "/v1/chat/data/tools/call",
+        headers=CHAT_HEADERS,
+        json={
+            "run_id": "run-a",
+            "tool": "knowledge___explain",
+            "arguments": {"question": "What changed?"},
+            "request_id": "switched-product",
+        },
+    )
     assert denied_chat.status_code == 403
     assert selection.await_args.kwargs["product_id"] == FOREIGN_PRODUCT
     assert all(secret not in denied_chat.text for secret in denied_content)
@@ -808,10 +1052,16 @@ async def test_chat_release_and_product_switch(api, bridge, database, monkeypatc
         ({"user_id": "owner-a", "tenant_id": "tenant-a", "team_id": "team-a"}, FOREIGN_PRODUCT),
         ({"user_id": "owner-a", "tenant_id": "tenant-b", "team_id": "team-a"}, PRODUCT),
     ):
-        response = await bridge.client.post(mediator.PATH, headers=HEADERS, json=packet(
-            "explain", {"product_id": product_id, "question": "What changed?"},
-            principal=principal, root_human_id="owner-a",
-        ))
+        response = await bridge.client.post(
+            mediator.PATH,
+            headers=HEADERS,
+            json=packet(
+                "explain",
+                {"product_id": product_id, "question": "What changed?"},
+                principal=principal,
+                root_human_id="owner-a",
+            ),
+        )
         assert response.status_code == 404, response.text
         assert all(secret not in response.text for secret in denied_content)
     assert authority.await_count == 2
@@ -840,9 +1090,20 @@ async def test_search_billing_accepts_only_the_verified_chat_launch_identity(mon
     ordinary = AsyncMock()
     monkeypatch.setattr(search_billing, "require_ordinary_tool_identity", ordinary)
     launch = ChatLaunch(
-        run_id="run-a", tenant_id="tenant-a", user_id="owner-a", team_id="team-a", session_id="session-a",
-        sandbox_uid="pod-a", image_digest="sha256:" + "a" * 64, attempt=1, credential_epoch=1, lease_generation=1,
-        grant_id="grant-a", grant_epoch=1, operations=frozenset({"tools.invoke"}), expires_at=2000000000,
+        run_id="run-a",
+        tenant_id="tenant-a",
+        user_id="owner-a",
+        team_id="team-a",
+        session_id="session-a",
+        sandbox_uid="pod-a",
+        image_digest="sha256:" + "a" * 64,
+        attempt=1,
+        credential_epoch=1,
+        lease_generation=1,
+        grant_id="grant-a",
+        grant_epoch=1,
+        operations=frozenset({"tools.invoke"}),
+        expires_at=2000000000,
     )
     request = SimpleNamespace(state=SimpleNamespace(chat_launch=launch))
     await search_billing.require_search_identity(request, SimpleNamespace(org_id="tenant-a"), "owner-a", "login-a", ())
@@ -862,12 +1123,15 @@ async def test_explain_is_unavailable_when_product_context_disabled(bridge, monk
     assert not bridge.forwards
 
 
-@pytest.mark.parametrize("arguments", [
-    {"question": "What changed?"},
-    {"product_id": PRODUCT, "question": ""},
-    {"product_id": PRODUCT, "question": "ok", "max_items": 51},
-    {"product_id": PRODUCT, "question": "ok", "project": "legacy"},
-])
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"question": "What changed?"},
+        {"product_id": PRODUCT, "question": ""},
+        {"product_id": PRODUCT, "question": "ok", "max_items": 51},
+        {"product_id": PRODUCT, "question": "ok", "project": "legacy"},
+    ],
+)
 async def test_explain_rejects_missing_product_and_invalid_bounds(arguments):
     if "product_id" not in arguments:
         with pytest.raises(HTTPException):

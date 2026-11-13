@@ -67,9 +67,13 @@ class ProductClaim(BaseModel):
             if "url" in reference and (not isinstance(reference["url"], str) or len(reference["url"]) > 2048):
                 raise ValueError("Product citation URL exceeds bound")
         for correction in self.corrections:
-            if (type(correction.get("revision")) is not int or correction["revision"] < 0
-                    or type(correction.get("conflicting_inference")) is not bool
-                    or "effective" not in correction or len(json.dumps(correction["effective"])) > 4096):
+            if (
+                type(correction.get("revision")) is not int
+                or correction["revision"] < 0
+                or type(correction.get("conflicting_inference")) is not bool
+                or "effective" not in correction
+                or len(json.dumps(correction["effective"])) > 4096
+            ):
                 raise ValueError("Product correction exceeds bound")
         return self
 

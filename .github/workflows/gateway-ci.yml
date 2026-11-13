@@ -538,7 +538,7 @@ jobs:
         run: npm ci --include=dev --ignore-scripts
       - name: Exercise chat ports through the gateway and storage emulators
         working-directory: modules/gateway
-        run: pytest tests/agentauth/ -q -m chat_ports --timeout=60 --junitxml=chat-port-results.xml
+        run: pytest tests/agentauth/ tests/knowledge/test_product_answer_clients.py -q -m chat_ports --timeout=60 --junitxml=chat-port-results.xml
       - name: Upload test evidence
         if: always()
         uses: ./.github/actions/upload-ci-evidence-s3
