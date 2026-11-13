@@ -21,7 +21,7 @@ from l5_services.continuum_review_context import encoded, review_constraints, re
 
 def public_receipt(receipt):
     """Keep internal configuration/CAS journal details off the client boundary."""
-    return deepcopy({key: value for key, value in receipt.items() if key != "rescan_workflow"})
+    return deepcopy({key: value for key, value in receipt.items() if key not in {"rescan_workflow", "merge_workflow"}})
 
 
 async def selection(store, result_id, artifact_id):
@@ -37,14 +37,31 @@ async def selection(store, result_id, artifact_id):
     return result, run, matches[0]
 
 
+async def product_preferences(store, run):
+    """Read the current Product preference, separate from native source identity.
+
+    Only new repairs inherit it. Retained repairs keep their original intent.
+    """
+    from l5_services.api.configuration import ConfigurationStore
+
+    configuration, version = await ConfigurationStore(store.session, run.tenant_id, store.actor_id).current(
+        run.product_id, run.project_id, "security"
+    )
+    if configuration.configuration_id != run.configuration_id or configuration.owner_id != store.actor_id:
+        raise HTTPException(404, detail={"code": "not_found"})
+    return {"auto_rescan": version.settings.get("continuum_auto_rescan") is True,
+            "delivery_mode": version.settings.get("continuum_delivery_mode", "pull_request")}
+
+
 async def prepare(store, result_id, artifact_id, body):
     result, run, artifact = await selection(store, result_id, artifact_id)
-    if (set(body) - {"repository_alias", "acceptance_criteria", "artifact_ids", "patch_artifact_ids", "review_constraints", "auto_rescan"}
+    if (set(body) - {"repository_alias", "acceptance_criteria", "artifact_ids", "patch_artifact_ids", "review_constraints", "auto_rescan", "delivery_mode"}
             or not {"repository_alias", "acceptance_criteria"}.issubset(body)
             or not isinstance(body["repository_alias"], str) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", body["repository_alias"])
             or not isinstance(body["acceptance_criteria"], list) or not 1 <= len(body["acceptance_criteria"]) <= 10
             or any(not isinstance(item, str) or not 1 <= len(item.strip()) <= 1000 for item in body["acceptance_criteria"])
-            or "auto_rescan" in body and type(body["auto_rescan"]) is not bool):
+            or "auto_rescan" in body and type(body["auto_rescan"]) is not bool
+            or "delivery_mode" in body and body["delivery_mode"] not in ("pull_request", "auto_merge")):
         raise HTTPException(422, detail={"code": "validation_error"})
     constraints = review_constraints(body)
     selected_ids = body.get("patch_artifact_ids", [artifact_id])
@@ -53,7 +70,7 @@ async def prepare(store, result_id, artifact_id, body):
             or len(set(selected_ids)) != len(selected_ids) or artifact_id not in selected_ids):
         raise HTTPException(422, detail={"code": "remediation_patch_selection_invalid"})
     key = (run.tenant_id, result_id, artifact_id)
-    prior = await store.session.get(SecurityRemediation, key, with_for_update=True)
+    prior = await store.session.get(SecurityRemediation, key, with_for_update=True, populate_existing=True)
     legacy = (prior is not None and "review_context_sha256" not in
               prior.receipt["task_request"]["inputs"]["continuum_remediation"])
     if legacy and constraints:
@@ -163,10 +180,16 @@ async def prepare(store, result_id, artifact_id, body):
         if saved_request != request or prior.actor_id != store.actor_id:
             raise HTTPException(409, detail={"code": "remediation_already_prepared"})
         updated = deepcopy(prior.receipt)
+        if body.get("delivery_mode", prior.receipt.get("delivery_mode", "pull_request")) != prior.receipt.get("delivery_mode", "pull_request"):
+            raise HTTPException(409, detail={"code": "remediation_delivery_intent_changed"})
         if "auto_rescan" in body:
+            if prior.receipt.get("merge_workflow") and body["auto_rescan"] != prior.receipt.get("auto_rescan", False):
+                raise HTTPException(409, detail={"code": "remediation_rescan_intent_changed"})
             if prior.receipt.get("auto_rescan") is True and body["auto_rescan"] is not True:
                 raise HTTPException(409, detail={"code": "remediation_rescan_intent_changed"})
             updated["auto_rescan"] = body["auto_rescan"]
+            if body["auto_rescan"] and updated["state"] == "pr_ready_unverified":
+                updated["state"] = "awaiting_rescan"
         if artifact_ids is not None:
             existing_ids = prior.receipt["task_request"].get("artifact_ids")
             if existing_ids is not None and existing_ids != artifact_ids:
@@ -180,9 +203,16 @@ async def prepare(store, result_id, artifact_id, body):
     if artifact_ids is not None:
         request["artifact_ids"] = artifact_ids
         state = "reviewed"
+    preferences = await product_preferences(store, run) if not {"auto_rescan", "delivery_mode"}.issubset(body) else {}
+    delivery_mode = body.get("delivery_mode", preferences.get("delivery_mode", "pull_request"))
+    if delivery_mode == "auto_merge":
+        reader = getattr(store, "security_remediation_defaults", None)
+        if not callable(reader) or (await reader(run)).get("auto_merge_allowed") is not True:
+            raise HTTPException(409, detail={"code": "remediation_merge_not_enrolled"})
     receipt = {"state": state, "task_request": request,
                "idempotency_key": str(uuid5(NAMESPACE_URL, ":".join(key))), "fixed": False,
-               **({"auto_rescan": body["auto_rescan"]} if "auto_rescan" in body else {}),
+               "auto_rescan": body.get("auto_rescan", preferences.get("auto_rescan", False)),
+               "delivery_mode": delivery_mode,
                **({"review_constraints": constraints} if context is not None else {}),
                **({"patch_artifact_ids": sorted(selected_ids)} if multiple else {}),
                **({"patch_upload": patch_upload} if patch_upload else {})}
@@ -204,6 +234,14 @@ async def inspect(store, result_id, artifact_id, *, task_id=None, candidate_resu
     if row is None or row.actor_id != store.actor_id:
         raise HTTPException(404, detail={"code": "not_found"})
     receipt = deepcopy(row.receipt)
+    # A journaled merge may already have closed the PR. Only the merge endpoint
+    # reconciles that exact provider operation; ordinary status never mutates it.
+    if (receipt.get("merge_workflow") or {}).get("attempted"):
+        if any((task_id and task_id != receipt.get("task_id"),
+                candidate_run_id and candidate_run_id != receipt.get("candidate_run_id"),
+                candidate_result_id and candidate_result_id != receipt.get("candidate_result_id"))):
+            raise HTTPException(409, detail={"code": "remediation_merge_changed"})
+        return public_receipt(receipt)
     if task_id is None and (refresh or candidate_result_id or candidate_run_id):
         task_id = receipt.get("task_id")
     if task_id is not None:
@@ -221,6 +259,9 @@ async def inspect(store, result_id, artifact_id, *, task_id=None, candidate_resu
                        fixed=retained_verification)
         if observed.get("publication"):
             receipt["publication"] = observed["publication"]
+            if (receipt["state"] == "awaiting_rescan" and receipt.get("auto_rescan") is not True
+                    and not (receipt.get("candidate_run_id") or candidate_run_id or candidate_result_id)):
+                receipt["state"] = "pr_ready_unverified"
     if candidate_run_id is not None and receipt.get("candidate_run_id", candidate_run_id) != candidate_run_id:
         raise HTTPException(409, detail={"code": "remediation_rescan_changed"})
     candidate_run_id = candidate_run_id or (receipt.get("candidate_run_id") if refresh else None)
@@ -368,7 +409,8 @@ async def context(store, result_id, artifact_id):
     ids = sorted(item["artifactId"] for item in selected.values())
     if artifact_id not in ids or not 1 <= len(ids) <= 20:
         raise HTTPException(409, detail={"code": "remediation_patch_selection_ambiguous"})
-    return {**defaults, "patch_artifact_ids": ids, "source_ref": run.input["sources"][0]}
+    return {**defaults, "auto_merge_allowed": defaults.get("auto_merge_allowed") is True, **await product_preferences(store, run),
+            "patch_artifact_ids": ids, "source_ref": run.input["sources"][0]}
 
 
 async def rescan_plan(store, result_id, artifact_id):

@@ -2043,6 +2043,18 @@
         },
         "continuum": {
           "$ref": "#/$defs/ContinuumSettings"
+        },
+        "continuum_auto_rescan": {
+          "type": "boolean",
+          "default": false
+        },
+        "continuum_delivery_mode": {
+          "type": "string",
+          "enum": [
+            "pull_request",
+            "auto_merge"
+          ],
+          "default": "pull_request"
         }
       },
       "required": [
@@ -2242,8 +2254,22 @@
           },
           "then": {
             "not": {
-              "required": [
-                "continuum"
+              "anyOf": [
+                {
+                  "required": [
+                    "continuum"
+                  ]
+                },
+                {
+                  "required": [
+                    "continuum_auto_rescan"
+                  ]
+                },
+                {
+                  "required": [
+                    "continuum_delivery_mode"
+                  ]
+                }
               ]
             }
           }
@@ -8869,6 +8895,19 @@
           },
           "maxItems": 20
         },
+        "auto_rescan": {
+          "type": "boolean"
+        },
+        "delivery_mode": {
+          "type": "string",
+          "enum": [
+            "pull_request",
+            "auto_merge"
+          ]
+        },
+        "auto_merge_allowed": {
+          "type": "boolean"
+        },
         "repository_alias": {
           "type": "string",
           "pattern": "^[a-z][a-z0-9_-]{0,63}$"
@@ -8933,6 +8972,9 @@
       "required": [
         "acceptance_criteria",
         "review_constraints",
+        "auto_rescan",
+        "delivery_mode",
+        "auto_merge_allowed",
         "repository_alias",
         "repository",
         "validation_checks",
@@ -9119,6 +9161,13 @@
         },
         "auto_rescan": {
           "type": "boolean"
+        },
+        "delivery_mode": {
+          "type": "string",
+          "enum": [
+            "pull_request",
+            "auto_merge"
+          ]
         }
       },
       "required": [
@@ -9144,6 +9193,87 @@
       },
       "required": []
     },
+    "ContinuumMergeReceipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "pending",
+            "waiting",
+            "blocked",
+            "outcome_unknown",
+            "queued",
+            "merged"
+          ]
+        },
+        "head_revision": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{40}$"
+        },
+        "reason_codes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "maxItems": 32
+        },
+        "observed_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "merge_commit": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{40}$"
+        },
+        "method": {
+          "type": "string",
+          "enum": [
+            "squash",
+            "merge",
+            "rebase",
+            "queue"
+          ]
+        },
+        "queue_entry_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        }
+      },
+      "required": [
+        "state",
+        "head_revision",
+        "reason_codes"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "merged"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "merge_commit",
+              "observed_at"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "merge_commit"
+              ]
+            }
+          }
+        }
+      ]
+    },
     "ContinuumRemediationReceipt": {
       "type": "object",
       "additionalProperties": false,
@@ -9155,6 +9285,7 @@
             "awaiting_artifacts",
             "delivery_limit_exceeded",
             "task_pending",
+            "pr_ready_unverified",
             "awaiting_rescan",
             "rescan_preparing",
             "rescan_pending",
@@ -9204,7 +9335,7 @@
           "const": false
         },
         "merge_verified": {
-          "const": false
+          "type": "boolean"
         },
         "patch_artifact_ids": {
           "type": "array",
@@ -9233,6 +9364,16 @@
         "publication": {
           "$ref": "#/$defs/ContinuumRemediationPublication"
         },
+        "delivery_mode": {
+          "type": "string",
+          "enum": [
+            "pull_request",
+            "auto_merge"
+          ]
+        },
+        "merge": {
+          "$ref": "#/$defs/ContinuumMergeReceipt"
+        },
         "candidate_run_id": {
           "$ref": "#/$defs/Id"
         },
@@ -9255,6 +9396,128 @@
         "fixed"
       ],
       "allOf": [
+        {
+          "if": {
+            "required": [
+              "merge"
+            ]
+          },
+          "then": {
+            "required": [
+              "delivery_mode",
+              "publication",
+              "task_id"
+            ],
+            "properties": {
+              "delivery_mode": {
+                "const": "auto_merge"
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "pr_ready_unverified",
+                  "verified_in_revision"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "merge_verified"
+            ],
+            "properties": {
+              "merge_verified": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "merge",
+              "publication",
+              "task_id",
+              "delivery_mode"
+            ],
+            "properties": {
+              "delivery_mode": {
+                "const": "auto_merge"
+              },
+              "merge": {
+                "properties": {
+                  "state": {
+                    "const": "merged"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "merge"
+            ],
+            "properties": {
+              "merge": {
+                "properties": {
+                  "state": {
+                    "const": "merged"
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "merge_verified"
+            ],
+            "properties": {
+              "merge_verified": {
+                "const": true
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "pr_ready_unverified"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "task_id",
+              "task_observation",
+              "publication"
+            ],
+            "properties": {
+              "fixed": {
+                "const": false
+              },
+              "auto_rescan": {
+                "const": false
+              }
+            },
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "candidate_run_id"
+                  ]
+                },
+                {
+                  "required": [
+                    "candidate_result_id"
+                  ]
+                }
+              ]
+            }
+          }
+        },
         {
           "if": {
             "properties": {

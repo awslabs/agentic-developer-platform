@@ -32,6 +32,7 @@ for ref, value in values.items():
  blocks = blocks.replace(ref, value)
 with tempfile.TemporaryDirectory(prefix='adp-iam-render-') as td:
  Path(td, 'main.tf').write_text(blocks)
- result = subprocess.run(['terraform', 'console', '-no-color'], input='jsonencode(local.agent_authority_boundary)\n', cwd=td, capture_output=True, text=True, check=True)
+ expression = 'local.agent_authority_boundary_document' if '--deployed' in sys.argv[2:] else 'local.agent_authority_boundary'
+ result = subprocess.run(['terraform', 'console', '-no-color'], input='jsonencode(' + expression + ')\n', cwd=td, capture_output=True, text=True, check=True)
  policy = json.loads(json.loads(result.stdout))
 print(json.dumps(policy))

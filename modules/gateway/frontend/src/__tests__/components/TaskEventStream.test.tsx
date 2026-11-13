@@ -12,6 +12,18 @@ beforeEach(() => {
     return new Promise(resolve => abort.addEventListener('abort', () => resolve()));
   });
 });
+it('refreshes confirmed status once for a terminal snapshot even when the terminal event is also replayed', () => {
+  const terminal = vi.fn();
+  render(<TaskEventStream taskId="task" isOpen onTerminal={terminal} presentation="progress" />);
+  act(() => {
+    send({kind: 'snapshot', status: 'completed'});
+    send({kind: 'event', cursor: 'task:1', event: {
+      task_id: 'task', sequence: 1, type: 'task.completed', timestamp: 'now', data: {},
+    }});
+  });
+  expect(terminal).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole('region', {name: 'Repair Task progress'})).toBeVisible();
+});
 it('renders safe event evidence, deduplicates, reconnects with real cursor and aborts on close', () => {
   const view = render(<TaskEventStream taskId="task" isOpen />);
   const event = { task_id: 'task', sequence: 1, type: 'progress.updated', timestamp: 'now', data: { message: '<script>bad</script>' } };

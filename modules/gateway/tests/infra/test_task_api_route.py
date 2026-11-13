@@ -75,10 +75,12 @@ class TestTheRouteIsNarrow:
         """``/v1/tasks/{proxy+}`` would swallow paths this story does not own."""
         tf = APIGW_MAIN_TF.read_text()
 
-        # Match complete route keys; /internal/v1/{proxy+} is unrelated.
-        paths = set(re.findall(r'^\s*"(/[^\"]*)"\s*=', tf, re.MULTILINE))
-        assert "/v1/tasks/{proxy+}" not in paths
-        assert "/v1/{proxy+}" not in paths
+        # Compare complete route keys; the separately authenticated internal
+        # /internal/v1/{proxy+} route does not match either public path.
+        routes = set(re.findall(r'^\s*"(/[^\"]+)"\s*=', tf, re.MULTILINE))
+        assert ROUTE in routes
+        assert "/v1/tasks/{proxy+}" not in routes
+        assert "/v1/{proxy+}" not in routes
 
     def test_the_route_targets_a_lambda_proxy_integration(self):
         block = _route_block(APIGW_MAIN_TF.read_text())

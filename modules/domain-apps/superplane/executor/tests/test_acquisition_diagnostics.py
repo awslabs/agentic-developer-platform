@@ -17,8 +17,9 @@ class ShortReadTransport(httpx.AsyncHTTPTransport):
 
 
 @pytest.mark.parametrize("framing", ["complete", "headers_missing", "short", "chunked"])
+@pytest.mark.parametrize("endpoint", ["task/acquire", "bootstrap"])
 async def test_real_http_failure_identifies_received_headers_without_replaying(
-    tmp_path, monkeypatch, capsys, framing
+    tmp_path, monkeypatch, capsys, framing, endpoint
 ):
     calls, handlers = [], set()
     release = asyncio.Event()
@@ -75,14 +76,14 @@ async def test_real_http_failure_identifies_received_headers_without_replaying(
             )
             if framing == "complete":
                 assert await authority.post(
-                    "/internal/v1/controller-execution/task/acquire",
+                    "/internal/v1/controller-execution/" + endpoint,
                     {},
                     bootstrap=True,
                 ) == {"body": None}
             else:
                 with pytest.raises(OperationRefused):
                     await authority.post(
-                        "/internal/v1/controller-execution/task/acquire",
+                        "/internal/v1/controller-execution/" + endpoint,
                         {},
                         bootstrap=True,
                     )
@@ -101,7 +102,11 @@ async def test_real_http_failure_identifies_received_headers_without_replaying(
     else:
         report = json.loads(output)
         assert report["exception_type"] == "ReadTimeout"
-        response = report["acquisition_response"]
+        response = report[
+            "acquisition_response"
+            if endpoint == "task/acquire"
+            else "bootstrap_response"
+        ]
         if framing == "headers_missing":
             assert response == {"phase": "request"}
         else:
@@ -149,3 +154,71 @@ async def test_arbitrary_header_and_trace_values_are_never_retained():
     assert diagnostics.summary["content_encoding"] == "other"
     assert diagnostics.summary["connection"] == "other"
     assert diagnostics.summary["api_gateway_request_id"] is None
+
+
+async def test_bootstrap_does_not_reuse_acquisition_connection(tmp_path, monkeypatch):
+    """A completed response on a stalled keep-alive socket cannot strand issuance."""
+    requests, handlers = [], set()
+
+    async def serve(reader, writer):
+        task = asyncio.current_task()
+        handlers.add(task)
+        try:
+            header = await reader.readuntil(b"\r\n\r\n")
+            length = next(
+                int(line.split(b":", 1)[1])
+                for line in header.split(b"\r\n")
+                if line.lower().startswith(b"content-length:")
+            )
+            payload = await reader.readexactly(length)
+            requests.append((header.split(b"\r\n")[0], json.loads(payload)))
+            response = b'{"accepted":true}'
+            writer.write(
+                b"HTTP/1.1 200 OK\r\nContent-Length: "
+                + str(len(response)).encode()
+                + b"\r\nConnection: keep-alive\r\n\r\n"
+                + response
+            )
+            await writer.drain()
+            # This connection cannot serve another request. Closing it must
+            # cause bootstrap to establish a new connection, never replay it.
+            await reader.read()
+        finally:
+            writer.close()
+            await writer.wait_closed()
+            handlers.discard(task)
+
+    server = await asyncio.start_server(serve, "127.0.0.1", 0)
+    authority = GatewayAuthority(
+        endpoint="https://gateway.example",
+        region="us-east-1",
+        run_credential_file=tmp_path / "run",
+        workload_token_file=tmp_path / "workload",
+    )
+    authority.endpoint = "http://127.0.0.1:" + str(server.sockets[0].getsockname()[1])
+    authority.client.timeout = httpx.Timeout(0.2)
+    monkeypatch.setattr(authority, "_headers", lambda *a, **k: {})
+    try:
+        for endpoint, payload in [
+            ("task/acquire", {}),
+            ("bootstrap", {"invocation_id": "test", "envelope_digest": "a" * 64}),
+        ]:
+            assert await authority.post(
+                "/internal/v1/controller-execution/" + endpoint,
+                payload,
+                bootstrap=True,
+            ) == {"accepted": True}
+    finally:
+        await authority.aclose()
+        server.close()
+        await server.wait_closed()
+        await asyncio.gather(*handlers)
+    assert len(requests) == 2
+    assert requests[0][0].startswith(
+        b"POST /internal/v1/controller-execution/task/acquire "
+    )
+    assert requests[1][0].startswith(
+        b"POST /internal/v1/controller-execution/bootstrap "
+    )
+    assert requests[1][1]["envelope_digest"] == "a" * 64
+    assert not (tmp_path / "run").exists()

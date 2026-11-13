@@ -81,6 +81,7 @@ class TaskRepositoryBinding(BaseModel):
 
     acceptance_checks: dict[str, str] = Field(default_factory=dict, max_length=100)
     remediation_defaults: TaskRemediationDefaults | None = None
+    remediation_auto_merge: bool = False
 
     @model_validator(mode="after")
     def scoped_source(self):
@@ -159,7 +160,14 @@ def repositories(policy):
         binding = TaskRepositoryBinding.model_validate(value)
         excluded = {
             name
-            for name in ("validation_checks", "acceptance_checks", "source_revision", "path_prefixes", "remediation_defaults")
+            for name in (
+                "validation_checks",
+                "acceptance_checks",
+                "source_revision",
+                "path_prefixes",
+                "remediation_defaults",
+                "remediation_auto_merge",
+            )
             if not getattr(binding, name)
         }
         result[alias] = binding.model_dump(exclude=excluded)

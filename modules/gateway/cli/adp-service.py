@@ -89,7 +89,7 @@ def parser():
     command(publication, "show", target="publication_id")
     command(publication, "retry", target="publication_id", input_file=True, key=True)
     remediation = groups.add_parser("remediation").add_subparsers(dest="verb", required=True, parser_class=common.Parser)
-    for name in ("prepare", "start", "verify", "context", "status", "resume", "wait"):
+    for name in ("prepare", "start", "verify", "context", "status", "resume", "wait", "merge"):
         command(remediation, name, target="result_id")
         leaf = remediation.choices[name]
         leaf.add_argument("--artifact-id", required=True)
@@ -380,28 +380,47 @@ REMEDIATION_STOP_STATES = {"failed", "partial", "cancelled", "blocked", "expired
 def remediation_outcome(receipt):
     if not isinstance(receipt, dict) or not isinstance(receipt.get("state"), str) or not isinstance(receipt.get("fixed"), bool):
         raise common.CliError("The server returned an invalid remediation receipt.", "invalid_response", 5)
-    if receipt["fixed"]:
+    merge = receipt.get("merge") or {}
+    if merge.get("state") == "merged":
         return "ok"
-    states = {receipt["state"], (receipt.get("task_observation") or {}).get("state"), receipt.get("candidate_run_state"), (receipt.get("rescan_readiness") or {}).get("state")}
+    if merge.get("state") == "outcome_unknown":
+        return "unknown"
+    if merge.get("state") == "blocked":
+        return "failed"
+    if receipt["fixed"] and receipt.get("delivery_mode") != "auto_merge":
+        return "ok"
+    states = {receipt["state"], (receipt.get("task_observation") or {}).get("state"), receipt.get("candidate_run_state"),
+              (receipt.get("rescan_readiness") or {}).get("state")}
     if "outcome_unknown" in states:
         return "unknown"
     if states & (REMEDIATION_STOP_STATES | {"findings_remain", "delivery_limit_exceeded"}):
         return "failed"
+    if receipt["state"] == "pr_ready_unverified" and receipt.get("auto_rescan") is not True and receipt.get("delivery_mode") != "auto_merge":
+        return "ok"
     return "pending"
 
 
 def remediation_display(receipt):
     """Keep patch payloads and Task internals out of the ordinary CLI display."""
     outcome = remediation_outcome(receipt)
-    progress = ("Fix verified by a complete scan" if outcome == "ok" else
+    merge = receipt.get("merge") or {}
+    merged_progress = "Merged; fix verified in the scanned revision" if receipt["fixed"] else "Merged; security verification pending"
+    progress = (merged_progress if merge.get("state") == "merged" else
+                "Waiting in the GitHub merge queue" if merge.get("state") == "queued" else
+                "Automatic merge needs attention" if merge.get("state") in {"blocked", "outcome_unknown"} else
+                "Waiting for GitHub checks before merging" if merge.get("state") in {"pending", "waiting"} else
+                "Fix verified by a complete scan" if receipt["fixed"] else
                 "Verification scan completed; findings remain" if receipt["state"] == "findings_remain" else
                 "Repair or verification needs attention" if outcome in {"failed", "unknown"} else
+                "Pull request ready; security verification pending (rescan not selected)" if receipt["state"] == "pr_ready_unverified" else
                 "Verification scan in progress" if receipt.get("candidate_run_id") else
                 "Checking provider readiness for the verification scan" if receipt["state"] == "rescan_preparing" else
                 "Pull request validated; verification scan pending" if receipt.get("publication") else
                 "Applying repair, running checks, and opening a pull request" if receipt.get("task_id") else
                 "Repair prepared")
     result = {"progress": progress, "fixed": receipt["fixed"]}
+    if merge:
+        result["merge"] = merge
     publication = receipt.get("publication") or {}
     if publication.get("url"):
         result["pull_request"] = publication["url"]
@@ -434,7 +453,7 @@ def remediation_request(args, client, path):
         identifier(patch_id)
     return {"repository_alias": context["repository_alias"], "acceptance_criteria": context["acceptance_criteria"],
             "review_constraints": context.get("review_constraints", []), "patch_artifact_ids": selected,
-            "auto_rescan": args.verb == "start"}
+            "auto_rescan": context.get("auto_rescan") is True, "delivery_mode": context.get("delivery_mode", "pull_request")}
 
 
 def wait_for_remediation(args, client, path, *, advance, receipt=None):
@@ -450,8 +469,14 @@ def wait_for_remediation(args, client, path, *, advance, receipt=None):
             outcome = remediation_outcome(receipt)
             if outcome != "pending":
                 return common.envelope(outcome, command, receipt, None if outcome == "ok" else recovery)
-            if advance and receipt.get("auto_rescan") is True and receipt["state"] in {"awaiting_rescan", "rescan_preparing"} and not receipt.get("candidate_run_id"):
+            if (advance and receipt.get("auto_rescan") is True and receipt["state"] in {"awaiting_rescan", "rescan_preparing"}
+                    and not receipt.get("candidate_run_id")):
                 receipt = begin_remediation_rescan(client, path)
+                outcome = remediation_outcome(receipt)
+                if outcome != "pending":
+                    return common.envelope(outcome, command, receipt, None if outcome == "ok" else recovery)
+            if advance and receipt.get("delivery_mode") == "auto_merge" and (receipt["fixed"] or receipt["state"] == "pr_ready_unverified"):
+                receipt = client.request("POST", path + "/merge", {})
                 outcome = remediation_outcome(receipt)
                 if outcome != "pending":
                     return common.envelope(outcome, command, receipt, None if outcome == "ok" else recovery)
@@ -489,7 +514,8 @@ def start_remediation(args, client, path):
         body = {"repository_alias": request.get("inputs", {}).get("repository_binding"),
                 "acceptance_criteria": request.get("acceptance_criteria"),
                 "patch_artifact_ids": saved.get("patch_artifact_ids", [args.artifact_id]),
-                "review_constraints": saved.get("review_constraints", []), "auto_rescan": True}
+                "review_constraints": saved.get("review_constraints", []), "auto_rescan": saved.get("auto_rescan") is True,
+                "delivery_mode": saved.get("delivery_mode", "pull_request")}
     else:
         body = remediation_request(args, client, path)
     prepared = client.request("POST", path + "/prepare", body,
@@ -523,10 +549,16 @@ def start_remediation(args, client, path):
         return common.envelope(outcome, "service remediation " + args.verb, prepared)
     if prepared.get("auto_rescan") is True and prepared["state"] in {"awaiting_rescan", "rescan_preparing"} and not prepared.get("candidate_run_id"):
         prepared = begin_remediation_rescan(client, path)
+    if prepared.get("delivery_mode") == "auto_merge" and (prepared["fixed"] or prepared["state"] == "pr_ready_unverified"):
+        prepared = client.request("POST", path + "/merge", {})
+        outcome = remediation_outcome(prepared)
+        if outcome != "pending":
+            return common.envelope(outcome, "service remediation " + args.verb, prepared)
     if args.wait_seconds:
         return wait_for_remediation(args, client, path, advance=True, receipt=prepared)
     return common.envelope("accepted", "service remediation " + args.verb, prepared,
-                           "Use remediation resume --wait-seconds 3600 to follow validation and the bounded verification scan. Use remediation status for a read-only refresh.")
+                           "Use remediation resume --wait-seconds 3600 to follow the selected workflow. "
+                           "Use remediation status for a read-only refresh.")
 
 
 def execute(args, client):
@@ -574,6 +606,9 @@ def execute(args, client):
         if args.verb == "wait":
             validate_remediation_wait(args, required=True)
             return wait_for_remediation(args, client, path, advance=False)
+        if args.verb == "merge":
+            receipt = client.request("POST", path + "/merge", {})
+            return common.envelope(remediation_outcome(receipt), "service remediation merge", receipt)
         if args.verb in {"context", "status"}:
             path += "/" + args.verb
         else:
@@ -721,7 +756,8 @@ def main(argv=None):
         emitted = common.emit(displayed, args.json)
         if not args.json and response.get("etag"):
             print("ETag:", response["etag"])
-        if (args.category == "wait" or (args.category == "remediation" and args.verb in {"wait", "start", "resume"})) and response["status"] in {"pending", "failed", "unknown"}:
+        if ((args.category == "wait" or (args.category == "remediation" and args.verb in {"wait", "start", "resume", "merge"}))
+                and response["status"] in {"pending", "failed", "unknown"}):
             return {"pending": 7, "failed": 6, "unknown": 8}[response["status"]]
         return emitted
     except common.CliError as error:

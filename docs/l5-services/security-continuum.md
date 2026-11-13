@@ -92,7 +92,7 @@ remediation still in progress keeps ADP monitoring the native job. Failed native
 produces partial coverage.
 
 Review the proposed patches in the Product Security result, then choose **Repair
-and verify**. ADP uses the repository's saved repair settings: the existing GitHub
+and open PR** (or **Repair and verify** when the rescan is selected). ADP uses the repository's saved repair settings: the existing GitHub
 App connection, exact acceptance criteria, independent checks, and review
 constraints. The owner enrolls these defaults on the existing Task repository
 binding; they must match its already authorized acceptance checks. The repair
@@ -101,13 +101,68 @@ When a scan has multiple vulnerabilities, include other fixes from that result t
 deliver them together in one Task and one validated change. Select at most one
 proposal per issue.
 
-The workflow retains the selected patches and Task request before submission.
-It shows the actual pull-request link when publication is verified. Once checks
-pass, it updates the Security source to the published PR commit and prepares one
-verification scan using the Product's existing execution limits. Keep the page open to follow the workflow;
-after returning, choose **Continue repair and verification** to resume the saved
-request. **Refresh repair status** only reads progress. The pull request follows
-the repository's normal review and merge process.
+In Product → Security settings, **Repair delivery** offers two choices:
+
+- **Create a PR** (default): one repair Task reviews the proposal, applies the
+  repair, runs independent repository checks and opens the PR.
+- **Automatically merge**: the same Task opens the validated PR, then ADP merges
+  its exact published commit when GitHub's required checks and approvals pass.
+  There is no additional AI reviewer Task. A repository requiring an independent
+  approval still needs that approval; ADP cannot approve its own PR or bypass the
+  requirement. A merge can trigger the repository's deployment workflows.
+
+The existing administrator-owned Task repository policy must explicitly enroll
+`remediation_auto_merge: true` before a repair starts. The Product preference does
+not grant repository access. ADP rechecks current ownership, the unchanged Task
+repository policy, the PR's exact head and target, and GitHub's current rules before
+each merge attempt. Its installation needs contents and pull-request write plus
+the rule/check observer's read permissions, including administration read. Missing
+permissions stop the operation; ADP never expands App permissions automatically.
+The repair Task receives no merge credential or merge tool.
+
+The setting is stored as `continuum_delivery_mode` (`pull_request` or `auto_merge`).
+Each repair retains its delivery choice. Changing the default cannot upgrade an
+existing PR to automatic merge. Selecting Create a PR or disabling Security also
+stops unattempted automatic merges.
+
+In Product → Security settings, **Run a Continuum verification rescan after each
+repair** is a saved checkbox, off by default. It adds one paid scan of the validated
+PR revision using the same complete source scope as the original scan. It uses the
+normal Continuum scan-and-patch pipeline, not a dedicated validation API. Save the
+setting before starting a repair. The setting is stored as
+`continuum_auto_rescan` on the Product's Security configuration, separately from
+its native integration selection. Existing repairs retain their original choice.
+
+The workflow retains the selected patches, delivery mode, rescan choice and Task request before
+submission. The result screen streams the Task API's periodic progress messages
+and stages, with retained event history and reconnect support. Task completion
+triggers a status read; only server-validated repository and publication evidence
+can confirm checks passed and expose the actual PR link.
+
+With rescan off and PR delivery selected, the repair ends at **Pull request ready;
+security verification pending** (`pr_ready_unverified`, `fixed: false`). No source update, provider
+readiness check or additional scan is requested. Original findings remain recorded.
+With rescan on, after repository checks pass, ADP updates the Security source to
+the published PR commit and prepares one verification scan using existing limits.
+The screen shows provider readiness and scan progress separately from Task events.
+Keep the page open to follow the workflow; after returning, choose **Continue
+repair** or **Continue repair and verification** to resume the saved request.
+**Refresh repair status** only reads progress.
+
+With automatic merge selected, ADP proceeds after the selected validation: repository
+checks alone when rescan is off, or a complete clean scan of the published revision
+when rescan is on. Failed or incomplete scans, or remaining findings, stop the merge.
+The UI displays waiting checks, merge-queue progress, merge failures and the observed
+merge commit. **Merged; security verification pending** does not mark findings fixed.
+A verified scan proves its scanned revision, not deployment or a later base-branch
+revision.
+
+Merge attempts are journaled before contacting GitHub. A timeout retains the same
+attempt for read-only reconciliation; it never blindly submits another merge.
+GitHub merge queues are supported. A removed queue entry stops for attention.
+**Continue automatic merge** retries eligibility only when no write was attempted;
+**Reconcile merge outcome** reads the existing attempt. Reconciliation still requires
+current Product/source ownership, but does not require re-enabling automation.
 
 Before the verification scan, ADP checks that the saved AWS readiness still
 applies. If it has expired, the workflow performs one ordinary provider check
@@ -126,7 +181,9 @@ adp service remediation start \
 
 Add `--include-patch another-patch` for each additional fix from the same result.
 Normal `start` and `resume` watch for up to 3,600 seconds and advance the explicitly
-requested repair through validation and one verification scan. Set
+requested repair through repository validation and PR publication, followed by one
+verification scan only when selected and automatic merge only when selected. A PR ready without rescan returns `ok` with
+`fixed: false`; it does not report a security-verified fix. Set
 `--wait-seconds 0` to detach. Following a timeout or interruption, use
 `adp service remediation resume` with the same Product, Project, result and patch
 arguments. It recovers the retained Task and scan instead of starting new work.
@@ -134,7 +191,8 @@ Resume must occur while the saved execution authorization can still cover the
 full scan deadline. An expired authorization stops with
 `remediation_consent_expired`; resume does not extend it automatically. Already
 admitted scans remain readable and resumable through their original receipts.
-`context` reads the saved repair settings, `status` reads current progress, and
+`merge` advances or reconciles the retained automatic merge with no caller-supplied
+PR or commit. `context` reads the saved repair settings, `status` reads current progress, and
 `wait --wait-seconds 300` watches progress without advancing or launching a scan.
 All commands support `--json`; no request file is needed for the normal workflow.
 
@@ -143,10 +201,14 @@ existing callers. A review input contains `repository_alias`, exact
 `acceptance_criteria`, optional `review_constraints`, and optional
 `patch_artifact_ids` (up to 20 IDs including the anchor `--artifact-id`).
 Replaying an unchanged selection in a different order is safe; replacing selected
-patches is refused. `artifact_ids` is reserved for uploaded Task payload parts.
+patches is refused. `delivery_mode` may select `pull_request` or `auto_merge` on a
+new repair, subject to current repository enrollment; it cannot be changed on replay.
+`artifact_ids` is reserved for uploaded Task payload parts.
 The CLI and UI upload large patch sets as digest-verified JSON parts, preserving
 each patch and its issue identity. An explicit `auto_rescan: true` opts an advanced
-review into the same bounded verification workflow; advanced `start --input`
+review into the same bounded verification workflow; `false` skips the scan. When
+omitted on a new repair, the server inherits the saved Product choice (default
+false). Omitting it on a replay preserves the retained choice; advanced `start --input`
 remains detached unless `--wait-seconds` is supplied. Verification input accepts
 `task_id`, `candidate_run_id`, or `candidate_result_id`; normal users do not copy
 these identifiers. The result ID always identifies the original finding's result.

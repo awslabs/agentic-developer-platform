@@ -51,6 +51,7 @@ class Client:
         if path.endswith("/context"):
             return {
                 "repository_alias": "product-repo",
+                "auto_rescan": True,
                 "acceptance_criteria": CRITERIA,
                 "review_constraints": CONSTRAINTS,
                 "patch_artifact_ids": ["patch", "second"],
@@ -102,6 +103,7 @@ def test_start_without_json_uses_saved_policy_and_verifies_one_rescan(clock):
     ]
     assert client.calls[1][2] == {
         "repository_alias": "product-repo",
+        "delivery_mode": "pull_request",
         "acceptance_criteria": CRITERIA,
         "review_constraints": CONSTRAINTS,
         "patch_artifact_ids": ["patch", "second"],
@@ -126,12 +128,47 @@ def test_resume_reuses_existing_task_and_exact_constraints(clock):
     assert not any(path == "/v1/tasks" for _, path, _, _ in client.calls)
     assert client.calls[1][2] == {
         "repository_alias": "product-repo",
+        "delivery_mode": "pull_request",
         "acceptance_criteria": CRITERIA,
         "review_constraints": CONSTRAINTS,
         "patch_artifact_ids": ["patch"],
         "auto_rescan": True,
     }
     assert sum(path.endswith("/rescan-start") for _, path, _, _ in client.calls) == 1
+
+
+def test_unselected_rescan_finishes_with_pr_ready_and_fixed_false(clock):
+    ready = {**VALIDATED, "state": "pr_ready_unverified", "auto_rescan": False}
+    client = Client([ready], prepared={**REVIEW, "auto_rescan": False})
+    result = run(client, "start")
+    assert result["status"] == "ok" and result["detail"]["fixed"] is False
+    assert "security verification pending" in service.remediation_display(ready)["progress"]
+    assert not any(path.endswith(("/rescan-plan", "/rescan-start")) for _, path, _, _ in client.calls)
+    client.calls.clear()
+    assert run(client, "resume")["detail"] == ready
+    assert [(method, path) for method, path, _, _ in client.calls] == [("GET", BASE + "/status")]
+
+
+@pytest.mark.parametrize("preference", [None, False, True])
+def test_new_cli_request_honors_product_default_and_resume_preserves_retained_choice(preference, clock):
+    class SettingsClient(Client):
+        def request(self, method, path, body=None, **kwargs):
+            result = super().request(method, path, body, **kwargs)
+            if path.endswith("/context"):
+                result.pop("auto_rescan")
+                if preference is not None:
+                    result["auto_rescan"] = preference
+            return result
+
+    client = SettingsClient(prepared={**REVIEW, "auto_rescan": preference is True})
+    run(client, "start", "--wait-seconds", "0")
+    body = next(body for _, path, body, _ in client.calls if path.endswith("/prepare"))
+    assert body["auto_rescan"] is (preference is True)
+    client = SettingsClient([dict(PENDING, auto_rescan=False)], prepared=dict(PENDING, auto_rescan=False))
+    run(client, "resume", "--wait-seconds", "0")
+    body = next(body for _, path, body, _ in client.calls if path.endswith("/prepare"))
+    assert body["auto_rescan"] is False
+    assert not any(path == "/v1/tasks" or path.endswith("/rescan-start") for _, path, _, _ in client.calls)
 
 
 @pytest.mark.parametrize("state,expected", [("outcome_unknown", "unknown"), ("failed", "failed"), ("blocked", "failed"), ("partial", "failed")])
@@ -239,3 +276,59 @@ def test_unproven_or_unknown_readiness_cannot_repeat_scan_start(readiness, clock
     with pytest.raises(service.common.CliError, match="admission was not confirmed"):
         run(client, "start")
     assert sum(path.endswith("/rescan-start") for _, path, _, _ in client.calls) == 1
+
+
+@pytest.mark.parametrize("rescan", [False, True])
+def test_auto_merge_uses_one_task_and_only_the_selected_rescan(clock, rescan):
+    from copy import deepcopy
+
+    class MergeClient(Client):
+        def request(self, method, path, body=None, **kwargs):
+            if path.endswith("/merge"):
+                self.calls.append((method, path, body, kwargs))
+                assert body == {} and method == "POST"
+                return {
+                    **eligible,
+                    "merge_verified": True,
+                    "merge": {"state": "merged", "head_revision": "a" * 40, "merge_commit": "b" * 40, "reason_codes": []},
+                }
+            value = deepcopy(super().request(method, path, body, **kwargs))
+            if path == "/v1/tasks":
+                return value
+            value.update(delivery_mode="auto_merge", auto_rescan=rescan)
+            if not rescan and value.get("state") == "awaiting_rescan":
+                value["state"] = "pr_ready_unverified"
+            return value
+
+    eligible = {
+        **(VERIFIED if rescan else VALIDATED),
+        "auto_rescan": rescan,
+        "delivery_mode": "auto_merge",
+        "state": "verified_in_revision" if rescan else "pr_ready_unverified",
+    }
+    client = MergeClient([VALIDATED, VERIFIED] if rescan else [eligible])
+    result = run(client, "start")
+    assert result["status"] == "ok" and result["detail"]["merge"]["state"] == "merged"
+    assert result["detail"]["fixed"] is rescan
+    paths = [p for _, p, _, _ in client.calls]
+    assert paths.count("/v1/tasks") == 1 and paths.count(BASE + "/merge") == 1
+    assert paths.count(BASE + "/rescan-start") == int(rescan)
+    assert client.calls[1][2]["delivery_mode"] == "auto_merge"
+
+
+def test_merge_command_reconciles_without_an_input_file_or_new_task():
+    class MergeClient(Client):
+        def request(self, method, path, body=None, **kwargs):
+            assert (method, path, body) == ("POST", BASE + "/merge", {})
+            return {**VALIDATED, "delivery_mode": "auto_merge", "merge": {"state": "outcome_unknown"}}
+
+    result = run(MergeClient(), "merge")
+    assert result["status"] == "unknown"
+
+
+def test_read_only_wait_never_advances_auto_merge(clock):
+    pending = {**VALIDATED, "auto_rescan": False, "delivery_mode": "auto_merge", "state": "pr_ready_unverified"}
+    client = Client([pending])
+    result = run(client, "wait", "--wait-seconds", "1", "--poll-seconds", "1")
+    assert result["status"] == "pending"
+    assert all(method == "GET" for method, _, _, _ in client.calls)
