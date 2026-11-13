@@ -693,7 +693,7 @@ locals {
       title   = "${local.name_prefix}-fixture-edge"
       version = "1.0"
     }
-    paths = {
+    paths = merge({
       # -------------------------------------------------------------------
       # The trusted internal plane. AWS_IAM is REQUIRED here: API Gateway
       # verifies the SigV4 signature and only then writes the identity it
@@ -803,7 +803,7 @@ locals {
           }
         }
       }
-    }
+    }, local.controller_execution_routes)
     components = {
       securitySchemes = {
         sigv4 = {
@@ -815,6 +815,49 @@ locals {
       }
     }
   })
+}
+
+# Controller execution returns bounded JSON, including credential bootstrap.
+# Keep it buffered instead of using the model-response streaming integration.
+# Explicit parent resources shadow greedy routes; retain their streaming
+# fallbacks so neighboring /internal/v1 endpoints keep the same behavior.
+locals {
+  controller_execution_routes = {
+    for route, buffered in {
+      "/internal/v1"                               = false
+      "/internal/v1/{proxy+}"                      = false
+      "/internal/v1/controller-execution"          = true
+      "/internal/v1/controller-execution/{proxy+}" = true
+      } : route => {
+      x-amazon-apigateway-any-method = {
+        security                   = [{ sigv4 = [] }]
+        "x-amazon-apigateway-auth" = { type = "AWS_IAM" }
+        parameters = endswith(route, "{proxy+}") ? [{
+          name     = "proxy"
+          in       = "path"
+          required = true
+          type     = "string"
+        }] : []
+        x-amazon-apigateway-integration = {
+          type                 = "http_proxy"
+          httpMethod           = "ANY"
+          uri                  = "http://${local.fixture_alb_dns_discovered}${replace(route, "{proxy+}", "{proxy}")}"
+          timeoutInMillis      = buffered ? min(var.integration_timeout_ms, 29000) : var.integration_timeout_ms
+          responseTransferMode = buffered ? "BUFFERED" : "STREAM"
+          passthroughBehavior  = "when_no_match"
+          connectionType       = "VPC_LINK"
+          connectionId         = var.vpc_link_id
+          integrationTarget    = var.fixture_alb_arn
+          requestParameters = merge(
+            local.fixture_verified_caller_identity,
+            endswith(route, "{proxy+}") ? {
+              "integration.request.path.proxy" = "method.request.path.proxy"
+            } : {},
+          )
+        }
+      }
+    }
+  }
 }
 
 resource "aws_api_gateway_rest_api" "fixture" {
