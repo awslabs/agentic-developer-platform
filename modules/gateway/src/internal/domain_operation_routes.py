@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from asyncio import sleep
 from datetime import UTC, datetime
 from time import monotonic
 from typing import Literal
@@ -17,7 +18,7 @@ from starlette.concurrency import run_in_threadpool
 
 from src.admin.cognito_claims import cognito_user_pool_id
 from src.agentauth.bootstrap import issue_bound_credential
-from src.agentauth.workload import WORKLOAD_HEADER
+from src.agentauth.workload import WORKLOAD_HEADER, WorkloadRefusedError, WorkloadUnavailableError
 from src.internal.auth_deps import verify_internal_or_irsa
 from src.internal.domain_current_identity import current_human_identity
 from src.internal.domain_observation_continuation import ObservationContinuation
@@ -316,7 +317,19 @@ async def acquire_task(body: Empty, request: Request):
     binding = worker_binding(request)
     runtime = runtime_for(binding)
     token = request.headers.get(WORKLOAD_HEADER, "")
-    pod = await run_in_threadpool(runtime.workloads.verify, token)
+    # The process can start before kubelet publishes Running and imageID. Recheck
+    # the same TokenReview and complete pod verification before touching a queue.
+    # Dependency failures and every verification after assignment still fail once.
+    for attempt in range(3):
+        try:
+            pod = await run_in_threadpool(runtime.workloads.verify, token)
+            break
+        except WorkloadUnavailableError:
+            raise
+        except WorkloadRefusedError:
+            if attempt == 2:
+                raise
+            await sleep(0.5)
     delivery = tasks(runtime, binding)
     deadline = monotonic() + 8
     for index in range(10):
