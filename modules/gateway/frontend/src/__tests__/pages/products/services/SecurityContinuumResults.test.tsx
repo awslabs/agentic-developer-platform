@@ -94,6 +94,34 @@ it('hands a new repair to the server and observes independent validation without
   expect(api.mergeContinuumRemediation).not.toHaveBeenCalled();
 });
 
+it.each(['poll', 'refresh'])('retains the last server receipt without claiming active progress after a failed %s', async source => {
+  const saved = { ...serverReceipt(), publication, state: 'awaiting_rescan',
+    continuation: { ...serverReceipt().continuation!, stage: 'waiting_scan' as const } };
+  vi.mocked(api.getContinuumRemediationStatus).mockResolvedValue(saved);
+  vi.useFakeTimers();
+  await act(async () => { render(<SecurityContinuumResults productId="product" projectId="project" result={result} />); });
+  expect(screen.getByText('You can leave this page. ADP continues the saved workflow and records its progress.')).toBeVisible();
+  vi.mocked(api.getContinuumRemediationStatus).mockRejectedValue({ status: 503 });
+  await act(async () => {
+    if (source === 'poll') await vi.advanceTimersByTimeAsync(5000);
+    else fireEvent.click(screen.getByRole('button', { name: 'Refresh repair status' }));
+  });
+  expect(screen.getByRole('alert')).toHaveTextContent(source === 'poll'
+    ? 'Repair progress could not be confirmed' : 'Saved repair progress could not be read');
+  expect(screen.getByRole('link', { name: 'Open pull request #42' })).toHaveAttribute('href', publication.url);
+  expect(screen.queryByText('You can leave this page. ADP continues the saved workflow and records its progress.')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /Continue repair/ })).not.toBeInTheDocument();
+  const reads = vi.mocked(api.getContinuumRemediationStatus).mock.calls.length;
+  await act(async () => { await vi.advanceTimersByTimeAsync(20000); });
+  expect(api.getContinuumRemediationStatus).toHaveBeenCalledTimes(reads);
+  expect(api.prepareContinuumRemediation).not.toHaveBeenCalled();
+  expect(api.startContinuumRemediationTask).not.toHaveBeenCalled();
+  expect(api.verifyContinuumRemediation).not.toHaveBeenCalled();
+  expect(api.planContinuumRemediationRescan).not.toHaveBeenCalled();
+  expect(api.startContinuumRemediationRescan).not.toHaveBeenCalled();
+  expect(api.mergeContinuumRemediation).not.toHaveBeenCalled();
+});
+
 it.each(['missing', 'unrecognized', 'malformed'])('never transfers server ownership to the browser after %s continuation metadata', async condition => {
   const saved = serverReceipt();
   vi.mocked(api.getContinuumRemediationStatus).mockResolvedValue(saved);

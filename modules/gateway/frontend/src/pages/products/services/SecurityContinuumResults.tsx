@@ -327,7 +327,7 @@ function Patch({ productId, projectId, result, artifact, patches, productAutoRes
       {receipt.attempt_number && receipt.attempt_number > 1 && <p>Repair attempt {receipt.attempt_number}. This attempt uses the original scan findings; the previous Task is retained below.</p>}
       <p role="status">{progress(receipt, serverManaged)}</p>
       {serverManaged && !continuation && <p role="alert">Automatic workflow status could not be confirmed. Refresh the saved status before taking further action.</p>}
-      {continuation && activeContinuation(receipt) && Date.parse(continuation.expires_at) > Date.now() && !finished(receipt)
+      {ready && continuation && activeContinuation(receipt) && Date.parse(continuation.expires_at) > Date.now() && !finished(receipt)
         && <p>You can leave this page. ADP continues the saved workflow and records its progress.</p>}
       {continuation?.reason_code && <p>Workflow: {continuation.reason_code.replace(/_/g, ' ')}.</p>}
       {receipt.task_observation?.state === 'failed' && receipt.task_observation.error && <p role="alert">
