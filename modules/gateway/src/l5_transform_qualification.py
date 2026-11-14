@@ -269,11 +269,18 @@ def create_router(backend_dependency):
 
     @router.get("/{operation_id}")
     async def observe(product_id: str, project_id: str, service_id: str, operation_id: str, response: Response, backend=Depends(backend_dependency)):
-        _, _, _, store, _, _ = await selected_owner(backend, product_id, project_id, service_id)
+        _, _, installed, store, _, _ = await selected_owner(backend, product_id, project_id, service_id)
         intent = await backend.db.get(SetupIntent, (backend.actor.org_id, operation_id), populate_existing=True)
         if intent is None or intent.actor_id != backend.actor.user_id or intent.request.get("action") != ACTION:
             raise denied("not_found", 404)
         response.headers["Cache-Control"] = "no-store"
-        return {**view_operation(await store.operation(operation_id)), "selection": intent.request, "qualified": False, "normal_run_admitted": False}
+        return {
+            **view_operation(await store.operation(operation_id)),
+            "selection": intent.request,
+            "installed_candidate_sha256": digest(installed),
+            "installed_candidate_ref_sha256": digest(json.loads(os.environ["L5_TRANSFORM_OPERATOR_CANDIDATE_REF"])),
+            "qualified": False,
+            "normal_run_admitted": False,
+        }
 
     return router

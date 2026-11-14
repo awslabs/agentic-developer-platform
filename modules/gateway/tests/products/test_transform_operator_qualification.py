@@ -36,6 +36,9 @@ async def operator_candidate(transform_gateway, monkeypatch, source_member):  # 
         "transform_test_policy": scenario.records[0]["transform_test_policy"],
     }
     monkeypatch.setattr(candidate, "installed_candidate", AsyncMock(return_value=record))
+    monkeypatch.setenv(
+        "L5_TRANSFORM_OPERATOR_CANDIDATE_REF", json.dumps({"bucket": "private", "key": "candidate", "version": "version-a", "sha256": "c" * 64})
+    )
     monkeypatch.setattr("src.internal.l5_transform_qualification_work.installed_candidate", AsyncMock(return_value=record))
     body = {"configuration_revision": 1, "source_ref": scenario.body["sources"][0], "agent_minutes": 1, "deadline_seconds": 240, "max_cost": "1"}
     headers = {"Idempotency-Key": "transform-candidate-0001", "If-Match": '"' + "e" * 64 + '"'}
@@ -43,7 +46,7 @@ async def operator_candidate(transform_gateway, monkeypatch, source_member):  # 
 
 
 async def test_operator_admission_is_durable_and_distinct_from_normal_run(operator_candidate, test_client, db_session):
-    scenario, _, body, headers = operator_candidate
+    scenario, installed, body, headers = operator_candidate
     response = await test_client.post(scenario.path + "/operator-qualification", json=body, headers=headers)
     assert response.status_code == 202, response.text
     replay = await test_client.post(scenario.path + "/operator-qualification", json=body, headers=headers)
@@ -60,6 +63,10 @@ async def test_operator_admission_is_durable_and_distinct_from_normal_run(operat
     assert new_key.status_code == 409 and new_key.json()["detail"]["operation_id"] == intent.operation_id
     observed = await test_client.get(scenario.path + "/operator-qualification/" + intent.operation_id)
     assert observed.status_code == 200 and observed.json()["normal_run_admitted"] is False
+    assert observed.json()["installed_candidate_sha256"] == digest(installed)
+    assert observed.json()["installed_candidate_ref_sha256"] == digest(
+        {"bucket": "private", "key": "candidate", "version": "version-a", "sha256": "c" * 64}
+    )
     from l5_services.workers.transform_candidate_dispatch import REQUEST_KEY, request_from_observation
 
     dispatch = request_from_observation(observed.json())
@@ -72,6 +79,28 @@ async def test_operator_admission_is_durable_and_distinct_from_normal_run(operat
             "request_sha256": digest(intent.request),
         }
     }
+
+
+@pytest.mark.parametrize("changed", ["record", "reference"])
+async def test_owner_observation_binds_current_installation_without_rewriting_original_selection(
+    operator_candidate, test_client, monkeypatch, changed
+):
+    scenario, installed, body, headers = operator_candidate
+    response = await test_client.post(scenario.path + "/operator-qualification", json=body, headers=headers)
+    assert response.status_code == 202
+    path = scenario.path + "/operator-qualification/" + response.json()["operation_id"]
+    original = (await test_client.get(path)).json()
+    if changed == "record":
+        installed["expires_at"] = (datetime.now(UTC) + timedelta(hours=2)).isoformat()
+    else:
+        monkeypatch.setenv(
+            "L5_TRANSFORM_OPERATOR_CANDIDATE_REF", json.dumps({"bucket": "private", "key": "candidate", "version": "version-b", "sha256": "c" * 64})
+        )
+    current = (await test_client.get(path)).json()
+    field = "installed_candidate_sha256" if changed == "record" else "installed_candidate_ref_sha256"
+    assert current[field] != original[field]
+    assert current["selection"] == original["selection"]
+    assert current["qualified"] is False and current["normal_run_admitted"] is False
 
 
 @pytest.mark.parametrize("terminal,changed_pins,expected", [(False, True, 409), (True, False, 409), (True, True, 202)])
