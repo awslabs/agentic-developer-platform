@@ -121,8 +121,7 @@ class Readback:
         self.now += seconds
 
     def verify(self, seconds=12):
-        return ARCHIVE.verify_current(self.read, BUCKET, settle_seconds=seconds,
-                                      clock=lambda: self.now, sleep=self.sleep)
+        return ARCHIVE.verify_current(self.read, BUCKET, settle_seconds=seconds, clock=lambda: self.now, sleep=self.sleep)
 
 
 def test_hpa_replacement_must_become_ready_before_archive_verification_passes():
