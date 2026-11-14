@@ -95,3 +95,113 @@ def test_current_workflow_and_full_deploy_render_and_verify_the_same_optional_se
         assert 'l5-archive-config.py" validate' in content
         assert "s|__L5_ARCHIVE_BUCKET__|${L5_ARCHIVE_BUCKET}|g" in content
         assert 'l5-archive-config.py" verify --namespace' in content
+
+
+class Readback:
+    def __init__(self, observations):
+        self.observations = observations
+        self.index = 0
+        self.calls = []
+        self.sleeps = []
+        self.now = 0
+
+    def read(self, resource, *extra):
+        self.calls.append((resource, extra))
+        deployment, pods = deepcopy(self.observations[min(self.index, len(self.observations) - 1)])
+        if resource == "deployment":
+            deployment["metadata"].setdefault("uid", "gateway-uid")
+            deployment["spec"].setdefault("selector", {"matchLabels": {"app": "bedrockgateway"}})
+            return deployment
+        assert resource == "pods" and extra == ("-l", "app=bedrockgateway")
+        self.index += 1
+        return pods
+
+    def sleep(self, seconds):
+        self.sleeps.append(seconds)
+        self.now += seconds
+
+    def verify(self, seconds=12):
+        return ARCHIVE.verify_current(self.read, BUCKET, settle_seconds=seconds,
+                                      clock=lambda: self.now, sleep=self.sleep)
+
+
+def test_hpa_replacement_must_become_ready_before_archive_verification_passes():
+    initial = installation()
+    initial[1]["items"][0]["status"]["conditions"][0]["status"] = "False"
+    current = installation()
+    current[0]["metadata"]["generation"] = 4
+    current[0]["status"]["observedGeneration"] = 4
+    current[0]["spec"]["replicas"] = 2
+    current[1]["items"].append(deepcopy(current[1]["items"][0]))
+    current[1]["items"][1]["metadata"]["name"] = "replacement-pod"
+    readback = Readback([initial, current])
+    assert readback.verify()["ready_pods"] == 2
+    assert readback.sleeps == [5]
+    assert len(readback.calls) == 4
+
+
+@pytest.mark.parametrize("state", ["unready", "unobserved", "no_pods"])
+def test_unsettled_gateway_fails_at_bounded_deadline(state):
+    deployment, pods = installation()
+    if state == "unready":
+        pods["items"][0]["status"]["conditions"][0]["status"] = "False"
+    elif state == "unobserved":
+        deployment["status"]["observedGeneration"] = 2
+    else:
+        pods["items"] = []
+    readback = Readback([(deployment, pods)])
+    with pytest.raises(ARCHIVE.GatewayNotReadyError):
+        readback.verify()
+    assert readback.sleeps == [5, 5, 2]
+    assert readback.now == 12
+    assert len(readback.calls) == 8
+
+
+@pytest.mark.parametrize("mismatch", ["archive", "image", "duplicate", "value_from"])
+def test_unready_pod_does_not_hide_another_pods_changed_declaration(mismatch):
+    deployment, pods = installation()
+    pods["items"].append(deepcopy(pods["items"][0]))
+    pods["items"][0]["status"]["conditions"][0]["status"] = "False"
+    altered = pods["items"][1]["spec"]["containers"][0]
+    if mismatch == "archive":
+        altered["env"][0]["value"] = "wrong-private-archive"
+    elif mismatch == "image":
+        altered["image"] = "unexpected/image"
+    elif mismatch == "duplicate":
+        altered["env"] *= 2
+    else:
+        altered["env"][0]["valueFrom"] = {"secretKeyRef": {"name": "wrong", "key": "archive"}}
+    readback = Readback([(deployment, pods), installation()])
+    with pytest.raises(ValueError) as error:
+        readback.verify()
+    assert not isinstance(error.value, ARCHIVE.GatewayNotReadyError)
+    assert not readback.sleeps and len(readback.calls) == 2
+
+
+@pytest.mark.parametrize("changed", ["uid", "template", "selector"])
+def test_concurrent_release_or_deployment_replacement_is_not_adopted(changed):
+    initial = installation()
+    initial[1]["items"][0]["status"]["conditions"][0]["status"] = "False"
+    next_observation = installation()
+    if changed == "uid":
+        next_observation[0]["metadata"]["uid"] = "replacement-deployment"
+    elif changed == "template":
+        next_observation[0]["spec"]["template"]["metadata"] = {"annotations": {"rollout": "new"}}
+    else:
+        next_observation[0]["spec"]["selector"] = {"matchLabels": {"app": "foreign-gateway"}}
+    readback = Readback([initial, next_observation])
+    with pytest.raises(ValueError, match="deployment changed"):
+        readback.verify()
+    assert readback.sleeps == [5] and len(readback.calls) == 3
+
+
+def test_read_failure_is_not_retried_as_readiness():
+    calls = []
+
+    def unavailable(*args):
+        calls.append(args)
+        raise ValueError("Gateway archive deployment readback is unavailable")
+
+    with pytest.raises(ValueError, match="unavailable"):
+        ARCHIVE.verify_current(unavailable, BUCKET, sleep=lambda _: pytest.fail("unexpected retry"))
+    assert len(calls) == 1
