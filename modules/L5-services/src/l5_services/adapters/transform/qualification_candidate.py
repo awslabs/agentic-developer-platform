@@ -122,6 +122,8 @@ def candidate_job(intent, manifest, authorized, *, now=None):
         "image_digest": pins.provider_image.split("@", 1)[1],
         "definition_revision": settings["definition_ref"]["record_revision"],
     }
-    return pinned_provider_job(
+    from l5_services.adapters.transform.qualification_exercise import candidate_exercise
+
+    return candidate_exercise(pinned_provider_job(
         intent, manifest, pin, {"agent_minutes": selected.agent_minutes, "deadline_seconds": selected.deadline_seconds}
-    )
+    ))

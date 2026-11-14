@@ -15,7 +15,8 @@ from pathlib import Path
 from l5_services.adapters.transform.ndjson import TransformConversation, TransformProtocolError, source_path
 from l5_services.adapters.transform.provider_job import NDJSON_BINARY_SHA256
 from l5_services.adapters.transform.provider_endpoint import TransformProviderEndpoint
-from l5_services.adapters.transform.continuation import continuation_request
+from l5_services.adapters.transform.continuation import continuation_request, prepare_continuation
+from l5_services.adapters.transform.qualification_exercise import exercise_receipt, selected_exercise
 
 
 MAX_PAYLOAD_BYTES = 32 * 1024 * 1024
@@ -101,6 +102,10 @@ def run_session(intent, conversation, *, interpreter, executable, workspace, hom
     request = job["session_request"]
     deadline = time.monotonic() + job["active_deadline_seconds"]
     observed = None
+    exercise = selected_exercise(job)
+    controlled_checkpoint = None
+    continuation_selection = {"home": home, "workspace": workspace,
+                              "baseline_commit": baseline_commit, "region": environment["AWS_REGION"]}
     while True:
         if time.monotonic() >= deadline:
             raise TransformProtocolError("Transform original provider deadline elapsed")
@@ -116,27 +121,60 @@ def run_session(intent, conversation, *, interpreter, executable, workspace, hom
 
         try:
             send(request)
+            deliberate_stop = False
             while time.monotonic() < deadline and not conversation.finished:
-                if not selector.select(timeout=min(0.1, max(0, deadline - time.monotonic()))):
+                readable = selector.select(timeout=min(0.1, max(0, deadline - time.monotonic())))
+                if not readable:
                     if process.poll() is not None:
                         break
-                    continue
-                chunk = os.read(process.stdout.fileno(), 65536)
-                if not chunk:
+                else:
+                    chunk = os.read(process.stdout.fileno(), 65536)
+                    if not chunk:
+                        break
+                    for reply in conversation.feed(chunk):
+                        send(reply)
+                    readback = conversation.readback()
+                    if readback is not None and readback != observed and readback["state"] == "running":
+                        emit(intent, readback)
+                        observed = readback
+                if exercise and not conversation.finished and not conversation.continuations:
+                    try:
+                        _, checkpoint = prepare_continuation(request, conversation, **continuation_selection)
+                    except (ValueError, OSError):
+                        # Metadata may not yet be persisted. Absence, a partial
+                        # frame or contradictory identity never authorizes a stop.
+                        continue
+                    if time.monotonic() >= deadline or process.poll() is not None:
+                        break
+                    # This only terminates our original local process group at
+                    # an independently read genuine checkpoint. It does not
+                    # assert native cancellation or permit a replacement session.
+                    os.killpg(process.pid, signal.SIGTERM)
+                    deliberate_stop = True
+                    controlled_checkpoint = checkpoint
                     break
-                for reply in conversation.feed(chunk):
-                    send(reply)
-                readback = conversation.readback()
-                if readback is not None and readback != observed and readback["state"] == "running":
-                    emit(intent, readback)
-                    observed = readback
             # Never turn a deadline, protocol exception or live-child silence
             # into another provider request. An exited child is required.
             if conversation.finished:
-                return
+                return exercise_receipt(conversation, controlled_checkpoint) if exercise else None
             if time.monotonic() >= deadline:
                 raise TransformProtocolError("Transform original provider deadline elapsed")
             process.wait(timeout=min(2, max(0.01, deadline - time.monotonic())))
+            if deliberate_stop:
+                # Do not overlook a terminal or partial frame emitted while the
+                # stop was taking effect. Unanswered tools cannot authorize resume.
+                os.set_blocking(process.stdout.fileno(), False)
+                while True:
+                    try:
+                        chunk = os.read(process.stdout.fileno(), 65536)
+                    except BlockingIOError:
+                        break
+                    if not chunk:
+                        break
+                    if conversation.feed(chunk):
+                        raise TransformProtocolError("Transform stop left an unanswered tool request")
+                if conversation.finished:
+                    return exercise_receipt(conversation, controlled_checkpoint)
         finally:
             # Reap/terminate the original process group before any continuation.
             # This is local termination, never a claim of remote cancellation.
@@ -158,8 +196,11 @@ def run_session(intent, conversation, *, interpreter, executable, workspace, hom
             pass
         else:
             raise TransformProtocolError("Transform original process group remains active")
-        request = continuation_request(request, conversation, home=home, workspace=workspace,
-                                       baseline_commit=baseline_commit, region=environment["AWS_REGION"])
+        request = continuation_request(request, conversation, **continuation_selection)
+        if deliberate_stop and conversation.continuations[-1] != controlled_checkpoint:
+            # The stopped child must preserve exactly the checkpoint selected
+            # before the stop; no newly discovered/latest session is substituted.
+            raise TransformProtocolError("Transform checkpoint changed during controlled stop")
 
 
 def run_provider(payload):
@@ -222,12 +263,13 @@ def run_provider(payload):
     environment = provider_environment(home, credentials)
     minutes = int(job["session_request"]["params"]["agentMinutesLimit"])
     conversation = TransformConversation(intent, workspace=workspace, agent_minutes=minutes)
-    run_session(intent, conversation, interpreter=interpreter, executable=executable, workspace=workspace,
-                home=home, environment=environment, allowed_writes=allowed_writes, baseline_commit=baseline_commit)
+    exercise = run_session(intent, conversation, interpreter=interpreter, executable=executable, workspace=workspace,
+                           home=home, environment=environment, allowed_writes=allowed_writes, baseline_commit=baseline_commit)
+    exercise_fields = {"qualification_exercise": exercise} if exercise is not None else {}
     if conversation.buffer or not conversation.finished:
         raise TransformProtocolError("Transform ended without a complete bounded conversation")
     if conversation.state != "completed":
-        emit(intent, conversation.readback(), capability_trace=conversation.capability_trace())
+        emit(intent, conversation.readback(), capability_trace=conversation.capability_trace(), **exercise_fields)
         return
     candidate = {}
     candidate_modes = {}
@@ -259,7 +301,7 @@ def run_provider(payload):
     git("add", "--intent-to-add", "--all", "--", ".")
     patch = git("diff", "--binary", "--no-ext-diff", "--no-textconv", baseline_commit, "--")
     emit(intent, conversation.readback(), patch=base64.b64encode(patch).decode(),
-         candidate_files=candidate, candidate_modes=candidate_modes, capability_trace=conversation.capability_trace())
+         candidate_files=candidate, candidate_modes=candidate_modes, capability_trace=conversation.capability_trace(), **exercise_fields)
 
 
 def main():

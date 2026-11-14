@@ -16,8 +16,12 @@ import re
 from l5_services.adapters.transform.ndjson import TransformProtocolError, resume_checkpoint
 
 
-def continuation_request(original, conversation, *, home, workspace, baseline_commit, region):
-    """Validate actual vendor metadata after the original process has exited."""
+def prepare_continuation(original, conversation, *, home, workspace, baseline_commit, region):
+    """Read actual vendor metadata without advancing the conversation.
+
+    A candidate may inspect readiness before stopping its original child. The
+    caller must read again after that child exits before sending a continuation.
+    """
     native = conversation.native_id
     checkpoint = conversation.checkpoint_id
     if (conversation.finished or conversation.buffer or conversation.continuations
@@ -79,5 +83,11 @@ def continuation_request(original, conversation, *, home, workspace, baseline_co
     record = {"native_id": native, "checkpoint_id": checkpoint,
               "metadata_sha256": sha256(raw).hexdigest(), "minutes_used": used,
               "agent_minutes_limit": conversation.agent_minutes}
+    return request, record
+
+
+def continuation_request(original, conversation, **selection):
+    """Revalidate after original-child exit before recording one continuation."""
+    request, record = prepare_continuation(original, conversation, **selection)
     conversation.begin_continuation(record)
     return request

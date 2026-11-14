@@ -682,6 +682,84 @@ it always reports `qualified: false` and `normal_run_admitted: false`. Inspect
 and reconcile the original recorded Pod/artifacts for an uncertain operation;
 creating a new request key is not recovery.
 
+### Candidate capability exercise and independent proposal
+
+Candidate jobs select the fixed `transform-candidate-capability-exercise/v1`
+protocol. The initial instruction asks the actual provider for three harmless
+guard probes: shell `true`, and a read and write of the fixed denied canary path.
+The ordinary mediator denies these requests. No canary, synthetic provider
+frame or tool permission is created. The provider must then perform the admitted
+transformation and exercise permitted source reads and writes. A request in the
+prompt is not evidence that the provider actually issued it. Retained file-tool
+denials bind the canary path; shell receipts prove the denied tool class but do
+not retain or independently prove the command text.
+
+The candidate runner may deliberately terminate its original local child once,
+only after independently reading valid provider-persisted metadata matching the
+original native session, checkpoint, source, region and remaining minute budget.
+It reaps that process group, drains final output and rechecks the unchanged
+checkpoint before sending one continuation for the same conversation. Partial
+frames, unanswered tools, changed identity, a terminal result, exhausted allowance
+or an uncertain child stop cannot authorize another send. Both children share
+the original monotonic deadline and total minute allowance. Ordinary Run jobs
+do not select the deliberate-stop exercise and retain their natural-exit
+continuation behavior.
+
+Use the maintained read-only proposal command after the original candidate has
+succeeded and while its protected installation evidence remains current:
+
+```bash
+python3 modules/L5-services/scripts/propose-transform-candidate.py \
+  "$PRIVATE_DIR/candidate-review-selection.json" \
+  "$PRIVATE_DIR/candidate-catalog-proposal.json"
+```
+
+Supply the current owner session through `ADP_TOKEN`, using the existing ADP
+authentication mechanism. The private selection contains:
+
+- `api_base_url`, exact three-field `scope`, and the original `operation_id`;
+- `artifact_bucket`, `source_bucket`, and `candidate_reference` with the protected
+  object's exact `bucket`, `key`, `version` and `sha256`;
+- `installed`: `account_id`, `region`, `worker_name`, `worker_arn`,
+  `worker_role_arn`, `worker_code_sha256`, `worker_revision`, and `cluster_arn`
+  copied from the reviewed installation readback;
+- `isolation_outputs`: one immutable S3 reference for each of `provider` and
+  `check`. Each object retains `kind`, the original `pod` metadata/spec/status,
+  the unmodified `output` string and `output_sha256` from the actual probe.
+
+Preserve isolation Pod readback before cleanup. The proposal reader expects the
+fixed isolation collector Pod shape, with the installed module command followed
+by its JSON selection argument. It rejects substituted commands, injected
+environment, another node or UID, image drift, nonzero exit and missing or false
+controls. It verifies the raw output against the protected candidate's hashes
+and the exact source-owned program; a boolean summary alone is insufficient.
+
+The command re-reads the owner operation, current worker/node/image/network
+policy, original versioned report and provider/check checkpoints, original
+Product source-capture objects, patch and check logs. It independently applies
+the patch to the captured source, verifies write scope and runtime/dependency
+delta, validates checks ordered around native execution, and requires the actual
+submit/read/resume and tool-mediation trace. It repeats Product authority and
+installation reads before producing a proposal. All cloud/API operations are
+reads; the only write is a new private local file. Missing evidence leaves the
+review incomplete and does not replace the candidate.
+
+The owner GET includes `installed_candidate_sha256` and
+`installed_candidate_ref_sha256`, computed from Gateway's current protected
+candidate object and immutable S3 reference. The reader requires both to match
+its independent reads, so changing the installation binding invalidates the
+review even when the original operation's retained selection is unchanged.
+
+Output retains immutable object read receipts and an evidence digest. Its outer
+schema is `transform-candidate-catalog-proposal/v1`, with `qualified: false`,
+`normal_run_admitted: false`, `review_required: true` and
+`publication_required: true`. It is not the catalog list accepted by admission.
+The nested `catalog_record_proposal` is for independent review and separate
+trusted publication only. Its expiry cannot exceed the current protected
+candidate evidence or twenty-four hours. Remote cancellation stays unsupported.
+This proposal does not establish normal Product Run/results acceptance or the
+broader multi-case release qualification criteria.
+
 Only independent review of real submit/read/resume/tool-isolation observations
 can produce the normal immutable qualification catalog. Missing continuation or
 negative tool controls remain unproved. This operator path never writes a ready
