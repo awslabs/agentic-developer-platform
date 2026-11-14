@@ -787,8 +787,17 @@ environment, another node or UID, image drift, nonzero exit and missing or false
 controls. It verifies the raw output against the protected candidate's hashes
 and the exact source-owned program; a boolean summary alone is insufficient.
 
-The command re-reads the owner operation, current worker/node/image/network
-policy, original versioned report and provider/check checkpoints, original
+The command re-reads the owner operation and current Product configuration. The
+original selection must retain the complete current authorization scope,
+including owner, visibility and relationship revision, together with the same
+configuration revision and hash. Detached check identities use that complete
+scope. The selection file, protected candidate and proposed catalog record use
+the three-field tenant/Product/project target; those identity fields do not
+replace authorization scope. Scope changes, configuration changes or lost
+Product read access stop review, including changes during evidence collection.
+
+The reader also checks current worker/node/image/network policy, original
+versioned report and provider/check checkpoints, original
 Product source-capture objects, patch and check logs. It independently applies
 the patch to the captured source, verifies write scope and runtime/dependency
 delta, validates checks ordered around native execution, and requires the actual

@@ -32,6 +32,15 @@ def require(value, reason):
         raise ValueError("Transform candidate review: " + reason)
 
 
+def target_scope(scope):
+    """The catalog target has identity fields; Product authority retains every field."""
+    fields = ("tenant_id", "product_id", "project_id")
+    require(isinstance(scope, dict)
+            and all(isinstance(scope.get(field), str) and scope[field] for field in fields),
+            "Product scope identity missing")
+    return {field: scope[field] for field in fields}
+
+
 def source_files(manifest, snapshot, inventory_raw, archive_raw, selected):
     """Read the independent Product capture objects, not the report's file claims."""
     maximum, count = selected["capture_limits"]["max_bytes"], selected["capture_limits"]["max_files"]
@@ -101,14 +110,30 @@ class CandidateProposalReader:
                      f"{quote(scope['project_id'], safe='')}/services/transform/operator-qualification/"
                      + quote(operation_id, safe=""))
 
-    async def observe(self):
-        async with self.client.stream("GET", self.path, follow_redirects=False) as response:
+    async def product_read(self, path):
+        async with self.client.stream("GET", path, follow_redirects=False) as response:
             response.raise_for_status()
             raw = bytearray()
             async for chunk in response.aiter_bytes():
                 raw.extend(chunk)
-                require(len(raw) <= 1024 * 1024, "operation response exceeds bound")
+                require(len(raw) <= 1024 * 1024, "Product response exceeds bound")
         return json.loads(raw)
+
+    async def observe(self):
+        return await self.product_read(self.path)
+
+    async def configuration(self, selected):
+        configured = await self.product_read(self.path.rsplit("/operator-qualification/", 1)[0] + "/configuration")
+        scope = configured.get("scope")
+        require(target_scope(scope) == self.scope
+                and all(isinstance(scope.get(field), str) and scope[field]
+                        for field in ("owner_id", "visibility", "relationship_revision"))
+                and selected.get("scope") == scope
+                and configured.get("revision") == selected.get("configuration_revision") == selected["selection"]["configuration_revision"]
+                and isinstance(configured.get("hash"), str) and configured["hash"]
+                and configured["hash"] == selected.get("configuration_hash"),
+                "original candidate configuration differs")
+        return {"scope": scope, "revision": configured["revision"], "hash": configured["hash"]}
 
     async def read(self):
         operation = await self.observe()
@@ -116,12 +141,19 @@ class CandidateProposalReader:
                 and operation.get("state") == "succeeded" and operation.get("qualified") is False
                 and operation.get("normal_run_admitted") is False, "original candidate has not succeeded")
         selected = operation["selection"]
-        require(selected.get("scope") == self.scope and selected.get("operation_id") == self.operation_id
+        require(selected.get("operation_id") == self.operation_id
                 and selected.get("purpose") == selected.get("action") == ACTION
                 and selected.get("qualified") is False, "original candidate selection differs")
         CandidateSelection.model_validate(selected["selection"])
         pins = CandidatePins.model_validate(selected["pins"]).model_dump()
-        authority = CandidateReviewAuthority(self.scope, self.operation_id, self.observe, operation, self.clock)
+        configuration = await self.configuration(selected)
+        scope = configuration["scope"]
+
+        async def observe_current():
+            require(await self.configuration(selected) == configuration, "current Product configuration changed")
+            return await self.observe()
+
+        authority = CandidateReviewAuthority(scope, self.operation_id, observe_current, operation, self.clock)
         installed = await self.evidence.installed(selected=selected)
         require(operation.get("installed_candidate_sha256") == digest(installed["candidate"])
                 and operation.get("installed_candidate_ref_sha256") == installed["candidate_reference_sha256"],
@@ -132,7 +164,7 @@ class CandidateProposalReader:
         report = json.loads(await self.evidence.artifact(reference["artifact"], authority))
         require(report.get("schema") == "transform-native-candidate-observation/v1"
                 and report.get("qualified") is False and report.get("normal_run_admitted") is False
-                and report.get("selection") == selected and report.get("scope") == self.scope
+                and report.get("selection") == selected and report.get("scope") == scope
                 and report.get("operation_id") == self.operation_id, "retained report selection differs")
         observed_at = _timestamp(report.get("observed_at"))
         admitted_at, deadline = _timestamp(selected.get("admitted_at")), _timestamp(selected.get("deadline_at"))
@@ -195,7 +227,8 @@ class CandidateProposalReader:
         await authority.revalidate()
         require(await self.evidence.installed(selected=selected) == installed, "installed target changed during review")
         authority.assert_current()
-        evidence = {"operation_sha256": digest(operation), "report_sha256": reference["artifact"]["sha256"],
+        evidence = {"operation_sha256": digest(operation), "configuration": configuration,
+                    "report_sha256": reference["artifact"]["sha256"],
                     "provider_checkpoint_sha256": digest(checkpoint), "installed_sha256": digest(installed),
                     "checks": checks, "source_trees": applied, "capabilities": controls,
                     "reads": self.evidence.receipts}
@@ -220,7 +253,7 @@ class CandidateProposalReader:
     async def checks(self, report, policy, files, modes, candidate, candidate_modes, trees, started, ended, authority):
         require(report["baseline"]["tests_before"] == report["checks"]["tests_before"]
                 and report["checks"]["source_trees"] == trees, "baseline or check trees differ")
-        owner = sha256(json.dumps([self.scope, self.operation_id], sort_keys=True).encode()).hexdigest()[:40]
+        owner = sha256(json.dumps([authority.scope, self.operation_id], sort_keys=True).encode()).hexdigest()[:40]
         receipts = []
         evidence = self.evidence
 

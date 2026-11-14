@@ -26,7 +26,7 @@ from l5_services.adapters.transform.artifacts import TransformArtifacts
 from l5_services.adapters.transform.kubernetes import TransformKubernetesAPI
 from l5_services.adapters.transform.pod_isolation import validate_node, validate_pod
 from l5_services.adapters.transform.qualification_candidate import CONTROLS, CandidatePins, digest
-from l5_services.adapters.transform.qualification_proposal import CandidateProposalReader, require
+from l5_services.adapters.transform.qualification_proposal import CandidateProposalReader, require, target_scope
 from l5_services.adapters.transform.verification import _timestamp
 from qualification_transform_isolation import pod_manifest as isolation_manifest, verified_result
 
@@ -121,7 +121,8 @@ class CandidateEvidence:
         pins = CandidatePins.model_validate(candidate["pins"]).model_dump()
         expiry = _timestamp(candidate.get("expires_at"))
         require(candidate.get("schema") == "transform-operator-candidate/v1"
-                and candidate.get("native_qualified") is False and candidate.get("scope") == selected["scope"]
+                and candidate.get("native_qualified") is False
+                and candidate.get("scope") == self.selection["scope"] == target_scope(selected["scope"])
                 and expiry is not None and expiry > self.clock()
                 and pins == selected["pins"] and candidate.get("transform_test_policy") == selected["transform_test_policy"]
                 and candidate["isolation"].get("node_name") == pins["node_name"]
