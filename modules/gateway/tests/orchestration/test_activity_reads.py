@@ -38,6 +38,13 @@ async def read(reader, *, org="org-a", runs=None, continuations=None, seconds=5)
 
 
 async def test_hundred_viewers_across_twelve_workers_share_one_provider_read(readers, monkeypatch):
+    # Test healthy cross-worker coalescing independently of the production
+    # Redis I/O deadline; timeout-driven local fallback is exercised separately.
+    async def healthy_redis(operation):
+        return await operation()
+
+    for reader in readers:
+        monkeypatch.setattr(reader, "_redis", healthy_redis)
     calls = []
 
     def source(org, run, deadline, cancelled, continuation):
@@ -52,6 +59,57 @@ async def test_hundred_viewers_across_twelve_workers_share_one_provider_read(rea
     results[0]["run-1"].runs.clear()
     assert (await read(readers[0]))["run-1"] == execution()
     assert len(calls) == 1
+
+
+async def test_redis_io_timeout_coalesces_local_subscribers_without_publishing(readers, monkeypatch):
+    reader = readers[0]
+    joined, started = asyncio.Event(), asyncio.Event()
+    release = Event()
+    loop = asyncio.get_running_loop()
+    calls, arrivals, cancelled_redis = [], 0, 0
+
+    async def unavailable(*args):
+        nonlocal cancelled_redis
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled_redis += 1
+
+    client = AsyncMock(mget=AsyncMock(side_effect=unavailable))
+    reader.client = client
+    original = reader._shared
+
+    async def shared(*args):
+        nonlocal arrivals
+        arrivals += 1
+        if arrivals == 100:
+            joined.set()
+        return await original(*args)
+
+    def source(org, run, *args):
+        calls.append((org, run))
+        loop.call_soon_threadsafe(started.set)
+        release.wait()
+        return execution(run)
+
+    monkeypatch.setattr(reader, "_shared", shared)
+    monkeypatch.setattr(node_activity, "_read_bounded_execution", source)
+    tasks = [asyncio.create_task(read(reader, seconds=30)) for _ in range(100)]
+    try:
+        await asyncio.wait_for(asyncio.gather(joined.wait(), started.wait()), 10)
+        assert calls == [("org-a", "run-1")]
+        assert cancelled_redis > 0
+        release.set()
+        results = await asyncio.gather(*tasks)
+        assert all(result == {"run-1": execution()} for result in results)
+        assert calls == [("org-a", "run-1")]
+        client.set.assert_not_awaited()
+        client.eval.assert_not_awaited()
+    finally:
+        release.set()
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 async def test_scope_run_and_full_continuation_identity_isolate_observations(readers, monkeypatch):
