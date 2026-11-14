@@ -203,6 +203,7 @@ def test_original_attempt_requires_explicit_null_selectors_for_retry_guidance(fa
 
 def test_replan_uses_returned_immutable_successor_for_one_task(tmp_path):
     import json
+
     plan = {"expected_predecessor_task_id": PREDECESSOR, "reason": "Include sender scope", "repository_alias": "expanded"}
     source = tmp_path / "replan.json"
     source.write_text(json.dumps(plan))

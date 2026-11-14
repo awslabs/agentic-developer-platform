@@ -202,9 +202,15 @@ async def test_initial_state_preserves_inheritance_and_rejects_changed_scan_poli
     )
     plan = {"source_ref": candidate, "binding_id": "native-binding", "idempotency_key": "plan"}
     if expanded:
-        plan.update(rescan_coverage={"source_ref": original, "original_exclusions": admission["exclusions"],
-                                    "required_paths": ["libs/main.py", "modules/receiver.py"], "exclusions": ["docs"]},
-                    scope_amendment_sha256="a" * 64)
+        plan.update(
+            rescan_coverage={
+                "source_ref": original,
+                "original_exclusions": admission["exclusions"],
+                "required_paths": ["libs/main.py", "modules/receiver.py"],
+                "exclusions": ["docs"],
+            },
+            scope_amendment_sha256="a" * 64,
+        )
     if changed_policy:
         with pytest.raises(HTTPException) as failure:
             await flow.initial_state(backend, "product", "project", run, plan)

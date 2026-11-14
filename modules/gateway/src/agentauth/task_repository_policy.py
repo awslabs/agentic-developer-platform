@@ -186,8 +186,7 @@ def freeze_repository(inputs, policy):
     if selector not in allowed:
         raise TaskRepositoryPolicyError("repository is not authorized")
     frozen = {"alias": selector, "binding": allowed[selector]}
-    if ("expected_repository_binding_sha256" in inputs
-            and inputs["expected_repository_binding_sha256"] != repository_digest(frozen)):
+    if "expected_repository_binding_sha256" in inputs and inputs["expected_repository_binding_sha256"] != repository_digest(frozen):
         raise TaskRepositoryPolicyError("repository policy changed since preparation")
     return frozen
 
