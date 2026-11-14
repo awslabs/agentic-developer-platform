@@ -42,6 +42,11 @@ def parser():
     command(groups, "evidence-register", target="request_id")
     command(groups, "evidence-receipt", target="receipt_id")
     config = groups.add_parser("config").add_subparsers(dest="verb", required=True, parser_class=common.Parser)
+    budget = groups.add_parser("budget").add_subparsers(dest="verb", required=True, parser_class=common.Parser)
+    command(budget, "show")
+    command(budget, "set", input_file=True, match=True, none_match=True)
+    for leaf in budget.choices.values():
+        leaf.add_argument("--period", choices=("daily", "weekly", "monthly"), required=True)
     command(config, "select-provider", input_file=True)
     for name, opts in (("show", {}), ("history", {}), ("version", {"target": "revision"}),
                        ("update", {"input_file": True, "key": True, "match": True, "none_match": True}),
@@ -671,6 +676,12 @@ def execute(args, client):
     method, body = "GET", None
     if args.category == "options":
         path += "/configuration/options"
+    elif args.category == "budget":
+        if args.service != "transform":
+            raise common.CliError("Native service budgets currently require --service transform.", "usage_error", 2)
+        path += "/budget/" + args.period
+        if args.verb == "set":
+            method, body = "PUT", input_json(args.input)
     elif args.category == "evidence-register":
         if args.service != "security":
             raise common.CliError("Evidence registration requires --service security.", "usage_error", 2)

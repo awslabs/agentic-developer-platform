@@ -58,6 +58,25 @@ def call(client, *parts):
     return service.execute(service.parser().parse_args([*parts, *SCOPE]), client)
 
 
+def test_native_budget_cli_preserves_exact_scope_and_precondition(tmp_path):
+    client = Client()
+    call(client, "budget", "show", "--period", "daily")
+    assert client.calls[-1][:2] == ("GET", BASE + "/budget/daily")
+    body = {"budget_amount_usd": "50", "reason": "Set Transform allowance"}
+    filename = tmp_path / "native-budget.json"
+    filename.write_text(json.dumps(body))
+    call(client, "budget", "set", "--period", "daily", "--input", str(filename), "--if-none-match")
+    assert client.calls[-1] == ("PUT", BASE + "/budget/daily", body, {"extra_headers": {"If-None-Match": "*"}})
+    call(client, "budget", "set", "--period", "daily", "--input", str(filename), "--if-match", '"revision-one"')
+    assert client.calls[-1][3]["extra_headers"] == {"If-Match": '"revision-one"'}
+    with pytest.raises(service.common.CliError):
+        call(client, "budget", "set", "--period", "daily", "--input", str(filename))
+    for other in ("finops", "well_architected", "devops", "security"):
+        args = service.parser().parse_args(["budget", "show", "--period", "daily", "--product", "p", "--project", "q", "--service", other])
+        with pytest.raises(service.common.CliError):
+            service.execute(args, client)
+
+
 def test_transform_cli_scoped_admission_is_accepted_not_verified(tmp_path):
     client = Client()
     source = tmp_path / "run.json"

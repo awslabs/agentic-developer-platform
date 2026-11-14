@@ -600,8 +600,9 @@ The operator route does not broaden role trust or provider permissions.
 The POST requires the configuration `If-Match` and an original `Idempotency-Key`.
 Its body is `configuration_revision`, exact `source_ref`, `agent_minutes` (1–2),
 `deadline_seconds` (120–240, greater than the minute allowance), and `max_cost`
-(positive and at most 10). These cannot exceed Product limits. The shared hard
-budget lock also reserves this candidate allowance. The original absolute
+(positive and at most 10). These cannot exceed Product limits. The
+[Transform native budget](native-budget.md) lock reserves this candidate
+allowance alongside normal Transform admissions. The original absolute
 deadline, owner grant, source, configuration, definition, images, node and request
 are retained before publication. Only one unresolved native candidate may exist
 for a configuration. Repeating the same key returns it; another key cannot

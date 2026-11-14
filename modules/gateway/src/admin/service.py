@@ -2272,6 +2272,7 @@ class AdminService:
         query = select(BudgetConfig).where(
             BudgetConfig.org_id == org_id,
             BudgetConfig.period_type.in_(CALENDAR_PERIOD_TYPES),
+            BudgetConfig.entity_type != "native_service",
         )
         count_query = (
             select(func.count())
@@ -2279,6 +2280,7 @@ class AdminService:
             .where(
                 BudgetConfig.org_id == org_id,
                 BudgetConfig.period_type.in_(CALENDAR_PERIOD_TYPES),
+                BudgetConfig.entity_type != "native_service",
             )
         )
 
