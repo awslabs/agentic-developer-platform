@@ -87,17 +87,27 @@ def clock(monkeypatch):
 
 
 CONTINUATION = {
-    "schema": "continuum-continuation/v1", "mode": "server", "operation_id": "00000000-0000-5000-8000-000000000001",
-    "state": "waiting", "stage": "waiting_scan", "reason_code": None,
-    "updated_at": "2030-01-01T00:00:00Z", "expires_at": "2030-01-02T00:00:00Z", "retry_at": "2030-01-01T00:00:15Z",
+    "schema": "continuum-continuation/v1",
+    "mode": "server",
+    "operation_id": "00000000-0000-5000-8000-000000000001",
+    "state": "waiting",
+    "stage": "waiting_scan",
+    "reason_code": None,
+    "updated_at": "2030-01-01T00:00:00Z",
+    "expires_at": "2030-01-02T00:00:00Z",
+    "retry_at": "2030-01-01T00:00:15Z",
 }
 
 
 @pytest.mark.parametrize("verb", ["wait", "resume"])
 def test_server_continuation_observation_never_drives_scan_or_merge(clock, verb):
     pending = {**VALIDATED, "delivery_mode": "auto_merge", "continuation": CONTINUATION}
-    done = {**VERIFIED, "delivery_mode": "auto_merge", "merge": {"state": "merged", "merge_commit": "c" * 40},
-            "continuation": {**CONTINUATION, "state": "complete", "stage": "complete", "retry_at": None}}
+    done = {
+        **VERIFIED,
+        "delivery_mode": "auto_merge",
+        "merge": {"state": "merged", "merge_commit": "c" * 40},
+        "continuation": {**CONTINUATION, "state": "complete", "stage": "complete", "retry_at": None},
+    }
     client = Client([pending, done])
     assert run(client, verb, "--wait-seconds", "20")["status"] == "ok"
     assert client.calls and all(method == "GET" for method, _, _, _ in client.calls)
@@ -122,8 +132,12 @@ def test_stopped_server_continuation_does_not_rearm_on_resume(clock, state, expe
 
 
 def test_new_task_handoff_leaves_selected_scan_to_server(clock):
-    client = Client([{**VALIDATED, "continuation": CONTINUATION}, {**VERIFIED, "continuation": {
-        **CONTINUATION, "state": "complete", "stage": "complete", "retry_at": None}}])
+    client = Client(
+        [
+            {**VALIDATED, "continuation": CONTINUATION},
+            {**VERIFIED, "continuation": {**CONTINUATION, "state": "complete", "stage": "complete", "retry_at": None}},
+        ]
+    )
     request = client.request
 
     def server(method, path, body=None, **kw):
