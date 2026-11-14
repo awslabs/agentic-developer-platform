@@ -9,6 +9,21 @@ import httpx
 
 from src.gitlab.config import host
 
+# Who may create a repository inside a Product group (#9970).
+#
+# "developer" is the lowest level that lets an ordinary Product team member create one.
+# Team roles map to Developer (`member`) or Maintainer (`lead`) in src/gitlab/homes.py, so
+# while this said "maintainer" every ordinary member was refused by GitLab, and raising
+# people to Maintainer to work around it would also hand them protected branches, project
+# settings, webhooks, CI variables and runners -- the controls the AIDLC gates rest on.
+#
+# This is deliberately NOT applied to the descendant lockdown in `descendants()`: that path
+# strips every membership from legacy subgroups, so the stricter value belongs there.
+#
+# It is re-asserted on every reconcile, so existing groups converge without a migration and
+# an edit made in the GitLab UI does not persist.
+PROJECT_CREATION_LEVEL = "developer"
+
 
 class ProvisioningError(Exception):
     """Safe operator error code; never include provider bodies or credentials."""
@@ -93,7 +108,7 @@ class GitlabAdmin:
                         "visibility": "private",
                         "parent_id": parent_id[0] if parent_id else None,
                         "subgroup_creation_level": "owner",
-                        "project_creation_level": "maintainer",
+                        "project_creation_level": PROJECT_CREATION_LEVEL,
                         "share_with_group_lock": True,
                     },
                 )
@@ -115,7 +130,7 @@ class GitlabAdmin:
                 "visibility": "private",
                 "share_with_group_lock": True,
                 "subgroup_creation_level": "owner",
-                "project_creation_level": "maintainer",
+                "project_creation_level": PROJECT_CREATION_LEVEL,
             },
         )
         for shared in group.get("shared_with_groups", []):

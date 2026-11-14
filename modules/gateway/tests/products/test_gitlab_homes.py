@@ -166,6 +166,37 @@ async def test_retry_preserves_group_identity_and_launch_is_product_bound(home_s
     assert launch.headers["cache-control"] == "no-store"
 
 
+async def test_product_members_may_create_repositories_without_becoming_maintainers(home_setup, db_session):
+    """A Product team member can create a repository in their own Product space (#9970).
+
+    Team roles map to Developer or Maintainer, so a group pinned to
+    ``project_creation_level: "maintainer"`` refuses every ordinary member. The fix is this
+    group setting, not the role: raising members to Maintainer would also hand them
+    protected branches, project settings, webhooks, CI variables and runners.
+
+    Asserted on the group as it ends up, because the value is written at creation and
+    re-asserted on every reconcile; nothing covered it before, which is how it stayed wrong.
+    """
+    product, fixture, admin = home_setup
+    home = await reconcile_product(db_session, admin, product, URL)
+    await db_session.commit()
+
+    group = fixture.groups[home.group_id]
+    assert group["project_creation_level"] == "developer"
+    # The member keeps Developer: the grant is repository creation and nothing more.
+    assert fixture.acl[home.group_id] == {1: 50, 10: 30}
+    # Unchanged by this: no member-made subgroups, no sharing out, still private.
+    assert group["subgroup_creation_level"] == "owner"
+    assert group["share_with_group_lock"] is True
+    assert group["visibility"] == "private"
+
+    # A GitLab-side edit must not persist, or the group drifts back to refusing members.
+    group["project_creation_level"] = "maintainer"
+    await reconcile_product(db_session, admin, product, URL)
+    await db_session.commit()
+    assert fixture.groups[home.group_id]["project_creation_level"] == "developer"
+
+
 async def test_removal_denies_new_launch_and_revokes_native_access(home_setup, test_client, db_session, source_member):
     product, fixture, admin = home_setup
     home = await reconcile_product(db_session, admin, product, URL)
