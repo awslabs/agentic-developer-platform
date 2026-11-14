@@ -127,7 +127,7 @@ stops unattempted automatic merges.
 
 In Product → Security settings, **Run a Continuum verification rescan after each
 repair** is a saved checkbox, off by default. It adds one paid scan of the validated
-PR revision using the same complete source scope as the original scan. It uses the
+PR revision using the saved, approved source scope for that repair. It uses the
 normal Continuum scan-and-patch pipeline, not a dedicated validation API. Save the
 setting before starting a repair. The setting is stored as
 `continuum_auto_rescan` on the Product's Security configuration, separately from
@@ -142,12 +142,28 @@ can confirm checks passed and expose the actual PR link.
 With rescan off and PR delivery selected, the repair ends at **Pull request ready;
 security verification pending** (`pr_ready_unverified`, `fixed: false`). No source update, provider
 readiness check or additional scan is requested. Original findings remain recorded.
-With rescan on, after repository checks pass, ADP updates the Security source to
-the published PR commit and prepares one verification scan using existing limits.
+With rescan on, after repository checks pass, ADP scans the exact published PR
+commit using existing limits. New verification workflows leave the Product's
+repository binding and Security source configuration unchanged. The scan's
+authorization is bound to the retained repair, validated publication and approved
+source scope. A previously started workflow retains its saved source-transition
+behavior when resumed.
 The screen shows provider readiness and scan progress separately from Task events.
-Keep the page open to follow the workflow; after returning, choose **Continue
-repair** or **Continue repair and verification** to resume the saved request.
-**Refresh repair status** only reads progress.
+New authenticated Task handoffs save a server continuation in the same transaction
+as the Task binding. The gateway recovers it after a restart and advances the
+selected optional scan and merge even after the page or CLI closes. GET status
+returns the saved stage, current stop reason, next observation time and original
+24-hour continuation deadline. The UI and CLI follow this status through reads;
+they do not drive a server-owned workflow. **Refresh repair status** only reads
+progress. Existing manual repairs remain manual until an explicit Task handoff.
+
+Continuation retains the owner's identity and exact repair choices, never a login
+token or administrator bypass. Every effect rechecks current Product/source
+ownership, execution consent, native readiness, budget and the worker lease.
+Repeated handoffs do not renew deadlines or restart stopped work. Unknown scan or
+merge effects retain their original identities for reconciliation; a retry cannot
+submit replacements. Expiry stops new effects and automatic observations without
+declaring an unresolved provider operation successful or cancelled.
 
 With automatic merge selected, ADP proceeds after the selected validation: repository
 checks alone when rescan is off, or a complete clean scan of the published revision
@@ -168,8 +184,12 @@ Before the verification scan, ADP checks that the saved AWS readiness still
 applies. If it has expired, the workflow performs one ordinary provider check
 and shows its progress. The check preserves the selected account, role, Region,
 native space, Continuum integration and existing threat model. It does not change
-execution limits. Repository revision changes are serialized with execution
-grants; conflicting work or changed ownership stops the workflow.
+execution limits. Verification still requires current ownership, the original
+Product binding and configuration, and ordinary execution consent. Existing
+source pin guards remain in force, and unresolved native Continuum work stops
+another scan until its outcome is reconciled.
+Unresolved work from another Security capability also prevents retiring any
+execution consent it shares with the completed scan.
 
 The CLI uses the same saved settings and workflow:
 
@@ -231,6 +251,50 @@ reconciled through their retained receipts. A stopped Task alone is insufficient
 proof that a new attempt is safe; the UI and API report the outstanding native
 condition.
 
+A repair that needs additional source files uses the explicit `replan` operation.
+It requires the same native termination and cleanup proof as retry. Enroll a
+repository alias at the original scanned commit, with bounded path prefixes and
+approved detached checks for every retained and additional acceptance criterion.
+Then prepare an amendment file:
+
+```json
+{
+  "expected_predecessor_task_id": "tsk_00000000-0000-4000-8000-000000000000",
+  "reason": "Include the sender in the repair and verification scope.",
+  "repository_alias": "expanded-repair",
+  "supplemental_paths": ["src/sender.py"],
+  "additional_acceptance_criteria": ["Sender and receiver regressions pass."],
+  "additional_review_constraints": ["Preserve the original retry protocol."],
+  "rescan_exclusions": ["docs"]
+}
+```
+
+```bash
+adp service remediation replan \
+  --product example-product --project example-project \
+  --result-id example-result --artifact-id example-patch \
+  --input replan.json --idempotency-key example-repair-replan-0001
+```
+
+The CLI prepares the successor, uploads its evidence and board, and submits the
+ordinary Task. The API `POST .../continuum-patches/{artifact_id}/replan` only
+prepares it. Both preserve the root, all predecessor receipts, original finding
+and patch bytes, source mapping, owner constraints, acceptance criteria and
+delivery preferences. Additional constraints are separate from the original
+finding context. The alias, current repository policy digest, union of required
+files, verification exclusions and rationale are sealed in the new attempt.
+Submission rejects a changed repository policy. Existing Task callers without
+this optional digest precondition retain their normal admission behavior.
+
+`rescan_exclusions` is the complete desired exclusion list. It must retain every
+original manifest file and every supplemental file, and must not exclude any
+part of the enrolled repair scope. A later full snapshot may include additional
+files, but cannot verify the repair while omitting a required file. Verification
+still uses the original single-scan identity and allowance. Ordinary retry after
+a replan retains its expanded scope. Replanning again can add requirements, but
+cannot remove earlier required files or acceptance checks. A replan cannot
+replace publication, scan or merge work that already has effects or intent.
+
 Deployments enable native cleanup verification by setting
 `task_api_runtime_bindings.validation_table_name` in Gateway Terraform to the
 installed validation service's DynamoDB table name. This adds only Task-partition
@@ -256,7 +320,8 @@ remains detached unless `--wait-seconds` is supplied. Verification input accepts
 `task_id`, `candidate_run_id`, or `candidate_result_id`; normal users do not copy
 these identifiers. The result ID always identifies the original finding's result.
 
-ADP verifies the same repository, account, Region, integration and exclusions,
+ADP verifies the same repository, account, Region and integration, and the original
+exclusions or the explicit sealed replan exclusions,
 complete source coverage, a distinct native scan, the exact validated commit and
 zero findings before reporting **Fix verified by a complete scan**. A failed,
 partial or unknown scan cannot close the remediation receipt or authorize a
@@ -307,3 +372,5 @@ does not weaken the requirement for a completely clean verification scan.
 
 AWS reference: [Continuum for code vulnerabilities general availability](https://aws.amazon.com/blogs/aws/aws-continuum-for-code-vulnerabilities-is-now-generally-available/).
 Initial scan behavior: [Triggering a scan](https://docs.aws.amazon.com/continuum/latest/userguide/cv-triggering-scan.html).
+
+A scope replan may seal up to 512 exact repository-prefix exclusions across the configuration, snapshot, admission and manifest contracts. This permits a narrow union of original and supplemental files in a large repository without expanding the scan to unrelated source. Existing file-count, content-byte and archive-byte bounds still apply.

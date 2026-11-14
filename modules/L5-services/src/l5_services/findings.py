@@ -124,7 +124,8 @@ class ResultStore:
                  transform_artifact_store=None, artifact_authority=None, service_id=None,
                  wa_source_authority=None, wa_context_client=None, wa_insights_client=None,
                  finops_answer_reader=None, contribution_authority=None, task_authority=None, wa_reuse_authority=None, security_remediation_task=None,
-                 security_remediation_defaults=None, security_remediation_run=None, security_remediation_recovery=None):
+                 security_remediation_defaults=None, security_remediation_run=None, security_remediation_recovery=None,
+                 security_remediation_handoff=None, security_remediation_continuation=None, security_remediation_replan_policy=None):
         self.session = session
         self.runs = {run.run_id: run for run in runs}
         self.actor_id = actor_id
@@ -140,8 +141,11 @@ class ResultStore:
         self.task_authority = task_authority
         self.security_remediation_task = security_remediation_task
         self.security_remediation_recovery = security_remediation_recovery
+        self.security_remediation_replan_policy = security_remediation_replan_policy
         self.security_remediation_defaults = security_remediation_defaults
         self.security_remediation_run = security_remediation_run
+        self.security_remediation_handoff = security_remediation_handoff
+        self.security_remediation_continuation = security_remediation_continuation
         self.wa_reuse_authority = wa_reuse_authority
 
     async def _authorize_contribution(self, run, publication):

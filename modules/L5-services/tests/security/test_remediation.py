@@ -282,6 +282,47 @@ async def test_published_validated_revision_then_fresh_clean_rescan(store):
     assert 'fixed' not in store.results['original']['continuum']
 
 
+@pytest.mark.parametrize("path", ["result", "run"])
+@pytest.mark.parametrize("change", [None, "missing", "selector", "consent"])
+async def test_detached_candidate_requires_exact_consent_by_result_or_run(store, path, change):
+    from l5_services.models.security_remediation import SecurityRemediation
+
+    await prepared(store)
+    await remediation.inspect(store, "original", "patch", task_id=TASK)
+    row = await store.session.get(SecurityRemediation, ("tenant", "original", "patch"))
+    verification = {
+        "selector": {"result_id": "original", "artifact_id": "patch", "plan_sha256": "a" * 64},
+        "plan": {"source_ref": deepcopy(store.runs["candidate"].input["sources"][0])},
+    }
+    row.receipt = {**row.receipt, "rescan_workflow": {"mode": "detached_candidate_v1", "initial": {"continuum_verification": verification}}}
+    await store.session.commit()
+    candidate = store.runs["candidate"]
+    if change != "missing":
+        candidate.input["continuum_verification"] = deepcopy(verification["selector"])
+        candidate.admission["continuum_verification"] = deepcopy(verification)
+    if change == "selector":
+        candidate.input["continuum_verification"]["plan_sha256"] = "b" * 64
+    elif change == "consent":
+        candidate.admission["continuum_verification"]["plan"]["source_ref"]["record_revision"] = "c" * 40
+    if path == "result":
+
+        async def check():
+            return await remediation.inspect(store, "original", "patch", candidate_result_id="candidate")
+    else:
+
+        async def check():
+            return await remediation.candidate_run_readback(store, store.runs["original"], row.receipt, "candidate")
+
+    if change is not None:
+        with pytest.raises(HTTPException) as error:
+            await check()
+        assert error.value.detail["code"] == "remediation_rescan_scope_mismatch"
+        assert row.receipt["fixed"] is False
+    else:
+        result = await check()
+        assert result["fixed"] is True if path == "result" else result.run_id == "candidate"
+
+
 @pytest.mark.parametrize('changed',['commit','scope','owner','service','provider','coverage','state','native','exclusions','selection'])
 async def test_rescan_cannot_close_different_or_incomplete_scan(store, changed):
     await prepared(store)

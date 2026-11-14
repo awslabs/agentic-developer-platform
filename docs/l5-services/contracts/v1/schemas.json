@@ -1996,7 +1996,7 @@
             "minLength": 1,
             "maxLength": 1024
           },
-          "maxItems": 100
+          "maxItems": 512
         },
         "overrides": {
           "type": "array",
@@ -3556,6 +3556,9 @@
         },
         "devops_input": {
           "$ref": "#/$defs/DevopsRunOptions"
+        },
+        "continuum_verification": {
+          "$ref": "#/$defs/ContinuumVerification"
         }
       },
       "required": [
@@ -3813,6 +3816,23 @@
                   ]
                 }
               ]
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "continuum_verification"
+            ]
+          },
+          "then": {
+            "properties": {
+              "service_id": {
+                "const": "security"
+              },
+              "capability": {
+                "const": "vulnerability_remediation"
+              }
             }
           }
         }
@@ -4078,7 +4098,7 @@
             "minLength": 1,
             "maxLength": 1024
           },
-          "maxItems": 100
+          "maxItems": 512
         },
         "max_bytes": {
           "type": "integer",
@@ -4132,7 +4152,7 @@
             "minLength": 1,
             "maxLength": 1024
           },
-          "maxItems": 100
+          "maxItems": 512
         },
         "expires_at": {
           "$ref": "#/$defs/Instant"
@@ -4170,7 +4190,7 @@
             "minLength": 1,
             "maxLength": 1024
           },
-          "maxItems": 100
+          "maxItems": 512
         }
       },
       "required": [
@@ -4264,7 +4284,7 @@
             "minLength": 1,
             "maxLength": 1024
           },
-          "maxItems": 100
+          "maxItems": 512
         },
         "materializer_revision": {
           "$ref": "#/$defs/Revision"
@@ -7830,7 +7850,7 @@
             "minLength": 1,
             "maxLength": 1024
           },
-          "maxItems": 100
+          "maxItems": 512
         },
         "overrides": {
           "type": "array",
@@ -8259,7 +8279,7 @@
             "minLength": 1,
             "maxLength": 1024
           },
-          "maxItems": 100
+          "maxItems": 512
         },
         "monitoring_policy": {
           "$ref": "#/$defs/EffectiveMonitoringPolicy"
@@ -8426,7 +8446,7 @@
             "minLength": 1,
             "maxLength": 1024
           },
-          "maxItems": 100
+          "maxItems": 512
         },
         "native_space_ref": {
           "$ref": "#/$defs/RecordRef"
@@ -8461,6 +8481,9 @@
         },
         "continuum": {
           "$ref": "#/$defs/ContinuumSettings"
+        },
+        "continuum_verification": {
+          "$ref": "#/$defs/ContinuumVerificationSelection"
         }
       },
       "required": [
@@ -8537,6 +8560,23 @@
             "properties": {
               "limits": {
                 "$ref": "#/$defs/Limits"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "continuum_verification"
+            ]
+          },
+          "then": {
+            "required": [
+              "continuum"
+            ],
+            "properties": {
+              "service_id": {
+                "const": "security"
               }
             }
           }
@@ -9021,6 +9061,63 @@
         "validation_status"
       ]
     },
+    "ContinuumRemediationScopeCoverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "source_ref": {
+          "$ref": "#/$defs/RepositorySourceRef"
+        },
+        "original_paths": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "maxItems": 1000,
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "original_exclusions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "maxItems": 512
+        },
+        "required_paths": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "maxItems": 1000,
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "exclusions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "maxItems": 512,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "source_ref",
+        "original_paths",
+        "original_exclusions",
+        "required_paths",
+        "exclusions"
+      ]
+    },
     "ContinuumRemediationRescanPlan": {
       "type": "object",
       "additionalProperties": false,
@@ -9061,6 +9158,12 @@
         },
         "publication": {
           "$ref": "#/$defs/ContinuumRemediationPublication"
+        },
+        "rescan_coverage": {
+          "$ref": "#/$defs/ContinuumRemediationScopeCoverage"
+        },
+        "scope_amendment_sha256": {
+          "$ref": "#/$defs/Hash"
         }
       },
       "required": [
@@ -9075,6 +9178,100 @@
         "idempotency_key",
         "max_scans",
         "publication"
+      ],
+      "dependentRequired": {
+        "rescan_coverage": [
+          "scope_amendment_sha256"
+        ],
+        "scope_amendment_sha256": [
+          "rescan_coverage"
+        ]
+      }
+    },
+    "ContinuumVerification": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "result_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 36
+        },
+        "artifact_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "attempt_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "plan_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "required": [
+        "result_id",
+        "artifact_id",
+        "plan_sha256"
+      ]
+    },
+    "ContinuumVerificationSelection": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schema_version": {
+          "const": "1.0"
+        },
+        "selector": {
+          "$ref": "#/$defs/ContinuumVerification"
+        },
+        "plan": {
+          "$ref": "#/$defs/ContinuumRemediationRescanPlan"
+        },
+        "original_source_ref": {
+          "$ref": "#/$defs/RepositorySourceRef"
+        },
+        "source_binding_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "source_binding_generation": {
+          "$ref": "#/$defs/Version"
+        },
+        "configuration_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "configuration_revision": {
+          "$ref": "#/$defs/Version"
+        },
+        "configuration_hash": {
+          "$ref": "#/$defs/Hash"
+        },
+        "exclusions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "maxItems": 512
+        }
+      },
+      "required": [
+        "schema_version",
+        "selector",
+        "plan",
+        "original_source_ref",
+        "source_binding_id",
+        "source_binding_generation",
+        "configuration_id",
+        "configuration_revision",
+        "configuration_hash",
+        "exclusions"
       ]
     },
     "ContinuumRemediationAdvanceInput": {
@@ -9267,6 +9464,80 @@
         "reason"
       ]
     },
+    "ContinuumRemediationReplanInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "expected_predecessor_task_id": {
+          "type": "string",
+          "pattern": "^tsk_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000,
+          "pattern": "\\S"
+        },
+        "repository_alias": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+        },
+        "supplemental_paths": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512,
+            "pattern": "^(?!.*(?:^|/)(?:\\.{1,2}|\\.[gG][iI][tT])(?:/|$))[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*$"
+          },
+          "maxItems": 1000,
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "additional_acceptance_criteria": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000,
+            "pattern": "\\S"
+          },
+          "maxItems": 10,
+          "uniqueItems": true
+        },
+        "additional_review_constraints": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000,
+            "pattern": "\\S"
+          },
+          "maxItems": 20,
+          "uniqueItems": true
+        },
+        "rescan_exclusions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512,
+            "pattern": "^(?!.*(?:^|/)(?:\\.{1,2}|\\.[gG][iI][tT])(?:/|$))[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*$"
+          },
+          "maxItems": 512,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "expected_predecessor_task_id",
+        "reason",
+        "repository_alias",
+        "supplemental_paths",
+        "additional_acceptance_criteria",
+        "additional_review_constraints",
+        "rescan_exclusions"
+      ]
+    },
     "ContinuumRetryBlocker": {
       "type": "object",
       "additionalProperties": false,
@@ -9455,10 +9726,83 @@
         }
       ]
     },
+    "ContinuumRemediationContinuation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schema": {
+          "const": "continuum-continuation/v1"
+        },
+        "mode": {
+          "const": "server"
+        },
+        "operation_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "queued",
+            "running",
+            "waiting",
+            "unknown",
+            "blocked",
+            "complete"
+          ]
+        },
+        "stage": {
+          "type": "string",
+          "enum": [
+            "waiting_task",
+            "waiting_validation",
+            "waiting_scan",
+            "waiting_merge",
+            "complete"
+          ]
+        },
+        "reason_code": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 255
+        },
+        "updated_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "expires_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "retry_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "schema",
+        "mode",
+        "operation_id",
+        "state",
+        "stage",
+        "reason_code",
+        "updated_at",
+        "expires_at",
+        "retry_at"
+      ]
+    },
     "ContinuumRemediationReceipt": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "continuation": {
+          "$ref": "#/$defs/ContinuumRemediationContinuation"
+        },
         "state": {
           "type": "string",
           "enum": [
@@ -9584,6 +9928,16 @@
         },
         "rescan_readiness": {
           "$ref": "#/$defs/ContinuumRemediationReadiness"
+        },
+        "attempt_kind": {
+          "type": "string",
+          "enum": [
+            "retry",
+            "replan"
+          ]
+        },
+        "scope_amendment_sha256": {
+          "$ref": "#/$defs/Hash"
         },
         "attempt_id": {
           "type": [

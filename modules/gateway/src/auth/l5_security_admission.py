@@ -39,6 +39,13 @@ async def require_current_security_admission(db, run):
     if run.service_id != "security":
         raise ValueError("Security admission fence requires a Security run")
     scope = (run.admission or {}).get("scope") or {}
+    if run.input.get("continuum_verification") is not None:
+        from src.auth import l5_continuum_scope as continuum
+
+        try:
+            await continuum.lock_receipt(db, tenant_id=run.tenant_id, owner_id=scope.get("owner_id"), ref=run.input[continuum.CONSENT])
+        except HTTPException:
+            raise _denied() from None
     # Match repository repin and owner authorization lock order. In particular,
     # this callback must run BEFORE L5's Configuration admission lock.
     product = await db.get(Product, (run.tenant_id, run.product_id), with_for_update=True, populate_existing=True)
@@ -147,6 +154,10 @@ async def require_current_security_admission(db, run):
         if parent is None or _aware(parent.expires_at) < deadline:
             raise _denied()
     if not await current_l5_parent(db, grant):
+        raise _denied()
+    from src.auth import l5_continuum_scope as continuum
+
+    if not continuum.matches_run(grant, run):
         raise _denied()
     visible = await service_visible_bindings(db, grant)
     if any(not any(source_ref_authorized(grant, binding, source) for binding in visible) for source in sources):

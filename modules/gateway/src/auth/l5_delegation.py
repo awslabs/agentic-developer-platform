@@ -42,6 +42,7 @@ async def issue_l5_work_delegation(
     previous_id=None,
     *,
     source_occurrence=None,
+    continuum_occurrence=None,
 ):
     from src.auth.l5_devops_report_scope import is_report_recovery
 
@@ -82,10 +83,20 @@ async def issue_l5_work_delegation(
         raise denied
     execution_scope = deepcopy(template.execution_scope)
     source_authority = template
-    if source_occurrence is not None:
-        if not isinstance(execution_scope, dict) or OCCURRENCE in execution_scope:
+    if source_occurrence is not None or continuum_occurrence is not None:
+        from src.auth import l5_continuum_scope as continuum
+
+        if (
+            not isinstance(execution_scope, dict)
+            or OCCURRENCE in execution_scope
+            or continuum.OCCURRENCE in execution_scope
+            or source_occurrence is not None
+            and continuum_occurrence is not None
+        ):
             raise denied
-        execution_scope[OCCURRENCE] = deepcopy(source_occurrence)
+        occurrence_key = continuum.OCCURRENCE if continuum_occurrence is not None else OCCURRENCE
+        selected_occurrence = continuum_occurrence if continuum_occurrence is not None else source_occurrence
+        execution_scope[occurrence_key] = deepcopy(selected_occurrence)
         source_authority = SimpleNamespace(
             **{
                 field: getattr(template, field)
@@ -99,15 +110,18 @@ async def issue_l5_work_delegation(
                     "binding_generation",
                     "visibility",
                     "operations",
-                    "capabilities",
                     "installation_id",
                 )
             },
             parent_delegation_id=template.id,
+            capabilities=[capability],
             execution_scope=execution_scope,
             sources=[session_ref, *sources],
         )
-        if not await current_occurrence(db, source_authority) or source_occurrence.get("idempotency_key") != idempotency_key:
+        current_source = (
+            await continuum.current(db, source_authority) if continuum_occurrence is not None else await current_occurrence(db, source_authority)
+        )
+        if not current_source or selected_occurrence.get("idempotency_key") != idempotency_key:
             raise denied
     visible = await service_visible_bindings(db, source_authority)
     if any(not any(source_ref_authorized(source_authority, item, source) for item in visible) for source in sources):

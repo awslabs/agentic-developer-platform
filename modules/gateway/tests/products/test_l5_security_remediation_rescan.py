@@ -153,8 +153,9 @@ async def test_journal_denies_another_owner(journal_backend):
     assert failure.value.status_code == 404
 
 
+@pytest.mark.parametrize("expanded", [False, True])
 @pytest.mark.parametrize("changed_policy", [None, "limits", "exclusions", "continuum", "connection_ref", "classification", "deadline"])
-async def test_initial_state_preserves_inheritance_and_rejects_changed_scan_policy(journal_backend, selection, monkeypatch, changed_policy):
+async def test_initial_state_preserves_inheritance_and_rejects_changed_scan_policy(journal_backend, selection, monkeypatch, changed_policy, expanded):
     from src.auth import l5_owner_delegation
     from src.products import routes
     from src.products.models import ProductSourceBinding
@@ -200,12 +201,25 @@ async def test_initial_state_preserves_inheritance_and_rejects_changed_scan_poli
         routes, "scoped_product", AsyncMock(return_value=(None, SimpleNamespace(revision=10), SimpleNamespace(configuration=project)))
     )
     plan = {"source_ref": candidate, "binding_id": "native-binding", "idempotency_key": "plan"}
+    if expanded:
+        plan.update(
+            rescan_coverage={
+                "source_ref": original,
+                "original_exclusions": admission["exclusions"],
+                "required_paths": ["libs/main.py", "modules/receiver.py"],
+                "exclusions": ["docs"],
+            },
+            scope_amendment_sha256="a" * 64,
+        )
     if changed_policy:
         with pytest.raises(HTTPException) as failure:
             await flow.initial_state(backend, "product", "project", run, plan)
         assert failure.value.detail["code"] == ("remediation_deadline_too_long" if changed_policy == "deadline" else "remediation_policy_changed")
         return
     saved = await flow.initial_state(backend, "product", "project", run, plan)
+    if expanded:
+        assert saved["choices"]["exclusions"] == ["docs"]
+        assert saved["desired_settings"]["exclusions"] == ["docs"]
     assert saved["source_binding_id"] == "source-binding"
     assert saved["desired_settings"]["purpose"] == settings["purpose"]
     assert "purpose" not in saved["choices"]
@@ -245,6 +259,9 @@ async def test_interrupted_workflow_recovers_same_effects_and_one_scan(journal_b
     from src.products import repository_pin, routes
 
     backend, row = journal_backend
+    # Retained pre-detached workflows keep their original effect journal/mode.
+    row.receipt = {**row.receipt, "rescan_workflow": {"schema_version": "1.0"}}
+    await backend.db.commit()
     original, candidate, settings, project = selection
     choices, changed = flow.transition(settings, project, original, candidate, "native-binding")
     plan = {"idempotency_key": "one-paid-scan", "source_ref": candidate, "binding_id": "native-binding"}

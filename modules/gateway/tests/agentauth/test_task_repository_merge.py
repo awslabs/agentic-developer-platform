@@ -84,7 +84,7 @@ async def harness(monkeypatch):
         base_url="https://api.github.com", headers={"Authorization": "Bearer scoped-test-token"}, transport=httpx.MockTransport(respond)
     ) as client:
 
-        async def advance():
+        async def advance(*, effect_fence=None):
             return await merge.advance(
                 db=None,
                 tenant="tenant",
@@ -96,6 +96,7 @@ async def harness(monkeypatch):
                 claim=claim,
                 record=record,
                 provider_client=client,
+                effect_fence=effect_fence,
             )
 
         yield SimpleNamespace(
@@ -131,6 +132,20 @@ async def test_timeout_reconciles_provider_success_without_a_second_write(harnes
     assert (await h.advance())["state"] == "outcome_unknown"
     assert (await h.advance())["merge_commit"] == MERGED
     assert len(h.writes) == 1
+
+
+async def test_revoked_worker_lease_after_durable_claim_prevents_transport(harness):
+    h = harness
+
+    async def fence():
+        assert h.journal["attempted"], "The effect fence must follow the committed claim"
+        raise HTTPException(409, detail={"code": "remediation_continuation_lease_changed"})
+
+    result = await h.advance(effect_fence=fence)
+    assert result["state"] == "outcome_unknown" and not h.writes
+    # The claim remains immutable even though this caller did not send. A
+    # recovering worker cannot infer no effect and submit a replacement merge.
+    assert (await h.advance())["state"] == "outcome_unknown" and not h.writes
 
 
 @pytest.mark.parametrize(

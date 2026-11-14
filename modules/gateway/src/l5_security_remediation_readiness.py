@@ -76,6 +76,24 @@ async def selected(backend, product_id, project_id, plan, journal):
     workflow = await journal.read()
     expected = workflow.get("configuration") or {}
     settings = version.settings
+    from src.auth import l5_continuum_scope as continuum
+
+    verification = (workflow.get("initial") or {}).get(continuum.CONSENT)
+    expected_source = verification["original_source_ref"] if workflow.get("mode") == continuum.MODE and verification else plan["source_ref"]
+    if workflow.get("mode") == continuum.MODE:
+        if (
+            not verification
+            or await continuum.resolve(
+                backend.db,
+                tenant_id=backend.actor.org_id,
+                product_id=product_id,
+                project_id=project_id,
+                owner_id=backend.actor.user_id,
+                ref=verification["selector"],
+            )
+            != verification
+        ):
+            raise conflict("remediation_readiness_scope_changed")
     if (
         backend.actor.account_type != "human"
         or configuration.owner_id != backend.actor.user_id
@@ -97,7 +115,7 @@ async def selected(backend, product_id, project_id, plan, journal):
         or binding.scope != view(configuration, version)["scope"]
         or settings.get("enabled") is not True
         or "vulnerability_remediation" not in settings.get("capabilities", [])
-        or (settings.get("source_refs") or []).count(plan["source_ref"]) != 1
+        or (settings.get("source_refs") or []).count(expected_source) != 1
         or settings.get("continuum") != (workflow.get("initial") or {}).get("desired_settings", {}).get("continuum")
     ):
         raise conflict("remediation_readiness_scope_changed")
@@ -233,7 +251,18 @@ async def ensure_ready(backend, product_id, project_id, plan, journal):
     if "readiness_delegation" not in workflow:
         request = workflow.get("readiness_delegation_input")
         if request is None:
-            preview = await delegation_scope(backend, product_id, project_id, "security", binding_id=plan["binding_id"], for_control=True)
+            from src.auth import l5_continuum_scope as continuum
+
+            verification = ((workflow.get("initial") or {}).get(continuum.CONSENT) or {}).get("selector")
+            preview = await delegation_scope(
+                backend,
+                product_id,
+                project_id,
+                "security",
+                binding_id=plan["binding_id"],
+                for_control=True,
+                **({continuum.CONSENT: verification} if verification is not None else {}),
+            )
             scope = preview["scope"]
             if (
                 scope["binding_generation"] != pin["next_generation"]
@@ -243,18 +272,27 @@ async def ensure_ready(backend, product_id, project_id, plan, journal):
             ):
                 raise conflict("remediation_readiness_scope_changed")
             lifetime = min(86400, max(3600, version.settings["limits"]["deadline_seconds"] + 300))
+            from src.l5_continuation_context import deadline
+
+            expires = datetime.now(UTC) + timedelta(seconds=lifetime)
+            if deadline() is not None:
+                expires = min(expires, deadline())
             request = await journal.once(
                 "readiness_delegation_input",
                 {
                     "scope_digest": preview["scope_digest"],
                     "binding_id": plan["binding_id"],
                     "for_control": True,
-                    "expires_at": (datetime.now(UTC) + timedelta(seconds=lifetime)).isoformat(),
+                    "expires_at": expires.isoformat(),
                     "if_match": f'"{scope["configuration_hash"]}"',
+                    **({continuum.CONSENT: verification} if verification is not None else {}),
                 },
             )
         try:
             require_consent_window(request, version.settings["limits"]["deadline_seconds"])
+            from src.l5_continuation_context import fence
+
+            await fence(backend.db)
             consent = await authorize(
                 backend,
                 product_id,
@@ -285,6 +323,9 @@ async def ensure_ready(backend, product_id, project_id, plan, journal):
     # queued the exact check. Never submit a second generation to recover it.
     operation = await retained(backend, product_id, project_id, pin, journal)
     if operation is None:
+        from src.l5_continuation_context import fence
+
+        await fence(backend.db)
         await backend.start_binding(product_id, project_id, "security", pin["request"], pin["idempotency_key"], pin["if_match"])
         operation = await retained(backend, product_id, project_id, pin, journal)
         if operation is None:

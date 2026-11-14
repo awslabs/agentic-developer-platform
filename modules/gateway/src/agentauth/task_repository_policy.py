@@ -177,13 +177,22 @@ def repositories(policy):
 def freeze_repository(inputs, policy):
     selector = inputs.get("repository_binding")
     if selector is None:
+        if "expected_repository_binding_sha256" in inputs:
+            raise TaskRepositoryPolicyError("repository precondition requires a selection")
         return None
     if not isinstance(selector, str):
         raise TaskRepositoryPolicyError("repository selection must name a policy alias")
     allowed = repositories(policy)
     if selector not in allowed:
         raise TaskRepositoryPolicyError("repository is not authorized")
-    return {"alias": selector, "binding": allowed[selector]}
+    frozen = {"alias": selector, "binding": allowed[selector]}
+    if "expected_repository_binding_sha256" in inputs and inputs["expected_repository_binding_sha256"] != repository_digest(frozen):
+        raise TaskRepositoryPolicyError("repository policy changed since preparation")
+    return frozen
+
+
+def repository_digest(frozen):
+    return hashlib.sha256(json.dumps(frozen, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
 
 
 def validate_frozen_repository(value):

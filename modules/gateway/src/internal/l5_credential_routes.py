@@ -913,6 +913,10 @@ async def verify_l5_work(db: AsyncSession, grant: CredentialServiceDelegation, b
         ):
             raise denied
     if run.service_id == "security":
+        from src.auth import l5_continuum_scope as continuum
+
+        if not continuum.matches_run(grant, run):
+            raise denied
         # Freshness gates admission. Continuations retain those verified pins
         # for the run's finite deadline, while the checks above still require
         # current consent, configuration, binding generation and a live lease.

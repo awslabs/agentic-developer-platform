@@ -29,7 +29,7 @@ class AttemptClient(Client):
 
     def request(self, method, path, body=None, **kwargs):
         parsed = urlsplit(path)
-        if parsed.path == BASE + "/retry":
+        if parsed.path in {BASE + "/retry", BASE + "/replan"}:
             assert not parsed.query
             self.calls.append((method, path, body, kwargs))
             return self.prepared
@@ -199,3 +199,18 @@ def test_original_attempt_requires_explicit_null_selectors_for_retry_guidance(fa
     assert ("Use remediation retry" in result["next_action"]) is (fault is None)
     assert result["detail"] == saved
     assert all(method == "GET" for method, *_ in client.calls)
+
+
+def test_replan_uses_returned_immutable_successor_for_one_task(tmp_path):
+    import json
+
+    plan = {"expected_predecessor_task_id": PREDECESSOR, "reason": "Include sender scope", "repository_alias": "expanded"}
+    source = tmp_path / "replan.json"
+    source.write_text(json.dumps(plan))
+    client = AttemptClient(prepared={**REVIEW, "auto_rescan": False, "attempt_kind": "replan", "scope_amendment_sha256": "a" * 64})
+    result = run(client, "replan", "--input", str(source), "--idempotency-key", "replan-request-key", "--wait-seconds", "0")
+    assert result["status"] == "accepted"
+    assert client.calls[0] == ("POST", BASE + "/replan", plan, {"extra_headers": {"Idempotency-Key": "replan-request-key"}})
+    submissions = [call for call in client.calls if call[1] == "/v1/tasks"]
+    assert len(submissions) == 1 and submissions[0][2] == REVIEW["task_request"]
+    assert result["detail"]["attempt_id"] == ATTEMPT
