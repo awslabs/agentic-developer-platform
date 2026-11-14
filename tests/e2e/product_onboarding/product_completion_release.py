@@ -103,6 +103,10 @@ def release_identity(environment):
 
 def plan_actions(desired, current, environment):
     source = release_identity(environment)["source_revision"]
+    return observed_actions(desired, current, source)
+
+
+def observed_actions(desired, current, source):
     if (
         not isinstance(desired, dict)
         or set(desired) != set(COMPONENTS)
@@ -151,6 +155,10 @@ def plan_actions(desired, current, environment):
 def build_manifest(receipts, environment, desired, current):
     identity = release_identity(environment)
     actions = plan_actions(desired, current, environment)
+    return observed_manifest(receipts, identity, desired, current, actions)
+
+
+def observed_manifest(receipts, identity, desired, current, actions):
     if not isinstance(receipts, dict) or set(receipts) != set(COMPONENTS):
         raise ValueError("Product release requires every component observation")
     components = {}
