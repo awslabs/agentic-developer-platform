@@ -52,10 +52,18 @@ def test_only_selected_endpoint_is_forwarded_to_vendor(monkeypatch, tmp_path):
     credentials = {"AWS_REGION": "us-east-1", "AWS_ACCESS_KEY_ID": "fixture-access",
                    "AWS_SECRET_ACCESS_KEY": "fixture-secret", "AWS_SESSION_TOKEN": "fixture-token"}
     result = provider_environment(tmp_path, credentials)
-    assert result["ATXCT_FES_ENDPOINT"] == "https://" + REFERENCE["dns_name"]
-    assert all(name not in result for name in ("ATX_CUSTOM_ENDPOINT", "SEG_ENDPOINT", "HTTPS_PROXY",
+    assert result["ATX_CUSTOM_ENDPOINT"] == "https://" + REFERENCE["dns_name"]
+    assert all(name not in result for name in ("ATXCT_FES_ENDPOINT", "SEG_ENDPOINT", "HTTPS_PROXY",
                                              "L5_TRANSFORM_PROVIDER_ENDPOINT_REF"))
     assert result["AWS_REGION"] == "us-east-1"
+
+
+def test_inherited_endpoint_is_never_used_without_installed_reference(monkeypatch, tmp_path):
+    monkeypatch.delenv("L5_TRANSFORM_PROVIDER_ENDPOINT_REF", raising=False)
+    for name in ("ATXCT_FES_ENDPOINT", "ATX_CUSTOM_ENDPOINT", "SEG_ENDPOINT", "HTTPS_PROXY"):
+        monkeypatch.setenv(name, "https://attacker.example")
+    result = provider_environment(tmp_path, {"AWS_REGION": "us-east-1"})
+    assert all(name not in result for name in ("ATXCT_FES_ENDPOINT", "ATX_CUSTOM_ENDPOINT", "SEG_ENDPOINT", "HTTPS_PROXY"))
 
 
 @pytest.mark.asyncio

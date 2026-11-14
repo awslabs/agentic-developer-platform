@@ -10,8 +10,28 @@ from hashlib import sha256
 from l5_services.adapters.transform.cleanup import cleanup_resources, snapshot_resources, termination
 from l5_services.adapters.transform.provider_runner import MAX_PAYLOAD_BYTES
 from l5_services.adapters.transform.provider_endpoint import TransformProviderEndpoint
+from l5_services.adapters.transform.provider_diagnostics import validate_provider_stop
+from l5_services.adapters.transform.ndjson import TransformProtocolError
 from l5_services.adapters.transform.pod_isolation import input_sources, pod_manifest, validate_node, validate_pod
 from l5_services.workers.execution import AuthorityRevoked
+
+
+def _provider_logs_pending(pod):
+    status = pod.get("status")
+    if not isinstance(status, dict) or status.get("phase") != "Pending":
+        return False
+    containers = status.get("containerStatuses")
+    if (not isinstance(containers, list) or len(containers) != 1
+            or not isinstance(containers[0], dict) or containers[0].get("name") != "provider"):
+        return False
+    container = containers[0]
+    state = container.get("state")
+    return (isinstance(state, dict) and set(state) == {"waiting"}
+            and isinstance(state["waiting"], dict)
+            and state["waiting"].get("reason") in {"ContainerCreating", "PodInitializing"}
+            and type(container.get("restartCount")) is int and container["restartCount"] == 0
+            and container.get("lastState", {}) == {} and container.get("containerID", "") == ""
+            and container.get("ready") is False and container.get("started", False) is False)
 
 
 class TransformPodControl:
@@ -189,6 +209,11 @@ class TransformPodControl:
         if self.provider_image is None:
             return None
         self._validate_pod(pod, intent, authority, node)
+        # A validated API status can prove this original container has never
+        # started. Do not request nonexistent logs or reinterpret HTTP errors.
+        if _provider_logs_pending(pod):
+            authority.assert_current()
+            return None
         path = f"/api/v1/namespaces/{self.namespace}/pods/{intent['executor_name']}/log"
         raw = await asyncio.to_thread(self._request, "GET", path,
                                       params={"container": "provider", "limitBytes": MAX_PAYLOAD_BYTES},
@@ -201,6 +226,8 @@ class TransformPodControl:
         if not isinstance(raw, str) or len(raw.encode()) >= MAX_PAYLOAD_BYTES:
             raise ValueError("Transform provider observation exceeds its bound")
         observed = None
+        stopped_before_session = False
+        diagnostic = None
         for line in raw.splitlines():
             receipt = json.loads(line)
             if (not isinstance(receipt, dict) or receipt.get("kind") != "transform-provider-observation-v1"
@@ -208,6 +235,22 @@ class TransformPodControl:
                         "executor_name", "tenant_id", "product_id", "project_id", "run_id", "attempt_token",
                         "input_hash", "executor_binding_ref", "image_digest", "binary_sha256", "definition_revision"))):
                 raise ValueError("Transform provider observation differs from the sealed work")
+            if stopped_before_session:
+                raise ValueError("Transform provider emitted output after its pre-session stop")
+            if receipt.get("readback") is None:
+                if observed is not None or any(key in receipt for key in ("patch", "candidate_files", "candidate_modes")):
+                    raise ValueError("Transform provider conversation identity changed")
+                stopped_before_session = True
+                if receipt.get("provider_stop") is not None:
+                    diagnostic = validate_provider_stop(receipt["provider_stop"])
+                    trace = receipt.get("capability_trace")
+                    frames = trace.get("frames") if isinstance(trace, dict) else None
+                    if (diagnostic["session_observed"] or not isinstance(frames, list) or not frames
+                            or frames[-1] != {"type": "provider_stop", **diagnostic}
+                            or any(not isinstance(frame, dict) or frame.get("type") in {
+                                "session_started", "resume_status"} for frame in frames)):
+                        raise ValueError("Transform provider pre-session stop differs from its trace")
+                continue
             from l5_services.adapters.transform.qualification import NativeReadback
 
             readback = NativeReadback.model_validate(receipt["readback"])
@@ -220,6 +263,11 @@ class TransformPodControl:
         current, _, _ = await asyncio.to_thread(self._read, intent, authority)
         if current is None or current["metadata"]["uid"] != pod["metadata"]["uid"]:
             raise AuthorityRevoked("Transform Pod changed during observation")
+        if stopped_before_session:
+            detail = (f"{diagnostic['category']} (frame SHA256 {diagnostic['frame_sha256']})"
+                      if diagnostic is not None else "diagnostic unavailable")
+            raise TransformProtocolError("Transform provider stopped before a native session was observed: "
+                                         + detail + "; native outcome remains unknown")
         if observed is not None:
             observed["executor_uid"] = pod["metadata"]["uid"]
         return observed
