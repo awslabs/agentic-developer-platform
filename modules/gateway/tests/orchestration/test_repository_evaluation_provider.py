@@ -1520,3 +1520,64 @@ def test_receipt_omits_deployments_when_absent_and_requires_some_evidence():
     assert "deployments" not in document  # receipts without deployment sources serialize exactly as before
     # An operations predecessor may declare no checks; the pull-request path refuses that in sources_for.
     assert Predecessor(address="flow/epic/w/ops").required_checks == []
+
+
+def enable_push_evidence(data):
+    raw = data.spec.model_dump(mode="json")
+    raw["workflows"][0].update(dispatch_only=False, run_events=["push"])
+    data.spec = RepositoryEvaluationSpecification.model_validate(raw)
+    content = b"on:\n  workflow_dispatch:\n  push:\n    branches: [main]\njobs: {}\n"
+    definition = data.responses["/repos/o/r/contents/.github/workflows/scan.yml"]
+    definition.update(
+        content=base64.b64encode(content).decode(),
+        size=len(content),
+        sha=hashlib.sha1(b"blob " + str(len(content)).encode() + b"\0" + content).hexdigest(),
+    )
+    data.responses["/repos/o/r/actions/runs/10"]["event"] = "push"
+
+
+async def test_push_evidence_requires_explicit_opt_in_and_records_real_event(evidence):
+    from src.orchestration.repository_evaluation_contract import WorkflowReceipt
+
+    enable_push_evidence(evidence)
+    result = await observe(evidence)
+    receipt = WorkflowReceipt.model_validate(result["workflows"][0])
+    assert result["mandatory_passed"] is True and receipt.event == "push"
+    assert receipt.source_revision == receipt.definition_revision == "b" * 40
+    assert receipt.run_id == 10 and receipt.run_attempt == 2
+    raw = evidence.spec.model_dump(mode="json")
+    raw["workflows"][0].pop("run_events")
+    evidence.spec = RepositoryEvaluationSpecification.model_validate(raw)
+    with pytest.raises(CycleBlockedError, match="workflow_run_missing"):
+        await observe(evidence)
+
+
+@pytest.mark.parametrize("fault", ["head", "event", "failure", "missing_job", "bad_artifact", "newer_failure"])
+async def test_push_retains_exact_source_and_all_evidence_fences(evidence, fault):
+    enable_push_evidence(evidence)
+    run = evidence.responses["/repos/o/r/actions/runs/10"]
+    if fault == "head":
+        run["head_sha"] = "f" * 40
+    elif fault == "event":
+        run["event"] = "pull_request"
+    elif fault == "failure":
+        run["conclusion"] = "failure"
+    elif fault == "missing_job":
+        evidence.responses["/repos/o/r/actions/runs/10/attempts/2/jobs"]["jobs"].pop()
+    elif fault == "bad_artifact":
+        evidence.responses["/repos/o/r/actions/runs/10/artifacts"]["artifacts"][0]["digest"] = "sha256:" + "0" * 64
+    else:
+        newer = {**run, "id": 20, "run_number": 4, "conclusion": "failure"}
+        evidence.responses["/repos/o/r/actions/workflows/scan.yml/runs"]["workflow_runs"].append(newer)
+        evidence.responses["/repos/o/r/actions/runs/20"] = newer
+    with pytest.raises(CycleBlockedError):
+        await observe(evidence)
+
+
+@pytest.mark.parametrize("events,dispatch_only", [(["push"], True), (["schedule"], False), (["push", "push"], False), ([], False)])
+def test_push_opt_in_is_bounded_and_does_not_widen_old_contract(evidence, events, dispatch_only):
+    raw = evidence.spec.model_dump(mode="json")
+    assert "run_events" not in raw["workflows"][0]
+    raw["workflows"][0].update(run_events=events, dispatch_only=dispatch_only)
+    with pytest.raises(ValueError):
+        RepositoryEvaluationSpecification.model_validate(raw)

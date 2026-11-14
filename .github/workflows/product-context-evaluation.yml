@@ -1,7 +1,10 @@
 name: Product Context Evaluation
-run-name: Product Context ${{ inputs.mode }} ${{ inputs.wave }} at ${{ inputs.source_revision }}
+run-name: Product Context ${{ inputs.mode || 'integration' }} ${{ inputs.wave || 'requested' }} at ${{ github.sha }}
 
 on:
+  push:
+    branches: [main]
+    paths: [modules/agent-context/eval/product_context/wave-request.json]
   workflow_dispatch:
     inputs:
       source_revision:
@@ -21,7 +24,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: product-context-evaluation-${{ inputs.source_revision }}-${{ inputs.mode }}-${{ inputs.wave }}
+  group: product-context-evaluation-${{ github.sha }}-${{ inputs.mode || 'integration' }}-${{ inputs.wave || 'requested' }}
   cancel-in-progress: false
   queue: max
 
@@ -31,19 +34,27 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: arc-runner-org
     timeout-minutes: 5
+    outputs:
+      source_revision: ${{ steps.selection.outputs.source_revision }}
+      mode: ${{ steps.selection.outputs.mode }}
+      wave: ${{ steps.selection.outputs.wave }}
     env:
       PRODUCT_CONTEXT_REVISION: ${{ inputs.source_revision }}
+      PRODUCT_CONTEXT_MODE: ${{ inputs.mode }}
+      PRODUCT_CONTEXT_WAVE: ${{ inputs.wave }}
+      GITHUB_WORKFLOW_SHA: ${{ github.workflow_sha }}
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.workflow_sha }}
           persist-credentials: false
           fetch-depth: 0
-      - name: Require a reviewed main commit before protected access
+      - name: Require the immutable event source before protected access
+        id: selection
         shell: bash
         run: |
           set -euo pipefail
-          python3 modules/agent-context/scripts/product-context-ci.py preflight \
+          python3 modules/agent-context/scripts/product-context-ci.py select \
             --source . --directory "$RUNNER_TEMP/product-context-source-check"
 
   evaluate:
@@ -57,9 +68,9 @@ jobs:
     timeout-minutes: 45
     environment: adp-gateway-deploy-dev
     env:
-      PRODUCT_CONTEXT_MODE: ${{ inputs.mode }}
-      PRODUCT_CONTEXT_WAVE: ${{ inputs.wave }}
-      PRODUCT_CONTEXT_REVISION: ${{ inputs.source_revision }}
+      PRODUCT_CONTEXT_MODE: ${{ needs.verify-source.outputs.mode }}
+      PRODUCT_CONTEXT_WAVE: ${{ needs.verify-source.outputs.wave }}
+      PRODUCT_CONTEXT_REVISION: ${{ needs.verify-source.outputs.source_revision }}
       PRODUCT_CONTEXT_REGION: ${{ vars.ADP_DEPLOY_REGION }}
       PRODUCT_CONTEXT_CHECKS_ROLE: ${{ vars.ADP_CHECKS_ROLE_ARN }}
       PRODUCT_CONTEXT_WORKER_CLUSTER: ${{ vars.PRODUCT_CONTEXT_WORKER_CLUSTER }}
@@ -82,7 +93,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.source_revision }}
+          ref: ${{ needs.verify-source.outputs.source_revision }}
           path: evaluated-source
           persist-credentials: false
       - name: Require exact evaluated checkout

@@ -54,14 +54,28 @@ S12 owns the final enhanced comparison and installed selectors. CI must automati
 after the terminal merge, and S12 invokes the same producer after authorized
 grouped rollout for W3. No evaluation depends on a person manually dispatching CI.
 
-The native reader finds `workflow_dispatch` runs at the exact source SHA. Dispatch
-against moving `main` can race another merge. Use an immutable, narrowly named
-evaluation ref for the accepted merge, verify that revision is reviewed main
-history before obtaining target credentials, and pass the same `source_revision`.
-Adapt the current main-only workflow guard without granting unreviewed branches
-access to protected targets. Ref cleanup must preserve report/source provenance;
-never rewrite a source commit or publish generated product content into a source
-repository. Test source/ref mismatch, unrelated concurrent merges and retries.
+W1/W2 production now uses the terminal commit's `push` event. The terminal
+story changes `modules/agent-context/eval/product_context/wave-request.json` in
+that commit, selecting `w1` or `w2` and a distinct request ID. The workflow runs
+only for that path on protected `main`, takes both source and definition from the
+immutable event SHA, and checks the source before protected credentials. A later
+merge cannot change an already queued run. No tag, branch or target permission
+is widened. The request file is execution metadata, not generated Product content.
+
+The native contract must explicitly opt into `run_events: [push]` and set
+`dispatch_only: false`. Existing contracts still accept only dispatched runs.
+Every predecessor ancestry, required check, artifact and scenario predicate
+remains mandatory. A corrective harness commit after S15 may be accepted as an
+explicit immutable source/definition through the existing evaluation amendment;
+it must contain S15 and every other accepted W1 predecessor. It cannot inherit
+an old report or claim that the earlier revision contained the correction.
+
+The retry entrypoint finds the original push run at the requested source and
+retries its failed jobs. It never dispatches moving `main`, creates another
+source, or skips a newer failure to reuse older success. If no push run exists,
+the request file must be part of the intended terminal source. W3 stays with
+S12's authorized rollout and exact-source evidence contract; this automatic
+integration request cannot select live mode or W3.
 
 The producer must deduplicate by wave/source and retain failed attempts. Evidence
 production may retry; it must not approve an engine gate or use a different

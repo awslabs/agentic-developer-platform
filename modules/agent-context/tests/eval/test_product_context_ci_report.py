@@ -71,17 +71,105 @@ def test_source_preflight_requires_exact_reviewed_commit(tmp_path):
         ci.verify_source(tmp_path, reviewed, reviewed=False)
 
 
-def test_duplicate_dispatch_reuses_active_or_successful_exact_wave_only():
+def test_wave_retry_selects_actual_push_identity_and_keeps_newer_failure():
     revision = "a" * 40
-    title = f"Product Context integration w1 at {revision}"
-    assert not ci.should_dispatch([{"displayTitle": title, "status": "in_progress"}], revision, "integration", "w1")
-    assert not ci.should_dispatch([{"displayTitle": title, "status": "completed", "conclusion": "success"}],
-                                  revision, "integration", "w1")
-    assert ci.should_dispatch([{"displayTitle": title, "status": "completed", "conclusion": "failure"}],
-                              revision, "integration", "w1")
-    assert ci.should_dispatch([{"displayTitle": title, "status": "queued"}], revision, "integration", "w2")
-    assert ci.should_dispatch([{"displayTitle": "Product Context integration w1 at main", "status": "queued"}],
-                              revision, "integration", "w1")
+    rows = [{"databaseId": 1, "headSha": revision, "event": "push", "status": "completed", "conclusion": "success"},
+            {"databaseId": 2, "headSha": revision, "event": "push", "status": "completed", "conclusion": "failure"},
+            {"databaseId": 3, "headSha": "b" * 40, "event": "push", "status": "completed", "conclusion": "success"},
+            {"databaseId": 4, "headSha": revision, "event": "workflow_dispatch", "status": "completed", "conclusion": "success"}]
+    assert ci.select_wave_run(rows, revision)["databaseId"] == 2
+    with pytest.raises(ValueError, match="exact_source_push_run_missing"):
+        ci.select_wave_run(rows[2:], revision)
+
+
+@pytest.fixture
+def source_event(tmp_path):
+    subprocess.run(["git", "init", "-q", "-b", "main", str(tmp_path)], check=True)
+    request = tmp_path / ci.WAVE_REQUEST
+    request.parent.mkdir(parents=True)
+    request.write_text(json.dumps({"schema_version": 1, "wave": "w1", "request_id": "wave-one"}))
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+    subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                    "commit", "-qm", "terminal source"], cwd=tmp_path, check=True)
+    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=tmp_path, text=True).strip()
+    subprocess.run(["git", "update-ref", "refs/remotes/origin/main", revision], cwd=tmp_path, check=True)
+    return tmp_path, {"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/main",
+                      "GITHUB_SHA": revision, "GITHUB_WORKFLOW_SHA": revision}
+
+
+def test_push_keeps_original_source_when_main_advances(source_event):
+    source, environment = source_event
+    subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                    "commit", "--allow-empty", "-qm", "unrelated later merge"], cwd=source, check=True)
+    subprocess.run(["git", "update-ref", "refs/remotes/origin/main", "HEAD"], cwd=source, check=True)
+    subprocess.run(["git", "checkout", "-q", "--detach", environment["GITHUB_SHA"]], cwd=source, check=True)
+    assert ci.select_execution(source, environment) == {
+        "source_revision": environment["GITHUB_SHA"], "mode": "integration", "wave": "w1"}
+
+
+@pytest.mark.parametrize("status,conclusion,retry", [
+    ("completed", "failure", True), ("completed", "success", False),
+    ("in_progress", None, False),
+])
+def test_retry_entrypoint_reruns_original_failed_jobs_only(source_event, monkeypatch, status, conclusion, retry):
+    source, environment = source_event
+    revision = environment["GITHUB_SHA"]
+    for key, value in {"PRODUCT_CONTEXT_REVISION": revision, "PRODUCT_CONTEXT_MODE": "integration",
+                       "PRODUCT_CONTEXT_WAVE": "w1"}.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setattr(ci.sys, "argv", [str(SCRIPT), "dispatch", "--source", str(source),
+                                       "--directory", str(source / "output")])
+    actual_run = subprocess.run
+    commands = []
+
+    def run(command, **kwargs):
+        if command[0] != "gh":
+            return actual_run(command, **kwargs)
+        commands.append(command)
+        assert kwargs["cwd"] == source
+        if command[:3] == ["gh", "run", "list"]:
+            assert command[command.index("--commit") + 1] == revision
+            return subprocess.CompletedProcess(command, 0, json.dumps([
+                {"databaseId": 42, "headSha": revision, "event": "push",
+                 "status": status, "conclusion": conclusion}]))
+        assert command == ["gh", "run", "rerun", "42", "--failed"]
+        return subprocess.CompletedProcess(command, 0, "")
+
+    monkeypatch.setattr(ci.subprocess, "run", run)
+    ci.main()
+    assert len(commands) == (2 if retry else 1)
+
+
+@pytest.mark.parametrize("change,reason", [
+    ({"GITHUB_REF": "refs/heads/unreviewed"}, "reviewed_main_event_required"),
+    ({"GITHUB_WORKFLOW_SHA": "b" * 40}, "workflow_source_mismatch"),
+    ({"GITHUB_EVENT_NAME": "pull_request"}, "unsupported_evaluation_event"),
+    ({"GITHUB_EVENT_NAME": "workflow_dispatch", "PRODUCT_CONTEXT_REVISION": "b" * 40}, "workflow_source_mismatch"),
+])
+def test_evaluation_selection_refuses_changed_authority(source_event, change, reason):
+    source, environment = source_event
+    with pytest.raises(ValueError, match=reason):
+        ci.select_execution(source, {**environment, **change})
+
+
+def test_manual_selection_requires_actual_workflow_source(source_event):
+    source, environment = source_event
+    environment.update(GITHUB_EVENT_NAME="workflow_dispatch", PRODUCT_CONTEXT_REVISION=environment["GITHUB_SHA"],
+                       PRODUCT_CONTEXT_MODE="qualify", PRODUCT_CONTEXT_WAVE="w1")
+    assert ci.select_execution(source, environment)["mode"] == "qualify"
+
+
+@pytest.mark.parametrize("wave_document", [
+    {"schema_version": 1, "wave": "w3", "request_id": "live"},
+    {"schema_version": True, "wave": "w1", "request_id": "one"},
+    {"schema_version": 1, "wave": "w1", "request_id": "one", "mode": "live"},
+    {"schema_version": 1, "wave": "w1", "request_id": "newline\noutput=bad"},
+])
+def test_push_cannot_grant_live_mode_or_unvalidated_outputs(source_event, monkeypatch, wave_document):
+    source, environment = source_event
+    monkeypatch.setattr(ci.subprocess, "check_output", lambda *args, **kwargs: json.dumps(wave_document).encode())
+    with pytest.raises(ValueError, match="invalid_wave_request"):
+        ci.wave_request(source, environment["GITHUB_SHA"])
 
 
 @pytest.fixture
