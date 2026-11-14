@@ -167,8 +167,22 @@ class Workflow(Contract):
     source: Revision
     definition: Revision
     dispatch_only: bool = True
+    run_events: list[Literal["workflow_dispatch", "push"]] = Field(default_factory=lambda: ["workflow_dispatch"], min_length=1, max_length=2)
     required_jobs: list[Name] = Field(min_length=1, max_length=64)
     artifacts: list[Artifact] = Field(min_length=1, max_length=16)
+
+    @model_validator(mode="after")
+    def explicit_events(self):
+        if len(set(self.run_events)) != len(self.run_events) or (self.dispatch_only and self.run_events != ["workflow_dispatch"]):
+            raise ValueError("push evidence requires an explicit non-dispatch-only contract")
+        return self
+
+    @model_serializer(mode="wrap")
+    def preserve_existing_contract(self, handler):
+        document = handler(self)
+        if self.run_events == ["workflow_dispatch"]:
+            document.pop("run_events", None)
+        return document
 
 
 class RepositoryEvaluationSpecification(Contract):
@@ -353,7 +367,7 @@ class WorkflowReceipt(Contract):
     workflow_blob_sha: Sha
     run_id: Count
     run_attempt: Count
-    event: Literal["workflow_dispatch"]
+    event: Literal["workflow_dispatch", "push"]
     jobs: list[JobReceipt] = Field(min_length=1, max_length=64)
     artifacts: list[ArtifactReceipt] = Field(min_length=1, max_length=16)
     criteria: list[CriterionReceipt] = Field(min_length=1, max_length=2048)

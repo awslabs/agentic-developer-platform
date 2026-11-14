@@ -25,11 +25,50 @@ def verify_source(source, revision, *, reviewed=True):
             raise ValueError("evaluated_checkout_mismatch")
 
 
-def should_dispatch(runs, revision, mode, wave):
-    title = f"Product Context {mode} {wave} at {revision}"
-    return not any(row.get("displayTitle") == title and
-                   (row.get("status") != "completed" or row.get("conclusion") == "success")
-                   for row in runs)
+WAVE_REQUEST = "modules/agent-context/eval/product_context/wave-request.json"
+
+
+def wave_request(source, revision):
+    raw = subprocess.check_output(["git", "show", revision + ":" + WAVE_REQUEST], cwd=source)
+    if len(raw) > 4096:
+        raise ValueError("wave_request_too_large")
+    request = json.loads(raw)
+    if (not isinstance(request, dict) or set(request) != {"schema_version", "wave", "request_id"}
+            or type(request["schema_version"]) is not int or request["schema_version"] != 1
+            or request["wave"] not in ("w1", "w2")
+            or not isinstance(request["request_id"], str)
+            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}", request["request_id"])):
+        raise ValueError("invalid_wave_request")
+    return request
+
+
+def select_execution(source, environment):
+    if environment.get("GITHUB_REF") != "refs/heads/main":
+        raise ValueError("reviewed_main_event_required")
+    revision = environment.get("GITHUB_SHA", "")
+    if environment.get("GITHUB_WORKFLOW_SHA") != revision:
+        raise ValueError("workflow_source_mismatch")
+    verify_source(source, revision)
+    verify_source(source, revision, reviewed=False)
+    event = environment.get("GITHUB_EVENT_NAME")
+    if event == "push":
+        mode, wave = "integration", wave_request(source, revision)["wave"]
+    elif event == "workflow_dispatch":
+        if environment.get("PRODUCT_CONTEXT_REVISION") != revision:
+            raise ValueError("workflow_source_mismatch")
+        mode, wave = environment.get("PRODUCT_CONTEXT_MODE"), environment.get("PRODUCT_CONTEXT_WAVE")
+        if mode not in ("qualify", "integration", "live") or wave not in ("w1", "w2", "w3"):
+            raise ValueError("invalid_evaluation_selection")
+    else:
+        raise ValueError("unsupported_evaluation_event")
+    return {"source_revision": revision, "mode": mode, "wave": wave}
+
+
+def select_wave_run(runs, revision):
+    candidates = [row for row in runs if row.get("headSha") == revision and row.get("event") == "push"]
+    if not candidates:
+        raise ValueError("exact_source_push_run_missing")
+    return max(candidates, key=lambda row: row["databaseId"])
 
 
 def validate_baselines(report):
@@ -128,13 +167,19 @@ def private_json(path, value):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("preflight", "dispatch", "setup", "summarize"))
+    parser.add_argument("action", choices=("select", "preflight", "dispatch", "setup", "summarize"))
     parser.add_argument("--directory", type=Path, required=True)
     parser.add_argument("--source", type=Path, required=True)
     args = parser.parse_args()
     source = args.source.resolve()
     directory = args.directory.resolve()
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if args.action == "select":
+        selected = select_execution(source, os.environ)
+        with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+            for key, value in selected.items():
+                output.write(f"{key}={value}\n")
+        return
     revision = os.environ["PRODUCT_CONTEXT_REVISION"]
     if args.action in ("preflight", "dispatch"):
         verify_source(source, revision)
@@ -144,16 +189,19 @@ def main():
         mode, wave = os.environ["PRODUCT_CONTEXT_MODE"], os.environ["PRODUCT_CONTEXT_WAVE"]
         if mode != "integration" or wave not in ("w1", "w2"):
             raise ValueError("unapproved_automatic_wave")
+        if wave_request(source, revision)["wave"] != wave:
+            raise ValueError("requested_wave_differs_from_source")
         listed = subprocess.run(["gh", "run", "list", "--workflow", "product-context-evaluation.yml",
-                                 "--branch", "main", "--limit", "100", "--json",
-                                 "displayTitle,status,conclusion"], check=True, capture_output=True, text=True)
-        if should_dispatch(json.loads(listed.stdout), revision, mode, wave):
-            subprocess.run(["gh", "workflow", "run", "product-context-evaluation.yml", "--ref", "main",
-                            "-f", f"source_revision={revision}", "-f", f"mode={mode}",
-                            "-f", f"wave={wave}"], check=True, capture_output=True, text=True)
-            print("Exact-source wave evaluation dispatched; failed attempts retained.")
+                                 "--commit", revision, "--limit", "100", "--json",
+                                 "databaseId,headSha,event,status,conclusion"], cwd=source,
+                                check=True, capture_output=True, text=True)
+        selected = select_wave_run(json.loads(listed.stdout), revision)
+        if selected["status"] != "completed" or selected.get("conclusion") == "success":
+            print("Exact-source wave run is active or successful; no duplicate created.")
         else:
-            print("Active or successful exact-source wave evaluation already exists.")
+            subprocess.run(["gh", "run", "rerun", str(selected["databaseId"]), "--failed"],
+                           cwd=source, check=True, capture_output=True, text=True)
+            print("Retrying the original exact-source push run; failed attempts retained.")
         return
     verify_source(source, revision, reviewed=False)
     if args.action == "setup":

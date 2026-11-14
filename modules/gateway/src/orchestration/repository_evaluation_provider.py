@@ -557,6 +557,14 @@ class RepositoryEvidenceProvider(WorkflowProvider):
                 "cli_nightly_schedule_changed",
             )
         allowed_events = {"workflow_dispatch", "schedule"} if qualification is not None and bound_run is None else {"workflow_dispatch"}
+        declared_events = set(getattr(workflow, "run_events", ["workflow_dispatch"]))
+        if declared_events != {"workflow_dispatch"}:
+            require(
+                not workflow.dispatch_only and qualification is None and producer is None and bound_run is None and operation_run is None,
+                "workflow_push_requires_read_only_contract",
+            )
+            require(declared_events <= names, "workflow_event_not_declared")
+            allowed_events = declared_events
         chosen = (
             {"id": operation_run[0]}
             if operation_run is not None
