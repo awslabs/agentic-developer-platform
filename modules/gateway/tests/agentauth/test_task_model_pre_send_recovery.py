@@ -25,6 +25,114 @@ from tests.agentauth.test_task_model_input import extended_fixture, manifest
 from tests.agentauth.test_task_runtime import runtime
 from tests.tasks.test_store import AUTHORITY_TABLE, NOW, client, store
 
+_FLOW_ID = "11111111-1111-4111-8111-111111111111"
+_PROOF_ID = "22222222-2222-4222-8222-222222222222"
+_FLOW_METER = f"flow:flow:{_FLOW_ID}:models:run:lifetime"
+
+
+async def redis_contents(redis, keys=None):
+    contents = {}
+    for key in keys if keys is not None else await redis.keys("*"):
+        kind = await redis.type(key)
+        if kind == "hash":
+            value = await redis.hgetall(key)
+        elif kind == "string":
+            value = await redis.get(key)
+        elif kind == "list":
+            value = await redis.lrange(key, 0, -1)
+        else:
+            raise AssertionError("Unexpected test fixture type: " + kind)
+        contents[key] = (kind, value)
+    return contents
+
+
+@pytest.mark.asyncio
+async def test_known_flow_receipts_and_unrelated_flow_meter_survive_preview_and_apply(recovery, monkeypatch):
+    state = recovery
+    prefix = "budget:resv:{" + state.task["scope"]["tenant"] + "}:"
+    meter = prefix + _FLOW_METER
+    receipts = [meter + ":" + kind + ":" + _PROOF_ID for kind in ("writeoff", "recovery-resolution")]
+    for key in receipts:
+        await state.redis.set(key, "source-owned-decision", ex=3600)
+    await state.redis.hset(meter, mapping={"__initialized__": "0:2000000000", "unrelated-request": "1.25:2000000000"})
+    preserved = await redis_contents(state.redis, [meter, *receipts])
+    original_hmget = state.redis.hmget
+    hash_reads = []
+
+    async def hmget(key, fields):
+        hash_reads.append(key)
+        return await original_hmget(key, fields)
+
+    monkeypatch.setattr(state.redis, "hmget", hmget)
+    preview = await reconcile_pre_send(**state.args)
+    assert preview["status"] == "review"
+    assert {row["target"]["entity_type"] for row in preview["plan"]["targets"]} == {"run", "project"}
+    assert await redis_contents(state.redis, preserved) == preserved
+    done = await reconcile_pre_send(**state.args, apply=True, expected_snapshot=preview["snapshot"])
+    assert done["status"] == "complete"
+    assert await redis_contents(state.redis, preserved) == preserved
+    assert all(key not in receipts for key in hash_reads)
+    for key in receipts:
+        assert 0 < await state.redis.ttl(key) <= 3600
+    assert await state.redis.hget(state.project.key(), "__settled__") == state.original_project["__settled__"]
+    assert await state.redis.hexists(state.project.key(), "unbounded:unrelated-unknown")
+    assert state.repo.read_task(state.task["task_id"])["state"] == "failed"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "suffix, kind",
+    [
+        (f"flow:flow:not-a-uuid:models:run:lifetime:writeoff:{_PROOF_ID}", "string"),
+        (f"{_FLOW_METER}:writeoff:not-a-uuid", "string"),
+        (f"{_FLOW_METER}:writeoff:22222222-2222-4222-8222-22222222222A", "string"),
+        (f"{_FLOW_METER}:unrecognized-receipt:{_PROOF_ID}", "string"),
+        (f"flow:flow:{_FLOW_ID}:tools:run:lifetime:writeoff:{_PROOF_ID}", "string"),
+        (f"flow:flow:{_FLOW_ID}:models:daily:lifetime:writeoff:{_PROOF_ID}", "string"),
+        (f"project:flow:{_FLOW_ID}:models:run:lifetime:writeoff:{_PROOF_ID}", "string"),
+        (f"{_FLOW_METER}:writeoff:{_PROOF_ID}:unexpected", "string"),
+        ("unrecognized", "string"),
+        ("project:fixture-project:daily:2026-01-01", "list"),
+        (f"{_FLOW_METER}:writeoff:{_PROOF_ID}", "hash"),
+        (f"{_FLOW_METER}:recovery-resolution:{_PROOF_ID}", "hash"),
+        (f"{_FLOW_METER}:writeoff:{_PROOF_ID}", "list"),
+    ],
+)
+async def test_unknown_or_wrong_type_receipt_refuses_before_audit_or_accounting_write(recovery, suffix, kind):
+    state = recovery
+    preview = await reconcile_pre_send(**state.args)
+    key = "budget:resv:{" + state.task["scope"]["tenant"] + "}:" + suffix
+    if kind == "hash":
+        # Even an unrelated hash cannot hide under an allow-listed receipt name.
+        await state.redis.hset(key, "unrelated-request", "1:2000000000")
+    elif kind == "list":
+        await state.redis.rpush(key, "unexpected")
+    else:
+        await state.redis.set(key, "unexpected")
+    before = await redis_contents(state.redis)
+    tables = {
+        name: state.repo._client.scan(TableName=name)["Items"] for name in (state.repo.table_name, state.repo.authority_table_name, "validation")
+    }
+    for options in ({}, {"apply": True, "expected_snapshot": preview["snapshot"]}):
+        with pytest.raises(ValueError, match="(receipt is not a string|Unrecognized reservation key type)"):
+            await reconcile_pre_send(**state.args, **options)
+        assert await redis_contents(state.redis) == before
+        assert {name: state.repo._client.scan(TableName=name)["Items"] for name in tables} == tables
+        assert state.repo._get(task_ops_partition(state.task["task_id"]), "MODEL_RECOVERY#" + state.model.turn_id) is None
+
+
+@pytest.mark.asyncio
+async def test_flow_hash_containing_original_request_still_refuses_as_unsupported_target(recovery):
+    state = recovery
+    key = "budget:resv:{" + state.task["scope"]["tenant"] + "}:" + _FLOW_METER
+    await state.redis.hset(key, state.model.turn_id, "1:2000000000")
+    before = await state.redis.hgetall(key)
+    with pytest.raises(ValueError, match="Unrecognized original reservation key"):
+        await reconcile_pre_send(**state.args)
+    assert await state.redis.hgetall(key) == before
+    assert await state.redis.hgetall(state.project.key()) == state.original_project
+    assert state.repo._get(task_ops_partition(state.task["task_id"]), "MODEL_RECOVERY#" + state.model.turn_id) is None
+
 
 @pytest.mark.asyncio
 async def test_inventory_completes_past_sparse_and_receipt_pages_before_reading_original_fields(recovery, monkeypatch):

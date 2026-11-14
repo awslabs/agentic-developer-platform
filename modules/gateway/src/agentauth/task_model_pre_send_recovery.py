@@ -7,6 +7,7 @@ and idempotent; the original unknown record is retained in the immutable audit.
 """
 
 import asyncio
+import re
 from dataclasses import asdict, replace
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -23,6 +24,7 @@ _FIELDS = ("", "pending:", "bounded:", "unbounded:", "retained:")
 _INVENTORY_SCAN_COUNT = 1000
 _INVENTORY_MAX_PAGES = 10000
 _INVENTORY_SECONDS = 60
+_UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 
 
 def _text(value):
@@ -118,6 +120,20 @@ async def _reservation_keys(client, tenant, run_key):
     raise ValueError("Reservation inventory pagination incomplete")
 
 
+def _known_flow_receipt(key, tenant):
+    """Recognize only receipts written by budget_writeoff and meter_recovery.
+
+    Both writers append a UUID to the flow model meter's exact namespace. These
+    are string proofs, not request meters; a suffix match alone is insufficient.
+    Keep this reader independent of the orchestration application's imports.
+    """
+    namespace = "budget:resv:{" + tenant + "}:flow:flow:"
+    return (
+        key.startswith(namespace)
+        and re.fullmatch(rf"{_UUID}:models:run:lifetime:(?:writeoff|recovery-resolution):{_UUID}", key[len(namespace) :]) is not None
+    )
+
+
 async def _targets(budget, task, grant, operation):
     """Discover actual persisted request fields, never manufacture Project keys."""
     client = await budget.reservations._get_client()
@@ -126,6 +142,13 @@ async def _targets(budget, task, grant, operation):
     keys = await _reservation_keys(client, tenant, run.key())
     found = []
     for key in sorted(keys):
+        kind = _text(await client.type(key))
+        if _known_flow_receipt(key, tenant):
+            if kind != "string":
+                raise ValueError("Known flow accounting receipt is not a string")
+            continue
+        if kind not in {"hash", "none"}:
+            raise ValueError("Unrecognized reservation key type; expected a meter hash")
         fields = [_text(v) for v in await client.hmget(key, [p + turn for p in _FIELDS])]
         if not any(v is not None for v in fields):
             continue
