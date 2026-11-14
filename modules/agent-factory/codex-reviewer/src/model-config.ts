@@ -5,7 +5,7 @@ import type { CodexOptions } from '@openai/codex-sdk';
  * Leave pre-admission HTTP retries intact (including budget_check_unavailable).
  * https://developers.openai.com/codex/config-sample
  */
-export function meteredModelConfig(instructions: string, baseUrl = 'http://127.0.0.1:9090/openai/v1'): CodexOptions['config'] {
+export function meteredModelConfig(instructions: string, baseUrl: string): CodexOptions['config'] {
   return {
     developer_instructions: instructions,
     model_provider: 'adp-gateway',

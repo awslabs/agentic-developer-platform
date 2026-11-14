@@ -268,7 +268,7 @@ export async function runDeveloper(task: DeveloperTask, prepared = false, report
   const persona = loadSharedInstructions(task.persona ?? "developer", await readFile(new URL(`../prompts/${task.persona ?? "developer"}.md`, import.meta.url), "utf8"));
   const options: CodexOptions = {
     baseUrl: task.baseUrl, apiKey: task.apiKey,
-    config: meteredModelConfig(persona.text, task.baseUrl),
+    config: task.baseUrl ? meteredModelConfig(persona.text, task.baseUrl) : { developer_instructions: persona.text },
     // Keep the worker's shell environment and credential wrappers, as Claude does.
     env: Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined)),
   };
