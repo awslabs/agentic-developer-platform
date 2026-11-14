@@ -1,0 +1,80 @@
+name: Observe Standalone Product Release
+run-name: Standalone Product release at ${{ github.sha }}
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: gateway-release-dev
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  observe:
+    if: github.ref == 'refs/heads/main'
+    runs-on: arc-runner-org
+    timeout-minutes: 20
+    environment: adp-gateway-deploy-dev
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    env:
+      ENVIRONMENT: dev
+      AWS_REGION: ${{ vars.ADP_DEPLOY_REGION }}
+      PRODUCT_TARGET_REGION: ${{ vars.ADP_DEPLOY_REGION }}
+      ADP_WORKFLOW_REVISION: ${{ github.workflow_sha }}
+      GITHUB_WORKFLOW_SHA: ${{ github.workflow_sha }}
+      EXPECTED_SOURCE_REVISION: ${{ github.sha }}
+      GITHUB_REPOSITORY_ID: ${{ github.repository_id }}
+      ADP_GATEWAY_BASE_URL: ${{ vars.ADP_FOUNDATION_GATEWAY_URL }}
+      ADP_RUNTIME_PROOF_INVOKE_URL: ${{ vars.PRODUCT_PROFILE_RUNTIME_PROOF_URL }}
+      PYTHONPATH: ${{ github.workspace }}/modules/gateway
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify immutable reviewed source before target credentials
+        run: python3 -m tests.e2e.product_onboarding.product_standalone_release preflight
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Install the source's runtime verification dependencies
+        run: python -m pip install ./modules/gateway
+      - uses: ./.github/actions/trusted-deployment
+        with:
+          role_arn: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
+          region: ${{ vars.ADP_DEPLOY_REGION }}
+      - name: Resolve the authorized evidence account
+        env:
+          EXPECTED_ROLE: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
+        run: |
+          set -euo pipefail
+          account="$(aws sts get-caller-identity --query Account --output text)"
+          test "$account" = "$(cut -d: -f5 <<< "$EXPECTED_ROLE")"
+          echo "ACCOUNT_ID=$account" >> "$GITHUB_ENV"
+      - name: Verify serving components and assemble a new standalone manifest
+        id: manifest
+        run: |
+          set -euo pipefail
+          install -d -m 700 "$RUNNER_TEMP/product-profile-release"
+          python3 -m tests.e2e.product_onboarding.product_standalone_release publish \
+            --directory "$RUNNER_TEMP/product-profile-release"
+      - name: Publish the signed standalone manifest
+        run: python3 modules/gateway/scripts/publish-deployment-evidence.py workflow-artifact product-profile-manifest "$RUNNER_TEMP/product-profile-release/manifest.json"
+      - name: Retain signed component observations
+        run: python3 modules/gateway/scripts/publish-deployment-evidence.py workflow-artifact product-profile-observations "$RUNNER_TEMP/product-profile-release/evidence"
+      - name: Report the immutable release selection
+        env:
+          RELEASE_ID: ${{ steps.manifest.outputs.release_id }}
+          MANIFEST_SHA256: ${{ steps.manifest.outputs.manifest_sha256 }}
+        run: |
+          echo "Release: $RELEASE_ID" >> "$GITHUB_STEP_SUMMARY"
+          echo "Manifest SHA256: $MANIFEST_SHA256" >> "$GITHUB_STEP_SUMMARY"

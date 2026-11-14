@@ -172,7 +172,7 @@ async def expected_workflows(observer, binding, pr, head, base, base_ref):
                 raw = base64.b64decode(blob["content"].replace("\n", ""), validate=True)
                 if len(raw) > 256 * 1024:
                     unresolved()
-                if hashlib.sha1(f"blob {len(raw)}\0".encode() + raw).hexdigest() != sha:
+                if hashlib.sha1(f"blob {len(raw)}\0".encode() + raw, usedforsecurity=False).hexdigest() != sha:
                     unresolved()
                 document = raw.decode("utf-8")
                 source = next((s for s in reversed(observer.sources) if s.url.endswith(f"/git/blobs/{sha}")), None)
