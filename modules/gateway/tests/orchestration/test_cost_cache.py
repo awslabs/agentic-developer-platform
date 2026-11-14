@@ -35,7 +35,14 @@ async def read(cache, load, *, org="org-a", prefixes=None, snapshot_started=None
     )
 
 
-async def test_a_hundred_readers_across_twelve_workers_share_one_batch_and_detail(caches):
+async def test_a_hundred_readers_across_twelve_workers_share_one_batch_and_detail(caches, monkeypatch):
+    # This checks the healthy shared-cache protocol. CPU contention in a CI
+    # process must not turn in-memory Redis into the separate outage scenario.
+    async def healthy_redis(operation):
+        return await operation
+
+    for cache in caches:
+        monkeypatch.setattr(cache, "_redis", healthy_redis)
     calls = []
 
     async def load(prefixes):
@@ -49,6 +56,38 @@ async def test_a_hundred_readers_across_twelve_workers_share_one_batch_and_detai
     assert calls == [["first", "second"]]
     assert await read(caches[8], load, prefixes=["first"]) == [measured("first")]
     assert calls == [["first", "second"]]
+
+
+async def test_redis_timeout_coalesces_fallback_once_per_worker(caches, monkeypatch):
+    monkeypatch.setattr(cost_cache, "REDIS_SECONDS", 0.01)
+    started = asyncio.Event()
+    release = asyncio.Event()
+    calls = []
+
+    async def unavailable(*_args):
+        await asyncio.Event().wait()
+
+    async def load(prefixes):
+        calls.append(prefixes)
+        if len(calls) == len(caches):
+            started.set()
+        await release.wait()
+        return [measured(prefix) for prefix in prefixes]
+
+    for cache in caches:
+        monkeypatch.setattr(cache.client, "mget", unavailable)
+    readers = [asyncio.create_task(read(caches[i % len(caches)], load)) for i in range(100)]
+    try:
+        await asyncio.wait_for(started.wait(), timeout=3)
+        release.set()
+        results = await asyncio.gather(*readers)
+        assert results == [[measured()]] * 100
+        assert calls == [["flow"]] * len(caches)
+    finally:
+        for reader in readers:
+            if not reader.done():
+                reader.cancel()
+        await asyncio.gather(*readers, return_exceptions=True)
 
 
 async def test_organization_and_database_are_both_part_of_cache_identity(caches):
