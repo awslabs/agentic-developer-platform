@@ -227,6 +227,16 @@ def test_later_owner_server_dry_run_does_not_change_environment_assumption(maint
     assert maintenance.qualify() == maintenance.known["environment_assumption"]
 
 
+@pytest.mark.parametrize("manager", ["adp-superplane-install", "another-installer"])
+def test_later_owner_dry_run_field_manager_is_not_authority(maintenance, manager):
+    value, event = add_later_dry_run(maintenance)
+    value["requestURI"] = value["requestURI"].replace(
+        "fieldManager=superplane-installer", "fieldManager=" + manager
+    )
+    event["message"] = json.dumps(value)
+    assert maintenance.qualify() == maintenance.known["environment_assumption"]
+
+
 @pytest.mark.parametrize(
     "fault",
     [
@@ -241,6 +251,8 @@ def test_later_owner_server_dry_run_does_not_change_environment_assumption(maint
         "unsuccessful",
         "reused-audit",
         "extra-query",
+        "empty-manager",
+        "duplicate-manager",
     ],
 )
 def test_later_dry_run_requires_exact_protected_owner_request(maintenance, fault):
@@ -265,6 +277,12 @@ def test_later_dry_run_requires_exact_protected_owner_request(maintenance, fault
         value["responseStatus"]["code"] = 500
     elif fault == "reused-audit":
         value["auditID"] = "audit-0"
+    elif fault == "empty-manager":
+        value["requestURI"] = value["requestURI"].replace(
+            "fieldManager=superplane-installer", "fieldManager="
+        )
+    elif fault == "duplicate-manager":
+        value["requestURI"] += "&fieldManager=another-installer"
     else:
         value["requestURI"] += "&unreviewed=true"
     event["message"] = json.dumps(value)

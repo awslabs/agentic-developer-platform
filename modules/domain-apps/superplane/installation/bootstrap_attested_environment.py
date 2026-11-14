@@ -25,6 +25,8 @@ def owner_dry_run(value, expected, owners, ended, now):
     try:
         ref, extra = value["objectRef"], value["user"]["extra"]
         parsed = urlsplit(value["requestURI"])
+        query = parse_qs(parsed.query, strict_parsing=True, keep_blank_values=True)
+        manager = query.get("fieldManager", [])
         return (
             value["verb"] == "patch"
             and value["stage"] == "ResponseComplete"
@@ -48,10 +50,14 @@ def owner_dry_run(value, expected, owners, ended, now):
             and not parsed.fragment
             and parsed.path
             == f"/api/v1/namespaces/{expected['namespace']}/configmaps/{expected['name']}"
-            and parse_qs(parsed.query, strict_parsing=True, keep_blank_values=True)
+            # Field ownership metadata is not the caller's identity. The exact
+            # owner above and server dryRun=All establish this nonpersistent request.
+            and len(manager) == 1
+            and bool(manager[0])
+            and query
             == {
                 "dryRun": ["All"],
-                "fieldManager": ["superplane-installer"],
+                "fieldManager": manager,
                 "fieldValidation": ["Strict"],
                 "force": ["false"],
                 "timeout": ["30s"],
