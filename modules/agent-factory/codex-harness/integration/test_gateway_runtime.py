@@ -36,7 +36,7 @@ from lib.task_run_client import TaskRunClient
 from src.agentauth import task_model
 from src.agentauth.bootstrap import envelope_digest
 from src.agentauth.task_admission import TaskAdmission
-from src.agentauth.task_responses_contract import TaskResponsesResult
+from src.agentauth.task_responses_contract import TASK_RESPONSES_REQUEST_SHAPE, TaskResponsesResult
 from src.agentauth.task_runtime import TaskRuntime
 from src.agentauth.task_runtime_routes import ModelBody
 from src.agentauth.task_turns import TaskTurnStore
@@ -176,6 +176,9 @@ def test_real_gateway_worker_sdk_completion(client, store, tmp_path, monkeypatch
             ROOT / "docs/task-api/contracts/v1/fixtures/valid/bootstrap-codex-response.json"
         ).read_text()
     )
+    # The schema-only golden uses an illustrative revision; runtime admission
+    # must carry the actual inline profile, just like tool/board profiles below.
+    golden["model_binding"]["request_shape_version"] = TASK_RESPONSES_REQUEST_SHAPE
     tool_mode = scenario.startswith("tools")
     actual_validation = scenario == "tools_docker"
     actual_publication = scenario == "tools_edit_validate_publish" or actual_developer
