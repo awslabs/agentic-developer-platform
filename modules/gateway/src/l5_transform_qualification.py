@@ -274,9 +274,13 @@ def create_router(backend_dependency):
         if intent is None or intent.actor_id != backend.actor.user_id or intent.request.get("action") != ACTION:
             raise denied("not_found", 404)
         response.headers["Cache-Control"] = "no-store"
-        return {**view_operation(await store.operation(operation_id)), "selection": intent.request,
-                "installed_candidate_sha256": digest(installed),
-                "installed_candidate_ref_sha256": digest(json.loads(os.environ["L5_TRANSFORM_OPERATOR_CANDIDATE_REF"])),
-                "qualified": False, "normal_run_admitted": False}
+        return {
+            **view_operation(await store.operation(operation_id)),
+            "selection": intent.request,
+            "installed_candidate_sha256": digest(installed),
+            "installed_candidate_ref_sha256": digest(json.loads(os.environ["L5_TRANSFORM_OPERATOR_CANDIDATE_REF"])),
+            "qualified": False,
+            "normal_run_admitted": False,
+        }
 
     return router
