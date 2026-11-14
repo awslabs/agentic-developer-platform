@@ -206,6 +206,72 @@ def test_exact_post_terminal_dry_run_and_apply_keep_payload_uncertainty(maintena
     assert validate_environment(result)["executed_payload_verified"] is False
 
 
+def add_later_dry_run(maintenance):
+    value = json.loads(maintenance.events[0]["message"])
+    value.update(
+        auditID="later-dry-run",
+        requestReceivedTimestamp="2026-11-13T03:00:00Z",
+        stageTimestamp="2026-11-13T03:00:00Z",
+    )
+    event = {
+        **maintenance.events[0],
+        "eventId": "later-dry-run",
+        "message": json.dumps(value),
+    }
+    maintenance.events.append(event)
+    return value, event
+
+
+def test_later_owner_server_dry_run_does_not_change_environment_assumption(maintenance):
+    add_later_dry_run(maintenance)
+    assert maintenance.qualify() == maintenance.known["environment_assumption"]
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "real-write",
+        "duplicate-dry-run",
+        "empty-dry-run",
+        "foreign-owner",
+        "foreign-object",
+        "subresource",
+        "before-terminal",
+        "uncompleted",
+        "unsuccessful",
+        "reused-audit",
+        "extra-query",
+    ],
+)
+def test_later_dry_run_requires_exact_protected_owner_request(maintenance, fault):
+    value, event = add_later_dry_run(maintenance)
+    if fault == "real-write":
+        value["requestURI"] = value["requestURI"].replace("&dryRun=All", "")
+    elif fault == "duplicate-dry-run":
+        value["requestURI"] += "&dryRun=All"
+    elif fault == "empty-dry-run":
+        value["requestURI"] = value["requestURI"].replace("dryRun=All", "dryRun=")
+    elif fault == "foreign-owner":
+        value["user"]["extra"]["principalId"] = ["foreign"]
+    elif fault == "foreign-object":
+        value["objectRef"]["name"] = "foreign"
+    elif fault == "subresource":
+        value["objectRef"]["subresource"] = "status"
+    elif fault == "before-terminal":
+        value["requestReceivedTimestamp"] = "2026-11-13T01:59:59Z"
+    elif fault == "uncompleted":
+        value["stage"] = "RequestReceived"
+    elif fault == "unsuccessful":
+        value["responseStatus"]["code"] = 500
+    elif fault == "reused-audit":
+        value["auditID"] = "audit-0"
+    else:
+        value["requestURI"] += "&unreviewed=true"
+    event["message"] = json.dumps(value)
+    with pytest.raises(ValueError):
+        maintenance.qualify()
+
+
 @pytest.mark.parametrize(
     "fault",
     [
