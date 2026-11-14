@@ -156,7 +156,12 @@ async def current(session, *, org_id, node_id, request, actor_id, lock=False):
         in (
             {("deployment_pending", "runnable")}
             if delivery
-            else {("merge_ready", "runnable"), ("awaiting_review", "runnable"), ("awaiting_review", "awaiting_external")}
+            else {
+                ("merge_ready", "runnable"),
+                ("merge_ready", "awaiting_external"),
+                ("awaiting_review", "runnable"),
+                ("awaiting_review", "awaiting_external"),
+            }
         ),
         "merge_settlement_phase_changed",
     )

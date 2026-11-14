@@ -53,6 +53,11 @@ name = "ADP Gateway (bedrock-mantle passthrough)"
 base_url = "http://127.0.0.1:9090/openai/v1"
 wire_api = "responses"
 env_key = "ADP_GATEWAY_PLACEHOLDER_KEY"
+# A disconnected stream may have incurred cost without a final receipt.
+# Never replay it automatically. The gateway owns the operation deadline;
+# its SSE comments do not reset Codex's event-level idle timer.
+stream_max_retries = 0
+stream_idle_timeout_ms = 1500000
 
 # Emergency soak-window fallback ONLY (#2713 I3): the original built-in
 # provider that signs bedrock directly via the pod IRSA credential chain. To

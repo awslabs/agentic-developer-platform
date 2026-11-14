@@ -1,3 +1,4 @@
+import { meteredModelConfig } from './model-config.js';
 import { gitlabIssue, gitlabApi, gitlabMergeRequests, publishedMergeRequest } from "./gitlab.js";
 import { DEVELOPMENT_TIMEOUT_MS } from "./timeouts.js";
 import { loadSharedInstructions } from "./shared-instructions.js";
@@ -267,7 +268,7 @@ export async function runDeveloper(task: DeveloperTask, prepared = false, report
   const persona = loadSharedInstructions(task.persona ?? "developer", await readFile(new URL(`../prompts/${task.persona ?? "developer"}.md`, import.meta.url), "utf8"));
   const options: CodexOptions = {
     baseUrl: task.baseUrl, apiKey: task.apiKey,
-    config: { developer_instructions: persona.text },
+    config: meteredModelConfig(persona.text, task.baseUrl),
     // Keep the worker's shell environment and credential wrappers, as Claude does.
     env: Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined)),
   };

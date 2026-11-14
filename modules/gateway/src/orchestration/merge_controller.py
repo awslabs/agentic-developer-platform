@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -411,14 +412,32 @@ class MergeServices:
                 if error.response.status_code not in {403, 422} or "permission" not in error.response.text.lower():
                     raise
                 token = await self.provider.token(binding, evidence=True)
-            evidence = await GitHubEvidenceSource().bound_pull_request(
-                org_id=node.org_id,
-                installation_id=binding.installation_id,
-                repo=binding.repo,
-                pr_number=binding.pr_number,
-                read_token=token,
-                client=self.provider.client,
-            )
+            async with AsyncExitStack() as stack:
+                client = self.provider.client or await stack.enter_async_context(
+                    httpx.AsyncClient(timeout=10, follow_redirects=False, trust_env=False)
+                )
+                # Independent provider reads must share the observation window.
+                # Sequential review-history and CI discovery could consume the
+                # runner's entire deadline and restart forever without a verdict.
+                # TaskGroup also cancels the sibling if either read fails.
+                try:
+                    async with asyncio.TaskGroup() as reads:
+                        evidence_task = reads.create_task(
+                            GitHubEvidenceSource().bound_pull_request(
+                                org_id=node.org_id,
+                                installation_id=binding.installation_id,
+                                repo=binding.repo,
+                                pr_number=binding.pr_number,
+                                read_token=token,
+                                client=client,
+                            )
+                        )
+                        observation_task = reads.create_task(GitHubMergeObserver(client, token, lambda: datetime.now(UTC)).observe(binding))
+                except ExceptionGroup as failures:
+                    # Preserve the provider error contract consumed by the
+                    # runner/recovery surface after sibling cancellation.
+                    raise failures.exceptions[0] from None
+                evidence, observation = evidence_task.result(), observation_task.result()
         if (
             evidence is None
             or not evidence.merged
@@ -433,12 +452,6 @@ class MergeServices:
         # The reviewer and merge controller use repository requirements to
         # select applicable checks. A merged PR must use that same policy:
         # GitHub's aggregate is null when no checks apply, not SUCCESS.
-        if not gitlab:
-            async with AsyncExitStack() as stack:
-                client = self.provider.client or await stack.enter_async_context(
-                    httpx.AsyncClient(timeout=10, follow_redirects=False, trust_env=False)
-                )
-                observation = await GitHubMergeObserver(client, token, lambda: datetime.now(UTC)).observe(binding)
         if not observation.merged or observation.head_sha != evidence.head_sha or observation.merge_commit_sha != evidence.merge_commit_sha:
             raise CycleBlockedError("merged_pr_identity_changed")
         if len(observation.requirements.checks) > 100 or len(observation.checks) > 200 or len(observation.sources) > 64:

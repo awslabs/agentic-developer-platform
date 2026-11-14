@@ -307,6 +307,33 @@ async def test_queue_admission_waits_for_actual_merge(merge):
     assert len(merge.mutations) == 1
 
 
+async def test_external_review_and_ci_reads_share_observation_window(merge, monkeypatch):
+    import asyncio
+
+    from src.orchestration.merge_evidence import GitHubEvidenceSource, GitHubMergeObserver
+
+    review_started, ci_started = asyncio.Event(), asyncio.Event()
+    original_review = GitHubEvidenceSource.bound_pull_request
+    original_ci = GitHubMergeObserver.observe
+
+    async def review(self, **kwargs):
+        review_started.set()
+        await asyncio.wait_for(ci_started.wait(), timeout=2)
+        return await original_review(self, **kwargs)
+
+    async def ci(self, binding):
+        ci_started.set()
+        await asyncio.wait_for(review_started.wait(), timeout=2)
+        return await original_ci(self, binding)
+
+    monkeypatch.setattr(GitHubEvidenceSource, "bound_pull_request", review)
+    monkeypatch.setattr(GitHubMergeObserver, "observe", ci)
+    merge.merge_remote()
+    result = await tick(merge)
+    assert (await state(merge))[2].state == "passed", result
+    assert merge.mutations == []
+
+
 async def test_external_merge_completes_with_current_verified_evidence_without_mutation(merge):
     merge.merge_remote()
     result = await tick(merge)

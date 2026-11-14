@@ -1,3 +1,4 @@
+import { meteredModelConfig } from './model-config.js';
 import { GitlabReviewClient } from "./gitlab-review.js";
 import { DEVELOPMENT_TIMEOUT_MS } from "./timeouts.js";
 import { parseReviewClosure, reconcileReviewedTasks, reviewClosureReport, reviewClosureSchema, type ReviewClosure } from './closure-report.js';
@@ -154,7 +155,7 @@ export async function observePublishedRepair(
 export function createReviewServices(runtime: ReviewRuntime & { repository: string }): EngineReviewServices {
   const instructions = loadSharedInstructions("reviewer", readFileSync(new URL("../prompts/reviewer.md", import.meta.url), "utf8"));
   const codex = new Codex({ baseUrl: runtime.proxyBaseUrl,
-    apiKey: "sigv4-proxy-placeholder", config: { developer_instructions: instructions.text }, env: { ...childEnvironment(), ...(runtime.observer?.control ? { ADP_CODEX_CONTROL_SOCKET: runtime.observer.control.socket } : {}) } });
+    apiKey: "sigv4-proxy-placeholder", config: meteredModelConfig(instructions.text, runtime.proxyBaseUrl), env: { ...childEnvironment(), ...(runtime.observer?.control ? { ADP_CODEX_CONTROL_SOCKET: runtime.observer.control.socket } : {}) } });
   // Retained turns share one execution allowance; CI polling does not consume it.
   const budget = new ModelExecutionBudget(Number(process.env.CODEX_REVIEWER_TURN_TIMEOUT_MS ?? DEVELOPMENT_TIMEOUT_MS));
   const thread = () => codex.startThread({ workingDirectory: runtime.workspace,

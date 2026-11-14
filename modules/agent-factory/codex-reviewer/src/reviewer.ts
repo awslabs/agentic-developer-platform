@@ -1,3 +1,4 @@
+import { meteredModelConfig } from './model-config.js';
 import { GitlabReviewClient } from "./gitlab-review.js";
 import { gitlabProject } from "./gitlab.js";
 import { DEVELOPMENT_TIMEOUT_MS } from "./timeouts.js";
@@ -163,7 +164,7 @@ async function runIssueReview(
   const codex = new Codex({
     baseUrl: runtime.proxyBaseUrl,
     apiKey: "sigv4-proxy-placeholder",
-    config: { developer_instructions: persona.text },
+    config: meteredModelConfig(persona.text, runtime.proxyBaseUrl),
     env: { ...childEnvironment(), ...(runtime.observer?.control ? { ADP_CODEX_CONTROL_SOCKET: runtime.observer.control.socket } : {}) },
   });
   const verdict = await codexVerdict(
