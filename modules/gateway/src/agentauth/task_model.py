@@ -525,6 +525,7 @@ class TaskModel:
         started = time.monotonic()
         sent = False
         reserved = False
+        independent_task_reserved = False
         error_code = "model_access_denied"
         context = policy.context
         try:
@@ -546,13 +547,28 @@ class TaskModel:
                     owner_user_id=identity.canonical_principal.removeprefix("human:"),
                 )
                 await self.db.commit()
+            posture_denial = await self.enforcement.prepare_enforcement_context(context, None)
+            if posture_denial is not None:
+                error_code = "budget_exceeded"
+                raise TaskStoreError("model budget policy unavailable")
             quote_body = json.dumps({"model": binding["model_id"], **request}, separators=(",", ":")).encode()
             quote = await quote_request(quote_body, "/openai/v1/responses" if responses_request else "/v1/messages")
             budget_target = replace(self.budget._target(scope="task:" + identity.task_id, cap=grant["limits"]["max_usd"]), entity_type="run")
-            await self.budget._initialize(budget_target)
-            context._budget_enforcement_enabled = True
-            context._policy_flow_target = budget_target
             context._policy_quote, context._policy_estimated_cost, context._policy_request_id = quote, quote.total_usd, turn_id
+            if context._budget_enforcement_enabled:
+                await self.budget._initialize(budget_target)
+                context._policy_flow_target = budget_target
+            else:
+                # Global OFF lifts hierarchy financial stalls, but the Task's
+                # explicit allowance remains hard. Do not observe this bounded
+                # meter as unbounded or settle it again with hierarchy usage.
+                context._policy_flow_target = None
+                if await confirm_quote_spendable(quote) is not None:
+                    raise TaskStoreError("model quote expired")
+                error_code = "budget_exceeded"
+                await self.budget.reserve_model_target(operation_id=turn_id, target=budget_target, amount=quote.total_usd)
+                independent_task_reserved = reserved = True
+                error_code = "model_access_denied"
             verdict = await self.enforcement.check_budget_hierarchy(context, quote.total_usd, request_id=turn_id)
             if not verdict.allowed:
                 error_code = "budget_exceeded"
@@ -625,7 +641,10 @@ class TaskModel:
                 actual_cost_usd=charged,
                 usage_known=True,
             )
-            await self.budget.verify_settlement(turn_id, charged, [budget_target])
+            if independent_task_reserved:
+                await self.budget.settle_model(operation_id=turn_id, target=budget_target, actual_usd=charged)
+            else:
+                await self.budget.verify_settlement(turn_id, charged, [budget_target])
             operation = await run_in_threadpool(self._save, operation, reservation_status="settled")
             return self.receipt(operation)
         except Exception as exc:
@@ -636,9 +655,13 @@ class TaskModel:
             if operation["operation_status"] == "confirmed":
                 return self.receipt(operation)  # Never discard a durable provider receipt.
             if reserved and not sent:
-                await self.enforcement.reconcile_reservation(
-                    context, turn_id, binding["model_id"], 0, 0, actual_cost_usd=Decimal(0), usage_known=True
-                )
+                try:
+                    await self.enforcement.reconcile_reservation(
+                        context, turn_id, binding["model_id"], 0, 0, actual_cost_usd=Decimal(0), usage_known=True
+                    )
+                finally:
+                    if independent_task_reserved:
+                        await self.budget.settle_model(operation_id=turn_id, target=budget_target, actual_usd=Decimal(0))
             operation = await run_in_threadpool(
                 self._save,
                 operation,
