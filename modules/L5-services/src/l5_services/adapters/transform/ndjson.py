@@ -6,6 +6,8 @@ from copy import deepcopy
 from hashlib import sha256
 from pathlib import Path, PurePosixPath
 
+from l5_services.adapters.transform.provider_diagnostics import provider_stop
+
 
 class TransformProtocolError(ValueError):
     pass
@@ -53,6 +55,7 @@ class TransformConversation:
         self.continuation_usage_pending = False
         self.trace = []
         self.trace_bytes = 0
+        self.stop_diagnostic = None
 
     def _record(self, value):
         self.trace_bytes += len(json.dumps(value, sort_keys=True).encode())
@@ -201,10 +204,10 @@ class TransformConversation:
                     raise TransformProtocolError("Transform completion lacks native identity or usage")
                 self.state, self.finished = "completed", True
                 self._record({"type": kind, "status": "completed"})
-            elif kind == "input_required":
-                self.state, self.finished = "unknown", True
-            elif kind == "error":
-                self.state, self.finished = "failed", True
+            elif kind in {"input_required", "error"}:
+                self.state, self.finished = ("unknown" if kind == "input_required" else "failed"), True
+                self.stop_diagnostic = provider_stop(event, line, session_observed=self.native_id is not None)
+                self._record({"type": "provider_stop", **self.stop_diagnostic})
             elif kind == "tool_call_start":
                 if event.get("trusted") is True and not self._permission(event):
                     raise TransformProtocolError("Transform attempted an unmediated tool outside the file policy")

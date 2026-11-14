@@ -80,8 +80,8 @@ else:
     assert (workspace / "allowed.txt").read_text() == "changed"
 
 
-@pytest.mark.parametrize("clarification", [False, True])
-def test_provider_commits_do_not_hide_original_patch(monkeypatch, tmp_path, capsys, clarification):
+@pytest.mark.parametrize("stop", [None, "input_after", "error_before", "input_before"])
+def test_provider_retains_original_patch_or_explicit_stop(monkeypatch, tmp_path, capsys, stop):
     if (platform.system() != "Linux" or platform.machine() != "x86_64"
             or ctypes.CDLL(None).syscall(444, 0, 0, 1) < 3 or not Path("/usr/local/bin/node").exists()):
         pytest.skip("Node and Landlock are required for the isolated provider fixture")
@@ -107,10 +107,15 @@ rl.on('line', line => {
   }
 });
 """)
-    if clarification:
+    if stop == "input_after":
         fake.write_text(fake.read_text().replace("emit({type:'complete', status:'completed'});",
             "emit({type:'text_delta', content:'Which approach should I use?'});"
             "emit({type:'input_required', reason:'agent_turn_complete'});"))
+    elif stop in {"error_before", "input_before"}:
+        event = ({"type": "error", "message": "start_session failed: Authentication failed: private-secret"}
+                 if stop == "error_before" else {"type": "input_required", "reason": "private-prompt"})
+        fake.write_text("require('readline').createInterface({input:process.stdin}).on('line', () => {"
+                        + "console.log(JSON.stringify(" + json.dumps(event) + "));});")
     binary_hash = sha256(fake.read_bytes()).hexdigest()
     original_path = Path
 
@@ -144,7 +149,15 @@ rl.on('line', line => {
     provider_runner.run_provider({"intent": intent, "manifest": manifest,
                                  "files": {"src/example.py": base64.b64encode(contents).decode()}})
     emitted = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
-    if clarification:
+    if stop in {"error_before", "input_before"}:
+        assert len(emitted) == 1
+        assert emitted[0]["readback"] is None
+        assert emitted[0]["provider_stop"]["category"] == ("authentication" if stop == "error_before" else "input_required")
+        assert emitted[0]["provider_stop"]["session_observed"] is False
+        assert all(key not in emitted[0] for key in ("patch", "candidate_files", "candidate_modes"))
+        assert "private-secret" not in json.dumps(emitted) and "private-prompt" not in json.dumps(emitted)
+        return
+    if stop == "input_after":
         assert (workspace / "src/example.py").read_bytes() == b"changed\n"
         assert emitted[-1]["readback"]["state"] == "unknown"
         assert all("patch" not in record and record["readback"]["state"] != "completed" for record in emitted)
