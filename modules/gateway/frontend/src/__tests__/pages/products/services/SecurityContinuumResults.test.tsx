@@ -37,6 +37,196 @@ async function start() {
   await screen.findByText('Applying the repair, running checks, and opening a pull request');
 }
 
+function serverReceipt(): SecurityRemediationReceipt {
+  return { ...receipt, task_id: 'task', state: 'task_pending', auto_rescan: true, delivery_mode: 'auto_merge',
+    continuation: { schema: 'continuum-continuation/v1', mode: 'server', operation_id: 'saved-operation',
+      state: 'waiting', stage: 'waiting_task', reason_code: null, updated_at: new Date().toISOString(),
+      expires_at: new Date(Date.now() + 3600000).toISOString(), retry_at: null } };
+}
+
+it.each([false, true])('restores server progress after reload and observes delivery with rescan=%s without browser mutations', async autoRescan => {
+  const saved = { ...serverReceipt(), auto_rescan: autoRescan };
+  vi.mocked(api.getContinuumRemediationStatus).mockResolvedValue(saved);
+  vi.useFakeTimers();
+  const view = await act(async () => render(<SecurityContinuumResults productId="product" projectId="project" result={result} />));
+  expect(screen.getByText('You can leave this page. ADP continues the saved workflow and records its progress.')).toBeVisible();
+  expect(screen.queryByRole('button', { name: /Continue repair/ })).not.toBeInTheDocument();
+  view.unmount();
+  await act(async () => { render(<SecurityContinuumResults productId="product" projectId="project" result={result} />); });
+  expect(screen.getByText('You can leave this page. ADP continues the saved workflow and records its progress.')).toBeVisible();
+  vi.mocked(api.getContinuumRemediationStatus).mockResolvedValue({ ...saved, publication,
+    state: autoRescan ? 'awaiting_rescan' : 'pr_ready_unverified',
+    continuation: { ...saved.continuation!, stage: autoRescan ? 'waiting_scan' : 'waiting_merge' } });
+  await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+  vi.mocked(api.getContinuumRemediationStatus).mockResolvedValue({ ...saved, publication, fixed: autoRescan,
+    state: autoRescan ? 'verified_in_revision' : 'pr_ready_unverified', merge_verified: true,
+    continuation: { ...saved.continuation!, state: 'complete', stage: 'complete' },
+    merge: { state: 'merged', head_revision: publication.head_revision, merge_commit: 'c'.repeat(40), reason_codes: [] } });
+  await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+  expect(screen.getByText(autoRescan ? 'Merged; fix verified in the scanned revision' : 'Merged; security verification pending')).toBeVisible();
+  const reads = vi.mocked(api.getContinuumRemediationStatus).mock.calls.length;
+  await act(async () => { await vi.advanceTimersByTimeAsync(20000); });
+  expect(api.getContinuumRemediationStatus).toHaveBeenCalledTimes(reads);
+  expect(api.prepareContinuumRemediation).not.toHaveBeenCalled();
+  expect(api.startContinuumRemediationTask).not.toHaveBeenCalled();
+  expect(api.verifyContinuumRemediation).not.toHaveBeenCalled();
+  expect(api.planContinuumRemediationRescan).not.toHaveBeenCalled();
+  expect(api.startContinuumRemediationRescan).not.toHaveBeenCalled();
+  expect(api.mergeContinuumRemediation).not.toHaveBeenCalled();
+});
+
+it('hands a new repair to the server and observes independent validation without browser continuation', async () => {
+  const saved = { ...serverReceipt(), delivery_mode: 'pull_request' as const };
+  vi.mocked(api.verifyContinuumRemediation).mockResolvedValue(saved);
+  vi.useFakeTimers();
+  await act(async () => { render(<SecurityContinuumResults productId="product" projectId="project" result={result} />); });
+  expect(screen.getByRole('button', { name: 'Repair and verify' })).toBeEnabled();
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Repair and verify' })); });
+  vi.mocked(api.getContinuumRemediationStatus).mockResolvedValue({ ...saved,
+    continuation: { ...saved.continuation!, stage: 'waiting_validation' } });
+  await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+  expect(screen.getByText('Waiting for repository validation')).toBeVisible();
+  expect(screen.queryByRole('button', { name: /Continue repair/ })).not.toBeInTheDocument();
+  expect(api.startContinuumRemediationTask).toHaveBeenCalledTimes(1);
+  expect(api.verifyContinuumRemediation).toHaveBeenCalledTimes(1);
+  expect(api.planContinuumRemediationRescan).not.toHaveBeenCalled();
+  expect(api.startContinuumRemediationRescan).not.toHaveBeenCalled();
+  expect(api.mergeContinuumRemediation).not.toHaveBeenCalled();
+});
+
+it.each(['poll', 'refresh'])('retains the last server receipt without claiming active progress after a failed %s', async source => {
+  const saved = { ...serverReceipt(), publication, state: 'awaiting_rescan',
+    continuation: { ...serverReceipt().continuation!, stage: 'waiting_scan' as const } };
+  vi.mocked(api.getContinuumRemediationStatus).mockResolvedValue(saved);
+  vi.useFakeTimers();
+  await act(async () => { render(<SecurityContinuumResults productId="product" projectId="project" result={result} />); });
+  expect(screen.getByText('You can leave this page. ADP continues the saved workflow and records its progress.')).toBeVisible();
+  vi.mocked(api.getContinuumRemediationStatus).mockRejectedValue({ status: 503 });
+  await act(async () => {
+    if (source === 'poll') await vi.advanceTimersByTimeAsync(5000);
+    else fireEvent.click(screen.getByRole('button', { name: 'Refresh repair status' }));
+  });
+  expect(screen.getByRole('alert')).toHaveTextContent(source === 'poll'
+    ? 'Repair progress could not be confirmed' : 'Saved repair progress could not be read');
+  expect(screen.getByRole('link', { name: 'Open pull request #42' })).toHaveAttribute('href', publication.url);
+  expect(screen.queryByText('You can leave this page. ADP continues the saved workflow and records its progress.')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /Continue repair/ })).not.toBeInTheDocument();
+  const reads = vi.mocked(api.getContinuumRemediationStatus).mock.calls.length;
+  await act(async () => { await vi.advanceTimersByTimeAsync(20000); });
+  expect(api.getContinuumRemediationStatus).toHaveBeenCalledTimes(reads);
+  expect(api.prepareContinuumRemediation).not.toHaveBeenCalled();
+  expect(api.startContinuumRemediationTask).not.toHaveBeenCalled();
+  expect(api.verifyContinuumRemediation).not.toHaveBeenCalled();
+  expect(api.planContinuumRemediationRescan).not.toHaveBeenCalled();
+  expect(api.startContinuumRemediationRescan).not.toHaveBeenCalled();
+  expect(api.mergeContinuumRemediation).not.toHaveBeenCalled();
+});
+
+it.each(['missing', 'unrecognized', 'malformed'])('never transfers server ownership to the browser after %s continuation metadata', async condition => {
+  const saved = serverReceipt();
+  vi.mocked(api.getContinuumRemediationStatus).mockResolvedValue(saved);
+  vi.useFakeTimers();
+  await act(async () => { render(<SecurityContinuumResults productId="product" projectId="project" result={result} />); });
+  expect(screen.getByText('You can leave this page. ADP continues the saved workflow and records its progress.')).toBeVisible();
+  const changed = { ...saved, state: 'awaiting_rescan', publication };
+  if (condition === 'missing') delete changed.continuation;
+  else Object.assign(changed, { continuation: condition === 'malformed' ? null : { ...saved.continuation, schema: 'unrecognized' } });
+  vi.mocked(api.getContinuumRemediationStatus).mockResolvedValue(changed);
+  await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+  expect(screen.getByRole('alert')).toHaveTextContent('Automatic workflow status could not be confirmed');
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Refresh repair status' })); });
+  expect(screen.queryByRole('button', { name: /Continue repair/ })).not.toBeInTheDocument();
+  const reads = vi.mocked(api.getContinuumRemediationStatus).mock.calls.length;
+  await act(async () => { await vi.advanceTimersByTimeAsync(20000); });
+  expect(api.getContinuumRemediationStatus).toHaveBeenCalledTimes(reads);
+  expect(api.prepareContinuumRemediation).not.toHaveBeenCalled();
+  expect(api.planContinuumRemediationRescan).not.toHaveBeenCalled();
+  expect(api.startContinuumRemediationRescan).not.toHaveBeenCalled();
+  expect(api.mergeContinuumRemediation).not.toHaveBeenCalled();
+});
+
+it.each(['blocked', 'unknown'] as const)('shows a server %s stop without silently resuming it', async state => {
+  const saved = serverReceipt();
+  vi.mocked(api.getContinuumRemediationStatus).mockResolvedValue({ ...saved,
+    continuation: { ...saved.continuation!, state, reason_code: 'current_authority_required' } });
+  render(<SecurityContinuumResults productId="product" projectId="project" result={result} />);
+  await screen.findByText(state === 'blocked' ? 'Automatic workflow needs attention' : 'Automatic workflow outcome needs confirmation');
+  expect(screen.getByText('Workflow: current authority required.')).toBeVisible();
+  expect(screen.queryByRole('button', { name: /Continue repair/ })).not.toBeInTheDocument();
+  vi.useFakeTimers();
+  await act(async () => { await vi.advanceTimersByTimeAsync(20000); });
+  expect(api.getContinuumRemediationStatus).toHaveBeenCalledTimes(1);
+  expect(api.startContinuumRemediationRescan).not.toHaveBeenCalled();
+  expect(api.mergeContinuumRemediation).not.toHaveBeenCalled();
+});
+
+it('reads a scheduled unknown server outcome without replaying its merge', async () => {
+  const saved = serverReceipt();
+  vi.mocked(api.getContinuumRemediationStatus).mockResolvedValue({ ...saved, publication,
+    state: 'pr_ready_unverified', auto_rescan: false,
+    continuation: { ...saved.continuation!, state: 'unknown', stage: 'waiting_merge', retry_at: new Date().toISOString() },
+    merge: { state: 'outcome_unknown', head_revision: publication.head_revision, reason_codes: [] } });
+  vi.useFakeTimers();
+  await act(async () => { render(<SecurityContinuumResults productId="product" projectId="project" result={result} />); });
+  expect(screen.getByText('Merge outcome needs confirmation')).toBeVisible();
+  await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+  expect(api.getContinuumRemediationStatus).toHaveBeenCalledTimes(3);
+  expect(api.mergeContinuumRemediation).not.toHaveBeenCalled();
+  expect(screen.getByRole('button', { name: 'Reconcile merge outcome' })).toBeEnabled();
+});
+
+it.each(['blocked', 'unknown', 'expired', 'unrecognized'] as const)('shows a %s controller ahead of retained pending merge progress', async condition => {
+  const saved = serverReceipt();
+  const continuation = { ...saved.continuation!, stage: 'waiting_merge' as const };
+  if (condition === 'blocked' || condition === 'unknown') continuation.state = condition;
+  if (condition === 'expired') continuation.expires_at = new Date(Date.now() - 1000).toISOString();
+  const status = { ...saved, publication, state: 'pr_ready_unverified', auto_rescan: false, continuation,
+    merge: { state: condition === 'unknown' ? 'queued' as const : 'waiting' as const,
+      head_revision: publication.head_revision, reason_codes: [] } };
+  if (condition === 'unrecognized') Object.assign(status, { continuation: { ...continuation, schema: 'unknown' } });
+  vi.mocked(api.getContinuumRemediationStatus).mockResolvedValue(status);
+  render(<SecurityContinuumResults productId="product" projectId="project" result={result} />);
+  await screen.findByText({ blocked: 'Automatic workflow needs attention', unknown: 'Automatic workflow outcome needs confirmation',
+    expired: 'Workflow permission has expired; confirm the saved outcome',
+    unrecognized: 'Automatic workflow status needs confirmation' }[condition]);
+  expect(screen.queryByText('Waiting for GitHub checks before merging')).not.toBeInTheDocument();
+  expect(screen.queryByText('Waiting in the GitHub merge queue')).not.toBeInTheDocument();
+  expect(screen.queryByText('You can leave this page. ADP continues the saved workflow and records its progress.')).not.toBeInTheDocument();
+  expect(api.mergeContinuumRemediation).not.toHaveBeenCalled();
+});
+
+it('keeps a failed Task visible even before the server records its stop', async () => {
+  const saved = { ...serverReceipt(), task_observation: { state: 'failed',
+    error: { code: 'protocol_violation', message: 'The repair Task stopped before validation.' } } };
+  vi.mocked(api.getContinuumRemediationStatus).mockResolvedValue(saved);
+  render(<SecurityContinuumResults productId="product" projectId="project" result={result} />);
+  await screen.findByText('Repair Task failed');
+  expect(screen.getByRole('alert')).toHaveTextContent('The repair Task stopped before validation.');
+  expect(screen.queryByText('You can leave this page. ADP continues the saved workflow and records its progress.')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /Continue repair/ })).not.toBeInTheDocument();
+  expect(api.startContinuumRemediationRescan).not.toHaveBeenCalled();
+});
+
+it('retains expired server intent without claiming that the workflow continues', async () => {
+  const saved = serverReceipt();
+  vi.mocked(api.getContinuumRemediationStatus).mockResolvedValue({ ...saved,
+    continuation: { ...saved.continuation!, expires_at: new Date(Date.now() - 1000).toISOString() } });
+  vi.useFakeTimers();
+  await act(async () => { render(<SecurityContinuumResults productId="product" projectId="project" result={result} />); });
+  expect(screen.getByText('Workflow permission has expired; confirm the saved outcome')).toBeVisible();
+  expect(screen.queryByRole('button', { name: /Continue repair/ })).not.toBeInTheDocument();
+  expect(screen.queryByText('You can leave this page. ADP continues the saved workflow and records its progress.')).not.toBeInTheDocument();
+  vi.mocked(api.getContinuumRemediationStatus).mockResolvedValue({ ...saved,
+    continuation: { ...saved.continuation!, state: 'blocked', reason_code: 'workflow_expired' } });
+  await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+  expect(screen.getByText('Workflow: workflow expired.')).toBeVisible();
+  await act(async () => { await vi.advanceTimersByTimeAsync(20000); });
+  expect(api.getContinuumRemediationStatus).toHaveBeenCalledTimes(2);
+  expect(api.startContinuumRemediationRescan).not.toHaveBeenCalled();
+  expect(api.mergeContinuumRemediation).not.toHaveBeenCalled();
+});
+
 it('puts the saved repair and persistent Task board first, with unused proposal setup collapsed', async () => {
   const proposals = ['unused-one', 'unused-two', 'saved'].map(id => ({
     ...result.continuum!.artifacts[0], artifactId: id, issue_id: id,
