@@ -205,3 +205,21 @@ async def test_open_pr_without_workflow_target_attestation_holds():
     with pytest.raises(EvidenceUnavailableError) as error:
         await checks(Provider(runs=[current]))
     assert error.value.reason == EligibilityReason.CI_REQUIREMENTS_UNRESOLVED
+
+
+async def test_identical_workflows_parse_once_across_revisions_and_events(monkeypatch):
+    from src.orchestration import github_ci
+
+    calls = []
+    original = github_ci.parse_workflow
+
+    def parse(document):
+        calls.append(document)
+        return original(document)
+
+    # Production images may have only the pure-Python loader. It must preserve
+    # YAML `on` and string scalars while avoiding six parses per workflow.
+    monkeypatch.delattr(github_ci.yaml, "CBaseLoader", raising=False)
+    monkeypatch.setattr(github_ci, "parse_workflow", parse)
+    assert (await checks(Provider()))[0].state == "pending"
+    assert len(calls) == 1
