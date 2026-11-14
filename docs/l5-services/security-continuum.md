@@ -127,7 +127,7 @@ stops unattempted automatic merges.
 
 In Product → Security settings, **Run a Continuum verification rescan after each
 repair** is a saved checkbox, off by default. It adds one paid scan of the validated
-PR revision using the same complete source scope as the original scan. It uses the
+PR revision using the saved, approved source scope for that repair. It uses the
 normal Continuum scan-and-patch pipeline, not a dedicated validation API. Save the
 setting before starting a repair. The setting is stored as
 `continuum_auto_rescan` on the Product's Security configuration, separately from
