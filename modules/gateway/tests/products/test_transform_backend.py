@@ -366,6 +366,26 @@ async def test_transform_budget_api_requires_admin_and_current_policy_before_cap
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("amount,mode", [("1", "hard"), ("2000", "soft")])
+async def test_transform_budget_refuses_legacy_admin_put(transform_gateway, test_client, source_member, amount, mode):
+    scenario = transform_gateway
+    source_member.is_admin = True
+    admitted = await test_client.post(scenario.path + "/runs", json=scenario.body, headers={"Idempotency-Key": "transform-budget-legacy-0001"})
+    assert admitted.status_code == 202, admitted.text
+    before = await test_client.get(scenario.path + "/budget/daily")
+    assert before.status_code == 200, before.text
+    assert Decimal(str(before.json()["exposure_usd"])) == 300
+    denied = await test_client.put(
+        f"/admin/organizations/{source_member.org_id}/budget/native_service/transform",
+        json={"budget_amount_usd": amount, "enforcement_mode": mode},
+    )
+    assert denied.status_code == 422, denied.text
+    after = await test_client.get(scenario.path + "/budget/daily")
+    assert after.status_code == 200, after.text
+    assert after.json() == before.json() and after.headers["ETag"] == before.headers["ETag"]
+
+
+@pytest.mark.asyncio
 async def test_transform_normal_admission_and_duplicate_use_scoped_capture(transform_gateway, test_client, db_session):
     scenario = transform_gateway
     headers = {"Idempotency-Key": "transform-request-0001"}

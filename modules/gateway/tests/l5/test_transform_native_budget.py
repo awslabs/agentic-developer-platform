@@ -417,10 +417,31 @@ async def test_generic_budget_surfaces_do_not_author_or_misreport_native_cost(se
     from src.admin.schemas import BudgetCreateRequest
     from src.admin.service import AdminService
     from src.budget.read_authorization import BudgetReadScope
+    from src.budget.service import BudgetService
+    from src.shared.exceptions import ValidationError as BudgetValidationError
+    from src.shared.schemas.budget import BudgetCreateRequest as GenericBudgetCreateRequest
+    from src.shared.schemas.budget import BudgetUpdateRequest
 
     with pytest.raises(ValidationError):
         BudgetCreateRequest(entity_type="native_service", entity_id="transform", period_type="daily", budget_amount_usd="10")
     async with sessions() as db:
+        native = await budget(db)
+        native_id = native.id
+        original_revision = native.updated_at
+        await db.commit()
+        generic = BudgetService(db)
+        with pytest.raises(BudgetValidationError):
+            await generic.create_budget(
+                GenericBudgetCreateRequest(entity_type="native_service", entity_id="arbitrary", period_type="daily", budget_amount_usd="10"),
+                "tenant-one",
+            )
+        with pytest.raises(BudgetValidationError):
+            await generic.update_budget(native_id, BudgetUpdateRequest(budget_amount_usd="1", enforcement_mode="soft"), "tenant-one")
+        with pytest.raises(BudgetValidationError):
+            await generic.delete_budget(native_id, "tenant-one")
+        await db.refresh(native)
+        assert native.budget_amount_usd == 10 and native.enforcement_mode == "hard"
+        assert routes.aware(native.updated_at) == original_revision
         with pytest.raises(ResourceNotFoundError):
             await AdminService(db).resolve_budget_target("tenant-one", "native_service", "transform")
         scope = BudgetReadScope(db, SimpleNamespace(org_id="tenant-one"), AsyncMock(), AdminRole.PLATFORM_ADMIN, frozenset())
