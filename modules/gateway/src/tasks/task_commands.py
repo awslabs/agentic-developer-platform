@@ -23,7 +23,7 @@ from src.tasks.records import (
     task_run_grant_sort_key,
     validate_uuid,
 )
-from src.tasks.store import TaskStore, _is_conditional_failure, _iso, _serialize
+from src.tasks.store import TaskStore, TaskStoreError, _is_conditional_failure, _iso, _serialize
 
 TERMINAL = frozenset({"completed", "failed", "cancelled"})
 
@@ -741,3 +741,44 @@ class TaskCommands:
         if snapshot["state"] in TERMINAL:
             self._reconcile_artifact_retention(identity.task_id)
         return {"schema_version": "1.0", "operation_status": "confirmed" if stopped else "unknown", "stop_only": True, "queue_ack_status": ack}
+
+
+def model_handoff_items(repository, operation, updated, task, *, now):
+    if updated.get("handoff") == operation.get("handoff"):
+        return []
+    commands = TaskCommands(repository)
+    linked = [
+        row for row in commands.commands(operation["task_id"]) if row.get("turn_id") == operation["turn_id"] and row.get("status") == "consumed"
+    ]
+    sequence = int(task["event_sequence"])
+    if sequence + len(linked) > 10000:
+        raise TaskStoreError("task event budget exhausted")
+    items = []
+    for offset, row in enumerate(linked, 1):
+        changed = {**row, "handoff": updated["handoff"], "updated_at": now}
+        put = commands._put(changed)
+        put["Put"].update(
+            ConditionExpression="turn_id = :turn AND #status = :consumed AND handoff = :previous",
+            ExpressionAttributeNames={"#status": "status"},
+            ExpressionAttributeValues=_serialize({":turn": operation["turn_id"], ":consumed": "consumed", ":previous": row["handoff"]}),
+        )
+        items.append(put)
+        event = repository._event_item(
+            task_id=operation["task_id"],
+            scope=task["scope"],
+            sequence=sequence + offset,
+            kind="command.updated",
+            invocation_id=operation["invocation_id"],
+            generation=int(operation["generation"]),
+            runtime_attempt_id=operation["runtime_attempt_id"],
+            timestamp=now,
+            data={
+                "command_id": row["command_id"],
+                "command_status": "consumed",
+                "handoff": updated["handoff"],
+                "turn_id": operation["turn_id"],
+                "turn_number": row["turn_number"],
+            },
+        )
+        items.append(commands._put(event))
+    return items

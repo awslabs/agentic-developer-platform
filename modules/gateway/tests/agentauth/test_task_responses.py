@@ -10,7 +10,7 @@ import pytest
 from pydantic import ValidationError
 
 from src.agentauth import task_responses as module
-from src.agentauth.task_responses_contract import TaskResponsesRequest, TaskResponsesResult
+from src.agentauth.task_responses_contract import TASK_RESPONSES_REQUEST_SHAPE, TaskResponsesRequest, TaskResponsesResult
 from src.agentauth.task_runtime_routes import ModelBody
 from src.tasks.records import payload_digest
 from src.tasks.store import TaskStoreError
@@ -94,7 +94,12 @@ def test_responses_usage_is_inclusive_and_reasoning_is_bounded():
 
 
 def responses_fixture(model, monkeypatch):
-    binding = {**model.service.readiness.return_value[0], "transport": "openai_responses", "model_id": "openai.gpt-6-astra"}
+    binding = {
+        **model.service.readiness.return_value[0],
+        "transport": "openai_responses",
+        "model_id": "openai.gpt-6-astra",
+        "request_shape_version": TASK_RESPONSES_REQUEST_SHAPE,
+    }
     # No production persona is enabled by this fixture. Real admission still
     # requires the authoritative registry and distinct invocability evidence.
     import hashlib
@@ -221,7 +226,7 @@ async def test_actual_responses_transport_signs_bound_model_and_validates_provid
     invocation = dict(
         db=object(),
         identity=SimpleNamespace(tenant="fixture-tenant", canonical_principal="fixture-principal"),
-        binding={"model_id": "openai.gpt-6-astra"},
+        binding={"model_id": "openai.gpt-6-astra", "request_shape_version": TASK_RESPONSES_REQUEST_SHAPE},
         target=SimpleNamespace(is_platform=True, region="us-east-1"),
         request=request(),
         operation_id="fixture-op",
@@ -250,7 +255,7 @@ async def test_destination_failure_never_falls_back_to_platform(monkeypatch):
         await module.invoke_task_responses(
             object(),
             identity=SimpleNamespace(tenant="tenant", canonical_principal="service-principal"),
-            binding={"model_id": "openai.gpt-6-astra"},
+            binding={"model_id": "openai.gpt-6-astra", "request_shape_version": TASK_RESPONSES_REQUEST_SHAPE},
             target=SimpleNamespace(is_platform=False),
             request=request(),
             operation_id="fixture-op",
@@ -275,7 +280,7 @@ async def test_destination_must_match_admitted_region_and_aws_endpoint(monkeypat
         await module.invoke_task_responses(
             object(),
             identity=SimpleNamespace(tenant="tenant", canonical_principal="service-principal"),
-            binding={"model_id": "openai.gpt-6-astra"},
+            binding={"model_id": "openai.gpt-6-astra", "request_shape_version": TASK_RESPONSES_REQUEST_SHAPE},
             target=SimpleNamespace(is_platform=True, region="us-east-1"),
             request=request(),
             operation_id="fixture-op",

@@ -72,7 +72,7 @@ def _valid_response_block(block, request):
     return tool.name in {item["name"] for item in request["tools"]}
 
 
-async def invoke_task_messages(db, *, identity, binding, target, request, operation_id):
+async def invoke_task_messages(db, *, identity, binding, target, request, operation_id, before_send=None):
     credentials = None
     if not target.is_platform:
         from src.tasks.human_authority import principal_owner
@@ -95,6 +95,8 @@ async def invoke_task_messages(db, *, identity, binding, target, request, operat
     body = json.dumps({"anthropic_version": "bedrock-2023-05-31", **request}, separators=(",", ":"))
 
     def invoke():
+        if before_send is not None:
+            before_send()
         response = client.invoke_model(modelId=binding["model_id"], contentType="application/json", accept="application/json", body=body)
         raw = response["body"].read(65537)
         response["body"].close()
@@ -286,47 +288,9 @@ class TaskModel:
             raise TaskStoreError("model operation claim refused") from None
 
     def _command_handoff_items(self, operation, updated, task):
-        if updated.get("handoff") == operation.get("handoff"):
-            return []
-        from src.tasks.task_commands import TaskCommands
+        from src.tasks.task_commands import model_handoff_items
 
-        commands = TaskCommands(self.repository)
-        linked = [
-            row for row in commands.commands(operation["task_id"]) if row.get("turn_id") == operation["turn_id"] and row.get("status") == "consumed"
-        ]
-        sequence = int(task["event_sequence"])
-        if sequence + len(linked) > 10000:
-            raise TaskStoreError("task event budget exhausted")
-        now = self.clock().strftime("%Y-%m-%dT%H:%M:%SZ")
-        items = []
-        for offset, row in enumerate(linked, 1):
-            changed = {**row, "handoff": updated["handoff"], "updated_at": now}
-            put = commands._put(changed)
-            put["Put"].update(
-                ConditionExpression="turn_id = :turn AND #status = :consumed AND handoff = :previous",
-                ExpressionAttributeNames={"#status": "status"},
-                ExpressionAttributeValues=_serialize({":turn": operation["turn_id"], ":consumed": "consumed", ":previous": row["handoff"]}),
-            )
-            items.append(put)
-            event = self.repository._event_item(
-                task_id=operation["task_id"],
-                scope=task["scope"],
-                sequence=sequence + offset,
-                kind="command.updated",
-                invocation_id=operation["invocation_id"],
-                generation=int(operation["generation"]),
-                runtime_attempt_id=operation["runtime_attempt_id"],
-                timestamp=now,
-                data={
-                    "command_id": row["command_id"],
-                    "command_status": "consumed",
-                    "handoff": updated["handoff"],
-                    "turn_id": operation["turn_id"],
-                    "turn_number": row["turn_number"],
-                },
-            )
-            items.append(commands._put(event))
-        return items
+        return model_handoff_items(self.repository, operation, updated, task, now=self.clock().strftime("%Y-%m-%dT%H:%M:%SZ"))
 
     def _save(self, operation, *, authorize_identity=None, **updates):
         updated = {**operation, **updates}
@@ -389,18 +353,9 @@ class TaskModel:
         if sdk_request and responses_request:
             raise TaskStoreError("ambiguous model transport")
         if responses_request:
-            from src.agentauth.task_model_input import TaskBoardResponsesRequest
-            from src.agentauth.task_responses_contract import TaskResponsesRequest
-            from src.agentauth.task_responses_tools_contract import TaskToolsResponsesRequest
+            from src.agentauth.task_responses_profiles import responses_input_profile
 
-            contract = (
-                TaskBoardResponsesRequest
-                if input_transport is not None
-                else TaskToolsResponsesRequest
-                if "tools" in request
-                else TaskResponsesRequest
-            )
-            contract.model_validate(request)
+            responses_input_profile(tools="tools" in request, input_transport=input_transport is not None).request.model_validate(request)
         if payload_digest(request) != request_digest:
             raise TaskStoreError("model request digest mismatch")
         task = await run_in_threadpool(self._current, identity)
@@ -433,6 +388,12 @@ class TaskModel:
         transport = "openai_responses" if responses_request else "anthropic_messages"
         if grant["model_binding"].get("transport") != transport:
             raise TaskStoreError("task model transport does not match grant")
+        if responses_request:
+            from src.agentauth.task_responses_profiles import responses_profile
+
+            admitted_profile = responses_profile(grant["model_binding"].get("request_shape_version"))
+            if admitted_profile != responses_input_profile(tools="tools" in request, input_transport=input_transport is not None):
+                raise TaskStoreError("task Responses request profile differs from admission")
         max_persona_turns = None
         tool_history = None
         tool_profile = False
@@ -578,11 +539,27 @@ class TaskModel:
                 raise TaskStoreError("model quote expired")
             await run_in_threadpool(self._current, identity)
             operation = await run_in_threadpool(self._save, operation, authorize_identity=identity, reservation_status="reserved", handoff="prepared")
-            sent = True  # Every failure from this point conservatively retains the upper bound.
             from src.agentauth.task_responses import invoke_task_responses
 
+            def before_send():
+                nonlocal sent
+                # Native adapters call this immediately before the first
+                # network effect. Preparation/validation cannot imply a send.
+                sent = True
+
             provider = self.provider or (invoke_task_responses if responses_request else invoke_task_messages)
-            result = await provider(self.db, identity=identity, binding=binding, target=target, request=request, operation_id=turn_id)
+            if self.provider is not None:
+                # A substituted adapter has no proven send boundary.
+                before_send()
+            result = await provider(
+                self.db,
+                identity=identity,
+                binding=binding,
+                target=target,
+                request=request,
+                operation_id=turn_id,
+                **({"before_send": before_send} if self.provider is None else {}),
+            )
             decision = result["price"]
             measured_cost = Decimal(decision.ledger_cost_usd)
             # Missing pricing facts retain the full upper bound, never a guessed
@@ -662,6 +639,8 @@ class TaskModel:
                 finally:
                     if independent_task_reserved:
                         await self.budget.settle_model(operation_id=turn_id, target=budget_target, actual_usd=Decimal(0))
+                    else:
+                        await self.budget.verify_settlement(turn_id, Decimal(0), [budget_target])
             operation = await run_in_threadpool(
                 self._save,
                 operation,
