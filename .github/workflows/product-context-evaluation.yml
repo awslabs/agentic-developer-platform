@@ -94,14 +94,17 @@ jobs:
       - name: Install evaluated source and client test dependencies
         run: |
           set -euo pipefail
-          python -m pip install -e 'evaluated-source/modules/gateway[dev]' \
-            -e 'evaluated-source/modules/L5-services[dev]' \
-            -e 'evaluated-source/libs/python/adp-common[l5-consumers]' \
-            -r evaluated-source/modules/agent-context/images/context-mcp/requirements.txt
           python - <<'PY'
           import pathlib, subprocess, sys, tomllib
           project = tomllib.loads(pathlib.Path('evaluated-source/modules/agent-context/pyproject.toml').read_text())
-          subprocess.run([sys.executable, '-m', 'pip', 'install', *project['project']['dependencies']], check=True)
+          subprocess.run([
+              sys.executable, '-m', 'pip', 'install',
+              '-e', 'evaluated-source/modules/gateway[dev,tracing]',
+              '-e', 'evaluated-source/modules/L5-services[dev]',
+              '-e', 'evaluated-source/libs/python/adp-common[l5-consumers]',
+              'mcp>=1.28.0,<2', 'neo4j>=5.15,<6', 'python-ulid>=2,<5',
+              *project['project']['dependencies'],
+          ], check=True)
           PY
           npm ci --include=dev --prefix evaluated-source/modules/agent-factory/agent --no-audit --no-fund
           npm ci --include=dev --prefix evaluated-source/modules/gateway/frontend --no-audit --no-fund

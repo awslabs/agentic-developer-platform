@@ -1,7 +1,7 @@
 {
   "version": 2,
   "issue": 9831,
-  "updated_at": "2026-11-13T19:13:36.334Z",
+  "updated_at": "2026-11-14T20:04:13.094Z",
   "node_address": "adp-8149/epic-8149/w1/s15",
   "flow_id": "483b74aa-8da8-462e-a73b-395c91eb4558",
   "scope_hash": "d11ec0d388a460ca55827f71136af33f5dcc3afa529572f440f0b234f0c799a4",
@@ -57,6 +57,20 @@
       ],
       "completed": 5,
       "total": 5
+    },
+    {
+      "id": "evaluation",
+      "title": "Keep evaluation setup and module-local execution working",
+      "status": "in_progress",
+      "taskIds": [
+        "EVAL-01-repair",
+        "EVAL-01-verification",
+        "EVAL-02-repair",
+        "EVAL-02-regression",
+        "EVAL-current-head-ci"
+      ],
+      "completed": 4,
+      "total": 5
     }
   ],
   "tasks": [
@@ -68,7 +82,7 @@
       "status": "done",
       "covers": [],
       "files": [],
-      "note": "Preserved supplied implementation status.",
+      "note": "Prior completion retained; not newly verified by this repair.",
       "planStep": {
         "id": "clients",
         "title": "Make cited Product answers available through existing clients"
@@ -80,7 +94,7 @@
       "finished_at": "2026-11-13T16:27:42.512Z",
       "run_id": "orch:087bd212-3530-5599-a9f3-508a19edc18b",
       "attempt": 1,
-      "checkpoint_note": "Preserved supplied implementation status."
+      "checkpoint_note": "Prior completion retained; not newly verified by this repair."
     },
     {
       "id": "AC-01-c-wire",
@@ -90,7 +104,7 @@
       "status": "done",
       "covers": [],
       "files": [],
-      "note": "Preserved supplied implementation status.",
+      "note": "Prior completion retained; client-parity scenario passes through the repaired evaluator.",
       "planStep": {
         "id": "clients",
         "title": "Make cited Product answers available through existing clients"
@@ -103,7 +117,7 @@
       "finished_at": "2026-11-13T17:50:13.113Z",
       "run_id": "orch:087bd212-3530-5599-a9f3-508a19edc18b",
       "attempt": 2,
-      "checkpoint_note": "Preserved supplied implementation status."
+      "checkpoint_note": "Prior completion retained; client-parity scenario passes through the repaired evaluator."
     },
     {
       "id": "AC-01-c2",
@@ -113,7 +127,7 @@
       "status": "done",
       "covers": [],
       "files": [],
-      "note": "Preserved supplied implementation status.",
+      "note": "Prior completion retained; no CLI source changes.",
       "planStep": {
         "id": "clients",
         "title": "Make cited Product answers available through existing clients"
@@ -125,7 +139,7 @@
       "finished_at": "2026-11-13T16:35:33.186Z",
       "run_id": "orch:087bd212-3530-5599-a9f3-508a19edc18b",
       "attempt": 1,
-      "checkpoint_note": "Preserved supplied implementation status."
+      "checkpoint_note": "Prior completion retained; no CLI source changes."
     },
     {
       "id": "AC-01-c3",
@@ -135,7 +149,7 @@
       "status": "done",
       "covers": [],
       "files": [],
-      "note": "Preserved supplied implementation status.",
+      "note": "Prior completion retained; no Ask source changes.",
       "planStep": {
         "id": "clients",
         "title": "Make cited Product answers available through existing clients"
@@ -147,7 +161,7 @@
       "finished_at": "2026-11-13T16:41:06.410Z",
       "run_id": "orch:087bd212-3530-5599-a9f3-508a19edc18b",
       "attempt": 1,
-      "checkpoint_note": "Preserved supplied implementation status."
+      "checkpoint_note": "Prior completion retained; no Ask source changes."
     },
     {
       "id": "AC-01-t1",
@@ -164,7 +178,7 @@
       "files": [
         "modules/gateway/tests/knowledge/test_product_answer_clients.py"
       ],
-      "note": "Client-parity selector passed again; the complete file passed all 14 tests with synthetic fixtures.",
+      "note": "Prior completion retained. SCN-01 passes through the repaired runner with synthetic fixtures; installed qualification is not claimed.",
       "planStep": {
         "id": "clients",
         "title": "Make cited Product answers available through existing clients"
@@ -177,7 +191,7 @@
       "finished_at": "2026-11-13T17:53:21.603Z",
       "run_id": "orch:087bd212-3530-5599-a9f3-508a19edc18b",
       "attempt": 2,
-      "checkpoint_note": "Client-parity selector passed again; the complete file passed all 14 tests with synthetic fixtures."
+      "checkpoint_note": "Prior completion retained. SCN-01 passes through the repaired runner with synthetic fixtures; installed qualification is not claimed."
     },
     {
       "id": "AC-02-c1",
@@ -187,7 +201,7 @@
       "status": "done",
       "covers": [],
       "files": [],
-      "note": "Extended by the F1 repair to retain provenance across follow-up turns.",
+      "note": "Prior completion retained; no release-fence source changes.",
       "planStep": {
         "id": "isolation",
         "title": "Keep revoked and foreign evidence out of answers"
@@ -200,7 +214,7 @@
       "finished_at": "2026-11-13T18:25:49.157Z",
       "run_id": "orch:087bd212-3530-5599-a9f3-508a19edc18b",
       "attempt": 2,
-      "checkpoint_note": "Extended by the F1 repair to retain provenance across follow-up turns."
+      "checkpoint_note": "Prior completion retained; no release-fence source changes."
     },
     {
       "id": "AC-02-c2",
@@ -210,7 +224,7 @@
       "status": "done",
       "covers": [],
       "files": [],
-      "note": "Preserved supplied implementation status; frontend code was not changed.",
+      "note": "Prior completion retained; no frontend source changes.",
       "planStep": {
         "id": "isolation",
         "title": "Keep revoked and foreign evidence out of answers"
@@ -222,7 +236,7 @@
       "finished_at": "2026-11-13T17:20:56.856Z",
       "run_id": "orch:087bd212-3530-5599-a9f3-508a19edc18b",
       "attempt": 1,
-      "checkpoint_note": "Preserved supplied implementation status; frontend code was not changed."
+      "checkpoint_note": "Prior completion retained; no frontend source changes."
     },
     {
       "id": "AC-02-t1",
@@ -234,7 +248,7 @@
         "AC-02-c1"
       ],
       "files": [],
-      "note": "Gateway paused-generation assertions passed again.",
+      "note": "Prior completion retained; the S15 SCN-02 selector passes through the repaired evaluator.",
       "planStep": {
         "id": "isolation",
         "title": "Keep revoked and foreign evidence out of answers"
@@ -243,7 +257,7 @@
       "finished_at": "2026-11-13T17:03:42.928Z",
       "run_id": "orch:087bd212-3530-5599-a9f3-508a19edc18b",
       "attempt": 1,
-      "checkpoint_note": "Gateway paused-generation assertions passed again."
+      "checkpoint_note": "Prior completion retained; the S15 SCN-02 selector passes through the repaired evaluator."
     },
     {
       "id": "AC-02-t2",
@@ -256,7 +270,7 @@
         "AC-02-c2"
       ],
       "files": [],
-      "note": "Gateway story selectors passed; added provenance ownership refusal coverage also passed.",
+      "note": "Prior completion retained; no expanded acceptance claim.",
       "planStep": {
         "id": "isolation",
         "title": "Keep revoked and foreign evidence out of answers"
@@ -268,7 +282,7 @@
       "finished_at": "2026-11-13T17:24:43.590Z",
       "run_id": "orch:087bd212-3530-5599-a9f3-508a19edc18b",
       "attempt": 1,
-      "checkpoint_note": "Gateway story selectors passed; added provenance ownership refusal coverage also passed."
+      "checkpoint_note": "Prior completion retained; no expanded acceptance claim."
     },
     {
       "id": "AC-02-t3",
@@ -280,7 +294,7 @@
         "AC-02-c2"
       ],
       "files": [],
-      "note": "Preserved supplied completion status; frontend tests were not rerun.",
+      "note": "Prior completion retained; these frontend tests were not rerun.",
       "planStep": {
         "id": "isolation",
         "title": "Keep revoked and foreign evidence out of answers"
@@ -289,7 +303,7 @@
       "finished_at": "2026-11-13T17:20:56.856Z",
       "run_id": "orch:087bd212-3530-5599-a9f3-508a19edc18b",
       "attempt": 1,
-      "checkpoint_note": "Preserved supplied completion status; frontend tests were not rerun."
+      "checkpoint_note": "Prior completion retained; these frontend tests were not rerun."
     },
     {
       "id": "AC-03-c1",
@@ -299,7 +313,7 @@
       "status": "done",
       "covers": [],
       "files": [],
-      "note": "Preserved supplied implementation status; rendering code was not changed.",
+      "note": "Prior completion retained; no rendering source changes.",
       "planStep": {
         "id": "quality",
         "title": "Keep citations usable and existing limits intact"
@@ -311,7 +325,7 @@
       "finished_at": "2026-11-13T17:41:16.691Z",
       "run_id": "orch:087bd212-3530-5599-a9f3-508a19edc18b",
       "attempt": 1,
-      "checkpoint_note": "Preserved supplied implementation status; rendering code was not changed."
+      "checkpoint_note": "Prior completion retained; no rendering source changes."
     },
     {
       "id": "AC-03-c2",
@@ -323,7 +337,7 @@
       "files": [
         "modules/gateway/src/knowledge/product_explain.py"
       ],
-      "note": "Preserved supplied implementation status; the assembler was not changed.",
+      "note": "Prior completion retained; no assembler source changes.",
       "planStep": {
         "id": "quality",
         "title": "Keep citations usable and existing limits intact"
@@ -335,7 +349,7 @@
       "finished_at": "2026-11-13T18:29:43.266Z",
       "run_id": "orch:087bd212-3530-5599-a9f3-508a19edc18b",
       "attempt": 1,
-      "checkpoint_note": "Preserved supplied implementation status; the assembler was not changed."
+      "checkpoint_note": "Prior completion retained; no assembler source changes."
     },
     {
       "id": "AC-03-t1",
@@ -349,7 +363,7 @@
       "files": [
         "modules/gateway/tests/knowledge/test_product_answer_clients.py"
       ],
-      "note": "Story selectors passed again with the session-store fixture.",
+      "note": "Prior completion retained; SCN-03 passes through the repaired evaluator.",
       "planStep": {
         "id": "quality",
         "title": "Keep citations usable and existing limits intact"
@@ -358,7 +372,7 @@
       "finished_at": "2026-11-13T18:29:43.266Z",
       "run_id": "orch:087bd212-3530-5599-a9f3-508a19edc18b",
       "attempt": 1,
-      "checkpoint_note": "Story selectors passed again with the session-store fixture."
+      "checkpoint_note": "Prior completion retained; SCN-03 passes through the repaired evaluator."
     },
     {
       "id": "AC-03-t2",
@@ -372,7 +386,7 @@
       "files": [
         "modules/gateway/tests/knowledge/test_product_answer_clients.py"
       ],
-      "note": "Bounds and budget-accounting story selectors passed again.",
+      "note": "Prior completion retained; dedicated budget-accounting selectors were not rerun.",
       "planStep": {
         "id": "quality",
         "title": "Keep citations usable and existing limits intact"
@@ -385,7 +399,7 @@
       "finished_at": "2026-11-13T18:46:13.940Z",
       "run_id": "orch:087bd212-3530-5599-a9f3-508a19edc18b",
       "attempt": 1,
-      "checkpoint_note": "Bounds and budget-accounting story selectors passed again."
+      "checkpoint_note": "Prior completion retained; dedicated budget-accounting selectors were not rerun."
     },
     {
       "id": "AC-03-t3",
@@ -397,7 +411,7 @@
         "AC-03-c1"
       ],
       "files": [],
-      "note": "Preserved supplied completion status; component tests were not rerun.",
+      "note": "Prior completion retained; these component tests were not rerun.",
       "planStep": {
         "id": "quality",
         "title": "Keep citations usable and existing limits intact"
@@ -406,7 +420,7 @@
       "finished_at": "2026-11-13T17:41:16.691Z",
       "run_id": "orch:087bd212-3530-5599-a9f3-508a19edc18b",
       "attempt": 1,
-      "checkpoint_note": "Preserved supplied completion status; component tests were not rerun."
+      "checkpoint_note": "Prior completion retained; these component tests were not rerun."
     },
     {
       "id": "AC-01-t2",
@@ -418,7 +432,7 @@
         "AC-01-c1"
       ],
       "files": [],
-      "note": "Preserved supplied completion status.",
+      "note": "Prior completion retained; the dedicated suite was not rerun.",
       "planStep": {
         "id": "clients",
         "title": "Make cited Product answers available through existing clients"
@@ -427,7 +441,7 @@
       "finished_at": "2026-11-13T16:27:42.512Z",
       "run_id": "orch:087bd212-3530-5599-a9f3-508a19edc18b",
       "attempt": 1,
-      "checkpoint_note": "Preserved supplied completion status."
+      "checkpoint_note": "Prior completion retained; the dedicated suite was not rerun."
     },
     {
       "id": "AC-01-t3",
@@ -439,7 +453,7 @@
         "AC-01-c-wire"
       ],
       "files": [],
-      "note": "Affected Gateway tool and data-route suites passed.",
+      "note": "Prior completion retained; the dedicated suite was not rerun.",
       "planStep": {
         "id": "clients",
         "title": "Make cited Product answers available through existing clients"
@@ -448,7 +462,7 @@
       "finished_at": "2026-11-13T16:32:55.196Z",
       "run_id": "orch:087bd212-3530-5599-a9f3-508a19edc18b",
       "attempt": 1,
-      "checkpoint_note": "Affected Gateway tool and data-route suites passed."
+      "checkpoint_note": "Prior completion retained; the dedicated suite was not rerun."
     },
     {
       "id": "AC-01-t4",
@@ -460,7 +474,7 @@
         "AC-01-c2"
       ],
       "files": [],
-      "note": "Preserved supplied completion status; the standalone CLI suite was not rerun.",
+      "note": "Prior completion retained; the standalone CLI suite was not rerun.",
       "planStep": {
         "id": "clients",
         "title": "Make cited Product answers available through existing clients"
@@ -469,7 +483,7 @@
       "finished_at": "2026-11-13T16:35:33.186Z",
       "run_id": "orch:087bd212-3530-5599-a9f3-508a19edc18b",
       "attempt": 1,
-      "checkpoint_note": "Preserved supplied completion status; the standalone CLI suite was not rerun."
+      "checkpoint_note": "Prior completion retained; the standalone CLI suite was not rerun."
     },
     {
       "id": "AC-01-t5",
@@ -481,7 +495,7 @@
         "AC-01-c3"
       ],
       "files": [],
-      "note": "Preserved supplied completion status; frontend tests were not rerun.",
+      "note": "Prior completion retained; these frontend tests were not rerun.",
       "planStep": {
         "id": "clients",
         "title": "Make cited Product answers available through existing clients"
@@ -490,7 +504,7 @@
       "finished_at": "2026-11-13T16:41:06.410Z",
       "run_id": "orch:087bd212-3530-5599-a9f3-508a19edc18b",
       "attempt": 1,
-      "checkpoint_note": "Preserved supplied completion status; frontend tests were not rerun."
+      "checkpoint_note": "Prior completion retained; these frontend tests were not rerun."
     },
     {
       "id": "AC-01-t6",
@@ -502,7 +516,7 @@
         "AC-01-c-wire"
       ],
       "files": [],
-      "note": "Generated-turn and scoped-client suites passed with the repairs.",
+      "note": "Prior completion retained; the dedicated suite was not rerun.",
       "planStep": {
         "id": "clients",
         "title": "Make cited Product answers available through existing clients"
@@ -511,7 +525,7 @@
       "finished_at": "2026-11-13T17:50:13.113Z",
       "run_id": "orch:087bd212-3530-5599-a9f3-508a19edc18b",
       "attempt": 1,
-      "checkpoint_note": "Generated-turn and scoped-client suites passed with the repairs."
+      "checkpoint_note": "Prior completion retained; the dedicated suite was not rerun."
     },
     {
       "id": "AC-02-t4",
@@ -523,7 +537,7 @@
         "AC-02-c1"
       ],
       "files": [],
-      "note": "JSON and streaming release assertions passed, including new follow-up cases without current-turn evidence.",
+      "note": "Prior completion retained; dedicated follow-up release regressions were not rerun.",
       "planStep": {
         "id": "isolation",
         "title": "Keep revoked and foreign evidence out of answers"
@@ -532,7 +546,7 @@
       "finished_at": "2026-11-13T18:25:49.157Z",
       "run_id": "orch:087bd212-3530-5599-a9f3-508a19edc18b",
       "attempt": 1,
-      "checkpoint_note": "JSON and streaming release assertions passed, including new follow-up cases without current-turn evidence."
+      "checkpoint_note": "Prior completion retained; dedicated follow-up release regressions were not rerun."
     },
     {
       "id": "F1-repair",
@@ -548,7 +562,7 @@
         "modules/gateway/src/agentauth/chat_data_routes.py",
         "modules/gateway/src/agentauth/chat_model.py"
       ],
-      "note": "Local repair complete. Owner-bound session provenance survives runtime reloads, deduplicates claims and preserves concurrent updates. Follow-up release checks no longer depend on optional current-turn evidence.",
+      "note": "Prior repair completion retained; this run did not modify it.",
       "planStep": {
         "id": "isolation",
         "title": "Keep revoked and foreign evidence out of answers"
@@ -557,7 +571,7 @@
       "finished_at": "2026-11-13T19:13:36.334Z",
       "run_id": "24b10843-2b22-5266-928f-5caf902d570c",
       "attempt": 1,
-      "checkpoint_note": "Local repair complete. Owner-bound session provenance survives runtime reloads, deduplicates claims and preserves concurrent updates. Follow-up release checks no longer depend on optional current-turn evidence."
+      "checkpoint_note": "Prior repair completion retained; this run did not modify it."
     },
     {
       "id": "F1-regression",
@@ -572,7 +586,7 @@
         "modules/gateway/tests/agentauth/test_chat_delivery.py",
         "modules/gateway/tests/knowledge/test_product_answer_clients.py"
       ],
-      "note": "Reproduced the original leak. New JSON/streaming follow-up cases, concurrent persistence, deduplication, bounds and failure-closure checks pass. Existing client parity passes with an emulated session store.",
+      "note": "Prior completion retained; dedicated provenance regressions were not rerun.",
       "planStep": {
         "id": "isolation",
         "title": "Keep revoked and foreign evidence out of answers"
@@ -581,7 +595,7 @@
       "finished_at": "2026-11-13T19:13:36.334Z",
       "run_id": "24b10843-2b22-5266-928f-5caf902d570c",
       "attempt": 1,
-      "checkpoint_note": "Reproduced the original leak. New JSON/streaming follow-up cases, concurrent persistence, deduplication, bounds and failure-closure checks pass. Existing client parity passes with an emulated session store."
+      "checkpoint_note": "Prior completion retained; dedicated provenance regressions were not rerun."
     },
     {
       "id": "F2-repair",
@@ -596,7 +610,7 @@
       "files": [
         "modules/agent-factory/agent/src/complex-task-chat/platform/tools.ts"
       ],
-      "note": "Local repair complete. A per-turn gate returns explain_turn_limit before a duplicate or concurrent request reaches Gateway, preserving the first answer and its evidence.",
+      "note": "Prior repair completion retained; this run did not modify it.",
       "planStep": {
         "id": "clients",
         "title": "Make cited Product answers available through existing clients"
@@ -605,7 +619,7 @@
       "finished_at": "2026-11-13T19:13:36.334Z",
       "run_id": "24b10843-2b22-5266-928f-5caf902d570c",
       "attempt": 1,
-      "checkpoint_note": "Local repair complete. A per-turn gate returns explain_turn_limit before a duplicate or concurrent request reaches Gateway, preserving the first answer and its evidence."
+      "checkpoint_note": "Prior repair completion retained; this run did not modify it."
     },
     {
       "id": "F2-regression",
@@ -620,7 +634,7 @@
         "modules/agent-factory/agent/src/complex-task-chat/platform/tools.test.ts",
         "modules/agent-factory/agent/src/complex-task-chat/sandbox-data.test.ts"
       ],
-      "note": "Both generated-turn regressions reproduced invalid_response before repair and now pass. Concurrent-call coverage confirms only one request is admitted. Relevant sandbox/client suites and TypeScript build pass.",
+      "note": "Prior completion retained; these dedicated regressions were not rerun.",
       "planStep": {
         "id": "clients",
         "title": "Make cited Product answers available through existing clients"
@@ -629,7 +643,117 @@
       "finished_at": "2026-11-13T19:13:36.334Z",
       "run_id": "24b10843-2b22-5266-928f-5caf902d570c",
       "attempt": 1,
-      "checkpoint_note": "Both generated-turn regressions reproduced invalid_response before repair and now pass. Concurrent-call coverage confirms only one request is admitted. Relevant sandbox/client suites and TypeScript build pass."
+      "checkpoint_note": "Prior completion retained; these dedicated regressions were not rerun."
+    },
+    {
+      "id": "EVAL-01-repair",
+      "kind": "infra",
+      "criterion": "EVAL-01",
+      "title": "Install a compatible shared evaluation dependency set",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/product-context-evaluation.yml"
+      ],
+      "note": "Replaced container requirements with jointly resolved Gateway dev/tracing, L5, shared-library, Context test and Door-specific dependencies. Gateway's cryptography pin remains unchanged.",
+      "planStep": {
+        "id": "evaluation",
+        "title": "Keep evaluation setup and module-local execution working"
+      },
+      "started_at": "2026-11-14T20:04:13.094Z",
+      "finished_at": "2026-11-14T20:04:13.094Z",
+      "run_id": "fd80d596-b4ba-5d20-ab62-345334ca8219",
+      "attempt": 1,
+      "checkpoint_note": "Replaced container requirements with jointly resolved Gateway dev/tracing, L5, shared-library, Context test and Door-specific dependencies. Gateway's cryptography pin remains unchanged."
+    },
+    {
+      "id": "EVAL-01-verification",
+      "kind": "test",
+      "criterion": "EVAL-01",
+      "title": "Verify clean dependency installation and selected feature execution",
+      "status": "done",
+      "covers": [
+        "EVAL-01-repair"
+      ],
+      "files": [
+        ".github/workflows/product-context-evaluation.yml"
+      ],
+      "note": "Original constraints reproduced an unsatisfiable resolution. Executed the repaired workflow's Python installation in a fresh Python 3.12 environment; pip check passes with cryptography 50.0.0. Both npm ci commands pass under Node 22. All 31 W1 feature scenarios pass through the runner.",
+      "planStep": {
+        "id": "evaluation",
+        "title": "Keep evaluation setup and module-local execution working"
+      },
+      "started_at": "2026-11-14T20:04:13.094Z",
+      "finished_at": "2026-11-14T20:04:13.094Z",
+      "run_id": "fd80d596-b4ba-5d20-ab62-345334ca8219",
+      "attempt": 1,
+      "checkpoint_note": "Original constraints reproduced an unsatisfiable resolution. Executed the repaired workflow's Python installation in a fresh Python 3.12 environment; pip check passes with cryptography 50.0.0. Both npm ci commands pass under Node 22. All 31 W1 feature scenarios pass through the runner."
+    },
+    {
+      "id": "EVAL-02-repair",
+      "kind": "code",
+      "criterion": "EVAL-02",
+      "title": "Preserve configuration and fixture paths across module-directory changes",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-context/eval/product_context/runner.py"
+      ],
+      "note": "Resolve both child-environment paths in the parent process before subprocess execution changes the working directory.",
+      "planStep": {
+        "id": "evaluation",
+        "title": "Keep evaluation setup and module-local execution working"
+      },
+      "started_at": "2026-11-14T20:04:13.094Z",
+      "finished_at": "2026-11-14T20:04:13.094Z",
+      "run_id": "fd80d596-b4ba-5d20-ab62-345334ca8219",
+      "attempt": 1,
+      "checkpoint_note": "Resolve both child-environment paths in the parent process before subprocess execution changes the working directory."
+    },
+    {
+      "id": "EVAL-02-regression",
+      "kind": "test",
+      "criterion": "EVAL-02",
+      "title": "Verify relative configuration and fixture paths in real subprocesses",
+      "status": "done",
+      "covers": [
+        "EVAL-02-repair"
+      ],
+      "files": [
+        "modules/agent-context/tests/eval/test_product_context_evaluator_controls.py"
+      ],
+      "note": "Six regressions cover both module directories with relative config, relative output and both together. All six fail before repair and pass afterward. The complete evaluator suite passes all 140 tests in the clean environment.",
+      "planStep": {
+        "id": "evaluation",
+        "title": "Keep evaluation setup and module-local execution working"
+      },
+      "started_at": "2026-11-14T20:04:13.094Z",
+      "finished_at": "2026-11-14T20:04:13.094Z",
+      "run_id": "fd80d596-b4ba-5d20-ab62-345334ca8219",
+      "attempt": 1,
+      "checkpoint_note": "Six regressions cover both module directories with relative config, relative output and both together. All six fail before repair and pass afterward. The complete evaluator suite passes all 140 tests in the clean environment."
+    },
+    {
+      "id": "EVAL-current-head-ci",
+      "kind": "test",
+      "criterion": "Required CI",
+      "title": "Verify the published repair through required current-head CI",
+      "status": "open",
+      "covers": [
+        "EVAL-01-repair",
+        "EVAL-02-repair"
+      ],
+      "files": [],
+      "note": "Re-evaluated all four PR-changed files against main workflow triggers and job filters. Applicable workflows: Agent Context, Automation Trust, DevLake, Gateway Hardening, L5 Services, Superplane core and Webhook Ingress. Local checks are recorded in the summary; browser/system-Python limitations and provider-bound preflight remain for controller-owned CI. No CI pass or merge is claimed.",
+      "planStep": {
+        "id": "evaluation",
+        "title": "Keep evaluation setup and module-local execution working"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Re-evaluated all four PR-changed files against main workflow triggers and job filters. Applicable workflows: Agent Context, Automation Trust, DevLake, Gateway Hardening, L5 Services, Superplane core and Webhook Ingress. Local checks are recorded in the summary; browser/system-Python limitations and provider-bound preflight remain for controller-owned CI. No CI pass or merge is claimed."
     }
   ]
 }

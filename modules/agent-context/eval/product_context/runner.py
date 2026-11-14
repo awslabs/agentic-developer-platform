@@ -168,9 +168,9 @@ def execute_case(case, directory, config, mode, fixture_directory=None):
     junit = (directory / (case["id"] + ".xml")).resolve()
     junit.unlink(missing_ok=True)  # A prior attempt is never this process's result.
     import os
-    env = dict(os.environ, ADP_CONTEXT_TARGET_CONFIG=str(config), ADP_CONTEXT_EVAL_MODE=mode)
+    env = dict(os.environ, ADP_CONTEXT_TARGET_CONFIG=str(config.resolve()), ADP_CONTEXT_EVAL_MODE=mode)
     if fixture_directory is not None:
-        env["ADP_CONTEXT_FIXTURE_JOURNAL"] = str(fixture_directory / "fixtures.json")
+        env["ADP_CONTEXT_FIXTURE_JOURNAL"] = str((fixture_directory / "fixtures.json").resolve())
     filename, separator, test = selector.partition("::")
     if filename.startswith("modules/gateway/frontend/") and filename.endswith((".test.ts", ".test.tsx")):
         cwd = ROOT / "modules/gateway/frontend"

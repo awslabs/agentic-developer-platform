@@ -98,6 +98,8 @@ async def prepare_writeoff(db, *, flow_id, actor, request, lock=False):
     meter_keys = [target.key()]
     # Server-recorded attribution, never caller-supplied scopes. Missing expired
     # lifetime counters remain missing; existing observations settle together.
+    # Related fields may expire before their containing hash. The live flow
+    # observation remains required; a human estimate never renews those fields.
     for kind, identity in (("run", rows[0].agent_run_id), ("chain", rows[0].chain_id)):
         if identity:
             key = f"budget:resv:{{{actor.org_id}}}:{kind}:{identity}:run:lifetime"
@@ -115,7 +117,7 @@ async def prepare_writeoff(db, *, flow_id, actor, request, lock=False):
                 amount, deadline = map(Decimal, entries[field].split(":"))
                 if not amount.is_finite() or amount != 0 or not deadline.is_finite() or deadline < 0:
                     raise ValueError()
-                if field != "unbounded:" + request_id and deadline <= Decimal(str(store._clock())):
+                if key == target.key() and field != "unbounded:" + request_id and deadline <= Decimal(str(store._clock())):
                     raise ValueError()
             if any(prefix + request_id in entries for prefix in ("pending:", "bounded:", "retained:")):
                 raise ValueError()
@@ -173,31 +175,41 @@ async def retain_writeoff(store, target, document, decision_id):
         local key, offset = KEYS[i], 5 + (i - 1) * 3
         local value = redis.call('HGET', key, id)
         local amount, deadline = parse(value)
-        if not amount or deadline <= now then return 0 end
         local anchor = redis.call('HGET', key, '__initialized__')
         if key == flow_key then
             local aa, ad = parse(anchor)
-            if aa ~= 0 or ad <= now then return 0 end
+            if aa ~= 0 or ad <= now or not amount or deadline <= now then return 0 end
         end
         for _, prefix in ipairs({'pending:', 'bounded:', 'retained:'}) do
             if redis.call('HEXISTS', key, prefix .. id) == 1 then return 0 end
         end
         local marker = redis.call('HGET', key, 'unbounded:' .. id)
-        if prior then
-            if amount ~= tonumber(estimate) or marker then return 0 end
+        local _, expected_deadline = parse(ARGV[offset + 2])
+        if key ~= flow_key and not value and not marker
+            and expected_deadline and expected_deadline <= now then
+            -- Expired related observations may disappear after authorization
+            -- or before crash replay. Never recreate them or their counters.
+            deadlines[i] = false
         else
-            if value ~= ARGV[offset + 2] or marker ~= ARGV[offset + 3]
-                or (key == flow_key and anchor ~= ARGV[offset + 1]) then return 0 end
+            if not amount then return 0 end
+            if prior then
+                if amount ~= tonumber(estimate) or marker then return 0 end
+            else
+                if value ~= ARGV[offset + 2] or marker ~= ARGV[offset + 3]
+                    or (key == flow_key and anchor ~= ARGV[offset + 1]) then return 0 end
+            end
+            local retention = redis.call('TTL', key)
+            if retention <= 0 then return 0 end
+            ttl = math.max(ttl, retention)
+            deadlines[i] = string.match(value, '^[^:]+:([^:]+)$')
         end
-        local retention = redis.call('TTL', key)
-        if retention <= 0 then return 0 end
-        ttl = math.max(ttl, retention)
-        deadlines[i] = string.match(value, '^[^:]+:([^:]+)$')
     end
     if prior then return 1 end
     for i = 1, #KEYS - 1 do
-        redis.call('HSET', KEYS[i], id, estimate .. ':' .. deadlines[i])
-        redis.call('HDEL', KEYS[i], 'unbounded:' .. id)
+        if deadlines[i] then
+            redis.call('HSET', KEYS[i], id, estimate .. ':' .. deadlines[i])
+            redis.call('HDEL', KEYS[i], 'unbounded:' .. id)
+        end
     end
     redis.call('SET', proof, decision, 'EX', ttl)
     return 1
