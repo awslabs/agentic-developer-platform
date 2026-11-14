@@ -101,6 +101,54 @@ class RepositoryEvidenceProvider(WorkflowProvider):
         super().__init__(client=client, clock=clock, evidence_store=evidence_store)
         self.reviews = reviews or GitHubEvidenceSource()
         self._tokens = {}
+        self._check_reads = asyncio.Semaphore(8)
+
+    async def parallel_check_reads(self, operation, values):
+        """Bound independent provider reads and join cancellation before returning."""
+
+        async def read(value):
+            async with self._check_reads:
+                return await operation(value)
+
+        try:
+            async with asyncio.TaskGroup() as group:
+                tasks = [group.create_task(read(value)) for value in values]
+        except ExceptionGroup as errors:
+            if all(isinstance(error, CycleBlockedError | httpx.HTTPError) for error in errors.exceptions):
+                raise errors.exceptions[0] from None
+            raise
+        return [task.result() for task in tasks]
+
+    async def prefetch_check_workflows(self, binding, source, checks, suites, attempt_jobs):
+        """Fetch independent workflow/attempt provenance once per source observation."""
+        wanted, suite_ids = set(), set()
+        for expected in source["required_checks"]:
+            selector = expected.get("workflow")
+            if selector is None:
+                continue
+            wanted.add((selector["workflow_id"], selector["workflow_path"]))
+            for check in checks:
+                if (check.get("name"), check.get("app", {}).get("id")) != (expected["name"], expected["app_id"]):
+                    continue
+                suite = (check.get("check_suite") or {}).get("id")
+                require(type(suite) is int and suite > 0, "required_check_workflow_identity")
+                suite_ids.add(suite)
+
+        async def workflow(suite):
+            runs = await self.pages(
+                binding, f"/repos/{binding.repo}/actions/runs", "workflow_runs", check_suite_id=suite, head_sha=source["head_sha"]
+            )
+            require(len(runs) == 1, "required_check_workflow_missing_or_ambiguous")
+            return suite, self.check_workflow_run(binding, source, suite, runs[0])
+
+        suites.update(await self.parallel_check_reads(workflow, sorted(suite_ids)))
+
+        async def jobs(attempt):
+            run_id, sequence = attempt
+            return attempt, await self.pages(binding, f"/repos/{binding.repo}/actions/runs/{run_id}/attempts/{sequence}/jobs", "jobs")
+
+        attempts = {(run["id"], run["run_attempt"]) for run in suites.values() if (run["workflow_id"], run["path"]) in wanted}
+        attempt_jobs.update(await self.parallel_check_reads(jobs, sorted(attempts)))
 
     async def token(self, binding, *, write=False):
         require(not write, "read_only")
@@ -186,6 +234,7 @@ class RepositoryEvidenceProvider(WorkflowProvider):
             return []
         checks = await self.pages(binding, f"/repos/{binding.repo}/commits/{source['head_sha']}/check-runs", "check_runs", filter="latest")
         receipts, suites, attempt_jobs, selected_suites = [], {}, {}, set()
+        await self.prefetch_check_workflows(binding, source, checks, suites, attempt_jobs)
         for expected in source["required_checks"]:
             matches = [check for check in checks if check.get("name") == expected["name"] and check.get("app", {}).get("id") == expected["app_id"]]
             workflow = None
@@ -206,13 +255,16 @@ class RepositoryEvidenceProvider(WorkflowProvider):
             if workflow is not None:
                 receipt["workflow"] = workflow
             receipts.append(receipt)
+
         # Recheck every selected workflow after all checks have been read. This
         # fences a rerun beginning while later checks are being collected, with
         # one fresh read per workflow rather than one per check.
-        for suite in sorted(selected_suites):
+        async def fence(suite):
             run = suites[suite]
             fresh = (await self.request(binding, "GET", f"/repos/{binding.repo}/actions/runs/{run['id']}")).json()
             require(self.check_workflow_run(binding, source, suite, fresh) == run, "required_check_workflow_changed")
+
+        await self.parallel_check_reads(fence, sorted(selected_suites))
         return receipts
 
     async def verified_multi_source(self, binding, source, declared):
