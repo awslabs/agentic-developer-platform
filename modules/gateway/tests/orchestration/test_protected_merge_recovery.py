@@ -322,7 +322,10 @@ async def test_legacy_stall_proposal_rechecks_merge_wait_under_flow_lock(merge, 
     assert (await state(merge))[2].state == "running"
 
 
-@pytest.mark.parametrize("phase,status", [("merge_ready", "runnable"), ("awaiting_review", "runnable"), ("awaiting_review", "awaiting_external")])
+@pytest.mark.parametrize(
+    "phase,status",
+    [("merge_ready", "runnable"), ("merge_ready", "awaiting_external"), ("awaiting_review", "runnable"), ("awaiting_review", "awaiting_external")],
+)
 async def test_preview_accept_and_replay_preserve_generation_review_attempts_spend_and_plan3(merge, monkeypatch, phase, status):
     ctx = merge
     req, raw = await stranded(ctx, phase=phase, status=status)

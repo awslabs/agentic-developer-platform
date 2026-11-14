@@ -1,15 +1,6 @@
 import type { Thread, RunResult, TurnOptions, ThreadEvent } from "@openai/codex-sdk";
 import { setTimeout as pause } from "node:timers/promises";
 
-/** Only interrupted transport is resumable. A refusal, exhausted deadline,
- * invalid verdict or failed test must never be retried as a connection error. */
-export function interruptedTransport(error: unknown): boolean {
-  if (!(error instanceof Error)) return false;
-  if (/high-risk cyber|safety|policy|flagged|unauthorized|forbidden|rate limit|quota/i.test(error.message)) return false;
-  return /stream disconnected before completion|upstream_stream_(?:timeout|error|incomplete)/i.test(error.message)
-    || (error.message.startsWith("Failed to parse item:") && error.cause instanceof SyntaxError);
-}
-
 /** This gateway refusal is pre-admission and retryable, not a budget increase
  * or permission to repeat an operation with an unknown provider outcome. */
 function temporaryBudgetCheckFailure(error: unknown): boolean {
@@ -61,7 +52,7 @@ export async function runResumableTurn(
       return result;
     } catch (error) {
       if (attempt >= 1 || !thread.id || options.signal?.aborted
-        || !(temporaryBudgetCheckFailure(error) || interruptedTransport(error))) throw error;
+        || !temporaryBudgetCheckFailure(error)) throw error;
       console.error("[codex-reviewer] temporary request failure; resuming the same thread once within the existing deadline");
       await wait(2000);
     }

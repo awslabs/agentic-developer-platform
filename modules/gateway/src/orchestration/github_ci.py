@@ -82,14 +82,24 @@ def selected(patterns, value):
     return result
 
 
-def applies(document, *, event, branch, paths):
+def parse_workflow(document):
     try:
-        # BaseLoader preserves the YAML `on` key and does not construct objects.
-        workflow = yaml.load(document, Loader=yaml.BaseLoader)
+        # Both BaseLoaders preserve `on` and scalar strings without constructing
+        # YAML objects. LibYAML avoids spending the engine observation deadline
+        # repeatedly parsing a repository's complete workflow directory.
+        workflow = yaml.load(document, Loader=getattr(yaml, "CBaseLoader", yaml.BaseLoader))
     except yaml.YAMLError:
         unresolved()
     if not isinstance(workflow, dict) or "on" not in workflow:
         unresolved()
+    return workflow
+
+
+def applies(document, *, event, branch, paths):
+    return workflow_applies(parse_workflow(document), event=event, branch=branch, paths=paths)
+
+
+def workflow_applies(workflow, *, event, branch, paths):
     triggers = workflow["on"]
     if isinstance(triggers, str):
         return triggers == event
@@ -138,6 +148,7 @@ async def expected_workflows(observer, binding, pr, head, base, base_ref):
         if file.get("previous_filename"):
             paths.add(file["previous_filename"])
     expected = set()
+    parsed = {}  # One parse per distinct immutable document across both revisions.
     source_branch = pr.get("head", {}).get("ref")
     if not isinstance(source_branch, str) or not source_branch:
         unresolved()
@@ -190,12 +201,15 @@ async def expected_workflows(observer, binding, pr, head, base, base_ref):
                     unresolved()
                 workflows.append(entry)
         for path, document in await asyncio.gather(*(read(entry) for entry in workflows)):
+            if document not in parsed:
+                parsed[document] = parse_workflow(document)
+            workflow = parsed[document]
             for event, branch in (("pull_request", base_ref), ("push", source_branch)):
-                if applies(document, event=event, branch=branch, paths=paths):
+                if workflow_applies(workflow, event=event, branch=branch, paths=paths):
                     expected.add((path, event))
             # These workflows run in the target context; a head-only run cannot
             # prove which PR revision they validated. Do not invent an attestation.
-            if applies(document, event="pull_request_target", branch=base_ref, paths=paths):
+            if workflow_applies(workflow, event="pull_request_target", branch=base_ref, paths=paths):
                 unresolved()
     return expected
 

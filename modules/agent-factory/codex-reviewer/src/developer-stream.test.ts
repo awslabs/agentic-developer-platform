@@ -106,7 +106,7 @@ for (const terminalFailure of [false, true]) {
     } }, 'task', {}, reporter);
     if (terminalFailure) await assert.rejects(run, /retries exhausted/);
     else assert.equal((await run).usage, usage);
-    assert.equal(starts, terminalFailure ? 2 : 1);
+    assert.equal(starts, 1);
     assert.equal(notifications, starts * 5);
   });
 }
