@@ -370,3 +370,62 @@ async def test_related_expiration_does_not_bypass_conflicting_evidence(related, 
         await accept(b)
     assert await b.s.client.hgetall(b.s.target.key()) == before
     assert b.gap.resolved_at is None
+
+
+@pytest.mark.parametrize("status", [500, 502, 503, 504])
+async def test_owner_can_estimate_exact_upstream_error_without_inventing_zero(candidate, status):
+    b = candidate
+    b.usage.status_code = status
+    b.usage.provider_request_id = "upstream-error-request"
+    other = BudgetAccountingGap(request_id=str(uuid4()), scope_key=flow_key(b.s.flow.org_id, b.s.flow.id))
+    b.s.session.add(other)
+    await b.s.session.flush()
+    proposed = await preview(b)
+    assert proposed["observation_status_code"] == status
+    assert proposed["observation_kind"] == "upstream_error_without_usage"
+    assert proposed["provider_request_id"] == "upstream-error-request"
+    assert proposed["measured"] is False
+    result = await accept(b)
+    assert result["created"] and b.gap.resolved_at is not None
+    assert other.resolved_at is None
+    assert b.usage.status_code == status and b.usage.cost_usd == 0
+    assert await b.s.session.get(BudgetSettlementReceipt, (b.s.flow.org_id, b.rid)) is None
+    balance = await read_flow_budget(b.s.session, b.s.flow)
+    assert balance.accounting_incomplete
+    assert balance.balance.spent_usd == 0 and balance.balance.estimated_spend_usd == 10
+
+
+@pytest.mark.parametrize("case", ["no_provider", "empty_provider", "priced", "success", "denial"])
+async def test_upstream_writeoff_refuses_unqualified_observations(candidate, case):
+    b = candidate
+    b.usage.status_code = 503
+    b.usage.provider_request_id = "upstream-error-request"
+    if case == "no_provider":
+        b.usage.provider_request_id = None
+    elif case == "empty_provider":
+        b.usage.provider_request_id = " "
+    elif case == "priced":
+        b.usage.pricing_decision = "settled"
+    elif case == "success":
+        b.usage.status_code = 200
+    else:
+        b.usage.status_code = 403
+    await b.s.session.flush()
+    before = await b.s.client.hgetall(b.s.target.key())
+    with pytest.raises(w.BudgetWriteoffError, match="unpriced_failed_flow_observation_required"):
+        await preview(b)
+    assert b.gap.resolved_at is None
+    assert await b.s.client.hgetall(b.s.target.key()) == before
+
+
+async def test_provider_identity_change_invalidates_upstream_error_preview(candidate):
+    b = candidate
+    b.usage.status_code = 503
+    b.usage.provider_request_id = "first-upstream-request"
+    await b.s.session.flush()
+    await preview(b)
+    b.usage.provider_request_id = "different-upstream-request"
+    await b.s.session.flush()
+    with pytest.raises(w.BudgetWriteoffError, match="preview_changed"):
+        await accept(b)
+    assert b.gap.resolved_at is None

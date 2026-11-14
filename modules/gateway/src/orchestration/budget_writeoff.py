@@ -88,8 +88,16 @@ async def prepare_writeoff(db, *, flow_id, actor, request, lock=False):
             )
         )
     )
-    if len(rows) != 1 or rows[0].status_code != 499 or rows[0].cost_usd != 0:
-        raise BudgetWriteoffError("cancelled_unpriced_flow_observation_required")
+    if len(rows) != 1 or rows[0].cost_usd != 0:
+        raise BudgetWriteoffError("unpriced_failed_flow_observation_required")
+    observation = rows[0]
+    upstream_error = (
+        500 <= observation.status_code < 600
+        and bool(observation.provider_request_id and observation.provider_request_id.strip())
+        and observation.pricing_decision is None
+    )
+    if observation.status_code != 499 and not upstream_error:
+        raise BudgetWriteoffError("unpriced_failed_flow_observation_required")
     target = meter_target(org_id=actor.org_id, flow_id=flow_id, policy=inputs.policy)
     store = get_flow_reservations()
     if not store.enabled:
@@ -139,6 +147,9 @@ async def prepare_writeoff(db, *, flow_id, actor, request, lock=False):
         "scope_key": target.key(),
         "gap_created_at": gap.created_at.isoformat(),
         "usage_log_id": rows[0].id,
+        "observation_status_code": observation.status_code,
+        "observation_kind": "upstream_error_without_usage" if upstream_error else "cancelled_without_usage",
+        "provider_request_id": observation.provider_request_id,
         "usage_timestamp": rows[0].timestamp.isoformat(),
         "meters_before": meters,
         "agent_run_id": rows[0].agent_run_id,
