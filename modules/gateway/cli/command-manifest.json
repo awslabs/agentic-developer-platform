@@ -11597,6 +11597,40 @@
       "tests": ["tests/products/test_i04.py"]
     },
     {
+      "command": "adp service budget show",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "service.read",
+      "flags": ["--json", "--period", "--product", "--project", "--service"],
+      "arguments": [],
+      "request": {
+        "kind": "http", "methods": ["GET"],
+        "paths": ["/v1/products/{product_id}/projects/{project_id}/services/transform/budget/{period}"],
+        "schema": "Exact native Transform allowance policy, exposure and ETag"
+      },
+      "response": {"stream": "single-json", "schema": "Native allowance in CLI envelope; billed native cost remains unknown"},
+      "required_capabilities": ["service.read"],
+      "tests": ["tests/cli/test_transform_service.py"]
+    },
+    {
+      "command": "adp service budget set",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "service.mutate",
+      "flags": ["--if-match", "--if-none-match", "--input", "--json", "--period", "--product", "--project", "--service"],
+      "arguments": [],
+      "request": {
+        "kind": "http", "methods": ["GET", "PUT"],
+        "paths": ["/me/cli-capabilities", "/v1/products/{product_id}/projects/{project_id}/services/transform/budget/{period}"],
+        "schema": "Human tenant-admin native Transform cap, audited reason and exact creation/update precondition"
+      },
+      "response": {"stream": "single-json", "schema": "Saved native allowance policy and ETag in CLI envelope"},
+      "required_capabilities": ["service.mutate"],
+      "tests": ["tests/cli/test_transform_service.py"]
+    },
+    {
       "command": "adp service list",
       "helper": "adp-service.py",
       "status": "shipped",
