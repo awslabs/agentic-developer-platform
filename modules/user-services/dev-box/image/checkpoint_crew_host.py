@@ -77,7 +77,13 @@ REQUEST_TIMEOUT = 60
 # cost guard into silent backup loss -- 33 consecutive refusals over five days (#9869).
 # 2 GiB restores headroom for growth while keeping a single-part S3 upload comfortable.
 MAX_ARCHIVE_BYTES = 2 * 1024 * 1024 * 1024
-MAX_MANIFEST_BYTES = 1024 * 1024
+# The manifest is a JSON index of every captured file: one `{"sha256", "size"}` entry per
+# path, so it grows with the FILE COUNT, not the byte size. Measured on the owner box
+# 2026-11-14 through this module's own capture(): 17,091 files produced a 2,956,582-byte
+# manifest (~173 bytes each) against a 479 MiB archive. So at 1 MiB this bound refused every
+# capture while the archive sat comfortably inside its own 2 GiB, which is why raising only
+# the archive bound (#9869, #9949) did not restore backups. 16 MiB carries roughly 95k files.
+MAX_MANIFEST_BYTES = 16 * 1024 * 1024
 CREW_UNITS = ("adp-crew-host.service", "adp-crew.service")
 GATEWAY_ARN = re.compile(r"^arn:aws:execute-api:([a-z0-9-]+):([0-9]{12}):([a-z0-9]+)/([A-Za-z0-9_-]+)$")
 AUTHORITY_FIELDS = ("run_id", "tenant_id", "user_id", "box_id", "instance_ref", "lease_generation")
@@ -319,8 +325,15 @@ def run_checkpoint(mode: str, *, home: Path = HOME, root: Path = RUN_ROOT, owner
             return {"status": "unchanged", "mode": mode, "checkpoint_id": previous["checkpoint_id"],
                     "sequence": previous.get("sequence"), "quiesced": quiesced}
         archive, manifest_bytes = archive_path.read_bytes(), manifest_path.read_bytes()
-    if len(archive) > MAX_ARCHIVE_BYTES or len(manifest_bytes) > MAX_MANIFEST_BYTES:
-        raise CheckpointRefused("Crew home exceeds the checkpoint size bound")
+    # Two limits, two reasons. One shared message cost days of misdiagnosis: the record said
+    # "size bound" and could not say whether the archive or the file index was over, so the
+    # archive was raised twice while the manifest was the one refusing (#9983).
+    if len(archive) > MAX_ARCHIVE_BYTES:
+        raise CheckpointRefused(f"Crew home archive exceeds the checkpoint bound ({len(archive)} > {MAX_ARCHIVE_BYTES} bytes)")
+    if len(manifest_bytes) > MAX_MANIFEST_BYTES:
+        raise CheckpointRefused(
+            f"Crew home file index exceeds the checkpoint bound ({len(manifest_bytes)} > {MAX_MANIFEST_BYTES} bytes); too many files, not too many bytes"
+        )
     credentials = credentials or imds_credentials(opener)
     key = f"host:{receipts['lease_generation']}:{digest[:48]}"
     begun = _gateway_post(opener, endpoint, "/agent/crew/host-checkpoint/begin", {

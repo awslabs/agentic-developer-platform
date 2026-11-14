@@ -13,6 +13,7 @@ import importlib.util
 import io
 import json
 import os
+import pathlib
 import sqlite3
 import sys
 from pathlib import Path
@@ -372,3 +373,29 @@ def test_archive_bound_fits_a_real_developer_home():
     it cannot be excluded away. Guard the floor rather than the exact value.
     """
     assert HELPER.MAX_ARCHIVE_BYTES >= 1024 * 1024 * 1024
+
+
+def test_manifest_bound_fits_a_real_developer_home_file_count():
+    """The manifest grows with the FILE COUNT, and this bound was the one refusing (#9983).
+
+    Measured on the owner box 2026-11-14 through the module's own capture(): 17,091 files
+    produced a 2,956,582-byte manifest against a 479 MiB archive. So at 1 MiB this refused
+    every capture while the archive sat well inside its 2 GiB, which is why raising only the
+    archive bound (#9869, #9949) did not bring backups back. Guard the floor, not the value.
+    """
+    assert HELPER.MAX_MANIFEST_BYTES >= 8 * 1024 * 1024
+
+
+def test_each_size_bound_names_itself_so_a_refusal_can_be_attributed():
+    """One shared message cost days: the record could not say which limit was hit (#9983)."""
+    source = pathlib.Path(HELPER.__file__).read_text()
+    archive_branch = "len(archive) > MAX_ARCHIVE_BYTES"
+    manifest_branch = "len(manifest_bytes) > MAX_MANIFEST_BYTES"
+    # Two separate branches, not one `or`, so each can carry its own reason.
+    assert source.count(f"if {archive_branch}:") == 1
+    assert source.count(f"if {manifest_branch}:") == 1
+    assert f"{archive_branch} or" not in source
+    archive_at = source.index(f"if {archive_branch}:")
+    manifest_at = source.index(f"if {manifest_branch}:")
+    assert "archive exceeds" in source[archive_at:manifest_at]
+    assert "file index exceeds" in source[manifest_at:manifest_at + 600]

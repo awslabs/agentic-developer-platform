@@ -150,6 +150,37 @@ class CrewCheckpointTest(unittest.TestCase):
             names = archive.getnames()
         self.assertFalse(any(name.startswith(("workspace/outside", ".codex/tmp")) for name in names), names)
 
+    def test_an_unmounted_home_is_refused_instead_of_backing_up_the_owner_shell_alone(self):
+        """A capture that found none of the owner's work must not become a backup (#9983).
+
+        On 2026-11-06T17:28 a quiesced pre-stop capture ran while /mnt/crew was not mounted.
+        The directory existed and was empty, so the walk produced nothing; the owner-shell
+        snapshot still contributed `.codex/owner-shell/config.toml`, the capture succeeded
+        with a 10,240-byte archive, and that became the owner's newest verified backup,
+        displacing a real 536 MB one taken 16 minutes earlier. Restore already refused such
+        a checkpoint (`CheckpointWithoutUserState`); nothing stopped one being created.
+        """
+        empty_home = self.root / "unmounted"
+        empty_home.mkdir()
+        owner_home = self.root / "owner"
+        codex = owner_home / ".codex"
+        codex.mkdir(parents=True)
+        # The managed config the image re-renders every boot; the snapshot keeps it only
+        # when it matches byte for byte, so this is what really reaches a checkpoint.
+        (codex / "config.toml").write_bytes(crew_checkpoint.OWNER_CODEX_CONFIG)
+        for directory in (owner_home, codex):
+            directory.chmod(0o700)
+
+        with self.assertRaises(crew_checkpoint.CheckpointWithoutUserState):
+            capture(empty_home, self.archive, self.manifest, owner_home=owner_home)
+
+        # One real file from the home is enough: a small-but-real capture stays allowed, so
+        # this floor cannot refuse a legitimately sparse home.
+        (empty_home / "lessons.jsonl").write_bytes(b'{"provenance":"explicit-v1"}\n')
+        manifest = capture(empty_home, self.archive, self.manifest, owner_home=owner_home)
+        self.assertIn("lessons.jsonl", manifest["files"])
+        self.assertIn(f"{crew_checkpoint.OWNER_CODEX_PREFIX}/config.toml", manifest["files"])
+
     def test_real_kiro_crew_home_layout_captures_owner_data_and_skips_machine_state(self):
         # The exact top-level listing of a provisioned Dev Box home (dev 2026-10-21, gen 25) plus
         # the .kiro children; every entry is either preserved, excluded by name, or skipped.

@@ -559,6 +559,16 @@ def _capture(home, archive_path, manifest_path, *, quiesced, owner_home):
         _owner_claude_snapshot(owner_home, contents, excluded, reasons)
     if not contents:
         raise InvalidCheckpoint("no approved Crew state")
+    # Refuse to CREATE what restore already refuses to USE. `owner_shell_only` and
+    # CheckpointWithoutUserState existed, but only on the restore path, so a capture taken
+    # while the Crew home was not mounted still succeeded: on 2026-11-06T17:28 a quiesced
+    # pre-stop capture archived one file, `.codex/owner-shell/config.toml`, was marked
+    # verified, and displaced a real 536 MB checkpoint taken 16 minutes earlier as the
+    # owner's newest backup. Restore would have refused it, so no data was at risk -- but the
+    # owner was shown a healthy backup holding nothing (#9983). The owner-shell snapshot is
+    # added above and is legitimate alongside home state; it must never stand in for it.
+    if owner_shell_only(contents):
+        raise CheckpointWithoutUserState("Crew home contributed no file to this capture")
     manifest = {"format": 1, "crew_version": CREW_VERSION, "quiesced": quiesced,
                 "files": {name: {"sha256": digest(data), "size": len(data)} for name, data in sorted(contents.items())},
                 "excluded": sorted(excluded),
