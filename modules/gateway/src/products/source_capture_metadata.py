@@ -15,7 +15,7 @@ MAX_DIAGNOSTIC_PATHS = 20
 
 
 def validate_exclusions(exclusions):
-    if not isinstance(exclusions, list) or len(exclusions) > 100:
+    if not isinstance(exclusions, list) or len(exclusions) > 512:
         raise ValueError("invalid_exclusions")
     for excluded in exclusions:
         if not isinstance(excluded, str):

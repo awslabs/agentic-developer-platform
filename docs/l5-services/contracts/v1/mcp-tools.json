@@ -392,7 +392,7 @@
                 "minLength": 1,
                 "maxLength": 1024
               },
-              "maxItems": 100
+              "maxItems": 512
             },
             "overrides": {
               "type": "array",
@@ -1140,7 +1140,7 @@
                 "minLength": 1,
                 "maxLength": 1024
               },
-              "maxItems": 100
+              "maxItems": 512
             },
             "overrides": {
               "type": "array",
@@ -2698,7 +2698,7 @@
                 "minLength": 1,
                 "maxLength": 1024
               },
-              "maxItems": 100
+              "maxItems": 512
             },
             "overrides": {
               "type": "array",
@@ -3446,7 +3446,7 @@
                 "minLength": 1,
                 "maxLength": 1024
               },
-              "maxItems": 100
+              "maxItems": 512
             },
             "overrides": {
               "type": "array",
@@ -4980,7 +4980,7 @@
                 "minLength": 1,
                 "maxLength": 1024
               },
-              "maxItems": 100
+              "maxItems": 512
             },
             "overrides": {
               "type": "array",
@@ -5728,7 +5728,7 @@
                 "minLength": 1,
                 "maxLength": 1024
               },
-              "maxItems": 100
+              "maxItems": 512
             },
             "overrides": {
               "type": "array",
@@ -7170,7 +7170,7 @@
                 "minLength": 1,
                 "maxLength": 1024
               },
-              "maxItems": 100
+              "maxItems": 512
             },
             "overrides": {
               "type": "array",
@@ -7918,7 +7918,7 @@
                 "minLength": 1,
                 "maxLength": 1024
               },
-              "maxItems": 100
+              "maxItems": 512
             },
             "overrides": {
               "type": "array",
@@ -9387,7 +9387,7 @@
                 "minLength": 1,
                 "maxLength": 1024
               },
-              "maxItems": 100
+              "maxItems": 512
             },
             "overrides": {
               "type": "array",
@@ -10135,7 +10135,7 @@
                 "minLength": 1,
                 "maxLength": 1024
               },
-              "maxItems": 100
+              "maxItems": 512
             },
             "overrides": {
               "type": "array",
@@ -12234,7 +12234,7 @@
                 "minLength": 1,
                 "maxLength": 1024
               },
-              "maxItems": 100
+              "maxItems": 512
             },
             "overrides": {
               "type": "array",
@@ -12982,7 +12982,7 @@
                 "minLength": 1,
                 "maxLength": 1024
               },
-              "maxItems": 100
+              "maxItems": 512
             },
             "overrides": {
               "type": "array",
@@ -19040,7 +19040,7 @@
                 "minLength": 1,
                 "maxLength": 1024
               },
-              "maxItems": 100
+              "maxItems": 512
             },
             "native_space_ref": {
               "$ref": "#/$defs/s30"
@@ -19510,7 +19510,7 @@
                 "minLength": 1,
                 "maxLength": 1024
               },
-              "maxItems": 100
+              "maxItems": 512
             },
             "expires_at": {
               "$ref": "#/$defs/s22"
@@ -19689,7 +19689,7 @@
                 "minLength": 1,
                 "maxLength": 1024
               },
-              "maxItems": 100
+              "maxItems": 512
             },
             "monitoring_policy": {
               "$ref": "#/$defs/s14"
@@ -21863,7 +21863,7 @@
                 "minLength": 1,
                 "maxLength": 1024
               },
-              "maxItems": 100
+              "maxItems": 512
             },
             "native_space_ref": {
               "$ref": "#/$defs/s30"
@@ -22333,7 +22333,7 @@
                 "minLength": 1,
                 "maxLength": 1024
               },
-              "maxItems": 100
+              "maxItems": 512
             },
             "expires_at": {
               "$ref": "#/$defs/s22"
@@ -22512,7 +22512,7 @@
                 "minLength": 1,
                 "maxLength": 1024
               },
-              "maxItems": 100
+              "maxItems": 512
             },
             "monitoring_policy": {
               "$ref": "#/$defs/s14"
@@ -24661,7 +24661,7 @@
                 "minLength": 1,
                 "maxLength": 1024
               },
-              "maxItems": 100
+              "maxItems": 512
             },
             "native_space_ref": {
               "$ref": "#/$defs/s30"
@@ -25131,7 +25131,7 @@
                 "minLength": 1,
                 "maxLength": 1024
               },
-              "maxItems": 100
+              "maxItems": 512
             },
             "expires_at": {
               "$ref": "#/$defs/s22"
@@ -25310,7 +25310,7 @@
                 "minLength": 1,
                 "maxLength": 1024
               },
-              "maxItems": 100
+              "maxItems": 512
             },
             "monitoring_policy": {
               "$ref": "#/$defs/s14"
@@ -27485,7 +27485,7 @@
                 "minLength": 1,
                 "maxLength": 1024
               },
-              "maxItems": 100
+              "maxItems": 512
             },
             "native_space_ref": {
               "$ref": "#/$defs/s30"
@@ -27955,7 +27955,7 @@
                 "minLength": 1,
                 "maxLength": 1024
               },
-              "maxItems": 100
+              "maxItems": 512
             },
             "expires_at": {
               "$ref": "#/$defs/s22"
@@ -28134,7 +28134,7 @@
                 "minLength": 1,
                 "maxLength": 1024
               },
-              "maxItems": 100
+              "maxItems": 512
             },
             "monitoring_policy": {
               "$ref": "#/$defs/s14"
@@ -30309,7 +30309,7 @@
                 "minLength": 1,
                 "maxLength": 1024
               },
-              "maxItems": 100
+              "maxItems": 512
             },
             "native_space_ref": {
               "$ref": "#/$defs/s30"
@@ -30779,7 +30779,7 @@
                 "minLength": 1,
                 "maxLength": 1024
               },
-              "maxItems": 100
+              "maxItems": 512
             },
             "expires_at": {
               "$ref": "#/$defs/s22"
@@ -30958,7 +30958,7 @@
                 "minLength": 1,
                 "maxLength": 1024
               },
-              "maxItems": 100
+              "maxItems": 512
             },
             "monitoring_policy": {
               "$ref": "#/$defs/s14"
@@ -33133,7 +33133,7 @@
                 "minLength": 1,
                 "maxLength": 1024
               },
-              "maxItems": 100
+              "maxItems": 512
             },
             "native_space_ref": {
               "$ref": "#/$defs/s30"
@@ -33603,7 +33603,7 @@
                 "minLength": 1,
                 "maxLength": 1024
               },
-              "maxItems": 100
+              "maxItems": 512
             },
             "expires_at": {
               "$ref": "#/$defs/s22"
@@ -33782,7 +33782,7 @@
                 "minLength": 1,
                 "maxLength": 1024
               },
-              "maxItems": 100
+              "maxItems": 512
             },
             "monitoring_policy": {
               "$ref": "#/$defs/s14"
@@ -36924,7 +36924,7 @@
                 "minLength": 1,
                 "maxLength": 1024
               },
-              "maxItems": 100
+              "maxItems": 512
             },
             "monitoring_policy": {
               "$ref": "#/$defs/s9"
@@ -37152,7 +37152,7 @@
                 "minLength": 1,
                 "maxLength": 1024
               },
-              "maxItems": 100
+              "maxItems": 512
             },
             "expires_at": {
               "$ref": "#/$defs/s16"
@@ -37306,7 +37306,7 @@
                 "minLength": 1,
                 "maxLength": 1024
               },
-              "maxItems": 100
+              "maxItems": 512
             },
             "native_space_ref": {
               "$ref": "#/$defs/s22"
@@ -39102,7 +39102,7 @@
                 "minLength": 1,
                 "maxLength": 1024
               },
-              "maxItems": 100
+              "maxItems": 512
             },
             "monitoring_policy": {
               "$ref": "#/$defs/s9"
@@ -39330,7 +39330,7 @@
                 "minLength": 1,
                 "maxLength": 1024
               },
-              "maxItems": 100
+              "maxItems": 512
             },
             "expires_at": {
               "$ref": "#/$defs/s16"
@@ -39484,7 +39484,7 @@
                 "minLength": 1,
                 "maxLength": 1024
               },
-              "maxItems": 100
+              "maxItems": 512
             },
             "native_space_ref": {
               "$ref": "#/$defs/s22"
@@ -41016,7 +41016,7 @@
                 "minLength": 1,
                 "maxLength": 1024
               },
-              "maxItems": 100
+              "maxItems": 512
             },
             "required_paths": {
               "type": "array",
@@ -41036,7 +41036,7 @@
                 "minLength": 1,
                 "maxLength": 512
               },
-              "maxItems": 100,
+              "maxItems": 512,
               "uniqueItems": true
             }
           },
@@ -42096,7 +42096,7 @@
                 "minLength": 1,
                 "maxLength": 1024
               },
-              "maxItems": 100
+              "maxItems": 512
             },
             "required_paths": {
               "type": "array",
@@ -42116,7 +42116,7 @@
                 "minLength": 1,
                 "maxLength": 512
               },
-              "maxItems": 100,
+              "maxItems": 512,
               "uniqueItems": true
             }
           },
@@ -43150,7 +43150,7 @@
                 "minLength": 1,
                 "maxLength": 1024
               },
-              "maxItems": 100
+              "maxItems": 512
             },
             "required_paths": {
               "type": "array",
@@ -43170,7 +43170,7 @@
                 "minLength": 1,
                 "maxLength": 512
               },
-              "maxItems": 100,
+              "maxItems": 512,
               "uniqueItems": true
             }
           },
@@ -43550,7 +43550,7 @@
                 "maxLength": 512,
                 "pattern": "^(?!.*(?:^|/)(?:\\.{1,2}|\\.[gG][iI][tT])(?:/|$))[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*$"
               },
-              "maxItems": 100,
+              "maxItems": 512,
               "uniqueItems": true
             }
           },
@@ -44078,7 +44078,7 @@
                 "minLength": 1,
                 "maxLength": 1024
               },
-              "maxItems": 100
+              "maxItems": 512
             },
             "required_paths": {
               "type": "array",
@@ -44098,7 +44098,7 @@
                 "minLength": 1,
                 "maxLength": 512
               },
-              "maxItems": 100,
+              "maxItems": 512,
               "uniqueItems": true
             }
           },
@@ -44937,7 +44937,7 @@
                 "minLength": 1,
                 "maxLength": 1024
               },
-              "maxItems": 100
+              "maxItems": 512
             },
             "required_paths": {
               "type": "array",
@@ -44957,7 +44957,7 @@
                 "minLength": 1,
                 "maxLength": 512
               },
-              "maxItems": 100,
+              "maxItems": 512,
               "uniqueItems": true
             }
           },
@@ -45796,7 +45796,7 @@
                 "minLength": 1,
                 "maxLength": 1024
               },
-              "maxItems": 100
+              "maxItems": 512
             },
             "required_paths": {
               "type": "array",
@@ -45816,7 +45816,7 @@
                 "minLength": 1,
                 "maxLength": 512
               },
-              "maxItems": 100,
+              "maxItems": 512,
               "uniqueItems": true
             }
           },
@@ -46655,7 +46655,7 @@
                 "minLength": 1,
                 "maxLength": 1024
               },
-              "maxItems": 100
+              "maxItems": 512
             },
             "required_paths": {
               "type": "array",
@@ -46675,7 +46675,7 @@
                 "minLength": 1,
                 "maxLength": 512
               },
-              "maxItems": 100,
+              "maxItems": 512,
               "uniqueItems": true
             }
           },
@@ -47531,7 +47531,7 @@
                 "minLength": 1,
                 "maxLength": 1024
               },
-              "maxItems": 100
+              "maxItems": 512
             },
             "required_paths": {
               "type": "array",
@@ -47551,7 +47551,7 @@
                 "minLength": 1,
                 "maxLength": 512
               },
-              "maxItems": 100,
+              "maxItems": 512,
               "uniqueItems": true
             }
           },

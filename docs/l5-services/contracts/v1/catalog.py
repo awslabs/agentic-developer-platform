@@ -210,7 +210,7 @@ def schemas():
         {"if": {"properties": {"state": {"enum": ["needs_input", "blocked", "degraded"]}}},
          "then": {"properties": {"reason_codes": {"minItems": 1}}}},
     ]
-    definitions["ConfigurationInput"] = obj({"profile_ref": ref("RecordRef"), "source_refs": array(ref("RecordRef")), "connection_ref": ref("RecordRef"), "region": text(64), "capabilities": {**array(ref("SharedCapability"), 2), "minItems": 1, "uniqueItems": True}, "enabled": {"type": "boolean"}, "visibility": ref("Visibility"), "exclusions": array(text(1024)), "overrides": array(ref("Override")), "triggers": array(ref("Trigger"), 20), "limits": ref("Limits")})
+    definitions["ConfigurationInput"] = obj({"profile_ref": ref("RecordRef"), "source_refs": array(ref("RecordRef")), "connection_ref": ref("RecordRef"), "region": text(64), "capabilities": {**array(ref("SharedCapability"), 2), "minItems": 1, "uniqueItems": True}, "enabled": {"type": "boolean"}, "visibility": ref("Visibility"), "exclusions": array(text(1024), 512), "overrides": array(ref("Override")), "triggers": array(ref("Trigger"), 20), "limits": ref("Limits")})
     definitions["ConfigurationInput"]["properties"].update({"purpose": text(10000), "classification": enum("public", "internal", "confidential", "restricted")})
     definitions["ConfigurationInput"]["properties"]["monitoring"] = ref("MonitoringPolicy")
     definitions["ConfigurationInput"]["properties"].update({"service_id": ref("ServiceId"), "devops": ref("DevopsSettings"), "well_architected": ref("WellArchitectedSettings")})
@@ -410,7 +410,7 @@ def schemas():
         "negative": ref("VerificationCheck"), "deployment_ref": ref("RecordRef"),
         "deployed_sha": ref("Revision")},
         optional=("positive", "negative", "deployment_ref", "deployed_sha"))
-    definitions["Admission"] = obj({"scope": ref("Scope"), "profile_ref": ref("RecordRef"), "connection_ref": ref("RecordRef"), "delegation_id": ref("Id"), "delegation_version": ref("Version"), "binding_generation": ref("Version"), "actor_id": ref("Id"), "configuration_hash": ref("Hash"), "adapter_revision": ref("Revision"), "limits": ref("Limits"), "visibility": ref("Visibility"), "classification": enum("public", "internal", "confidential", "restricted"), "event_id": ref("Id"), "causal_origin": ref("Id"), "admitted_at": ref("Instant"), "expires_at": ref("Instant"), "exclusions": array(text(1024))}, optional=("event_id",))
+    definitions["Admission"] = obj({"scope": ref("Scope"), "profile_ref": ref("RecordRef"), "connection_ref": ref("RecordRef"), "delegation_id": ref("Id"), "delegation_version": ref("Version"), "binding_generation": ref("Version"), "actor_id": ref("Id"), "configuration_hash": ref("Hash"), "adapter_revision": ref("Revision"), "limits": ref("Limits"), "visibility": ref("Visibility"), "classification": enum("public", "internal", "confidential", "restricted"), "event_id": ref("Id"), "causal_origin": ref("Id"), "admitted_at": ref("Instant"), "expires_at": ref("Instant"), "exclusions": array(text(1024), 512)}, optional=("event_id",))
     definitions["Admission"]["properties"].update({"native_space_ref": ref("RecordRef"),
                                                     "native_model_ref": ref("RecordRef"),
                                                      "provider_identity": ref("ProviderIdentity")})
@@ -420,9 +420,9 @@ def schemas():
     definitions["Admission"]["required"].append("monitoring_policy")
     definitions["FileEntry"] = obj({"source_ref": ref("RecordRef"), "path": text(1024), "sha256": ref("Hash"), "bytes": {"type": "integer", "minimum": 0}})
     definitions["FileEntry"]["properties"]["mode"] = enum("100644", "100755")
-    definitions["SourceSnapshotRequest"] = obj({"delegation_id": ref("Id"), "delegation_revision": ref("Version"), "source_ref": ref("RecordRef"), "exclusions": array(text(1024)), "max_bytes": {"type": "integer", "minimum": 1, "maximum": 1073741824}, "max_files": {"type": "integer", "minimum": 1, "maximum": 100000}, "retain_until": ref("Instant")})
-    definitions["SourceSnapshot"] = obj({"snapshot_id": ref("Id"), "source_ref": ref("RecordRef"), "content": ref("ArtifactRef"), "file_manifest": ref("ArtifactRef"), "file_count": {"type": "integer", "minimum": 1, "maximum": 100000}, "exclusions": array(text(1024)), "expires_at": ref("Instant")})
-    definitions["SourceFileManifest"] = obj({"source_ref": ref("RecordRef"), "files": {**array(ref("FileEntry"), 100000), "minItems": 1}, "exclusions": array(text(1024))})
+    definitions["SourceSnapshotRequest"] = obj({"delegation_id": ref("Id"), "delegation_revision": ref("Version"), "source_ref": ref("RecordRef"), "exclusions": array(text(1024), 512), "max_bytes": {"type": "integer", "minimum": 1, "maximum": 1073741824}, "max_files": {"type": "integer", "minimum": 1, "maximum": 100000}, "retain_until": ref("Instant")})
+    definitions["SourceSnapshot"] = obj({"snapshot_id": ref("Id"), "source_ref": ref("RecordRef"), "content": ref("ArtifactRef"), "file_manifest": ref("ArtifactRef"), "file_count": {"type": "integer", "minimum": 1, "maximum": 100000}, "exclusions": array(text(1024), 512), "expires_at": ref("Instant")})
+    definitions["SourceFileManifest"] = obj({"source_ref": ref("RecordRef"), "files": {**array(ref("FileEntry"), 100000), "minItems": 1}, "exclusions": array(text(1024), 512)})
     definitions["SourceReadRequest"] = obj({"delegation_id": ref("Id"), "delegation_revision": ref("Version"), "operation_id": ref("Id"), "attempt_id": ref("Id"), "lease_fence": ref("Version")})
     definitions["Admission"]["properties"].update({"source_snapshots": array(ref("SourceSnapshot")),
                                                      "service_id": ref("ServiceId"),
@@ -432,7 +432,7 @@ def schemas():
         {"if": {"required": ["service_id"], "properties": {"service_id": {"const": "devops"}}},
          "else": {"properties": {"source_snapshots": {"minItems": 1}}}},
     ]
-    definitions["Manifest"] = obj({"schema_version": {"const": "1.0"}, "scope": ref("Scope"), "run_id": ref("Id"), "configuration_revision": ref("Version"), "configuration_hash": ref("Hash"), "binding_generation": ref("Version"), "profile_ref": ref("RecordRef"), "sources": array(ref("RecordRef")), "files": array(ref("FileEntry"), 100000), "archive": ref("ArtifactRef"), "coverage_mode": enum("documents", "full_snapshot", "selected_files"), "exclusions": array(text(1024)), "materializer_revision": ref("Revision"), "adapter_revision": ref("Revision"), "sealed_at": ref("Instant")})
+    definitions["Manifest"] = obj({"schema_version": {"const": "1.0"}, "scope": ref("Scope"), "run_id": ref("Id"), "configuration_revision": ref("Version"), "configuration_hash": ref("Hash"), "binding_generation": ref("Version"), "profile_ref": ref("RecordRef"), "sources": array(ref("RecordRef")), "files": array(ref("FileEntry"), 100000), "archive": ref("ArtifactRef"), "coverage_mode": enum("documents", "full_snapshot", "selected_files"), "exclusions": array(text(1024), 512), "materializer_revision": ref("Revision"), "adapter_revision": ref("Revision"), "sealed_at": ref("Instant")})
     definitions["Run"] = obj({"run_id": ref("Id"), "scope": ref("Scope"), "revision": ref("Version"), "input": ref("RunInput"), "state": enum("admitted", "materializing", "queued", "submitting", "running", "collecting", "succeeded", "partial", "failed", "cancel_requested", "cancelled", "outcome_unknown", "expired", "blocked"), "provider_state": enum("not_started", "running", "stopped", "completed", "failed", "unknown"), "manifest_ref": ref("ArtifactRef"), "native_job_ref": ref("RecordRef"), "deadline_at": ref("Instant"), "publication_id": ref("Id"), "retry_of": ref("Id")}, optional=("manifest_ref", "native_job_ref", "publication_id", "retry_of"))
     definitions["WellArchitectedSourceManifest"] = obj({
         "archive": ref("ArtifactRef"), "provider_source_uri": {**text(2048), "pattern": "^s3://"},
@@ -828,9 +828,9 @@ def schemas():
     })
     definitions["ContinuumRemediationScopeCoverage"] = obj({
         "source_ref": ref("RepositorySourceRef"), "original_paths": {**array(text(1024), 1000), "minItems": 1, "uniqueItems": True},
-        "original_exclusions": array(text(1024), 100),
+        "original_exclusions": array(text(1024), 512),
         "required_paths": {**array(text(1024), 1000), "minItems": 1, "uniqueItems": True},
-        "exclusions": {**array(text(512), 100), "uniqueItems": True},
+        "exclusions": {**array(text(512), 512), "uniqueItems": True},
     })
     definitions["ContinuumRemediationRescanPlan"] = obj({
         "schema_version": {"const": "1.0"}, "task_id": text(255),
@@ -879,7 +879,7 @@ def schemas():
         "supplemental_paths": {**array(replan_path, 1000), "minItems": 1, "uniqueItems": True},
         "additional_acceptance_criteria": {**array({**text(1000), "pattern": r"\S"}, 10), "uniqueItems": True},
         "additional_review_constraints": {**array({**text(2000), "pattern": r"\S"}, 20), "uniqueItems": True},
-        "rescan_exclusions": {**array(replan_path, 100), "uniqueItems": True},
+        "rescan_exclusions": {**array(replan_path, 512), "uniqueItems": True},
     })
     definitions["ContinuumRetryBlocker"] = obj({"code": text(128), "message": text(1000)})
     definitions["ContinuumRemediationAttempt"] = obj({

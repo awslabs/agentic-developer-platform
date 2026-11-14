@@ -52,9 +52,9 @@ def test_archive_overhead_can_exceed_limit_when_content_fits():
 
 
 def test_exclusion_bound_matches_the_existing_capture_request_contract():
-    assert SourceSnapshotRequest.model_json_schema()["properties"]["exclusions"]["maxItems"] == 100
+    assert SourceSnapshotRequest.model_json_schema()["properties"]["exclusions"]["maxItems"] == 512
     with pytest.raises(ValueError, match="invalid_exclusions"):
-        repository_capture_preflight(tree(blob()), "b" * 40, [f"excluded-{index}" for index in range(101)])
+        repository_capture_preflight(tree(blob()), "b" * 40, [f"excluded-{index}" for index in range(513)])
 
 
 @pytest.mark.parametrize(

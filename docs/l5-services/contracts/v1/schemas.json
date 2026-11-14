@@ -1996,7 +1996,7 @@
             "minLength": 1,
             "maxLength": 1024
           },
-          "maxItems": 100
+          "maxItems": 512
         },
         "overrides": {
           "type": "array",
@@ -4078,7 +4078,7 @@
             "minLength": 1,
             "maxLength": 1024
           },
-          "maxItems": 100
+          "maxItems": 512
         },
         "max_bytes": {
           "type": "integer",
@@ -4132,7 +4132,7 @@
             "minLength": 1,
             "maxLength": 1024
           },
-          "maxItems": 100
+          "maxItems": 512
         },
         "expires_at": {
           "$ref": "#/$defs/Instant"
@@ -4170,7 +4170,7 @@
             "minLength": 1,
             "maxLength": 1024
           },
-          "maxItems": 100
+          "maxItems": 512
         }
       },
       "required": [
@@ -4264,7 +4264,7 @@
             "minLength": 1,
             "maxLength": 1024
           },
-          "maxItems": 100
+          "maxItems": 512
         },
         "materializer_revision": {
           "$ref": "#/$defs/Revision"
@@ -7830,7 +7830,7 @@
             "minLength": 1,
             "maxLength": 1024
           },
-          "maxItems": 100
+          "maxItems": 512
         },
         "overrides": {
           "type": "array",
@@ -8259,7 +8259,7 @@
             "minLength": 1,
             "maxLength": 1024
           },
-          "maxItems": 100
+          "maxItems": 512
         },
         "monitoring_policy": {
           "$ref": "#/$defs/EffectiveMonitoringPolicy"
@@ -8426,7 +8426,7 @@
             "minLength": 1,
             "maxLength": 1024
           },
-          "maxItems": 100
+          "maxItems": 512
         },
         "native_space_ref": {
           "$ref": "#/$defs/RecordRef"
@@ -9046,7 +9046,7 @@
             "minLength": 1,
             "maxLength": 1024
           },
-          "maxItems": 100
+          "maxItems": 512
         },
         "required_paths": {
           "type": "array",
@@ -9066,7 +9066,7 @@
             "minLength": 1,
             "maxLength": 512
           },
-          "maxItems": 100,
+          "maxItems": 512,
           "uniqueItems": true
         }
       },
@@ -9398,7 +9398,7 @@
             "maxLength": 512,
             "pattern": "^(?!.*(?:^|/)(?:\\.{1,2}|\\.[gG][iI][tT])(?:/|$))[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*$"
           },
-          "maxItems": 100,
+          "maxItems": 512,
           "uniqueItems": true
         }
       },

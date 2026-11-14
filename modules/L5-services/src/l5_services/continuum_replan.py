@@ -32,7 +32,7 @@ def validate(body):
     if not isinstance(body["reason"], str) or len(body["reason"]) > 1000:
         raise invalid()
     paths(body["supplemental_paths"])
-    paths(body["rescan_exclusions"], empty=True, maximum=100)
+    paths(body["rescan_exclusions"], empty=True, maximum=512)
     for name, count, length in (("additional_acceptance_criteria", 10, 1000), ("additional_review_constraints", 20, 2000)):
         value = body[name]
         if (not isinstance(value, list) or len(value) > count
@@ -80,7 +80,7 @@ async def amend(store, run, root, predecessor, request, body):
     previous = coverage(run, predecessor.receipt)
     original_paths = sorted(ContinuumSourcePaths(run).files)
     required = sorted(set((previous or {}).get("required_paths", original_paths)) | set(body["supplemental_paths"]))
-    exclusions = paths(body["rescan_exclusions"], empty=True, maximum=100)
+    exclusions = paths(body["rescan_exclusions"], empty=True, maximum=512)
     if not original_paths or any(covered(path, exclusions) for path in required):
         raise conflict("remediation_replan_coverage_incomplete")
     # Existing positions form part of the detached requirement IDs, including

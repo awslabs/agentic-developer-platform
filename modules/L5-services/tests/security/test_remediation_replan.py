@@ -26,6 +26,18 @@ PLAN = {
 }
 
 
+@pytest.mark.parametrize("count", [512, 513])
+def test_replan_exact_exclusion_bound(count):
+    from l5_services.continuum_replan import validate
+    plan = {**PLAN, "rescan_exclusions": [f"excluded-{index}" for index in range(count)]}
+    if count == 512:
+        validate(plan)
+    else:
+        with pytest.raises(HTTPException) as failure:
+            validate(plan)
+        assert failure.value.status_code == 422
+
+
 async def setup(store):
     original, saved = await failed(store)
     store.security_remediation_replan_policy = AsyncMock(return_value={"repository_binding_sha256": "a" * 64})

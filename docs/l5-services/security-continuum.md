@@ -364,3 +364,5 @@ does not weaken the requirement for a completely clean verification scan.
 
 AWS reference: [Continuum for code vulnerabilities general availability](https://aws.amazon.com/blogs/aws/aws-continuum-for-code-vulnerabilities-is-now-generally-available/).
 Initial scan behavior: [Triggering a scan](https://docs.aws.amazon.com/continuum/latest/userguide/cv-triggering-scan.html).
+
+A scope replan may seal up to 512 exact repository-prefix exclusions across the configuration, snapshot, admission and manifest contracts. This permits a narrow union of original and supplemental files in a large repository without expanding the scan to unrelated source. Existing file-count, content-byte and archive-byte bounds still apply.
