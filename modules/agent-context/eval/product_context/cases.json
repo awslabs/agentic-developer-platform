@@ -94,7 +94,7 @@
       "story": "s14",
       "ac": "AC-04",
       "wave": "w1",
-      "selector": "modules/gateway/tests/knowledge/test_capability_configuration.py::test_product_switch_and_legacy_compatibility",
+      "selector": "modules/gateway/frontend/src/__tests__/pages/products/ProductContextSetup.test.tsx",
       "phase": "automatic-integration"
     },
     {
@@ -230,7 +230,7 @@
       "story": "s3",
       "ac": "AC-01",
       "wave": "w1",
-      "selector": "modules/agent-context/tests/integration/test_product_explain.py::test_multi_source_answer_and_client_parity",
+      "selector": "modules/agent-context/tests/integration/test_product_explain.py::test_multi_source_answer_api",
       "phase": "automatic-integration"
     },
     {
@@ -358,7 +358,7 @@
       "story": "s8",
       "ac": "AC-01",
       "wave": "w2",
-      "selector": "modules/agent-context/tests/integration/test_product_prepare.py::test_bounded_package_and_bootstrap_consumption",
+      "selector": "modules/agent-context/tests/integration/test_product_prepare.py::test_bounded_package_and_evidence",
       "phase": "automatic-integration"
     },
     {
@@ -374,7 +374,7 @@
       "story": "s8",
       "ac": "AC-03",
       "wave": "w2",
-      "selector": "modules/agent-context/tests/integration/test_product_prepare.py::test_revalidation_at_consumption",
+      "selector": "modules/agent-context/tests/integration/test_product_prepare.py::test_revalidation_at_package_read",
       "phase": "automatic-integration"
     },
     {
@@ -415,6 +415,54 @@
       "ac": "AC-04",
       "wave": "w3",
       "selector": "modules/agent-context/tests/test_product_context_release.py::test_recovery_and_owned_cleanup",
+      "phase": "automatic-integration"
+    },
+    {
+      "id": "s15-SCN-01",
+      "story": "s15",
+      "ac": "AC-01",
+      "wave": "w1",
+      "selector": "modules/gateway/tests/knowledge/test_product_answer_clients.py::test_real_client_parity",
+      "phase": "automatic-integration"
+    },
+    {
+      "id": "s15-SCN-02",
+      "story": "s15",
+      "ac": "AC-02",
+      "wave": "w1",
+      "selector": "modules/gateway/tests/knowledge/test_product_answer_clients.py::test_chat_release_and_product_switch",
+      "phase": "automatic-integration"
+    },
+    {
+      "id": "s15-SCN-03",
+      "story": "s15",
+      "ac": "AC-03",
+      "wave": "w1",
+      "selector": "modules/gateway/tests/knowledge/test_product_answer_clients.py::test_bounds_accessibility_and_legacy",
+      "phase": "automatic-integration"
+    },
+    {
+      "id": "s16-SCN-01",
+      "story": "s16",
+      "ac": "AC-01",
+      "wave": "w2",
+      "selector": "modules/gateway/tests/tasks/test_product_context_consumption.py::test_bound_artifact_consumption",
+      "phase": "automatic-integration"
+    },
+    {
+      "id": "s16-SCN-02",
+      "story": "s16",
+      "ac": "AC-02",
+      "wave": "w2",
+      "selector": "modules/gateway/tests/tasks/test_product_context_consumption.py::test_current_authority_and_frozen_grants",
+      "phase": "automatic-integration"
+    },
+    {
+      "id": "s16-SCN-03",
+      "story": "s16",
+      "ac": "AC-03",
+      "wave": "w2",
+      "selector": "modules/gateway/tests/tasks/test_product_context_consumption.py::test_optional_omission_and_retry",
       "phase": "automatic-integration"
     }
   ]

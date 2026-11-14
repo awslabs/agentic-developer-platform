@@ -91,6 +91,20 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: '22'
+      - name: Install evaluated source and client test dependencies
+        run: |
+          set -euo pipefail
+          python -m pip install -e 'evaluated-source/modules/gateway[dev]' \
+            -e 'evaluated-source/modules/L5-services[dev]' \
+            -e 'evaluated-source/libs/python/adp-common[l5-consumers]' \
+            -r evaluated-source/modules/agent-context/images/context-mcp/requirements.txt
+          python - <<'PY'
+          import pathlib, subprocess, sys, tomllib
+          project = tomllib.loads(pathlib.Path('evaluated-source/modules/agent-context/pyproject.toml').read_text())
+          subprocess.run([sys.executable, '-m', 'pip', 'install', *project['project']['dependencies']], check=True)
+          PY
+          npm ci --include=dev --prefix evaluated-source/modules/agent-factory/agent --no-audit --no-fund
+          npm ci --include=dev --prefix evaluated-source/modules/gateway/frontend --no-audit --no-fund
       - name: Install browser and require worker observer
         run: |
           set -euo pipefail
