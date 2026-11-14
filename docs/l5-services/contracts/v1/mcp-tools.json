@@ -40532,6 +40532,9 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "continuation": {
+              "$ref": "#/$defs/s1"
+            },
             "state": {
               "enum": [
                 "reviewed",
@@ -40590,7 +40593,7 @@
             "verified_revision": {
               "oneOf": [
                 {
-                  "$ref": "#/$defs/s6"
+                  "$ref": "#/$defs/s7"
                 },
                 {
                   "type": "null"
@@ -40598,7 +40601,7 @@
               ]
             },
             "rescan_native_ref": {
-              "$ref": "#/$defs/s4"
+              "$ref": "#/$defs/s5"
             },
             "deployment_verified": {
               "const": false
@@ -40631,7 +40634,7 @@
               "type": "boolean"
             },
             "publication": {
-              "$ref": "#/$defs/s1"
+              "$ref": "#/$defs/s2"
             },
             "delivery_mode": {
               "enum": [
@@ -40651,10 +40654,10 @@
               "maxLength": 64
             },
             "rescan_plan": {
-              "$ref": "#/$defs/s3"
+              "$ref": "#/$defs/s4"
             },
             "rescan_readiness": {
-              "$ref": "#/$defs/s2"
+              "$ref": "#/$defs/s3"
             },
             "attempt_id": {
               "type": [
@@ -40827,7 +40830,7 @@
                     "const": "verified_in_revision"
                   },
                   "verified_revision": {
-                    "$ref": "#/$defs/s6"
+                    "$ref": "#/$defs/s7"
                   }
                 }
               }
@@ -40858,7 +40861,7 @@
             }
           ]
         },
-        "s6": {
+        "s7": {
           "type": "string",
           "minLength": 1,
           "maxLength": 512,
@@ -40870,7 +40873,7 @@
             ]
           }
         },
-        "s2": {
+        "s3": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -40886,7 +40889,7 @@
               "$ref": "#/$defs/Id"
             },
             "binding_generation": {
-              "$ref": "#/$defs/s7"
+              "$ref": "#/$defs/s8"
             }
           },
           "required": [
@@ -40896,7 +40899,7 @@
             "binding_generation"
           ]
         },
-        "s7": {
+        "s8": {
           "type": "integer",
           "minimum": 1
         },
@@ -40905,7 +40908,7 @@
           "minLength": 1,
           "maxLength": 255
         },
-        "s3": {
+        "s4": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -40927,13 +40930,13 @@
               "$ref": "#/$defs/Id"
             },
             "source_ref": {
-              "$ref": "#/$defs/s5"
+              "$ref": "#/$defs/s6"
             },
             "binding_id": {
               "$ref": "#/$defs/Id"
             },
             "original_configuration_revision": {
-              "$ref": "#/$defs/s7"
+              "$ref": "#/$defs/s8"
             },
             "idempotency_key": {
               "type": "string",
@@ -40944,7 +40947,7 @@
               "const": 1
             },
             "publication": {
-              "$ref": "#/$defs/s1"
+              "$ref": "#/$defs/s2"
             }
           },
           "required": [
@@ -40961,7 +40964,7 @@
             "publication"
           ]
         },
-        "s1": {
+        "s2": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -41000,7 +41003,7 @@
             "validation_status"
           ]
         },
-        "s5": {
+        "s6": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -41020,7 +41023,7 @@
               "$ref": "#/$defs/Id"
             },
             "record_revision": {
-              "$ref": "#/$defs/s6"
+              "$ref": "#/$defs/s7"
             }
           },
           "required": [
@@ -41111,7 +41114,7 @@
             }
           ]
         },
-        "s4": {
+        "s5": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -41131,7 +41134,7 @@
               "$ref": "#/$defs/Id"
             },
             "record_revision": {
-              "$ref": "#/$defs/s6"
+              "$ref": "#/$defs/s7"
             }
           },
           "required": [
@@ -41141,6 +41144,74 @@
             "record_type",
             "record_id",
             "record_revision"
+          ]
+        },
+        "s1": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "schema": {
+              "const": "continuum-continuation/v1"
+            },
+            "mode": {
+              "const": "server"
+            },
+            "operation_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "state": {
+              "enum": [
+                "queued",
+                "running",
+                "waiting",
+                "unknown",
+                "blocked",
+                "complete"
+              ]
+            },
+            "stage": {
+              "enum": [
+                "waiting_task",
+                "waiting_validation",
+                "waiting_scan",
+                "waiting_merge",
+                "complete"
+              ]
+            },
+            "reason_code": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 255
+            },
+            "updated_at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "expires_at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "retry_at": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date-time"
+            }
+          },
+          "required": [
+            "schema",
+            "mode",
+            "operation_id",
+            "state",
+            "stage",
+            "reason_code",
+            "updated_at",
+            "expires_at",
+            "retry_at"
           ]
         }
       }
@@ -41457,6 +41528,9 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "continuation": {
+              "$ref": "#/$defs/s1"
+            },
             "state": {
               "enum": [
                 "reviewed",
@@ -41515,7 +41589,7 @@
             "verified_revision": {
               "oneOf": [
                 {
-                  "$ref": "#/$defs/s6"
+                  "$ref": "#/$defs/s7"
                 },
                 {
                   "type": "null"
@@ -41523,7 +41597,7 @@
               ]
             },
             "rescan_native_ref": {
-              "$ref": "#/$defs/s4"
+              "$ref": "#/$defs/s5"
             },
             "deployment_verified": {
               "const": false
@@ -41556,7 +41630,7 @@
               "type": "boolean"
             },
             "publication": {
-              "$ref": "#/$defs/s1"
+              "$ref": "#/$defs/s2"
             },
             "delivery_mode": {
               "enum": [
@@ -41576,10 +41650,10 @@
               "maxLength": 64
             },
             "rescan_plan": {
-              "$ref": "#/$defs/s3"
+              "$ref": "#/$defs/s4"
             },
             "rescan_readiness": {
-              "$ref": "#/$defs/s2"
+              "$ref": "#/$defs/s3"
             },
             "attempt_id": {
               "type": [
@@ -41752,7 +41826,7 @@
                     "const": "verified_in_revision"
                   },
                   "verified_revision": {
-                    "$ref": "#/$defs/s6"
+                    "$ref": "#/$defs/s7"
                   }
                 }
               }
@@ -41783,7 +41857,7 @@
             }
           ]
         },
-        "s6": {
+        "s7": {
           "type": "string",
           "minLength": 1,
           "maxLength": 512,
@@ -41795,7 +41869,7 @@
             ]
           }
         },
-        "s2": {
+        "s3": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -41811,7 +41885,7 @@
               "$ref": "#/$defs/Id"
             },
             "binding_generation": {
-              "$ref": "#/$defs/s7"
+              "$ref": "#/$defs/s8"
             }
           },
           "required": [
@@ -41821,7 +41895,7 @@
             "binding_generation"
           ]
         },
-        "s7": {
+        "s8": {
           "type": "integer",
           "minimum": 1
         },
@@ -41830,7 +41904,7 @@
           "minLength": 1,
           "maxLength": 255
         },
-        "s3": {
+        "s4": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -41852,13 +41926,13 @@
               "$ref": "#/$defs/Id"
             },
             "source_ref": {
-              "$ref": "#/$defs/s5"
+              "$ref": "#/$defs/s6"
             },
             "binding_id": {
               "$ref": "#/$defs/Id"
             },
             "original_configuration_revision": {
-              "$ref": "#/$defs/s7"
+              "$ref": "#/$defs/s8"
             },
             "idempotency_key": {
               "type": "string",
@@ -41869,7 +41943,7 @@
               "const": 1
             },
             "publication": {
-              "$ref": "#/$defs/s1"
+              "$ref": "#/$defs/s2"
             }
           },
           "required": [
@@ -41886,7 +41960,7 @@
             "publication"
           ]
         },
-        "s1": {
+        "s2": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -41925,7 +41999,7 @@
             "validation_status"
           ]
         },
-        "s5": {
+        "s6": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -41945,7 +42019,7 @@
               "$ref": "#/$defs/Id"
             },
             "record_revision": {
-              "$ref": "#/$defs/s6"
+              "$ref": "#/$defs/s7"
             }
           },
           "required": [
@@ -42036,7 +42110,7 @@
             }
           ]
         },
-        "s4": {
+        "s5": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -42056,7 +42130,7 @@
               "$ref": "#/$defs/Id"
             },
             "record_revision": {
-              "$ref": "#/$defs/s6"
+              "$ref": "#/$defs/s7"
             }
           },
           "required": [
@@ -42066,6 +42140,74 @@
             "record_type",
             "record_id",
             "record_revision"
+          ]
+        },
+        "s1": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "schema": {
+              "const": "continuum-continuation/v1"
+            },
+            "mode": {
+              "const": "server"
+            },
+            "operation_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "state": {
+              "enum": [
+                "queued",
+                "running",
+                "waiting",
+                "unknown",
+                "blocked",
+                "complete"
+              ]
+            },
+            "stage": {
+              "enum": [
+                "waiting_task",
+                "waiting_validation",
+                "waiting_scan",
+                "waiting_merge",
+                "complete"
+              ]
+            },
+            "reason_code": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 255
+            },
+            "updated_at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "expires_at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "retry_at": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date-time"
+            }
+          },
+          "required": [
+            "schema",
+            "mode",
+            "operation_id",
+            "state",
+            "stage",
+            "reason_code",
+            "updated_at",
+            "expires_at",
+            "retry_at"
           ]
         }
       }
@@ -42356,6 +42498,9 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "continuation": {
+              "$ref": "#/$defs/s1"
+            },
             "state": {
               "enum": [
                 "reviewed",
@@ -42414,7 +42559,7 @@
             "verified_revision": {
               "oneOf": [
                 {
-                  "$ref": "#/$defs/s6"
+                  "$ref": "#/$defs/s7"
                 },
                 {
                   "type": "null"
@@ -42422,7 +42567,7 @@
               ]
             },
             "rescan_native_ref": {
-              "$ref": "#/$defs/s4"
+              "$ref": "#/$defs/s5"
             },
             "deployment_verified": {
               "const": false
@@ -42455,7 +42600,7 @@
               "type": "boolean"
             },
             "publication": {
-              "$ref": "#/$defs/s1"
+              "$ref": "#/$defs/s2"
             },
             "delivery_mode": {
               "enum": [
@@ -42475,10 +42620,10 @@
               "maxLength": 64
             },
             "rescan_plan": {
-              "$ref": "#/$defs/s3"
+              "$ref": "#/$defs/s4"
             },
             "rescan_readiness": {
-              "$ref": "#/$defs/s2"
+              "$ref": "#/$defs/s3"
             },
             "attempt_id": {
               "type": [
@@ -42651,7 +42796,7 @@
                     "const": "verified_in_revision"
                   },
                   "verified_revision": {
-                    "$ref": "#/$defs/s6"
+                    "$ref": "#/$defs/s7"
                   }
                 }
               }
@@ -42682,7 +42827,7 @@
             }
           ]
         },
-        "s6": {
+        "s7": {
           "type": "string",
           "minLength": 1,
           "maxLength": 512,
@@ -42694,7 +42839,7 @@
             ]
           }
         },
-        "s2": {
+        "s3": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -42710,7 +42855,7 @@
               "$ref": "#/$defs/Id"
             },
             "binding_generation": {
-              "$ref": "#/$defs/s7"
+              "$ref": "#/$defs/s8"
             }
           },
           "required": [
@@ -42720,7 +42865,7 @@
             "binding_generation"
           ]
         },
-        "s7": {
+        "s8": {
           "type": "integer",
           "minimum": 1
         },
@@ -42729,7 +42874,7 @@
           "minLength": 1,
           "maxLength": 255
         },
-        "s3": {
+        "s4": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -42751,13 +42896,13 @@
               "$ref": "#/$defs/Id"
             },
             "source_ref": {
-              "$ref": "#/$defs/s5"
+              "$ref": "#/$defs/s6"
             },
             "binding_id": {
               "$ref": "#/$defs/Id"
             },
             "original_configuration_revision": {
-              "$ref": "#/$defs/s7"
+              "$ref": "#/$defs/s8"
             },
             "idempotency_key": {
               "type": "string",
@@ -42768,7 +42913,7 @@
               "const": 1
             },
             "publication": {
-              "$ref": "#/$defs/s1"
+              "$ref": "#/$defs/s2"
             }
           },
           "required": [
@@ -42785,7 +42930,7 @@
             "publication"
           ]
         },
-        "s1": {
+        "s2": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -42824,7 +42969,7 @@
             "validation_status"
           ]
         },
-        "s5": {
+        "s6": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -42844,7 +42989,7 @@
               "$ref": "#/$defs/Id"
             },
             "record_revision": {
-              "$ref": "#/$defs/s6"
+              "$ref": "#/$defs/s7"
             }
           },
           "required": [
@@ -42935,7 +43080,7 @@
             }
           ]
         },
-        "s4": {
+        "s5": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -42955,7 +43100,7 @@
               "$ref": "#/$defs/Id"
             },
             "record_revision": {
-              "$ref": "#/$defs/s6"
+              "$ref": "#/$defs/s7"
             }
           },
           "required": [
@@ -42965,6 +43110,74 @@
             "record_type",
             "record_id",
             "record_revision"
+          ]
+        },
+        "s1": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "schema": {
+              "const": "continuum-continuation/v1"
+            },
+            "mode": {
+              "const": "server"
+            },
+            "operation_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "state": {
+              "enum": [
+                "queued",
+                "running",
+                "waiting",
+                "unknown",
+                "blocked",
+                "complete"
+              ]
+            },
+            "stage": {
+              "enum": [
+                "waiting_task",
+                "waiting_validation",
+                "waiting_scan",
+                "waiting_merge",
+                "complete"
+              ]
+            },
+            "reason_code": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 255
+            },
+            "updated_at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "expires_at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "retry_at": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date-time"
+            }
+          },
+          "required": [
+            "schema",
+            "mode",
+            "operation_id",
+            "state",
+            "stage",
+            "reason_code",
+            "updated_at",
+            "expires_at",
+            "retry_at"
           ]
         }
       }
@@ -43060,6 +43273,9 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "continuation": {
+              "$ref": "#/$defs/s1"
+            },
             "state": {
               "enum": [
                 "reviewed",
@@ -43118,7 +43334,7 @@
             "verified_revision": {
               "oneOf": [
                 {
-                  "$ref": "#/$defs/s6"
+                  "$ref": "#/$defs/s7"
                 },
                 {
                   "type": "null"
@@ -43126,7 +43342,7 @@
               ]
             },
             "rescan_native_ref": {
-              "$ref": "#/$defs/s4"
+              "$ref": "#/$defs/s5"
             },
             "deployment_verified": {
               "const": false
@@ -43159,7 +43375,7 @@
               "type": "boolean"
             },
             "publication": {
-              "$ref": "#/$defs/s1"
+              "$ref": "#/$defs/s2"
             },
             "delivery_mode": {
               "enum": [
@@ -43179,10 +43395,10 @@
               "maxLength": 64
             },
             "rescan_plan": {
-              "$ref": "#/$defs/s3"
+              "$ref": "#/$defs/s4"
             },
             "rescan_readiness": {
-              "$ref": "#/$defs/s2"
+              "$ref": "#/$defs/s3"
             },
             "attempt_id": {
               "type": [
@@ -43355,7 +43571,7 @@
                     "const": "verified_in_revision"
                   },
                   "verified_revision": {
-                    "$ref": "#/$defs/s6"
+                    "$ref": "#/$defs/s7"
                   }
                 }
               }
@@ -43386,7 +43602,7 @@
             }
           ]
         },
-        "s6": {
+        "s7": {
           "type": "string",
           "minLength": 1,
           "maxLength": 512,
@@ -43398,7 +43614,7 @@
             ]
           }
         },
-        "s2": {
+        "s3": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -43414,7 +43630,7 @@
               "$ref": "#/$defs/Id"
             },
             "binding_generation": {
-              "$ref": "#/$defs/s7"
+              "$ref": "#/$defs/s8"
             }
           },
           "required": [
@@ -43424,7 +43640,7 @@
             "binding_generation"
           ]
         },
-        "s7": {
+        "s8": {
           "type": "integer",
           "minimum": 1
         },
@@ -43433,7 +43649,7 @@
           "minLength": 1,
           "maxLength": 255
         },
-        "s3": {
+        "s4": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -43455,13 +43671,13 @@
               "$ref": "#/$defs/Id"
             },
             "source_ref": {
-              "$ref": "#/$defs/s5"
+              "$ref": "#/$defs/s6"
             },
             "binding_id": {
               "$ref": "#/$defs/Id"
             },
             "original_configuration_revision": {
-              "$ref": "#/$defs/s7"
+              "$ref": "#/$defs/s8"
             },
             "idempotency_key": {
               "type": "string",
@@ -43472,7 +43688,7 @@
               "const": 1
             },
             "publication": {
-              "$ref": "#/$defs/s1"
+              "$ref": "#/$defs/s2"
             }
           },
           "required": [
@@ -43489,7 +43705,7 @@
             "publication"
           ]
         },
-        "s1": {
+        "s2": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -43528,7 +43744,7 @@
             "validation_status"
           ]
         },
-        "s5": {
+        "s6": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -43548,7 +43764,7 @@
               "$ref": "#/$defs/Id"
             },
             "record_revision": {
-              "$ref": "#/$defs/s6"
+              "$ref": "#/$defs/s7"
             }
           },
           "required": [
@@ -43639,7 +43855,7 @@
             }
           ]
         },
-        "s4": {
+        "s5": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -43659,7 +43875,7 @@
               "$ref": "#/$defs/Id"
             },
             "record_revision": {
-              "$ref": "#/$defs/s6"
+              "$ref": "#/$defs/s7"
             }
           },
           "required": [
@@ -43669,6 +43885,74 @@
             "record_type",
             "record_id",
             "record_revision"
+          ]
+        },
+        "s1": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "schema": {
+              "const": "continuum-continuation/v1"
+            },
+            "mode": {
+              "const": "server"
+            },
+            "operation_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "state": {
+              "enum": [
+                "queued",
+                "running",
+                "waiting",
+                "unknown",
+                "blocked",
+                "complete"
+              ]
+            },
+            "stage": {
+              "enum": [
+                "waiting_task",
+                "waiting_validation",
+                "waiting_scan",
+                "waiting_merge",
+                "complete"
+              ]
+            },
+            "reason_code": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 255
+            },
+            "updated_at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "expires_at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "retry_at": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date-time"
+            }
+          },
+          "required": [
+            "schema",
+            "mode",
+            "operation_id",
+            "state",
+            "stage",
+            "reason_code",
+            "updated_at",
+            "expires_at",
+            "retry_at"
           ]
         }
       }
@@ -43764,6 +44048,9 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "continuation": {
+              "$ref": "#/$defs/s1"
+            },
             "state": {
               "enum": [
                 "reviewed",
@@ -43822,7 +44109,7 @@
             "verified_revision": {
               "oneOf": [
                 {
-                  "$ref": "#/$defs/s6"
+                  "$ref": "#/$defs/s7"
                 },
                 {
                   "type": "null"
@@ -43830,7 +44117,7 @@
               ]
             },
             "rescan_native_ref": {
-              "$ref": "#/$defs/s4"
+              "$ref": "#/$defs/s5"
             },
             "deployment_verified": {
               "const": false
@@ -43863,7 +44150,7 @@
               "type": "boolean"
             },
             "publication": {
-              "$ref": "#/$defs/s1"
+              "$ref": "#/$defs/s2"
             },
             "delivery_mode": {
               "enum": [
@@ -43883,10 +44170,10 @@
               "maxLength": 64
             },
             "rescan_plan": {
-              "$ref": "#/$defs/s3"
+              "$ref": "#/$defs/s4"
             },
             "rescan_readiness": {
-              "$ref": "#/$defs/s2"
+              "$ref": "#/$defs/s3"
             },
             "attempt_id": {
               "type": [
@@ -44059,7 +44346,7 @@
                     "const": "verified_in_revision"
                   },
                   "verified_revision": {
-                    "$ref": "#/$defs/s6"
+                    "$ref": "#/$defs/s7"
                   }
                 }
               }
@@ -44090,7 +44377,7 @@
             }
           ]
         },
-        "s6": {
+        "s7": {
           "type": "string",
           "minLength": 1,
           "maxLength": 512,
@@ -44102,7 +44389,7 @@
             ]
           }
         },
-        "s2": {
+        "s3": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -44118,7 +44405,7 @@
               "$ref": "#/$defs/Id"
             },
             "binding_generation": {
-              "$ref": "#/$defs/s7"
+              "$ref": "#/$defs/s8"
             }
           },
           "required": [
@@ -44128,7 +44415,7 @@
             "binding_generation"
           ]
         },
-        "s7": {
+        "s8": {
           "type": "integer",
           "minimum": 1
         },
@@ -44137,7 +44424,7 @@
           "minLength": 1,
           "maxLength": 255
         },
-        "s3": {
+        "s4": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -44159,13 +44446,13 @@
               "$ref": "#/$defs/Id"
             },
             "source_ref": {
-              "$ref": "#/$defs/s5"
+              "$ref": "#/$defs/s6"
             },
             "binding_id": {
               "$ref": "#/$defs/Id"
             },
             "original_configuration_revision": {
-              "$ref": "#/$defs/s7"
+              "$ref": "#/$defs/s8"
             },
             "idempotency_key": {
               "type": "string",
@@ -44176,7 +44463,7 @@
               "const": 1
             },
             "publication": {
-              "$ref": "#/$defs/s1"
+              "$ref": "#/$defs/s2"
             }
           },
           "required": [
@@ -44193,7 +44480,7 @@
             "publication"
           ]
         },
-        "s1": {
+        "s2": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -44232,7 +44519,7 @@
             "validation_status"
           ]
         },
-        "s5": {
+        "s6": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -44252,7 +44539,7 @@
               "$ref": "#/$defs/Id"
             },
             "record_revision": {
-              "$ref": "#/$defs/s6"
+              "$ref": "#/$defs/s7"
             }
           },
           "required": [
@@ -44343,7 +44630,7 @@
             }
           ]
         },
-        "s4": {
+        "s5": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -44363,7 +44650,7 @@
               "$ref": "#/$defs/Id"
             },
             "record_revision": {
-              "$ref": "#/$defs/s6"
+              "$ref": "#/$defs/s7"
             }
           },
           "required": [
@@ -44373,6 +44660,74 @@
             "record_type",
             "record_id",
             "record_revision"
+          ]
+        },
+        "s1": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "schema": {
+              "const": "continuum-continuation/v1"
+            },
+            "mode": {
+              "const": "server"
+            },
+            "operation_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "state": {
+              "enum": [
+                "queued",
+                "running",
+                "waiting",
+                "unknown",
+                "blocked",
+                "complete"
+              ]
+            },
+            "stage": {
+              "enum": [
+                "waiting_task",
+                "waiting_validation",
+                "waiting_scan",
+                "waiting_merge",
+                "complete"
+              ]
+            },
+            "reason_code": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 255
+            },
+            "updated_at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "expires_at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "retry_at": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date-time"
+            }
+          },
+          "required": [
+            "schema",
+            "mode",
+            "operation_id",
+            "state",
+            "stage",
+            "reason_code",
+            "updated_at",
+            "expires_at",
+            "retry_at"
           ]
         }
       }
@@ -44468,6 +44823,9 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "continuation": {
+              "$ref": "#/$defs/s1"
+            },
             "state": {
               "enum": [
                 "reviewed",
@@ -44526,7 +44884,7 @@
             "verified_revision": {
               "oneOf": [
                 {
-                  "$ref": "#/$defs/s6"
+                  "$ref": "#/$defs/s7"
                 },
                 {
                   "type": "null"
@@ -44534,7 +44892,7 @@
               ]
             },
             "rescan_native_ref": {
-              "$ref": "#/$defs/s4"
+              "$ref": "#/$defs/s5"
             },
             "deployment_verified": {
               "const": false
@@ -44567,7 +44925,7 @@
               "type": "boolean"
             },
             "publication": {
-              "$ref": "#/$defs/s1"
+              "$ref": "#/$defs/s2"
             },
             "delivery_mode": {
               "enum": [
@@ -44587,10 +44945,10 @@
               "maxLength": 64
             },
             "rescan_plan": {
-              "$ref": "#/$defs/s3"
+              "$ref": "#/$defs/s4"
             },
             "rescan_readiness": {
-              "$ref": "#/$defs/s2"
+              "$ref": "#/$defs/s3"
             },
             "attempt_id": {
               "type": [
@@ -44763,7 +45121,7 @@
                     "const": "verified_in_revision"
                   },
                   "verified_revision": {
-                    "$ref": "#/$defs/s6"
+                    "$ref": "#/$defs/s7"
                   }
                 }
               }
@@ -44794,7 +45152,7 @@
             }
           ]
         },
-        "s6": {
+        "s7": {
           "type": "string",
           "minLength": 1,
           "maxLength": 512,
@@ -44806,7 +45164,7 @@
             ]
           }
         },
-        "s2": {
+        "s3": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -44822,7 +45180,7 @@
               "$ref": "#/$defs/Id"
             },
             "binding_generation": {
-              "$ref": "#/$defs/s7"
+              "$ref": "#/$defs/s8"
             }
           },
           "required": [
@@ -44832,7 +45190,7 @@
             "binding_generation"
           ]
         },
-        "s7": {
+        "s8": {
           "type": "integer",
           "minimum": 1
         },
@@ -44841,7 +45199,7 @@
           "minLength": 1,
           "maxLength": 255
         },
-        "s3": {
+        "s4": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -44863,13 +45221,13 @@
               "$ref": "#/$defs/Id"
             },
             "source_ref": {
-              "$ref": "#/$defs/s5"
+              "$ref": "#/$defs/s6"
             },
             "binding_id": {
               "$ref": "#/$defs/Id"
             },
             "original_configuration_revision": {
-              "$ref": "#/$defs/s7"
+              "$ref": "#/$defs/s8"
             },
             "idempotency_key": {
               "type": "string",
@@ -44880,7 +45238,7 @@
               "const": 1
             },
             "publication": {
-              "$ref": "#/$defs/s1"
+              "$ref": "#/$defs/s2"
             }
           },
           "required": [
@@ -44897,7 +45255,7 @@
             "publication"
           ]
         },
-        "s1": {
+        "s2": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -44936,7 +45294,7 @@
             "validation_status"
           ]
         },
-        "s5": {
+        "s6": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -44956,7 +45314,7 @@
               "$ref": "#/$defs/Id"
             },
             "record_revision": {
-              "$ref": "#/$defs/s6"
+              "$ref": "#/$defs/s7"
             }
           },
           "required": [
@@ -45047,7 +45405,7 @@
             }
           ]
         },
-        "s4": {
+        "s5": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -45067,7 +45425,7 @@
               "$ref": "#/$defs/Id"
             },
             "record_revision": {
-              "$ref": "#/$defs/s6"
+              "$ref": "#/$defs/s7"
             }
           },
           "required": [
@@ -45077,6 +45435,74 @@
             "record_type",
             "record_id",
             "record_revision"
+          ]
+        },
+        "s1": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "schema": {
+              "const": "continuum-continuation/v1"
+            },
+            "mode": {
+              "const": "server"
+            },
+            "operation_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "state": {
+              "enum": [
+                "queued",
+                "running",
+                "waiting",
+                "unknown",
+                "blocked",
+                "complete"
+              ]
+            },
+            "stage": {
+              "enum": [
+                "waiting_task",
+                "waiting_validation",
+                "waiting_scan",
+                "waiting_merge",
+                "complete"
+              ]
+            },
+            "reason_code": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 255
+            },
+            "updated_at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "expires_at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "retry_at": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date-time"
+            }
+          },
+          "required": [
+            "schema",
+            "mode",
+            "operation_id",
+            "state",
+            "stage",
+            "reason_code",
+            "updated_at",
+            "expires_at",
+            "retry_at"
           ]
         }
       }
@@ -45089,7 +45515,7 @@
   },
   {
     "name": "l5___verify_continuum_remediation",
-    "description": "Retain validated Task publication and exact-revision rescan proof",
+    "description": "Retain validated Task publication and rescan proof; explicit task_id hands selected delivery to durable continuation",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -45189,6 +45615,9 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "continuation": {
+              "$ref": "#/$defs/s1"
+            },
             "state": {
               "enum": [
                 "reviewed",
@@ -45247,7 +45676,7 @@
             "verified_revision": {
               "oneOf": [
                 {
-                  "$ref": "#/$defs/s6"
+                  "$ref": "#/$defs/s7"
                 },
                 {
                   "type": "null"
@@ -45255,7 +45684,7 @@
               ]
             },
             "rescan_native_ref": {
-              "$ref": "#/$defs/s4"
+              "$ref": "#/$defs/s5"
             },
             "deployment_verified": {
               "const": false
@@ -45288,7 +45717,7 @@
               "type": "boolean"
             },
             "publication": {
-              "$ref": "#/$defs/s1"
+              "$ref": "#/$defs/s2"
             },
             "delivery_mode": {
               "enum": [
@@ -45308,10 +45737,10 @@
               "maxLength": 64
             },
             "rescan_plan": {
-              "$ref": "#/$defs/s3"
+              "$ref": "#/$defs/s4"
             },
             "rescan_readiness": {
-              "$ref": "#/$defs/s2"
+              "$ref": "#/$defs/s3"
             },
             "attempt_id": {
               "type": [
@@ -45484,7 +45913,7 @@
                     "const": "verified_in_revision"
                   },
                   "verified_revision": {
-                    "$ref": "#/$defs/s6"
+                    "$ref": "#/$defs/s7"
                   }
                 }
               }
@@ -45515,7 +45944,7 @@
             }
           ]
         },
-        "s6": {
+        "s7": {
           "type": "string",
           "minLength": 1,
           "maxLength": 512,
@@ -45527,7 +45956,7 @@
             ]
           }
         },
-        "s2": {
+        "s3": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -45543,7 +45972,7 @@
               "$ref": "#/$defs/Id"
             },
             "binding_generation": {
-              "$ref": "#/$defs/s7"
+              "$ref": "#/$defs/s8"
             }
           },
           "required": [
@@ -45553,7 +45982,7 @@
             "binding_generation"
           ]
         },
-        "s7": {
+        "s8": {
           "type": "integer",
           "minimum": 1
         },
@@ -45562,7 +45991,7 @@
           "minLength": 1,
           "maxLength": 255
         },
-        "s3": {
+        "s4": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -45584,13 +46013,13 @@
               "$ref": "#/$defs/Id"
             },
             "source_ref": {
-              "$ref": "#/$defs/s5"
+              "$ref": "#/$defs/s6"
             },
             "binding_id": {
               "$ref": "#/$defs/Id"
             },
             "original_configuration_revision": {
-              "$ref": "#/$defs/s7"
+              "$ref": "#/$defs/s8"
             },
             "idempotency_key": {
               "type": "string",
@@ -45601,7 +46030,7 @@
               "const": 1
             },
             "publication": {
-              "$ref": "#/$defs/s1"
+              "$ref": "#/$defs/s2"
             }
           },
           "required": [
@@ -45618,7 +46047,7 @@
             "publication"
           ]
         },
-        "s1": {
+        "s2": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -45657,7 +46086,7 @@
             "validation_status"
           ]
         },
-        "s5": {
+        "s6": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -45677,7 +46106,7 @@
               "$ref": "#/$defs/Id"
             },
             "record_revision": {
-              "$ref": "#/$defs/s6"
+              "$ref": "#/$defs/s7"
             }
           },
           "required": [
@@ -45768,7 +46197,7 @@
             }
           ]
         },
-        "s4": {
+        "s5": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -45788,7 +46217,7 @@
               "$ref": "#/$defs/Id"
             },
             "record_revision": {
-              "$ref": "#/$defs/s6"
+              "$ref": "#/$defs/s7"
             }
           },
           "required": [
@@ -45798,6 +46227,74 @@
             "record_type",
             "record_id",
             "record_revision"
+          ]
+        },
+        "s1": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "schema": {
+              "const": "continuum-continuation/v1"
+            },
+            "mode": {
+              "const": "server"
+            },
+            "operation_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "state": {
+              "enum": [
+                "queued",
+                "running",
+                "waiting",
+                "unknown",
+                "blocked",
+                "complete"
+              ]
+            },
+            "stage": {
+              "enum": [
+                "waiting_task",
+                "waiting_validation",
+                "waiting_scan",
+                "waiting_merge",
+                "complete"
+              ]
+            },
+            "reason_code": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 255
+            },
+            "updated_at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "expires_at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "retry_at": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date-time"
+            }
+          },
+          "required": [
+            "schema",
+            "mode",
+            "operation_id",
+            "state",
+            "stage",
+            "reason_code",
+            "updated_at",
+            "expires_at",
+            "retry_at"
           ]
         }
       }

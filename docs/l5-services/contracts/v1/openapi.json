@@ -6041,7 +6041,7 @@
     "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/results/{result_id}/continuum-patches/{artifact_id}/verify": {
       "post": {
         "operationId": "verifyContinuumRemediation",
-        "summary": "Retain validated Task publication and exact-revision rescan proof",
+        "summary": "Retain validated Task publication and rescan proof; explicit task_id hands selected delivery to durable continuation",
         "parameters": [
           {
             "name": "product_id",

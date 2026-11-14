@@ -9455,10 +9455,83 @@
         }
       ]
     },
+    "ContinuumRemediationContinuation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schema": {
+          "const": "continuum-continuation/v1"
+        },
+        "mode": {
+          "const": "server"
+        },
+        "operation_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "queued",
+            "running",
+            "waiting",
+            "unknown",
+            "blocked",
+            "complete"
+          ]
+        },
+        "stage": {
+          "type": "string",
+          "enum": [
+            "waiting_task",
+            "waiting_validation",
+            "waiting_scan",
+            "waiting_merge",
+            "complete"
+          ]
+        },
+        "reason_code": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 255
+        },
+        "updated_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "expires_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "retry_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "schema",
+        "mode",
+        "operation_id",
+        "state",
+        "stage",
+        "reason_code",
+        "updated_at",
+        "expires_at",
+        "retry_at"
+      ]
+    },
     "ContinuumRemediationReceipt": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "continuation": {
+          "$ref": "#/$defs/ContinuumRemediationContinuation"
+        },
         "state": {
           "type": "string",
           "enum": [

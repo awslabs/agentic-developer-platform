@@ -1988,8 +1988,11 @@ class GatewayConfigurationBackend:
 
     async def final_security_admission(self, session, run):
         from src.auth.l5_security_admission import require_current_security_admission
+        from src.l5_continuation_context import fence
 
+        await fence(session)
         await require_current_security_admission(session, run)
+        await fence(session, seal=True)
 
     async def submit(self, product_id, project_id, service_id, run_input, idempotency_key, *, replay_only=False):
         if replay_only:
@@ -2391,6 +2394,16 @@ class GatewayConfigurationBackend:
         async def security_remediation_run(run_id):
             return await self.get_run(product_id, project_id, "security", run_id)
 
+        async def security_remediation_handoff(run, result_id, artifact_id, receipt, *, attempt_id=None):
+            from src.l5_security_continuation import enqueue
+
+            return await enqueue(self, run, result_id, artifact_id, receipt, attempt_id=attempt_id)
+
+        async def security_remediation_continuation(run, result_id, artifact_id, receipt, *, attempt_id=None):
+            from src.l5_security_continuation import decorate
+
+            return await decorate(self, run, result_id, artifact_id, receipt, attempt_id=attempt_id)
+
         return ResultStore(
             self.db,
             runs,
@@ -2403,6 +2416,8 @@ class GatewayConfigurationBackend:
             security_remediation_recovery=security_remediation_recovery if service_id == "security" else None,
             security_remediation_defaults=security_remediation_defaults if service_id == "security" else None,
             security_remediation_run=security_remediation_run if service_id == "security" else None,
+            security_remediation_handoff=security_remediation_handoff if service_id == "security" else None,
+            security_remediation_continuation=security_remediation_continuation if service_id == "security" else None,
             wa_source_authority=wa_source_authority if service_id == "well_architected" else None,
             wa_context_client=consumers.get("product-context"),
             wa_insights_client=consumers.get("engineering-insights"),

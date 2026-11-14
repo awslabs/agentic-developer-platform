@@ -885,7 +885,18 @@ def schemas():
         "then": {"required": ["merge_commit", "observed_at"]},
         "else": {"not": {"required": ["merge_commit"]}},
     }]
+    definitions["ContinuumRemediationContinuation"] = obj({
+        "schema": {"const": "continuum-continuation/v1"}, "mode": {"const": "server"},
+        "operation_id": {"type": "string", "format": "uuid"},
+        "state": enum("queued", "running", "waiting", "unknown", "blocked", "complete"),
+        "stage": enum("waiting_task", "waiting_validation", "waiting_scan", "waiting_merge", "complete"),
+        "reason_code": {"type": ["string", "null"], "maxLength": 255},
+        "updated_at": {"type": "string", "format": "date-time"},
+        "expires_at": {"type": "string", "format": "date-time"},
+        "retry_at": {"type": ["string", "null"], "format": "date-time"},
+    })
     definitions["ContinuumRemediationReceipt"] = obj({
+        "continuation": ref("ContinuumRemediationContinuation"),
         "state": enum("reviewed", "awaiting_artifacts", "awaiting_board", "delivery_limit_exceeded", "task_pending", "pr_ready_unverified", "awaiting_rescan", "rescan_preparing", "rescan_pending", "verified_in_revision", "findings_remain"),
         "task_request": {"type": "object"}, "patch_upload": {"type": "object"},
         "task_board_enabled": {"type": "boolean"}, "board_upload": {"type": "object"}, "evidence_artifact_ids": array(text(255), 3), "idempotency_key": text(255), "fixed": {"type": "boolean"},
@@ -900,7 +911,7 @@ def schemas():
         "rescan_plan": ref("ContinuumRemediationRescanPlan"), "rescan_readiness": ref("ContinuumRemediationReadiness"),
         "attempt_id": {"type": ["string", "null"], "format": "uuid"}, "attempt_number": {"type": "integer", "minimum": 1, "maximum": 32},
         "predecessor_task_id": {"type": ["string", "null"], "maxLength": 255},
-    }, optional=("task_id", "patch_upload", "task_board_enabled", "board_upload", "evidence_artifact_ids", "task_observation", "candidate_result_id", "verified_revision", "rescan_native_ref", "deployment_verified", "merge_verified", "patch_artifact_ids", "review_constraints", "auto_rescan", "publication", "candidate_run_id", "candidate_run_state", "rescan_plan", "rescan_readiness", "delivery_mode", "merge", "attempt_id", "attempt_number", "predecessor_task_id"))
+    }, optional=("continuation", "task_id", "patch_upload", "task_board_enabled", "board_upload", "evidence_artifact_ids", "task_observation", "candidate_result_id", "verified_revision", "rescan_native_ref", "deployment_verified", "merge_verified", "patch_artifact_ids", "review_constraints", "auto_rescan", "publication", "candidate_run_id", "candidate_run_state", "rescan_plan", "rescan_readiness", "delivery_mode", "merge", "attempt_id", "attempt_number", "predecessor_task_id"))
     definitions["ContinuumRemediationReceipt"]["allOf"] = [{
         "if": {"required": ["merge"]},
         "then": {"required": ["delivery_mode", "publication", "task_id"],
@@ -965,7 +976,7 @@ OPERATIONS = [
     ("prepareContinuumRemediationRescan", "post", "/results/{result_id}/continuum-patches/{artifact_id}/rescan-plan", "ContinuumRemediationAdvanceInput", "ContinuumRemediationReceipt", "receipt", "remediation rescan-plan", "Freeze one rescan of the validated published revision without starting native work"),
     ("startContinuumRemediationRescan", "post", "/results/{result_id}/continuum-patches/{artifact_id}/rescan-start", "ContinuumRemediationAdvanceInput", "ContinuumRemediationReceipt", "receipt", "remediation rescan", "Advance the authorized single rescan workflow; may incur paid provider work"),
     ("mergeContinuumRemediation", "post", "/results/{result_id}/continuum-patches/{artifact_id}/merge", "ContinuumRemediationAdvanceInput", "ContinuumRemediationReceipt", "receipt", "remediation merge", "Advance or reconcile the selected automatic merge of the exact validated Task PR"),
-    ("verifyContinuumRemediation", "post", "/results/{result_id}/continuum-patches/{artifact_id}/verify", "ContinuumVerificationInput", "ContinuumRemediationReceipt", "receipt", "remediation verify", "Retain validated Task publication and exact-revision rescan proof"),
+    ("verifyContinuumRemediation", "post", "/results/{result_id}/continuum-patches/{artifact_id}/verify", "ContinuumVerificationInput", "ContinuumRemediationReceipt", "receipt", "remediation verify", "Retain validated Task publication and rescan proof; explicit task_id hands selected delivery to durable continuation"),
     ("setTriage", "put", "/results/{result_id}/findings/{finding_id}/triage", "TriageInput", "Triage", "conditional", "triage set", "Human triage"),
     ("listTriage", "get", "/results/{result_id}/findings/{finding_id}/triage", None, "TriageList", "read", "triage history", "Triage history"),
     ("compareResults", "post", "/comparisons", "ComparisonInput", "Comparison", "read", "compare", "Compare compatible results"),

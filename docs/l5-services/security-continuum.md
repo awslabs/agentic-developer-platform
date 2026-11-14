@@ -145,9 +145,21 @@ readiness check or additional scan is requested. Original findings remain record
 With rescan on, after repository checks pass, ADP updates the Security source to
 the published PR commit and prepares one verification scan using existing limits.
 The screen shows provider readiness and scan progress separately from Task events.
-Keep the page open to follow the workflow; after returning, choose **Continue
-repair** or **Continue repair and verification** to resume the saved request.
-**Refresh repair status** only reads progress.
+New authenticated Task handoffs save a server continuation in the same transaction
+as the Task binding. The gateway recovers it after a restart and advances the
+selected optional scan and merge even after the page or CLI closes. GET status
+returns the saved stage, current stop reason, next observation time and original
+24-hour continuation deadline. The UI and CLI follow this status through reads;
+they do not drive a server-owned workflow. **Refresh repair status** only reads
+progress. Existing manual repairs remain manual until an explicit Task handoff.
+
+Continuation retains the owner's identity and exact repair choices, never a login
+token or administrator bypass. Every effect rechecks current Product/source
+ownership, execution consent, native readiness, budget and the worker lease.
+Repeated handoffs do not renew deadlines or restart stopped work. Unknown scan or
+merge effects retain their original identities for reconciliation; a retry cannot
+submit replacements. Expiry stops new effects and automatic observations without
+declaring an unresolved provider operation successful or cancelled.
 
 With automatic merge selected, ADP proceeds after the selected validation: repository
 checks alone when rescan is off, or a complete clean scan of the published revision

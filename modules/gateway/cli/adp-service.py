@@ -9,6 +9,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
@@ -387,12 +388,42 @@ def ensure_review_scope(args, payload):
 REMEDIATION_STOP_STATES = {"failed", "partial", "cancelled", "blocked", "expired", "outcome_unknown"}
 
 
+def remediation_continuation(receipt):
+    if "continuation" not in receipt:
+        return None
+    value = receipt["continuation"]
+    try:
+        if (not isinstance(value, dict) or value.get("schema") != "continuum-continuation/v1" or value.get("mode") != "server"
+                or not isinstance(value.get("operation_id"), str) or not value["operation_id"]
+                or value.get("state") not in {"queued", "running", "waiting", "unknown", "blocked", "complete"}
+                or value.get("stage") not in {"waiting_task", "waiting_validation", "waiting_scan", "waiting_merge", "complete"}
+                or "reason_code" not in value or value["reason_code"] is not None and not isinstance(value["reason_code"], str)):
+            raise ValueError()
+        for field in ("updated_at", "expires_at", "retry_at"):
+            if field == "retry_at" and value[field] is None:
+                continue
+            if datetime.fromisoformat(value[field].replace("Z", "+00:00")).tzinfo is None:
+                raise ValueError()
+    except (KeyError, TypeError, ValueError, AttributeError):
+        raise common.CliError("Saved server workflow status is unconfirmed; read remediation status before continuing.",
+                              "invalid_response", 5) from None
+    return value
+
+
 def remediation_outcome(receipt):
     if not isinstance(receipt, dict) or not isinstance(receipt.get("state"), str) or not isinstance(receipt.get("fixed"), bool):
         raise common.CliError("The server returned an invalid remediation receipt.", "invalid_response", 5)
     merge = receipt.get("merge") or {}
+    continuation = remediation_continuation(receipt)
     if merge.get("state") == "merged":
         return "ok"
+    if continuation is not None:
+        if continuation["state"] == "blocked":
+            return "failed"
+        if continuation["state"] != "complete" and datetime.fromisoformat(continuation["expires_at"].replace("Z", "+00:00")) <= datetime.now(UTC):
+            return "unknown" if continuation["stage"] in {"waiting_scan", "waiting_merge"} else "failed"
+        if continuation["state"] == "unknown":
+            return "pending" if continuation["retry_at"] else "unknown"
     if merge.get("state") == "outcome_unknown":
         return "unknown"
     if merge.get("state") == "blocked":
@@ -432,6 +463,12 @@ def remediation_display(receipt):
                 "Applying repair, running checks, and opening a pull request" if receipt.get("task_id") else
                 "Repair prepared")
     result = {"progress": progress, "fixed": receipt["fixed"]}
+    continuation = remediation_continuation(receipt)
+    if continuation is not None:
+        result["continuation"] = continuation
+        if outcome != "ok" and continuation["state"] in {"blocked", "unknown"}:
+            result["progress"] = ("Automatic workflow needs attention" if continuation["state"] == "blocked"
+                                  else "Automatic workflow outcome needs confirmation")
     if observation.get("state") == "failed" and isinstance(observation.get("error"), dict):
         result["task_error"] = {key: observation["error"][key] for key in ("code", "message") if key in observation["error"]}
     if merge:
@@ -448,6 +485,12 @@ def remediation_display(receipt):
 
 
 def remediation_recovery(receipt, client=None, path=None, *, timeout=10):
+    continuation = remediation_continuation(receipt) if isinstance(receipt, dict) else None
+    if continuation is not None:
+        if (continuation["state"] in {"queued", "running", "waiting"} or continuation["state"] == "unknown" and continuation["retry_at"]
+                ) and datetime.fromisoformat(continuation["expires_at"].replace("Z", "+00:00")) > datetime.now(UTC):
+            return "ADP continues the saved workflow after this command exits. Use remediation wait or remediation status to follow progress."
+        return "The saved workflow has stopped. Read remediation status and reconcile the retained Task, scan or merge before starting other work."
     if ((receipt or {}).get("task_observation") or {}).get("state") in {"failed", "cancelled"}:
         eligibility = None
         if client is not None and path is not None and timeout > 0 and isinstance(receipt.get("task_id"), str):
@@ -533,23 +576,29 @@ def remediation_request(args, client, path):
 def wait_for_remediation(args, client, path, *, advance, receipt=None):
     deadline = time.monotonic() + args.wait_seconds
     command = "service remediation " + args.verb
+    server_owned = isinstance(receipt, dict) and "continuation" in receipt
     try:
         while True:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 return common.envelope("pending", command, receipt, remediation_recovery(receipt))
             receipt = client.request("GET", path + "/status", timeout=min(remaining, 10))
+            if server_owned and "continuation" not in receipt:
+                raise common.CliError("Saved server workflow status disappeared; read remediation status before continuing.", "invalid_response", 5)
+            server_owned = server_owned or "continuation" in receipt
             outcome = remediation_outcome(receipt)
             if outcome != "pending":
                 return common.envelope(outcome, command, receipt, None if outcome == "ok" else
                                        remediation_recovery(receipt, client, path, timeout=max(0, min(deadline - time.monotonic(), 10))))
-            if (advance and receipt.get("auto_rescan") is True and receipt["state"] in {"awaiting_rescan", "rescan_preparing"}
+            if (advance and not server_owned and receipt.get("auto_rescan") is True and receipt["state"] in {"awaiting_rescan", "rescan_preparing"}
                     and not receipt.get("candidate_run_id")):
                 receipt = begin_remediation_rescan(client, path)
+                server_owned = "continuation" in receipt
                 outcome = remediation_outcome(receipt)
                 if outcome != "pending":
                     return common.envelope(outcome, command, receipt, None if outcome == "ok" else remediation_recovery(receipt))
-            if advance and receipt.get("delivery_mode") == "auto_merge" and (receipt["fixed"] or receipt["state"] == "pr_ready_unverified"):
+            if (advance and not server_owned and receipt.get("delivery_mode") == "auto_merge"
+                    and (receipt["fixed"] or receipt["state"] == "pr_ready_unverified")):
                 receipt = client.request("POST", path + "/merge", {})
                 outcome = remediation_outcome(receipt)
                 if outcome != "pending":
@@ -563,7 +612,10 @@ def wait_for_remediation(args, client, path, *, advance, receipt=None):
 
 
 def begin_remediation_rescan(client, path):
-    client.request("POST", path + "/rescan-plan", {})
+    planned = client.request("POST", path + "/rescan-plan", {})
+    if "continuation" in planned:
+        remediation_continuation(planned)
+        return planned
     receipt = client.request("POST", path + "/rescan-start", {})
     remediation_outcome(receipt)
     readiness = receipt.get("rescan_readiness") or {}
@@ -585,6 +637,10 @@ def start_remediation(args, client, path, *, saved=None):
         if outcome != "pending":
             return common.envelope(outcome, "service remediation " + args.verb, saved,
                                    None if outcome == "ok" else remediation_recovery(saved, client, path))
+        if remediation_continuation(saved) is not None:
+            if args.wait_seconds:
+                return wait_for_remediation(args, client, path, advance=False, receipt=saved)
+            return common.envelope("pending", "service remediation " + args.verb, saved, remediation_recovery(saved))
         body = retained_remediation_request(saved, args.artifact_id)
     else:
         body = remediation_request(args, client, path)
@@ -643,9 +699,11 @@ def start_remediation(args, client, path, *, saved=None):
     if outcome != "pending":
         return common.envelope(outcome, "service remediation " + args.verb, prepared,
                                None if outcome == "ok" else remediation_recovery(prepared, client, path))
-    if prepared.get("auto_rescan") is True and prepared["state"] in {"awaiting_rescan", "rescan_preparing"} and not prepared.get("candidate_run_id"):
+    if (remediation_continuation(prepared) is None and prepared.get("auto_rescan") is True
+            and prepared["state"] in {"awaiting_rescan", "rescan_preparing"} and not prepared.get("candidate_run_id")):
         prepared = begin_remediation_rescan(client, path)
-    if prepared.get("delivery_mode") == "auto_merge" and (prepared["fixed"] or prepared["state"] == "pr_ready_unverified"):
+    if (remediation_continuation(prepared) is None and prepared.get("delivery_mode") == "auto_merge"
+            and (prepared["fixed"] or prepared["state"] == "pr_ready_unverified")):
         prepared = client.request("POST", path + "/merge", {})
         outcome = remediation_outcome(prepared)
         if outcome != "pending":

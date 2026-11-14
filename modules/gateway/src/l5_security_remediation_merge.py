@@ -13,6 +13,7 @@ from src.agentauth.task_repository_merge import advance
 from src.agentauth.task_repository_policy import require_current_repository
 from src.agentauth.task_service_policy import TaskServicePolicyError, TaskServicePolicyStore
 from src.auth.l5_owner_delegation import _owner
+from src.l5_continuation_context import fence
 from src.l5_security_remediation import source_repository, task_observation
 
 
@@ -42,7 +43,8 @@ class Journal:
         self.key = (run.tenant_id, result_id, artifact_id)
         self.attempt_id = attempt_id
 
-    async def row(self):
+    async def row(self, *, read_only=False):
+        await fence(self.backend.db, read_only=read_only)
         _, row, _ = await resolve_row(self.backend.db, self.key, self.backend.actor.user_id, attempt_id=self.attempt_id, write=True)
         return row
 
@@ -76,7 +78,7 @@ class Journal:
         return True
 
     async def record(self, status, *, after_attempt=False):
-        row = await self.row()
+        row = await self.row(read_only=True)
         receipt = deepcopy(row.receipt)
         # A concurrent stale observer cannot downgrade a confirmed merge.
         if status is not None and receipt.get("merge", {}).get("state") != "merged":
@@ -133,7 +135,7 @@ async def start(backend, product_id, project_id, result_id, artifact_id, *, atte
     store = await backend.result_store(product_id, project_id, "security")
     _, run, _ = await selection(store, result_id, artifact_id)
     journal = Journal(backend, run, result_id, artifact_id, attempt_id=attempt_id)
-    row = await journal.row()
+    row = await journal.row(read_only=True)
     saved = deepcopy(row.receipt)
     if saved.get("merge", {}).get("state") == "merged":
         await backend.db.commit()
@@ -164,8 +166,13 @@ async def start(backend, product_id, project_id, result_id, artifact_id, *, atte
         await authorize(backend, run, workflow["plan"]["repository"])
 
     async def read_authority():
-        await journal.row()
+        await journal.row(read_only=True)
         await authorize(backend, run, workflow["plan"]["repository"], read_only=True)
+
+    async def claimed_fence():
+        # claim commits the unknown effect before transport. Reacquire the
+        # current continuation lease immediately before the provider send.
+        await fence(backend.db)
 
     return await advance(
         db=backend.db,
@@ -177,4 +184,5 @@ async def start(backend, product_id, project_id, result_id, artifact_id, *, atte
         authorize_read=read_authority,
         claim=journal.claim,
         record=journal.record,
+        effect_fence=claimed_fence,
     )

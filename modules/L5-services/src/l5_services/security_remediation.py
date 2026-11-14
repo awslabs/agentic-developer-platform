@@ -243,7 +243,7 @@ async def prepare(store, result_id, artifact_id, body, *, attempt_id=None):
 
 
 async def inspect(store, result_id, artifact_id, *, task_id=None, candidate_result_id=None,
-                  candidate_run_id=None, refresh=False, persist=True, attempt_id=None):
+                  candidate_run_id=None, refresh=False, persist=True, attempt_id=None, continue_work=False):
     _, run, _ = await selection(store, result_id, artifact_id)
     from l5_services.continuum_attempts import resolve_row
     _, row, _ = await resolve_row(store.session, (run.tenant_id, result_id, artifact_id), store.actor_id,
@@ -256,7 +256,7 @@ async def inspect(store, result_id, artifact_id, *, task_id=None, candidate_resu
                 candidate_run_id and candidate_run_id != receipt.get("candidate_run_id"),
                 candidate_result_id and candidate_result_id != receipt.get("candidate_result_id"))):
             raise HTTPException(409, detail={"code": "remediation_merge_changed"})
-        return public_receipt(receipt)
+        return await continuation_status(store, run, result_id, artifact_id, receipt, attempt_id=attempt_id)
     if task_id is None and (refresh or candidate_result_id or candidate_run_id):
         task_id = receipt.get("task_id")
     if task_id is not None:
@@ -266,6 +266,13 @@ async def inspect(store, result_id, artifact_id, *, task_id=None, candidate_resu
             raise HTTPException(409, detail={"code": "remediation_task_changed"})
         if not callable(store.security_remediation_task):
             raise HTTPException(503, detail={"code": "remediation_task_readback_unavailable"})
+        handoff = getattr(store, "security_remediation_handoff", None)
+        if persist and continue_work and callable(handoff):
+            # Host journals authority before Task readback acquires repository
+            # locks. Neither the Task binding nor the job commits if readback
+            # fails; the handoff still requires the exact validated Task below.
+            receipt["task_id"] = task_id
+            receipt["continuation"] = await handoff(run, result_id, artifact_id, receipt, attempt_id=attempt_id)
         observed = await store.security_remediation_task(run, task_id, receipt["task_request"])
         retained_verification = (receipt.get("verified_revision") == observed.get("validated_commit")
                                  and receipt.get("state") == "verified_in_revision")
@@ -341,7 +348,15 @@ async def inspect(store, result_id, artifact_id, *, task_id=None, candidate_resu
     if persist:
         row.receipt, row.updated_at = receipt, store.clock()
         await store.session.commit()
-    return public_receipt(receipt)
+    return await continuation_status(store, run, result_id, artifact_id, receipt, attempt_id=attempt_id)
+
+
+async def continuation_status(store, run, result_id, artifact_id, receipt, *, attempt_id=None):
+    output = public_receipt(receipt)
+    reader = getattr(store, "security_remediation_continuation", None)
+    if callable(reader):
+        return await reader(run, result_id, artifact_id, output, attempt_id=attempt_id)
+    return output
 
 
 async def readiness_observation(store, run, saved):

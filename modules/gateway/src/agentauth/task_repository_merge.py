@@ -24,7 +24,7 @@ class ConcurrentAttemptError(Exception):
     """Another request already owns the only provider write."""
 
 
-async def advance(*, db, tenant, plan, attempted, prior, authorize, claim, record, authorize_read=None, provider_client=None):
+async def advance(*, db, tenant, plan, attempted, prior, authorize, claim, record, authorize_read=None, provider_client=None, effect_fence=None):
     binding, publication = plan["repository"]["binding"], plan["publication"]
     head, number = publication["head_revision"], publication["number"]
     method = (prior or {}).get("method")
@@ -167,6 +167,8 @@ async def advance(*, db, tenant, plan, attempted, prior, authorize, claim, recor
                     )
                     if not claimed:
                         raise ConcurrentAttemptError()
+                if effect_fence is not None:
+                    await effect_fence()
 
             if method == "queue":
                 queued = await provider.enqueue_pull_request(

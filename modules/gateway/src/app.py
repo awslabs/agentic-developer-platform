@@ -467,6 +467,9 @@ async def lifespan(app: FastAPI):
     from src.shared.database import get_session_factory
 
     source_capture_task = asyncio.create_task(maintain_source_captures(get_session_factory()), name="product_source_capture_recovery")
+    from src.l5_security_continuation import maintain as maintain_continuum_continuations
+
+    continuum_task = asyncio.create_task(maintain_continuum_continuations(get_session_factory()), name="continuum_delivery_recovery")
     from src.admin.request_log_queue import create_request_log_queue
 
     try:
@@ -509,6 +512,9 @@ async def lifespan(app: FastAPI):
         source_capture_task.cancel()
         with suppress(asyncio.CancelledError):
             await source_capture_task
+        continuum_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await continuum_task
         pricing_task.cancel()
         with suppress(asyncio.CancelledError):
             await pricing_task

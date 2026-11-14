@@ -357,6 +357,7 @@ def create_results_router(backend_dependency):
         from l5_services.security_remediation import inspect
         store = await scoped(backend, product_id, project_id, service_id)
         response.headers["Cache-Control"] = "no-store"
-        return await inspect(store, result_id, artifact_id, refresh=True, attempt_id=attempt_id, **body)
+        return await inspect(store, result_id, artifact_id, refresh=True, attempt_id=attempt_id,
+                             continue_work="task_id" in body, **body)
 
     return router
