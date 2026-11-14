@@ -40593,7 +40593,7 @@
             "verified_revision": {
               "oneOf": [
                 {
-                  "$ref": "#/$defs/s7"
+                  "$ref": "#/$defs/s9"
                 },
                 {
                   "type": "null"
@@ -40601,7 +40601,7 @@
               ]
             },
             "rescan_native_ref": {
-              "$ref": "#/$defs/s5"
+              "$ref": "#/$defs/s7"
             },
             "deployment_verified": {
               "const": false
@@ -40658,6 +40658,15 @@
             },
             "rescan_readiness": {
               "$ref": "#/$defs/s3"
+            },
+            "attempt_kind": {
+              "enum": [
+                "retry",
+                "replan"
+              ]
+            },
+            "scope_amendment_sha256": {
+              "$ref": "#/$defs/s6"
             },
             "attempt_id": {
               "type": [
@@ -40830,7 +40839,7 @@
                     "const": "verified_in_revision"
                   },
                   "verified_revision": {
-                    "$ref": "#/$defs/s7"
+                    "$ref": "#/$defs/s9"
                   }
                 }
               }
@@ -40861,7 +40870,7 @@
             }
           ]
         },
-        "s7": {
+        "s9": {
           "type": "string",
           "minLength": 1,
           "maxLength": 512,
@@ -40872,6 +40881,10 @@
               "HEAD"
             ]
           }
+        },
+        "s6": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
         },
         "s3": {
           "type": "object",
@@ -40889,7 +40902,7 @@
               "$ref": "#/$defs/Id"
             },
             "binding_generation": {
-              "$ref": "#/$defs/s8"
+              "$ref": "#/$defs/s10"
             }
           },
           "required": [
@@ -40899,7 +40912,7 @@
             "binding_generation"
           ]
         },
-        "s8": {
+        "s10": {
           "type": "integer",
           "minimum": 1
         },
@@ -40930,13 +40943,13 @@
               "$ref": "#/$defs/Id"
             },
             "source_ref": {
-              "$ref": "#/$defs/s6"
+              "$ref": "#/$defs/s8"
             },
             "binding_id": {
               "$ref": "#/$defs/Id"
             },
             "original_configuration_revision": {
-              "$ref": "#/$defs/s8"
+              "$ref": "#/$defs/s10"
             },
             "idempotency_key": {
               "type": "string",
@@ -40948,6 +40961,12 @@
             },
             "publication": {
               "$ref": "#/$defs/s2"
+            },
+            "rescan_coverage": {
+              "$ref": "#/$defs/s5"
+            },
+            "scope_amendment_sha256": {
+              "$ref": "#/$defs/s6"
             }
           },
           "required": [
@@ -40962,6 +40981,103 @@
             "idempotency_key",
             "max_scans",
             "publication"
+          ],
+          "dependentRequired": {
+            "rescan_coverage": [
+              "scope_amendment_sha256"
+            ],
+            "scope_amendment_sha256": [
+              "rescan_coverage"
+            ]
+          }
+        },
+        "s5": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "source_ref": {
+              "$ref": "#/$defs/s8"
+            },
+            "original_paths": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024
+              },
+              "maxItems": 1000,
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "original_exclusions": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024
+              },
+              "maxItems": 100
+            },
+            "required_paths": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024
+              },
+              "maxItems": 1000,
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "exclusions": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "maxItems": 100,
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "source_ref",
+            "original_paths",
+            "original_exclusions",
+            "required_paths",
+            "exclusions"
+          ]
+        },
+        "s8": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "const": "repository_commit"
+            },
+            "record_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_revision": {
+              "$ref": "#/$defs/s9"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
           ]
         },
         "s2": {
@@ -41001,38 +41117,6 @@
             "branch",
             "head_revision",
             "validation_status"
-          ]
-        },
-        "s6": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "tenant_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "project_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "source_connection_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "record_type": {
-              "const": "repository_commit"
-            },
-            "record_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "record_revision": {
-              "$ref": "#/$defs/s7"
-            }
-          },
-          "required": [
-            "tenant_id",
-            "project_id",
-            "source_connection_id",
-            "record_type",
-            "record_id",
-            "record_revision"
           ]
         },
         "s0": {
@@ -41114,7 +41198,7 @@
             }
           ]
         },
-        "s5": {
+        "s7": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -41134,7 +41218,7 @@
               "$ref": "#/$defs/Id"
             },
             "record_revision": {
-              "$ref": "#/$defs/s7"
+              "$ref": "#/$defs/s9"
             }
           },
           "required": [
@@ -41589,7 +41673,7 @@
             "verified_revision": {
               "oneOf": [
                 {
-                  "$ref": "#/$defs/s7"
+                  "$ref": "#/$defs/s9"
                 },
                 {
                   "type": "null"
@@ -41597,7 +41681,7 @@
               ]
             },
             "rescan_native_ref": {
-              "$ref": "#/$defs/s5"
+              "$ref": "#/$defs/s7"
             },
             "deployment_verified": {
               "const": false
@@ -41654,6 +41738,15 @@
             },
             "rescan_readiness": {
               "$ref": "#/$defs/s3"
+            },
+            "attempt_kind": {
+              "enum": [
+                "retry",
+                "replan"
+              ]
+            },
+            "scope_amendment_sha256": {
+              "$ref": "#/$defs/s6"
             },
             "attempt_id": {
               "type": [
@@ -41826,7 +41919,7 @@
                     "const": "verified_in_revision"
                   },
                   "verified_revision": {
-                    "$ref": "#/$defs/s7"
+                    "$ref": "#/$defs/s9"
                   }
                 }
               }
@@ -41857,7 +41950,7 @@
             }
           ]
         },
-        "s7": {
+        "s9": {
           "type": "string",
           "minLength": 1,
           "maxLength": 512,
@@ -41868,6 +41961,10 @@
               "HEAD"
             ]
           }
+        },
+        "s6": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
         },
         "s3": {
           "type": "object",
@@ -41885,7 +41982,7 @@
               "$ref": "#/$defs/Id"
             },
             "binding_generation": {
-              "$ref": "#/$defs/s8"
+              "$ref": "#/$defs/s10"
             }
           },
           "required": [
@@ -41895,7 +41992,7 @@
             "binding_generation"
           ]
         },
-        "s8": {
+        "s10": {
           "type": "integer",
           "minimum": 1
         },
@@ -41926,13 +42023,13 @@
               "$ref": "#/$defs/Id"
             },
             "source_ref": {
-              "$ref": "#/$defs/s6"
+              "$ref": "#/$defs/s8"
             },
             "binding_id": {
               "$ref": "#/$defs/Id"
             },
             "original_configuration_revision": {
-              "$ref": "#/$defs/s8"
+              "$ref": "#/$defs/s10"
             },
             "idempotency_key": {
               "type": "string",
@@ -41944,6 +42041,12 @@
             },
             "publication": {
               "$ref": "#/$defs/s2"
+            },
+            "rescan_coverage": {
+              "$ref": "#/$defs/s5"
+            },
+            "scope_amendment_sha256": {
+              "$ref": "#/$defs/s6"
             }
           },
           "required": [
@@ -41958,6 +42061,103 @@
             "idempotency_key",
             "max_scans",
             "publication"
+          ],
+          "dependentRequired": {
+            "rescan_coverage": [
+              "scope_amendment_sha256"
+            ],
+            "scope_amendment_sha256": [
+              "rescan_coverage"
+            ]
+          }
+        },
+        "s5": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "source_ref": {
+              "$ref": "#/$defs/s8"
+            },
+            "original_paths": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024
+              },
+              "maxItems": 1000,
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "original_exclusions": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024
+              },
+              "maxItems": 100
+            },
+            "required_paths": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024
+              },
+              "maxItems": 1000,
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "exclusions": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "maxItems": 100,
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "source_ref",
+            "original_paths",
+            "original_exclusions",
+            "required_paths",
+            "exclusions"
+          ]
+        },
+        "s8": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "const": "repository_commit"
+            },
+            "record_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_revision": {
+              "$ref": "#/$defs/s9"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
           ]
         },
         "s2": {
@@ -41997,38 +42197,6 @@
             "branch",
             "head_revision",
             "validation_status"
-          ]
-        },
-        "s6": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "tenant_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "project_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "source_connection_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "record_type": {
-              "const": "repository_commit"
-            },
-            "record_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "record_revision": {
-              "$ref": "#/$defs/s7"
-            }
-          },
-          "required": [
-            "tenant_id",
-            "project_id",
-            "source_connection_id",
-            "record_type",
-            "record_id",
-            "record_revision"
           ]
         },
         "s0": {
@@ -42110,7 +42278,7 @@
             }
           ]
         },
-        "s5": {
+        "s7": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -42130,7 +42298,7 @@
               "$ref": "#/$defs/Id"
             },
             "record_revision": {
-              "$ref": "#/$defs/s7"
+              "$ref": "#/$defs/s9"
             }
           },
           "required": [
@@ -42559,7 +42727,7 @@
             "verified_revision": {
               "oneOf": [
                 {
-                  "$ref": "#/$defs/s7"
+                  "$ref": "#/$defs/s9"
                 },
                 {
                   "type": "null"
@@ -42567,7 +42735,7 @@
               ]
             },
             "rescan_native_ref": {
-              "$ref": "#/$defs/s5"
+              "$ref": "#/$defs/s7"
             },
             "deployment_verified": {
               "const": false
@@ -42624,6 +42792,15 @@
             },
             "rescan_readiness": {
               "$ref": "#/$defs/s3"
+            },
+            "attempt_kind": {
+              "enum": [
+                "retry",
+                "replan"
+              ]
+            },
+            "scope_amendment_sha256": {
+              "$ref": "#/$defs/s6"
             },
             "attempt_id": {
               "type": [
@@ -42796,7 +42973,7 @@
                     "const": "verified_in_revision"
                   },
                   "verified_revision": {
-                    "$ref": "#/$defs/s7"
+                    "$ref": "#/$defs/s9"
                   }
                 }
               }
@@ -42827,7 +43004,7 @@
             }
           ]
         },
-        "s7": {
+        "s9": {
           "type": "string",
           "minLength": 1,
           "maxLength": 512,
@@ -42838,6 +43015,10 @@
               "HEAD"
             ]
           }
+        },
+        "s6": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
         },
         "s3": {
           "type": "object",
@@ -42855,7 +43036,7 @@
               "$ref": "#/$defs/Id"
             },
             "binding_generation": {
-              "$ref": "#/$defs/s8"
+              "$ref": "#/$defs/s10"
             }
           },
           "required": [
@@ -42865,7 +43046,7 @@
             "binding_generation"
           ]
         },
-        "s8": {
+        "s10": {
           "type": "integer",
           "minimum": 1
         },
@@ -42896,13 +43077,13 @@
               "$ref": "#/$defs/Id"
             },
             "source_ref": {
-              "$ref": "#/$defs/s6"
+              "$ref": "#/$defs/s8"
             },
             "binding_id": {
               "$ref": "#/$defs/Id"
             },
             "original_configuration_revision": {
-              "$ref": "#/$defs/s8"
+              "$ref": "#/$defs/s10"
             },
             "idempotency_key": {
               "type": "string",
@@ -42914,6 +43095,12 @@
             },
             "publication": {
               "$ref": "#/$defs/s2"
+            },
+            "rescan_coverage": {
+              "$ref": "#/$defs/s5"
+            },
+            "scope_amendment_sha256": {
+              "$ref": "#/$defs/s6"
             }
           },
           "required": [
@@ -42928,6 +43115,103 @@
             "idempotency_key",
             "max_scans",
             "publication"
+          ],
+          "dependentRequired": {
+            "rescan_coverage": [
+              "scope_amendment_sha256"
+            ],
+            "scope_amendment_sha256": [
+              "rescan_coverage"
+            ]
+          }
+        },
+        "s5": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "source_ref": {
+              "$ref": "#/$defs/s8"
+            },
+            "original_paths": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024
+              },
+              "maxItems": 1000,
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "original_exclusions": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024
+              },
+              "maxItems": 100
+            },
+            "required_paths": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024
+              },
+              "maxItems": 1000,
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "exclusions": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "maxItems": 100,
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "source_ref",
+            "original_paths",
+            "original_exclusions",
+            "required_paths",
+            "exclusions"
+          ]
+        },
+        "s8": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "const": "repository_commit"
+            },
+            "record_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_revision": {
+              "$ref": "#/$defs/s9"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
           ]
         },
         "s2": {
@@ -42967,38 +43251,6 @@
             "branch",
             "head_revision",
             "validation_status"
-          ]
-        },
-        "s6": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "tenant_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "project_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "source_connection_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "record_type": {
-              "const": "repository_commit"
-            },
-            "record_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "record_revision": {
-              "$ref": "#/$defs/s7"
-            }
-          },
-          "required": [
-            "tenant_id",
-            "project_id",
-            "source_connection_id",
-            "record_type",
-            "record_id",
-            "record_revision"
           ]
         },
         "s0": {
@@ -43080,7 +43332,7 @@
             }
           ]
         },
-        "s5": {
+        "s7": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -43100,7 +43352,7 @@
               "$ref": "#/$defs/Id"
             },
             "record_revision": {
-              "$ref": "#/$defs/s7"
+              "$ref": "#/$defs/s9"
             }
           },
           "required": [
@@ -43187,6 +43439,934 @@
       "destructiveHint": false
     },
     "x-http-operation": "retryContinuumRemediation"
+  },
+  {
+    "name": "l5___replan_continuum_remediation",
+    "description": "Prepare one owner-authorized scope amendment preserving original evidence, checks and scan allowance",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "product_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "project_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "service_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "result_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "artifact_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "input": {
+          "$ref": "#/$defs/ContinuumRemediationReplanInput"
+        },
+        "idempotency_key": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{16,128}$"
+        }
+      },
+      "required": [
+        "product_id",
+        "project_id",
+        "service_id",
+        "result_id",
+        "artifact_id",
+        "input",
+        "idempotency_key"
+      ],
+      "$defs": {
+        "ContinuumRemediationReplanInput": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "expected_predecessor_task_id": {
+              "type": "string",
+              "pattern": "^tsk_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            },
+            "reason": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000,
+              "pattern": "\\S"
+            },
+            "repository_alias": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+            },
+            "supplemental_paths": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512,
+                "pattern": "^(?!.*(?:^|/)(?:\\.{1,2}|\\.[gG][iI][tT])(?:/|$))[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*$"
+              },
+              "maxItems": 1000,
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "additional_acceptance_criteria": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1000,
+                "pattern": "\\S"
+              },
+              "maxItems": 10,
+              "uniqueItems": true
+            },
+            "additional_review_constraints": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2000,
+                "pattern": "\\S"
+              },
+              "maxItems": 20,
+              "uniqueItems": true
+            },
+            "rescan_exclusions": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512,
+                "pattern": "^(?!.*(?:^|/)(?:\\.{1,2}|\\.[gG][iI][tT])(?:/|$))[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*$"
+              },
+              "maxItems": 100,
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "expected_predecessor_task_id",
+            "reason",
+            "repository_alias",
+            "supplemental_paths",
+            "additional_acceptance_criteria",
+            "additional_review_constraints",
+            "rescan_exclusions"
+          ]
+        }
+      }
+    },
+    "outputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "$ref": "#/$defs/ContinuumRemediationReceipt"
+        },
+        "http_status": {
+          "const": 200
+        },
+        "etag": {
+          "$ref": "#/$defs/ETag"
+        }
+      },
+      "required": [
+        "data",
+        "http_status"
+      ],
+      "$defs": {
+        "ETag": {
+          "type": "string",
+          "pattern": "^\"[!#-~]+\"$",
+          "maxLength": 128
+        },
+        "ContinuumRemediationReceipt": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "continuation": {
+              "$ref": "#/$defs/s1"
+            },
+            "state": {
+              "enum": [
+                "reviewed",
+                "awaiting_artifacts",
+                "awaiting_board",
+                "delivery_limit_exceeded",
+                "task_pending",
+                "pr_ready_unverified",
+                "awaiting_rescan",
+                "rescan_preparing",
+                "rescan_pending",
+                "verified_in_revision",
+                "findings_remain"
+              ]
+            },
+            "task_request": {
+              "type": "object"
+            },
+            "patch_upload": {
+              "type": "object"
+            },
+            "task_board_enabled": {
+              "type": "boolean"
+            },
+            "board_upload": {
+              "type": "object"
+            },
+            "evidence_artifact_ids": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 255
+              },
+              "maxItems": 3
+            },
+            "idempotency_key": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
+            },
+            "fixed": {
+              "type": "boolean"
+            },
+            "task_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
+            },
+            "task_observation": {
+              "type": "object"
+            },
+            "candidate_result_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "verified_revision": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/s9"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "rescan_native_ref": {
+              "$ref": "#/$defs/s7"
+            },
+            "deployment_verified": {
+              "const": false
+            },
+            "merge_verified": {
+              "type": "boolean"
+            },
+            "patch_artifact_ids": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 255
+              },
+              "maxItems": 20,
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "review_constraints": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2000,
+                "pattern": "\\S"
+              },
+              "maxItems": 20
+            },
+            "auto_rescan": {
+              "type": "boolean"
+            },
+            "publication": {
+              "$ref": "#/$defs/s2"
+            },
+            "delivery_mode": {
+              "enum": [
+                "pull_request",
+                "auto_merge"
+              ]
+            },
+            "merge": {
+              "$ref": "#/$defs/s0"
+            },
+            "candidate_run_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "candidate_run_state": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "rescan_plan": {
+              "$ref": "#/$defs/s4"
+            },
+            "rescan_readiness": {
+              "$ref": "#/$defs/s3"
+            },
+            "attempt_kind": {
+              "enum": [
+                "retry",
+                "replan"
+              ]
+            },
+            "scope_amendment_sha256": {
+              "$ref": "#/$defs/s6"
+            },
+            "attempt_id": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid"
+            },
+            "attempt_number": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 32
+            },
+            "predecessor_task_id": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 255
+            }
+          },
+          "required": [
+            "state",
+            "task_request",
+            "idempotency_key",
+            "fixed"
+          ],
+          "allOf": [
+            {
+              "if": {
+                "required": [
+                  "merge"
+                ]
+              },
+              "then": {
+                "required": [
+                  "delivery_mode",
+                  "publication",
+                  "task_id"
+                ],
+                "properties": {
+                  "delivery_mode": {
+                    "const": "auto_merge"
+                  },
+                  "state": {
+                    "enum": [
+                      "pr_ready_unverified",
+                      "verified_in_revision"
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "required": [
+                  "merge_verified"
+                ],
+                "properties": {
+                  "merge_verified": {
+                    "const": true
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "merge",
+                  "publication",
+                  "task_id",
+                  "delivery_mode"
+                ],
+                "properties": {
+                  "delivery_mode": {
+                    "const": "auto_merge"
+                  },
+                  "merge": {
+                    "properties": {
+                      "state": {
+                        "const": "merged"
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "required": [
+                  "merge"
+                ],
+                "properties": {
+                  "merge": {
+                    "properties": {
+                      "state": {
+                        "const": "merged"
+                      }
+                    }
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "merge_verified"
+                ],
+                "properties": {
+                  "merge_verified": {
+                    "const": true
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "state": {
+                    "const": "pr_ready_unverified"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "task_id",
+                  "task_observation",
+                  "publication"
+                ],
+                "properties": {
+                  "fixed": {
+                    "const": false
+                  },
+                  "auto_rescan": {
+                    "const": false
+                  }
+                },
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "candidate_run_id"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "candidate_result_id"
+                      ]
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "fixed": {
+                    "const": true
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "task_id",
+                  "task_observation",
+                  "candidate_result_id",
+                  "verified_revision",
+                  "rescan_native_ref",
+                  "deployment_verified",
+                  "merge_verified"
+                ],
+                "properties": {
+                  "state": {
+                    "const": "verified_in_revision"
+                  },
+                  "verified_revision": {
+                    "$ref": "#/$defs/s9"
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "state": {
+                    "const": "rescan_preparing"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "rescan_readiness"
+                ],
+                "properties": {
+                  "fixed": {
+                    "const": false
+                  }
+                },
+                "not": {
+                  "required": [
+                    "candidate_run_id"
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        "s9": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "not": {
+            "enum": [
+              "latest",
+              "null",
+              "HEAD"
+            ]
+          }
+        },
+        "s6": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "s3": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "operation_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "state": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "binding_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "binding_generation": {
+              "$ref": "#/$defs/s10"
+            }
+          },
+          "required": [
+            "operation_id",
+            "state",
+            "binding_id",
+            "binding_generation"
+          ]
+        },
+        "s10": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "Id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "s4": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "schema_version": {
+              "const": "1.0"
+            },
+            "task_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
+            },
+            "source_run_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_result_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "artifact_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_ref": {
+              "$ref": "#/$defs/s8"
+            },
+            "binding_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "original_configuration_revision": {
+              "$ref": "#/$defs/s10"
+            },
+            "idempotency_key": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
+            },
+            "max_scans": {
+              "const": 1
+            },
+            "publication": {
+              "$ref": "#/$defs/s2"
+            },
+            "rescan_coverage": {
+              "$ref": "#/$defs/s5"
+            },
+            "scope_amendment_sha256": {
+              "$ref": "#/$defs/s6"
+            }
+          },
+          "required": [
+            "schema_version",
+            "task_id",
+            "source_run_id",
+            "source_result_id",
+            "artifact_id",
+            "source_ref",
+            "binding_id",
+            "original_configuration_revision",
+            "idempotency_key",
+            "max_scans",
+            "publication"
+          ],
+          "dependentRequired": {
+            "rescan_coverage": [
+              "scope_amendment_sha256"
+            ],
+            "scope_amendment_sha256": [
+              "rescan_coverage"
+            ]
+          }
+        },
+        "s5": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "source_ref": {
+              "$ref": "#/$defs/s8"
+            },
+            "original_paths": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024
+              },
+              "maxItems": 1000,
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "original_exclusions": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024
+              },
+              "maxItems": 100
+            },
+            "required_paths": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024
+              },
+              "maxItems": 1000,
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "exclusions": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "maxItems": 100,
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "source_ref",
+            "original_paths",
+            "original_exclusions",
+            "required_paths",
+            "exclusions"
+          ]
+        },
+        "s8": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "const": "repository_commit"
+            },
+            "record_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_revision": {
+              "$ref": "#/$defs/s9"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
+          ]
+        },
+        "s2": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "provider": {
+              "const": "github"
+            },
+            "url": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048,
+              "pattern": "^https://github\\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*$"
+            },
+            "number": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "branch": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
+            },
+            "head_revision": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{40}$"
+            },
+            "validation_status": {
+              "const": "passed"
+            }
+          },
+          "required": [
+            "provider",
+            "url",
+            "number",
+            "branch",
+            "head_revision",
+            "validation_status"
+          ]
+        },
+        "s0": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "state": {
+              "enum": [
+                "pending",
+                "waiting",
+                "blocked",
+                "outcome_unknown",
+                "queued",
+                "merged"
+              ]
+            },
+            "head_revision": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{40}$"
+            },
+            "reason_codes": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "maxItems": 32
+            },
+            "observed_at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "merge_commit": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{40}$"
+            },
+            "method": {
+              "enum": [
+                "squash",
+                "merge",
+                "rebase",
+                "queue"
+              ]
+            },
+            "queue_entry_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
+            }
+          },
+          "required": [
+            "state",
+            "head_revision",
+            "reason_codes"
+          ],
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "state": {
+                    "const": "merged"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "merge_commit",
+                  "observed_at"
+                ]
+              },
+              "else": {
+                "not": {
+                  "required": [
+                    "merge_commit"
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        "s7": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_revision": {
+              "$ref": "#/$defs/s9"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
+          ]
+        },
+        "s1": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "schema": {
+              "const": "continuum-continuation/v1"
+            },
+            "mode": {
+              "const": "server"
+            },
+            "operation_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "state": {
+              "enum": [
+                "queued",
+                "running",
+                "waiting",
+                "unknown",
+                "blocked",
+                "complete"
+              ]
+            },
+            "stage": {
+              "enum": [
+                "waiting_task",
+                "waiting_validation",
+                "waiting_scan",
+                "waiting_merge",
+                "complete"
+              ]
+            },
+            "reason_code": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 255
+            },
+            "updated_at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "expires_at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "retry_at": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date-time"
+            }
+          },
+          "required": [
+            "schema",
+            "mode",
+            "operation_id",
+            "state",
+            "stage",
+            "reason_code",
+            "updated_at",
+            "expires_at",
+            "retry_at"
+          ]
+        }
+      }
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false
+    },
+    "x-http-operation": "replanContinuumRemediation"
   },
   {
     "name": "l5___prepare_continuum_remediation_rescan",
@@ -43334,7 +44514,7 @@
             "verified_revision": {
               "oneOf": [
                 {
-                  "$ref": "#/$defs/s7"
+                  "$ref": "#/$defs/s9"
                 },
                 {
                   "type": "null"
@@ -43342,7 +44522,7 @@
               ]
             },
             "rescan_native_ref": {
-              "$ref": "#/$defs/s5"
+              "$ref": "#/$defs/s7"
             },
             "deployment_verified": {
               "const": false
@@ -43399,6 +44579,15 @@
             },
             "rescan_readiness": {
               "$ref": "#/$defs/s3"
+            },
+            "attempt_kind": {
+              "enum": [
+                "retry",
+                "replan"
+              ]
+            },
+            "scope_amendment_sha256": {
+              "$ref": "#/$defs/s6"
             },
             "attempt_id": {
               "type": [
@@ -43571,7 +44760,7 @@
                     "const": "verified_in_revision"
                   },
                   "verified_revision": {
-                    "$ref": "#/$defs/s7"
+                    "$ref": "#/$defs/s9"
                   }
                 }
               }
@@ -43602,7 +44791,7 @@
             }
           ]
         },
-        "s7": {
+        "s9": {
           "type": "string",
           "minLength": 1,
           "maxLength": 512,
@@ -43613,6 +44802,10 @@
               "HEAD"
             ]
           }
+        },
+        "s6": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
         },
         "s3": {
           "type": "object",
@@ -43630,7 +44823,7 @@
               "$ref": "#/$defs/Id"
             },
             "binding_generation": {
-              "$ref": "#/$defs/s8"
+              "$ref": "#/$defs/s10"
             }
           },
           "required": [
@@ -43640,7 +44833,7 @@
             "binding_generation"
           ]
         },
-        "s8": {
+        "s10": {
           "type": "integer",
           "minimum": 1
         },
@@ -43671,13 +44864,13 @@
               "$ref": "#/$defs/Id"
             },
             "source_ref": {
-              "$ref": "#/$defs/s6"
+              "$ref": "#/$defs/s8"
             },
             "binding_id": {
               "$ref": "#/$defs/Id"
             },
             "original_configuration_revision": {
-              "$ref": "#/$defs/s8"
+              "$ref": "#/$defs/s10"
             },
             "idempotency_key": {
               "type": "string",
@@ -43689,6 +44882,12 @@
             },
             "publication": {
               "$ref": "#/$defs/s2"
+            },
+            "rescan_coverage": {
+              "$ref": "#/$defs/s5"
+            },
+            "scope_amendment_sha256": {
+              "$ref": "#/$defs/s6"
             }
           },
           "required": [
@@ -43703,6 +44902,103 @@
             "idempotency_key",
             "max_scans",
             "publication"
+          ],
+          "dependentRequired": {
+            "rescan_coverage": [
+              "scope_amendment_sha256"
+            ],
+            "scope_amendment_sha256": [
+              "rescan_coverage"
+            ]
+          }
+        },
+        "s5": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "source_ref": {
+              "$ref": "#/$defs/s8"
+            },
+            "original_paths": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024
+              },
+              "maxItems": 1000,
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "original_exclusions": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024
+              },
+              "maxItems": 100
+            },
+            "required_paths": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024
+              },
+              "maxItems": 1000,
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "exclusions": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "maxItems": 100,
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "source_ref",
+            "original_paths",
+            "original_exclusions",
+            "required_paths",
+            "exclusions"
+          ]
+        },
+        "s8": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "const": "repository_commit"
+            },
+            "record_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_revision": {
+              "$ref": "#/$defs/s9"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
           ]
         },
         "s2": {
@@ -43742,38 +45038,6 @@
             "branch",
             "head_revision",
             "validation_status"
-          ]
-        },
-        "s6": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "tenant_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "project_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "source_connection_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "record_type": {
-              "const": "repository_commit"
-            },
-            "record_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "record_revision": {
-              "$ref": "#/$defs/s7"
-            }
-          },
-          "required": [
-            "tenant_id",
-            "project_id",
-            "source_connection_id",
-            "record_type",
-            "record_id",
-            "record_revision"
           ]
         },
         "s0": {
@@ -43855,7 +45119,7 @@
             }
           ]
         },
-        "s5": {
+        "s7": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -43875,7 +45139,7 @@
               "$ref": "#/$defs/Id"
             },
             "record_revision": {
-              "$ref": "#/$defs/s7"
+              "$ref": "#/$defs/s9"
             }
           },
           "required": [
@@ -44109,7 +45373,7 @@
             "verified_revision": {
               "oneOf": [
                 {
-                  "$ref": "#/$defs/s7"
+                  "$ref": "#/$defs/s9"
                 },
                 {
                   "type": "null"
@@ -44117,7 +45381,7 @@
               ]
             },
             "rescan_native_ref": {
-              "$ref": "#/$defs/s5"
+              "$ref": "#/$defs/s7"
             },
             "deployment_verified": {
               "const": false
@@ -44174,6 +45438,15 @@
             },
             "rescan_readiness": {
               "$ref": "#/$defs/s3"
+            },
+            "attempt_kind": {
+              "enum": [
+                "retry",
+                "replan"
+              ]
+            },
+            "scope_amendment_sha256": {
+              "$ref": "#/$defs/s6"
             },
             "attempt_id": {
               "type": [
@@ -44346,7 +45619,7 @@
                     "const": "verified_in_revision"
                   },
                   "verified_revision": {
-                    "$ref": "#/$defs/s7"
+                    "$ref": "#/$defs/s9"
                   }
                 }
               }
@@ -44377,7 +45650,7 @@
             }
           ]
         },
-        "s7": {
+        "s9": {
           "type": "string",
           "minLength": 1,
           "maxLength": 512,
@@ -44388,6 +45661,10 @@
               "HEAD"
             ]
           }
+        },
+        "s6": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
         },
         "s3": {
           "type": "object",
@@ -44405,7 +45682,7 @@
               "$ref": "#/$defs/Id"
             },
             "binding_generation": {
-              "$ref": "#/$defs/s8"
+              "$ref": "#/$defs/s10"
             }
           },
           "required": [
@@ -44415,7 +45692,7 @@
             "binding_generation"
           ]
         },
-        "s8": {
+        "s10": {
           "type": "integer",
           "minimum": 1
         },
@@ -44446,13 +45723,13 @@
               "$ref": "#/$defs/Id"
             },
             "source_ref": {
-              "$ref": "#/$defs/s6"
+              "$ref": "#/$defs/s8"
             },
             "binding_id": {
               "$ref": "#/$defs/Id"
             },
             "original_configuration_revision": {
-              "$ref": "#/$defs/s8"
+              "$ref": "#/$defs/s10"
             },
             "idempotency_key": {
               "type": "string",
@@ -44464,6 +45741,12 @@
             },
             "publication": {
               "$ref": "#/$defs/s2"
+            },
+            "rescan_coverage": {
+              "$ref": "#/$defs/s5"
+            },
+            "scope_amendment_sha256": {
+              "$ref": "#/$defs/s6"
             }
           },
           "required": [
@@ -44478,6 +45761,103 @@
             "idempotency_key",
             "max_scans",
             "publication"
+          ],
+          "dependentRequired": {
+            "rescan_coverage": [
+              "scope_amendment_sha256"
+            ],
+            "scope_amendment_sha256": [
+              "rescan_coverage"
+            ]
+          }
+        },
+        "s5": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "source_ref": {
+              "$ref": "#/$defs/s8"
+            },
+            "original_paths": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024
+              },
+              "maxItems": 1000,
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "original_exclusions": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024
+              },
+              "maxItems": 100
+            },
+            "required_paths": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024
+              },
+              "maxItems": 1000,
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "exclusions": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "maxItems": 100,
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "source_ref",
+            "original_paths",
+            "original_exclusions",
+            "required_paths",
+            "exclusions"
+          ]
+        },
+        "s8": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "const": "repository_commit"
+            },
+            "record_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_revision": {
+              "$ref": "#/$defs/s9"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
           ]
         },
         "s2": {
@@ -44517,38 +45897,6 @@
             "branch",
             "head_revision",
             "validation_status"
-          ]
-        },
-        "s6": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "tenant_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "project_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "source_connection_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "record_type": {
-              "const": "repository_commit"
-            },
-            "record_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "record_revision": {
-              "$ref": "#/$defs/s7"
-            }
-          },
-          "required": [
-            "tenant_id",
-            "project_id",
-            "source_connection_id",
-            "record_type",
-            "record_id",
-            "record_revision"
           ]
         },
         "s0": {
@@ -44630,7 +45978,7 @@
             }
           ]
         },
-        "s5": {
+        "s7": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -44650,7 +45998,7 @@
               "$ref": "#/$defs/Id"
             },
             "record_revision": {
-              "$ref": "#/$defs/s7"
+              "$ref": "#/$defs/s9"
             }
           },
           "required": [
@@ -44884,7 +46232,7 @@
             "verified_revision": {
               "oneOf": [
                 {
-                  "$ref": "#/$defs/s7"
+                  "$ref": "#/$defs/s9"
                 },
                 {
                   "type": "null"
@@ -44892,7 +46240,7 @@
               ]
             },
             "rescan_native_ref": {
-              "$ref": "#/$defs/s5"
+              "$ref": "#/$defs/s7"
             },
             "deployment_verified": {
               "const": false
@@ -44949,6 +46297,15 @@
             },
             "rescan_readiness": {
               "$ref": "#/$defs/s3"
+            },
+            "attempt_kind": {
+              "enum": [
+                "retry",
+                "replan"
+              ]
+            },
+            "scope_amendment_sha256": {
+              "$ref": "#/$defs/s6"
             },
             "attempt_id": {
               "type": [
@@ -45121,7 +46478,7 @@
                     "const": "verified_in_revision"
                   },
                   "verified_revision": {
-                    "$ref": "#/$defs/s7"
+                    "$ref": "#/$defs/s9"
                   }
                 }
               }
@@ -45152,7 +46509,7 @@
             }
           ]
         },
-        "s7": {
+        "s9": {
           "type": "string",
           "minLength": 1,
           "maxLength": 512,
@@ -45163,6 +46520,10 @@
               "HEAD"
             ]
           }
+        },
+        "s6": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
         },
         "s3": {
           "type": "object",
@@ -45180,7 +46541,7 @@
               "$ref": "#/$defs/Id"
             },
             "binding_generation": {
-              "$ref": "#/$defs/s8"
+              "$ref": "#/$defs/s10"
             }
           },
           "required": [
@@ -45190,7 +46551,7 @@
             "binding_generation"
           ]
         },
-        "s8": {
+        "s10": {
           "type": "integer",
           "minimum": 1
         },
@@ -45221,13 +46582,13 @@
               "$ref": "#/$defs/Id"
             },
             "source_ref": {
-              "$ref": "#/$defs/s6"
+              "$ref": "#/$defs/s8"
             },
             "binding_id": {
               "$ref": "#/$defs/Id"
             },
             "original_configuration_revision": {
-              "$ref": "#/$defs/s8"
+              "$ref": "#/$defs/s10"
             },
             "idempotency_key": {
               "type": "string",
@@ -45239,6 +46600,12 @@
             },
             "publication": {
               "$ref": "#/$defs/s2"
+            },
+            "rescan_coverage": {
+              "$ref": "#/$defs/s5"
+            },
+            "scope_amendment_sha256": {
+              "$ref": "#/$defs/s6"
             }
           },
           "required": [
@@ -45253,6 +46620,103 @@
             "idempotency_key",
             "max_scans",
             "publication"
+          ],
+          "dependentRequired": {
+            "rescan_coverage": [
+              "scope_amendment_sha256"
+            ],
+            "scope_amendment_sha256": [
+              "rescan_coverage"
+            ]
+          }
+        },
+        "s5": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "source_ref": {
+              "$ref": "#/$defs/s8"
+            },
+            "original_paths": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024
+              },
+              "maxItems": 1000,
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "original_exclusions": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024
+              },
+              "maxItems": 100
+            },
+            "required_paths": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024
+              },
+              "maxItems": 1000,
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "exclusions": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "maxItems": 100,
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "source_ref",
+            "original_paths",
+            "original_exclusions",
+            "required_paths",
+            "exclusions"
+          ]
+        },
+        "s8": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "const": "repository_commit"
+            },
+            "record_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_revision": {
+              "$ref": "#/$defs/s9"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
           ]
         },
         "s2": {
@@ -45292,38 +46756,6 @@
             "branch",
             "head_revision",
             "validation_status"
-          ]
-        },
-        "s6": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "tenant_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "project_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "source_connection_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "record_type": {
-              "const": "repository_commit"
-            },
-            "record_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "record_revision": {
-              "$ref": "#/$defs/s7"
-            }
-          },
-          "required": [
-            "tenant_id",
-            "project_id",
-            "source_connection_id",
-            "record_type",
-            "record_id",
-            "record_revision"
           ]
         },
         "s0": {
@@ -45405,7 +46837,7 @@
             }
           ]
         },
-        "s5": {
+        "s7": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -45425,7 +46857,7 @@
               "$ref": "#/$defs/Id"
             },
             "record_revision": {
-              "$ref": "#/$defs/s7"
+              "$ref": "#/$defs/s9"
             }
           },
           "required": [
@@ -45676,7 +47108,7 @@
             "verified_revision": {
               "oneOf": [
                 {
-                  "$ref": "#/$defs/s7"
+                  "$ref": "#/$defs/s9"
                 },
                 {
                   "type": "null"
@@ -45684,7 +47116,7 @@
               ]
             },
             "rescan_native_ref": {
-              "$ref": "#/$defs/s5"
+              "$ref": "#/$defs/s7"
             },
             "deployment_verified": {
               "const": false
@@ -45741,6 +47173,15 @@
             },
             "rescan_readiness": {
               "$ref": "#/$defs/s3"
+            },
+            "attempt_kind": {
+              "enum": [
+                "retry",
+                "replan"
+              ]
+            },
+            "scope_amendment_sha256": {
+              "$ref": "#/$defs/s6"
             },
             "attempt_id": {
               "type": [
@@ -45913,7 +47354,7 @@
                     "const": "verified_in_revision"
                   },
                   "verified_revision": {
-                    "$ref": "#/$defs/s7"
+                    "$ref": "#/$defs/s9"
                   }
                 }
               }
@@ -45944,7 +47385,7 @@
             }
           ]
         },
-        "s7": {
+        "s9": {
           "type": "string",
           "minLength": 1,
           "maxLength": 512,
@@ -45955,6 +47396,10 @@
               "HEAD"
             ]
           }
+        },
+        "s6": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
         },
         "s3": {
           "type": "object",
@@ -45972,7 +47417,7 @@
               "$ref": "#/$defs/Id"
             },
             "binding_generation": {
-              "$ref": "#/$defs/s8"
+              "$ref": "#/$defs/s10"
             }
           },
           "required": [
@@ -45982,7 +47427,7 @@
             "binding_generation"
           ]
         },
-        "s8": {
+        "s10": {
           "type": "integer",
           "minimum": 1
         },
@@ -46013,13 +47458,13 @@
               "$ref": "#/$defs/Id"
             },
             "source_ref": {
-              "$ref": "#/$defs/s6"
+              "$ref": "#/$defs/s8"
             },
             "binding_id": {
               "$ref": "#/$defs/Id"
             },
             "original_configuration_revision": {
-              "$ref": "#/$defs/s8"
+              "$ref": "#/$defs/s10"
             },
             "idempotency_key": {
               "type": "string",
@@ -46031,6 +47476,12 @@
             },
             "publication": {
               "$ref": "#/$defs/s2"
+            },
+            "rescan_coverage": {
+              "$ref": "#/$defs/s5"
+            },
+            "scope_amendment_sha256": {
+              "$ref": "#/$defs/s6"
             }
           },
           "required": [
@@ -46045,6 +47496,103 @@
             "idempotency_key",
             "max_scans",
             "publication"
+          ],
+          "dependentRequired": {
+            "rescan_coverage": [
+              "scope_amendment_sha256"
+            ],
+            "scope_amendment_sha256": [
+              "rescan_coverage"
+            ]
+          }
+        },
+        "s5": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "source_ref": {
+              "$ref": "#/$defs/s8"
+            },
+            "original_paths": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024
+              },
+              "maxItems": 1000,
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "original_exclusions": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024
+              },
+              "maxItems": 100
+            },
+            "required_paths": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024
+              },
+              "maxItems": 1000,
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "exclusions": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "maxItems": 100,
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "source_ref",
+            "original_paths",
+            "original_exclusions",
+            "required_paths",
+            "exclusions"
+          ]
+        },
+        "s8": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "const": "repository_commit"
+            },
+            "record_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_revision": {
+              "$ref": "#/$defs/s9"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
           ]
         },
         "s2": {
@@ -46084,38 +47632,6 @@
             "branch",
             "head_revision",
             "validation_status"
-          ]
-        },
-        "s6": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "tenant_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "project_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "source_connection_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "record_type": {
-              "const": "repository_commit"
-            },
-            "record_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "record_revision": {
-              "$ref": "#/$defs/s7"
-            }
-          },
-          "required": [
-            "tenant_id",
-            "project_id",
-            "source_connection_id",
-            "record_type",
-            "record_id",
-            "record_revision"
           ]
         },
         "s0": {
@@ -46197,7 +47713,7 @@
             }
           ]
         },
-        "s5": {
+        "s7": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -46217,7 +47733,7 @@
               "$ref": "#/$defs/Id"
             },
             "record_revision": {
-              "$ref": "#/$defs/s7"
+              "$ref": "#/$defs/s9"
             }
           },
           "required": [

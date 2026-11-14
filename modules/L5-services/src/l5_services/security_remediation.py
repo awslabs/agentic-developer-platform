@@ -319,13 +319,13 @@ async def inspect(store, result_id, artifact_id, *, task_id=None, candidate_resu
                 or candidate_run.input.get("sources") != [expected_source]
                 or candidate_run.state != "succeeded" or candidate.get("coverage") != "complete"
                 or candidate.get("coverage_mode") != "full_snapshot"
-                or candidate_run.admission.get("exclusions") != run.admission.get("exclusions")
+                or candidate_run.admission.get("exclusions") != expected_exclusions(run, receipt)
                 or any(candidate_run.admission.get("provider_identity", {}).get(field)
                        != run.admission.get("provider_identity", {}).get(field)
                        for field in ("account_id", "role_arn", "region"))
                 or candidate_run.admission.get("continuum") != run.admission.get("continuum")
                 or candidate_run.manifest.get("sources") != [expected_source]
-                or not same_file_scope(run, candidate_run)
+                or not same_file_scope(run, candidate_run, receipt)
                 or candidate_run.admission.get("scope", {}).get("owner_id") != store.actor_id
                 or (candidate_run.tenant_id, candidate_run.product_id, candidate_run.project_id, candidate_run.service_id)
                 != (run.tenant_id, run.product_id, run.project_id, "security")
@@ -380,12 +380,21 @@ async def readiness_observation(store, run, saved):
             "binding_id": operation.binding_id, "binding_generation": intent.binding_generation}
 
 
-def same_file_scope(original, candidate):
+def expected_exclusions(original, receipt):
+    from l5_services.continuum_replan import coverage
+    expanded = coverage(original, receipt)
+    return expanded["exclusions"] if expanded else original.admission.get("exclusions")
+
+
+def same_file_scope(original, candidate, receipt=None):
     """A clean scan cannot prove a fix by dropping a previously selected file."""
     try:
         before = ContinuumSourcePaths(original)
         after = ContinuumSourcePaths(candidate)
-        return bool(before.files) and before.files == after.files and all(
+        from l5_services.continuum_replan import coverage
+        expanded = coverage(original, receipt or {})
+        complete = set(expanded["required_paths"]).issubset(after.files) if expanded else before.files == after.files
+        return bool(before.files) and complete and all(
             entry["source_ref"] == run.input["sources"][0]
             for run in (original, candidate) for entry in run.manifest["files"]
         )
@@ -407,7 +416,7 @@ async def candidate_run_readback(store, original, receipt, run_id):
             or candidate.input.get("capability") != "vulnerability_remediation"
             or candidate.input.get("sources") != [expected]
             or candidate.admission.get("scope", {}).get("owner_id") != store.actor_id
-            or candidate.admission.get("exclusions") != original.admission.get("exclusions")
+            or candidate.admission.get("exclusions") != expected_exclusions(original, receipt)
             or candidate.admission.get("continuum") != original.admission.get("continuum")
             or any(candidate.admission.get("provider_identity", {}).get(key) != original.admission.get("provider_identity", {}).get(key)
                    for key in ("account_id", "role_arn", "region"))):
@@ -464,6 +473,10 @@ async def rescan_plan(store, result_id, artifact_id, *, attempt_id=None):
         "idempotency_key": str(uuid5(NAMESPACE_URL, f"continuum-rescan:{run.tenant_id}:{result_id}:{artifact_id}")),
         "max_scans": 1, "publication": publication,
     }
+    from l5_services.continuum_replan import coverage
+    expanded = coverage(run, receipt)
+    if expanded:
+        plan.update(rescan_coverage=expanded, scope_amendment_sha256=receipt["scope_amendment_sha256"])
     if row.receipt.get("rescan_plan", plan) != plan:
         raise HTTPException(409, detail={"code": "remediation_rescan_changed"})
     row.receipt = {**row.receipt, **receipt, "rescan_plan": plan}

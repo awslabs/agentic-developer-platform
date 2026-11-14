@@ -826,13 +826,22 @@ def schemas():
         "head_revision": {"type": "string", "pattern": "^[a-f0-9]{40}$"},
         "validation_status": {"const": "passed"},
     })
+    definitions["ContinuumRemediationScopeCoverage"] = obj({
+        "source_ref": ref("RepositorySourceRef"), "original_paths": {**array(text(1024), 1000), "minItems": 1, "uniqueItems": True},
+        "original_exclusions": array(text(1024), 100),
+        "required_paths": {**array(text(1024), 1000), "minItems": 1, "uniqueItems": True},
+        "exclusions": {**array(text(512), 100), "uniqueItems": True},
+    })
     definitions["ContinuumRemediationRescanPlan"] = obj({
         "schema_version": {"const": "1.0"}, "task_id": text(255),
         "source_run_id": ref("Id"), "source_result_id": ref("Id"), "artifact_id": ref("Id"),
         "source_ref": ref("RepositorySourceRef"), "binding_id": ref("Id"),
         "original_configuration_revision": ref("Version"), "idempotency_key": text(255),
         "max_scans": {"const": 1}, "publication": ref("ContinuumRemediationPublication"),
-    })
+        "rescan_coverage": ref("ContinuumRemediationScopeCoverage"), "scope_amendment_sha256": ref("Hash"),
+    }, optional=("rescan_coverage", "scope_amendment_sha256"))
+    definitions["ContinuumRemediationRescanPlan"]["dependentRequired"] = {
+        "rescan_coverage": ["scope_amendment_sha256"], "scope_amendment_sha256": ["rescan_coverage"]}
     definitions["ContinuumRemediationAdvanceInput"] = obj({})
     definitions["ContinuumRemediationReadiness"] = obj({
         "operation_id": ref("Id"), "state": text(64), "binding_id": ref("Id"), "binding_generation": ref("Version"),
@@ -862,6 +871,15 @@ def schemas():
     definitions["ContinuumRemediationRetryInput"] = obj({
         "expected_predecessor_task_id": {"type": "string", "pattern": r"^tsk_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
         "reason": {**text(1000), "pattern": r"\S"},
+    })
+    replan_path = {**text(512), "pattern": r"^(?!.*(?:^|/)(?:\.{1,2}|\.[gG][iI][tT])(?:/|$))[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*$"}
+    definitions["ContinuumRemediationReplanInput"] = obj({
+        **definitions["ContinuumRemediationRetryInput"]["properties"],
+        "repository_alias": definitions["ContinuumRemediationInput"]["properties"]["repository_alias"],
+        "supplemental_paths": {**array(replan_path, 1000), "minItems": 1, "uniqueItems": True},
+        "additional_acceptance_criteria": {**array({**text(1000), "pattern": r"\S"}, 10), "uniqueItems": True},
+        "additional_review_constraints": {**array({**text(2000), "pattern": r"\S"}, 20), "uniqueItems": True},
+        "rescan_exclusions": {**array(replan_path, 100), "uniqueItems": True},
     })
     definitions["ContinuumRetryBlocker"] = obj({"code": text(128), "message": text(1000)})
     definitions["ContinuumRemediationAttempt"] = obj({
@@ -909,9 +927,10 @@ def schemas():
         "delivery_mode": enum("pull_request", "auto_merge"), "merge": ref("ContinuumMergeReceipt"),
         "candidate_run_id": ref("Id"), "candidate_run_state": text(64),
         "rescan_plan": ref("ContinuumRemediationRescanPlan"), "rescan_readiness": ref("ContinuumRemediationReadiness"),
+        "attempt_kind": enum("retry", "replan"), "scope_amendment_sha256": ref("Hash"),
         "attempt_id": {"type": ["string", "null"], "format": "uuid"}, "attempt_number": {"type": "integer", "minimum": 1, "maximum": 32},
         "predecessor_task_id": {"type": ["string", "null"], "maxLength": 255},
-    }, optional=("continuation", "task_id", "patch_upload", "task_board_enabled", "board_upload", "evidence_artifact_ids", "task_observation", "candidate_result_id", "verified_revision", "rescan_native_ref", "deployment_verified", "merge_verified", "patch_artifact_ids", "review_constraints", "auto_rescan", "publication", "candidate_run_id", "candidate_run_state", "rescan_plan", "rescan_readiness", "delivery_mode", "merge", "attempt_id", "attempt_number", "predecessor_task_id"))
+    }, optional=("continuation", "task_id", "patch_upload", "task_board_enabled", "board_upload", "evidence_artifact_ids", "task_observation", "candidate_result_id", "verified_revision", "rescan_native_ref", "deployment_verified", "merge_verified", "patch_artifact_ids", "review_constraints", "auto_rescan", "publication", "candidate_run_id", "candidate_run_state", "rescan_plan", "rescan_readiness", "delivery_mode", "merge", "attempt_id", "attempt_number", "predecessor_task_id", "attempt_kind", "scope_amendment_sha256"))
     definitions["ContinuumRemediationReceipt"]["allOf"] = [{
         "if": {"required": ["merge"]},
         "then": {"required": ["delivery_mode", "publication", "task_id"],
@@ -973,6 +992,7 @@ OPERATIONS = [
     ("getContinuumRemediationStatus", "get", "/results/{result_id}/continuum-patches/{artifact_id}/status", None, "ContinuumRemediationReceipt", "read", "remediation status", "Read current Task, validated PR and rescan proof without starting work"),
     ("getContinuumRemediationAttempts", "get", "/results/{result_id}/continuum-patches/{artifact_id}/attempts", None, "ContinuumRemediationAttempts", "read", "remediation attempts", "Read linked repair history and native retry eligibility without starting work"),
     ("retryContinuumRemediation", "post", "/results/{result_id}/continuum-patches/{artifact_id}/retry", "ContinuumRemediationRetryInput", "ContinuumRemediationReceipt", "receipt", "remediation retry", "Prepare one linked successor from the original sealed evidence after proven native cleanup"),
+    ("replanContinuumRemediation", "post", "/results/{result_id}/continuum-patches/{artifact_id}/replan", "ContinuumRemediationReplanInput", "ContinuumRemediationReceipt", "receipt", "remediation replan", "Prepare one owner-authorized scope amendment preserving original evidence, checks and scan allowance"),
     ("prepareContinuumRemediationRescan", "post", "/results/{result_id}/continuum-patches/{artifact_id}/rescan-plan", "ContinuumRemediationAdvanceInput", "ContinuumRemediationReceipt", "receipt", "remediation rescan-plan", "Freeze one rescan of the validated published revision without starting native work"),
     ("startContinuumRemediationRescan", "post", "/results/{result_id}/continuum-patches/{artifact_id}/rescan-start", "ContinuumRemediationAdvanceInput", "ContinuumRemediationReceipt", "receipt", "remediation rescan", "Advance the authorized single rescan workflow; may incur paid provider work"),
     ("mergeContinuumRemediation", "post", "/results/{result_id}/continuum-patches/{artifact_id}/merge", "ContinuumRemediationAdvanceInput", "ContinuumRemediationReceipt", "receipt", "remediation merge", "Advance or reconcile the selected automatic merge of the exact validated Task PR"),
@@ -1095,7 +1115,7 @@ def artifacts():
     matrix = [["operation_id", "method", "path", "input", "output", "effect", "UI", "CLI (adp service)", "MCP"]]
     prefix = "/v1/products/{product_id}/projects/{project_id}/services/{service_id}"
     for name, method, suffix, request, response, effect, cli, ui in OPERATIONS:
-        key_schema = {"type": "string", "pattern": r"^[A-Za-z0-9_-]{16,128}$"} if name == "retryContinuumRemediation" else text(255)
+        key_schema = {"type": "string", "pattern": r"^[A-Za-z0-9_-]{16,128}$"} if name in {"retryContinuumRemediation", "replanContinuumRemediation"} else text(255)
         path = prefix.rsplit("/", 1)[0] if name == "listServices" else prefix + suffix
         parameters = [{"name": field, "in": "path", "required": True, "schema": text(255)} for field in re.findall(r"{([^}]+)}", path)]
         if response.endswith("List"):

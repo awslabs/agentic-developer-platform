@@ -243,6 +243,50 @@ reconciled through their retained receipts. A stopped Task alone is insufficient
 proof that a new attempt is safe; the UI and API report the outstanding native
 condition.
 
+A repair that needs additional source files uses the explicit `replan` operation.
+It requires the same native termination and cleanup proof as retry. Enroll a
+repository alias at the original scanned commit, with bounded path prefixes and
+approved detached checks for every retained and additional acceptance criterion.
+Then prepare an amendment file:
+
+```json
+{
+  "expected_predecessor_task_id": "tsk_00000000-0000-4000-8000-000000000000",
+  "reason": "Include the sender in the repair and verification scope.",
+  "repository_alias": "expanded-repair",
+  "supplemental_paths": ["src/sender.py"],
+  "additional_acceptance_criteria": ["Sender and receiver regressions pass."],
+  "additional_review_constraints": ["Preserve the original retry protocol."],
+  "rescan_exclusions": ["docs"]
+}
+```
+
+```bash
+adp service remediation replan \
+  --product example-product --project example-project \
+  --result-id example-result --artifact-id example-patch \
+  --input replan.json --idempotency-key example-repair-replan-0001
+```
+
+The CLI prepares the successor, uploads its evidence and board, and submits the
+ordinary Task. The API `POST .../continuum-patches/{artifact_id}/replan` only
+prepares it. Both preserve the root, all predecessor receipts, original finding
+and patch bytes, source mapping, owner constraints, acceptance criteria and
+delivery preferences. Additional constraints are separate from the original
+finding context. The alias, current repository policy digest, union of required
+files, verification exclusions and rationale are sealed in the new attempt.
+Submission rejects a changed repository policy. Existing Task callers without
+this optional digest precondition retain their normal admission behavior.
+
+`rescan_exclusions` is the complete desired exclusion list. It must retain every
+original manifest file and every supplemental file, and must not exclude any
+part of the enrolled repair scope. A later full snapshot may include additional
+files, but cannot verify the repair while omitting a required file. Verification
+still uses the original single-scan identity and allowance. Ordinary retry after
+a replan retains its expanded scope. Replanning again can add requirements, but
+cannot remove earlier required files or acceptance checks. A replan cannot
+replace publication, scan or merge work that already has effects or intent.
+
 Deployments enable native cleanup verification by setting
 `task_api_runtime_bindings.validation_table_name` in Gateway Terraform to the
 installed validation service's DynamoDB table name. This adds only Task-partition
@@ -268,7 +312,8 @@ remains detached unless `--wait-seconds` is supplied. Verification input accepts
 `task_id`, `candidate_run_id`, or `candidate_result_id`; normal users do not copy
 these identifiers. The result ID always identifies the original finding's result.
 
-ADP verifies the same repository, account, Region, integration and exclusions,
+ADP verifies the same repository, account, Region and integration, and the original
+exclusions or the explicit sealed replan exclusions,
 complete source coverage, a distinct native scan, the exact validated commit and
 zero findings before reporting **Fix verified by a complete scan**. A failed,
 partial or unknown scan cannot close the remediation receipt or authorize a

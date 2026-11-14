@@ -138,6 +138,11 @@ async def initial_state(backend, product_id, project_id, run, plan):
     original = run.input["sources"][0]
     _, product, project = await scoped_product(backend.db, backend.actor, product_id, project_id)
     choices, project_configuration = transition(settings, project.configuration or {}, original, plan["source_ref"], plan["binding_id"])
+    if plan.get("rescan_coverage"):
+        expanded = plan["rescan_coverage"]
+        if expanded["source_ref"] != original or expanded["original_exclusions"] != settings.get("exclusions", []):
+            raise conflict("remediation_replan_scope_unconfirmed", "The sealed verification scope differs from its original scan.")
+        choices["exclusions"] = deepcopy(expanded["exclusions"])
     rows = (
         await backend.db.scalars(
             select(ProductSourceBinding).where(
@@ -157,13 +162,14 @@ async def initial_state(backend, product_id, project_id, run, plan):
         or ((rows[0].observed or {}).get("source_revision") or (rows[0].desired or {}).get("source_revision")) != original["record_revision"]
     ):
         raise conflict("remediation_source_changed", "The current repository binding no longer matches the original scan.")
+    explicit_fields = {"source_refs", "exclusions"} if plan.get("rescan_coverage") else {"source_refs"}
     return {
         "plan_sha256": digest(plan),
         "profile_revision": product.revision,
         "source_binding_id": rows[0].id,
         "configuration_hash": version.hash,
         "configuration_revision": version.revision,
-        "choices": {k: v for k, v in choices.items() if k not in set(version.inherited_fields or []) - {"source_refs"}},
+        "choices": {k: v for k, v in choices.items() if k not in set(version.inherited_fields or []) - explicit_fields},
         "desired_settings": choices,
         "project_configuration": project_configuration,
     }

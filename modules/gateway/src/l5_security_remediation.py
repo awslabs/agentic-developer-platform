@@ -60,6 +60,45 @@ async def remediation_defaults(actor, run, *, db, policy_store=None, repository_
     }
 
 
+async def remediation_replan_policy(actor, run, alias, paths, criteria, exclusions, delivery, *,
+                                    db, policy_store=None, repository_reader=None):
+    """Validate an explicit successor against current ordinary owner enrollment."""
+    from src.agentauth.task_repository_policy import repositories, repository_digest
+    from src.agentauth.task_repository_scope import selected
+    from src.agentauth.task_service_policy import TaskServicePolicyError, TaskServicePolicyStore
+
+    if actor.account_type != "human" or actor.user_id != run.admission["scope"].get("owner_id"):
+        raise HTTPException(404, detail={"code": "not_found"})
+    expected = await (repository_reader or source_repository)(db, actor, run)
+    try:
+        policy = await run_in_threadpool((policy_store or TaskServicePolicyStore()).get,
+                                        tenant_id=actor.org_id, canonical_principal_id="human:" + actor.user_id)
+        if (not policy or policy.get("status") != "active"
+                or "agent-task-gpt-developer" not in policy.get("allowed_personas", [])
+                or not {"submit", "read", "artifacts"}.issubset(policy.get("task_scopes", []))):
+            raise HTTPException(409, detail={"code": "remediation_task_not_enrolled"})
+        binding = repositories(policy).get(alias) or {}
+        prefixes = binding.get("path_prefixes", [])
+        if (not prefixes or not paths
+                or any(binding.get(key) != value for key, value in expected.items())
+                or binding.get("source_revision") != run.input["sources"][0]["record_revision"]
+                or any(not selected(path, prefixes) for path in paths)
+                # A full snapshot must scan every possible changed path, including
+                # new files under enrolled directories, not only named examples.
+                or any(selected(prefix, exclusions) or selected(exclusion, prefixes)
+                       for prefix in prefixes for exclusion in exclusions)):
+            raise HTTPException(409, detail={"code": "remediation_replan_policy_mismatch"})
+        requirements = required_acceptance(binding, criteria)
+        if delivery == "auto_merge" and binding.get("remediation_auto_merge") is not True:
+            raise HTTPException(409, detail={"code": "remediation_merge_not_enrolled"})
+        frozen = {"alias": alias, "binding": binding}
+        return {"repository_binding_sha256": repository_digest(frozen),
+                "source_revision": binding["source_revision"], "path_prefixes": prefixes,
+                "acceptance_checks": requirements}
+    except (TaskServicePolicyError, ValueError, TypeError, TaskStoreError):
+        raise HTTPException(409, detail={"code": "remediation_replan_policy_unconfirmed"}) from None
+
+
 async def source_repository(db, actor, run, *, github_client=None):
     """Resolve the Product connection UUID through current installation ownership.
 
@@ -167,6 +206,11 @@ async def task_observation(actor, run, task_id, request, *, db, with_repository=
             or any(binding.get(key) != value for key, value in expected_repository.items())
         ):
             raise HTTPException(404, detail={"code": "not_found"})
+        expected_digest = request["inputs"].get("expected_repository_binding_sha256")
+        if expected_digest is not None:
+            from src.agentauth.task_repository_policy import repository_digest
+            if expected_digest != repository_digest(grant.get("repository_binding")):
+                raise HTTPException(409, detail={"code": "remediation_replan_policy_mismatch"})
         board = request["inputs"].get("task_board")
         ids = request.get("artifact_ids", [])
         expected = request["inputs"]["continuum_remediation"].get("patch_parts", [])

@@ -276,6 +276,20 @@ def create_results_router(backend_dependency):
         response.headers["Cache-Control"] = "no-store"
         return await retry(store, result_id, artifact_id, body, idempotency_key)
 
+    @router.post("/results/{result_id}/continuum-patches/{artifact_id}/replan", operation_id="replanContinuumRemediation")
+    async def replan_continuum_remediation(product_id: str, project_id: str, service_id: str,
+                                          result_id: str, artifact_id: str, body: dict, response: Response,
+                                          idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
+                                          backend=Depends(backend_dependency)):
+        if service_id != "security":
+            raise HTTPException(404, detail={"code": "not_found"})
+        if idempotency_key is None:
+            raise HTTPException(428, detail={"code": "precondition_required"})
+        from l5_services.continuum_attempts import replan
+        store = await scoped(backend, product_id, project_id, service_id)
+        response.headers["Cache-Control"] = "no-store"
+        return await replan(store, result_id, artifact_id, body, idempotency_key)
+
     @router.get("/results/{result_id}/continuum-patches/{artifact_id}/attempts", operation_id="getContinuumRemediationAttempts")
     async def continuum_remediation_attempts(product_id: str, project_id: str, service_id: str,
                                              result_id: str, artifact_id: str, response: Response,

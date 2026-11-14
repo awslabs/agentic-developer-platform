@@ -2386,6 +2386,11 @@ class GatewayConfigurationBackend:
 
             return await remediation_defaults(self.actor, run, db=self.db)
 
+        async def security_remediation_replan_policy(run, alias, paths, criteria, exclusions, delivery):
+            from src.l5_security_remediation import remediation_replan_policy
+
+            return await remediation_replan_policy(self.actor, run, alias, paths, criteria, exclusions, delivery, db=self.db)
+
         async def security_remediation_recovery(run, task_id, request):
             from src.l5_security_remediation import recovery_eligibility
 
@@ -2414,6 +2419,7 @@ class GatewayConfigurationBackend:
             service_id=service_id,
             security_remediation_task=security_remediation_task if service_id == "security" else None,
             security_remediation_recovery=security_remediation_recovery if service_id == "security" else None,
+            security_remediation_replan_policy=security_remediation_replan_policy if service_id == "security" else None,
             security_remediation_defaults=security_remediation_defaults if service_id == "security" else None,
             security_remediation_run=security_remediation_run if service_id == "security" else None,
             security_remediation_handoff=security_remediation_handoff if service_id == "security" else None,
