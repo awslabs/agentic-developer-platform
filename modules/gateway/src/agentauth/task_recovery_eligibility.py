@@ -81,6 +81,7 @@ def _read(repository, task_id, tenant, principal, validation_table):
         return blocked("task_capacity_release_unconfirmed", "The exact Task attempt has not confirmed execution-capacity release.")
     operations = _inventory(repository, table=repository.table_name, partition=task_ops_partition(task_id))
     model_rows = []
+    unresolved_reads = []
     for row in operations:
         key = row["arrived_at"]
         if key.startswith("PUBLICATION#"):
@@ -93,7 +94,10 @@ def _read(repository, task_id, tenant, principal, validation_table):
             return blocked("task_operation_scope_unconfirmed", "Task operation inventory does not match the stopped attempt.")
         rejected_no_send = key.startswith("MODEL#") and row.get("operation_status") == "rejected" and row.get("handoff") == "not_started"
         if row.get("operation_status") != "confirmed" and not rejected_no_send:
-            return blocked("task_operation_outcome_unconfirmed", "A model or tool operation still has an unconfirmed outcome.")
+            if key.startswith("TOOL#") and row.get("tool") == "task_board.read":
+                unresolved_reads.append(row)
+            else:
+                return blocked("task_operation_outcome_unconfirmed", "A model or tool operation still has an unconfirmed outcome.")
         if key.startswith("MODEL#"):
             model_rows.append(row)
     if not validation_table:
@@ -118,6 +122,13 @@ def _read(repository, task_id, tenant, principal, validation_table):
             return blocked("task_validation_stop_unconfirmed", "A validation job is still running, unknown, or belongs to another attempt.")
         if job.get("request_digest") != payload_digest({"identity": identity, "request": job.get("request")}):
             return blocked("task_validation_inventory_unconfirmed", "The validation job binding does not match its receipt.")
+    if unresolved_reads:
+        from src.agentauth.task_board_read_recovery import has_read_closure
+
+        if len(unresolved_reads) != 1 or not has_read_closure(
+            task=task, grant=grant, operations=operations, validation=[native, *jobs], tool=unresolved_reads[0]
+        ):
+            return blocked("task_operation_outcome_unconfirmed", "A model or tool operation still has an unconfirmed outcome.")
     return {"task": task, "grant": grant, "operations": operations, "models": model_rows, "validation": native, "jobs": jobs, "identity": identity}
 
 

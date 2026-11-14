@@ -28,8 +28,12 @@ from src.internal import tools_product_explain as explain_tools
 from src.products.models import ProjectRun
 from src.shared.models.tool_entitlement import ToolEntitlement
 from tests.internal.test_tools_knowledge import HEADERS, PRINCIPAL, packet
+from tests.internal.test_tools_knowledge import bridge as _bridge_fixture
 
 pytest_plugins = ["tests.internal.test_tools_knowledge", "tests.internal.test_tools_dynamic_catalogue", "tests.agentauth.test_chat_platform_tools"]
+
+# Keep the shared fixture local even when pytest collects its donor module first.
+bridge = _bridge_fixture
 
 PRODUCT = "11111111-1111-4111-8111-111111111111"
 REPOSITORIES = ("00000000-0000-4000-8000-000000000101", "00000000-0000-4000-8000-000000000102")
