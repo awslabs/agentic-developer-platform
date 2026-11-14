@@ -1075,7 +1075,7 @@ def with_definitions(value, definitions):
         if name not in required:
             required[name] = definitions[name]
             pending.extend(re.findall(r'"\$ref": "#/\$defs/([^\"]+)"', json.dumps(definitions[name])))
-    return compact_mcp_definitions(compact_mcp_schema({**value, **({"$defs": required} if required else {})}))
+    return pack_mcp_schema(compact_mcp_definitions(compact_mcp_schema({**value, **({"$defs": required} if required else {})})))
 
 
 def compact_mcp_definitions(value):
@@ -1127,6 +1127,155 @@ def compact_mcp_definitions(value):
             aliases[name] = alias
             index += 1
     return visit(value, aliases, root=True)
+
+
+def pack_mcp_schema(value):
+    """Share identical private schemas within one flat Draft 2020-12 resource.
+
+    Public parameter bodies and definition roots remain directly inspectable.
+    Only later copies of identical inline schemas under $defs become local
+    anchor references; each first copy stays at its original location. No validation keyword or
+    instance value is removed. Other URI scopes/dialects are left unchanged.
+    """
+    from collections import Counter
+
+    maps = ("$defs", "definitions", "properties", "patternProperties", "dependentSchemas")
+    singles = ("additionalProperties", "unevaluatedProperties", "propertyNames", "items", "contains",
+               "unevaluatedItems", "contentSchema", "not", "if", "then", "else")
+    sequences = ("allOf", "anyOf", "oneOf", "prefixItems")
+
+    def children(node):
+        for field in maps:
+            yield from node.get(field, {}).values()
+        for field in singles:
+            if field in node:
+                yield node[field]
+        for field in sequences:
+            yield from node.get(field, [])
+
+    def encode(node):
+        return json.dumps(node, sort_keys=True, ensure_ascii=True, separators=(",", ":"))
+
+    if not isinstance(value, dict):
+        return value
+    definitions = value.get("$defs", {})
+    references = {"#/$defs/" + name for name in definitions if "/" not in name and "~" not in name}
+
+    def supported(node, *, root=False):
+        if not isinstance(node, dict):
+            return isinstance(node, bool)
+        if node.keys() & {"$id", "$schema", "$vocabulary", "$anchor", "$dynamicAnchor", "$dynamicRef",
+                          "$recursiveAnchor", "$recursiveRef", "dependencies"}:
+            return False
+        if "definitions" in node or (not root and "$defs" in node):
+            return False
+        if "$ref" in node and node["$ref"] not in references:
+            return False
+        return all(supported(child) for child in children(node))
+
+    if not supported(value, root=True):
+        return value
+    # Keep the first body at its original schema location. A local anchor lets
+    # later identical bodies reuse it without another copy in $defs. Counting
+    # and rewriting visit schema positions only, never const/enum/annotations.
+    counts = Counter()
+
+    def collect(node):
+        if not isinstance(node, dict):
+            return
+        if "$ref" not in node:
+            counts[encode(node)] += 1
+        for child in children(node):
+            collect(child)
+
+    for node in definitions.values():
+        if isinstance(node, dict):
+            for child in children(node):
+                collect(child)
+    candidates = {key for key, count in counts.items()
+                  if count > 1 and (count - 1) * (len(key) - len(encode({"$ref": "#aa"})))
+                  > len(encode({"$anchor": "aa"})) - 1}
+    assigned, uses = {}, Counter()
+
+    def anchor_name(index):
+        letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+        return letters[index] if index < len(letters) else letters[index % len(letters)] + str(index // len(letters))
+
+    def rewrite(node, transform):
+        if not isinstance(node, dict):
+            return node
+        result = dict(node)
+        for field in maps:
+            if field in node:
+                result[field] = {name: transform(child) for name, child in node[field].items()}
+        for field in singles:
+            if field in node:
+                result[field] = transform(node[field])
+        for field in sequences:
+            if field in node:
+                result[field] = [transform(child) for child in node[field]]
+        return result
+
+    def share(node):
+        if not isinstance(node, dict):
+            return node
+        key = encode(node)
+        if key not in candidates:
+            return rewrite(node, share)
+        if key in assigned:
+            anchor = assigned[key]
+            uses[anchor] += 1
+            return {"$ref": "#" + anchor}
+        anchor = anchor_name(len(assigned))
+        assigned[key] = anchor
+        return {**rewrite(node, share), "$anchor": anchor}
+
+    packed_definitions = {name: rewrite(node, share) for name, node in definitions.items()}
+
+    def prune_unused_anchor(node):
+        result = rewrite(node, prune_unused_anchor)
+        # Sharing a parent can eliminate all subsequent copies of a child.
+        # Remove only our unreferenced anchor annotation, retaining its body.
+        if isinstance(result, dict) and "$anchor" in result and not uses[result["$anchor"]]:
+            result.pop("$anchor")
+        return result
+
+    packed_definitions = {name: prune_unused_anchor(node) for name, node in packed_definitions.items()}
+    counts = Counter()
+
+    def count_refs(node):
+        if not isinstance(node, dict):
+            return
+        reference = node.get("$ref", "")
+        if reference.startswith("#/$defs/"):
+            counts[reference[len("#/$defs/"):]] += 1
+        for child in children(node):
+            count_refs(child)
+
+    for node in packed_definitions.values():
+        count_refs(node)
+    anchors = {}
+    for name, count in sorted(counts.items()):
+        anchor = anchor_name(len(assigned) + len(anchors))
+        if (isinstance(packed_definitions[name], dict)
+                and count * (len("#/$defs/" + name) - len("#" + anchor)) > len(encode({"$anchor": anchor})) - 1):
+            anchors[name] = anchor
+
+    def shorten(node):
+        result = rewrite(node, shorten)
+        if isinstance(result, dict) and result.get("$ref", "").startswith("#/$defs/"):
+            name = result["$ref"][len("#/$defs/"):]
+            if name in anchors:
+                result["$ref"] = "#" + anchors[name]
+        return result
+
+    if not packed_definitions:
+        return value
+    result = {**value, "$defs": {
+        name: {**shorten(node), "$anchor": anchors[name]} if name in anchors else shorten(node)
+        for name, node in packed_definitions.items()
+    }}
+    return result if len(encode(result)) < len(encode(value)) else value
 
 
 def artifacts():

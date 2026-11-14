@@ -435,6 +435,8 @@ def test_cli_discovers_and_calls_security_tools_without_run_id_authority(monkeyp
 
     monkeypatch.setattr(client, "gateway_request", gateway)
     listing = client.handle({"method": "tools/list"})
+    assert len(listing["tools"]) == len(tools) + 5
+    assert len({tool["name"] for tool in listing["tools"]}) == len(listing["tools"])
     assert {tool["name"] for tool in tools} <= {tool["name"] for tool in listing["tools"]}
     assert next(tool for tool in listing["tools"] if tool["name"] == "l5___get_configuration")["outputSchema"]
     result = client.handle(
@@ -923,3 +925,69 @@ async def test_cancelled_or_failed_call_cannot_supply_the_next_backend(compiled_
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=tools_l5._l5_application(create_router)), base_url="http://test") as client:
         response = await client.get("/v1/products/product-example/projects/project-example/services/finops/configuration")
     assert response.status_code == 503
+
+
+def test_cli_discovery_fits_full_facade_and_native_catalogue(monkeypatch):
+    cli = CONTRACT.parents[4] / "modules/gateway/cli"
+    monkeypatch.syspath_prepend(str(cli))
+    spec = importlib.util.spec_from_file_location("l5_mcp_capacity_fixture", cli / "adp-mcp.py")
+    client = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(client)
+    native_names = sorted(client.native_handoff.PRIVATE_TOOLS)
+    monkeypatch.setattr(client.native_handoff, "ready", lambda: {"result": {"tools": native_names}})
+
+    def forbidden_native_call(*args, **kwargs):
+        raise AssertionError("Capacity validation must never invoke a native host")
+
+    monkeypatch.setattr(client.native_handoff, "current_binding", forbidden_native_call)
+    monkeypatch.setattr(client.native_handoff, "rpc", forbidden_native_call)
+    native = client.native_handoff.descriptors(native_names)
+    tools = [{key: value for key, value in tool.items() if key != "x-http-operation"} for tool in json.loads(CONTRACT.read_text())]
+    families = {
+        "browser": ("close", "inspect", "start", "step"),
+        "code_interpreter": ("close", "execute", "file", "result", "start"),
+        "websearch": ("answer", "search"),
+        "atlassian": ("get_jira_issue", "search_jira"),
+        "knowledge": ("browse", "experience", "impact", "remember", "search", "secure", "understand"),
+    }
+    facade = [
+        {"name": f"{family}___{operation}", "description": "Approved facade tool.", "inputSchema": {"type": "object", "properties": {}}}
+        for family, operations in families.items()
+        for operation in operations
+    ]
+    # Reserve 16 KiB for 20 approved facade schemas/annotations, exceeding the
+    # observed 15,779-byte contribution without retaining private owner data.
+    # The real CLI also adds its browser/interpreter TTL properties below.
+    reserve = 16 * 1024
+    facade[0]["description"] += "x" * (reserve - len(json.dumps(facade, ensure_ascii=True, separators=(",", ":")).encode()))
+    assert len(facade) == 20
+    assert len(json.dumps(facade, ensure_ascii=True, separators=(",", ":")).encode()) == reserve
+    calls = []
+
+    def gateway(path, body=None):
+        calls.append(path)
+        if path == "/v1/l5/mcp/tools/list":
+            return {"tools": tools}
+        if path == "/agent/tools":
+            # Facade L5 copies must be deduplicated in favor of direct discovery;
+            # private native descriptors may originate only from the local host.
+            return {
+                "tools": [
+                    *facade,
+                    *[{**tool, "description": "Facade duplicate"} for tool in tools],
+                    *[{**tool, "description": "Untrusted facade native copy"} for tool in native],
+                ]
+            }
+        raise AssertionError(path)
+
+    monkeypatch.setattr(client, "gateway_request", gateway)
+    listing = client.handle({"method": "tools/list"})
+    advertised = {tool["name"]: tool for tool in listing["tools"]}
+    expected_names = {tool["name"] for tool in [*facade, *tools, *native, *client.LOCAL_TOOLS]}
+    assert len(advertised) == len(listing["tools"]) == len(tools) + 27
+    assert set(advertised) == expected_names
+    for tool in [*tools, *native, *client.LOCAL_TOOLS]:
+        assert advertised[tool["name"]] == tool
+    assert calls == ["/v1/l5/mcp/tools/list", "/agent/tools"]
+    assert client.MAX_EAGER_MCP_SCHEMA_BYTES == 128 * 1024
+    assert len(json.dumps(listing["tools"], ensure_ascii=True, separators=(",", ":")).encode()) <= 512 * 1024
