@@ -146,6 +146,7 @@ def test_real_gateway_worker_sdk_completion(client, store, tmp_path, monkeypatch
     store._clock = now
     board_mode = scenario == "tools_developer_board"
     missing_docker = scenario == "tools_developer_docker_missing"
+    http_mode = board_mode or missing_docker
     many_turns = scenario == "tools_developer_many_turns"
     live_repair = scenario == "tools_developer_live_github_repair"
     live_github = scenario == "tools_developer_live_github" or live_repair
@@ -696,7 +697,7 @@ def test_real_gateway_worker_sdk_completion(client, store, tmp_path, monkeypatch
     )
     commands = TaskCommands(store)
 
-    monkeypatch.setenv(CONTROL_ENDPOINT_ENV, "https://fixture.invalid/internal/v1/agent")
+    monkeypatch.setenv(CONTROL_ENDPOINT_ENV, "https://fixture.execute-api.us-east-1.amazonaws.com/internal/v1/agent")
     monkeypatch.setattr(
         "lib.task_run_client.read_workload_token", lambda: "fixture-projected-workload"
     )
@@ -710,6 +711,10 @@ def test_real_gateway_worker_sdk_completion(client, store, tmp_path, monkeypatch
         settlement_bodies = []
 
         def _post(self, action, body, *, run_bound, **kwargs):
+            if http_mode:
+                # Exercise the real signing, status/body checks and renewal in
+                # the long SDK workflow, not only individual client unit tests.
+                return super()._post(action, body, run_bound=run_bound, **kwargs)
             if run_bound:
                 self._renew_for(action, body)
             # Substitute HTTP/IAM delivery only. Actual client bootstrap/renewal,
@@ -1072,6 +1077,13 @@ def test_real_gateway_worker_sdk_completion(client, store, tmp_path, monkeypatch
             return result
 
     gateway = Gateway()
+    if http_mode:
+        from board_http_fixture import install_board_http_transport
+
+        http_exchanges = install_board_http_transport(
+            gateway, monkeypatch=monkeypatch, reads=reads, policy=policy,
+            events=events, workflow=workflow,
+        )
     monkeypatch.setattr(
         "lib.task_host.workload_identity", lambda: {"pod_uid": pod.uid, "namespace": pod.namespace}
     )
@@ -1114,6 +1126,10 @@ def test_real_gateway_worker_sdk_completion(client, store, tmp_path, monkeypatch
         receipt = store._get(task_ops_partition(assignment.task_id), TaskToolReceipts._key("fixture_call_4"))
         assert receipt["operation_status"] == "unknown" and receipt["automatic_replay_permitted"] is False
         assert len(gateway.settlement_bodies) == 1
+        assert [exchange for exchange in http_exchanges if exchange[0] == "settlement"] == [
+            ("settlement", None, 200)
+        ]
+        assert not any(exchange[0] == "finalize" for exchange in http_exchanges)
         stop = gateway.settlement_bodies[0]
         assert stop["stop_evidence"]["child_exit_confirmed"] is False
         assert stop["stop_evidence"]["workload_terminated"] is False
@@ -1211,6 +1227,17 @@ def test_real_gateway_worker_sdk_completion(client, store, tmp_path, monkeypatch
                 [item for item in invocation["input"] if item.get("type") == "function_call_output"]
             ) == (min(index, workflow_calls) if actual_workflow else 1)
     if board_mode:
+        first_receipt = store._get(task_ops_partition(assignment.task_id), TaskToolReceipts._key("fixture_call_1"))
+        first_output = next(item for item in model_requests[1]["input"] if item.get("type") == "function_call_output")
+        assert first_receipt["tool"] == "task_board.read" and first_receipt["operation_status"] == "confirmed"
+        assert first_output["call_id"] == first_receipt["call_id"]
+        assert first_output["output"][-1]["text"] == first_receipt["content"]
+        artifact_exchanges = [exchange for exchange in http_exchanges if exchange[0] == "artifact"]
+        assert {operation for _, operation, _ in artifact_exchanges} == {None, "read", "board_read", "board_update", "read_range"}
+        assert all(status == (201 if operation is None else 200) for _, operation, status in artifact_exchanges)
+        assert {action for action, _, status in http_exchanges if status == 200} >= {
+            "tool-operation", "tool-authorize", "repository-source", "repository-publication", "repository-completion",
+        }
         assert task["task_board"]["revision"] == 4
         assert len(task["task_board"]["items"]) == 7
         assert all(item["status"] == "done" and item["evidence_refs"] == [workflow["validation_artifact"]] for item in task["task_board"]["items"])
