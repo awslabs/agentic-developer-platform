@@ -497,16 +497,24 @@ def receipt_state(observed):
 
 def verify_runtime(worker, repair, service, auxiliary=()):
     """Load every installed entrypoint without admitting work or provider effects."""
+    repair_configuration = aws("lambda", "get-function-configuration", "--function-name", repair)
+    repair_environment = repair_configuration.get("Environment", {}).get("Variables", {})
     with tempfile.TemporaryDirectory() as temporary:
         for function in (worker, repair, *auxiliary):
+            expected = {"service_id": service}
+            if function == repair and repair_environment.get("L5_CONSUMER_QUALIFICATION_CASES"):
+                # Only recovery advertises this versioned capability. Keep this
+                # deployment script dependency-free; real-handler tests pin parity.
+                expected["consumer_fixture_protocol"] = "l5-consumer-fixture-v1"
             response = Path(temporary) / "probe.json"
+            response.unlink(missing_ok=True)
             invoked = aws("lambda", "invoke", "--function-name", function,
                           "--cli-binary-format", "raw-in-base64-out",
                           "--payload", '{"l5_runtime_probe":1}', str(response))
             if invoked.get("StatusCode") != 200 or invoked.get("FunctionError"):
                 raise ValueError("Installed service factory could not load")
-            if json.loads(response.read_text()) != {"service_id": service}:
-                raise ValueError("Installed factory does not own the selected service")
+            if json.loads(response.read_text()) != expected:
+                raise ValueError("Installed runtime probe differs from the selected service and capabilities")
 
 
 DATABASE_ACTIONS = {
