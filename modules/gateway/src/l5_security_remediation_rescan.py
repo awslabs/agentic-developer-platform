@@ -282,6 +282,32 @@ async def retire_original_consent(backend, product_id, project_id, run, journal)
     await journal.row()
     await backend.db.get(Configuration, (backend.actor.org_id, run.configuration_id), with_for_update=True, populate_existing=True)
     await check_idle(backend, product_id, project_id, run)
+    # A different capability may still need this same parent even when it does
+    # not reserve a paid Continuum scan. Preserve its authority, including after
+    # a local terminal state, until native work is no longer unresolved.
+    await backend.db.get(CredentialServiceDelegation, grant.id, with_for_update=True, populate_existing=True)
+    dependent = await backend.db.scalar(
+        select(Run.run_id)
+        .join(
+            CredentialServiceDelegation,
+            (CredentialServiceDelegation.tenant_id == Run.tenant_id) & (CredentialServiceDelegation.id == Run.admission["delegation_id"].as_string()),
+        )
+        .outerjoin(
+            WorkerAttempt,
+            (WorkerAttempt.tenant_id == Run.tenant_id) & (WorkerAttempt.run_id == Run.run_id) & (WorkerAttempt.operation == "submit"),
+        )
+        .where(
+            Run.tenant_id == backend.actor.org_id,
+            Run.product_id == product_id,
+            Run.project_id == project_id,
+            Run.service_id == "security",
+            (CredentialServiceDelegation.parent_delegation_id == grant.id) | (CredentialServiceDelegation.id == grant.id),
+            Run.state.not_in(TERMINAL) | (Run.provider_state == "unknown") | WorkerAttempt.status.in_(("prepared", "outcome_unknown")),
+        )
+        .limit(1)
+    )
+    if dependent is not None:
+        raise conflict("remediation_authority_busy", "Reconcile unresolved Security work that shares this execution consent before retiring it.")
     await revoke_grant(backend, product_id, project_id, "security", grant.id, f'"{grant.revision}"')
     await journal.once("retired_consent", {"status": "revoked", "delegation_id": grant.id})
 

@@ -188,6 +188,8 @@ execution limits. Verification still requires current ownership, the original
 Product binding and configuration, and ordinary execution consent. Existing
 source pin guards remain in force, and unresolved native Continuum work stops
 another scan until its outcome is reconciled.
+Unresolved work from another Security capability also prevents retiring any
+execution consent it shares with the completed scan.
 
 The CLI uses the same saved settings and workflow:
 

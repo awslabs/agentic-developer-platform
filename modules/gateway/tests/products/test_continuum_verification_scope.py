@@ -516,3 +516,77 @@ async def test_detached_retains_unresolved_security_reservation_without_effects(
         await retire_original_consent(backend, ex.base.run.product_id, ex.base.run.project_id, ex.base.run, journal)
     assert error.value.detail["code"] == "remediation_service_busy"
     assert ex.row.receipt == before and ex.base.run.state == "outcome_unknown" and ex.base.run.provider_state == "unknown"
+
+
+@pytest.mark.parametrize("case", ["provider-unknown", "prepared", "outcome-unknown", "settled", "other-parent"])
+async def test_retirement_preserves_unknown_code_review_sharing_original_parent(db_session, verification, l5_owner, case):
+    from l5_services.models.attempt import WorkerAttempt
+
+    from src.l5_security_remediation_rescan import retire_original_consent
+
+    ex = verification
+    original_parent = ex.base.parent
+    original_parent.revoked_at = ex.base.grant.revoked_at = None
+    parent = original_parent
+    if case == "other-parent":
+        parent = CredentialServiceDelegation(
+            **{column.name: deepcopy(getattr(original_parent, column.name)) for column in original_parent.__table__.columns}
+        )
+        parent.id, parent.revoked_at = str(uuid4()), datetime.now(UTC)
+        db_session.add(parent)
+        await db_session.flush()
+    child = CredentialServiceDelegation(**{column.name: deepcopy(getattr(ex.base.grant, column.name)) for column in ex.base.grant.__table__.columns})
+    child.id, child.parent_delegation_id = str(uuid4()), parent.id
+    review = Run(**{column.name: deepcopy(getattr(ex.base.run, column.name)) for column in ex.base.run.__table__.columns})
+    review.run_id = str(uuid4())
+    review.input = {**review.input, "capability": "code_review"}
+    review.admission = {**review.admission, "delegation_id": child.id}
+    review.state = "succeeded" if case == "settled" else "blocked"
+    review.provider_state = "unknown" if case in {"provider-unknown", "other-parent"} else "completed" if case == "settled" else "not_started"
+    work = Work(
+        tenant_id=review.tenant_id, work_id=str(uuid4()), run_id=review.run_id, kind="execute", generation=1, step=0, due_at=datetime.now(UTC)
+    )
+    attempt = WorkerAttempt(
+        tenant_id=review.tenant_id,
+        attempt_id=str(uuid4()),
+        run_id=review.run_id,
+        operation="submit",
+        first_work_id=work.work_id,
+        first_fence=1,
+        idempotency_token="retained-code-review",
+        input_hash="a" * 64,
+        started_at=datetime.now(UTC),
+        status={"prepared": "prepared", "outcome-unknown": "outcome_unknown"}.get(case, "accepted"),
+        native_job_ref=deepcopy(review.native_job_ref),
+    )
+    db_session.add_all([child, review, work, attempt])
+    await db_session.commit()
+
+    def snapshot(row):
+        return {
+            column.name: value.replace(tzinfo=UTC).isoformat() if isinstance(value := getattr(row, column.name), datetime) else deepcopy(value)
+            for column in row.__table__.columns
+        }
+
+    protected = [child, review, work, attempt]
+    before = [snapshot(row) for row in protected]
+    parent_before = snapshot(original_parent)
+    # revoke_grant uses ordinary owner reads, so use the real Gateway backend.
+    from src.l5_integration import GatewayConfigurationBackend
+
+    backend = GatewayConfigurationBackend(db_session, l5_owner)
+    journal = Journal(backend, ex.ref["result_id"], ex.ref["artifact_id"])
+    if case in {"settled", "other-parent"}:
+        await retire_original_consent(backend, review.product_id, review.project_id, ex.base.run, journal)
+        await db_session.refresh(original_parent)
+        assert original_parent.revoked_at is not None
+    else:
+        with pytest.raises(HTTPException) as rejected:
+            await retire_original_consent(backend, review.product_id, review.project_id, ex.base.run, journal)
+        assert rejected.value.detail["code"] == "remediation_authority_busy"
+        await db_session.rollback()
+        await db_session.refresh(original_parent)
+        assert snapshot(original_parent) == parent_before
+    for row in protected:
+        await db_session.refresh(row)
+    assert [snapshot(row) for row in protected] == before
