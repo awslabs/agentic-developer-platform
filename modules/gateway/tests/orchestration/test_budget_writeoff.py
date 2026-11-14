@@ -301,3 +301,72 @@ async def test_related_scope_crash_replay_retains_exactly_one_charge(related, mo
         value = await b.s.client.hget(target.key(), b.rid)
         assert Decimal(value.split(":")[0]) == 10
         assert not await b.s.client.hexists(target.key(), "unbounded:" + b.rid)
+
+
+async def test_expired_related_fields_do_not_block_live_flow_estimate_or_renew_retention(related):
+    b = related
+    for target in b.related:
+        await b.s.client.hset(target.key(), b.rid, "0:1")
+    expiries = {target.key(): await b.s.client.pexpiretime(target.key()) for target in b.related}
+    proposal = await preview(b)
+    assert all(proposal["meters_before"][target.key()][b.rid] == "0:1" for target in b.related)
+    await accept(b)
+    for target in b.related:
+        assert await b.s.client.hgetall(target.key()) == {b.rid: "10:1", "unrelated": "3:9999999999"}
+        assert await b.s.client.pexpiretime(target.key()) == expiries[target.key()]
+    assert not (await read_flow_budget(b.s.session, b.s.flow)).accounting_incomplete
+    assert await w.flow_writeoff_estimates(b.s.session, b.s.flow, run_id=b.usage.agent_run_id) == {b.rid: Decimal(10)}
+    assert b.usage.cost_usd == 0
+
+
+@pytest.mark.parametrize("disappear_after_settlement", [False, True])
+async def test_expired_related_counter_disappears_after_authorization_without_recreation(related, monkeypatch, disappear_after_settlement):
+    b = related
+    for target in b.related:
+        await b.s.client.hset(target.key(), b.rid, "0:1")
+    await preview(b)
+    real = w.retain_writeoff
+
+    async def interrupted(store, target, document, decision):
+        if disappear_after_settlement:
+            assert await real(store, target, document, decision)
+        await b.s.client.delete(*(target.key() for target in b.related))
+        raise RuntimeError("interrupted with expired related counters")
+
+    monkeypatch.setattr(w, "retain_writeoff", interrupted)
+    with pytest.raises(RuntimeError):
+        await accept(b)
+    await b.s.session.rollback()
+    await b.s.session.refresh(b.s.flow)
+    monkeypatch.setattr(w, "retain_writeoff", real)
+    assert (await accept(b))["created"]
+    assert (await b.s.store.snapshot(b.s.target)).total_usd == 30
+    assert not any([await b.s.client.exists(target.key()) for target in b.related])
+
+
+@pytest.mark.parametrize("mutation", ["missing_live", "expired_priced", "expired_bounded", "expired_malformed"])
+async def test_related_expiration_does_not_bypass_conflicting_evidence(related, monkeypatch, mutation):
+    b = related
+    if mutation != "missing_live":
+        await b.s.client.hset(b.related[0].key(), b.rid, "0:1")
+    await preview(b)
+    real = w.retain_writeoff
+
+    async def changed(store, target, document, decision):
+        key = b.related[0].key()
+        if mutation == "missing_live":
+            await b.s.client.delete(key)
+        elif mutation == "expired_priced":
+            await b.s.client.hset(key, b.rid, "7:1")
+        elif mutation == "expired_bounded":
+            await b.s.client.hset(key, "bounded:" + b.rid, "0:1")
+        else:
+            await b.s.client.hset(key, b.rid, "0:NaN")
+        return await real(store, target, document, decision)
+
+    monkeypatch.setattr(w, "retain_writeoff", changed)
+    before = await b.s.client.hgetall(b.s.target.key())
+    with pytest.raises(w.BudgetWriteoffError, match="meter_changed"):
+        await accept(b)
+    assert await b.s.client.hgetall(b.s.target.key()) == before
+    assert b.gap.resolved_at is None

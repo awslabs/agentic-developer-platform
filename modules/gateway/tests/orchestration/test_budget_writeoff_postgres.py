@@ -12,6 +12,8 @@ from tests.migrations.conftest_postgres import pg_head_url, pg_server, to_async_
 from tests.orchestration.test_budget_writeoff import (  # noqa: F401
     candidate,
     preview,
+    related,
+    test_expired_related_counter_disappears_after_authorization_without_recreation,
     test_redis_success_sql_interruption_replays_durable_authorization,
 )
 from tests.orchestration.test_shared_budget import budget, shared  # noqa: F401
