@@ -20,6 +20,47 @@ from .provider_authority import require
 from .runtime_maintenance import payload
 
 
+def owner_dry_run(value, expected, owners, ended, now):
+    """A protected server dryRun=All request cannot persist a ConfigMap patch."""
+    try:
+        ref, extra = value["objectRef"], value["user"]["extra"]
+        parsed = urlsplit(value["requestURI"])
+        return (
+            value["verb"] == "patch"
+            and value["stage"] == "ResponseComplete"
+            and value["responseStatus"]["code"] == 200
+            and isinstance(value["auditID"], str)
+            and bool(value["auditID"])
+            and ref.get("resource") == "configmaps"
+            and all(ref.get(k) == expected[k] for k in ("namespace", "name"))
+            and not ref.get("subresource")
+            and any(
+                extra.get("canonicalArn") == [arn]
+                and extra.get("principalId") == [role_id]
+                for arn, role_id in owners
+            )
+            and ended
+            < instant(value["requestReceivedTimestamp"])
+            <= instant(value["stageTimestamp"])
+            <= now
+            and not parsed.scheme
+            and not parsed.netloc
+            and not parsed.fragment
+            and parsed.path
+            == f"/api/v1/namespaces/{expected['namespace']}/configmaps/{expected['name']}"
+            and parse_qs(parsed.query, strict_parsing=True, keep_blank_values=True)
+            == {
+                "dryRun": ["All"],
+                "fieldManager": ["superplane-installer"],
+                "fieldValidation": ["Strict"],
+                "force": ["false"],
+                "timeout": ["30s"],
+            }
+        )
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
 class AttestedEnvironment:
     def __init__(self, known, archive_path):
         self.known = known
@@ -119,6 +160,15 @@ class AttestedEnvironment:
             == {(r["plan_sha256"], r["receipt_sha256"]) for r in self.records}
         )
         expected_events = {r["event_id"]: r for r in self.records}
+        owners = {
+            (
+                receipt["deployment_identity_verification"]["expected_role_arn"],
+                receipt["deployment_identity_verification"]["expected_role_id"],
+            )
+            for receipt in references.values()
+        }
+        audit_ids = {r["audit_id"] for r in self.records}
+        dry_run_events = set()
         client = session.client(
             "logs", **({"region_name": management_region} if management_region else {})
         )
@@ -148,6 +198,15 @@ class AttestedEnvironment:
                 value = json.loads(event["message"])
                 if value.get("verb") in {"get", "list", "watch"}:
                     reads += 1
+                    continue
+                if event["eventId"] not in expected_events:
+                    require(owner_dry_run(value, expected, owners, ended, now))
+                    require(
+                        value["auditID"] not in audit_ids
+                        and event["eventId"] not in dry_run_events
+                    )
+                    audit_ids.add(value["auditID"])
+                    dry_run_events.add(event["eventId"])
                     continue
                 require(
                     event["eventId"] in expected_events and event["eventId"] not in seen

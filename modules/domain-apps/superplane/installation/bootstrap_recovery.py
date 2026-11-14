@@ -204,7 +204,9 @@ def collect(
         acquired_at=datetime.fromisoformat(descriptor["source_acquired_at"]),
         now=now,
         management_region=region,
-        historical_bootstrap=context is not None,
+        # Archived installation statements establish owner context separately
+        # from the attestation's complete worker diagnostic history.
+        historical_bootstrap=context is not None and provenance_assumption is None,
         bootstrap_diagnostics=True,
         environment_history=environment_history,
         provenance_assumption=provenance_assumption,
