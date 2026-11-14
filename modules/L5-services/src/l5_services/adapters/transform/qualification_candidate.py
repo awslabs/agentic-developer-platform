@@ -15,8 +15,8 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from l5_services.adapters.transform.provider_job import NDJSON_BINARY_SHA256, NDJSON_INTERFACE
 from l5_services.transform_contract import TransformSettings
 
-ACTION = "qualify_transform"
-MAX_CANDIDATE_DEADLINE_SECONDS = 240
+from l5_services.transform_candidate_protocol import ACTION, MAX_CANDIDATE_DEADLINE_SECONDS
+
 CANDIDATE_SETTLEMENT_SECONDS = 30
 CONTROLS = frozenset(
     {
