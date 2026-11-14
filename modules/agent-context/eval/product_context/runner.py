@@ -165,15 +165,30 @@ def execute_case(case, directory, config, mode, fixture_directory=None):
     selector = case["selector"]
     if not (ROOT / selector.split("::")[0]).is_file():
         return {}, "blocked", {"reason": "selector_not_implemented"}
-    junit = directory / (case["id"] + ".xml")
+    junit = (directory / (case["id"] + ".xml")).resolve()
+    junit.unlink(missing_ok=True)  # A prior attempt is never this process's result.
     import os
     env = dict(os.environ, ADP_CONTEXT_TARGET_CONFIG=str(config), ADP_CONTEXT_EVAL_MODE=mode)
     if fixture_directory is not None:
         env["ADP_CONTEXT_FIXTURE_JOURNAL"] = str(fixture_directory / "fixtures.json")
-    command = [sys.executable, "-m", "pytest", "-o", "addopts=", selector,
-               "--junitxml=" + str(junit), "-q"]
+    filename, separator, test = selector.partition("::")
+    if filename.startswith("modules/gateway/frontend/") and filename.endswith((".test.ts", ".test.tsx")):
+        cwd = ROOT / "modules/gateway/frontend"
+        command = [str(cwd / "node_modules/.bin/vitest"), "run", str((ROOT / filename).relative_to(cwd)),
+                   "--reporter=junit", "--outputFile=" + str(junit)]
+    else:
+        module = "gateway" if filename.startswith("modules/gateway/") else "agent-context"
+        cwd = ROOT / "modules" / module
+        local_selector = str((ROOT / filename).relative_to(cwd)) + (separator + test if separator else "")
+        # Keep each suite's tests package and application imports on the evaluated
+        # checkout, including when the workflow itself runs from newer main.
+        env["PYTHONPATH"] = os.pathsep.join(str(path) for path in (
+            cwd, ROOT / "modules/gateway", ROOT / "modules/agent-context",
+            ROOT / "modules/L5-services/src", ROOT / "libs/python/adp-common/src"))
+        command = [sys.executable, "-m", "pytest", "-o", "addopts=", local_selector,
+                   "--junitxml=" + str(junit), "-q"]
     with (directory / (case["id"] + ".log")).open("w") as log:
-        proc = subprocess.run(command, cwd=ROOT, env=env, stdout=log, stderr=log, timeout=900)
+        proc = subprocess.run(command, cwd=cwd, env=env, stdout=log, stderr=log, timeout=900)
     tests = list(ET.parse(junit).iter("testcase")) if junit.exists() else []
     assertions = {"selector_executed": bool(tests),
                   "no_skip_or_failure": bool(tests) and all(not any(t.find(k) is not None for k in ("skipped", "failure", "error")) for t in tests),
