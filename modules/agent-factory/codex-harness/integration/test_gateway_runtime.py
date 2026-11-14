@@ -506,6 +506,7 @@ def test_real_gateway_worker_sdk_completion(client, store, tmp_path, monkeypatch
         verify_settlement=AsyncMock(),
     )
     enforcement = SimpleNamespace(
+        prepare_enforcement_context=AsyncMock(return_value=None),
         check_budget_hierarchy=AsyncMock(return_value=SimpleNamespace(allowed=True)),
         reconcile_reservation=AsyncMock(),
     )
@@ -682,7 +683,7 @@ def test_real_gateway_worker_sdk_completion(client, store, tmp_path, monkeypatch
         readiness=AsyncMock(
             return_value=(
                 binding,
-                SimpleNamespace(context=SimpleNamespace()),
+                SimpleNamespace(context=SimpleNamespace(_budget_enforcement_enabled=True)),
                 SimpleNamespace(region="us-east-1", account_id="123456789012"),
             )
         ),
