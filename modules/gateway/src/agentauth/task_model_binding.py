@@ -52,7 +52,8 @@ async def resolve_task_model(
     responses_tools=False,
     responses_input_transport=False,
 ):
-    from src.agentauth.task_responses_contract import TASK_RESPONSES_REVISION, TASK_RESPONSES_TRANSPORT
+    from src.agentauth.task_responses_contract import TASK_RESPONSES_TRANSPORT
+    from src.agentauth.task_responses_profiles import responses_input_profile
 
     responses = persona.startswith("agent-task-") and persona_compatibility_class(persona) == "codex-sdk"
     profile = TASK_PERSONAS.get(persona)
@@ -60,20 +61,13 @@ async def resolve_task_model(
         raise ModelPolicyError("task_model_transport_unsupported")
     transport = TASK_RESPONSES_TRANSPORT if responses else TASK_TRANSPORT
     compatibility = "codex-sdk" if responses else TASK_TRANSPORT
-    revision = TASK_RESPONSES_REVISION if responses else profile.harness_contract_revision
-    shape = TASK_RESPONSES_REQUEST_SHAPE if responses else profile.request_shape_sha256
-    if responses_tools:
-        from src.agentauth.task_responses_tools_contract import TASK_RESPONSES_TOOLS_REVISION
-
-        if not responses:
-            raise ModelPolicyError("task_model_transport_unsupported")
-        revision, shape = TASK_RESPONSES_TOOLS_REVISION, TASK_RESPONSES_TOOLS_REQUEST_SHAPE
-    if responses_input_transport:
-        from src.agentauth.task_model_input import TASK_MODEL_INPUT_REQUEST_SHAPE, TASK_MODEL_INPUT_REVISION
-
-        if not responses_tools:
-            raise ModelPolicyError("task_model_transport_unsupported")
-        revision, shape = TASK_MODEL_INPUT_REVISION, TASK_MODEL_INPUT_REQUEST_SHAPE
+    if (responses_tools and not responses) or (responses_input_transport and not responses_tools):
+        raise ModelPolicyError("task_model_transport_unsupported")
+    if responses:
+        response_profile = responses_input_profile(tools=responses_tools, input_transport=responses_input_transport)
+        revision, shape = response_profile.revision, response_profile.shape
+    else:
+        revision, shape = profile.harness_contract_revision, profile.request_shape_sha256
     from src.tasks.human_authority import require_current_owner
 
     principal_kind, owner_id = await require_current_owner(db, tenant=tenant, principal=principal)
