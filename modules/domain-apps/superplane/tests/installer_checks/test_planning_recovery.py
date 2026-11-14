@@ -125,6 +125,54 @@ def test_provenance_recovers_original_uid_after_live_pod_deletion(provenance):
     assert proof["creation_event_id"] == "1" and proof["terminal_event_ids"] == ["2"]
 
 
+@pytest.mark.parametrize("diagnostic", [None, "exec", "attach", "ephemeralcontainers"])
+def test_busy_ordinary_bootstrap_keeps_mutations_and_interactive_streams(
+    provenance, diagnostic
+):
+    session, events, args = provenance
+    # Generated-name creates are identified by the response, not objectRef.name.
+    created = json.loads(events[0]["message"])
+    created["objectRef"].pop("name")
+    events[0]["message"] = json.dumps(created)
+    if diagnostic:
+        stream = copy.deepcopy(events[1])
+        value = json.loads(stream["message"])
+        value.update(verb="get", responseObject={})
+        value["objectRef"]["subresource"] = diagnostic
+        stream["message"] = json.dumps(value)
+        events.append(stream)
+
+    queries = []
+
+    def pages(**query):
+        queries.append(query)
+        pattern = query["filterPattern"]
+        if '$.objectRef.resource = "pods"' not in pattern:
+            # The old text search also matches every request authenticated by
+            # this pod. Those unrelated reads exhaust the provenance limit.
+            yield {"events": [events[1]] * 10001}
+            return
+        assert '$.responseObject.metadata.name = "worker-original"' in pattern
+        assert all(
+            '$.objectRef.subresource = "' + name + '"' in pattern
+            for name in ("exec", "attach", "ephemeralcontainers")
+        )
+        yield {"events": events}
+
+    session.client = lambda _: SimpleNamespace(
+        get_paginator=lambda _: SimpleNamespace(paginate=pages)
+    )
+    if diagnostic:
+        with pytest.raises(ValueError):
+            source_pod(session, **args, bootstrap_diagnostics=True)
+    else:
+        pod, proof = source_pod(session, **args, bootstrap_diagnostics=True)
+        assert pod["metadata"]["uid"] == args["uid"]
+        assert proof["creation_event_id"] == "1"
+        assert proof["terminal_event_ids"] == ["2"]
+    assert queries[0]["endTime"] == int(args["now"].timestamp() * 1000)
+
+
 @pytest.fixture
 def historical_provenance(provenance):
     session, events, args = provenance

@@ -131,3 +131,23 @@ def test_linked_retry_contract_retains_explicit_selector_and_strict_original_inp
         assert not retry.is_valid({**arguments, "idempotency_key": key})
     assert not retry.is_valid({**arguments, "attempt_id": "implicit-latest"})
     assert not retry.is_valid({**arguments, "input": {**arguments["input"], "auto_rescan": True}})
+
+
+def test_replan_contract_requires_explicit_additions_without_replacing_original_intent():
+    schema = json.loads((CONTRACT / "schemas.json").read_text())
+    validator = Draft202012Validator({**schema, "$ref": "#/$defs/ContinuumRemediationReplanInput"})
+    body = {"expected_predecessor_task_id": "tsk_00000000-0000-4000-8000-000000000000", "reason": "Expand repair scope",
+            "repository_alias": "expanded", "supplemental_paths": ["src/sender.py"], "rescan_exclusions": ["docs"],
+            "additional_acceptance_criteria": ["Sender replay check passes"], "additional_review_constraints": []}
+    validator.validate(body)
+    for extra in ({"acceptance_criteria": []}, {"review_constraints": []}, {"source_ref": {}},
+                  {"supplemental_paths": ["../escape"]}, {"supplemental_paths": ["src/.GIT/config"]},
+                  {"supplemental_paths": []}, {"rescan_exclusions": ["docs"] * 101}):
+        assert not validator.is_valid({**body, **extra})
+    tools = {item["x-http-operation"]: item for item in json.loads((CONTRACT / "mcp-tools.json").read_text())}
+    tool = tools["replanContinuumRemediation"]
+    assert tool["annotations"]["readOnlyHint"] is False
+    arguments = {"product_id": "product", "project_id": "project", "service_id": "security",
+                 "result_id": "result", "artifact_id": "patch", "input": body, "idempotency_key": "owner-replan-key-0001"}
+    Draft202012Validator(tool["inputSchema"]).validate(arguments)
+    assert "attempt_id" not in tool["inputSchema"]["properties"]

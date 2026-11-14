@@ -95,6 +95,26 @@ class KubernetesDiscoveryAuthenticationTests(unittest.TestCase):
                 self.assertEqual(len({header for _, header in observed}), 1)
                 self.assertGreaterEqual(runner.verify.call_count, len(observed))
                 runner.checked.assert_not_called()
+                runner.verify.reset_mock()
+                with patch.object(RESTClientObject, "GET", get):
+                    cached = dynamic.resources.get(api_version="v1", kind="Namespace")
+                    self.assertIs(cached, namespace)
+                    runner.verify.assert_not_called()
+                    requests_before_revocation = len(observed)
+                    runner.verify.side_effect = RuntimeError("authority revoked")
+                    with self.assertRaisesRegex(RuntimeError, "authority revoked"):
+                        cached.get(name="synthetic")
+                    self.assertEqual(len(observed), requests_before_revocation)
+                    with patch.object(RESTClientObject, "POST") as post:
+                        with self.assertRaisesRegex(RuntimeError, "authority revoked"):
+                            cached.create(
+                                body={
+                                    "apiVersion": "v1",
+                                    "kind": "Namespace",
+                                    "metadata": {"name": "synthetic"},
+                                }
+                            )
+                        post.assert_not_called()
                 runner.verify.side_effect = RuntimeError("authority revoked")
                 with self.assertRaisesRegex(RuntimeError, "authority revoked"):
                     dynamic.client.configuration.get_api_key_with_prefix(

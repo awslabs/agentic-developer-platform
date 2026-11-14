@@ -80,7 +80,9 @@ def provider_environment(home, credentials):
     if endpoint_ref is not None:
         endpoint = TransformProviderEndpoint.from_installed(endpoint_ref,
             region=credentials["AWS_REGION"], provider_image=os.environ.pop("L5_TRANSFORM_PROVIDER_IMAGE", ""))
-        environment["ATXCT_FES_ENDPOINT"] = endpoint.url
+        # The pinned CLI FrontendServiceClient reads this exact variable.
+        # clean_environment excludes inherited vendor/proxy overrides.
+        environment["ATX_CUSTOM_ENDPOINT"] = endpoint.url
     return environment
 
 
@@ -269,7 +271,8 @@ def run_provider(payload):
     if conversation.buffer or not conversation.finished:
         raise TransformProtocolError("Transform ended without a complete bounded conversation")
     if conversation.state != "completed":
-        emit(intent, conversation.readback(), capability_trace=conversation.capability_trace(), **exercise_fields)
+        emit(intent, conversation.readback(), capability_trace=conversation.capability_trace(),
+             provider_stop=conversation.stop_diagnostic, **exercise_fields)
         return
     candidate = {}
     candidate_modes = {}

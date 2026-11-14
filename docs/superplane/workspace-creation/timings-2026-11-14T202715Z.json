@@ -1,0 +1,166 @@
+{
+  "observed_at": "2026-11-14T20:27:15.584104+00:00",
+  "workspace_status": "Provisioning",
+  "operation_state": null,
+  "cluster_health": null,
+  "last_heartbeat": null,
+  "bootstrap_attempt": "current",
+  "worker_source_commit": "35a86b614e2e7e5128cc9332094454cfaecc363b",
+  "worker_acquired_at": "2026-11-14T17:37:54.651576+00:00",
+  "last_progress_at": "2026-11-14T19:33:06.083514Z",
+  "target_ready_seconds": 600,
+  "target_admission_dispatch_seconds": 30,
+  "unmeasured_stages": [
+    {
+      "id": "request",
+      "label": "Request accepted",
+      "state": "completed",
+      "started_at": null,
+      "completed_at": null,
+      "elapsed_seconds": null,
+      "timing_note": "No timestamps exposed by the workspace progress projection."
+    },
+    {
+      "id": "plan",
+      "label": "Prepare deployment plan",
+      "state": "completed",
+      "started_at": null,
+      "completed_at": null,
+      "elapsed_seconds": null,
+      "timing_note": "No timestamps exposed by the workspace progress projection."
+    },
+    {
+      "id": "infrastructure",
+      "label": "Provision EKS cluster",
+      "state": "completed",
+      "started_at": null,
+      "completed_at": null,
+      "elapsed_seconds": null,
+      "timing_note": "No timestamps exposed by the workspace progress projection."
+    }
+  ],
+  "stages": [
+    {
+      "id": "3.1",
+      "label": "Start worker and check cluster",
+      "state": "completed",
+      "detail": null,
+      "started_at": "2026-11-14T17:40:09.649250Z",
+      "completed_at": "2026-11-14T17:47:11.773035Z",
+      "elapsed_seconds": 422.124,
+      "completed_items": null,
+      "total_items": null,
+      "target_seconds": 30
+    },
+    {
+      "id": "3.2",
+      "label": "Prepare workspace access",
+      "state": "completed",
+      "detail": null,
+      "started_at": "2026-11-14T17:47:11.773035Z",
+      "completed_at": "2026-11-14T18:13:10.891353Z",
+      "elapsed_seconds": 1559.118,
+      "completed_items": 29,
+      "total_items": 29,
+      "target_seconds": 90
+    },
+    {
+      "id": "3.3",
+      "label": "Check cluster prerequisites",
+      "state": "completed",
+      "detail": null,
+      "started_at": "2026-11-14T18:13:10.891353Z",
+      "completed_at": "2026-11-14T18:14:57.456886Z",
+      "elapsed_seconds": 106.566,
+      "completed_items": null,
+      "total_items": null,
+      "target_seconds": 30
+    },
+    {
+      "id": "3.4",
+      "label": "Install workspace components",
+      "state": "completed",
+      "detail": null,
+      "started_at": "2026-11-14T18:14:57.456886Z",
+      "completed_at": "2026-11-14T18:52:30.470691Z",
+      "elapsed_seconds": 2253.014,
+      "completed_items": null,
+      "total_items": null,
+      "target_seconds": 45
+    },
+    {
+      "id": "3.5",
+      "label": "Check controller and system health",
+      "state": "completed",
+      "detail": null,
+      "started_at": "2026-11-14T18:52:30.470691Z",
+      "completed_at": "2026-11-14T19:05:02.494480Z",
+      "elapsed_seconds": 752.024,
+      "completed_items": null,
+      "total_items": null,
+      "target_seconds": 60
+    },
+    {
+      "id": "3.6",
+      "label": "Verify tenant isolation",
+      "state": "failed",
+      "detail": "This step could not complete. Review the recovery details before continuing.",
+      "started_at": "2026-11-14T19:05:02.494480Z",
+      "completed_at": "2026-11-14T19:32:36.023519Z",
+      "elapsed_seconds": 1653.529,
+      "completed_items": null,
+      "total_items": null,
+      "target_seconds": 150
+    },
+    {
+      "id": "3.7",
+      "label": "Remove temporary access and recheck",
+      "state": "pending",
+      "detail": null,
+      "started_at": null,
+      "completed_at": null,
+      "elapsed_seconds": null,
+      "completed_items": null,
+      "total_items": null,
+      "target_seconds": 90
+    },
+    {
+      "id": "4",
+      "label": "Register workspace",
+      "state": "pending",
+      "detail": null,
+      "started_at": null,
+      "completed_at": null,
+      "elapsed_seconds": null,
+      "completed_items": null,
+      "total_items": null,
+      "target_seconds": 30
+    },
+    {
+      "id": "5",
+      "label": "Confirm workspace is ready",
+      "state": "pending",
+      "detail": null,
+      "started_at": null,
+      "completed_at": null,
+      "elapsed_seconds": null,
+      "completed_items": null,
+      "total_items": null,
+      "target_seconds": 45
+    }
+  ],
+  "intervals": {
+    "worker_acquisition_to_first_substage_seconds": 134.998,
+    "measured_substages_to_failure_seconds": 6746.374,
+    "worker_acquisition_to_failure_seconds": 6881.372,
+    "failure_to_snapshot_seconds": 3279.561
+  },
+  "measurement_notes": [
+    "Durations are observed wall time from durable stage events; they include internal calls and waits and are not CPU time.",
+    "Null pending-stage durations mean not started, not zero seconds.",
+    "No historical infrastructure duration is inferred from cluster age.",
+    "Failure-to-snapshot time is a separate recovery interval, not continued isolation execution or a measurement of CI alone.",
+    "This is a frozen snapshot. It does not establish Ready or the ten-minute target."
+  ],
+  "publication_note": "Anonymized measured case study. Durations and timestamps are unaltered. Deployment identities and exact operational evidence are retained privately; this snapshot is not operational authorization."
+}

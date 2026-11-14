@@ -243,7 +243,7 @@ async def prepare(store, result_id, artifact_id, body, *, attempt_id=None):
 
 
 async def inspect(store, result_id, artifact_id, *, task_id=None, candidate_result_id=None,
-                  candidate_run_id=None, refresh=False, persist=True, attempt_id=None):
+                  candidate_run_id=None, refresh=False, persist=True, attempt_id=None, continue_work=False):
     _, run, _ = await selection(store, result_id, artifact_id)
     from l5_services.continuum_attempts import resolve_row
     _, row, _ = await resolve_row(store.session, (run.tenant_id, result_id, artifact_id), store.actor_id,
@@ -256,7 +256,7 @@ async def inspect(store, result_id, artifact_id, *, task_id=None, candidate_resu
                 candidate_run_id and candidate_run_id != receipt.get("candidate_run_id"),
                 candidate_result_id and candidate_result_id != receipt.get("candidate_result_id"))):
             raise HTTPException(409, detail={"code": "remediation_merge_changed"})
-        return public_receipt(receipt)
+        return await continuation_status(store, run, result_id, artifact_id, receipt, attempt_id=attempt_id)
     if task_id is None and (refresh or candidate_result_id or candidate_run_id):
         task_id = receipt.get("task_id")
     if task_id is not None:
@@ -266,6 +266,13 @@ async def inspect(store, result_id, artifact_id, *, task_id=None, candidate_resu
             raise HTTPException(409, detail={"code": "remediation_task_changed"})
         if not callable(store.security_remediation_task):
             raise HTTPException(503, detail={"code": "remediation_task_readback_unavailable"})
+        handoff = getattr(store, "security_remediation_handoff", None)
+        if persist and continue_work and callable(handoff):
+            # Host journals authority before Task readback acquires repository
+            # locks. Neither the Task binding nor the job commits if readback
+            # fails; the handoff still requires the exact validated Task below.
+            receipt["task_id"] = task_id
+            receipt["continuation"] = await handoff(run, result_id, artifact_id, receipt, attempt_id=attempt_id)
         observed = await store.security_remediation_task(run, task_id, receipt["task_request"])
         retained_verification = (receipt.get("verified_revision") == observed.get("validated_commit")
                                  and receipt.get("state") == "verified_in_revision")
@@ -305,6 +312,7 @@ async def inspect(store, result_id, artifact_id, *, task_id=None, candidate_resu
             raise HTTPException(409, detail={"code": "validated_remediation_commit_required"})
         candidate = await store.get(candidate_result_id)
         candidate_run = store.runs[candidate["run_id"]]
+        require_candidate_verification(candidate_run, receipt)
         if receipt.get("candidate_run_id") and candidate_run.run_id != receipt["candidate_run_id"]:
             raise HTTPException(409, detail={"code": "remediation_rescan_changed"})
         expected_source = {**run.input["sources"][0], "record_revision": commit}
@@ -312,13 +320,13 @@ async def inspect(store, result_id, artifact_id, *, task_id=None, candidate_resu
                 or candidate_run.input.get("sources") != [expected_source]
                 or candidate_run.state != "succeeded" or candidate.get("coverage") != "complete"
                 or candidate.get("coverage_mode") != "full_snapshot"
-                or candidate_run.admission.get("exclusions") != run.admission.get("exclusions")
+                or candidate_run.admission.get("exclusions") != expected_exclusions(run, receipt)
                 or any(candidate_run.admission.get("provider_identity", {}).get(field)
                        != run.admission.get("provider_identity", {}).get(field)
                        for field in ("account_id", "role_arn", "region"))
                 or candidate_run.admission.get("continuum") != run.admission.get("continuum")
                 or candidate_run.manifest.get("sources") != [expected_source]
-                or not same_file_scope(run, candidate_run)
+                or not same_file_scope(run, candidate_run, receipt)
                 or candidate_run.admission.get("scope", {}).get("owner_id") != store.actor_id
                 or (candidate_run.tenant_id, candidate_run.product_id, candidate_run.project_id, candidate_run.service_id)
                 != (run.tenant_id, run.product_id, run.project_id, "security")
@@ -341,7 +349,15 @@ async def inspect(store, result_id, artifact_id, *, task_id=None, candidate_resu
     if persist:
         row.receipt, row.updated_at = receipt, store.clock()
         await store.session.commit()
-    return public_receipt(receipt)
+    return await continuation_status(store, run, result_id, artifact_id, receipt, attempt_id=attempt_id)
+
+
+async def continuation_status(store, run, result_id, artifact_id, receipt, *, attempt_id=None):
+    output = public_receipt(receipt)
+    reader = getattr(store, "security_remediation_continuation", None)
+    if callable(reader):
+        return await reader(run, result_id, artifact_id, output, attempt_id=attempt_id)
+    return output
 
 
 async def readiness_observation(store, run, saved):
@@ -365,12 +381,21 @@ async def readiness_observation(store, run, saved):
             "binding_id": operation.binding_id, "binding_generation": intent.binding_generation}
 
 
-def same_file_scope(original, candidate):
+def expected_exclusions(original, receipt):
+    from l5_services.continuum_replan import coverage
+    expanded = coverage(original, receipt)
+    return expanded["exclusions"] if expanded else original.admission.get("exclusions")
+
+
+def same_file_scope(original, candidate, receipt=None):
     """A clean scan cannot prove a fix by dropping a previously selected file."""
     try:
         before = ContinuumSourcePaths(original)
         after = ContinuumSourcePaths(candidate)
-        return bool(before.files) and before.files == after.files and all(
+        from l5_services.continuum_replan import coverage
+        expanded = coverage(original, receipt or {})
+        complete = set(expanded["required_paths"]).issubset(after.files) if expanded else before.files == after.files
+        return bool(before.files) and complete and all(
             entry["source_ref"] == run.input["sources"][0]
             for run in (original, candidate) for entry in run.manifest["files"]
         )
@@ -392,13 +417,27 @@ async def candidate_run_readback(store, original, receipt, run_id):
             or candidate.input.get("capability") != "vulnerability_remediation"
             or candidate.input.get("sources") != [expected]
             or candidate.admission.get("scope", {}).get("owner_id") != store.actor_id
-            or candidate.admission.get("exclusions") != original.admission.get("exclusions")
+            or candidate.admission.get("exclusions") != expected_exclusions(original, receipt)
             or candidate.admission.get("continuum") != original.admission.get("continuum")
             or any(candidate.admission.get("provider_identity", {}).get(key) != original.admission.get("provider_identity", {}).get(key)
                    for key in ("account_id", "role_arn", "region"))):
         raise HTTPException(409, detail={"code": "remediation_rescan_scope_mismatch"})
+    require_candidate_verification(candidate, receipt)
     store.runs[run_id] = candidate
     return candidate
+
+
+def require_candidate_verification(candidate, receipt):
+    """Both result and run selection must prove the retained detached consent."""
+    workflow = receipt.get("rescan_workflow") or {}
+    if workflow.get("mode") == "detached_candidate_v1":
+        verification = (workflow.get("initial") or {}).get("continuum_verification")
+        if (
+            not verification
+            or candidate.input.get("continuum_verification") != verification.get("selector")
+            or candidate.admission.get("continuum_verification") != verification
+        ):
+            raise HTTPException(409, detail={"code": "remediation_rescan_scope_mismatch"})
 
 
 async def context(store, result_id, artifact_id):
@@ -449,6 +488,10 @@ async def rescan_plan(store, result_id, artifact_id, *, attempt_id=None):
         "idempotency_key": str(uuid5(NAMESPACE_URL, f"continuum-rescan:{run.tenant_id}:{result_id}:{artifact_id}")),
         "max_scans": 1, "publication": publication,
     }
+    from l5_services.continuum_replan import coverage
+    expanded = coverage(run, receipt)
+    if expanded:
+        plan.update(rescan_coverage=expanded, scope_amendment_sha256=receipt["scope_amendment_sha256"])
     if row.receipt.get("rescan_plan", plan) != plan:
         raise HTTPException(409, detail={"code": "remediation_rescan_changed"})
     row.receipt = {**row.receipt, **receipt, "rescan_plan": plan}

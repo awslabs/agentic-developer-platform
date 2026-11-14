@@ -8,6 +8,8 @@ from pathlib import Path
 
 import pytest
 from fastapi import HTTPException
+from referencing import Registry, Resource
+from referencing.jsonschema import DRAFT202012
 
 from src.internal import tools_l5
 
@@ -127,41 +129,59 @@ def test_transform_mcp_uses_existing_typed_tool_operations_and_rejects_unrelated
         assert "l5." + name in catalogue
     public = json.loads((CONTRACT_ROOT / "contracts/v1/schemas.json").read_text())["$defs"]
     advertised = catalogue["l5.get_result"]["outputSchema"]
-    references = {}
+    references = set()
 
-    def compare(expected, actual):
-        assert type(expected) is type(actual)
-        if isinstance(expected, dict):
-            missing = expected.keys() - actual.keys()
-            assert not actual.keys() - expected.keys()
-            if missing:
-                assert missing == {"type"} and expected["type"] == "string"
-                assert expected["enum"] and all(isinstance(value, str) for value in expected["enum"])
-            for key in actual:
-                if key == "$ref":
-                    assert expected[key].startswith("#/$defs/") and actual[key].startswith("#/$defs/")
-                    old_name, new_name = expected[key].removeprefix("#/$defs/"), actual[key].removeprefix("#/$defs/")
-                    if old_name in references:
-                        assert references[old_name] == new_name
-                    else:
-                        assert new_name not in references.values()
-                        references[old_name] = new_name
-                        compare(public[old_name], advertised["$defs"][new_name])
-                elif key in {"const", "enum", "default", "examples"} or key.startswith("x-"):
-                    assert expected[key] == actual[key]
+    def expanded(schema):
+        resolver = Registry().resolver_with_root(Resource.from_contents(schema, default_specification=DRAFT202012))
+
+        def visit(node, active=frozenset()):
+            if not isinstance(node, dict):
+                return node
+            target = None
+            if "$ref" in node:
+                reference = node["$ref"]
+                assert reference not in active, "Unexpected canonical reference cycle"
+                references.add(reference)
+                target = visit(resolver.lookup(reference).contents, active | {reference})
+            result = {}
+            for key, value in node.items():
+                if key in {"$ref", "$defs", "$anchor"}:
+                    continue
+                if key in {"properties", "patternProperties", "dependentSchemas"}:
+                    result[key] = {name: visit(child, active) for name, child in value.items()}
+                elif key in {
+                    "additionalProperties",
+                    "unevaluatedProperties",
+                    "propertyNames",
+                    "items",
+                    "contains",
+                    "unevaluatedItems",
+                    "contentSchema",
+                    "not",
+                    "if",
+                    "then",
+                    "else",
+                }:
+                    result[key] = visit(value, active)
+                elif key in {"allOf", "anyOf", "oneOf", "prefixItems"}:
+                    result[key] = [visit(child, active) for child in value]
                 else:
-                    compare(expected[key], actual[key])
-        elif isinstance(expected, list):
-            assert len(expected) == len(actual)
-            for left, right in zip(expected, actual):
-                compare(left, right)
-        else:
-            assert expected == actual
+                    # Instance-valued enum/const/default/examples and annotations
+                    # remain intact even when they contain reference-like keys.
+                    result[key] = value
+            if result.get("type") == "string" and result.get("enum") and all(isinstance(item, str) for item in result["enum"]):
+                result.pop("type")
+            if "$ref" not in node:
+                return result
+            return {"$review_ref_conjunction": [target, result]} if result else target
 
-    # Follow the public result reference: private definition labels may shorten,
-    # but every Transform field, constraint and linked type must stay identical.
-    compare({"$ref": "#/$defs/Result"}, advertised["properties"]["data"])
-    assert "TransformResult" in references
+        return visit(schema)
+
+    # Expand both standards-valid representations independently: every Transform
+    # field and constraint must survive private sharing and anchor references.
+    expected = expanded({"$ref": "#/$defs/Result", "$defs": public})
+    assert "#/$defs/TransformResult" in references
+    assert expected == expanded({**advertised["properties"]["data"], "$defs": advertised["$defs"]})
     assert "content_base64" in catalogue["l5.download_artifact"]["outputSchema"]["$defs"]["ArtifactRef"]["properties"]
     method, path, _query, _headers, _body = tools_l5.l5_http_request(
         "l5___get_result",

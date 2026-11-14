@@ -127,27 +127,22 @@ def source_pod(
         # original window through actual now and retain all audit checks below.
     pattern = json.dumps(name)
     if bootstrap_diagnostics:
-        from .bootstrap_diagnostics import component_source
-
-        if (
-            component_source(cluster, namespace, name)
-            or provenance_assumption is not None
-        ):
-            # Keep every mutation and interactive stream for this finite source.
-            # Ordinary reads cannot alter provenance and exceed the event bound.
-            # Generated-name creates omit objectRef.name: retain their response.
-            pattern = (
-                '{ $.objectRef.resource = "pods" && $.objectRef.namespace = '
-                + json.dumps(namespace)
-                + " && ($.objectRef.name = "
-                + json.dumps(name)
-                + " || $.responseObject.metadata.name = "
-                + json.dumps(name)
-                + ') && (($.verb != "get" && $.verb != "list" && $.verb != "watch")'
-                + ' || $.objectRef.subresource = "exec"'
-                + ' || $.objectRef.subresource = "attach"'
-                + ' || $.objectRef.subresource = "ephemeralcontainers") }'
-            )
+        # Keep every mutation and interactive stream for the selected source.
+        # Text search also matches unrelated requests authenticated by this pod,
+        # exhausting the event bound even for ordinary workers with no diagnostics.
+        # Generated-name creates omit objectRef.name: retain their response.
+        pattern = (
+            '{ $.objectRef.resource = "pods" && $.objectRef.namespace = '
+            + json.dumps(namespace)
+            + " && ($.objectRef.name = "
+            + json.dumps(name)
+            + " || $.responseObject.metadata.name = "
+            + json.dumps(name)
+            + ') && (($.verb != "get" && $.verb != "list" && $.verb != "watch")'
+            + ' || $.objectRef.subresource = "exec"'
+            + ' || $.objectRef.subresource = "attach"'
+            + ' || $.objectRef.subresource = "ephemeralcontainers") }'
+        )
     from .source_audit import read
 
     events = read(

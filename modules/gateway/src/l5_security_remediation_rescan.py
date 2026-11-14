@@ -88,13 +88,44 @@ class Journal:
         self.key = (backend.actor.org_id, result_id, artifact_id)
         self.attempt_id = attempt_id
 
-    async def row(self):
+    async def row(self, *, read_only=False):
+        from src.l5_continuation_context import fence
+
+        await fence(self.backend.db, read_only=read_only)
         _, row, _ = await resolve_row(self.backend.db, self.key, self.backend.actor.user_id, attempt_id=self.attempt_id, write=True)
         return row
 
     async def read(self):
-        row = await self.row()
+        row = await self.row(read_only=True)
         result = deepcopy(row.receipt.get("rescan_workflow") or {})
+        await self.backend.db.commit()
+        return result
+
+    async def mode(self):
+        """Choose under the receipt lock; never relabel an existing workflow."""
+        from src.auth.l5_continuum_scope import MODE
+
+        row = await self.row()
+        receipt = deepcopy(row.receipt)
+        workflow = receipt.get("rescan_workflow")
+        if workflow is None:
+            if any(
+                receipt.get(name) is not None
+                for name in (
+                    "candidate_run_id",
+                    "candidate_result_id",
+                    "candidate_run_state",
+                    "verified_revision",
+                    "merge",
+                    "merge_workflow",
+                )
+            ):
+                await self.backend.db.commit()
+                return None
+            workflow = {"schema_version": "1.0", "mode": MODE}
+            receipt["rescan_workflow"] = workflow
+            row.receipt, row.updated_at = receipt, datetime.now(UTC)
+        result = workflow.get("mode")
         await self.backend.db.commit()
         return result
 
@@ -138,6 +169,11 @@ async def initial_state(backend, product_id, project_id, run, plan):
     original = run.input["sources"][0]
     _, product, project = await scoped_product(backend.db, backend.actor, product_id, project_id)
     choices, project_configuration = transition(settings, project.configuration or {}, original, plan["source_ref"], plan["binding_id"])
+    if plan.get("rescan_coverage"):
+        expanded = plan["rescan_coverage"]
+        if expanded["source_ref"] != original or expanded["original_exclusions"] != settings.get("exclusions", []):
+            raise conflict("remediation_replan_scope_unconfirmed", "The sealed verification scope differs from its original scan.")
+        choices["exclusions"] = deepcopy(expanded["exclusions"])
     rows = (
         await backend.db.scalars(
             select(ProductSourceBinding).where(
@@ -157,13 +193,16 @@ async def initial_state(backend, product_id, project_id, run, plan):
         or ((rows[0].observed or {}).get("source_revision") or (rows[0].desired or {}).get("source_revision")) != original["record_revision"]
     ):
         raise conflict("remediation_source_changed", "The current repository binding no longer matches the original scan.")
+    explicit_fields = {"source_refs", "exclusions"} if plan.get("rescan_coverage") else {"source_refs"}
     return {
         "plan_sha256": digest(plan),
         "profile_revision": product.revision,
         "source_binding_id": rows[0].id,
+        "source_binding_generation": rows[0].generation,
+        "configuration_id": configuration.configuration_id,
         "configuration_hash": version.hash,
         "configuration_revision": version.revision,
-        "choices": {k: v for k, v in choices.items() if k not in set(version.inherited_fields or []) - {"source_refs"}},
+        "choices": {k: v for k, v in choices.items() if k not in set(version.inherited_fields or []) - explicit_fields},
         "desired_settings": choices,
         "project_configuration": project_configuration,
     }
@@ -225,6 +264,7 @@ async def retire_original_consent(backend, product_id, project_id, run, journal)
         )
     ).all()
     if not grants:
+        await journal.row()
         await backend.db.get(Configuration, (backend.actor.org_id, run.configuration_id), with_for_update=True, populate_existing=True)
         await check_idle(backend, product_id, project_id, run)
         await journal.once("retired_consent", {"status": "no_active_parent"})
@@ -239,8 +279,35 @@ async def retire_original_consent(backend, product_id, project_id, run, journal)
     # Paid admission holds this same configuration lock when it commits a run.
     # Recheck after the durable intent (which commits) and keep this fence until
     # revoke_grant commits, so a just-admitted run cannot lose its authority.
+    await journal.row()
     await backend.db.get(Configuration, (backend.actor.org_id, run.configuration_id), with_for_update=True, populate_existing=True)
     await check_idle(backend, product_id, project_id, run)
+    # A different capability may still need this same parent even when it does
+    # not reserve a paid Continuum scan. Preserve its authority, including after
+    # a local terminal state, until native work is no longer unresolved.
+    await backend.db.get(CredentialServiceDelegation, grant.id, with_for_update=True, populate_existing=True)
+    dependent = await backend.db.scalar(
+        select(Run.run_id)
+        .join(
+            CredentialServiceDelegation,
+            (CredentialServiceDelegation.tenant_id == Run.tenant_id) & (CredentialServiceDelegation.id == Run.admission["delegation_id"].as_string()),
+        )
+        .outerjoin(
+            WorkerAttempt,
+            (WorkerAttempt.tenant_id == Run.tenant_id) & (WorkerAttempt.run_id == Run.run_id) & (WorkerAttempt.operation == "submit"),
+        )
+        .where(
+            Run.tenant_id == backend.actor.org_id,
+            Run.product_id == product_id,
+            Run.project_id == project_id,
+            Run.service_id == "security",
+            (CredentialServiceDelegation.parent_delegation_id == grant.id) | (CredentialServiceDelegation.id == grant.id),
+            Run.state.not_in(TERMINAL) | (Run.provider_state == "unknown") | WorkerAttempt.status.in_(("prepared", "outcome_unknown")),
+        )
+        .limit(1)
+    )
+    if dependent is not None:
+        raise conflict("remediation_authority_busy", "Reconcile unresolved Security work that shares this execution consent before retiring it.")
     await revoke_grant(backend, product_id, project_id, "security", grant.id, f'"{grant.revision}"')
     await journal.once("retired_consent", {"status": "revoked", "delegation_id": grant.id})
 
@@ -251,6 +318,9 @@ async def refresh_configuration(backend, product_id, project_id, initial, plan, 
 
     async def complete_handoff():
         if configuration.handoff_state != "linked":
+            from src.l5_continuation_context import fence
+
+            await fence(backend.db)
             result = await backend.handoff(configuration, current, product_id, project_id, step_key(plan, "configuration"))
             if result.get("handoff_state") != "linked":
                 raise conflict(
@@ -275,6 +345,9 @@ async def refresh_configuration(backend, product_id, project_id, initial, plan, 
     profile = await backend.profile(product_id, project_id)
     _, reference, _ = await backend.profile_inputs(profile, product_id, project_id, "security")
     request = await journal.once("refresh_input", {"profile_ref": reference, "if_match": f'"{current.hash}"'})
+    from src.l5_continuation_context import fence
+
+    await fence(backend.db)
     result = await backend.refresh(
         product_id, project_id, "security", request["profile_ref"], step_key(plan, "configuration"), request["if_match"], choices=initial["choices"]
     )
@@ -301,19 +374,38 @@ async def new_consent(backend, product_id, project_id, plan, journal):
         return
     request = workflow.get("delegation_input")
     if request is None:
-        preview = await delegation_scope(backend, product_id, project_id, "security", binding_id=plan["binding_id"])
+        from src.auth import l5_continuum_scope as continuum
+
+        verification = ((workflow.get("initial") or {}).get(continuum.CONSENT) or {}).get("selector")
+        preview = await delegation_scope(
+            backend,
+            product_id,
+            project_id,
+            "security",
+            binding_id=plan["binding_id"],
+            **({continuum.CONSENT: verification} if verification is not None else {}),
+        )
         lifetime = min(86400, max(3600, deadline + 300))
+        from src.l5_continuation_context import deadline as continuation_deadline
+
+        expires = datetime.now(UTC) + timedelta(seconds=lifetime)
+        if continuation_deadline() is not None:
+            expires = min(expires, continuation_deadline())
         request = await journal.once(
             "delegation_input",
             {
                 "scope_digest": preview["scope_digest"],
                 "binding_id": plan["binding_id"],
-                "expires_at": (datetime.now(UTC) + timedelta(seconds=lifetime)).isoformat(),
+                "expires_at": expires.isoformat(),
                 "if_match": f'"{preview["scope"]["configuration_hash"]}"',
+                **({continuum.CONSENT: verification} if verification is not None else {}),
             },
         )
     require_consent_window(request, deadline)
     body = GrantRequest.model_validate({k: v for k, v in request.items() if k != "if_match"})
+    from src.l5_continuation_context import fence
+
+    await fence(backend.db)
     result = await authorize(backend, product_id, project_id, "security", body, step_key(plan, "delegation"), request["if_match"])
     await journal.once("delegation", {"delegation_id": result["delegation_id"], "expires_at": result["expires_at"]})
 
@@ -348,6 +440,15 @@ async def start(backend, product_id, project_id, result_id, artifact_id, *, atte
     _, original_run, _ = await selection(store, result_id, artifact_id)
     journal = Journal(backend, result_id, artifact_id, attempt_id=attempt_id)
     workflow = await journal.read()
+    from src.auth import l5_continuum_scope as continuum
+
+    mode = await journal.mode()
+    if mode == continuum.MODE:
+        from src.l5_security_continuum_verification import start as start_detached
+
+        return await start_detached(backend, product_id, project_id, result_id, artifact_id, receipt, original_run, journal, attempt_id=attempt_id)
+    if mode is not None:
+        raise conflict("remediation_rescan_mode_changed", "Unknown verification mode cannot advance source or scans.")
     if workflow.get("run_input"):
         existing = await retained_run(backend, product_id, project_id, plan, workflow["run_input"])
         if existing is not None:
@@ -361,6 +462,9 @@ async def start(backend, product_id, project_id, result_id, artifact_id, *, atte
     await retire_original_consent(backend, product_id, project_id, original_run, journal)
     workflow = await journal.read()
     if "source" not in workflow:
+        from src.l5_continuation_context import fence
+
+        await fence(backend.db)
         await check_idle(backend, product_id, project_id, original_run)
         result = await repin(
             backend.db,
@@ -375,6 +479,9 @@ async def start(backend, product_id, project_id, result_id, artifact_id, *, atte
         await journal.once("source", result)
     workflow = await journal.read()
     if "profile" not in workflow:
+        from src.l5_continuation_context import fence
+
+        await fence(backend.db)
         profile = await update_project(
             product_id,
             project_id,
@@ -408,6 +515,9 @@ async def start(backend, product_id, project_id, result_id, artifact_id, *, atte
     if run is None:
         # Ordinary admission captures the exact files, checks fresh connection,
         # source, grant, native qualification and budget policy, then queues once.
+        from src.l5_continuation_context import fence
+
+        await fence(backend.db)
         run = await backend.submit(product_id, project_id, "security", run_input, plan["idempotency_key"])
     await journal.once("run", {"run_id": run.run_id})
     current = await backend.result_store(product_id, project_id, "security")

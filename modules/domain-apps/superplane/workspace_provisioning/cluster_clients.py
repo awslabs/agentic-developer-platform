@@ -201,7 +201,8 @@ def kubernetes_client(process, outputs, *, name):
 
         @property
         def resources(self):
-            process.verify()
+            # Cached schema lookup has no provider effect. Any discovery or
+            # resource HTTP request still checks current authority in refresh().
             with self._discovery_lock:
                 if self._dynamic is None:
                     # Seed authentication before discovery's first request.

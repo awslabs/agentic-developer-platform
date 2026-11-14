@@ -12,8 +12,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 from jsonschema import Draft202012Validator, FormatChecker
+from referencing import Registry, Resource
+from referencing.jsonschema import DRAFT202012
 
-from catalog import artifacts, compact_mcp_definitions, compact_mcp_schema
+from catalog import OPERATIONS, artifacts, compact_mcp_definitions, compact_mcp_schema, pack_mcp_schema
 
 ROOT = Path(__file__).resolve().parent
 RECORD = {
@@ -57,6 +59,66 @@ def setup_intent(request):
                           "delegation_revision": 3, "authorized_at": "2026-01-01T00:00:00Z"},
         "intent_hash": "3" * 64,
     }
+
+
+MAPS = {'$defs', 'definitions', 'properties', 'patternProperties', 'dependentSchemas'}
+SINGLES = {'additionalProperties', 'unevaluatedProperties', 'propertyNames', 'items',
+           'contains', 'unevaluatedItems', 'contentSchema', 'not', 'if', 'then', 'else'}
+SEQUENCES = {'allOf', 'anyOf', 'oneOf', 'prefixItems'}
+
+
+def expanded_mcp_schema(schema):
+    """Expand actual schema refs with the standards resolver, preserving literals.
+
+    Current canonical contracts are acyclic. Ref-sibling conjunctions are kept
+    explicit so we never silently overwrite a sibling constraint while reviewing.
+    Anchors/definition registries only identify reference targets and are omitted
+    from the expanded comparison. Every reachable and retained definition is
+    separately resolved and expanded to reject dangling references.
+    """
+    resource = Resource.from_contents(schema, default_specification=DRAFT202012)
+    resolver = Registry().with_resource('urn:adp:review:root', resource).resolver('urn:adp:review:root')
+    memo = {}
+    references = set()
+
+    def visit(node, active=frozenset()):
+        if not isinstance(node, dict):
+            return node
+        reference = node.get('$ref')
+        target = None
+        if reference is not None:
+            assert isinstance(reference, str) and reference.startswith('#'), reference
+            references.add(reference)
+            assert reference not in active, ('canonical cycle', reference)
+            if reference not in memo:
+                memo[reference] = visit(resolver.lookup(reference).contents, active | {reference})
+            target = memo[reference]
+        result = {}
+        for keyword, value in node.items():
+            if keyword in {'$ref', '$defs', 'definitions', '$anchor'}:
+                continue
+            if keyword in MAPS:
+                result[keyword] = {name: visit(child, active) for name, child in value.items()}
+            elif keyword in SINGLES:
+                result[keyword] = visit(value, active)
+            elif keyword in SEQUENCES:
+                result[keyword] = [visit(child, active) for child in value]
+            else:
+                # Includes const/enum/default/examples and arbitrary annotations.
+                result[keyword] = value
+        if (result.get("type") == "string" and result.get("enum")
+                and all(isinstance(item, str) for item in result["enum"])):
+            result.pop("type")
+        if reference is None:
+            return result
+        if not result:
+            return target
+        return {'$review_ref_conjunction': [target, result]}
+
+    result = visit(schema)
+    for definition in schema.get('$defs', {}).values():
+        visit(definition)
+    return result, len(references)
 
 
 class ReviewContractChecks(unittest.TestCase):
@@ -122,9 +184,10 @@ class ReviewContractChecks(unittest.TestCase):
             self.assertFalse(validator.is_valid(value))
 
     def test_mcp_compaction_preserves_canonical_contracts_and_all_other_schema_content(self):
-        compact = artifacts()
-        with patch("catalog.compact_mcp_schema", side_effect=lambda value: value):
-            original = artifacts()
+        with patch("catalog.pack_mcp_schema", side_effect=lambda value: value):
+            compact = artifacts()
+            with patch("catalog.compact_mcp_schema", side_effect=lambda value: value):
+                original = artifacts()
         for filename in original:
             if filename != "mcp-tools.json":
                 self.assertEqual(compact[filename], original[filename], filename)
@@ -180,9 +243,10 @@ class ReviewContractChecks(unittest.TestCase):
             self.assertEqual(Draft202012Validator(schema).is_valid(value), Draft202012Validator(compact).is_valid(value))
 
     def test_mcp_definition_aliases_only_rename_references_in_every_advertised_schema(self):
-        compact = artifacts()
-        with patch("catalog.compact_mcp_definitions", side_effect=lambda value: value):
-            original = artifacts()
+        with patch("catalog.pack_mcp_schema", side_effect=lambda value: value):
+            compact = artifacts()
+            with patch("catalog.compact_mcp_definitions", side_effect=lambda value: value):
+                original = artifacts()
         for filename in original:
             if filename != "mcp-tools.json":
                 self.assertEqual(compact[filename], original[filename], filename)
@@ -222,6 +286,130 @@ class ReviewContractChecks(unittest.TestCase):
                 compare({key: value for key, value in before.items() if key != "$defs"},
                         {key: value for key, value in after.items() if key != "$defs"})
                 self.assertEqual(set(references), set(definitions_before))
+
+    def test_mcp_composed_packing_preserves_all_advertised_contracts(self):
+        packed = artifacts()
+        with patch("catalog.pack_mcp_schema", side_effect=lambda value: value):
+            before_packing = artifacts()
+            with patch("catalog.compact_mcp_schema", side_effect=lambda value: value), \
+                    patch("catalog.compact_mcp_definitions", side_effect=lambda value: value):
+                original = artifacts()
+        for filename in original:
+            if filename != "mcp-tools.json":
+                self.assertEqual(packed[filename], original[filename], filename)
+        original_tools = json.loads(original["mcp-tools.json"])
+        before_tools = json.loads(before_packing["mcp-tools.json"])
+        packed_tools = json.loads(packed["mcp-tools.json"])
+        self.assertEqual(len(packed_tools), len(OPERATIONS) - 1)
+        self.assertEqual(len(packed_tools), len(original_tools))
+        for source, before, after in zip(original_tools, before_tools, packed_tools, strict=True):
+            self.assertEqual({k: v for k, v in source.items() if k not in {"inputSchema", "outputSchema"}},
+                             {k: v for k, v in after.items() if k not in {"inputSchema", "outputSchema"}})
+            for direction in ("inputSchema", "outputSchema"):
+                with self.subTest(tool=source["name"], direction=direction):
+                    Draft202012Validator.check_schema(after[direction])
+                    self.assertEqual(json.dumps(expanded_mcp_schema(source[direction])[0], sort_keys=True),
+                                     json.dumps(expanded_mcp_schema(after[direction])[0], sort_keys=True))
+                    # Shipped request parsing directly inspects these nodes.
+                    self.assertEqual({k: v for k, v in before[direction].items() if k != "$defs"},
+                                     {k: v for k, v in after[direction].items() if k != "$defs"})
+                    self.assertEqual(before[direction].get("$defs", {}).keys(), after[direction].get("$defs", {}).keys())
+                    # Original definition roots remain inspectable, including ArtifactRef.properties.
+                    for name, definition in before[direction].get("$defs", {}).items():
+                        self.assertLessEqual(definition.keys(), after[direction]["$defs"][name].keys())
+        self.assertLess(len(json.dumps(packed_tools, separators=(",", ":")).encode()), 512 * 1024)
+
+        # Validate real accepted/rejected request fixtures through each applicable
+        # full MCP envelope, independently of reference expansion comparisons.
+        examples = json.loads(original["examples.json"])
+        by_operation = {t["x-http-operation"]: t for t in packed_tools}
+        checked = 0
+        for name, _method, _suffix, request, *_ in OPERATIONS:
+            if name not in by_operation:
+                continue
+            schema = by_operation[name]["inputSchema"]
+            for example in examples:
+                if example["schema"] != request:
+                    continue
+                payload = {key: '"revision"' if key == "if_match" else "example-value-0001"
+                           for key in schema.get("required", []) if key != "input"}
+                payload["input"] = example["value"]
+                self.assertEqual(Draft202012Validator(schema, format_checker=FormatChecker()).is_valid(payload),
+                                 example["valid"], (name, example))
+                checked += 1
+        self.assertGreaterEqual(checked, 12)
+
+    def test_mcp_packing_preserves_literals_recursive_refs_and_siblings(self):
+        literal = {"$ref": "#a0", "$defs": {"c0": {"const": False}}, "$id": "data", "examples": [True, 0, None]}
+        leaf = {"type": "object", "properties": {"payload": {"const": literal}},
+                "required": ["payload"], "additionalProperties": False,
+                "description": "A repeated complete schema with instance-valued annotations. " * 3,
+                "default": literal, "examples": [literal], "x-metadata": literal}
+        schema = {"type": "object", "properties": {"input": {"$ref": "#/$defs/PublicRoot"}},
+                  "required": ["input"], "additionalProperties": False, "$defs": {
+                      "PublicRoot": {"type": "object", "properties": {**{str(i): leaf for i in range(24)},
+                          "linked": {"$ref": "#/$defs/Node", "required": ["next"]},
+                          "boolean": {"enum": [False, 1, literal]}}, "additionalProperties": False},
+                      "Node": {"type": "object", "properties": {"name": {"type": "string", "minLength": 2},
+                          "next": {"$ref": "#/$defs/Node"}}, "required": ["name"], "additionalProperties": False},
+                      "c0": False}}
+        frozen = json.dumps(schema, sort_keys=True)
+        packed = pack_mcp_schema(schema)
+        self.assertEqual(frozen, json.dumps(schema, sort_keys=True))
+        self.assertEqual(packed["$defs"]["c0"], False)
+        self.assertEqual(schema["properties"], packed["properties"])
+        self.assertLess(len(json.dumps(packed)), len(json.dumps(schema)))
+        Draft202012Validator.check_schema(packed)
+        good = {"input": {"0": {"payload": literal}, "linked": {"name": "root", "next": {"name": "leaf"}}, "boolean": False}}
+        bad_literal = copy.deepcopy(good)
+        bad_literal["input"]["0"]["payload"]["examples"][0] = 1
+        cases = [(good, True), ({"input": {"boolean": 1}}, True), ({"input": {"boolean": True}}, False),
+                 (bad_literal, False), ({"input": {"linked": {"name": "root"}}}, False),
+                 ({"input": {"linked": {"name": "root", "next": {"name": 1}}}}, False),
+                 ({"input": {"0": {"payload": literal, "extra": 1}}}, False), ({}, False)]
+        for instance, expected in cases:
+            self.assertEqual(Draft202012Validator(schema).is_valid(instance), expected)
+            self.assertEqual(Draft202012Validator(packed).is_valid(instance), expected)
+        for value in (True, False):
+            self.assertIs(pack_mcp_schema(value), value)
+        self.assertEqual(pack_mcp_schema(packed), packed)
+
+    def test_mcp_reference_audit_rejects_missing_and_ambiguous_anchors(self):
+        from referencing.exceptions import NoSuchAnchor
+        from validate import walk_mcp_refs
+
+        literal = {"$ref": "#unknown", "$anchor": "same"}
+        valid = {"$ref": "#target", "required": ["nested"], "$defs": {
+            "Public": {"$anchor": "target", "properties": {"literal": {"const": literal}}}}}
+        walk_mcp_refs(valid)
+        # A sibling schema must also be checked, never discarded beside $ref.
+        unknown = {**valid, "properties": {"nested": {"$ref": "#unknown"}}}
+        with self.assertRaises(NoSuchAnchor):
+            walk_mcp_refs(unknown)
+        duplicate = copy.deepcopy(valid)
+        duplicate["$defs"]["Other"] = {"$anchor": "target", "type": "integer"}
+        with self.assertRaisesRegex(AssertionError, "Ambiguous MCP anchor"):
+            walk_mcp_refs(duplicate)
+
+    def test_mcp_packing_leaves_other_reference_scopes_unchanged(self):
+        leaf = {"type": "string", "description": "Repeated schema. " * 20}
+        original = {"$ref": "#/$defs/PublicRoot", "$defs": {
+            "PublicRoot": {"properties": {str(i): leaf for i in range(24)}}}}
+        fences = [{"$id": "https://example.org/schema"}, {"$anchor": "existing"},
+                  {"$dynamicAnchor": "dynamic"}, {"$dynamicRef": "#dynamic"},
+                  {"$recursiveAnchor": True}, {"$recursiveRef": "#"},
+                  {"$schema": "https://json-schema.org/draft/2019-09/schema"},
+                  {"$vocabulary": {"https://example.org/vocabulary": True}},
+                  {"$defs": {"local": {"type": "string"}}}, {"definitions": {}},
+                  {"dependencies": {"other": {"type": "string"}}}]
+        for reference in ("https://example.org/schema", "./other.json", "#unknown", "#/$defs/missing",
+                          "#/$defs/PublicRoot/properties/0", "#/$defs/name~1with~0tokens", "#"):
+            fences.append({"$ref": reference})
+        for fence in fences:
+            with self.subTest(fence=fence):
+                schema = copy.deepcopy(original)
+                schema["$defs"]["PublicRoot"]["properties"]["0"].update(fence)
+                self.assertEqual(pack_mcp_schema(schema), schema)
 
     def test_continuum_source_mapping_is_explicit_and_backwards_compatible(self):
         result = {"environment_id": "environment-example", "scan_id": "scan-example", "issues": [],

@@ -13772,6 +13772,59 @@
       ]
     },
     {
+      "command": "adp service remediation replan",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "service.mutate",
+      "flags": [
+        "--artifact-id",
+        "--idempotency-key",
+        "--input",
+        "--json",
+        "--poll-seconds",
+        "--product",
+        "--project",
+        "--result-id",
+        "--service",
+        "--wait-seconds"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET",
+          "POST"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/replan",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/status",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/prepare",
+          "/v1/task-artifacts",
+          "/v1/tasks",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/verify",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/rescan-plan",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/rescan-start",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/merge",
+          "/v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/continuum-patches/{artifact_id}/attempts"
+        ],
+        "schema": "Owner-authorized scope amendment JSON naming the expected stopped predecessor, enrolled repository alias, supplemental paths, additional criteria and constraints, and exact rescan exclusions; stable idempotency key required"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Sealed linked scope amendment and ordinary Task progress; original evidence, native recovery, validation, scan allowance and merge gates remain enforced"
+      },
+      "required_capabilities": [
+        "service.mutate"
+      ],
+      "tests": [
+        "tests/cli/test_continuum_attempts.py",
+        "tests/cli/test_continuum_workflow.py",
+        "../L5-services/tests/security/test_remediation_replan.py",
+        "tests/cli/test_command_manifest.py"
+      ]
+    },
+    {
       "command": "adp service remediation context",
       "helper": "adp-service.py",
       "status": "shipped",

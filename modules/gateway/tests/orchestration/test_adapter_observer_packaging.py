@@ -28,6 +28,7 @@ def staged(tmp_path):
         "modules/domain-apps/superplane/installation/evidence/bootstrap-reader-worker-1eb49977.json",
         "modules/domain-apps/superplane/installation/evidence/bootstrap-reader-worker-c8f44a0b.json",
         "modules/domain-apps/superplane/installation/evidence/bootstrap-reader-worker-b00619e2.json",
+        "modules/domain-apps/superplane/installation/evidence/bootstrap-reader-worker-35a86b61.json",
         "modules/gateway/" + str(CHECK),
     ):
         target = repo / relative

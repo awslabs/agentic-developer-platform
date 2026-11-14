@@ -29,8 +29,11 @@ def example(tmp_path):
     now = datetime(2026, 11, 14, 12, tzinfo=UTC)
     def time(seconds):
         return (now + timedelta(seconds=seconds)).isoformat()
-    scope = selected["scope"]
+    target_scope = selected["scope"]
+    scope = {**target_scope, "owner_id": "owner-a", "visibility": "product_team", "relationship_revision": "1"}
+    selected["scope"] = manifest["scope"] = scope
     selected.update(action=ACTION, admitted_at=time(-200), deadline_at=time(40),
+                    configuration_revision=2, configuration_hash="f" * 64,
                     capture_limits={"max_bytes": 1024 * 1024, "max_files": 10}, exclusions=[],
                     provider_identity={"account_id": "123456789012", "role_arn": "arn:aws:iam::123456789012:role/provider",
                                        "region": "us-east-1"})
@@ -146,21 +149,30 @@ def example(tmp_path):
         async def checkpoint(self, name, authority):
             return deepcopy(checkpoints[name])
 
-    return SimpleNamespace(scope=scope, operation=operation, report=report, native=native, checkpoints=checkpoints,
+    configuration = {"scope": deepcopy(scope), "revision": 2, "hash": "f" * 64}
+    return SimpleNamespace(scope=target_scope, authority_scope=scope, configuration=configuration,
+                           operation=operation, report=report, native=native, checkpoints=checkpoints,
                            refresh=refresh, objects=objects, evidence=Evidence(), now=now)
 
 
-async def read(example, respond=None):
+async def read(example, respond=None, configuration_respond=None):
     calls = []
+    configuration_calls = []
 
     def request(value):
-        assert value.method == "GET" and value.url.path.endswith("/operator-qualification/operation-a")
+        assert value.method == "GET"
+        if value.url.path.endswith("/configuration"):
+            configuration_calls.append(value)
+            return (configuration_respond(len(configuration_calls)) if configuration_respond
+                    else httpx.Response(200, json=example.configuration))
+        assert value.url.path.endswith("/operator-qualification/operation-a")
         calls.append(value)
         return respond(len(calls)) if respond else httpx.Response(200, json=example.operation)
 
     async with httpx.AsyncClient(base_url="https://gateway.invalid", transport=httpx.MockTransport(request)) as client:
         result = await CandidateProposalReader(client, example.evidence, example.scope, "operation-a", clock=lambda: example.now).read()
     assert len(calls) >= 2
+    assert len(configuration_calls) >= 2
     return result
 
 
@@ -172,7 +184,51 @@ async def test_original_candidate_produces_only_an_inert_proposal(example):
     assert value["catalog_record_proposal"]["transform_qualification"]["resume"]["status"] == "supported"
     assert value["evidence"]["capabilities"]["minutes_used"] == 0.4
     assert len(value["evidence"]["checks"]) == 2
+    assert value["scope"] == value["catalog_record_proposal"]["scope"] == example.scope
+    assert value["evidence"]["configuration"] == example.configuration
     assert digest(value["evidence"]) == value["evidence_sha256"]
+
+
+@pytest.mark.parametrize("field", ["tenant_id", "product_id", "project_id", "owner_id", "visibility", "relationship_revision", "unexpected"])
+async def test_full_original_authority_must_equal_current_configuration(example, field):
+    example.configuration["scope"][field] = "different"
+    with pytest.raises(ValueError, match="original candidate configuration differs"):
+        await read(example)
+
+
+@pytest.mark.parametrize("field", ["owner_id", "visibility", "relationship_revision"])
+async def test_incomplete_authority_is_not_accepted_as_an_identity_only_scope(example, field):
+    del example.configuration["scope"][field]
+    del example.operation["selection"]["scope"][field]
+    with pytest.raises(ValueError, match="original candidate configuration differs"):
+        await read(example)
+
+
+@pytest.mark.parametrize("field,value", [("revision", 3), ("hash", "e" * 64)])
+async def test_original_configuration_revision_and_hash_remain_required(example, field, value):
+    example.configuration[field] = value
+    with pytest.raises(ValueError, match="original candidate configuration differs"):
+        await read(example)
+
+
+@pytest.mark.parametrize("field", ["owner_id", "visibility", "relationship_revision"])
+async def test_live_authority_change_during_review_cannot_publish_a_proposal(example, field):
+    changed = deepcopy(example.configuration)
+    changed["scope"][field] = "different"
+
+    def respond(count):
+        return httpx.Response(200, json=example.configuration if count == 1 else changed)
+
+    with pytest.raises(ValueError, match="original candidate configuration differs"):
+        await read(example, configuration_respond=respond)
+
+
+async def test_configuration_read_access_must_survive_the_review(example):
+    def respond(count):
+        return httpx.Response(200, json=example.configuration) if count == 1 else httpx.Response(403)
+
+    with pytest.raises(httpx.HTTPStatusError):
+        await read(example, configuration_respond=respond)
 
 
 async def test_generated_candidate_job_runs_and_retains_exercise_through_real_pod_reader(example, tmp_path, monkeypatch, capsys):
@@ -256,7 +312,7 @@ async def test_generated_candidate_job_runs_and_retains_exercise_through_real_po
             assert contents == example.objects["patch"]
             return {**saved["original_patch"], "tenant_id": tenant_id, "project_id": project_id, "media_type": media_type}
 
-    authority = TransformWorkAuthority(scope=example.scope, source_request={"operation_id": "operation-a",
+    authority = TransformWorkAuthority(scope=example.authority_scope, source_request={"operation_id": "operation-a",
         "attempt_id": "original-work", "lease_owner": "owner", "lease_fence": 1, "delegation_id": "grant"},
         capture_limits={}, credentials=None, identity=None, expires_at=example.now + timedelta(minutes=5),
         clock=lambda: example.now, provider_deadline_seconds=240)
@@ -360,6 +416,76 @@ def script():
     finally:
         sys.path.pop(0)
     return module
+
+
+@pytest.mark.parametrize("different", [None, "tenant_id", "product_id", "project_id", "extra_field"])
+async def test_installed_candidate_keeps_exact_target_separate_from_product_authority(example, monkeypatch, different):
+    module = script()
+    selected = deepcopy(example.operation["selection"])
+    pins = selected["pins"]
+    isolation = {"node_name": pins["node_name"], "node_uid": pins["node_uid"],
+                 "probes": [{"kind": "provider"}, {"kind": "check"}]}
+    pins["isolation_sha256"] = digest(isolation)
+    candidate = {"schema": "transform-operator-candidate/v1", "native_qualified": False,
+                 "scope": deepcopy(example.scope), "pins": pins, "isolation": isolation,
+                 "expires_at": (example.now + timedelta(hours=1)).isoformat(),
+                 "transform_test_policy": selected["transform_test_policy"]}
+    if different:
+        candidate["scope"][different] = "foreign"
+    expected = {"account_id": "123456789012", "region": "us-east-1", "worker_name": "worker-a",
+                "worker_arn": "arn:aws:lambda:us-east-1:123456789012:function:worker-a",
+                "worker_code_sha256": "worker-code", "worker_revision": "worker-revision",
+                "worker_role_arn": "arn:aws:iam::123456789012:role/worker-a",
+                "cluster_arn": "arn:aws:eks:us-east-1:123456789012:cluster/example"}
+    environment = {"L5_WORKER_FACTORY": "l5_services.runtime_transform:factory", "L5_SERVICE_ID": "transform",
+                   "L5_TRANSFORM_ARTIFACT_BUCKET": "private", "L5_TRANSFORM_CLUSTER_NAME": "example",
+                   "L5_TRANSFORM_CLUSTER_ENDPOINT": "https://example.test", "L5_TRANSFORM_CLUSTER_CA": "certificate",
+                   "L5_TRANSFORM_CHECK_NAMESPACE": "checks", "L5_TRANSFORM_PROVIDER_NAMESPACE": "provider",
+                   **{"L5_TRANSFORM_" + field.upper(): pins[field]
+                      for field in ("provider_image", "check_image", "node_name", "node_uid")}}
+    current = {"FunctionArn": expected["worker_arn"], "CodeSha256": expected["worker_code_sha256"],
+               "RevisionId": expected["worker_revision"], "Role": expected["worker_role_arn"],
+               "State": "Active", "LastUpdateStatus": "Successful", "Runtime": "python3.12",
+               "Handler": "l5_services.workers.execution.lambda_handler", "Environment": {"Variables": environment}}
+    cluster = {"arn": expected["cluster_arn"], "status": "ACTIVE", "endpoint": "https://example.test",
+               "certificateAuthority": {"data": "certificate"}}
+    clients = {"s3": SimpleNamespace(), "sts": SimpleNamespace(get_caller_identity=lambda: {"Account": expected["account_id"]}),
+               "lambda": SimpleNamespace(get_function_configuration=lambda **kwargs: current),
+               "eks": SimpleNamespace(describe_cluster=lambda **kwargs: {"cluster": cluster})}
+    node = {"metadata": {"name": pins["node_name"], "uid": pins["node_uid"],
+                         "labels": {"adp.dev/transform-isolation": "v1"}}, "spec": {},
+            "status": {"conditions": [{"type": "Ready", "status": "True"}]}}
+    policy = {"metadata": {"uid": "policy-a"},
+              "spec": {"podSelector": {}, "policyTypes": ["Ingress", "Egress"]}}
+    reads, probes = [], []
+
+    class API:
+        def __init__(self, **kwargs):
+            self.client = SimpleNamespace(close=lambda: None)
+
+        def request(self, method, path, **kwargs):
+            assert method == "GET"
+            reads.append(path)
+            return node if path.startswith("/api/v1/nodes/") else policy
+
+    async def exact(reference, **kwargs):
+        return json.dumps(candidate if reference == "candidate-ref" else {}).encode()
+
+    monkeypatch.setattr(module, "TransformKubernetesAPI", API)
+    monkeypatch.setattr(module, "verify_isolation", lambda probe, *args: probes.append(probe["kind"]))
+    evidence = module.CandidateEvidence({"artifact_bucket": "private", "scope": example.scope, "installed": expected,
+        "candidate_reference": "candidate-ref", "isolation_outputs": {"provider": "provider-ref", "check": "check-ref"}},
+        SimpleNamespace(client=lambda name, **kwargs: clients[name]), clock=lambda: example.now)
+    monkeypatch.setattr(evidence, "exact", exact)
+    if different:
+        with pytest.raises(ValueError, match="protected candidate differs"):
+            await evidence.installed(selected=selected)
+        assert reads == probes == []
+    else:
+        installed = await evidence.installed(selected=selected)
+        assert installed["candidate"] == candidate
+        assert installed["candidate"]["scope"] == example.scope != selected["scope"]
+        assert len(reads) == 2 and probes == ["provider", "check"]
 
 
 @pytest.mark.parametrize("fault", [None, "version", "hash", "oversize", "null"])

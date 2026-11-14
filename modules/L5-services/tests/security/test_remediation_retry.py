@@ -399,11 +399,19 @@ async def test_retry_http_scope_and_attempt_selectors_use_same_owned_root(store)
         assert invalid.status_code == 404
 
 
+@pytest.mark.parametrize("replan", [False, True])
 @pytest.mark.parametrize("same_key", [False, True])
 async def test_postgres_concurrent_retries_create_one_child_and_migration_preserves_receipts(
-    store, pg_url, same_key
+    store, pg_url, same_key, replan
 ):  # noqa: F811
     _, saved = await failed(store)
+    body = BODY
+    operation = attempts.retry
+    if replan:
+        body = {**BODY, "repository_alias": "expanded", "supplemental_paths": ["modules/receiver.py"],
+                "additional_acceptance_criteria": [], "additional_review_constraints": [], "rescan_exclusions": []}
+        operation = attempts.replan
+        store.security_remediation_replan_policy = AsyncMock(return_value={"repository_binding_sha256": "a" * 64})
     engine = create_engine(pg_url)
     root_table = remediation.SecurityRemediation.__table__
     try:
@@ -445,7 +453,7 @@ async def test_postgres_concurrent_retries_create_one_child_and_migration_preser
         async def submit(key):
             async with sessions() as session:
                 concurrent = SimpleNamespace(**{**vars(store), "session": session})
-                return await attempts.retry(concurrent, "original", "patch", BODY, key)
+                return await operation(concurrent, "original", "patch", body, key)
 
         try:
             results = await asyncio.gather(

@@ -229,6 +229,8 @@ def retry_material(receipt):
             "Report incompatible proposals instead of weakening validation or dropping findings. Do not merge from this Task or claim vulnerability "
             "resolution before the separately authorized optional Continuum rescan."
         )
+        from l5_services.continuum_replan import instructions
+        instructions(request)
         return request, patches, context
     except (KeyError, ValueError, TypeError):
         raise conflict("remediation_original_evidence_unconfirmed") from None
@@ -245,7 +247,9 @@ async def prepare_successor(store, result_id, artifact_id, body, attempt_id):
         attempt_id=attempt_id,
         write=True,
     )
-    request, patches, context = retry_material(root.receipt)
+    from l5_services.continuum_replan import coverage
+    coverage(run, row.receipt)
+    request, patches, context = retry_material(row.receipt)
     frozen = {
         "repository_alias": request["inputs"]["repository_binding"],
         "acceptance_criteria": request["acceptance_criteria"],
@@ -293,12 +297,15 @@ async def prepare_successor(store, result_id, artifact_id, body, attempt_id):
 
 
 async def retry(
-    store, result_id, artifact_id, body, idempotency_key, *, _reconciled=False
+    store, result_id, artifact_id, body, idempotency_key, *, _reconciled=False, _replan=False
 ):
     from l5_services.security_remediation import public_receipt, selection
 
+    if _replan:
+        from l5_services.continuum_replan import validate
+        validate(body)
     if (
-        set(body) != {"expected_predecessor_task_id", "reason"}
+        (not _replan and set(body) != {"expected_predecessor_task_id", "reason"})
         or not isinstance(body["expected_predecessor_task_id"], str)
         or not re.fullmatch(
             r"tsk_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
@@ -332,7 +339,7 @@ async def retry(
     validate_chain(root, rows, store.actor_id)
     for row in rows:
         if row.idempotency_key == idempotency_key:
-            if row.request_digest != digest(body):
+            if row.request_digest != digest(body) or (row.receipt.get("attempt_kind") == "replan") != _replan:
                 raise conflict("idempotency_conflict")
             return public_receipt(row.receipt)
     predecessor = rows[-1] if rows else root
@@ -347,9 +354,16 @@ async def retry(
         raise conflict(
             (proof.get("blocker") or {}).get("code", "task_recovery_unconfirmed")
         )
-    request, patches, context = retry_material(root.receipt)
+    from l5_services.continuum_replan import coverage
+    coverage(run, predecessor.receipt)
+    request, patches, context = retry_material(predecessor.receipt)
+    if _replan:
+        from l5_services.continuum_replan import amend, instructions
+        request, _ = await amend(store, run, root, predecessor, request, body)
+        if not predecessor.receipt.get("scope_amendment_sha256"):
+            instructions(request)
     request, documents, parts, raw, request_hash = board_plan(request, patches, context)
-    if not documents:
+    if not documents or len(encoded(request)) > 30000:
         raise conflict("remediation_delivery_limit_exceeded")
     attempt_id = str(uuid4())
     number = len(rows) + 2
@@ -369,12 +383,16 @@ async def retry(
             "parts": parts,
             "content_type": "application/json",
         },
-        "auto_rescan": root.receipt.get("auto_rescan", False),
-        "delivery_mode": root.receipt.get("delivery_mode", "pull_request"),
+        "auto_rescan": predecessor.receipt.get("auto_rescan", False),
+        "delivery_mode": predecessor.receipt.get("delivery_mode", "pull_request"),
         "attempt_id": attempt_id,
         "attempt_number": number,
         "predecessor_task_id": body["expected_predecessor_task_id"],
     }
+    amendment = request["inputs"]["continuum_remediation"].get("scope_amendment")
+    if amendment:
+        receipt["scope_amendment_sha256"] = digest(amendment)
+    receipt["attempt_kind"] = "replan" if _replan else "retry"
     store.session.add(
         SecurityRemediationAttempt(
             tenant_id=key[0],
@@ -405,9 +423,13 @@ async def retry(
         if _reconciled:
             raise conflict("remediation_attempt_conflict") from None
         return await retry(
-            store, result_id, artifact_id, body, idempotency_key, _reconciled=True
+            store, result_id, artifact_id, body, idempotency_key, _reconciled=True, _replan=_replan
         )
     return public_receipt(receipt)
+
+
+async def replan(store, result_id, artifact_id, body, idempotency_key):
+    return await retry(store, result_id, artifact_id, body, idempotency_key, _replan=True)
 
 
 async def history(store, result_id, artifact_id):

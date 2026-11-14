@@ -753,7 +753,19 @@ export const compareWellArchitectedResults = (productId: string, projectId: stri
 export const getWellArchitectedPublicationStatus = (productId: string, projectId: string, resultId: string) =>
   apiClient.get<WellArchitectedPublicationStatus>(`${wellArchitectedPath(productId, projectId)}/results/${encodeURIComponent(resultId)}/publication-status`);
 
+export interface SecurityRemediationContinuation {
+  schema: 'continuum-continuation/v1';
+  mode: 'server';
+  operation_id: string;
+  state: 'queued' | 'running' | 'waiting' | 'blocked' | 'unknown' | 'complete';
+  stage: 'waiting_task' | 'waiting_validation' | 'waiting_scan' | 'waiting_merge' | 'complete';
+  reason_code: string | null;
+  updated_at: string;
+  expires_at: string;
+  retry_at: string | null;
+}
 export interface SecurityRemediationReceipt {
+  continuation?: SecurityRemediationContinuation;
   attempt_id?: string | null;
   attempt_number?: number;
   predecessor_task_id?: string | null;

@@ -1,4 +1,4 @@
-name: Product Context Evaluation (Exact Source Dispatch)
+name: Product Context Evaluation (Exact Source Retry)
 
 on:
   workflow_dispatch:
@@ -38,7 +38,7 @@ jobs:
           ref: ${{ github.workflow_sha }}
           persist-credentials: false
           fetch-depth: 0
-      - name: Dispatch once per reviewed wave/source while preserving failed attempts
+      - name: Retry only the original exact-source push run
         run: |
           python3 modules/agent-context/scripts/product-context-ci.py dispatch \
             --source . --directory "$RUNNER_TEMP/product-context-dispatch"

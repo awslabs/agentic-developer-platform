@@ -1,6 +1,7 @@
 """Responses preserves Task receipts/authority and uses gateway-owned routing."""
 
 # ruff: noqa: F811
+import importlib
 import json
 from decimal import Decimal
 from types import SimpleNamespace
@@ -127,6 +128,10 @@ def responses_fixture(model, monkeypatch):
         deadlineMs=int(datetime.fromisoformat(grant["limits"]["deadline_at"].replace("Z", "+00:00")).timestamp() * 1000),
     )
     _make_model_fixture(model, "agent-task-gpt-fixture", binding, harness)
+    # The harness captures this registry function on import. Load its normal
+    # binding before replacing the model-service lookup, or a later Task test
+    # can retain this fixture's persona-only lambda after monkeypatch teardown.
+    importlib.import_module("src.agentauth.task_harness")
     monkeypatch.setattr(
         "src.admin.persona_models.catalogue.persona_compatibility_class", lambda persona: "codex-sdk" if persona == "agent-task-gpt-fixture" else None
     )

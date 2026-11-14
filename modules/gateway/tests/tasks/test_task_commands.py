@@ -342,7 +342,7 @@ def test_unconfirmed_tool_receipt_prevents_completion(store, status):
         service.finalize(identity, final_body(identity))
 
 
-@pytest.mark.parametrize("persona", ["agent-task-claude-developer", "agent-task-codex-developer"])
+@pytest.mark.parametrize("persona", ["agent-task-claude-developer", "agent-task-codex-developer", "agent-task-gpt-developer"])
 def test_coding_runtime_refuses_input_without_creating_command_but_allows_cancel(store, persona):
     from src.tasks.records import task_authority_partition, task_policy_sort_key
 
@@ -355,9 +355,15 @@ def test_coding_runtime_refuses_input_without_creating_command_but_allows_cancel
     )
     store.accept(req)
     service = TaskCommands(store)
-    with pytest.raises(errors.TaskApiError, match="does not support follow-up input"):
+    before = service.snapshot(req.task_id)
+    before_events = store.read_events(task_id=req.task_id)
+    with pytest.raises(errors.TaskApiError, match="does not support follow-up input") as rejected:
         admit(service, req)
+    if persona == "agent-task-gpt-developer":
+        assert "renewed acceptance checks" in str(rejected.value)
     assert service.commands(req.task_id) == []
+    assert service.snapshot(req.task_id) == before
+    assert store.read_events(task_id=req.task_id) == before_events
     command_id = str(uuid.uuid4())
     result = admit(service, req, kind="cancel", command_id=command_id)
     assert admit(service, req, kind="cancel", command_id=command_id) == result
