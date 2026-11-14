@@ -6,7 +6,9 @@ import importlib.util
 import json
 import stat
 import subprocess
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -742,6 +744,143 @@ def test_resume_keeps_consumers_paused_if_factory_owns_another_service(monkeypat
     assert result == 1 and receipt["result"] == "failed"
     assert fake.mapping == "Disabled" and fake.rule == "DISABLED"
     assert not any(call[:2] == ("events", "enable-rule") for call in fake.calls)
+
+
+def installed_runtime_probes(fake, monkeypatch):
+    """Use the installed entrypoint contract, with no database or provider methods."""
+    from l5_services.workers import devops_events, devops_readback, execution, recovery
+
+    handlers = {"worker": execution, "repair": recovery,
+                "native": devops_events, "readback": devops_readback}
+
+    def aws(*args):
+        if (args[:2] == ("lambda", "invoke")
+                and json.loads(args[args.index("--payload") + 1]) == {"l5_runtime_probe": 1}):
+            fake.calls.append(args)
+            function = args[args.index("--function-name") + 1]
+            handler = handlers[function.rsplit("-", 1)[-1]]
+            with monkeypatch.context() as environment:
+                field = "L5_CONSUMER_QUALIFICATION_CASES"
+                if field in fake.extra_environment:
+                    environment.setenv(field, fake.extra_environment[field])
+                else:
+                    environment.delenv(field, raising=False)
+                result = handler.lambda_handler(
+                    {"l5_runtime_probe": 1}, None,
+                    service=SimpleNamespace(service_id=fake.probe_service),
+                )
+            Path(args[-1]).write_text(json.dumps(result))
+            return {"StatusCode": 200}
+        return fake(*args)
+
+    return aws
+
+
+@pytest.mark.parametrize("service", ["security", "devops", "transform", "well_architected", "finops"])
+@pytest.mark.parametrize("qualification", [None, "", "[]", '[{"contribution_id":"retained"}]'])
+def test_resume_accepts_exact_installed_worker_and_repair_probe_contracts(
+    monkeypatch, tmp_path, service, qualification,
+):
+    # The deployment process's environment must not select installed capabilities.
+    monkeypatch.setenv("L5_CONSUMER_QUALIFICATION_CASES", "unrelated-runner-configuration")
+    fake = FakeAWS(service)
+    if qualification is not None:
+        fake.extra_environment["L5_CONSUMER_QUALIFICATION_CASES"] = qualification
+    assert invoke(fake, monkeypatch, tmp_path, "rollout", service=service)[0] == 0
+    aws = installed_runtime_probes(fake, monkeypatch)
+    result, receipt = invoke(aws, monkeypatch, tmp_path, "resume", service=service)
+    assert result == 0 and receipt["result"] == "passed"
+    assert set(receipt["database_readiness"]) == set(fake.code)
+    assert fake.mapping == "Enabled" and fake.rule == "ENABLED"
+
+
+@pytest.mark.parametrize("function,qualification,result", [
+    ("worker", "[]", {"service_id": "devops", "consumer_fixture_protocol": "l5-consumer-fixture-v1"}),
+    ("native", "[]", {"service_id": "devops", "consumer_fixture_protocol": "l5-consumer-fixture-v1"}),
+    ("readback", "[]", {"service_id": "devops", "consumer_fixture_protocol": "l5-consumer-fixture-v1"}),
+    ("repair", None, {"service_id": "devops", "consumer_fixture_protocol": "l5-consumer-fixture-v1"}),
+    ("repair", "", {"service_id": "devops", "consumer_fixture_protocol": "l5-consumer-fixture-v1"}),
+    ("repair", "[]", {"service_id": "devops"}),
+    ("repair", "[]", {"service_id": "devops", "consumer_fixture_protocol": "l5-consumer-fixture-v2"}),
+    ("repair", "[]", {"service_id": "devops", "consumer_fixture_protocol": True}),
+    ("repair", "[]", {"service_id": "security", "consumer_fixture_protocol": "l5-consumer-fixture-v1"}),
+    ("repair", "[]", {"service_id": "devops", "consumer_fixture_protocol": "l5-consumer-fixture-v1",
+                       "unexpected": "private-response-marker"}),
+    ("worker", None, {"service_id": "devops", "unexpected": "private-response-marker"}),
+    ("repair", "[]", []),
+    ("repair", "[]", "malformed-private-response-marker"),
+])
+def test_runtime_probe_contract_mismatch_keeps_every_consumer_paused(
+    monkeypatch, tmp_path, capsys, function, qualification, result,
+):
+    fake = FakeAWS("devops")
+    if qualification is not None:
+        fake.extra_environment["L5_CONSUMER_QUALIFICATION_CASES"] = qualification
+    assert invoke(fake, monkeypatch, tmp_path, "rollout", service="devops")[0] == 0
+    actual = installed_runtime_probes(fake, monkeypatch)
+    fake.calls.clear()
+
+    def aws(*args):
+        invoked = actual(*args)
+        if (args[:2] == ("lambda", "invoke")
+                and args[args.index("--function-name") + 1] == fake.prefix + "-" + function
+                and json.loads(args[args.index("--payload") + 1]) == {"l5_runtime_probe": 1}):
+            Path(args[-1]).write_text(result if isinstance(result, str) else json.dumps(result))
+        return invoked
+
+    code, receipt = invoke(aws, monkeypatch, tmp_path, "resume", service="devops")
+    assert code == 1 and receipt["failure_stage"] == "runtime_factory"
+    assert fake.mapping == "Disabled" and fake.rule == "DISABLED"
+    assert set(fake.event_rules.values()) == {"DISABLED"}
+    assert "database_readiness" not in receipt
+    assert "private-response-marker" not in json.dumps(receipt) + capsys.readouterr().err
+    assert not any(call[:2] == ("events", "enable-rule")
+                   or (call[:2] == ("lambda", "update-event-source-mapping") and "--enabled" in call)
+                   for call in fake.calls)
+
+
+def test_missing_repair_probe_body_cannot_reuse_worker_success(monkeypatch, tmp_path):
+    fake = FakeAWS()
+    assert invoke(fake, monkeypatch, tmp_path, "rollout")[0] == 0
+    fake.calls.clear()
+
+    def aws(*args):
+        if (args[:2] == ("lambda", "invoke")
+                and args[args.index("--function-name") + 1] == fake.prefix + "-repair"
+                and json.loads(args[args.index("--payload") + 1]) == {"l5_runtime_probe": 1}):
+            fake.calls.append(args)
+            return {"StatusCode": 200}
+        return fake(*args)
+
+    code, receipt = invoke(aws, monkeypatch, tmp_path, "resume")
+    assert code == 1 and receipt["failure_stage"] == "runtime_factory"
+    assert fake.mapping == "Disabled" and fake.rule == "DISABLED"
+    assert "database_readiness" not in receipt
+    assert not any(call[:2] == ("events", "enable-rule") for call in fake.calls)
+
+
+def test_runtime_probe_validation_needs_only_the_standard_library():
+    program = f"""
+import importlib.util, json
+from pathlib import Path
+spec = importlib.util.spec_from_file_location('lifecycle', {str(MODULE / 'scripts/worker-lifecycle.py')!r})
+lifecycle = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(lifecycle)
+def aws(*args):
+    if args[:2] == ('lambda', 'get-function-configuration'):
+        assert args[args.index('--function-name') + 1] == 'repair'
+        return {{'Environment': {{'Variables': {{'L5_CONSUMER_QUALIFICATION_CASES': '[]'}}}}}}
+    result = {{'service_id': 'security'}}
+    if args[args.index('--function-name') + 1] == 'repair':
+        result['consumer_fixture_protocol'] = 'l5-consumer-fixture-v1'
+    Path(args[-1]).write_text(json.dumps(result))
+    return {{'StatusCode': 200}}
+lifecycle.aws = aws
+lifecycle.verify_runtime('worker', 'repair', 'security')
+"""
+    result = subprocess.run([sys.executable, "-S", "-"], input=program,
+                            text=True, capture_output=True)
+    assert result.returncode == 0, result.stderr
 
 
 @pytest.mark.parametrize("service", ["security", "devops", "transform", "well_architected", "finops"])
