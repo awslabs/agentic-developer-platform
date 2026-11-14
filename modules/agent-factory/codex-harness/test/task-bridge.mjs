@@ -87,6 +87,75 @@ test('Malformed and overlapping steering cannot mutate admitted turn or evidence
   assert.equal(bridge.nextTurn, turn_id);
 });
 
+for (const chunked of [false, true]) test(`Task follow-up text reaches ongoing model continuations, chunked=${chunked}`, async () => {
+  const task_id = `tsk_${randomUUID()}`;
+  const sent = [];
+  const bridge = new HostBridge({ task_id, ...(chunked ? { harness: { model_input_transport:
+    { version: 1, max_request_bytes: 1048576, chunk_bytes: 32768 } } } : {}) }, value => sent.push(value), { allowSteering: true });
+  const request = { input: [{ type: 'message', role: 'user', content: 'Original requirement' }], reasoning: { effort: 'medium' }, max_output_tokens: 64 };
+  const original = structuredClone(request);
+  const first = bridge.responses(request);
+  await new Promise(resolve => setImmediate(resolve));
+  const initial = sent.at(-1);
+  const followup = { task_id, type: 'turn', turn_id: randomUUID(), messages: [{ command_id: randomUUID(), text: 'Preserve the partial evidence and report any unresolved finding.' }] };
+  bridge.receive(followup);
+  bridge.receive({ task_id, type: 'model.result', turn_id: initial.turn_id, operation_status: 'confirmed', responses_response: { status: 'completed' } });
+  await first;
+  for (let continuation = 0; continuation < 2; continuation++) {
+    sent.length = 0;
+    const pending = bridge.responses(request);
+    await new Promise(resolve => setImmediate(resolve));
+    const frame = sent.at(-1);
+    const body = chunked ? JSON.parse(Buffer.concat(sent.filter(item => item.type === 'model.input.chunk')
+      .map(item => Buffer.from(item.data_base64, 'base64'))).toString()) : frame.responses_request;
+    if (continuation === 0) assert.equal(frame.turn_id, followup.turn_id);
+    assert.match(JSON.stringify(body), /Preserve the partial evidence and report any unresolved finding/);
+    assert.match(JSON.stringify(body), new RegExp('follow_up_input\\.' + followup.messages[0].command_id));
+    assert.deepEqual(request, original, 'caller-owned SDK history must remain immutable');
+    bridge.receive({ task_id, type: 'model.result', turn_id: frame.turn_id, operation_status: 'confirmed', responses_response: { status: 'completed' } });
+    await pending;
+  }
+  assert.deepEqual(bridge.takeSteering(), [{ turn_id: followup.turn_id, text: followup.messages[0].text }]);
+  assert.equal(bridge.takeSteering().length, 0);
+});
+
+for (const limit of [64, 256]) test(`Task follow-up preserves the ${limit}-item history bound`, async () => {
+  const task_id = `tsk_${randomUUID()}`;
+  const sent = [];
+  const bridge = new HostBridge({ task_id, ...(limit === 256 ? { harness: { model_input_transport:
+    { version: 1, max_request_bytes: 1048576, chunk_bytes: 32768 } } } : {}) }, value => sent.push(value), { allowSteering: true });
+  const turn_id = randomUUID();
+  bridge.receive({ task_id, type: 'turn', turn_id, messages: [{ command_id: randomUUID(), text: 'Keep every prior result.' }] });
+  const input = Array.from({ length: limit }, () => ({ role: 'user', content: 'Prior evidence' }));
+  await assert.rejects(bridge.responses({ input }), /history plus follow-up exceeds item bound/);
+  assert.equal(sent.length, 0, 'overflow must not stage or consume a model operation');
+  assert.equal(bridge.nextTurn, turn_id);
+  assert.equal(input.length, limit);
+});
+
+test('Task maximum input batch retains each message within existing text-part bounds', async () => {
+  const task_id = `tsk_${randomUUID()}`;
+  const sent = [];
+  const bridge = new HostBridge({ task_id, harness: { model_input_transport:
+    { version: 1, max_request_bytes: 1048576, chunk_bytes: 32768 } } }, value => sent.push(value), { allowSteering: true });
+  const messages = Array.from({ length: 10 }, (_, n) => ({ command_id: randomUUID(), text: (n % 2 ? '😀' : '\u0001').repeat(4000) }));
+  const turn_id = randomUUID();
+  bridge.receive({ task_id, type: 'turn', turn_id, messages });
+  const pending = bridge.responses({ input: 'Original task', reasoning: { effort: 'medium' }, max_output_tokens: 64 });
+  await new Promise(resolve => setImmediate(resolve));
+  const request = JSON.parse(Buffer.concat(sent.filter(value => value.type === 'model.input.chunk')
+    .map(value => Buffer.from(value.data_base64, 'base64'))).toString());
+  const parts = request.input.at(-1).content;
+  assert.equal(parts.length, messages.length);
+  for (const [n, part] of parts.entries()) {
+    assert.ok(part.text.length <= 32000);
+    assert.deepEqual(JSON.parse(part.text), { amendment: { turn_id, text: messages[n].text },
+      evidence_refs: [{ ref: 'follow_up_input.' + messages[n].command_id, source: 'follow_up_input' }] });
+  }
+  bridge.receive({ task_id, type: 'model.result', turn_id, operation_status: 'confirmed', responses_response: { status: 'completed' } });
+  await pending;
+});
+
 
 test('Task tool IPC snapshots model correlation and refuses authority in replies', async () => {
   const task_id = `tsk_${randomUUID()}`;

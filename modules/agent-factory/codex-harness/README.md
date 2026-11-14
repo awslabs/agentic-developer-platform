@@ -106,8 +106,16 @@ model and deadline bindings, checks current authority through correlated control
 receipts, and sends model requests through the durable host bridge. Reports use
 the shared Task schema and must cite host-known evidence identities. One schema
 repair is permitted per amendment cycle within the same global operation budget.
-Amendments restart the SDK with the original task plus committed follow-up input;
-unknown model outcomes terminate without child replay. Finalization and artifact
+For personas that support input, committed amendments reach the next serialized
+model request, including continuations within an SDK tool session. Their text and
+citations remain present until the outer Task loop restarts the SDK with the
+original task and amendments. The host assigns these turns only while the child
+awaits an operation result or explicit clarification; polling during a staged
+request leaves input queued. A mismatched assigned turn remains a protocol error.
+Developer Task input is refused at admission because amended requirements need
+renewed trusted acceptance checks and there is no renewal route. Cancellation
+and read-only progress remain available. Unknown model outcomes terminate
+without child replay. Finalization and artifact
 publication remain worker-owned. Structural citations do not prove semantic truth.
 
 Build the investigator package first, then `npm run build` here. `build.mjs`

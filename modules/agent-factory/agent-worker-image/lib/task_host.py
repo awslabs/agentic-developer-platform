@@ -288,18 +288,18 @@ class TaskHost:
         self._turns[request_id] = response
         return response
 
-    def _deliver_input(self, assignment, attempt: dict, process, control: dict) -> None:
+    def _deliver_input(self, assignment, attempt: dict, process, control: dict) -> bool:
         if (
             not control["pending_input_count"]
             or control["cancel_requested"]
             or self._turn_number == 0
             or self._pending_turn_id is not None
         ):
-            return
+            return False
         turn_id = _request_id()
         response = self._turn(assignment, attempt, turn_id)
         if response is None:
-            return
+            return False
         if not response["messages"]:
             raise TaskProtocolError("follow-up turn contains no committed input")
         _write_frame(
@@ -315,6 +315,7 @@ class TaskHost:
             },
         )
         self._pending_turn_id = turn_id
+        return True
 
     def _model_request(self, assignment, attempt: dict, frame: dict, max_tokens: int, *, input_transport=None) -> dict:
         if self._pending_turn_id is not None and frame["turn_id"] != self._pending_turn_id:
@@ -912,6 +913,7 @@ class TaskHost:
             next_report_retry = 0.0
             deferred_model: dict | None = None
             deferred_tool: dict | None = None
+            awaiting_input = False
 
             from lib.task_model_input import ModelInputTransfer
             input_transfer = ModelInputTransfer(bootstrap.get("harness", {}).get("model_input_transport"))
@@ -949,7 +951,7 @@ class TaskHost:
                 launch_model_call(model_job)
 
             def finish_model(model_result: dict, *, control: dict | None = None) -> None:
-                nonlocal cancel_started, cancel_command_id
+                nonlocal cancel_started, cancel_command_id, awaiting_input
                 # Input arriving during the provider call must reach the
                 # child before it can finish from the returned answer.
                 control = self._control(assignment, attempt, cursor) if control is None else control
@@ -969,7 +971,8 @@ class TaskHost:
                         },
                     )
                     cancel_started = time.monotonic()
-                self._deliver_input(assignment, attempt, process, control)
+                if self._deliver_input(assignment, attempt, process, control):
+                    awaiting_input = False
                 _write_frame(process, model_result)
 
             def deliver_tool(frame: dict) -> None:
@@ -991,8 +994,11 @@ class TaskHost:
                 threading.Thread(target=call_cyber, daemon=True, name="task-cyber-broker").start()
 
             def acknowledge_report(frame: dict, receipt: dict) -> None:
+                nonlocal awaiting_input
                 if frame["type"] == "progress":
                     progress_messages.add(frame["message"])
+                elif frame["type"] == "input.required":
+                    awaiting_input = True
                 # The process protocol permits progress followed by result/exit
                 # without waiting for report.ack. A durable report stays valid
                 # if the child has already closed its input; drain stdout and
@@ -1077,7 +1083,15 @@ class TaskHost:
                     control = self._control(assignment, attempt, cursor)
                     cursor = control["last_receipt_cursor"]
                     next_control = now + _CONTROL_POLL_SECONDS
-                    self._deliver_input(assignment, attempt, process, control)
+                    # Only assign input while the child is known to be waiting
+                    # for us. Otherwise its next request may already be in the
+                    # pipe (including a partially staged v4 input transfer),
+                    # composed before it could observe the assigned turn.
+                    # Pending input is also delivered before every operation
+                    # result in finish_model; autonomous turns leave it queued.
+                    if model_job is not None or cyber_job is not None or awaiting_input:
+                        if self._deliver_input(assignment, attempt, process, control):
+                            awaiting_input = False
                     if control["cancel_requested"] and cancel_started is None:
                         cancel_command_id = control["cancel_command_id"]
                         if not isinstance(cancel_command_id, str):
