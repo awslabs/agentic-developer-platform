@@ -1,6 +1,7 @@
 """A remote commit with a lost response preserves the original optimistic write."""
 
 from copy import deepcopy
+from contextlib import nullcontext
 from types import SimpleNamespace
 
 import pytest
@@ -68,3 +69,39 @@ def test_catalog_revision_changes_refused_before_remote_write():
     with pytest.raises(ValueError, match="original write"):
         journal.write("close", "patch", "/api/v1/catalog/one", {"valid_to": "pinned"}, revision="2")
     assert len(calls) == 1 and calls[0]["headers"]["If-Match"] == "1"
+
+
+def test_recovery_before_catalog_setup_releases_provider_ownership():
+    from tests.e2e.product_onboarding.product_catalog_suite_cleanup import cleanup
+
+    state = State()
+    calls = []
+    provider = SimpleNamespace(state=state, recover=lambda: calls.append("recover") or {"ownership_lock": {"released": True}})
+    receipt = cleanup(SimpleNamespace(provider=provider, state=state, journal=None))
+    assert calls == ["recover"] and receipt["ownership_lock"]["released"]
+
+
+def test_cleanup_replays_owned_write_with_another_creation_pending(monkeypatch):
+    from tests.e2e.product_onboarding import product_catalog_suite as suite_module
+    from tests.e2e.product_onboarding import product_catalog_suite_cleanup as cleanup_module
+
+    state = State()
+    product = {"product_id": "p", "project_id": "j"}
+    state.document = {"catalog_suite": {"cleanup_at": "2026-11-14T12:00:00Z"},
+        "cases": {"owned": {"manifest": product}, "pending": {"manifest": None}},
+        "catalog_writes": {"source": {"profile": "/api/v1/products/p/projects/j", "method": "post",
+            "path": "/api/v1/products/p/projects/j/bindings", "payload": {"native_id": "repo"}, "headers": {}}}}
+    for name in ("restore_scope_owner_role", "restore_catalog_role", "restore_team"):
+        monkeypatch.setattr(cleanup_module, name, lambda _: None)
+    monkeypatch.setattr(suite_module, "catalog_editor", lambda _: nullcontext())
+    calls = []
+
+    def replay(*args, **kwargs):
+        calls.append((args, kwargs))
+        raise ConnectionError("Retry remains unavailable")
+
+    provider = SimpleNamespace(state=state)
+    suite = SimpleNamespace(provider=provider, state=state, journal=SimpleNamespace(write=replay))
+    with pytest.raises(ConnectionError, match="Retry remains unavailable"):
+        cleanup_module.cleanup(suite)
+    assert calls[0][0][0] == "source" and calls[0][1]["profile"] == product

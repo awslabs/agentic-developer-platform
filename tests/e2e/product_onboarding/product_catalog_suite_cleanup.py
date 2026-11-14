@@ -15,6 +15,10 @@ def cleanup(suite):
     from tests.e2e.product_onboarding.product_catalog_suite import catalog_editor, wire
 
     provider, state, journal = suite.provider, suite.state, suite.journal
+    if "catalog_suite" not in state.document:
+        # The recovery marker precedes setup. No catalog mutation can precede
+        # this journal, but the provider may already hold its ownership lock.
+        return provider.recover()
     restore_scope_owner_role(provider)
     restore_catalog_role(provider)
     restore_team(provider)
@@ -31,7 +35,7 @@ def cleanup(suite):
                 profile = None
                 if intent["profile"]:
                     matching = [case["manifest"] for case in state.document["cases"].values()
-                                if case.get("manifest", {}).get("product_id")
+                                if (case.get("manifest") or {}).get("product_id")
                                 and product_path(case["manifest"]) == intent["profile"]]
                     if len(matching) != 1:
                         raise ValueError("Catalog cleanup cannot identify original Product ownership")

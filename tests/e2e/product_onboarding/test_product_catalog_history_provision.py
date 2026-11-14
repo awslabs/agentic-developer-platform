@@ -80,3 +80,10 @@ def test_unowned_product_is_refused_before_any_catalog_write():
     with pytest.raises(ValueError, match="ownership"):
         prepare_history(provider, products, works, actors, **options)
     assert options["journal"].writes == {}
+
+
+def test_pending_unrelated_creation_does_not_replace_owned_product_selection():
+    provider, products, works, actors, options = inputs()
+    provider.state.document["cases"]["pending"] = {"document": None, "manifest": None}
+    result = prepare_history(provider, products, works, actors, **options)
+    assert set(result["expected"]["contributions"]) == {"j0", "j1"}

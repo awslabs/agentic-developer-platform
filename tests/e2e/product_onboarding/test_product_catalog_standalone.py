@@ -148,6 +148,7 @@ def test_workflow_uses_existing_release_lock_and_separate_catalog_artifact():
     job = workflow["jobs"]["regression"]
     assert job["environment"] == "adp-gateway-deploy-dev"
     assert job["concurrency"]["group"] == "cli-live-eval-dev"
+    assert job["env"]["ADP_RUNTIME_PROOF_INVOKE_URL"] == "${{ vars.PRODUCT_PROFILE_RUNTIME_PROOF_URL }}"
     steps = job["steps"]
     assert steps[0]["id"] == "live-browser-policy"
     preflight = next(i for i, step in enumerate(steps) if "product_catalog_standalone preflight" in step.get("run", ""))

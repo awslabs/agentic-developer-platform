@@ -43,6 +43,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       PYTHONPATH: ${{ github.workspace }}/modules/gateway
       PRODUCT_TARGET_REGION: ${{ vars.ADP_DEPLOY_REGION }}
+      ADP_RUNTIME_PROOF_INVOKE_URL: ${{ vars.PRODUCT_PROFILE_RUNTIME_PROOF_URL }}
       GITHUB_REPOSITORY_ID: ${{ github.repository_id }}
       ADP_DEPLOY_ROLE_ARN: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
       ADP_CHECKS_ROLE_ARN: ${{ vars.ADP_CHECKS_ROLE_ARN }}

@@ -20,7 +20,7 @@ def prepare_history(provider, products, works, actors, *, valid_from, switch, re
         raise ValueError("Catalog history needs two owned Product/native work pairs")
     for product, work in zip(products, works):
         matches = [case.get("manifest", {}) for case in state.document["cases"].values()
-                   if case.get("manifest", {}).get("product_id") == product["product_id"]]
+                   if (case.get("manifest") or {}).get("product_id") == product["product_id"]]
         if (len(matches) != 1 or any(matches[0].get(key) != value for key, value in
                 (("project_id", product["project_id"]), ("actor_id", state.binding["actor_id"]),
                  ("tenant_id", state.binding["tenant_id"]), ("run_id", provider.run_id)))
