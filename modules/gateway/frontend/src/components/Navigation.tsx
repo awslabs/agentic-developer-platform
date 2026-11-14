@@ -2,6 +2,7 @@ import { NavLink } from 'react-router-dom';
 import { usePermissions } from '@/hooks/usePermissions';
 import { Permission } from '@/types';
 import { useFeatures } from '@/hooks/useFeatures';
+import { GITLAB_PATH, handleGitlabSsoClick } from '@/services/gitlabSso';
 import { LineIcon } from '@/components/ui/LineIcon';
 
 interface NavItem {
@@ -231,6 +232,26 @@ export function Navigation() {
           <span>{item.label}</span>
         </NavLink>
       ))}
+      {/* External: GitLab SSO (Issue #3775, Wave 2; restored by #9977).
+          `/gitlab/` is a server path with an authenticated handoff, not a client
+          route: /api/auth/gitlab-sso mints an RS256 JWT and 302s to GitLab's JWT
+          callback. A plain <a href> cannot carry the Bearer token (sessionStorage),
+          so the click handler does the fetch and follows the redirect, falling back
+          to plain /gitlab/ navigation on any failure. The handler lives in
+          services/gitlabSso.ts because both navigation surfaces need it (#5123).
+          Feature-gated: fail-closed behind FEATURE_GITLAB_ENABLED (Issue #3773). */}
+      {features.gitlab && (
+        <a
+          href={GITLAB_PATH}
+          onClick={handleGitlabSsoClick}
+          className="blueprint-nav-link flex items-center gap-3 px-3 py-2 rounded-md transition-colors"
+        >
+          <span className="text-xl" aria-hidden="true">
+            🦊
+          </span>
+          <span>GitLab</span>
+        </a>
+      )}
     </nav>
   );
 }

@@ -123,6 +123,7 @@ describe('journey model — Issue #5080', () => {
       ['connections', 'connections'],
       ['credentials', 'credentials'],
       ['agent_models', 'agent-models'],
+      ['gitlab', 'gitlab'],
     ] as const)('drops %s entries when the feature is off', (flag, entryId) => {
       expect(useIds({ [flag]: true })).toContain(entryId);
       expect(useIds({ [flag]: false })).not.toContain(entryId);
@@ -131,7 +132,9 @@ describe('journey model — Issue #5080', () => {
     it('hides deferred destinations from both journeys even when all features are enabled', () => {
       const journeys = buildJourneys(allFeaturesOn(), PLATFORM_ADMIN);
       const paths = [...journeyEntries(journeys.use), ...journeyEntries(journeys.admin)].map((entry) => entry.to);
-      for (const path of ['/chat', '/my-conversations', '/gitlab-launch', '/admin/indexing', '/superplane']) {
+      // #9977: GitLab is no longer on this list. The instance, the SSO handoff and
+      // FEATURE_GITLAB_ENABLED are live, so it is a real destination again.
+      for (const path of ['/chat', '/my-conversations', '/admin/indexing', '/superplane']) {
         expect(paths).not.toContain(path);
       }
     });
@@ -173,10 +176,20 @@ describe('journey model — Issue #5080', () => {
       expect(entry).toBeUndefined();
     });
 
-    it('uses client-side navigation for visible destinations', () => {
+    it('uses browser handoff navigation only for GitLab (#9977)', () => {
+      // GitLab needs an authenticated browser handoff: /api/auth/gitlab-sso mints a
+      // JWT and redirects, which a plain link cannot carry. Every other destination
+      // must stay client-side, or it loses the SPA's auth and routing.
       const journeys = buildJourneys(allFeaturesOn(), PLATFORM_ADMIN);
       const all = [...journeyEntries(journeys.use), ...journeyEntries(journeys.admin)];
-      expect(all.filter((entry) => entry.external)).toEqual([]);
+      expect(all.filter((entry) => entry.external).map((entry) => entry.to)).toEqual(['/gitlab-launch']);
+    });
+
+    it('hides GitLab when the deployment has not enabled it (#9977)', () => {
+      // Fail-closed (#3773): an optional add-on must be invisible unless switched on.
+      const journeys = buildJourneys(features({ gitlab: false }), PLATFORM_ADMIN);
+      const all = [...journeyEntries(journeys.use), ...journeyEntries(journeys.admin)];
+      expect(all.map((entry) => entry.to)).not.toContain('/gitlab-launch');
     });
 
     it('never marks a Use ADP entry as platform-scoped', () => {

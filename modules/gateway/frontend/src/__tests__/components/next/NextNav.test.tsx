@@ -175,9 +175,17 @@ describe('NextNav — Issue #5080', () => {
       ],
     };
 
-    it('hides GitLab in the release navigation even when enabled', () => {
+    it('shows GitLab in the release navigation when the deployment enables it (#9977)', () => {
       renderNav(buildJourneys(
         { ...ALL_FEATURES_ENABLED, gitlab: true },
+        { isPlatformAdmin: true, orgId: 'org-1' },
+      ).use);
+      expect(screen.getByRole('link', { name: /GitLab/ })).toHaveAttribute('href', '/gitlab-launch');
+    });
+
+    it('still hides GitLab when the deployment has not enabled it (#9977)', () => {
+      renderNav(buildJourneys(
+        { ...ALL_FEATURES_ENABLED, gitlab: false },
         { isPlatformAdmin: true, orgId: 'org-1' },
       ).use);
       expect(screen.queryByRole('link', { name: /GitLab/ })).not.toBeInTheDocument();

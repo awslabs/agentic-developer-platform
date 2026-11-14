@@ -290,6 +290,22 @@ function buildUseAdp(features: FeatureFlags, perms: JourneyPermissions): Journey
       currentUi: true,
     });
   }
+  // Restored by #9977. Hidden for the core release while GitLab was deferred; the
+  // instance, the SSO handoff and FEATURE_GITLAB_ENABLED are all live now, so the entry
+  // comes back on the same `features.gitlab` gate the sidebar uses. Mirroring that gate
+  // exactly is what the coverage guard (#5123) compares between the two surfaces, so
+  // changing it in one place alone would fail that guard.
+  if (features.gitlab) {
+    setup.push({
+      id: 'gitlab',
+      to: '/gitlab-launch',
+      label: 'GitLab',
+      description: 'Open the connected GitLab instance.',
+      currentUi: true,
+      // Server-owned path, not a react-router route — see `external` (#5123).
+      external: true,
+    });
+  }
 
   const insight: JourneyEntry[] = [];
   if (features.knowledge) {
