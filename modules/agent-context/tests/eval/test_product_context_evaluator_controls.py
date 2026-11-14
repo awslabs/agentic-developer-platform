@@ -120,6 +120,40 @@ def test_case_process_uses_selected_source_and_rejects_nonpassing_tests(tmp_path
     assert evidence["junit_sha256"]
 
 
+@pytest.mark.parametrize("module", ["gateway", "agent-context"])
+@pytest.mark.parametrize("relative_config,relative_output", [(True, False), (False, True), (True, True)])
+def test_case_process_reads_relative_config_and_fixture_paths(tmp_path, monkeypatch, module,
+                                                            relative_config, relative_output):
+    root = tmp_path / "evaluated"
+    suite = root / "modules" / module / "tests"
+    suite.mkdir(parents=True)
+    (suite / "test_case.py").write_text(
+        "import json, os\nfrom pathlib import Path\n"
+        "def test_case():\n"
+        "    config = Path(os.environ['ADP_CONTEXT_TARGET_CONFIG'])\n"
+        "    journal = Path(os.environ['ADP_CONTEXT_FIXTURE_JOURNAL'])\n"
+        "    assert json.loads(config.read_text()) == {'target': 'selected'}\n"
+        "    assert json.loads(journal.read_text()) == {'run_id': 'owned-fixture'}\n"
+        "    assert config.is_absolute() and journal.is_absolute()\n")
+    config = root / "private.json"
+    config.write_text(json.dumps({"target": "selected"}))
+    output = root / "reports" / "evaluation"
+    output.mkdir(parents=True)
+    (output / "fixtures.json").write_text(json.dumps({"run_id": "owned-fixture"}))
+    monkeypatch.setattr(runner, "ROOT", root)
+    monkeypatch.chdir(root)
+    if relative_config:
+        config = config.relative_to(root)
+    if relative_output:
+        output = output.relative_to(root)
+    assertions, status, evidence = runner.execute_case(
+        {"id": "case", "selector": f"modules/{module}/tests/test_case.py::test_case"},
+        output, config, "integration", output)
+    assert status is None
+    assert all(assertions.values()), (output / "case.log").read_text()
+    assert evidence["junit_sha256"]
+
+
 def test_case_does_not_reuse_stale_success_report(tmp_path, monkeypatch):
     from types import SimpleNamespace
 
