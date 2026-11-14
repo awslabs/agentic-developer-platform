@@ -746,7 +746,7 @@ async def test_newer_failed_or_pending_run_during_download_invalidates_older_suc
         await observe(evidence)
 
 
-async def test_large_flow_checks_each_ancestry_pair_once_with_four_reads_in_flight(evidence):
+async def test_large_flow_checks_each_ancestry_pair_once_with_eight_reads_in_flight(evidence):
     provider = RepositoryEvidenceProvider()
     sources = [{**evidence.source, "merge_sha": f"{number:040x}"} for number in range(1, 22)]
     document = evidence.spec.model_dump(mode="json")
@@ -782,8 +782,102 @@ async def test_large_flow_checks_each_ancestry_pair_once_with_four_reads_in_flig
     result = await provider.observe(SimpleNamespace(repo="o/r", provider_repository_id=123), spec, sources)
     assert result["mandatory_passed"] and len(result["pull_requests"]) == 21
     assert len(observed) == len(set(observed)) == 21
-    assert peak == 4 and active == 0
+    assert peak == 8 and active == 0
     assert provider.workflow.await_count == 2
+
+
+async def test_workflow_evidence_overlaps_source_proofs_but_cannot_finish_without_them(evidence):
+    provider = RepositoryEvidenceProvider()
+    entered = [asyncio.Event(), asyncio.Event()]
+    release_sources = asyncio.Event()
+
+    async def sources(*args):
+        entered[0].set()
+        await entered[1].wait()
+        await release_sources.wait()
+        return [evidence.source], {}
+
+    async def workflow(*args, **kwargs):
+        entered[1].set()
+        await entered[0].wait()
+        return {"criteria": [{"passed": True}]}
+
+    provider.verify_sources = sources
+    provider.workflow = workflow
+    task = asyncio.create_task(provider.observe(SimpleNamespace(), evidence.spec, [evidence.source]))
+    try:
+        await asyncio.wait_for(entered[1].wait(), 2)
+        await asyncio.sleep(0)
+        assert not task.done()
+        release_sources.set()
+        result = await asyncio.wait_for(task, 2)
+        assert result["mandatory_passed"] and result["pull_requests"] == [evidence.source]
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+@pytest.mark.parametrize("replacement", [False, True])
+async def test_workflow_final_fence_waits_for_concurrent_predecessor_proofs(evidence, monkeypatch, replacement):
+    downloaded = asyncio.Event()
+    evidence.after_artifact_read = downloaded.set
+
+    async def sources(self, binding, spec, sources):
+        await downloaded.wait()
+        run = evidence.responses["/repos/o/r/actions/runs/10"]
+        if replacement:
+            newer = {**run, "id": 20, "run_number": 3, "status": "in_progress", "conclusion": None}
+            evidence.responses["/repos/o/r/actions/workflows/scan.yml/runs"]["workflow_runs"].append(newer)
+        else:
+            run["run_attempt"] += 1
+        return sources, {}
+
+    monkeypatch.setattr(RepositoryEvidenceProvider, "verify_sources", sources)
+    reason = "workflow_latest_run_changed" if replacement else "workflow_run_changed_during_observation"
+    with pytest.raises(CycleBlockedError, match=reason):
+        await asyncio.wait_for(observe(evidence), 2)
+
+
+@pytest.mark.parametrize("failure", ["source", "workflow", "caller"])
+async def test_parallel_evidence_failure_or_cancellation_leaves_no_reads_running(evidence, failure):
+    provider = RepositoryEvidenceProvider()
+    entered = [asyncio.Event(), asyncio.Event()]
+    active = 0
+
+    async def read(index):
+        nonlocal active
+        active += 1
+        entered[index].set()
+        try:
+            await entered[1 - index].wait()
+            if failure == ("source", "workflow")[index]:
+                raise CycleBlockedError("required_evidence_failed")
+            await asyncio.Event().wait()
+        finally:
+            active -= 1
+
+    async def sources(*args):
+        return await read(0)
+
+    async def workflow(*args, **kwargs):
+        return await read(1)
+
+    provider.verify_sources = sources
+    provider.workflow = workflow
+    task = asyncio.create_task(provider.observe(SimpleNamespace(), evidence.spec, [evidence.source]))
+    try:
+        if failure == "caller":
+            await asyncio.wait_for(entered[1].wait(), 2)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        else:
+            with pytest.raises(CycleBlockedError, match="required_evidence_failed"):
+                await asyncio.wait_for(task, 2)
+        assert active == 0
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
 
 
 @pytest.mark.parametrize("changed", [None, "source", "account", "image", "provenance", "coverage", "cleanup", "correlation"])

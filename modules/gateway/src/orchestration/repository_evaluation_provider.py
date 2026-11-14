@@ -190,6 +190,7 @@ class RepositoryEvidenceProvider(WorkflowProvider):
             repo=binding.repo,
             pr_number=source["pr_number"],
             read_token=await self.token(binding),
+            client=self.client,
         )
         require(review is not None and review.head_sha == source["head_sha"], "review_missing_or_stale")
         # Only sources_for's verified, same-owner ledger decision can supply
@@ -512,7 +513,17 @@ class RepositoryEvidenceProvider(WorkflowProvider):
         return max(candidates, key=lambda run: (run.get("run_number", 0), run.get("id", 0)))
 
     async def workflow(
-        self, binding, workflow, *, revisions, max_age_seconds, bound_run=None, producer=None, qualification=None, operation_source=None
+        self,
+        binding,
+        workflow,
+        *,
+        revisions,
+        max_age_seconds,
+        bound_run=None,
+        producer=None,
+        qualification=None,
+        operation_source=None,
+        source_proof=None,
     ):
         source = workflow.source.revision or revisions[workflow.source.predecessor]
         definition = workflow.definition.revision or revisions[workflow.definition.predecessor]
@@ -777,6 +788,10 @@ class RepositoryEvidenceProvider(WorkflowProvider):
                 now=self.clock(),
             )
             outcomes.extend(criteria)
+        # Keep the final run/selection fences after concurrent predecessor proof
+        # reads too: a rerun during those reads must invalidate this observation.
+        if source_proof is not None:
+            await source_proof
         # Rerun/replacement while downloading invalidates this entire observation.
         current = (await self.request(binding, "GET", f"/repos/{binding.repo}/actions/runs/{run_id}")).json()
         require(
@@ -817,7 +832,7 @@ class RepositoryEvidenceProvider(WorkflowProvider):
     async def verify_sources(self, binding, spec, sources):
         repository = (await self.request(binding, "GET", f"/repos/{binding.repo}")).json()
         require(repository.get("id") == spec.runner.repository_id == binding.provider_repository_id, "repository_changed")
-        semaphore = asyncio.Semaphore(4)
+        semaphore = asyncio.Semaphore(8)
 
         async def bounded_reads(operation, values):
             async def read(value):
@@ -938,23 +953,40 @@ class RepositoryEvidenceProvider(WorkflowProvider):
 
     async def _observe(self, binding, spec, sources):
         require(spec.producer is None, "producer_requires_durable_execution")
-        pulls, revisions = await self.verify_sources(binding, spec, sources)
+        revisions = {source["address"]: source["merge_sha"] for source in sources if source.get("address")}
         operations = {
             source["address"]: source
             for source in sources
             if source.get("address") and source.get("deployment_receipt_key", "").startswith("operations-runtime:")
         }
-        workflows = [
-            await self.workflow(
-                binding,
-                item,
-                revisions=revisions,
-                max_age_seconds=spec.max_age_seconds,
-                **({"operation_source": operations[item.source.predecessor]} if item.source.predecessor in operations else {}),
-                **({"qualification": spec.qualification} if getattr(spec, "qualification", None) is not None else {}),
-            )
-            for item in spec.workflows
-        ]
+
+        async def read_workflows():
+            return [
+                await self.workflow(
+                    binding,
+                    item,
+                    revisions=revisions,
+                    max_age_seconds=spec.max_age_seconds,
+                    source_proof=source_read,
+                    **({"operation_source": operations[item.source.predecessor]} if item.source.predecessor in operations else {}),
+                    **({"qualification": spec.qualification} if getattr(spec, "qualification", None) is not None else {}),
+                )
+                for item in spec.workflows
+            ]
+
+        # Both branches only read evidence. The accepted source identities can
+        # select workflow evidence while their PR/review/CI/ancestry proofs run;
+        # no result is returned unless both branches finish successfully.
+        try:
+            async with asyncio.TaskGroup() as group:
+                source_read = group.create_task(self.verify_sources(binding, spec, sources))
+                workflow_read = group.create_task(read_workflows())
+        except ExceptionGroup as errors:
+            if all(isinstance(error, CycleBlockedError | httpx.HTTPError) for error in errors.exceptions):
+                raise errors.exceptions[0] from None
+            raise
+        pulls, _ = source_read.result()
+        workflows = workflow_read.result()
         deployments = [item for item in pulls if item.get("deployment_receipt_key") and item.get("pr_number") is None]
         pulls = [item for item in pulls if item not in deployments]
         return dict(
