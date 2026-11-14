@@ -105,3 +105,44 @@ def test_cleanup_replays_owned_write_with_another_creation_pending(monkeypatch):
     with pytest.raises(ConnectionError, match="Retry remains unavailable"):
         cleanup_module.cleanup(suite)
     assert calls[0][0][0] == "source" and calls[0][1]["profile"] == product
+
+
+def test_setup_pins_runtime_after_membership_plan_before_recovery(monkeypatch, tmp_path):
+    from tests.e2e.product_onboarding import product_catalog_suite as module
+
+    state = State()
+    state.binding = {"actor_id": "owner", "owner_subject": "owner-sub", "editor_id": "editor",
+        "editor_subject": "editor-sub", "tenant_id": "tenant", "source_revision": "a" * 40}
+    state.document = {"cases": {}, "catalog_owner_team": {"team_id": "private"},
+        "catalog_peer": {"identity": {"actor_id": "peer", "subject": "peer-sub"}}}
+    provider = SimpleNamespace(state=state, snapshot=lambda: [], run_id="product-123-1")
+    events = []
+
+    def membership(*args, **kwargs):
+        state.save({**state.document, "catalog": {"plan": {"source_revision": state.binding["source_revision"]}}})
+        events.append("membership")
+
+    def pin():
+        assert state.document["catalog"]["plan"]["source_revision"] == state.binding["source_revision"]
+        events.append("runtime")
+
+    def recovery(*args):
+        assert events == ["membership", "runtime"]
+        events.append("recovery")
+
+    monkeypatch.setattr(module, "load_actor", lambda *args: {})
+    monkeypatch.setattr(module, "add_private_team", lambda *args: None)
+    monkeypatch.setattr(module, "catalog_editor", lambda *args: nullcontext())
+    monkeypatch.setattr(module, "NativeWorkReader", lambda *args, **kwargs: None)
+    monkeypatch.setattr(module, "prepare_history", lambda *args, **kwargs: None)
+    monkeypatch.setattr(module, "prepare_membership", membership)
+    monkeypatch.setattr(module, "pinned_recovery_scenario", recovery)
+    monkeypatch.setattr(module, "begin_recovery_fixture", lambda *args: None)
+    monkeypatch.setattr(module, "pin_recovery_cleanup", lambda *args: None)
+    suite = module.CatalogSuite(provider, {}, {}, runtime=SimpleNamespace(pin=pin))
+    suite.create_product = lambda case: {"product_id": case, "project_id": case}
+    suite.source = lambda product, index: {"project_id": product["project_id"]}
+    suite.journal = SimpleNamespace(read=lambda path: {"product": {"team_id": "primary"}, "revision": 1},
+                                   write=lambda *args, **kwargs: {"id": "portfolio", "revision": "1"})
+    assert suite.setup(tmp_path / "fixture.json") is provider
+    assert events == ["membership", "runtime", "recovery"]

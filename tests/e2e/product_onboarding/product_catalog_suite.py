@@ -112,7 +112,6 @@ class CatalogSuite:
                 "membership_clock": wire(clock - timedelta(minutes=1))}})
         self.peer_session = load_actor(provider, self.configuration)
         self.runtime = self.runtime or CatalogRuntime(provider, self.environment)
-        self.runtime.pin()
         add_private_team(provider, self.configuration)
         first = self.create_product("catalog_primary")
         first_work = self.source(first, 0)
@@ -149,6 +148,9 @@ class CatalogSuite:
             self.journal.write("peer_membership", "post", "/api/v1/catalog/portfolios/" + quote(portfolio["id"], safe="") + "/memberships",
                 {"portfolio_ref": native_ref(b, peer, "adp.catalog", "portfolio", portfolio["id"], portfolio["revision"]),
                  "product_ref": reference, "source_refs": [reference], "valid_from": saved["membership_clock"]})
+        # The signed runtime pin validates the durable membership plan. That
+        # plan must exist before pinning, and the pin must precede acceptance.
+        self.runtime.pin()
         begin_recovery_fixture(state, pinned_recovery_scenario(state))
         cleanup_at = state.document.get("catalog_recovery", {}).get("cleanup_at") or wire(datetime.now(timezone.utc))
         pin_recovery_cleanup(state, cleanup_at, {"portfolio_id": portfolio["id"], "product_id": peer["product_id"],
