@@ -9,8 +9,14 @@ import {
 interface Props { productId: string; projectId: string; tenantId: string;
   configuration: Versioned<TransformConfiguration>; onAccessDenied: () => void }
 const statusOf = (error: unknown) => typeof error === 'object' && error !== null && 'status' in error ? error.status : undefined;
-const failure = (error: unknown) => statusOf(error) === 503 ? 'Unavailable (HTTP 503); no run was started.' :
-  `Request failed${typeof statusOf(error) === 'number' ? ` (HTTP ${statusOf(error)})` : ''}; no success is implied.`;
+const failure = (error: unknown) => {
+  const detail = typeof error === 'object' && error !== null && 'detail' in error ? error.detail : null;
+  const code = typeof detail === 'object' && detail !== null && 'code' in detail ? detail.code : null;
+  if (code === 'transform_budget_unavailable') return 'Transform budget could not be verified. Ask a tenant administrator to review the budget and current policy reference.';
+  if (code === 'budget_exhausted') return 'Transform allowance cannot cover this run. Ask a tenant administrator to review committed allowances and active or unknown carryover.';
+  return statusOf(error) === 503 ? 'Unavailable (HTTP 503); no run was started.' :
+    `Request failed${typeof statusOf(error) === 'number' ? ` (HTTP ${statusOf(error)})` : ''}; no success is implied.`;
+};
 
 export default function TransformRunsResults({ productId, projectId, tenantId, configuration, onAccessDenied }: Props) {
   const [bindings, setBindings] = useState<SecurityBinding[]>([]);

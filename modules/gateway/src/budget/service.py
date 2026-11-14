@@ -688,6 +688,7 @@ class BudgetService(IBudgetService):
                     and_(
                         BudgetConfig.org_id == org_id,
                         BudgetConfig.period_type.in_(CALENDAR_PERIOD_TYPES),
+                        BudgetConfig.entity_type != "native_service",
                     )
                 )
             )

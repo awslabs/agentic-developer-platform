@@ -166,18 +166,26 @@ async def transform_gateway(test_client, db_session, test_engine, app, source_me
             "deadline_seconds": 3600,
             "agent_minutes": 10,
             "max_cost": "300",
-            "policy_ref": {"tenant_id": template.tenant_id, "project_id": template.project_id, "record_type": "policy", "record_id": "budget-a"},
+            "policy_ref": {
+                "tenant_id": template.tenant_id,
+                "project_id": template.project_id,
+                "record_type": "policy",
+                "record_id": "budget-a",
+                "source_connection_id": "adp-native-service-budget",
+                "record_revision": now.isoformat(),
+            },
         },
     }
     db_session.add(
         BudgetConfig(
             id="budget-a",
             org_id=template.tenant_id,
-            entity_type="org",
-            entity_id=template.tenant_id,
+            entity_type="native_service",
+            entity_id="transform",
             period_type="daily",
             budget_amount_usd=Decimal("2000"),
             enforcement_mode="hard",
+            updated_at=now,
         )
     )
     db_session.add(
@@ -328,6 +336,33 @@ async def transform_gateway(test_client, db_session, test_engine, app, source_me
         s3=s3,
         publish=app.state.l5_transform_work_publisher,
     )
+
+
+@pytest.mark.asyncio
+async def test_transform_budget_api_requires_admin_and_current_policy_before_capture(transform_gateway, test_client, source_member, db_session):
+    scenario = transform_gateway
+    path = scenario.path + "/budget/daily"
+    denied = await test_client.get(path)
+    assert denied.status_code == 403, denied.text
+    source_member.is_admin = True
+    current = await test_client.get(path)
+    assert current.status_code == 200, current.text
+    status = current.json()
+    assert status["entity_type"] == "native_service" and status["entity_id"] == "transform"
+    assert status["observed_native_cost_usd"] is None
+    assert status["policy_ref"]["record_id"] == "budget-a"
+    updated = await test_client.put(
+        path,
+        json={"budget_amount_usd": "2100.00", "reason": "Review exact Transform allowance"},
+        headers={"If-Match": current.headers["ETag"]},
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.headers["ETag"] != current.headers["ETag"]
+    refused = await test_client.post(scenario.path + "/runs", json=scenario.body, headers={"Idempotency-Key": "transform-budget-revision-0001"})
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"]["code"] == "transform_budget_unavailable"
+    assert scenario.captures == [] and scenario.publish.await_count == 0
+    assert (await db_session.scalars(select(Run))).all() == []
 
 
 @pytest.mark.asyncio

@@ -83,6 +83,9 @@ class EntityType(str, Enum):
     # long-running flow a second full allowance it was never granted.
     FLOW = "flow"
     PROJECT = "project"
+    # Source-defined native service allowances use their own admission ledger,
+    # authoring and read surface; they are not model-metering hierarchy scopes.
+    NATIVE_SERVICE = "native_service"
 
 
 class EnforcementMode(str, Enum):

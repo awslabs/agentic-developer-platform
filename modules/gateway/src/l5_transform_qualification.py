@@ -171,12 +171,12 @@ async def create_candidate(backend, product_id, project_id, service_id, body, ke
     ):
         raise denied("transform_candidate_budget_denied")
 
-    # Reuse the platform hard budget check; the candidate allowance remains
+    # Use the Transform feature budget; the candidate allowance remains
     # separately retained because it is not represented as a normal Run.
     async def no_replay():
         return None
 
-    await backend._require_devops_budget(backend.db, {**limits, "max_cost": str(body.max_cost)}, verified["scope"], datetime.now(UTC), no_replay)
+    await backend.budget_guard("transform")(backend.db, {**limits, "max_cost": str(body.max_cost)}, verified["scope"], datetime.now(UTC), no_replay)
     now = datetime.now(UTC)
     deadline = now + timedelta(seconds=body.deadline_seconds)
     if deadline >= min(aware(grant.expires_at), datetime.fromisoformat(installed["expires_at"])):

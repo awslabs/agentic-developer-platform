@@ -75,7 +75,7 @@ async def _admit_schedule(service_id, authority, body, request, response, db):
             await freeze_branch_occurrence(selected, receipt)
             now = datetime.now(UTC)
         run = await admit_source_receipt(
-            db, selected.sessions, receipt, verify_target, selected.publish, now=now, budget_guard=selected._require_devops_budget
+            db, selected.sessions, receipt, verify_target, selected.publish, now=now, budget_guard=selected.budget_guard(service_id)
         )
     except HTTPException as error:
         await db.rollback()
