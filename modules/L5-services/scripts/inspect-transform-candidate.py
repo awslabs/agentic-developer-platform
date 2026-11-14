@@ -47,6 +47,7 @@ class RecoveryEvidence:
         cluster = (await asyncio.to_thread(self.session.client("eks", config=self.bounds).describe_cluster,
                                           name=environment["L5_TRANSFORM_CLUSTER_NAME"]))["cluster"]
         require(cluster.get("arn") == expected["cluster_arn"] and cluster.get("status") == "ACTIVE"
+                and cluster.get("name") == environment["L5_TRANSFORM_CLUSTER_NAME"]
                 and cluster.get("endpoint") == environment["L5_TRANSFORM_CLUSTER_ENDPOINT"]
                 and cluster["certificateAuthority"]["data"] == environment["L5_TRANSFORM_CLUSTER_CA"], "cluster differs")
         if self.api is None:
@@ -61,8 +62,12 @@ class RecoveryEvidence:
                                     {"name": "L5_TRANSFORM_PROVIDER_IMAGE", "value": pins["provider_image"]}]
         uid = self.selection["original_executor_uid"]
         require(isinstance(uid, str) and uid, "original executor UID required from retained evidence")
+        # Retain exactly the validated identity, not boto3 response metadata such
+        # as createdAt (a datetime) in the canonical JSON evidence digest.
+        cluster_identity = {key: cluster[key] for key in ("arn", "name", "status", "endpoint")}
+        cluster_identity["certificateAuthority"] = {"data": cluster["certificateAuthority"]["data"]}
         return {"worker_revision": current["RevisionId"], "worker_code_sha256": current["CodeSha256"],
-                "cluster": cluster, "namespace": environment["L5_TRANSFORM_PROVIDER_NAMESPACE"],
+                "cluster": cluster_identity, "namespace": environment["L5_TRANSFORM_PROVIDER_NAMESPACE"],
                 "provider_environment": provider_environment, "original_executor_uid": uid}
 
     async def read(self, path, *, raw, maximum):

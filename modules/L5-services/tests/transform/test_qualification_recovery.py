@@ -172,3 +172,44 @@ async def test_script_transport_exposes_only_bounded_get_reads():
     assert await evidence.read("/original/log", raw=True, maximum=1024) == b"original"
     assert calls == [(("GET", "/original/log"), {"raw": True, "maximum": 1024, "timeout_seconds": 2,
         "params": {"container": "provider", "limitBytes": 1024}})]
+
+
+async def test_boto3_cluster_timestamp_does_not_break_canonical_recovery_receipt(recovery, monkeypatch):
+    path = Path(__file__).resolve().parents[2] / "scripts/inspect-transform-candidate.py"
+    spec = importlib.util.spec_from_file_location("inspect_transform_candidate", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    pins = recovery.selected["pins"]
+    expected = {"account_id": "123456789012", "region": "us-east-1", "worker_name": "original-worker",
+                "worker_arn": "arn:aws:lambda:us-east-1:123456789012:function:original-worker",
+                "worker_role_arn": "arn:aws:iam::123456789012:role/original-worker",
+                "worker_code_sha256": "original-code", "worker_revision": "original-revision",
+                "cluster_arn": "arn:aws:eks:us-east-1:123456789012:cluster/original-cluster"}
+    endpoint, certificate = "https://original.eks.amazonaws.com", "Y2E="
+    environment = {"L5_WORKER_FACTORY": "l5_services.runtime_transform:factory", "L5_SERVICE_ID": "transform",
+        **{"L5_TRANSFORM_" + field.upper(): pins[field] for field in ("provider_image", "check_image", "node_name", "node_uid")},
+        "L5_TRANSFORM_CLUSTER_NAME": "original-cluster", "L5_TRANSFORM_CLUSTER_ENDPOINT": endpoint,
+        "L5_TRANSFORM_CLUSTER_CA": certificate, "L5_TRANSFORM_PROVIDER_NAMESPACE": "provider"}
+    worker = {"FunctionArn": expected["worker_arn"], "Role": expected["worker_role_arn"],
+        "CodeSha256": expected["worker_code_sha256"], "RevisionId": expected["worker_revision"],
+        "State": "Active", "LastUpdateStatus": "Successful", "Runtime": "python3.12", "Layers": [],
+        "Handler": "l5_services.workers.execution.lambda_handler", "Environment": {"Variables": environment}}
+    cluster = {"arn": expected["cluster_arn"], "name": "original-cluster", "status": "ACTIVE",
+               "endpoint": endpoint, "certificateAuthority": {"data": certificate},
+               "createdAt": recovery.example.now - timedelta(days=10)}
+    services = {
+        "sts": SimpleNamespace(get_caller_identity=lambda: {"Account": expected["account_id"]}),
+        "lambda": SimpleNamespace(get_function_configuration=lambda **_: deepcopy(worker)),
+        "eks": SimpleNamespace(describe_cluster=lambda **_: {"cluster": deepcopy(cluster)}),
+    }
+    monkeypatch.setattr(module, "TransformKubernetesAPI", lambda **_: SimpleNamespace())
+    evidence = module.RecoveryEvidence({"installed": expected, "original_executor_uid": "original-pod"},
+                                      SimpleNamespace(client=lambda service, **_: services[service]))
+    recovery.evidence.installation = evidence.installation
+    result = await recovery.read()
+    installed = await evidence.installation(recovery.selected)
+    assert installed["cluster"] == {"arn": cluster["arn"], "name": cluster["name"], "status": "ACTIVE",
+                                    "endpoint": endpoint, "certificateAuthority": {"data": certificate}}
+    assert result["evidence"]["installed_sha256"] == digest(installed)
+    assert result["native_outcome"] == "outcome_unknown"
+    assert result["state_changed"] is result["replacement_submit_allowed"] is False
