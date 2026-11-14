@@ -6,6 +6,7 @@ original request meter has a verified zero receipt. Partial progress is durable
 and idempotent; the original unknown record is retained in the immutable audit.
 """
 
+import asyncio
 from dataclasses import asdict, replace
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -19,6 +20,9 @@ from src.tasks.store import _serialize, _serialize_authority
 from src.tasks.task_commands import model_handoff_items
 
 _FIELDS = ("", "pending:", "bounded:", "unbounded:", "retained:")
+_INVENTORY_SCAN_COUNT = 1000
+_INVENTORY_MAX_PAGES = 10000
+_INVENTORY_SECONDS = 60
 
 
 def _text(value):
@@ -89,23 +93,37 @@ def _unreconciled(operation):
         raise ValueError("Only this unresolved historical pre-send operation can be reconciled")
 
 
+async def _reservation_keys(client, tenant, run_key):
+    """Complete a bounded global SCAN before using any matching reservation.
+
+    Redis COUNT describes database work, not MATCH results. Settlement receipts
+    and other tenants can occupy most pages, so the matching-hash cap cannot be
+    used as a database pagination bound. The deadline bounds global traversal;
+    neither it nor the separate page/key bounds allow a partial inventory.
+    """
+    if any(c in tenant for c in "{}*?[]"):
+        raise ValueError("Unsupported reservation tenant namespace")
+    keys, cursor = {run_key}, 0
+    try:
+        async with asyncio.timeout(_INVENTORY_SECONDS):
+            for _ in range(_INVENTORY_MAX_PAGES):
+                cursor, page = await client.scan(cursor, match="budget:resv:{" + tenant + "}:*", count=_INVENTORY_SCAN_COUNT)
+                keys.update(_text(k) for k in page if ":settled:" not in _text(k))
+                if len(keys) > 5000:
+                    raise ValueError("Reservation inventory exceeds bound")
+                if not int(cursor):
+                    return keys
+    except TimeoutError:
+        raise ValueError("Reservation inventory deadline incomplete") from None
+    raise ValueError("Reservation inventory pagination incomplete")
+
+
 async def _targets(budget, task, grant, operation):
     """Discover actual persisted request fields, never manufacture Project keys."""
     client = await budget.reservations._get_client()
     tenant, turn = task["scope"]["tenant"], operation["turn_id"]
-    if any(c in tenant for c in "{}*?[]"):
-        raise ValueError("Unsupported reservation tenant namespace")
     run = replace(budget._target(scope="task:" + task["task_id"], cap=grant["limits"]["max_usd"]), entity_type="run")
-    keys, cursor = {run.key()}, 0
-    for _ in range(100):
-        cursor, page = await client.scan(cursor, match="budget:resv:{" + tenant + "}:*", count=100)
-        keys.update(_text(k) for k in page if ":settled:" not in _text(k))
-        if len(keys) > 5000:
-            raise ValueError("Reservation inventory exceeds bound")
-        if not int(cursor):
-            break
-    else:
-        raise ValueError("Reservation inventory pagination incomplete")
+    keys = await _reservation_keys(client, tenant, run.key())
     found = []
     for key in sorted(keys):
         fields = [_text(v) for v in await client.hmget(key, [p + turn for p in _FIELDS])]

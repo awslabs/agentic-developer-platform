@@ -1,6 +1,7 @@
 """Real Dynamo CAS and Redis Lua settlement, including interrupted reconciliation."""
 
 # ruff: noqa: F401, F811
+import asyncio
 import copy
 from dataclasses import replace
 from decimal import Decimal
@@ -10,6 +11,7 @@ from unittest.mock import AsyncMock
 import fakeredis.aioredis
 import pytest
 
+from src.agentauth import task_model_pre_send_recovery as recovery_module
 from src.agentauth.bootstrap import BootstrapStore
 from src.agentauth.task_budget import TaskBudget
 from src.agentauth.task_model_pre_send_evidence import DEFECT
@@ -22,6 +24,59 @@ from tests.agentauth.test_task_model import execute, model
 from tests.agentauth.test_task_model_input import extended_fixture, manifest
 from tests.agentauth.test_task_runtime import runtime
 from tests.tasks.test_store import AUTHORITY_TABLE, NOW, client, store
+
+
+@pytest.mark.asyncio
+async def test_inventory_completes_past_sparse_and_receipt_pages_before_reading_original_fields(recovery, monkeypatch):
+    state = recovery
+    originals = await state.redis.keys("*")
+    tenant = state.task["scope"]["tenant"]
+    prefix = "budget:resv:{" + tenant + "}:"
+    pages = [(index, [] if index % 2 else [prefix + f"project:unrelated:run:1970-01-01:settled:{index}"]) for index in range(1, 151)]
+    scan = AsyncMock(side_effect=[*pages, (0, originals)])
+    monkeypatch.setattr(state.redis, "scan", scan)
+    preview = await reconcile_pre_send(**state.args)
+    assert preview["status"] == "review"
+    assert {row["target"]["entity_type"] for row in preview["plan"]["targets"]} == {"run", "project"}
+    assert scan.await_count == 151
+    assert all(call.kwargs == {"match": prefix + "*", "count": 1000} for call in scan.await_args_list)
+    assert await state.redis.hgetall(state.project.key()) == state.original_project
+
+
+@pytest.mark.asyncio
+async def test_inventory_page_limit_never_returns_partial_keys(monkeypatch):
+    monkeypatch.setattr(recovery_module, "_INVENTORY_MAX_PAGES", 2)
+    client = SimpleNamespace(scan=AsyncMock(return_value=(1, ["budget:resv:{fixture}:partial"])))
+    with pytest.raises(ValueError, match="pagination incomplete"):
+        await recovery_module._reservation_keys(client, "fixture", "run-key")
+    assert client.scan.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_inventory_matching_key_cap_still_applies_on_final_page():
+    client = SimpleNamespace(scan=AsyncMock(return_value=(0, [f"key-{index}" for index in range(5000)])))
+    with pytest.raises(ValueError, match="inventory exceeds bound"):
+        await recovery_module._reservation_keys(client, "fixture", "run-key")
+
+
+@pytest.mark.asyncio
+async def test_inventory_deadline_never_returns_partial_keys(monkeypatch):
+    monkeypatch.setattr(recovery_module, "_INVENTORY_SECONDS", 0.001)
+
+    async def slow_scan(*args, **kwargs):
+        await asyncio.sleep(1)
+        return 0, []
+
+    with pytest.raises(ValueError, match="deadline incomplete"):
+        await recovery_module._reservation_keys(SimpleNamespace(scan=slow_scan), "fixture", "run-key")
+
+
+@pytest.mark.asyncio
+async def test_inventory_rejects_unbounded_tenant_pattern_before_scan():
+    client = SimpleNamespace(scan=AsyncMock())
+    with pytest.raises(ValueError, match="tenant namespace"):
+        await recovery_module._reservation_keys(client, "fixture*", "run-key")
+    client.scan.assert_not_awaited()
 
 
 @pytest.fixture
