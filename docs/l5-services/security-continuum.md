@@ -142,8 +142,12 @@ can confirm checks passed and expose the actual PR link.
 With rescan off and PR delivery selected, the repair ends at **Pull request ready;
 security verification pending** (`pr_ready_unverified`, `fixed: false`). No source update, provider
 readiness check or additional scan is requested. Original findings remain recorded.
-With rescan on, after repository checks pass, ADP updates the Security source to
-the published PR commit and prepares one verification scan using existing limits.
+With rescan on, after repository checks pass, ADP scans the exact published PR
+commit using existing limits. New verification workflows leave the Product's
+repository binding and Security source configuration unchanged. The scan's
+authorization is bound to the retained repair, validated publication and approved
+source scope. A previously started workflow retains its saved source-transition
+behavior when resumed.
 The screen shows provider readiness and scan progress separately from Task events.
 New authenticated Task handoffs save a server continuation in the same transaction
 as the Task binding. The gateway recovers it after a restart and advances the
@@ -180,8 +184,10 @@ Before the verification scan, ADP checks that the saved AWS readiness still
 applies. If it has expired, the workflow performs one ordinary provider check
 and shows its progress. The check preserves the selected account, role, Region,
 native space, Continuum integration and existing threat model. It does not change
-execution limits. Repository revision changes are serialized with execution
-grants; conflicting work or changed ownership stops the workflow.
+execution limits. Verification still requires current ownership, the original
+Product binding and configuration, and ordinary execution consent. Existing
+source pin guards remain in force, and unresolved native Continuum work stops
+another scan until its outcome is reconciled.
 
 The CLI uses the same saved settings and workflow:
 

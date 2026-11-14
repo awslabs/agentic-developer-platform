@@ -27,6 +27,13 @@ async def current_execution_scope(db, grant, *, check_binding=False, binding_id=
     occurrence = occurrence_source(grant)
     if OCCURRENCE in scope and (occurrence is None or not await current_occurrence(db, grant)):
         return False
+    from src.auth import l5_continuum_scope as continuum
+
+    if continuum.CONSENT in scope or continuum.OCCURRENCE in scope:
+        if OCCURRENCE in scope or not await continuum.current(db, grant):
+            return False
+        if continuum.OCCURRENCE in scope:
+            occurrence = continuum.occurrence_source(grant)
     config = await db.get(Configuration, (grant.tenant_id, scope["configuration_id"]), populate_existing=True)
     if (
         config is None

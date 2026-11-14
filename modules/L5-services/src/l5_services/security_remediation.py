@@ -312,6 +312,7 @@ async def inspect(store, result_id, artifact_id, *, task_id=None, candidate_resu
             raise HTTPException(409, detail={"code": "validated_remediation_commit_required"})
         candidate = await store.get(candidate_result_id)
         candidate_run = store.runs[candidate["run_id"]]
+        require_candidate_verification(candidate_run, receipt)
         if receipt.get("candidate_run_id") and candidate_run.run_id != receipt["candidate_run_id"]:
             raise HTTPException(409, detail={"code": "remediation_rescan_changed"})
         expected_source = {**run.input["sources"][0], "record_revision": commit}
@@ -421,8 +422,22 @@ async def candidate_run_readback(store, original, receipt, run_id):
             or any(candidate.admission.get("provider_identity", {}).get(key) != original.admission.get("provider_identity", {}).get(key)
                    for key in ("account_id", "role_arn", "region"))):
         raise HTTPException(409, detail={"code": "remediation_rescan_scope_mismatch"})
+    require_candidate_verification(candidate, receipt)
     store.runs[run_id] = candidate
     return candidate
+
+
+def require_candidate_verification(candidate, receipt):
+    """Both result and run selection must prove the retained detached consent."""
+    workflow = receipt.get("rescan_workflow") or {}
+    if workflow.get("mode") == "detached_candidate_v1":
+        verification = (workflow.get("initial") or {}).get("continuum_verification")
+        if (
+            not verification
+            or candidate.input.get("continuum_verification") != verification.get("selector")
+            or candidate.admission.get("continuum_verification") != verification
+        ):
+            raise HTTPException(409, detail={"code": "remediation_rescan_scope_mismatch"})
 
 
 async def context(store, result_id, artifact_id):

@@ -1183,6 +1183,29 @@ class GatewayConfigurationBackend:
         if not callable(self.publish):
             raise HTTPException(503, detail={"code": "work_queue_unavailable"})
         sources = run_input.get("sources")
+        from src.auth import l5_continuum_scope as continuum
+
+        verification = None
+        if run_input.get(continuum.CONSENT) is not None:
+            if service_id != "security" or run_input.get("capability") != "vulnerability_remediation":
+                raise continuum.denied()
+            verification = await continuum.resolve(
+                self.db,
+                tenant_id=self.actor.org_id,
+                product_id=product_id,
+                project_id=project_id,
+                owner_id=self.actor.user_id,
+                ref=run_input[continuum.CONSENT],
+            )
+            if (
+                sources != [verification["plan"]["source_ref"]]
+                or self.admission_key != verification["plan"]["idempotency_key"]
+                or self.admission_operation != "submit"
+                or run_input.get("binding_id") != verification["plan"]["binding_id"]
+                or (configuration.configuration_id, version.revision, version.hash)
+                != (verification["configuration_id"], verification["configuration_revision"], verification["configuration_hash"])
+            ):
+                raise continuum.denied()
 
         def source_selected(selected, source):
             return (
@@ -1190,6 +1213,9 @@ class GatewayConfigurationBackend:
                 and isinstance(source, dict)
                 and (
                     selected == source
+                    or verification is not None
+                    and selected == verification["original_source_ref"]
+                    and source == verification["plan"]["source_ref"]
                     or run_input.get("capability") == "code_review"
                     and selected.get("record_type") == "repository"
                     and source.get("record_type") == "repository_commit"
@@ -1305,7 +1331,9 @@ class GatewayConfigurationBackend:
             or "source:pin" not in grants[0].operations
             or "credential:session" not in grants[0].operations
             or run_input["capability"] not in grants[0].capabilities
-            or any(source not in grants[0].sources for source in [session_ref, *sources])
+            or any(source not in grants[0].sources for source in [session_ref, *([verification["original_source_ref"]] if verification else sources)])
+            or verification is not None
+            and (grants[0].execution_scope or {}).get(continuum.CONSENT) != verification
         ):
             raise HTTPException(403, detail={"code": "delegation_denied"})
         grant = grants[0]
@@ -1324,6 +1352,7 @@ class GatewayConfigurationBackend:
                 self.admission_operation,
                 self.admission_key,
                 previous_id=self.previous_delegation_id,
+                **({"continuum_occurrence": continuum.proof(verification, grant.id, self.admission_key)} if verification else {}),
             )
         settings = version.settings
         verified = {
@@ -1350,7 +1379,8 @@ class GatewayConfigurationBackend:
             "visibility": settings["visibility"],
             "classification": settings["classification"],
             "causal_origin": "manual",
-            "exclusions": settings.get("exclusions", []),
+            "exclusions": verification["exclusions"] if verification else settings.get("exclusions", []),
+            **({continuum.CONSENT: verification} if verification else {}),
             "monitoring_policy": effective_monitoring(settings),
             "max_bytes": REPOSITORY_MAX_BYTES
             if service_id == "security" and run_input["capability"] in {"code_review", "vulnerability_remediation"}

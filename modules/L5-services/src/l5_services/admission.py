@@ -549,6 +549,8 @@ async def admit_run(
         if run_input["capability"] in {"code_review", "vulnerability_remediation"}:
             if run_input["capability"] == "vulnerability_remediation":
                 admission["continuum"] = verified["continuum"]
+                if run_input.get("continuum_verification") is not None:
+                    admission["continuum_verification"] = verified["continuum_verification"]
             admission["source_registration"] = verified["source_registration"]
             admission["event_kind"] = verified["trigger"]["kind"]
             admission["event_source_ref"] = verified.get("event_source_ref")

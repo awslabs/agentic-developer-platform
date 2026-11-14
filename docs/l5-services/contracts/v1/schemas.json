@@ -3556,6 +3556,9 @@
         },
         "devops_input": {
           "$ref": "#/$defs/DevopsRunOptions"
+        },
+        "continuum_verification": {
+          "$ref": "#/$defs/ContinuumVerification"
         }
       },
       "required": [
@@ -3813,6 +3816,23 @@
                   ]
                 }
               ]
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "continuum_verification"
+            ]
+          },
+          "then": {
+            "properties": {
+              "service_id": {
+                "const": "security"
+              },
+              "capability": {
+                "const": "vulnerability_remediation"
+              }
             }
           }
         }
@@ -8461,6 +8481,9 @@
         },
         "continuum": {
           "$ref": "#/$defs/ContinuumSettings"
+        },
+        "continuum_verification": {
+          "$ref": "#/$defs/ContinuumVerificationSelection"
         }
       },
       "required": [
@@ -8537,6 +8560,23 @@
             "properties": {
               "limits": {
                 "$ref": "#/$defs/Limits"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "continuum_verification"
+            ]
+          },
+          "then": {
+            "required": [
+              "continuum"
+            ],
+            "properties": {
+              "service_id": {
+                "const": "security"
               }
             }
           }
@@ -9147,6 +9187,92 @@
           "rescan_coverage"
         ]
       }
+    },
+    "ContinuumVerification": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "result_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 36
+        },
+        "artifact_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "attempt_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "plan_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "required": [
+        "result_id",
+        "artifact_id",
+        "plan_sha256"
+      ]
+    },
+    "ContinuumVerificationSelection": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schema_version": {
+          "const": "1.0"
+        },
+        "selector": {
+          "$ref": "#/$defs/ContinuumVerification"
+        },
+        "plan": {
+          "$ref": "#/$defs/ContinuumRemediationRescanPlan"
+        },
+        "original_source_ref": {
+          "$ref": "#/$defs/RepositorySourceRef"
+        },
+        "source_binding_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "source_binding_generation": {
+          "$ref": "#/$defs/Version"
+        },
+        "configuration_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "configuration_revision": {
+          "$ref": "#/$defs/Version"
+        },
+        "configuration_hash": {
+          "$ref": "#/$defs/Hash"
+        },
+        "exclusions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "maxItems": 512
+        }
+      },
+      "required": [
+        "schema_version",
+        "selector",
+        "plan",
+        "original_source_ref",
+        "source_binding_id",
+        "source_binding_generation",
+        "configuration_id",
+        "configuration_revision",
+        "configuration_hash",
+        "exclusions"
+      ]
     },
     "ContinuumRemediationAdvanceInput": {
       "type": "object",

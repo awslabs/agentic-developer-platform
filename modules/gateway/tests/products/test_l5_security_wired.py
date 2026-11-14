@@ -6,12 +6,14 @@ import json
 import subprocess
 import sys
 import zipfile
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
+from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, Mock
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -79,6 +81,8 @@ def _archive_runtime(tmp_path):
         "accepted",
         "continuum_only",
         "continuum_mixed",
+        "continuum_detached",
+        "continuum_detached_continuation",
         "draft_selection",
         "revoked",
         "foreign_product",
@@ -519,6 +523,87 @@ async def test_mounted_security_code_review_admission(
         settings = version.settings
         db_session.add_all([configuration, version, binding, template])
         await db_session.commit()
+    verification = None
+    if provider_boundary in {"continuum_detached", "continuum_detached_continuation"}:
+        from l5_services.models.security_remediation import SecurityRemediation
+
+        from src.auth import l5_continuum_scope as candidate_scope
+
+        source_row = await db_session.scalar(select(ProductSourceBinding).where(ProductSourceBinding.project_id == project_id))
+        source_before = (deepcopy(source_row.desired), deepcopy(source_row.observed), source_row.generation)
+        settings_before = deepcopy(version.settings)
+        original = Run(
+            tenant_id=tenant_id,
+            run_id=str(uuid4()),
+            product_id=product_id,
+            project_id=project_id,
+            service_id="security",
+            configuration_id=configuration.configuration_id,
+            configuration_revision=version.revision,
+            binding_id=binding.binding_id,
+            binding_generation=binding.generation,
+            trigger_id="manual-review",
+            state="succeeded",
+            input={"capability": "vulnerability_remediation", "sources": [deepcopy(source)]},
+            admission={"scope": deepcopy(scope), "exclusions": [], "continuum": deepcopy(settings["continuum"])},
+            deadline_at=now + timedelta(hours=1),
+        )
+        source = {**source, "record_revision": "b" * 40}
+        result_id = str(uuid4())
+        task_id = "tsk_" + str(uuid4())
+        plan = {
+            "schema_version": "1.0",
+            "task_id": task_id,
+            "source_run_id": original.run_id,
+            "source_result_id": result_id,
+            "artifact_id": "patch",
+            "source_ref": source,
+            "binding_id": binding.binding_id,
+            "original_configuration_revision": version.revision,
+            "idempotency_key": "security-review-once-0001",
+            "max_scans": 1,
+            "publication": {"head_revision": source["record_revision"], "validation_status": "passed", "provider": "github"},
+        }
+        verification_ref = candidate_scope.selector(result_id, "patch", None, plan)
+        initial = {
+            "source_binding_id": source_row.id,
+            "source_binding_generation": source_row.generation,
+            "configuration_id": configuration.configuration_id,
+            "configuration_revision": version.revision,
+            "configuration_hash": version.hash,
+            "desired_settings": deepcopy(version.settings),
+            "plan_sha256": candidate_scope.digest(plan),
+        }
+        verification = candidate_scope.selection(initial, plan, original.input["sources"][0], verification_ref)
+        initial[candidate_scope.CONSENT] = verification
+        repair = SecurityRemediation(
+            tenant_id=tenant_id,
+            result_id=result_id,
+            artifact_id="patch",
+            actor_id=owner_id,
+            receipt={
+                "task_id": task_id,
+                "auto_rescan": True,
+                "rescan_plan": plan,
+                "publication": deepcopy(plan["publication"]),
+                "task_observation": {"state": "completed", "completion_receipt": "native-completion", "validated_commit": source["record_revision"]},
+                "rescan_workflow": {"mode": candidate_scope.MODE, "initial": initial},
+            },
+            updated_at=now,
+        )
+        template.revoked_at = now
+        db_session.add_all([original, repair])
+        await db_session.commit()
+        body = {"binding_id": binding.binding_id, "for_control": False, "continuum_verification": verification_ref}
+        preview = await test_client.post(path + "/delegation-scope", json=body)
+        assert preview.status_code == 200, preview.text
+        delegated = await test_client.post(
+            path + "/delegations",
+            json={**body, "scope_digest": preview.json()["scope_digest"], "expires_at": (datetime.now(UTC) + timedelta(hours=2)).isoformat()},
+            headers={"If-Match": preview.headers["etag"], "Idempotency-Key": "continuum-detached-consent-0001"},
+        )
+        assert delegated.status_code == 200, delegated.text
+        template = await db_session.get(CredentialServiceDelegation, delegated.json()["delegation_id"])
     source_file = b"# Architecture\n\nPrivate system overview.\n" if is_threat else b"def checked(): return True\n"
     archive = io.BytesIO()
     with zipfile.ZipFile(archive, "w") as output:
@@ -594,9 +679,45 @@ async def test_mounted_security_code_review_admission(
         "capability": trigger["capability"],
         "sources": [source],
     }
+    if verification is not None:
+        run_input["continuum_verification"] = verification_ref
+        for fault in ("wrong-hash", "missing-selector", "wrong-key"):
+            forged = deepcopy(run_input)
+            if fault == "wrong-hash":
+                forged["continuum_verification"]["plan_sha256"] = "0" * 64
+            elif fault == "missing-selector":
+                forged.pop("continuum_verification")
+            response = await test_client.post(
+                path + "/runs",
+                json=forged,
+                headers={"Idempotency-Key": "wrong-candidate-scan-key" if fault == "wrong-key" else "security-review-once-0001"},
+            )
+            assert response.status_code in {403, 404, 409}, response.text
+            capture.assert_not_awaited()
+            admission_publish.assert_not_awaited()
+    continuation_scope = continuation_reference = None
+    if provider_boundary == "continuum_detached_continuation":
+        from src.l5_continuation_context import ContinuationScope, aware, capture_reference, context, deadline
+        from src.l5_security_continuation import enqueue
+
+        retained = {
+            **repair.receipt,
+            "delivery_mode": "pull_request",
+            "task_request": {"inputs": {"board": "retained-repair-board"}},
+            "rescan_workflow": {**repair.receipt["rescan_workflow"], "run_input": deepcopy(run_input)},
+        }
+        retained["continuation"] = await enqueue(backend, original, result_id, "patch", retained)
+        repair.receipt = retained
+        job = await db_session.get(ProductOperation, (tenant_id, retained["continuation"]["operation_id"]))
+        job.state, job.lease_owner, job.lease_until = "running", "controller-worker", datetime.now(UTC) + timedelta(seconds=90)
+        await db_session.commit()
+        continuation_scope = ContinuationScope(tenant_id, job.id, job.request_hash, aware(job.expires_at), lease_owner=job.lease_owner)
+        with context(continuation_scope):
+            continuation_reference = capture_reference()
     if not is_threat:
         if is_continuum:
-            submitted = await test_client.post(path + "/runs", json=run_input, headers={"Idempotency-Key": "security-review-once-0001"})
+            with context(continuation_scope) if continuation_scope else nullcontext():
+                submitted = await test_client.post(path + "/runs", json=run_input, headers={"Idempotency-Key": "security-review-once-0001"})
             assert submitted.status_code == 503, submitted.text
             preparing_detail = submitted.json()["detail"]
         else:
@@ -610,7 +731,14 @@ async def test_mounted_security_code_review_admission(
             queued = await independent.get(ProductOperation, (tenant_id, preparation_id))
             assert queued.state == "pending" and queued.receipt == {"stage": "queued"}
             assert queued.request["admission_key"] == "security-review-once-0001" and queued.request["run_input"] == run_input
-            assert await independent.scalar(select(Run).where(Run.product_id == product_id)) is None
+            if continuation_scope:
+                assert queued.request["continuation"] == continuation_reference
+                assert deadline() is None
+                parent = await independent.get(ProductOperation, (tenant_id, continuation_scope.operation_id))
+                parent.state, parent.lease_owner, parent.lease_until = "waiting", None, None
+                await independent.commit()
+            run_ids = set((await independent.scalars(select(Run.run_id).where(Run.product_id == product_id))).all())
+            assert run_ids == ({original.run_id} if verification is not None else set())
             assert await independent.scalar(select(Work)) is None
         capture.assert_not_awaited()
         admission_publish.assert_not_awaited()
@@ -625,6 +753,13 @@ async def test_mounted_security_code_review_admission(
                 RunReceipt, (tenant_id, product_id, project_id, "security", owner_id, "submit", "security-review-once-0001")
             )
             assert continued is not None
+            if continuation_scope:
+                durable = await independent.get(Run, (tenant_id, continued.run_id))
+                assert durable.input == run_input
+                assert durable.admission["continuum_verification"] == verification
+                parent = await independent.get(ProductOperation, (tenant_id, continuation_scope.operation_id))
+                assert parent.state == "waiting" and parent.lease_owner is None
+                assert parent.request_hash == continuation_scope.request_hash and aware(parent.expires_at) == continuation_scope.expires_at
         admission_publish.assert_awaited_once()
     run = await backend.submit(product_id, project_id, "security", run_input, "security-review-once-0001")
     capture.assert_awaited_once()
@@ -649,8 +784,47 @@ async def test_mounted_security_code_review_admission(
         assert child.parent_delegation_id == template.id and child.operation_id is None
         if is_continuum:
             assert durable.admission["continuum"] == settings["continuum"]
-            assert child.execution_scope == template.execution_scope
+            if verification is None:
+                assert child.execution_scope == template.execution_scope
+            else:
+                assert candidate_scope.parent_scope(child.execution_scope) == template.execution_scope
+                assert durable.admission[candidate_scope.CONSENT] == verification
+                assert durable.input[candidate_scope.CONSENT] == verification_ref
+                assert candidate_scope.occurrence_source(child) == source
+                current_source = await independent.get(ProductSourceBinding, (tenant_id, source_row.id))
+                current_version = await independent.get(ConfigurationVersion, (tenant_id, configuration.configuration_id, version.revision))
+                assert source_before == (current_source.desired, current_source.observed, current_source.generation)
+                assert current_version.settings == settings_before
     if is_continuum:
+        if verification is not None:
+            current_work = await db_session.get(Work, (tenant_id, work.work_id))
+            current_work.lease_owner = "candidate-source-reader"
+            current_work.lease_until = datetime.now(UTC) + timedelta(seconds=45)
+            current_work.fence = 1
+            await db_session.commit()
+            current_child = await db_session.get(CredentialServiceDelegation, run.admission["delegation_id"])
+            request = CredentialSessionRequest(
+                delegation_id=current_child.id,
+                delegation_revision=current_child.revision,
+                operation_id=run.run_id,
+                attempt_id=current_work.work_id,
+                connection_ref=ConnectionRef.model_validate(source),
+                lease_owner=current_work.lease_owner,
+                lease_fence=current_work.fence,
+            )
+            permit = await get_l5_work_authorizer(db_session)(current_child, request)
+            assert permit.admitted_source_snapshot_ids == frozenset({snapshot.id})
+            current_run = await db_session.get(Run, (tenant_id, run.run_id))
+            retained_admission = deepcopy(current_run.admission)
+            changed = deepcopy(retained_admission)
+            changed["continuum_verification"]["plan"]["source_ref"]["record_revision"] = "c" * 40
+            current_run.admission = changed
+            await db_session.commit()
+            with pytest.raises(HTTPException) as rejected:
+                await get_l5_work_authorizer(db_session)(current_child, request)
+            assert rejected.value.detail["code"] == "stale_delegation_or_attempt"
+            current_run.admission = retained_admission
+            await db_session.commit()
         replay = await test_client.post(path + "/runs", json=run_input, headers={"Idempotency-Key": "security-review-once-0001"})
         assert replay.status_code == 202 and replay.json()["run_id"] == run.run_id, replay.text
         profile = (await test_client.get(profile_path)).json()

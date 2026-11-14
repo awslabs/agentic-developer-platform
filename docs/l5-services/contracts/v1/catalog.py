@@ -842,6 +842,29 @@ def schemas():
     }, optional=("rescan_coverage", "scope_amendment_sha256"))
     definitions["ContinuumRemediationRescanPlan"]["dependentRequired"] = {
         "rescan_coverage": ["scope_amendment_sha256"], "scope_amendment_sha256": ["rescan_coverage"]}
+    definitions["ContinuumVerification"] = obj({
+        "result_id": text(36), "artifact_id": text(255),
+        "attempt_id": {"type": ["string", "null"],
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+        "plan_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    }, optional=("attempt_id",))
+    definitions["ContinuumVerificationSelection"] = obj({
+        "schema_version": {"const": "1.0"}, "selector": ref("ContinuumVerification"),
+        "plan": ref("ContinuumRemediationRescanPlan"), "original_source_ref": ref("RepositorySourceRef"),
+        "source_binding_id": ref("Id"), "source_binding_generation": ref("Version"),
+        "configuration_id": ref("Id"), "configuration_revision": ref("Version"),
+        "configuration_hash": ref("Hash"), "exclusions": array(text(1024), 512),
+    })
+    definitions["LegacyRunInput"]["properties"]["continuum_verification"] = ref("ContinuumVerification")
+    definitions["LegacyRunInput"]["allOf"].append({
+        "if": {"required": ["continuum_verification"]},
+        "then": {"properties": {"service_id": {"const": "security"}, "capability": {"const": "vulnerability_remediation"}}},
+    })
+    definitions["LegacyAdmission"]["properties"]["continuum_verification"] = ref("ContinuumVerificationSelection")
+    definitions["LegacyAdmission"]["allOf"].append({
+        "if": {"required": ["continuum_verification"]},
+        "then": {"required": ["continuum"], "properties": {"service_id": {"const": "security"}}},
+    })
     definitions["ContinuumRemediationAdvanceInput"] = obj({})
     definitions["ContinuumRemediationReadiness"] = obj({
         "operation_id": ref("Id"), "state": text(64), "binding_id": ref("Id"), "binding_generation": ref("Version"),

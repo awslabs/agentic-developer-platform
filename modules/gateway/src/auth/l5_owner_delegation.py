@@ -13,9 +13,10 @@ from uuid import NAMESPACE_URL, uuid5
 import rfc8785
 from fastapi import APIRouter, Depends, Header, HTTPException, Response
 from l5_services.api.configuration import view
+from l5_services.continuum_verification import ContinuumVerification
 from l5_services.models.binding import Binding
 from l5_services.models.configuration import Configuration
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 
@@ -57,15 +58,26 @@ class GrantRequest(BaseModel):
 
     resource_selection: dict | None = None
     native_ui_policy: dict | None = None
+    continuum_verification: ContinuumVerification | None = None
 
 
 class ScopeRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     binding_id: str
-    for_control: Literal[True] = True
-    control_action: Literal["devops_resource_verification", "devops_native_ui"]
+    for_control: bool = True
+    control_action: Literal["devops_resource_verification", "devops_native_ui"] | None = None
     resource_selection: dict | None = None
     native_ui_policy: dict | None = None
+    continuum_verification: ContinuumVerification | None = None
+
+    @model_validator(mode="after")
+    def selected_purpose(self):
+        if self.continuum_verification is None:
+            if not self.for_control or self.control_action is None:
+                raise ValueError("Explicit control selection required")
+        elif self.control_action is not None or self.resource_selection is not None or self.native_ui_policy is not None:
+            raise ValueError("Continuum verification cannot grant another purpose")
+        return self
 
 
 async def _owner(backend, product_id, project_id, service_id, *, active=True):
@@ -114,8 +126,13 @@ async def delegation_scope(
     control_action=None,
     resource_selection=None,
     native_ui_policy=None,
+    continuum_verification=None,
 ):
     configuration, version = await _owner(backend, product_id, project_id, service_id)
+    if continuum_verification is not None and (
+        service_id != "security" or not binding_id or control_action is not None or resource_selection is not None or native_ui_policy is not None
+    ):
+        raise _error(422, "continuum_verification_scope_invalid", "Select one retained Security verification plan.")
     if control_action == "devops_native_ui":
         from src.auth.l5_devops_native_scope import preview
 
@@ -283,6 +300,26 @@ async def delegation_scope(
         branches = branch_selections(settings, backend.actor.org_id, project_id)
         if branches:
             scope[BRANCHES] = branches
+    if continuum_verification is not None:
+        from src.auth import l5_continuum_scope as continuum
+
+        selected_verification = await continuum.resolve(
+            backend.db,
+            tenant_id=backend.actor.org_id,
+            product_id=product_id,
+            project_id=project_id,
+            owner_id=backend.actor.user_id,
+            ref=continuum_verification.model_dump(exclude_none=True)
+            if isinstance(continuum_verification, ContinuumVerification)
+            else continuum_verification,
+        )
+        if (
+            any(selected_verification[k] != scope[k] for k in ("configuration_id", "configuration_revision", "configuration_hash"))
+            or selected_verification["plan"]["binding_id"] != binding_id
+            or selected_verification["original_source_ref"] not in sources
+        ):
+            raise _error(409, "continuum_verification_scope_changed", "The retained verification selection changed.")
+        scope[continuum.CONSENT] = selected_verification
     return {"scope": scope, "scope_digest": _digest(scope), "maximum_lifetime_seconds": 86400}
 
 
@@ -373,6 +410,12 @@ async def _authorize_repository_pins(backend, scope):
 
 
 async def authorize(backend, product_id, project_id, service_id, body, key, etag):
+    if body.continuum_verification is not None:
+        from src.auth import l5_continuum_scope as continuum
+
+        await continuum.lock_receipt(
+            backend.db, tenant_id=backend.actor.org_id, owner_id=backend.actor.user_id, ref=body.continuum_verification.model_dump(exclude_none=True)
+        )
     preview = await delegation_scope(
         backend,
         product_id,
@@ -383,6 +426,7 @@ async def authorize(backend, product_id, project_id, service_id, body, key, etag
         body.control_action,
         body.resource_selection,
         body.native_ui_policy,
+        body.continuum_verification,
     )
     scope, now = preview["scope"], datetime.now(UTC)
     if etag != f'"{scope["configuration_hash"]}"' or body.scope_digest != preview["scope_digest"]:
@@ -432,6 +476,19 @@ async def authorize(backend, product_id, project_id, service_id, body, key, etag
     if credential.aws_verified_version_id != scope["sources"][0]["record_revision"]:
         raise _error(412, "delegation_scope_changed", "The connection changed. Read delegation-scope again.")
     await _authorize_repository_pins(backend, scope)
+    if body.continuum_verification is not None:
+        from src.auth import l5_continuum_scope as continuum
+
+        selected_verification = await continuum.resolve(
+            backend.db,
+            tenant_id=scope["tenant_id"],
+            product_id=product_id,
+            project_id=project_id,
+            owner_id=backend.actor.user_id,
+            ref=body.continuum_verification.model_dump(exclude_none=True),
+        )
+        if scope.get(continuum.CONSENT) != selected_verification:
+            raise _error(412, "delegation_scope_changed", "The retained verification selection changed.")
     if body.control_action in {"cleanup", "devops_setup", "devops_resource_verification", "devops_knowledge_publication", "devops_native_ui"}:
         current = await delegation_scope(
             backend,
@@ -443,6 +500,7 @@ async def authorize(backend, product_id, project_id, service_id, body, key, etag
             body.control_action,
             body.resource_selection,
             body.native_ui_policy,
+            body.continuum_verification,
         )
         if current["scope"] != scope:
             raise _error(412, "delegation_scope_changed", "The selected control scope changed. Review its consent again.")
@@ -601,6 +659,7 @@ def create_owner_delegation_router(backend_dependency):
             body.control_action,
             body.resource_selection,
             body.native_ui_policy,
+            body.continuum_verification,
         )
         response.headers.update({"Cache-Control": "no-store", "ETag": f'"{result["scope"]["configuration_hash"]}"'})
         return result

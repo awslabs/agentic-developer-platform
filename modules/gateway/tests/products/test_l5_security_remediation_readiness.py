@@ -31,6 +31,44 @@ def refreshed(binding, selection, *, minutes=0):
     ]
 
 
+@pytest.mark.parametrize("remaining", [7400, 7100])
+async def test_continuation_caps_new_readiness_consent_without_extending_it(harness, monkeypatch, remaining):
+    from src import l5_continuation_context as continuation
+
+    h = harness
+    fixed = datetime.now(UTC) + timedelta(seconds=remaining)
+    monkeypatch.setattr(continuation, "deadline", lambda: fixed)
+    if remaining <= h.version.settings["limits"]["deadline_seconds"]:
+        with pytest.raises(HTTPException) as error:
+            await readiness.ensure_ready(h.backend, "product", "project", h.plan, h.journal)
+        assert error.value.detail["code"] == "remediation_consent_expired"
+        h.consent.assert_not_awaited()
+        h.backend.start_binding.assert_not_awaited()
+    else:
+        await readiness.ensure_ready(h.backend, "product", "project", h.plan, h.journal)
+        assert h.consent.call_args.args[4].expires_at == fixed
+        monkeypatch.setattr(continuation, "deadline", lambda: fixed + timedelta(hours=1))
+        await readiness.ensure_ready(h.backend, "product", "project", h.plan, h.journal)
+        h.consent.assert_awaited_once()
+        h.backend.start_binding.assert_awaited_once()
+    assert datetime.fromisoformat(h.workflow["readiness_delegation_input"]["expires_at"]) == fixed
+
+
+@pytest.mark.parametrize("boundary", ["consent", "check"])
+async def test_expired_continuation_cannot_start_readiness_effect(harness, monkeypatch, boundary):
+    from src import l5_continuation_context as continuation
+
+    h = harness
+    expired = HTTPException(409, detail={"code": "remediation_continuation_expired"})
+    fence = AsyncMock(side_effect=[expired] if boundary == "consent" else [None, expired])
+    monkeypatch.setattr(continuation, "fence", fence)
+    with pytest.raises(HTTPException) as error:
+        await readiness.ensure_ready(h.backend, "product", "project", h.plan, h.journal)
+    assert error.value.detail["code"] == "remediation_continuation_expired"
+    assert h.consent.await_count == int(boundary == "check")
+    h.backend.start_binding.assert_not_awaited()
+
+
 @pytest.fixture
 async def harness(monkeypatch):
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")

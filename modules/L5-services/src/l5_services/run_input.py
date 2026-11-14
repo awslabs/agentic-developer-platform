@@ -4,6 +4,7 @@ from datetime import UTC, date, datetime
 from typing import Annotated, Literal
 
 from fastapi import HTTPException
+from l5_services.continuum_verification import ContinuumVerification
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, ValidationInfo, field_validator, model_validator
 
 Identifier = Annotated[str, Field(min_length=1, max_length=255)]
@@ -62,8 +63,9 @@ class RunInput(BaseModel):
     pr_base: Revision | None = None
     pr_head: Revision | None = None
     parent_task_ref: RecordRef | None = None
+    continuum_verification: ContinuumVerification | None = None
 
-    @field_validator("pr_base", "pr_head", "parent_task_ref", mode="before")
+    @field_validator("pr_base", "pr_head", "parent_task_ref", "continuum_verification", mode="before")
     @classmethod
     def non_null_reference(cls, value):
         if value is None or isinstance(value, str) and value in {"latest", "null", "HEAD"}:
@@ -72,6 +74,8 @@ class RunInput(BaseModel):
 
     @model_validator(mode="after")
     def source_types(self):
+        if self.continuum_verification is not None and (self.capability != "vulnerability_remediation" or len(self.sources) != 1):
+            raise ValueError("Continuum verification requires one vulnerability-remediation source")
         expected = "document" if self.capability == "threat_model" else "repository_commit"
         if any(source.record_type != expected for source in self.sources):
             raise ValueError("source type does not match capability")

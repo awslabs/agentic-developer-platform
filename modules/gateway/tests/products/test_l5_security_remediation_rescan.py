@@ -259,6 +259,9 @@ async def test_interrupted_workflow_recovers_same_effects_and_one_scan(journal_b
     from src.products import repository_pin, routes
 
     backend, row = journal_backend
+    # Retained pre-detached workflows keep their original effect journal/mode.
+    row.receipt = {**row.receipt, "rescan_workflow": {"schema_version": "1.0"}}
+    await backend.db.commit()
     original, candidate, settings, project = selection
     choices, changed = flow.transition(settings, project, original, candidate, "native-binding")
     plan = {"idempotency_key": "one-paid-scan", "source_ref": candidate, "binding_id": "native-binding"}
