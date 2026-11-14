@@ -651,8 +651,8 @@ python3 modules/L5-services/scripts/dispatch-transform-candidate.py \
   --receipt "$PRIVATE_DIR/candidate-dispatch.json"
 ```
 
-Use the reviewed checkout, installed dependencies and the already selected AWS
-operator/deployment role. The command checks that caller identity, the immutable
+Use the reviewed checkout and the already selected AWS operator/deployment role.
+The dispatcher uses only Python standard-library dependencies. The command checks that caller identity, the immutable
 release manifest, matching healthy worker/repair archives, scoped IAM, runtime
 and database readiness, the five-minute worker timeout, and disabled consumers.
 It checks the installed state again after invocation. It has no resume or queue
@@ -662,16 +662,69 @@ then claims only its existing generation-one setup work. The installed callback
 obtains current broker/source authority and rechecks the original owner grant,
 configuration, source, isolation pins and deadline before native effects.
 
-Dispatch uses the original admission deadline, including time spent in preflight.
-Prepare deployment/readiness before admitting the candidate. The command waits
-for one synchronous invocation, disables SDK retries and writes its private
-dispatch intent before the call. Preserve that receipt and response. An uncertain
-response requires observation of the original owner operation; it cannot extend
-the deadline or create replacement work. A repeated invocation can only read a
-retained terminal outcome or contend for the original fenced work. The queued
-copy remains retained and becomes inert after the original work completes.
-`result: observed` means the candidate's terminal observations were retained;
-the response still reports `qualified: false` and `normal_run_admitted: false`.
+For a protected GitHub invocation, use operation `dispatch-transform-candidate`
+in the existing **L5 Service Worker Lifecycle** workflow, with service
+`transform`. It runs on reviewed `main` under the same protected environment and
+release exclusion as other worker operations. It requires that environment's
+explicit `ADP_L5_DEPLOY_ROLE_ARN`; another deployment role or ambient credentials
+cannot substitute. Select the reviewed main-ancestor source SHA, gateway wheel
+digest and immutable manifest version matching the installed worker archive.
+
+Stage the exact owner GET response in a private handoff with schema
+`transform-candidate-handoff/v1`. Its four fields are:
+
+| Field | Content |
+| --- | --- |
+| `schema` | `transform-candidate-handoff/v1` |
+| `target` | Exact `environment`, `account`, `role_arn` and `bucket` selected for the protected lifecycle job |
+| `release` | Exact `source_sha`, `gateway_wheel_sha256` and `manifest_version` selected for the installed release |
+| `observation` | Original owner GET JSON object, preserving the retained selection and admission/deadline timestamps |
+
+Use the existing authorized evidence writer to upload the handoff bytes to the
+protected release bucket under
+`l5/transform/candidate-dispatch/observations/<sha256-of-bytes>.json`, using
+`PutObject` with `IfNoneMatch: "*"`. Retain its non-null object version and the
+SHA256 of those exact bytes. The workflow input `candidate_handoff_ref` is a JSON
+object with `key`, `version_id` and `sha256`, saved privately below as
+`candidate-handoff-ref.json`. Never put owner credentials or the observation
+itself in workflow inputs, logs or GitHub artifacts.
+
+```bash
+gh workflow run l5-services-worker-lifecycle.yml --ref main \
+  -f operation=dispatch-transform-candidate -f service=transform \
+  -f environment=dev -f release_source_sha="$REVIEWED_SOURCE_SHA" \
+  -f gateway_wheel_sha256="$GATEWAY_WHEEL_SHA256" \
+  -f manifest_version="$MANIFEST_VERSION" \
+  -f candidate_handoff_ref="$(cat "$PRIVATE_DIR/candidate-handoff-ref.json")"
+```
+
+The existing evidence bucket must have versioning enabled. Its existing L5
+release policy needs `GetBucketVersioning`, `GetObject`, `GetObjectVersion` and
+`PutObject` under `l5/`; the dispatcher adds no IAM grant. It bounds the private
+handoff read, checks its exact stored version and digest, and rejects any target
+or release mismatch. Direct local-file dispatch stages the same handoff and uses
+the same durable claim; it cannot bypass workflow retry protection.
+
+Dispatch uses the original admission deadline, including workflow queue and
+preflight time. Prepare deployment/readiness before admitting the candidate;
+a queued or expired job cannot extend the deadline or create replacement work.
+Immediately before the send, the dispatcher conditionally creates and reads back
+a versioned invocation claim under `l5/transform/candidate-dispatch/invocations/`.
+The key derives only from the original tenant, Product, project and operation,
+so changing the workflow run, request hash, release selection or local receipt
+cannot acquire another send. A pre-existing claim, an uncertain write or a
+failed claim readback prevents invocation. Claims are retained even when the
+job stops before sending; do not delete a claim to recover an uncertain job.
+
+The command waits for one synchronous invocation with SDK retries disabled. It
+retains the private local receipt and writes a separate versioned outcome under
+`l5/transform/candidate-dispatch/outcomes/`; the immutable claim records that
+outcome's key. Preserve these receipts and the Lambda response. An uncertain
+invocation requires observation of the original owner operation and its original
+Pod/artifacts. The queued copy remains retained and becomes inert after the
+original work completes. `result: observed` means the candidate's terminal
+observations were retained; the response still reports `qualified: false` and
+`normal_run_admitted: false`.
 
 `GET .../operator-qualification/{operation_id}` returns the retained operation
 and its observation artifact reference. The private artifact retains original

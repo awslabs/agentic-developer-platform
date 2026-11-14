@@ -427,6 +427,6 @@ def test_shared_workflow_keeps_reconciliation_protected_and_separate_from_lifecy
             assert '--service "$SERVICE"' in command
             commands.append(command)
         if 'worker-lifecycle.py "$OPERATION"' in command:
-            assert step["if"] == "inputs.operation != 'reconcile-wa-schedule-scope' && inputs.operation != 'reconcile-transform-schedule-scope'"
+            assert step["if"] == "inputs.operation != 'reconcile-wa-schedule-scope' && inputs.operation != 'reconcile-transform-schedule-scope' && inputs.operation != 'dispatch-transform-candidate'"
     assert len(commands) == 1
     assert not any(text in commands[0] for text in ("publish-workers", "resume", "rollout", "playwright", "deploy-infra.py apply"))
