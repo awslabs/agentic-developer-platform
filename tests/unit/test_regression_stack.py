@@ -49,7 +49,10 @@ def test_live_browser_requires_explicit_target_authorization(filename, authoriza
     assert guard["id"] == "live-browser-policy"
     assert "if" not in guard
     assert not guard.get("continue-on-error") and not job.get("continue-on-error")
-    assert guard["env"]["LIVE_BROWSER_AUTHORIZED"] == "${{ vars.ADP_LIVE_BROWSER_AUTOMATION_ENABLED }}"
+    setting = ("PRODUCT_PROFILE_LIVE_BROWSER_AUTOMATION_ENABLED"
+               if filename.startswith("product-profile-")
+               else "ADP_LIVE_BROWSER_AUTOMATION_ENABLED")
+    assert guard["env"]["LIVE_BROWSER_AUTHORIZED"] == "${{ vars." + setting + " }}"
     summary = tmp_path / "summary.md"
     result = subprocess.run(
         ["bash", "-e", "-c", guard["run"]],

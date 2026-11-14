@@ -108,7 +108,7 @@ def _pinned_scenario_selectors(rows, revision, request):
                         type(metadata.get("size")) is not int or metadata["size"] != len(content) or
                         len(content) > source_reader.MAX_RECEIPT_BYTES or
                         metadata.get("sha") != hashlib.sha1(
-                            f"blob {len(content)}\0".encode() + content).hexdigest()):
+                            f"blob {len(content)}\0".encode() + content, usedforsecurity=False).hexdigest()):
                     raise ValueError("scenario source metadata differs")
                 tree = ast.parse(content.decode("utf-8"))
             except (OSError, TypeError, ValueError, KeyError, UnicodeError, SyntaxError,
@@ -151,7 +151,7 @@ def acceptance_inventory_snapshot(revision, accepted_digest, bindings, plan_bind
                 type(response.get("size")) is not int or response["size"] != len(content) or
                 len(content) > source_reader.MAX_RECEIPT_BYTES or
                 response.get("sha") != hashlib.sha1(
-                    f"blob {len(content)}\0".encode() + content).hexdigest()):
+                    f"blob {len(content)}\0".encode() + content, usedforsecurity=False).hexdigest()):
             raise ValueError("mapping metadata")
         mapping = json.loads(content)
     except (OSError, TypeError, ValueError, KeyError, UnicodeError, binascii.Error) as error:

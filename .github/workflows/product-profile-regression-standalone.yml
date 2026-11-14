@@ -61,11 +61,11 @@ jobs:
         id: live-browser-policy
         shell: bash
         env:
-          LIVE_BROWSER_AUTHORIZED: ${{ vars.ADP_LIVE_BROWSER_AUTOMATION_ENABLED }}
+          LIVE_BROWSER_AUTHORIZED: ${{ vars.PRODUCT_PROFILE_LIVE_BROWSER_AUTOMATION_ENABLED }}
         run: |
           if [ "$LIVE_BROWSER_AUTHORIZED" != true ]; then
             echo "::error::live_browser_not_authorized: browser checks were not run. The target owner must explicitly authorize live browser automation in the selected protected GitHub environment."
-            echo 'BLOCKED: live browser automation is not authorized for this target. No browser acceptance evidence was produced. After target-owner authorization, set ADP_LIVE_BROWSER_AUTOMATION_ENABLED=true in the selected protected GitHub environment and rerun. Keep it false when automation is prohibited.' >> "$GITHUB_STEP_SUMMARY"
+            echo 'BLOCKED: live browser automation is not authorized for this target. No browser acceptance evidence was produced. After target-owner authorization, set PRODUCT_PROFILE_LIVE_BROWSER_AUTOMATION_ENABLED=true in the selected protected GitHub environment and rerun. Keep it false when automation is prohibited.' >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
 
