@@ -1,7 +1,7 @@
 """Bounded settled bootstraps preserving their retained component retry lineage.
 
-The original closure and retry remain immutable provenance. This deliberately
-does not authorize arbitrary terminal retries or extend the original attempt cap.
+The original closure and retry remain immutable provenance. One explicitly
+owner-bound extension can admit attempt six without changing any prior attempt.
 """
 
 import json
@@ -15,7 +15,49 @@ FIRST_KINDS = frozenset({ORIGINAL_COMPONENTS_KIND, ACQUISITION_KIND})
 MAX_PREDECESSORS = 4
 
 
-def validate_unstarted_retries(retries, operation, lease, call, old, source):
+def validate_attempt_extension(extension, closure, *, subject=None):
+    """Validate a request for attempt six, never confer execution authority."""
+    from .settled_bootstrap import require
+
+    require(isinstance(extension, dict))
+    require(
+        set(extension)
+        == {
+            "authorized_by",
+            "authorization",
+            "previous_limit",
+            "recorded_attempts",
+            "additional_attempts",
+        }
+    )
+    require(isinstance(closure, dict) and closure.get("kind") == KIND)
+    require(
+        all(
+            type(extension[k]) is int
+            for k in ("previous_limit", "recorded_attempts", "additional_attempts")
+        )
+        and (
+            extension["previous_limit"],
+            extension["recorded_attempts"],
+            extension["additional_attempts"],
+        )
+        == (5, 5, 1)
+        and closure["lease"]["attempts"] == closure["lease"]["max_attempts"] == 5
+    )
+    require(
+        isinstance(extension["authorization"], str)
+        and 1 <= len(extension["authorization"].strip()) <= 2048
+        and isinstance(extension["authorized_by"], str)
+        and bool(extension["authorized_by"].strip())
+        and extension["authorized_by"] == closure["predecessor"]["requester"]
+        and (subject is None or extension["authorized_by"] == subject)
+    )
+    return extension
+
+
+def validate_unstarted_retries(
+    retries, operation, lease, call, old, source, *, prior=None
+):
     """Account for consumed execution attempts that native recovery released.
 
     Each retained interval starts with acquisition, contains only authenticated
@@ -34,7 +76,22 @@ def validate_unstarted_retries(retries, operation, lease, call, old, source):
         )
     )
     require(lease["attempts"] == old["lease"]["attempts"] + len(retries) + 1)
-    require(lease["max_attempts"] == old["lease"]["max_attempts"])
+    ceiling = old["lease"]["max_attempts"]
+    if prior is not None:
+        proof = decoded(prior["proof"])
+        if "attempt_extension" in proof:
+            require(proof["evidence_kind"] == COMPONENTS_KIND)
+            extension = validate_attempt_extension(
+                proof["attempt_extension"], old, subject=prior["requester"]
+            )
+            require(extension == proof["owner_evidence"].get("attempt_extension"))
+            ceiling += extension["additional_attempts"]
+    require(lease["max_attempts"] == ceiling)
+    require(
+        type(lease["attempts"]) is int
+        and type(lease["max_attempts"]) is int
+        and lease["attempts"] <= ceiling
+    )
     expected_fence = old["lease"]["fence_token"] + 2  # native reset then acquire
     next_sources = [r["audits"][0] for r in retries[1:]] + ([source] if retries else [])
     for retry, following in zip(retries, next_sources, strict=True):
@@ -109,6 +166,35 @@ async def read_unstarted_retries(connection, operation, lease, call, prior):
     ]
     require(len(sources) == 1)
     current = snapshot(dict(sources[0]))
+    extension = decoded(prior["proof"]).get("attempt_extension")
+    if extension is not None:
+        validate_attempt_extension(extension, old, subject=prior["requester"])
+        recorded = await connection.fetch(
+            "SELECT * FROM harness_execution_audit WHERE operation_id=$1 "
+            "AND event='execution-attempt-limit-extended' AND fence_token=$2",
+            operation["operation_id"],
+            lower,
+        )
+        require(len(recorded) == 1)
+        event = snapshot(dict(recorded[0]))
+        require(
+            event["allowed"] is True
+            and event["actor"] == prior["requester"]
+            and event["attempt_id"] == prior["source_attempt_id"]
+            and all(
+                event[k] == operation[k]
+                for k in ("operation_id", "org_id", "workspace_id")
+            )
+            and event["detail"]
+            == (
+                "Explicit protected authorization: limit 5 to 6; "
+                f"5 recorded attempts retained; receipt {prior['reauthorization_id']}"
+            )
+            and event["id"] < current["id"]
+            and datetime.fromisoformat(old["lease"]["closed_at"])
+            <= datetime.fromisoformat(event["recorded_at"])
+            <= datetime.fromisoformat(current["recorded_at"])
+        )
     gap = [dict(a) for a in audits if a["fence_token"] < upper]
     claims = await connection.fetch(
         "SELECT * FROM harness_recovery_claim_bindings WHERE operation_id=$1 "
@@ -149,7 +235,7 @@ async def read_unstarted_retries(connection, operation, lease, call, prior):
         )
     require(len(claims) == sum(len(i["claims"]) for i in intervals))
     return validate_unstarted_retries(
-        snapshot(intervals), operation, lease, call, old, current
+        snapshot(intervals), operation, lease, call, old, current, prior=prior
     )
 
 
@@ -214,6 +300,7 @@ def validate(value):
         call,
         old,
         value["source_audit"],
+        prior=prior,
     )
     require(
         all(
@@ -399,7 +486,6 @@ def recoverable(proof):
         require(
             not any(
                 {
-                    "attempt_extension",
                     "denied_grant",
                     "retained_revocation",
                     "precomponent_failures",
@@ -407,6 +493,9 @@ def recoverable(proof):
                 for v in (proof, owner)
             )
         )
+        if "attempt_extension" in proof or "attempt_extension" in owner:
+            require(proof.get("attempt_extension") == owner.get("attempt_extension"))
+            validate_attempt_extension(proof["attempt_extension"], closure)
         plan, progress = journal["retained_plan"], journal["retained_progress"]
         require(
             journal["plan_sha256"] == digest(plan)

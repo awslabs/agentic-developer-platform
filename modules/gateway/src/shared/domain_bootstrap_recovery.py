@@ -109,7 +109,7 @@ def validate(value, *, require_fresh=True):
         acquisition = value["evidence_kind"] == ACQUISITION_KIND
         if acquisition:
             validate_source_prefix(source, extension_boundary(value))
-        elif value["evidence_kind"] != RETAINED_KIND:
+        elif value["evidence_kind"] not in {RETAINED_KIND, repeated_components.KIND}:
             raise ValueError("attempt extension requires retained revocation")
         validate_attempt_extension(value["attempt_extension"], acquisition=acquisition)
     return value

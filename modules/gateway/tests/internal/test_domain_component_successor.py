@@ -88,8 +88,12 @@ def successor_row(old, *, claim="f" * 64):
 
 
 @pytest.fixture
-async def successor(settled_bootstrap):
+async def successor(settled_bootstrap, request):
     paid, body, evidence = settled_bootstrap
+    options = getattr(request, "param", {})
+    if isinstance(options, int):
+        options = {"no_call_retries": options}
+    source_principal = options.get("source_principal", "second-worker")
     result = await paid.post("/recover-settled-bootstrap", body, role="producer")
     assert result.status_code == 200, result.text
     async with paid.connect() as connection:
@@ -101,6 +105,16 @@ async def successor(settled_bootstrap):
             progress = json.loads(row["progress_json"])
             progress["workspace-namespace"]["identity"] = json.loads(original["progress_json"])["workspace-namespace"]["identity"]
             row["progress_json"] = json.dumps(progress)
+        for index in range(options.get("no_call_retries", 0)):
+            await acquire(connection, operation_id=body["operation_id"], holder=f"no-call-{index}", attempt_id=f"no-call-{index}")
+            await connection.execute(
+                "UPDATE harness_operation_leases SET expires_at=now()-interval '1 hour',runtime_deadline=now()-interval '1 hour'"
+            )
+            released = await sweep_scoped_expired_leases(
+                connection,
+                principal=ResolvedPrincipal(body["org_id"], body["workspace_id"], f"no-call-observer-{index}", frozenset({"workspace:recover"})),
+            )
+            assert released.results[0].action == "retried"
         await connection.execute(
             "INSERT INTO workspace_bootstrap_authority VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)",
             *[
@@ -108,7 +122,7 @@ async def successor(settled_bootstrap):
                 for k in ("workspace_id", "operation_id", "org_id", "cluster_arn", "generation", "claim", "revoked", "plan_json", "progress_json")
             ],
         )
-        granted = await acquire(connection, operation_id=body["operation_id"], holder="second-worker", attempt_id="second-worker")
+        granted = await acquire(connection, operation_id=body["operation_id"], holder=source_principal, attempt_id=source_principal)
         record = _record(await connection.fetchrow("SELECT * FROM harness_operations"))
     step = admitted_steps(record)[0]
     await OperationExecutor(granted, connect=paid.connect).record_intent(
@@ -179,7 +193,7 @@ async def successor(settled_bootstrap):
         "settled_bootstrap": closure,
         "source_key": calls[0]["idempotency_key"],
         "source_fence": calls[0]["fence_token"],
-        "source_principal": "second-worker",
+        "source_principal": source_principal,
         "source_acquired_at": closure["source_audit"]["recorded_at"],
         "source_image": image,
         "source_revision": source["revision"],
@@ -188,6 +202,295 @@ async def successor(settled_bootstrap):
     }
     value["record_id"] = record_id(value)
     return paid, binding, operation, dict(calls[0]), original, row, value
+
+
+def one_reader_attempt(evidence):
+    """Attach owner authorization to a real exhausted closure, retaining its history."""
+    evidence = copy.deepcopy(evidence)
+    closure = evidence["settled_bootstrap"]
+    assert closure["lease"]["attempts"] == closure["lease"]["max_attempts"] == 5
+    assert len(closure["unstarted_retries"]) == 3
+    evidence["attempt_extension"] = {
+        "authorized_by": closure["predecessor"]["requester"],
+        "authorization": "Authorize exactly one attempt after the recorded reader cleanup",
+        "previous_limit": 5,
+        "recorded_attempts": 5,
+        "additional_attempts": 1,
+    }
+    proof = json.loads(closure["predecessor"]["proof"])
+    proof.update(
+        evidence_kind=KIND,
+        owner_evidence=evidence,
+        owner_evidence_id=evidence["record_id"],
+        revoked_bootstrap=copy.deepcopy(evidence["revoked_bootstrap"]),
+        settled_bootstrap=copy.deepcopy(closure),
+        bootstrap_components_started=True,
+        bootstrap_components_retained=True,
+        bootstrap_admission_started=False,
+        attempt_extension=copy.deepcopy(evidence["attempt_extension"]),
+    )
+    return evidence, proof
+
+
+@pytest.mark.parametrize("settled_bootstrap", ["components-same-cap"], indirect=True)
+@pytest.mark.parametrize("successor", [3], indirect=True)
+@pytest.mark.parametrize(
+    "fault",
+    [
+        None,
+        "subject",
+        "count",
+        "limit",
+        "plus-two",
+        "bool",
+        "missing-owner",
+        "missing-proof",
+        "owner-mismatch",
+        "source",
+        "old-journal",
+        "component",
+        "still-granted",
+    ],
+)
+async def test_one_reader_attempt_keeps_gateway_owner_and_cleanup_boundaries(successor, fault):
+    from harness_jobs.identity import OperationRefused
+    from harness_jobs.provider_retry import bootstrap_boundary_identity
+
+    paid, _, _, _, original, row, raw = successor
+    evidence, proof = one_reader_attempt(raw)
+    before = copy.deepcopy(raw)
+    extension = evidence["attempt_extension"]
+    if fault == "subject":
+        extension["authorized_by"] = "another-human"
+    elif fault == "count":
+        extension["recorded_attempts"] = 4
+    elif fault == "limit":
+        extension["previous_limit"] = 6
+    elif fault == "plus-two":
+        extension["additional_attempts"] = 2
+    elif fault == "bool":
+        extension["additional_attempts"] = True
+    elif fault == "source":
+        evidence["source_hashes"] = {**evidence["source_hashes"], "unreviewed.py": "f" * 64}
+    elif fault in {"old-journal", "component", "still-granted"}:
+        generation = original["generation"] if fault == "old-journal" else row["generation"]
+        journal = next(j for j in evidence["revoked_bootstrap"]["journals"] if j["generation"] == generation)
+        progress = journal["retained_progress"]
+        if fault == "still-granted":
+            progress["installer-entry"]["phase"] = "granted"
+        else:
+            next(iter(progress["components"].values()))["identity"]["uid"] = "foreign-component"
+        journal["revoked_progress_sha256"] = digest(progress)
+    proof["attempt_extension"] = copy.deepcopy(extension)
+    proof["revoked_bootstrap"] = copy.deepcopy(evidence["revoked_bootstrap"])
+    if fault == "missing-owner":
+        evidence.pop("attempt_extension")
+    elif fault == "missing-proof":
+        proof.pop("attempt_extension")
+    elif fault == "owner-mismatch":
+        proof["attempt_extension"]["authorization"] = "A different owner authorization"
+    if fault in {"missing-owner", "missing-proof", "owner-mismatch"}:
+        with pytest.raises(OperationRefused):
+            bootstrap_boundary_identity(proof)
+    elif fault:
+        with pytest.raises((ValueError, OperationRefused)):
+            validate(evidence)
+    else:
+        assert validate(evidence) is evidence
+        assert bootstrap_boundary_identity(proof) == evidence
+        assert evidence["settled_bootstrap"] == raw["settled_bootstrap"]
+        async with paid.connect() as connection:
+            lease = dict(await connection.fetchrow("SELECT * FROM harness_operation_leases"))
+            assert lease["attempts"] == lease["max_attempts"] == 5
+            assert await connection.fetchval("SELECT count(*) FROM harness_provider_retries") == 1
+            assert (
+                dict(await connection.fetchrow("SELECT * FROM workspace_bootstrap_authority WHERE generation=$1", original["generation"])) == original
+            )
+            assert dict(await connection.fetchrow("SELECT * FROM workspace_bootstrap_authority WHERE generation=$1", row["generation"])) == row
+    assert raw == before
+
+
+@pytest.mark.parametrize("settled_bootstrap", ["components-same-cap"], indirect=True)
+@pytest.mark.parametrize("successor", [{"no_call_retries": 3, "source_principal": "second-worker#1"}], indirect=True)
+@pytest.mark.parametrize("fault", [None, "current-owner", "current-attempts"])
+async def test_gateway_prove_propagates_only_current_owner_bound_one_attempt(successor, db_session, monkeypatch, fault):
+    from unittest.mock import AsyncMock, Mock
+
+    from harness_jobs.identity import OperationRefused
+    from harness_jobs.provider_retry import bootstrap_boundary_identity
+
+    paid, binding, operation, call, original, row, raw = successor
+    evidence, _ = one_reader_attempt(raw)
+    identity = {k: evidence[k] for k in ("operation_id", "org_id", "workspace_id", "plan_digest", "source_key", "source_fence")}
+
+    def protected_evidence(selected):
+        assert selected == identity
+        return validate(copy.deepcopy(evidence))
+
+    monkeypatch.setattr(bootstrap, "read_evidence", protected_evidence)
+    # External execution-record transport is independent of the native closure,
+    # owner policy, artifact and journal validation exercised by real prove().
+    mappings = AsyncMock(return_value=[])
+    monkeypatch.setattr(bootstrap, "expired_execution_proof", mappings)
+    store = SimpleNamespace(
+        authority=SimpleNamespace(load_execution=Mock(return_value=SimpleNamespace(workload_binding=evidence["workload_binding"]))),
+        _read=Mock(return_value={"pod_name": {"S": evidence["source_pod_name"]}}),
+    )
+    async with paid.connect() as connection:
+        if fault == "current-attempts":
+            await connection.execute("UPDATE harness_operation_leases SET attempts=4")
+        lease = dict(await connection.fetchrow("SELECT * FROM harness_operation_leases"))
+    if fault == "current-owner":
+        operation = {**operation, "requester": "different-current-human"}
+    if fault:
+        with pytest.raises((ValueError, OperationRefused, HTTPException)):
+            await bootstrap.prove(db_session, store, binding, operation, lease, call, settled=True)
+        mappings.assert_not_awaited()
+    else:
+        proof = await bootstrap.prove(db_session, store, binding, operation, lease, call, settled=True)
+        assert proof["attempt_extension"] == proof["owner_evidence"]["attempt_extension"] == evidence["attempt_extension"]
+        assert proof["settled_bootstrap"] == evidence["settled_bootstrap"]
+        assert bootstrap_boundary_identity(proof) == evidence
+        assert proof["source_artifact_id"] == call["target"] and len(proof["source_artifact_sha256"]) == 64
+        mappings.assert_awaited_once_with(store, binding, operation, lease, source_principal=call["attempt_id"])
+        store.authority.load_execution.assert_called_once_with(invocation_id="second-worker", tenant_id=binding.adp_org_id)
+        store._read.assert_called_once_with("TENANT#" + binding.adp_org_id, "EXEC#second-worker")
+        async with paid.connect() as connection:
+            assert dict(await connection.fetchrow("SELECT * FROM harness_operation_leases")) == lease
+            assert (
+                dict(await connection.fetchrow("SELECT * FROM workspace_bootstrap_authority WHERE generation=$1", original["generation"])) == original
+            )
+            assert dict(await connection.fetchrow("SELECT * FROM workspace_bootstrap_authority WHERE generation=$1", row["generation"])) == row
+
+
+@pytest.mark.parametrize("settled_bootstrap", ["components-same-cap"], indirect=True)
+@pytest.mark.parametrize("successor", [3], indirect=True)
+@pytest.mark.parametrize(
+    "fault",
+    [
+        None,
+        "enrolled-human",
+        "expiry-count",
+        "expiry-limit",
+        "live-session",
+        "source",
+        "changed-snapshot",
+        "changed-expiry",
+        "unrevoked",
+        "old-journal",
+        "planned-actor",
+        "provider-verifier",
+        "tagged-verifier",
+        "cleanup-role",
+        "cleanup-entry",
+        "inventory-denied",
+    ],
+)
+async def test_one_reader_attempt_owner_collects_actual_cleanup_and_current_expiry(successor, monkeypatch, fault):
+    from datetime import UTC, datetime, timedelta
+    from pathlib import Path
+    from unittest.mock import Mock
+
+    from botocore.exceptions import ClientError
+    from harness_jobs.identity import OperationRefused
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[4] / "modules/domain-apps/superplane"))
+    from installation import bootstrap_components_repeat as owner
+
+    _, _, operation, _, original, row, raw = successor
+    evidence, _ = one_reader_attempt(raw)
+    descriptor = {
+        k: copy.deepcopy(evidence[k])
+        for k in ("operation_id", "source_principal", "source_key", "source_fence", "settled_bootstrap", "attempt_extension")
+    }
+    expiry = {
+        **{k: copy.deepcopy(v) for k, v in descriptor.items() if k != "attempt_extension"},
+        "original_authority_expired": True,
+        "issued_sessions_expired": fault != "live-session",
+        "earliest_owner_evidence_at": (datetime.now(UTC) - timedelta(minutes=1)).isoformat(),
+        "attempts": 4 if fault == "expiry-count" else 5,
+        "max_attempts": 4 if fault == "expiry-limit" else 5,
+    }
+    snapshot = {
+        "journal": copy.deepcopy(row),
+        "journals": sorted(copy.deepcopy([original, row]), key=lambda j: j["generation"]),
+        "revoked_bootstrap": copy.deepcopy(evidence["revoked_bootstrap"]),
+    }
+    if fault == "unrevoked":
+        for journal in [snapshot["journal"], *snapshot["journals"]]:
+            if journal["generation"] == row["generation"]:
+                journal["revoked"] = False
+    elif fault == "old-journal":
+        previous = next(j for j in snapshot["journals"] if j["generation"] == original["generation"])
+        progress = json.loads(previous["progress_json"])
+        next(iter(progress["components"].values()))["identity"]["uid"] = "foreign-component"
+        previous["progress_json"] = json.dumps(progress)
+    elif fault == "source":
+        evidence["source_image"] = "unqualified@sha256:" + "0" * 64
+    provider = "arn:aws:iam::123456789012:role/original-provider"
+    enrollment = {
+        "authority": {
+            "subject": "foreign-human" if fault == "enrolled-human" else operation["requester"],
+            "region": row["cluster_arn"].split(":")[3],
+            "role_arn": provider,
+        }
+    }
+    plan = json.loads(row["plan_json"])
+    actors = {g["principal_arn"] for g in plan["grants"] if g["kind"] == "eks-entry"}
+    surviving_actor = next(iter(actors))
+    cleanup = "arn:aws:iam::" + row["cluster_arn"].split(":")[4] + ":role/sp-acquisition-cleanup-" + row["generation"][:24]
+    extra = provider if fault == "provider-verifier" else "arn:aws:iam::123456789012:role/tagged-verifier"
+    eks, iam = Mock(), Mock()
+
+    def describe(**request):
+        assert set(request) == {"clusterName", "principalArn"}
+        assert request["clusterName"] == row["cluster_arn"].split("/")[-1]
+        principal = request["principalArn"]
+        if fault == "inventory-denied":
+            raise ClientError({"Error": {"Code": "AccessDeniedException"}}, "DescribeAccessEntry")
+        if (fault == "planned-actor" and principal == surviving_actor) or (fault == "cleanup-entry" and principal == cleanup):
+            return {"accessEntry": {"principalArn": principal}}
+        if fault in {"provider-verifier", "tagged-verifier"} and principal == extra:
+            return {"accessEntry": {"principalArn": extra, "tags": {"superplane-cleanup-permit": "unclosed"} if fault == "tagged-verifier" else {}}}
+        raise ClientError({"Error": {"Code": "ResourceNotFoundException"}}, "DescribeAccessEntry")
+
+    eks.describe_access_entry.side_effect = describe
+    eks.list_access_entries.return_value = {"accessEntries": [extra] if fault in {"provider-verifier", "tagged-verifier"} else []}
+    if fault != "cleanup-role":
+        iam.get_role.side_effect = ClientError({"Error": {"Code": "NoSuchEntity"}}, "GetRole")
+    reads = {"snapshot": 0, "expiry": 0}
+
+    def observed(which, value):
+        reads[which] += 1
+        result = copy.deepcopy(value)
+        if fault == "changed-" + which and reads[which] == 2:
+            result["changed"] = True
+        return result
+
+    collected = copy.deepcopy(evidence)
+    collected.pop("attempt_extension")
+    monkeypatch.setattr(owner, "collect", lambda *args, **kwargs: copy.deepcopy(collected))
+
+    def collect():
+        return owner.collect_components(
+            enrollment,
+            {},
+            descriptor,
+            SimpleNamespace(client=lambda service, **kwargs: eks if service == "eks" else iam),
+            read_snapshot=lambda: observed("snapshot", snapshot),
+            read_expiry=lambda: observed("expiry", expiry),
+        )
+
+    if fault:
+        with pytest.raises((ValueError, OperationRefused, ClientError)):
+            collect()
+    else:
+        assert collect() == evidence
+        assert reads == {"snapshot": 3, "expiry": 3}
+        assert {call.kwargs["principalArn"] for call in eks.describe_access_entry.call_args_list} == actors | {cleanup}
+        eks.list_access_entries.assert_called_once_with(clusterName=row["cluster_arn"].split("/")[-1])
+        iam.get_role.assert_called_once_with(RoleName=cleanup.rsplit("/", 1)[1])
+        assert evidence["settled_bootstrap"] == raw["settled_bootstrap"]
 
 
 @pytest.mark.parametrize("settled_bootstrap", ["acquisition"], indirect=True)

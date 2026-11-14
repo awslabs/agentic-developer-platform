@@ -84,9 +84,11 @@ def validate(value, *, grant_identity=None, repeat_contract=None):
 
     require = original.require
     require(value.get("evidence_kind") == KIND)
-    require(not {"attempt_extension", "denied_grant", "retained_revocation", "precomponent_failures"}.intersection(value))
+    require(not {"denied_grant", "retained_revocation", "precomponent_failures"}.intersection(value))
     repeat = repeat_contract
     closure = repeat.validate(value["settled_bootstrap"])
+    if "attempt_extension" in value:
+        repeat.validate_attempt_extension(value["attempt_extension"], closure)
     prior_receipt = closure["predecessor"]
     previous = repeat.retained_journals(closure)
     revoked = value["revoked_bootstrap"]

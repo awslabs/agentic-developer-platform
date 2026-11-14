@@ -595,9 +595,11 @@ def _complete_acquisition_extension(owner):
 
 
 def bootstrap_boundary_identity(proof):
+    from . import settled_bootstrap_repeat as repeated
     from .bootstrap_provenance_assumption import validate_proof
 
     owner = proof.get("owner_evidence", {})
+    reader_components = proof.get("evidence_kind") == repeated.COMPONENTS_KIND
     try:
         validate_proof({**proof, "owner_evidence": owner})
     except ValueError as error:
@@ -623,18 +625,24 @@ def bootstrap_boundary_identity(proof):
             or closure["call"]["idempotency_key"] != owner.get("source_key")
             or closure["call"]["fence_token"] != owner.get("source_fence")
             or "attempt_extension" in proof
+            and not reader_components
         ):
             raise OperationRefused(
                 "settled bootstrap closure differs from owner evidence"
             )
     if "attempt_extension" in proof or "attempt_extension" in owner:
         extension = proof.get("attempt_extension")
+        if reader_components:
+            repeated.validate_attempt_extension(extension, proof["settled_bootstrap"])
+            if extension != owner.get("attempt_extension"):
+                raise OperationRefused("bootstrap attempt extension is not owner-bound")
         acquisition = proof.get("evidence_kind") == "bootstrap-acquisition-revoked-v1"
         if (
             proof.get("evidence_kind")
             not in {
                 "bootstrap-retained-revocation-barrier-v1",
                 "bootstrap-acquisition-revoked-v1",
+                repeated.COMPONENTS_KIND,
             }
             or not isinstance(extension, dict)
             or extension != owner.get("attempt_extension")
@@ -1149,6 +1157,11 @@ async def recover_uncredentialed(
                     if proof["evidence_kind"] == "bootstrap-acquisition-revoked-v1":
                         extension_cap = 20
                         additional_cap = 10
+                    elif (
+                        proof["evidence_kind"]
+                        == "bootstrap-reader-components-revoked-v1"
+                    ):
+                        additional_cap = 1
                 if (
                     recovery_scope not in {"unstarted-planning", "unstarted-bootstrap"}
                     or not proof.get("owner_evidence_id")
