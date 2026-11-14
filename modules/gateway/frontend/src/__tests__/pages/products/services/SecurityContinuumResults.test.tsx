@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { readTaskEvents, type TaskUpdate } from '@/services/taskActivity';
 vi.mock('@/services/taskActivity', () => ({ readTaskEvents: vi.fn() }));
 import SecurityContinuumResults from '@/pages/products/services/SecurityContinuumResults';
@@ -36,6 +36,64 @@ async function start() {
   fireEvent.click(screen.getByRole('button',{name:'Repair and verify'}));
   await screen.findByText('Applying the repair, running checks, and opening a pull request');
 }
+
+it('puts the saved repair and persistent Task board first, with unused proposal setup collapsed', async () => {
+  const proposals = ['unused-one', 'unused-two', 'saved'].map(id => ({
+    ...result.continuum!.artifacts[0], artifactId: id, issue_id: id,
+  }));
+  const scan = { ...result, continuum: { ...result.continuum!, artifacts: proposals } };
+  vi.mocked(api.getContinuumRemediationStatus).mockImplementation(async (_p, _j, _r, artifactId) => {
+    if (artifactId !== 'saved') throw { status: 404 };
+    return { ...receipt, task_id: 'task', state: 'task_pending', task_board_enabled: true,
+      task_observation: { state: 'failed', error: { code: 'task_failed', message: 'The repair Task stopped before completion.' } } };
+  });
+  const view = render(<SecurityContinuumResults productId="product" projectId="project" result={scan} />);
+  await screen.findByText('Repair Task failed');
+  await waitFor(() => expect(screen.getAllByRole('article')[0]).toHaveTextContent('Saved repair for issue saved'));
+  const [saved, ...unused] = screen.getAllByRole('article');
+  expect(within(saved).getByRole('alert')).toBeVisible();
+  expect(within(saved).getByRole('button', { name: 'Refresh repair status' })).toBeVisible();
+  for (const proposal of unused) {
+    expect(within(proposal).getByText('Review and start this repair').closest('details')).not.toHaveAttribute('open');
+    expect(within(proposal).getByRole('button', { name: 'Repair and verify', hidden: true })).not.toBeVisible();
+  }
+  await waitFor(() => expect(readTaskEvents).toHaveBeenCalledTimes(1));
+  const [, , signal, send] = vi.mocked(readTaskEvents).mock.calls[0];
+  act(() => send({ kind: 'snapshot', status: 'failed', taskBoard }));
+  const board = within(saved).getByRole('region', { name: 'Task board' });
+  expect(board).toBeVisible();
+  expect(board.compareDocumentPosition(within(saved).getByText('Repair settings and selected patches')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  view.rerender(<SecurityContinuumResults productId="product" projectId="project" result={scan} productAutoRescan={false} />);
+  expect(screen.getAllByRole('article')[0]).toBe(saved);
+  expect(within(saved).getByRole('region', { name: 'Task board' })).toBe(board);
+  expect(readTaskEvents).toHaveBeenCalledTimes(1);
+  expect(signal.aborted).toBe(false);
+  fireEvent.click(within(unused[0]).getByText('Review and start this repair'));
+  expect(within(unused[0]).getByRole('button', { name: 'Repair and open PR' })).toBeVisible();
+  expect(api.prepareContinuumRemediation).not.toHaveBeenCalled();
+  expect(api.retryContinuumRemediation).not.toHaveBeenCalled();
+  expect(api.startContinuumRemediationTask).not.toHaveBeenCalled();
+  expect(api.startContinuumRemediationRescan).not.toHaveBeenCalled();
+  expect(api.mergeContinuumRemediation).not.toHaveBeenCalled();
+});
+
+it('keeps an unconfirmed proposal read visible beside a saved repair', async () => {
+  const proposals = ['unconfirmed', 'saved'].map(id => ({
+    ...result.continuum!.artifacts[0], artifactId: id, issue_id: id,
+  }));
+  vi.mocked(api.getContinuumRemediationStatus).mockImplementation(async (_p, _j, _r, artifactId) => {
+    if (artifactId === 'unconfirmed') throw { status: 403 };
+    return { ...receipt, state: 'reviewed' };
+  });
+  render(<SecurityContinuumResults productId="product" projectId="project"
+    result={{ ...result, continuum: { ...result.continuum!, artifacts: proposals } }} />);
+  const alert = await screen.findByText('Repair settings or saved progress could not be loaded. Refresh this result to try again.');
+  expect(alert).toBeVisible();
+  const unconfirmed = alert.closest('article')!;
+  expect(within(unconfirmed).getByText('Review and start this repair').closest('details')).toHaveAttribute('open');
+  expect(within(unconfirmed).getByRole('button', { name: 'Repair and verify' })).toBeDisabled();
+  expect(api.prepareContinuumRemediation).not.toHaveBeenCalled();
+});
 
 it('shows durable work-item progress in the Product repair without treating done cards as security acceptance', async () => {
   vi.mocked(api.getContinuumRemediationStatus).mockResolvedValue({ ...receipt, task_id: 'task', state: 'task_pending', task_board_enabled: true });
