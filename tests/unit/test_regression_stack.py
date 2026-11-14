@@ -40,6 +40,7 @@ def triggers(doc):
     "e2e-new-ui-playwright.yml",
     "product-profile-regression.yml",
     "product-profile-regression-standalone.yml",
+    "product-catalog-regression-standalone.yml",
 ])
 @pytest.mark.parametrize("authorization", ["", "false", "TRUE", "1", "true"])
 def test_live_browser_requires_explicit_target_authorization(filename, authorization, tmp_path):
@@ -50,7 +51,7 @@ def test_live_browser_requires_explicit_target_authorization(filename, authoriza
     assert "if" not in guard
     assert not guard.get("continue-on-error") and not job.get("continue-on-error")
     setting = ("PRODUCT_PROFILE_LIVE_BROWSER_AUTOMATION_ENABLED"
-               if filename.startswith("product-profile-")
+               if filename.startswith(("product-profile-", "product-catalog-"))
                else "ADP_LIVE_BROWSER_AUTOMATION_ENABLED")
     assert guard["env"]["LIVE_BROWSER_AUTHORIZED"] == "${{ vars." + setting + " }}"
     summary = tmp_path / "summary.md"

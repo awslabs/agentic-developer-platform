@@ -304,6 +304,16 @@ jobs:
             tests/unit/test_product_browser_recovery.py \
             tests/e2e/product_onboarding/test_product_completion_inventory.py \
             tests/e2e/product_onboarding/test_product_completion_runner.py \
+            tests/e2e/product_onboarding/test_product_completion_attempt.py \
+            tests/e2e/product_onboarding/test_product_catalog_standalone.py \
+            tests/e2e/product_onboarding/test_product_catalog_actor.py \
+            tests/e2e/product_onboarding/test_product_catalog_owner.py \
+            tests/e2e/product_onboarding/test_product_catalog_journal.py \
+            tests/e2e/product_onboarding/test_product_catalog_native.py \
+            tests/e2e/product_onboarding/test_product_catalog_provision.py \
+            tests/e2e/product_onboarding/test_product_catalog_history_provision.py \
+            tests/e2e/product_onboarding/test_product_catalog_runtime.py \
+            tests/e2e/product_onboarding/test_product_catalog_live_membership.py \
             tests/e2e/product_onboarding/test_product_operation_observer.py \
             tests/e2e/product_onboarding/test_product_v06_connection.py \
             tests/e2e/product_onboarding/test_product_v06_live.py \

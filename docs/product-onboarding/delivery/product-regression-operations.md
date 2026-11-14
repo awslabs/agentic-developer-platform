@@ -90,6 +90,43 @@ scratch directory using the operator's approved retention procedure.
 
 ## Repository creation fixture
 
+### Catalog acceptance for Product Context
+
+`product-catalog-regression-standalone.yml` accepts a verified named Product
+release and runs every #8273 functional selector, including the served catalog
+browser journey, plus the three-field Product baseline. It executes two passes
+with fresh owned fixtures and retains the same report hashes, release identity,
+repeatability and cleanup checks as the full regression. It uses the protected
+Product browser authorization, deployment identity and shared release/CLI locks.
+
+The signed `product-catalog-regression` artifact identifies scope
+`product-catalog-8273`. Its issue results and evidence index can support #8238
+and #8149 catalog acceptance. They cannot complete #8776, certify the broader
+Product onboarding inventory or replace engine delivery evidence. The normal
+`product-profile-regression-standalone.yml` continues to require its complete
+inventory, including repository creation below. Publish the catalog packet and
+retain its review decision before closing the catalog acceptance issue.
+
+The protected browser fixture secret also supplies `catalog_peer` and its
+ordinary login, `catalog_private_team.team_id`, and `catalog_work`. The work
+selection names a GitHub installation-backed repository, with `issues` containing
+two existing issue numbers in this workflow's own repository. Native reads use
+the workflow's repository-scoped token and pin the provider IDs and revisions;
+the suite never edits those issues. The private team must be a dedicated
+`eval-regression-catalog-*` team distinct from the editor's primary team.
+
+The fixture owner temporarily joins that second team to read both Products. The
+other actors remain on the first team. Catalog writes temporarily grant the
+owner organization-edit permission through the audited admin API, and restore
+the original ordinary role before access assertions. Encrypted journals retain
+all role/team changes and original Product/catalog mutation keys. Cleanup closes
+relationships, preserves their version history, restores Product team assignment,
+and retires only the run-owned Products. Both passes and the always-run recovery
+step verify that original membership and pre-existing Product discovery remain
+unchanged. Any unresolved cleanup prevents acceptance.
+
+### Full regression prerequisites
+
 The V08 repository recovery check uses an existing GitHub App installation and
 an existing template. In the protected GitHub environment variables, supply
 `PRODUCT_V08_GITHUB_APP_SECRET_ARN` (a Secrets Manager JSON document containing
