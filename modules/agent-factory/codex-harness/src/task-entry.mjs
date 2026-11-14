@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { ArtifactTransfers } from './task-contracts/artifact-transfer.js';
 import { parseHostFrame, assertInvestigatorReport } from './task-contracts/protocol.js';
 import { HostBridge, decode, encode, MAX_FRAME_BYTES } from './task-sdk/protocol.mjs';
+import { modelExecutionFailure } from './task-sdk/execution-failure.mjs';
 import { planningPersona, planningContract, parsePlanning, planningReport, planningCorrection } from './planning.js';
 import { taskHarness, parseTaskReport, TaskReportError } from './task-adapter.js';
 import { runAdmittedSession } from './session.js';
@@ -21,7 +22,7 @@ function finish(error, report) {
   terminal = true;
   if (bridge) {
     if (bridge.cancelCommand) bridge.send('cancelled', { command_id: bridge.cancelCommand, partial_findings: null });
-    else if (error) bridge.send('error', { code: bridge.failure?.message === 'model_outcome_unknown' ? 'model_outcome_unknown' : 'process_failed', message: error instanceof TaskReportError ? `Codex Task report failed validation: ${error.code}.` : error instanceof ResponsesBridgeError ? `Codex Task model bridge failed: ${error.code}.` : 'Codex Task did not complete with validated output and current authority.' });
+    else if (error) bridge.send('error', modelExecutionFailure(error, bridge.failure, 'Codex Task') ?? { code: 'process_failed', message: error instanceof TaskReportError ? `Codex Task report failed validation: ${error.code}.` : error instanceof ResponsesBridgeError ? `Codex Task model bridge failed: ${error.code}.` : 'Codex Task did not complete with validated output and current authority.' });
     else bridge.send('result', { report });
   }
   bridge?.fail(error ?? new Error('task lifecycle ended'));
@@ -73,7 +74,14 @@ async function run() {
       async model(request, signal) {
         signal.throwIfAborted();
         if (++operations > maxOperations) throw new Error('task model operation budget exhausted');
-        return observeOperation("model", () => toolSession ? toolSession.model(request, signal) : bridge.responses(request));
+        try {
+          return await observeOperation("model", () => toolSession ? toolSession.model(request, signal) : bridge.responses(request));
+        } catch (error) {
+          // Preserve the host receipt before the SDK transport wraps the error.
+          // A failed host operation is terminal; it never permits model replay.
+          bridge.fail(error);
+          throw error;
+        }
       },
       async progress(event) {
         if (event.type === 'turn.started' && !analysisStarted) {
