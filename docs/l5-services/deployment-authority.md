@@ -27,7 +27,12 @@ state. Do not widen the Gateway deployment boundary to install L5 workers.
 4. Confirm database IAM authentication is enabled. After migrations, execute
    `scripts/bootstrap-worker-db.sql` as the database owner. It creates the
    passwordless `adp_l5_worker` principal and grants access to existing `l5_`
-   tables only. Rerun it after migrations introduce new L5 tables; it does not
+   tables only. Later Gateway Alembic runs reconcile missing CRUD grants on
+   existing public `l5_` tables in the migration transaction, including an
+   unchanged `upgrade head`. The reconciler leaves absent roles to bootstrap
+   and rejects elevated roles, unexpected memberships, creation privileges or
+   protected-table access. It does not change roles, memberships, schema grants,
+   sequences or default privileges. The operator bootstrap does not
    grant blanket default privileges on the shared schema. Verify this user
    has no access to identity or orchestration tables.
 5. Set `ADP_L5_DEPLOY_ROLE_ARN` in the selected protected GitHub environment
@@ -81,9 +86,10 @@ not grant privileges, load providers or admit work. Factory loading remains a
 separate check, and a missing or malformed probe leaves consumers paused.
 
 A `worker_database_grants_missing` receipt lists bounded table/permission names.
-After confirming the reviewed migrations, the database owner reruns
-`modules/L5-services/scripts/bootstrap-worker-db.sql`, verifies protected-table
-denial, and retries resume. Broader access failures require restoring worker
+After confirming the reviewed migrations, the database owner runs
+`alembic upgrade head` from the selected Gateway release, verifies protected-table
+denial, and retries resume. Initial role creation still uses
+`modules/L5-services/scripts/bootstrap-worker-db.sql`. Broader access failures require restoring worker
 isolation; connection failures require checking database/IAM connectivity. The
 probe does not establish native service qualification.
 

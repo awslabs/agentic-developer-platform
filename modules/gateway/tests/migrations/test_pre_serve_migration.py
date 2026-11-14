@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -88,3 +89,21 @@ def test_workflow_gates_serving_and_engine_updates_on_migrations():
     assert next(i for i, s in enumerate(steps) if s.get("name") == "Migrate schema then roll out new image") < next(
         i for i, s in enumerate(steps) if s.get("name") == "Update the scheduled orchestration engine"
     )
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "modules/gateway/alembic/env.py",
+        "modules/gateway/alembic/versions/new_revision.py",
+        "modules/L5-services/src/l5_services/migrations/worker_grants.py",
+        "modules/L5-services/src/l5_services/migrations/versions/new_revision.py",
+    ],
+)
+def test_migration_runtime_changes_build_image_and_run_migrations(path):
+    workflow = yaml.safe_load((ROOT / ".github/workflows/gateway-deploy.yml").read_text())
+    steps = workflow["jobs"]["changes"]["steps"]
+    filters = next(step["run"] for step in steps if step.get("id") == "filter")
+    patterns = re.findall(r"if echo \"\$CHANGED\" \| grep -qE '([^']+)'; then\n(.*?)\n[ \t]*fi", filters, re.S)
+    matching = [body for pattern, body in patterns if re.search(pattern, path)]
+    assert any("MIGRATIONS=true" in body and "BACKEND=true" in body for body in matching)

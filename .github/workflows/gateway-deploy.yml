@@ -26,7 +26,7 @@ on:
       - 'libs/python/adp-common/**'
       - 'libs/python/adp-provider-metadata/**'
       - 'modules/gateway/k8s/**'
-      - 'modules/gateway/alembic/versions/**'
+      - 'modules/gateway/alembic/**'
       - 'modules/gateway/lambda/budget-usage-tracker/**'
       - 'modules/gateway/lambda/pricing-refresh/**'
       - 'modules/gateway/lambda/shared/pricing_fallback.py'
@@ -221,9 +221,9 @@ jobs:
           if echo "$CHANGED" | grep -qE '^modules/gateway/frontend/'; then
             FRONTEND=true
           fi
-          if echo "$CHANGED" | grep -qE '^(modules/gateway/alembic/versions/|modules/L5-services/src/l5_services/migrations/versions/)'; then
+          if echo "$CHANGED" | grep -qE '^(modules/gateway/alembic/|modules/L5-services/src/l5_services/migrations/)'; then
             MIGRATIONS=true
-            echo "::warning::New Alembic migration detected in this push"
+            echo "::warning::Alembic migration or migration runtime changed in this push"
             # Migration files are baked into the release image. Build it before
             # the pre-serving Job runs `alembic upgrade head` from that release.
             BACKEND=true

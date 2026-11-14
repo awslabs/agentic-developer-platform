@@ -11,6 +11,7 @@ import asyncio
 import os
 from logging.config import fileConfig
 
+from l5_services.migrations.worker_grants import reconcile_worker_grants
 from l5_services.models import Work as L5Work
 from sqlalchemy import create_engine, pool
 from sqlalchemy.ext.asyncio import async_engine_from_config
@@ -82,6 +83,7 @@ def run_migrations_offline() -> None:
     context.configure(url=url, target_metadata=target_metadata, literal_binds=True, dialect_opts={"paramstyle": "named"})
     with context.begin_transaction():
         context.run_migrations()
+        reconcile_worker_grants(context.get_bind())
 
 
 def do_run_migrations(connection):
@@ -89,6 +91,7 @@ def do_run_migrations(connection):
     context.configure(connection=connection, target_metadata=target_metadata)
     with context.begin_transaction():
         context.run_migrations()
+        reconcile_worker_grants(connection)
 
 
 async def run_async_migrations() -> None:
