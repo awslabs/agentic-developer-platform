@@ -61,8 +61,10 @@ async def test_a_hundred_readers_across_twelve_workers_share_one_batch_and_detai
 async def test_redis_timeout_coalesces_fallback_once_per_worker(caches, monkeypatch):
     monkeypatch.setattr(cost_cache, "REDIS_SECONDS", 0.01)
     started = asyncio.Event()
+    all_waiting = asyncio.Event()
     release = asyncio.Event()
     calls = []
+    arrivals = 0
 
     async def unavailable(*_args):
         await asyncio.Event().wait()
@@ -76,9 +78,23 @@ async def test_redis_timeout_coalesces_fallback_once_per_worker(caches, monkeypa
 
     for cache in caches:
         monkeypatch.setattr(cache.client, "mget", unavailable)
+        original_fallback = cache._fallback
+
+        async def track_waiter(*args, _fallback=original_fallback, **kwargs):
+            nonlocal arrivals
+            arrivals += 1
+            if arrivals == 100:
+                all_waiting.set()
+            return await _fallback(*args, **kwargs)
+
+        monkeypatch.setattr(cache, "_fallback", track_waiter)
     readers = [asyncio.create_task(read(caches[i % len(caches)], load)) for i in range(100)]
     try:
         await asyncio.wait_for(started.wait(), timeout=3)
+        # Later callers correctly start a fresh read once an earlier one has
+        # completed. Keep this batch in flight until every caller has joined.
+        await asyncio.wait_for(all_waiting.wait(), timeout=3)
+        assert calls == [["flow"]] * len(caches)
         release.set()
         results = await asyncio.gather(*readers)
         assert results == [[measured()]] * 100
