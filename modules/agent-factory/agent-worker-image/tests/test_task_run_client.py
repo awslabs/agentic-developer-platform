@@ -134,6 +134,9 @@ def test_replacement_host_cannot_finalize_with_unknown_validation_work(transport
     ("artifact", {"content_base64": "eA=="}, 201, True),
     ("artifact", {"operation": "read"}, 200, True),
     ("artifact", {"operation": "read"}, 201, False),
+    *[("artifact", {"operation": operation}, status, status == 200)
+      for operation in ("list", "read_range", "board_read", "board_update")
+      for status in (200, 201, 202, 204)],
     ("artifact", {"content_base64": "eA=="}, 200, False),
     ("model", {}, 201, False),
 ])
@@ -152,6 +155,16 @@ def test_created_status_is_only_accepted_for_artifact_upload(transport, monkeypa
     else:
         with pytest.raises(client.TaskRunClientError, match="refused"):
             run._post(action, body, run_bound=True)
+
+
+@pytest.mark.parametrize("operation", ["other", "", None, False, [], {}])
+def test_unknown_artifact_operation_is_refused_before_transport(transport, operation):
+    calls, _ = transport
+    run = client.TaskRunClient()
+    run._run_credential = "test-run-secret"
+    with pytest.raises(client.TaskRunClientError, match="unsupported task artifact operation"):
+        run.artifact({"operation": operation})
+    assert calls == []
 
 
 def test_model_wire_preserves_utf8_instead_of_expanding_unicode(transport):

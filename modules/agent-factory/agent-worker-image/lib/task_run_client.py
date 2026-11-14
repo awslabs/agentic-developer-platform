@@ -28,6 +28,7 @@ RUN_CREDENTIAL_HEADER = "X-Adp-Run-Credential"
 _TRACEPARENT = ContextVar("adp_task_traceparent", default=None)
 _TRACE_PATTERN = r"00-(?!0{32}-)[a-f0-9]{32}-(?!0{16}-)[a-f0-9]{16}-0[01]"
 _MAX_RESPONSE_BYTES = 1024 * 1024
+_ARTIFACT_OPERATIONS = frozenset({"read", "list", "read_range", "board_read", "board_update"})
 _ACTIONS = frozenset(
     {
         "bootstrap",
@@ -178,6 +179,14 @@ class TaskRunClient:
     ) -> dict:
         if action not in _ACTIONS:
             raise TaskRunClientError("unsupported task operation")
+        expected_status = 200
+        if action == "artifact":
+            # Uploads create immutable evidence; named operations read existing
+            # evidence or update its board. Each has one exact success status.
+            if "operation" not in body:
+                expected_status = 201
+            elif not isinstance(body["operation"], str) or body["operation"] not in _ARTIFACT_OPERATIONS:
+                raise TaskRunClientError("unsupported task artifact operation")
         if run_bound:
             self._renew_for(action, body)
         if run_bound and not self._run_credential:
@@ -224,7 +233,6 @@ class TaskRunClient:
                 ) as response:
                     if response.status_code >= 500:
                         raise TaskRunClientUnavailable(f"task {action} outcome unavailable (HTTP {response.status_code})")
-                    expected_status = 201 if action == "artifact" and body.get("operation") != "read" else 200
                     if response.status_code != expected_status and not (gateway_tool and response.status_code == 202):
                         raise TaskRunClientError("task service refused operation")
                     raw = response.raw.read(_MAX_RESPONSE_BYTES + 1, decode_content=True)
