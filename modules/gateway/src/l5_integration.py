@@ -2231,6 +2231,11 @@ class GatewayConfigurationBackend:
             raise HTTPException(404, detail={"code": "not_found"})
         return run
 
+    async def security_remediation_publication(self, product_id, project_id, result_id, artifact_id, *, attempt_id=None):
+        from src.l5_security_publication import start
+
+        return await start(self, product_id, project_id, result_id, artifact_id, attempt_id=attempt_id)
+
     async def security_remediation_rescan(self, product_id, project_id, result_id, artifact_id, *, attempt_id=None):
         from src.l5_security_remediation_rescan import start
 
@@ -2407,7 +2412,7 @@ class GatewayConfigurationBackend:
                 return True
 
         async def security_remediation_task(run, task_id, request):
-            from src.l5_security_remediation import task_observation
+            from src.l5_security_publication import observation as task_observation
 
             return await task_observation(self.actor, run, task_id, request, db=self.db)
 

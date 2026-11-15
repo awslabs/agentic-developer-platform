@@ -76,21 +76,30 @@ class TaskChangeManifest(BaseModel):
         return changes
 
 
-def task_publication_branch(task_id):
+def task_publication_branch(task_id, publication_operation_id=None):
     if not isinstance(task_id, str) or not re.fullmatch(r"tsk_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", task_id):
         raise OperationRefusedError("Task publication identity invalid")
+    if publication_operation_id is not None:
+        if not isinstance(publication_operation_id, str) or not re.fullmatch(
+            r"[0-9a-f]{8}-[0-9a-f]{4}-[45][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", publication_operation_id
+        ):
+            raise OperationRefusedError("Publication operation identity invalid")
+        # A separately admitted Product publication phase never reuses the
+        # failed Task's branch or pretends to be another Task.
+        return "adp-publication-" + publication_operation_id
     # ADP memory uses refs/heads/adp. Git cannot also store refs/heads/adp/...
     return "adp-task-" + task_id.removeprefix("tsk_")
 
 
 class TaskGitHubPublication(GitHubProvider):
-    def __init__(self, *, token, binding, task_id, manifest, reauthorize, client=None):
+    def __init__(self, *, token, binding, task_id, manifest, reauthorize, client=None, publication_operation_id=None):
         self.manifest, self.reauthorize = manifest, reauthorize
         self.binding = binding
         self.provider_tree = manifest.tree
         self.provider_base_tree = manifest.base_tree
         self.task_id = task_id
-        branch = task_publication_branch(task_id)
+        self.publication_operation_id = publication_operation_id
+        branch = task_publication_branch(task_id, publication_operation_id)
         if branch == binding["base_branch"]:
             raise OperationRefusedError("Task branch must differ from base")
         super().__init__(
@@ -107,6 +116,10 @@ class TaskGitHubPublication(GitHubProvider):
 
     async def _call(self, method, path, **kwargs):
         await self.reauthorize()
+        if self.publication_operation_id is not None and method == "PATCH" and path.startswith(f"/repos/{self.repo}/pulls/"):
+            # The shared upsert helper can discover a concurrent PR after our
+            # absence preflight. A new phase must never adopt or edit that PR.
+            raise ProviderConflictError("Publication operation cannot adopt a concurrent pull request")
         try:
             result = await super()._call(method, path, **kwargs)
         except ProviderRequestError as error:
@@ -133,6 +146,15 @@ class TaskGitHubPublication(GitHubProvider):
         if not isinstance(title, str) or not title.strip() or len(title) > 255 or not isinstance(body, str) or len(body.encode()) > 16384:
             raise OperationRefusedError("Task change description exceeds bound")
         state = await self.read_repository()
+        if self.publication_operation_id is not None:
+            if state["branch_head"] is not None or state["pull_request"] is not None:
+                raise ProviderConflictError("Publication operation already has provider state; reconciliation required")
+            # The Product phase owns exactly one send. It cannot adopt another
+            # branch/PR, including a closed PR or an ambiguous foreign head.
+            owner = self.repo.split("/")[0]
+            prior = await self._call("GET", f"/repos/{self.repo}/pulls?head={owner}:{self.assignment.branch}&state=all&per_page=100&page=1")
+            if not isinstance(prior, list) or prior:
+                raise ProviderConflictError("Publication operation pull-request visibility is not empty")
         if self.binding.get("path_prefixes"):
             snapshot = await ScopedTree(self, self.binding["path_prefixes"]).load(self.manifest.source_revision)
             if projection(snapshot.files) != self.manifest.base_tree:
@@ -144,6 +166,8 @@ class TaskGitHubPublication(GitHubProvider):
         await self._call("GET", f"/repos/{self.repo}/git/commits/{self.manifest.source_revision}")
         published = state["branch_head"]
         marker = f"ADP-Task: {self.task_id}\nADP-Local-Commit: {self.manifest.local_head}"
+        if self.publication_operation_id is not None:
+            marker += "\nADP-Publication-Operation: " + self.publication_operation_id
         if published is None:
             if state["default_branch_head"] != self.manifest.source_revision:
                 raise ProviderConflictError("Task base moved before publication")
@@ -176,11 +200,14 @@ class TaskGitHubPublication(GitHubProvider):
             "url": change["html_url"],
             "state": "open",
             "draft": False,
+            **({"publication_operation_id": self.publication_operation_id} if self.publication_operation_id is not None else {}),
             **({"provider_tree": self.provider_tree} if self.binding.get("path_prefixes") else {}),
         }
 
 
-async def publish_task_change(*, db, tenant, task_id, frozen, manifest, title, body, reauthorize, provider_client=None):
+async def publish_task_change(
+    *, db, tenant, task_id, frozen, manifest, title, body, reauthorize, provider_client=None, publication_operation_id=None
+):
     validate_frozen_repository(frozen)
     binding = frozen["binding"]
     proposal = TaskChangeManifest.model_validate(manifest)
@@ -205,21 +232,28 @@ async def publish_task_change(*, db, tenant, task_id, frozen, manifest, title, b
     )
     await authorize()
     async with TaskGitHubPublication(
-        token=token, binding=binding, task_id=task_id, manifest=proposal, reauthorize=authorize, client=provider_client
+        token=token,
+        binding=binding,
+        task_id=task_id,
+        manifest=proposal,
+        reauthorize=authorize,
+        client=provider_client,
+        publication_operation_id=publication_operation_id,
     ) as provider:
         return await provider.publish(title=title, body=body, changes=changes)
 
 
-async def observe_task_change(*, db, tenant, task_id, frozen, receipt, reauthorize, provider_client=None):
+async def observe_task_change(*, db, tenant, task_id, frozen, receipt, reauthorize, provider_client=None, publication_operation_id=None):
     """Fresh read-only completion observation, using no content-write credential."""
     validate_frozen_repository(frozen)
     binding = frozen["binding"]
-    branch = task_publication_branch(task_id)
+    branch = task_publication_branch(task_id, publication_operation_id)
     if (
         receipt.get("task_id") != task_id
         or receipt.get("repository_id") != binding["repository_id"]
         or receipt.get("provider") != "github"
         or receipt.get("branch") != branch
+        or receipt.get("publication_operation_id") != publication_operation_id
         or type(receipt.get("number")) is not int
         or receipt["number"] < 1
     ):

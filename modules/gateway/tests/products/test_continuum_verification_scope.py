@@ -20,7 +20,7 @@ from src.auth.l5_delegation import issue_l5_work_delegation
 from src.auth.l5_execution_scope import current_execution_scope
 from src.auth.l5_security_admission import require_current_security_admission
 from src.l5_security_remediation_rescan import Journal
-from src.products.models import ProductSourceBinding, Project
+from src.products.models import ProductOperation, ProductSourceBinding, Project
 from src.products.source_routes import service_visible_bindings, source_ref_authorized
 from src.shared.identity.product_scope import current_l5_parent
 from src.shared.models.vault import CredentialServiceDelegation
@@ -130,6 +130,195 @@ async def authorize(client, ex, *, control=False):
     )
     assert response.status_code == 200, response.text
     return response.json()
+
+
+@pytest.fixture
+async def phase_verification(db_session, verification, l5_owner):
+    from src import l5_security_publication as phase
+    from src.agentauth import task_publication_continuation as core
+    from src.agentauth.task_repository_publication import task_publication_branch
+    from src.l5_continuation_context import intent
+
+    ex = verification
+    saved = deepcopy(ex.row.receipt)
+    task_id = saved["task_id"]
+    operation_id = phase.identifier(l5_owner.org_id, task_id)
+    plan = {
+        "schema": core.PLAN,
+        "source_task_id": task_id,
+        "scope": {"tenant": l5_owner.org_id, "canonical_principal": "human:" + l5_owner.user_id},
+        "product_id": ex.base.run.product_id,
+        "project_id": ex.base.run.project_id,
+        "audit_snapshot": "a" * 64,
+        "manifest_sha256": "b" * 64,
+        "requirements": ["all-original-criteria"],
+        "validation_receipts": [{"check": "regression", "commit": "c" * 40}],
+        "frozen": {"binding": {"path_prefixes": ["selected/"]}},
+        "manifest": {
+            "repository": "tenant/repository",
+            "repository_id": ex.original["record_id"],
+            "source_revision": ex.original["record_revision"],
+            "local_head": "c" * 40,
+            "tree": "d" * 40,
+        },
+    }
+    publication = {
+        "schema_version": "1.0",
+        "task_id": task_id,
+        "provider": "github",
+        "repository_id": ex.original["record_id"],
+        "source_revision": ex.original["record_revision"],
+        "local_head": "c" * 40,
+        "tree": "d" * 40,
+        "provider_head": ex.candidate["record_revision"],
+        "provider_tree": "e" * 40,
+        "state": "open",
+        "draft": False,
+        "publication_operation_id": operation_id,
+        "branch": task_publication_branch(task_id, operation_id),
+        "number": 42,
+        "url": "https://github.com/tenant/repository/pull/42",
+    }
+    completion = core._receipt(plan, operation_id, publication)
+    observed = core.completion_evidence(plan=plan, operation_id=operation_id, receipt=completion)["observed"]
+    saved.update(
+        task_request={"persona": "agent-task-gpt-developer"},
+        delivery_mode="auto_merge",
+        publication_phase={"operation_id": operation_id},
+        task_observation={**observed, "error": {"code": "task_failed"}},
+        publication=deepcopy(observed["publication"]),
+    )
+    ex.plan = {**ex.plan, "publication": deepcopy(saved["publication"])}
+    ex.ref = scope.selector(ex.ref["result_id"], ex.ref["artifact_id"], None, ex.plan)
+    initial = saved["rescan_workflow"]["initial"]
+    initial["plan_sha256"] = scope.digest(ex.plan)
+    ex.selected = scope.selection(initial, ex.plan, ex.original, ex.ref)
+    initial[scope.CONSENT] = ex.selected
+    saved["rescan_plan"] = ex.plan
+    ex.row.receipt = saved
+    request = {
+        "plan": plan,
+        "run_id": ex.base.run.run_id,
+        "configuration_id": ex.configuration.configuration_id,
+        "task_request_sha256": phase.digest(saved["task_request"]),
+        "intent_sha256": phase.digest(intent(saved)),
+        "result_id": ex.ref["result_id"],
+        "artifact_id": ex.ref["artifact_id"],
+        "attempt_id": None,
+    }
+    now = datetime.now(UTC)
+    ex.phase = ProductOperation(
+        tenant_id=l5_owner.org_id,
+        id=operation_id,
+        actor_id=l5_owner.user_id,
+        product_id=ex.base.run.product_id,
+        project_id=ex.base.run.project_id,
+        operation=phase.OPERATION,
+        key_hash=phase.digest([l5_owner.org_id, task_id]),
+        request_hash=phase.digest(request),
+        request=request,
+        state="confirmed",
+        receipt={"attempted": True, "completion": completion},
+        created_at=now,
+        updated_at=now,
+        completed_at=now,
+        expires_at=now + timedelta(hours=1),
+    )
+    db_session.add(ex.phase)
+    await db_session.commit()
+    return ex
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        None,
+        "missing-operation",
+        "unknown-operation",
+        "wrong-owner",
+        "changed-request",
+        "other-attempt",
+        "changed-intent",
+        "missing-completion",
+        "forged-completion",
+        "stale-observation",
+        "missing-phase-proof",
+        "wrong-phase",
+        "changed-head",
+        "changed-publication",
+    ],
+)
+async def test_candidate_scope_requires_exact_confirmed_publication_phase(db_session, phase_verification, l5_owner, change):
+    from src import l5_security_publication as phase
+
+    ex = phase_verification
+    saved = deepcopy(ex.row.receipt)
+    operation_receipt = deepcopy(ex.phase.receipt)
+    if change == "missing-operation":
+        await db_session.delete(ex.phase)
+    elif change == "unknown-operation":
+        ex.phase.state = "unknown"
+    elif change == "wrong-owner":
+        ex.phase.actor_id = "other-owner"
+    elif change == "changed-request":
+        ex.phase.request = {**ex.phase.request, "task_request_sha256": "0" * 64}
+    elif change == "other-attempt":
+        ex.phase.request = {**ex.phase.request, "attempt_id": str(uuid4())}
+        ex.phase.request_hash = phase.digest(ex.phase.request)
+    elif change == "changed-intent":
+        saved["delivery_mode"] = "pull_request"
+    elif change == "missing-completion":
+        operation_receipt.pop("completion")
+    elif change == "forged-completion":
+        operation_receipt["completion"]["validation_receipts_sha256"] = "0" * 64
+    elif change == "stale-observation":
+        saved["task_observation"]["phase_completion_receipt"] = "0" * 64
+    elif change == "missing-phase-proof":
+        saved["task_observation"].pop("phase_completion_receipt")
+    elif change == "wrong-phase":
+        saved["task_observation"]["publication_operation_id"] = str(uuid4())
+    elif change == "changed-head":
+        saved["task_observation"]["validated_commit"] = "f" * 40
+    elif change == "changed-publication":
+        saved["task_observation"]["publication"]["number"] = 43
+    ex.row.receipt, ex.phase.receipt = saved, operation_receipt
+    await db_session.commit()
+    arguments = {
+        "tenant_id": l5_owner.org_id,
+        "product_id": ex.base.run.product_id,
+        "project_id": ex.base.run.project_id,
+        "owner_id": l5_owner.user_id,
+        "ref": ex.ref,
+    }
+    if change is None:
+        assert await scope.resolve(db_session, **arguments) == ex.selected
+        assert ex.row.receipt["task_observation"]["state"] == "failed"
+    else:
+        with pytest.raises(HTTPException) as rejected:
+            await scope.resolve(db_session, **arguments)
+        assert rejected.value.detail["code"] == "continuum_verification_scope_changed"
+
+
+@pytest.mark.parametrize("change", [False, True])
+async def test_phase_candidate_native_admission_rechecks_confirmed_operation(
+    test_client, db_session, db_session_factory, phase_verification, l5_owner, change
+):
+    ex = phase_verification
+    parent, grant, run, receipt, work = await candidate_admission(db_session, test_client, ex, l5_owner)
+    if change:
+        async with db_session_factory() as writer:
+            operation = await writer.get(ProductOperation, (l5_owner.org_id, ex.phase.id))
+            operation.state = "unknown"
+            await writer.commit()
+        with pytest.raises(HTTPException) as rejected:
+            await persist_admission(db_session, run, receipt, work, admission_guard=require_current_security_admission)
+        assert rejected.value.detail["code"] == "security_admission_authority_changed"
+        assert await existing.admission_counts(db_session_factory) == [1, 0, 0]
+    else:
+        await persist_admission(db_session, run, receipt, work, admission_guard=require_current_security_admission)
+        assert await existing.admission_counts(db_session_factory) == [2, 1, 1]
+        assert await current_execution_scope(db_session, parent)
+        assert await current_l5_parent(db_session, grant)
 
 
 async def child(db, client, ex, actor):

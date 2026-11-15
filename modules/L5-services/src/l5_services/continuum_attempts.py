@@ -93,6 +93,7 @@ def has_effect_intent(receipt):
         receipt.get(key) is not None
         for key in (
             "publication",
+            "publication_phase",
             "rescan_plan",
             "rescan_workflow",
             "candidate_run_id",

@@ -323,6 +323,18 @@ def create_results_router(backend_dependency):
         response.headers["Cache-Control"] = "no-store"
         return await inspect(store, result_id, artifact_id, refresh=True, persist=False, attempt_id=attempt_id)
 
+    @router.post("/results/{result_id}/continuum-patches/{artifact_id}/publication-continue", operation_id="continueContinuumPublication")
+    async def continue_continuum_publication(product_id: str, project_id: str, service_id: str,
+                                             result_id: str, artifact_id: str, body: dict, response: Response,
+                                             backend=Depends(backend_dependency), attempt_id: str | None = None):
+        if service_id != "security":
+            raise HTTPException(404, detail={"code": "not_found"})
+        if body:
+            raise HTTPException(422, detail={"code": "validation_error"})
+        response.headers["Cache-Control"] = "no-store"
+        return await backend.security_remediation_publication(product_id, project_id, result_id, artifact_id,
+                                                              attempt_id=attempt_id)
+
     @router.post("/results/{result_id}/continuum-patches/{artifact_id}/rescan-plan", operation_id="prepareContinuumRemediationRescan")
     async def continuum_remediation_rescan_plan(product_id: str, project_id: str, service_id: str,
                                                 result_id: str, artifact_id: str, body: dict, response: Response,

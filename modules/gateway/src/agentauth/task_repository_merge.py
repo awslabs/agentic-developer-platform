@@ -26,6 +26,9 @@ class ConcurrentAttemptError(Exception):
 
 async def advance(*, db, tenant, plan, attempted, prior, authorize, claim, record, authorize_read=None, provider_client=None, effect_fence=None):
     binding, publication = plan["repository"]["binding"], plan["publication"]
+    phase = publication.get("publication_operation_id")
+    if phase != plan.get("publication_operation_id"):
+        raise OperationRefusedError("Publication phase differs from verified merge plan")
     head, number = publication["head_revision"], publication["number"]
     method = (prior or {}).get("method")
 
@@ -57,7 +60,9 @@ async def advance(*, db, tenant, plan, attempted, prior, authorize, claim, recor
         permissions = (
             {"contents": "read", "pull_requests": "read", "metadata": "read"}
             if attempted
-            else {**READ_PERMISSIONS, "contents": "write", "pull_requests": "write"}
+            # Eligibility resolves applicable Actions workflows when the branch
+            # has no named required checks, including just before the merge.
+            else {**READ_PERMISSIONS, "actions": "read", "contents": "write", "pull_requests": "write"}
         )
         token = await installation_token(org_id=tenant, installation_id=installation, repository=binding["repository"], permissions=permissions)
         client = provider_client or httpx.AsyncClient(
@@ -70,7 +75,7 @@ async def advance(*, db, tenant, plan, attempted, prior, authorize, claim, recor
             token=token,
             client=client,
             assignment=SourceAssignment(
-                binding["repository"], int(binding["repository_id"]), task_publication_branch(plan["task_id"]), binding["base_branch"]
+                binding["repository"], int(binding["repository_id"]), task_publication_branch(plan["task_id"], phase), binding["base_branch"]
             ),
         ) as provider:
             path = f"/repos/{binding['repository']}/pulls/{number}"

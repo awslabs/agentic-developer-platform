@@ -14,7 +14,8 @@ from src.agentauth.task_repository_policy import require_current_repository
 from src.agentauth.task_service_policy import TaskServicePolicyError, TaskServicePolicyStore
 from src.auth.l5_owner_delegation import _owner
 from src.l5_continuation_context import fence
-from src.l5_security_remediation import source_repository, task_observation
+from src.l5_security_publication import observation as task_observation
+from src.l5_security_remediation import source_repository
 
 
 def refused(code):
@@ -154,6 +155,7 @@ async def start(backend, product_id, project_id, result_id, artifact_id, *, atte
             "task_id": receipt["task_id"],
             "repository": frozen,
             "publication": receipt["publication"],
+            **({"publication_operation_id": observed["publication_operation_id"]} if observed.get("publication_operation_id") else {}),
             "operation_key": str(uuid5(NAMESPACE_URL, ":".join((run.tenant_id, result_id, artifact_id, "merge")))),
         }
         saved = await journal.prepare(receipt, plan)

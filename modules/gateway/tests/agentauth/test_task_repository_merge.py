@@ -1,5 +1,7 @@
 """Real GitHub rule evaluation and transport under retained repair authority."""
 
+import base64
+import hashlib
 import json
 from copy import deepcopy
 from types import SimpleNamespace
@@ -100,6 +102,7 @@ async def harness(monkeypatch):
             )
 
         yield SimpleNamespace(
+            plan=plan,
             data=data,
             reads=reads,
             writes=writes,
@@ -124,6 +127,121 @@ async def test_exact_validated_head_merges_once_and_replays_with_read_only_token
     assert (await h.advance())["state"] == "merged"
     assert len(h.writes) == 1
     assert h.token.call_args.kwargs["permissions"] == {"contents": "read", "pull_requests": "read", "metadata": "read"}
+
+
+async def test_verified_publication_phase_uses_distinct_branch_and_same_merge_checks(harness):
+    h = harness
+    operation = "20000000-0000-4000-8000-000000000001"
+    h.plan["publication_operation_id"] = operation
+    h.plan["publication"]["publication_operation_id"] = operation
+    h.data["pr"]["head"]["ref"] = task_publication_branch(TASK, operation)
+    assert (await h.advance())["state"] == "merged"
+    assert len(h.writes) == 1 and h.journal["evidence"]["head_revision"] == HEAD
+    assert (await h.advance())["state"] == "merged"
+    assert len(h.writes) == 1
+
+
+@pytest.mark.parametrize(
+    "second_workflow,expected",
+    [("success", "merged"), ("pending", "waiting"), ("failure", "blocked"), ("missing", "waiting")],
+)
+async def test_native_merge_token_observes_both_applicable_workflows(harness, monkeypatch, second_workflow, expected):
+    from src.agentauth.github_operation_service import installation_token
+    from src.knowledge import github_app_service
+
+    h = harness
+    operation = "20000000-0000-4000-8000-000000000002"
+    h.plan["publication_operation_id"] = operation
+    h.plan["publication"]["publication_operation_id"] = operation
+    branch = task_publication_branch(TASK, operation)
+    h.data["pr"]["head"]["ref"] = branch
+    h.data["rules"] = []
+    h.data["checks"] = {"total_count": 0, "check_runs": []}
+    h.data["files"] = [
+        {"filename": "libs/python/adp-common/src/adp_platform_common/l5_contributions/assertions.py"},
+        {"filename": "modules/insights/platform/evidence.tf"},
+    ]
+    h.data["pr"]["changed_files"] = len(h.data["files"])
+    document = b"on: {pull_request: {paths: ['libs/python/adp-common/**', 'modules/insights/**']}}"
+    blob_sha = hashlib.sha1(f"blob {len(document)}\0".encode() + document).hexdigest()
+    workflows = [".github/workflows/devlake-poc.yml", ".github/workflows/insights-ci.yml"]
+    h.data["workflows"] = [{"type": "file", "path": path, "sha": blob_sha} for path in workflows]
+    h.data["workflow_blob"] = {"sha": blob_sha, "encoding": "base64", "content": base64.b64encode(document).decode()}
+    runs = [
+        {
+            "id": index + 1,
+            "head_sha": HEAD,
+            "head_branch": branch,
+            "path": path,
+            "event": "pull_request",
+            "pull_requests": [{"number": 12, "base": {"ref": "main"}, "head": {"sha": HEAD}}],
+            "status": "completed",
+            "conclusion": "success",
+        }
+        for index, path in enumerate(workflows)
+    ]
+    if second_workflow == "missing":
+        runs.pop()
+    elif second_workflow == "pending":
+        runs[1].update(status="in_progress", conclusion=None)
+    else:
+        runs[1]["conclusion"] = second_workflow
+
+    minted = []
+    credentials = AsyncMock(return_value=(1234, "test-private-key"))
+
+    async def mint(app_id, private_key, installation, *, repositories, permissions):
+        assert (app_id, private_key, installation, repositories) == (1234, "test-private-key", 123, ["app"])
+        minted.append(deepcopy(permissions))
+        # Model the provider scope boundary beneath the real native mint helper.
+        # App-level Actions access cannot widen an explicitly scoped token.
+        h.data["workflow_runs"] = (
+            {"total_count": len(runs), "workflow_runs": runs}
+            if permissions.get("actions") == "read"
+            else httpx.Response(403, json={"message": "Resource not accessible by integration"})
+        )
+        return "scoped-test-token", "2026-11-15T23:00:00Z"
+
+    monkeypatch.setattr(merge, "installation_token", installation_token)
+    monkeypatch.setattr(github_app_service, "resolve_tenant_app_credentials", credentials)
+    monkeypatch.setattr(github_app_service, "mint_installation_token_with_expiry", mint)
+    result = await h.advance()
+    assert result["state"] == expected
+    assert minted == [
+        {
+            "contents": "write",
+            "pull_requests": "write",
+            "checks": "read",
+            "statuses": "read",
+            "administration": "read",
+            "metadata": "read",
+            "actions": "read",
+        }
+    ]
+    credentials.assert_awaited_once_with("tenant")
+    workflow_reads = sum(path.endswith("/actions/runs") for _, path in h.reads)
+    assert workflow_reads >= 1
+    if expected == "merged":
+        assert workflow_reads >= 2  # Initial inspection and immediate pre-effect recheck.
+        assert len(h.writes) == 1
+        assert (await h.advance())["state"] == "merged"
+        assert len(h.writes) == 1
+        assert minted[-1] == {"contents": "read", "pull_requests": "read", "metadata": "read"}
+        assert sum(path.endswith("/actions/runs") for _, path in h.reads) == workflow_reads
+    else:
+        assert not h.writes and h.journal["attempted"] is False
+        assert result["reason_codes"] == ["required_check_failed" if second_workflow == "failure" else "required_check_pending"]
+
+
+async def test_unbound_publication_phase_cannot_change_merge_branch(harness):
+    from src.agentauth.github_operations import OperationRefusedError
+
+    h = harness
+    h.plan["publication"]["publication_operation_id"] = "20000000-0000-4000-8000-000000000001"
+    with pytest.raises(OperationRefusedError, match="phase differs"):
+        await h.advance()
+    assert not h.writes and not h.reads
+    h.token.assert_not_awaited()
 
 
 async def test_timeout_reconciles_provider_success_without_a_second_write(harness):

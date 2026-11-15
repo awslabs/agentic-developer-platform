@@ -173,14 +173,26 @@ async def resolve(db, *, tenant_id, product_id, project_id, owner_id, ref, lock=
             or plan.get("source_result_id") != ref["result_id"]
             or plan.get("artifact_id") != ref["artifact_id"]
             or plan.get("task_id") != receipt.get("task_id")
-            or observed.get("state") != "completed"
-            or not observed.get("completion_receipt")
             or observed.get("validated_commit") != plan.get("source_ref", {}).get("record_revision")
             or receipt.get("publication") != plan.get("publication")
             or plan.get("publication", {}).get("head_revision") != observed.get("validated_commit")
             or consent.get("exclusions") != expected_exclusions(original, receipt)
         ):
             raise denied()
+        if observed.get("state") != "completed" or not observed.get("completion_receipt"):
+            from src.l5_security_publication import completed_evidence
+
+            if not await completed_evidence(
+                db,
+                tenant_id=tenant_id,
+                owner_id=owner_id,
+                run=original,
+                receipt=receipt,
+                result_id=ref["result_id"],
+                artifact_id=ref["artifact_id"],
+                attempt_id=ref.get("attempt_id"),
+            ):
+                raise denied()
         source = await db.get(ProductSourceBinding, (tenant_id, consent["source_binding_id"]), with_for_update=lock, populate_existing=True)
         project = await db.get(Project, (tenant_id, project_id), populate_existing=True)
         expected = consent["original_source_ref"]

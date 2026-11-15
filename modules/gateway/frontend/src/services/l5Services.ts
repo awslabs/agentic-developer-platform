@@ -758,13 +758,29 @@ export interface SecurityRemediationContinuation {
   mode: 'server';
   operation_id: string;
   state: 'queued' | 'running' | 'waiting' | 'blocked' | 'unknown' | 'complete';
-  stage: 'waiting_task' | 'waiting_validation' | 'waiting_scan' | 'waiting_merge' | 'complete';
+  stage: 'waiting_task' | 'waiting_validation' | 'waiting_publication' | 'waiting_scan' | 'waiting_merge' | 'complete';
   reason_code: string | null;
   updated_at: string;
   expires_at: string;
   retry_at: string | null;
 }
+export interface SecurityPublicationPhase {
+  schema: 'remediation-publication-phase/v1';
+  operation_id: string;
+  source_task_id: string;
+  state: 'queued' | 'running' | 'confirmed' | 'unknown' | 'blocked';
+  reason_code: string | null;
+  updated_at: string;
+  expires_at: string;
+  diagnostic?: { stage: string; category: string; http_status: number | null };
+  retained_validation_count: number;
+  retained_check_count: number;
+  task_resumed: false;
+  validation_reexecuted: false;
+}
 export interface SecurityRemediationReceipt {
+  publication_phase?: SecurityPublicationPhase;
+  publication_recovery_available?: boolean;
   continuation?: SecurityRemediationContinuation;
   attempt_id?: string | null;
   attempt_number?: number;
@@ -788,6 +804,7 @@ export interface SecurityRemediationReceipt {
   publication?: { provider: 'github'; url: string; number: number; branch: string; head_revision: string; validation_status: 'passed' };
   patch_upload?: { patch: string; content_type?: 'application/json' | 'text/plain'; parts: { offset: number; content_length: number; content_sha256: string }[] };
   task_observation?: { state: string; validated_commit?: string; publication_url?: string;
+    publication_phase?: 'completed'; phase_completion_receipt?: string;
     error?: { code: string; message: string } };
 }
 export interface SecurityRemediationAttempt {
@@ -839,6 +856,9 @@ export const retryContinuumRemediation = (productId: string, projectId: string, 
   });
 export const getContinuumRemediationStatus = (productId: string, projectId: string, resultId: string, artifactId: string, attemptId?: string | null) =>
   apiClient.get<SecurityRemediationReceipt>(continuumAttemptPath(productId, projectId, resultId, artifactId, 'status', attemptId))
+    .then(receipt => requireRemediationAttempt(receipt, attemptId));
+export const continueContinuumPublication = (productId: string, projectId: string, resultId: string, artifactId: string, attemptId?: string | null) =>
+  apiClient.post<SecurityRemediationReceipt>(continuumAttemptPath(productId, projectId, resultId, artifactId, 'publication-continue', attemptId), {})
     .then(receipt => requireRemediationAttempt(receipt, attemptId));
 export const planContinuumRemediationRescan = (productId: string, projectId: string, resultId: string, artifactId: string, attemptId?: string | null) =>
   apiClient.post<SecurityRemediationReceipt>(continuumAttemptPath(productId, projectId, resultId, artifactId, 'rescan-plan', attemptId), {})

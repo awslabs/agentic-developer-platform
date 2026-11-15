@@ -109,6 +109,8 @@ async def fence(db, *, read_only=False, seal=False):
     _, row, _ = await resolve_row(
         db, (scope.tenant_id, request["result_id"], request["artifact_id"]), selected.actor_id, attempt_id=request.get("attempt_id"), write=True
     )
+    if request.get("publication_operation_id") != (row.receipt.get("publication_phase") or {}).get("operation_id"):
+        raise refused()
     if digest(intent(row.receipt)) != request["intent_sha256"]:
         raise refused()
     pointer = row.receipt.get("continuation")

@@ -1,4 +1,4 @@
-# Stopped publication and a linked successor
+# Stopped publication recovery
 
 A failed Task whose publication outcome is unknown remains failed. Its
 `PUBLICATION#v1` and `change.create` receipts remain unknown, retain their
@@ -6,9 +6,11 @@ original contents, and never become replayable. An operator can record a separat
 `PUBLICATION_RECOVERY#v1` audit under the narrowly reviewed historical contract
 below. The classification is `stopped_without_visible_publication`.
 
-This audit permits only eligibility for a distinct native linked successor. It
-provides no old Task execution authority, no publication result, no completion
-receipt, and no permission to resume the old continuation. Immutable Git blobs,
+This audit is evidence for a separately authorized native recovery path. The
+linked-successor path admits a new repair Task. The publication-only path below
+instead admits a distinct Product operation for the already validated candidate.
+The audit provides no old Task execution authority, no publication result, no
+completion receipt, and no permission to resume the old continuation. Immutable Git blobs,
 trees or commits can already exist; recovery does not delete them or attribute
 their creation to this Task.
 
@@ -110,9 +112,65 @@ The same eligibility reader runs when the native linked-successor journal is
 created; a previously displayed eligible state cannot authorize that mutation.
 The existing chain, idempotency and latest-attempt rules continue to apply.
 
-The new Task is subsequently submitted through ordinary Task admission. It has a
+In this path, the new Task is subsequently submitted through ordinary Task admission. It has a
 distinct ID and branch, reconstructs the retained proposal and scope, reruns
 validation, and uses normal publication, completion and rescan paths. The old
 candidate and its historical checks are not adopted as a successful new run.
 The audit itself never starts a Task, publishes a branch or PR, triggers a scan,
 merges a change, or claims that a finding was resolved.
+
+## Publication-only Product operation
+
+When the original repair completed its configured validation but stopped during
+publication, its current human Product owner can select **Continue publication**
+on the selected Continuum repair. The Product API accepts an empty JSON object
+at the selected patch's `publication-continue` endpoint, with the existing
+`attempt_id` when applicable. It accepts no caller-supplied success proof,
+candidate replacement or validation result. This path creates no repair Task
+and executes no model or validation job.
+
+Admission requires the exact completed historical audit, the latest selected
+repair, no rescan or merge effect intent, and an eligible stopped continuation.
+An operator or security stop cannot be rearmed through this path. The service
+independently verifies the retained manifest's bytes and ownership, the original
+source and path scope, the frozen acceptance-to-check mapping, complete native
+inventories and canonical turn/model records. Each latest configured check must
+have passed for that exact candidate tree and source, with its original
+cryptographically verified artifact and matching closed native validation job.
+Input amendments, missing checks or changed evidence refuse admission.
+
+The new `publishRetainedTaskChange` Product operation stores that private plan
+and uses a deterministic operation ID bound to tenant and original Task. It
+also receives a new bounded server continuation for the saved verification and
+delivery choices. The old continuation remains blocked and is retained in the
+repair's history. The old Task remains failed; its publication and tool receipts
+remain unknown and unchanged. A repeated request returns the same operation
+without extending its deadline or creating another send.
+
+Before publication, the worker rechecks current owner, Product configuration,
+source connection, repository policy and worker lease, rereads the retained plan,
+and repeats canonical absence observation of the original Task branch and all
+of its pull requests. It rereads the plan again before durably claiming the new
+operation. The claim commits before provider mutation. Every provider request
+rechecks current authority and the bounded lease. The new branch is
+`adp-publication-<operation UUID>`; a preexisting branch or pull request under
+that phase identity is refused, never adopted. The commit retains original Task
+lineage and records the separate publication operation ID.
+
+Successful publication and fresh provider observation produce a separate
+`task-retained-publication-completion/v1` receipt, bound to the admitted plan,
+original validation evidence and exact provider head. The original Task does
+not acquire a Task completion receipt. Product observation revalidates the
+retained evidence and phase receipt before exposing the published candidate to
+the normal verification scan and merge gates. Automatic merge still requires
+the saved delivery choice, current owner authority, requested security
+verification and the repository's current checks and rules.
+
+A claimed phase with an uncertain result becomes `unknown` and never republishes,
+including after a worker interruption or lost reply. Safe prospective diagnostics
+retain the failure stage, category and available HTTP status separately from the
+immutable old receipts. They do not claim absence of provider effects. Public
+status exposes the operation state and evidence counts, not the private manifest
+or publication plan. Neither the historical audit nor a phase completion alone
+claims that security findings were resolved; that requires the native
+verification result.

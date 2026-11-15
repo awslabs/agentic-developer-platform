@@ -15,7 +15,7 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 from fastapi import HTTPException
 from l5_services.continuum_attempts import resolve_row
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import and_, or_, select, update
+from sqlalchemy import and_, case, or_, select, update
 
 from src.l5_continuation_context import OPERATION, SCHEMA, ContinuationScope, aware, context, digest, fence, intent, refused
 from src.products.models import ProductOperation
@@ -59,11 +59,15 @@ def status(job):
     }
 
 
-async def enqueue(backend, run, result_id, artifact_id, receipt, *, attempt_id=None):
+async def enqueue(backend, run, result_id, artifact_id, receipt, *, attempt_id=None, publication_operation_id=None):
     """Runs under the exact repair row lock, in the Task handoff transaction."""
     from src.auth.l5_owner_delegation import _owner
     from src.products.models import Product, Project
 
+    if receipt.get("publication_phase") and publication_operation_id is None:
+        return (await decorate(backend, run, result_id, artifact_id, receipt, attempt_id=attempt_id))["continuation"]
+    if publication_operation_id is not None and (receipt.get("publication_phase") or {}).get("operation_id") != publication_operation_id:
+        raise refused()
     actor = backend.actor
     if (
         actor.account_type != "human"
@@ -97,7 +101,11 @@ async def enqueue(backend, run, result_id, artifact_id, receipt, *, attempt_id=N
         "subject": subject.model_dump(),
         "intent_sha256": digest(intent(receipt)),
     }
-    key_hash = digest([run.tenant_id, result_id, artifact_id, attempt_id, receipt["task_id"]])
+    key = [run.tenant_id, result_id, artifact_id, attempt_id, receipt["task_id"]]
+    if publication_operation_id is not None:
+        request["publication_operation_id"] = publication_operation_id
+        key.append(publication_operation_id)
+    key_hash = digest(key)
     identifier = str(uuid5(NAMESPACE_URL, OPERATION + ":" + key_hash))
     job = await backend.db.get(ProductOperation, (run.tenant_id, identifier), with_for_update=True, populate_existing=True)
     if job is None:
@@ -114,7 +122,7 @@ async def enqueue(backend, run, result_id, artifact_id, receipt, *, attempt_id=N
             request=request,
             state="queued",
             expires_at=now + timedelta(seconds=AUTHORIZATION_SECONDS),
-            receipt={"stage": "waiting_task"},
+            receipt={"stage": "waiting_publication" if publication_operation_id else "waiting_task"},
             created_at=now,
             updated_at=now,
         )
@@ -134,7 +142,9 @@ async def enqueue(backend, run, result_id, artifact_id, receipt, *, attempt_id=N
 async def decorate(backend, run, result_id, artifact_id, receipt, *, attempt_id=None):
     pointer = receipt.get("continuation")
     if pointer is None:
-        return receipt
+        from src.l5_security_publication import decorate as phase_status
+
+        return await phase_status(backend, run, receipt)
     if not isinstance(pointer, dict) or pointer.get("schema") != SCHEMA or pointer.get("mode") != "server":
         raise refused()
     job = await backend.db.get(ProductOperation, (run.tenant_id, pointer.get("operation_id")), populate_existing=True)
@@ -159,7 +169,12 @@ async def decorate(backend, run, result_id, artifact_id, receipt, *, attempt_id=
         )
     ):
         raise refused()
-    return {**receipt, "continuation": status(job)}
+    phase = (receipt.get("publication_phase") or {}).get("operation_id")
+    if job.request.get("publication_operation_id") != phase:
+        raise refused()
+    from src.l5_security_publication import decorate as phase_status
+
+    return await phase_status(backend, run, {**receipt, "continuation": status(job)})
 
 
 def available(now):
@@ -187,7 +202,10 @@ async def claim(sessions, *, now=None):
             .values(
                 state="running",
                 lease_owner=owner,
-                lease_until=now + timedelta(seconds=LEASE_SECONDS),
+                lease_until=case(
+                    (ProductOperation.request["publication_operation_id"].as_string().is_not(None), now + timedelta(seconds=330)),
+                    else_=now + timedelta(seconds=LEASE_SECONDS),
+                ),
                 callback_sequence=ProductOperation.callback_sequence + 1,
                 updated_at=now,
             ),
@@ -253,6 +271,13 @@ async def possible_effect(db, job):
             attempt_id=job.request.get("attempt_id"),
             write=True,
         )
+        phase = row.receipt.get("publication_phase")
+        if phase:
+            from src.l5_security_publication import OPERATION as PUBLICATION_OPERATION
+
+            publication = await db.get(ProductOperation, (job.tenant_id, phase.get("operation_id")), populate_existing=True)
+            if publication is None or publication.operation != PUBLICATION_OPERATION or (publication.receipt or {}).get("attempted"):
+                return True
         return bool(
             (row.receipt.get("merge_workflow") or {}).get("attempted")
             or (row.receipt.get("rescan_workflow") or {}).get("run_input")
@@ -286,6 +311,16 @@ async def advance(backend, job):
     selector = {"attempt_id": request.get("attempt_id")}
     await fence(backend.db, read_only=True)
     saved = deepcopy((await _row(backend, request)).receipt)
+    if request.get("publication_operation_id"):
+        from l5_services.security_remediation import selection
+
+        from src.l5_security_publication import advance as publish
+
+        store = await backend.result_store(job.product_id, job.project_id, "security")
+        _, original, _ = await selection(store, request["result_id"], request["artifact_id"])
+        outcome = await publish(backend, job, original, saved)
+        if outcome is not None:
+            return outcome
     if (saved.get("merge_workflow") or {}).get("attempted"):
         # The merge adapter only observes the original PR after its one claim.
         receipt = await merge(backend, *args, **selector)
@@ -306,7 +341,9 @@ async def advance(backend, job):
             **selector,
         )
         task = receipt.get("task_observation") or {}
-        if task.get("state") in {"failed", "cancelled", "expired"}:
+        if task.get("state") in {"failed", "cancelled", "expired"} and not (
+            task.get("publication_phase") == "completed" and task.get("phase_completion_receipt") and task.get("validated_commit")
+        ):
             return "blocked", "waiting_task", (task.get("error") or {}).get("code", "remediation_task_stopped")
         if not task.get("validated_commit"):
             stage = "waiting_validation" if task.get("state") in {"completed", "validating", "publishing"} else "waiting_task"
@@ -365,7 +402,10 @@ async def run(sessions, identity, *, driver=advance, backend_factory=None):
 
     stage = "waiting_task"
     try:
-        async with asyncio.timeout(TICK_SECONDS):
+        async with sessions() as peek:
+            selected = await peek.get(ProductOperation, identity[:2])
+            tick_seconds = 300 if selected and selected.request.get("publication_operation_id") else TICK_SECONDS
+        async with asyncio.timeout(tick_seconds):
             async with sessions() as db:
                 job = await db.get(ProductOperation, identity[:2], populate_existing=True)
                 if job is None or job.operation != OPERATION or job.request_hash != digest(job.request):
