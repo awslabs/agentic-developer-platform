@@ -90,6 +90,13 @@ def render(record: TaskRecord, *, request_id: str, validation_results: dict | No
     if record.task_board is not None:
         body["task_board"] = record.task_board
 
+    if record.input_artifact_refs:
+        body["input_artifact_refs"] = [dict(ref) for ref in record.input_artifact_refs]
+        if not nonterminal and isinstance(record.result, dict):
+            evidence = (record.result.get("report") or {}).get("evidence_refs", [])
+            consumed = {ref.get("artifact_id") for ref in evidence if isinstance(ref, dict) and ref.get("source") == "artifact"}
+            body["consumed_artifact_refs"] = [dict(ref) for ref in record.input_artifact_refs if ref.get("artifact_id") in consumed]
+
     if validation_results is not None:
         body["validation_results"] = validation_results
 

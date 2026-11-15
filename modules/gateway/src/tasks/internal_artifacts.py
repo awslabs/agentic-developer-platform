@@ -92,7 +92,28 @@ async def artifact(request: Request, db=Depends(get_db)):
                 raise errors.payload_too_large("Stored artifact exceeds its fixed per-artifact limit.")
             content = store.read_artifact(record=record)
             # Recheck live workload, credential and policy after the object read.
-            await authenticate_task_attempt(request)
+            if await authenticate_task_attempt(request) != attempt:
+                raise errors.state_conflict("Task artifact identity changed.")
+            from src.tasks.product_artifact_access import is_product_artifact
+
+            context = (task.get("input_payload") or {}).get("inputs", {}).get("product_context")
+            if isinstance(context, dict) and record.artifact_id not in task.get("artifact_ids", []):
+                from src.tasks.product_artifact_access import require_current_human_product_artifact
+
+                task_record = store.load_task(task_id=attempt.task_id)
+                if task_record is None or task_record.product_context != context:
+                    raise errors.not_found()
+                await require_current_human_product_artifact(db, store, task_record)
+                if await authenticate_task_attempt(request) != attempt:
+                    raise errors.state_conflict("Task artifact identity changed.")
+            if is_product_artifact(task, record, content):
+                from src.shared.database_agent_context import get_agent_context_db
+                from src.tasks.product_artifact_access import require_current_product_artifact
+
+                async for context_db in get_agent_context_db():
+                    await require_current_product_artifact(db, context_db, task, record, content)
+                if await authenticate_task_attempt(request) != attempt:
+                    raise errors.state_conflict("Task artifact identity changed.")
             return http.ok(
                 {
                     "schema_version": "1.0",

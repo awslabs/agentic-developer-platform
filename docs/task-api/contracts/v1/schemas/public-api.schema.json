@@ -4,6 +4,15 @@
   "title": "Task API public request and response contract v1",
   "description": "The externally visible surface: what a registered service sends to POST /v1/tasks, /messages, /cancel and /v1/task-artifacts, and what it receives back. Every request object sets additionalProperties false, which is how the design's rule that public requests cannot specify tenant, owner, executable, model override, generation, attempt, queue, grant or transport credentials becomes mechanically checkable rather than a prose promise. Design revision b5761a4a2502aceaa9133afef552b567a19cb46e, design section 5.",
   "$defs": {
+    "attached_artifact_ref": {
+      "type": "object", "additionalProperties": false,
+      "required": ["artifact_id", "version", "content_sha256"],
+      "properties": {
+        "artifact_id": { "$ref": "common.schema.json#/$defs/artifact_id" },
+        "version": { "type": "integer", "minimum": 1 },
+        "content_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    },
     "submit_request": {
       "type": "object",
       "description": "POST /v1/tasks body. Requires an Idempotency-Key header (1-128 printable ASCII), validated separately from this body.",
@@ -110,6 +119,8 @@
       ],
       "properties": {
         "task_board": { "$ref": "task-board.schema.json#/$defs/BoardSnapshot" },
+        "input_artifact_refs": { "type": "array", "maxItems": 4, "items": { "$ref": "public-api.schema.json#/$defs/attached_artifact_ref" } },
+        "consumed_artifact_refs": { "type": "array", "maxItems": 4, "items": { "$ref": "public-api.schema.json#/$defs/attached_artifact_ref" } },
         "validation_results": { "$ref": "validation-results.schema.json#/$defs/snapshot" },
         "publication_status": { "$ref": "publication-status.schema.json#/$defs/snapshot" },
         "product_id": { "type": "string", "minLength": 1, "maxLength": 36 },

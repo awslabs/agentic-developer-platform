@@ -202,6 +202,8 @@ class DynamoTaskReadStore:
                 product_id=row.get("product_id"),
                 project_id=row.get("project_id"),
                 task_board=_json(row.get("task_board")),
+                input_artifact_refs=tuple(_json(row.get("input_reference") or {}).get("artifact_refs", [])),
+                product_context=_json((row.get("input_payload") or {}).get("inputs", {}).get("product_context")),
                 result=_json(row.get("result")),
                 error=_json(row.get("error")),
                 input_request=_json(row.get("input_request")),

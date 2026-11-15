@@ -57,6 +57,7 @@ from src.tasks.limits import (
     PERMITTED_ARTIFACT_CONTENT_TYPES,
     UNCLAIMED_UPLOAD_EXPIRY_HOURS,
 )
+from src.tasks.product_artifact_access import require_current_human_product_artifact
 from src.tasks.read_store import ArtifactRecord, TaskStoreError
 from src.tasks.routes import get_store
 
@@ -301,6 +302,9 @@ async def download_artifact(task_id: str, artifact_id: str, request: Request, db
     except TaskStoreError:
         logger.warning("Task API artifact read failed: storage unavailable", exc_info=True)
         raise errors.prerequisite_unavailable("Artifact storage is unavailable.") from None
+
+    task = authz.authorize_task(caller, store, task_id)
+    await require_current_human_product_artifact(db, store, task, artifact=artifact, content=content)
 
     return Response(
         content=content,

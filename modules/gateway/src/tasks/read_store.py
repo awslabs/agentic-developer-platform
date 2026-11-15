@@ -86,6 +86,8 @@ class TaskRecord:
     product_id: str | None = None
     project_id: str | None = None
     task_board: dict | None = None
+    input_artifact_refs: tuple[dict, ...] = ()
+    product_context: dict | None = None
     result: dict | None = None
     error: dict | None = None
     input_request: dict | None = None

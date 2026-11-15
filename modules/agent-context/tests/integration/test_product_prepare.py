@@ -408,6 +408,91 @@ async def test_expiry_removed_record_and_revoked_access(prepared_route, monkeypa
         assert (await client.get(path)).status_code == 403
 
 
+def test_interrupted_retry_rechecks_expiry_and_access(prepared_route, monkeypatch):
+    import io
+    from urllib.error import HTTPError
+    from urllib.parse import urlsplit
+
+    from fastapi.testclient import TestClient
+
+    fixture = prepared_route
+    fixture.context_db.row["product_source"] = {"binding_id": "binding-one"}
+    grant = AsyncMock(return_value=SimpleNamespace(binding=SimpleNamespace(generation=1)))
+    monkeypatch.setattr(product_prepare_routes.product_explain, "current_grant", grant)
+    requests = []
+    artifact_id = "art_12345678-1234-4123-8123-123456789abc"
+
+    with TestClient(fixture.app) as client:
+        prepared = client.post(
+            f"/agent-context/products/{fixture.product_id}/prepare",
+            json={"task_id": fixture.task.task_id},
+        )
+        assert prepared.status_code == 200, prepared.text
+        package = prepared.json()
+
+        def transport(request, *, timeout):
+            assert timeout == 30
+            requests.append(request.get_method())
+            if request.get_method() == "POST":
+                assert canonical(package) in request.data
+                return io.BytesIO(canonical({
+                    "artifact_id": artifact_id,
+                    "content_sha256": hashlib.sha256(canonical(package)).hexdigest(),
+                }))
+            response = client.get(urlsplit(request.full_url).path)
+            if response.status_code != 200:
+                raise HTTPError(request.full_url, response.status_code, "unavailable", None, None)
+            assert response.json() == package
+            return io.BytesIO(response.content)
+
+        monkeypatch.setattr(task_context_cli, "urlopen", transport)
+        binding = task_context_cli.bind_prepared(
+            "https://example.test", fixture.product_id, "token", package["package_id"]
+        )
+        submit = task_context_cli.attach_before_submit(
+            {"product_id": fixture.product_id, "instructions": "Use known evidence", "inputs": {}},
+            binding,
+        )
+        frozen = deepcopy(submit)
+        frozen_digest = hashlib.sha256(canonical(frozen)).hexdigest()
+
+        def retry():
+            checked = task_context_cli.bind_prepared(
+                "https://example.test", fixture.product_id, "token", package["package_id"],
+                existing_binding=binding, existing_artifact_ids=frozen["artifact_ids"],
+            )
+            return task_context_cli.attach_before_submit(frozen, checked)
+
+        assert retry() == frozen
+        assert requests == ["GET", "POST", "GET"]
+        with pytest.raises(ValueError, match="incompatible"):
+            task_context_cli.bind_prepared(
+                "https://example.test", "another-product", "token", package["package_id"],
+                existing_binding=binding, existing_artifact_ids=frozen["artifact_ids"],
+            )
+
+        grant.side_effect = HTTPException(404, "Source revoked")
+        with pytest.raises(HTTPError) as revoked:
+            retry()
+        assert revoked.value.code == 404
+        grant.side_effect = None
+
+        product_access = product_prepare_routes.require_product_access
+        product_access.side_effect = HTTPException(403, "Product access revoked")
+        with pytest.raises(HTTPError) as forbidden:
+            retry()
+        assert forbidden.value.code == 403
+        product_access.side_effect = None
+
+        fixture.gateway_db.operation.expires_at = datetime(2020, 1, 1, tzinfo=UTC)
+        with pytest.raises(HTTPError) as expired:
+            retry()
+        assert expired.value.code == 404
+        assert requests == ["GET", "POST", "GET", "GET", "GET", "GET"]
+        assert frozen == submit and hashlib.sha256(canonical(frozen)).hexdigest() == frozen_digest
+        assert fixture.task_row["input_payload"]["instructions"] == "Find the server test"
+
+
 @pytest.mark.asyncio
 async def test_optional_failure_and_output_limits(prepared_route, monkeypatch):
     fixture = prepared_route

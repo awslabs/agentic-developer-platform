@@ -77,6 +77,42 @@ async def test_snapshot_matches_the_frozen_contract(client, store, contract) -> 
     assert response.headers["cache-control"] == "no-store"
 
 
+async def test_bound_product_artifact_refs_are_readable_only_by_task_owner(client, store, caller, contract) -> None:
+    from dataclasses import replace
+
+    from .conftest import ARTIFACT
+
+    reference = {"artifact_id": ARTIFACT, "version": 1, "content_sha256": "a" * 64}
+    store.tasks[TASK] = replace(store.tasks[TASK], input_artifact_refs=(reference,))
+    response = await client.get(f"/v1/tasks/{TASK}")
+    assert response.status_code == 200
+    assert contract(response.json(), SNAPSHOT_SCHEMA) == []
+    assert response.json()["input_artifact_refs"] == [reference]
+    assert "consumed_artifact_refs" not in response.json()
+
+    from src.tasks import snapshot
+
+    completed = replace(
+        store.tasks[TASK],
+        status="completed",
+        result={
+            "report": {
+                "evidence_refs": [
+                    {"ref": ARTIFACT, "artifact_id": ARTIFACT, "source": "artifact"},
+                ]
+            }
+        },
+    )
+    assert snapshot.render(completed, request_id="fixture")["consumed_artifact_refs"] == [reference]
+    uncited = replace(completed, result={"report": {"evidence_refs": []}})
+    assert snapshot.render(uncited, request_id="fixture")["consumed_artifact_refs"] == []
+
+    caller[0] = OTHER_TENANT
+    denied = await client.get(f"/v1/tasks/{TASK}")
+    assert denied.status_code == 404
+    assert "input_artifact_refs" not in denied.json()
+
+
 async def test_snapshot_before_any_event_reports_null_cursors(client, contract) -> None:
     """No events yet is ``null``, not ``<task>:0``.
 

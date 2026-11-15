@@ -1,0 +1,457 @@
+{
+  "version": 2,
+  "issue": 9832,
+  "updated_at": "2026-11-15T15:06:03.543Z",
+  "node_address": "adp-8149/epic-8149/w2/s16",
+  "flow_id": "483b74aa-8da8-462e-a73b-395c91eb4558",
+  "scope_hash": "99a9b03048adf49f200ffba25292bde653eb5c7d45c61880718d7b1a43f1bd1c",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Make prepared evidence available to the actual task without changing its grants",
+      "status": "in_progress",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "AC-01-c2",
+        "AC-01-t3"
+      ],
+      "completed": 4,
+      "total": 6
+    },
+    {
+      "id": "P2",
+      "title": "Keep protected evidence inaccessible after authority changes",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "AC-02-t4",
+        "AC-02-t5",
+        "AC-02-t6"
+      ],
+      "completed": 8,
+      "total": 8
+    },
+    {
+      "id": "P3",
+      "title": "Let authorized work continue when optional evidence cannot be used",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Bind verified Product package and manifest before freezing task input",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-context/scripts/task-context.py"
+      ],
+      "note": "Prior completion retained; binding regressions passed in the final task suites.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make prepared evidence available to the actual task without changing its grants"
+      },
+      "commits": [
+        "349413b",
+        "3e65356"
+      ],
+      "started_at": "2026-11-15T08:45:42.051Z",
+      "finished_at": "2026-11-15T08:53:06.744Z",
+      "run_id": "orch:b2e9491c-9930-5637-8522-9501cf522413",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; binding regressions passed in the final task suites."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Deliver the same verified artifact to both native task consumers and expose consumed references",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; host and SDK fixture checks passed. Inference remains simulated.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make prepared evidence available to the actual task without changing its grants"
+      },
+      "commits": [
+        "07f9fdb"
+      ],
+      "started_at": "2026-11-15T08:53:06.744Z",
+      "finished_at": "2026-11-15T09:05:19.424Z",
+      "run_id": "orch:b2e9491c-9930-5637-8522-9501cf522413",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; host and SDK fixture checks passed. Inference remains simulated."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run SCN-01 real-host integration with bounded package and independent digest/revision assertions",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/tasks/test_product_context_consumption.py"
+      ],
+      "note": "Passed in the final task suites with real transport and simulated inference.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make prepared evidence available to the actual task without changing its grants"
+      },
+      "commits": [
+        "28756ec"
+      ],
+      "started_at": "2026-11-15T09:05:19.424Z",
+      "finished_at": "2026-11-15T09:05:19.424Z",
+      "run_id": "orch:b2e9491c-9930-5637-8522-9501cf522413",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the final task suites with real transport and simulated inference."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Recheck Product and source authority at worker artifact reads",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior repair retained; worker authorization regressions passed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep protected evidence inaccessible after authority changes"
+      },
+      "commits": [
+        "6537ba9"
+      ],
+      "started_at": "2026-11-15T09:05:19.424Z",
+      "finished_at": "2026-11-15T09:10:09.649Z",
+      "run_id": "orch:b2e9491c-9930-5637-8522-9501cf522413",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair retained; worker authorization regressions passed."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Apply the same current-authority policy to human task inspection",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/tasks/routes.py"
+      ],
+      "note": "Fixed S16-R1: initial authorization releases its database locks before streaming. Fresh-session rechecks remain intact; PostgreSQL and HTTP regressions pass.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep protected evidence inaccessible after authority changes"
+      },
+      "commits": [
+        "4c5d240"
+      ],
+      "started_at": "2026-11-15T09:10:09.649Z",
+      "finished_at": "2026-11-15T09:15:23.364Z",
+      "run_id": "orch:b2e9491c-9930-5637-8522-9501cf522413",
+      "attempt": 1,
+      "checkpoint_note": "Fixed S16-R1: initial authorization releases its database locks before streaming. Fresh-session rechecks remain intact; PostgreSQL and HTTP regressions pass."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run SCN-02 integration for cross-task and cross-Product denial and frozen grants",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Passed in the final task suites.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep protected evidence inaccessible after authority changes"
+      },
+      "commits": [
+        "72af91c"
+      ],
+      "started_at": "2026-11-15T09:15:23.364Z",
+      "finished_at": "2026-11-15T09:18:50.094Z",
+      "run_id": "orch:b2e9491c-9930-5637-8522-9501cf522413",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the final task suites."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Assert malicious source instructions remain quoted evidence with no ungranted actions",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Host tool-trap and SDK evidence checks passed; inference remains simulated.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep protected evidence inaccessible after authority changes"
+      },
+      "commits": [
+        "889a430"
+      ],
+      "started_at": "2026-11-15T09:18:50.094Z",
+      "finished_at": "2026-11-15T09:21:36.384Z",
+      "run_id": "orch:b2e9491c-9930-5637-8522-9501cf522413",
+      "attempt": 1,
+      "checkpoint_note": "Host tool-trap and SDK evidence checks passed; inference remains simulated."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Assert source revocation denies worker and human reads",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/tasks/test_product_context_consumption.py"
+      ],
+      "note": "Existing source-revocation checks pass. Added real PostgreSQL regressions proving concurrent membership/Product revocation commits during an open stream and stops subsequent delivery.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep protected evidence inaccessible after authority changes"
+      },
+      "commits": [
+        "c115c45"
+      ],
+      "started_at": "2026-11-15T09:21:36.384Z",
+      "finished_at": "2026-11-15T09:25:00.143Z",
+      "run_id": "orch:b2e9491c-9930-5637-8522-9501cf522413",
+      "attempt": 1,
+      "checkpoint_note": "Existing source-revocation checks pass. Added real PostgreSQL regressions proving concurrent membership/Product revocation commits during an open stream and stops subsequent delivery."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Assert package expiry denies consumption and inspection",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/tasks/test_product_context_consumption.py"
+      ],
+      "note": "Exact-expiry replay and live-stream regressions pass without mutating immutable package bytes.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep protected evidence inaccessible after authority changes"
+      },
+      "commits": [
+        "8269886"
+      ],
+      "started_at": "2026-11-15T09:25:00.143Z",
+      "finished_at": "2026-11-15T09:26:08.044Z",
+      "run_id": "orch:b2e9491c-9930-5637-8522-9501cf522413",
+      "attempt": 1,
+      "checkpoint_note": "Exact-expiry replay and live-stream regressions pass without mutating immutable package bytes."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Omit unavailable optional evidence and revalidate compatible evidence on retry",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-context/scripts/task-context.py"
+      ],
+      "note": "Fixed S16-R2: prepared GET 502/504 responses omit first-time optional evidence. Existing bindings and authorization/validation failures remain fail-closed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Let authorized work continue when optional evidence cannot be used"
+      },
+      "commits": [
+        "483abc4"
+      ],
+      "started_at": "2026-11-15T09:26:08.044Z",
+      "finished_at": "2026-11-15T09:31:26.718Z",
+      "run_id": "orch:b2e9491c-9930-5637-8522-9501cf522413",
+      "attempt": 1,
+      "checkpoint_note": "Fixed S16-R2: prepared GET 502/504 responses omit first-time optional evidence. Existing bindings and authorization/validation failures remain fail-closed."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run SCN-03 integration for full slots, optional omission, and compatible retry",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/tasks/test_product_context_consumption.py"
+      ],
+      "note": "Existing scenarios and new prepared-GET/CLI regressions passed, including immutable-binding rejection and no upload after a failed GET.",
+      "planStep": {
+        "id": "P3",
+        "title": "Let authorized work continue when optional evidence cannot be used"
+      },
+      "started_at": "2026-11-15T09:31:26.718Z",
+      "finished_at": "2026-11-15T09:31:26.718Z",
+      "run_id": "orch:b2e9491c-9930-5637-8522-9501cf522413",
+      "attempt": 1,
+      "checkpoint_note": "Existing scenarios and new prepared-GET/CLI regressions passed, including immutable-binding rejection and no upload after a failed GET."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Assert interrupted retry rechecks expiry and Product/source access",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Prior completion retained; Context preparation tests passed within the broader Context run.",
+      "planStep": {
+        "id": "P3",
+        "title": "Let authorized work continue when optional evidence cannot be used"
+      },
+      "started_at": "2026-11-15T09:40:43.459Z",
+      "finished_at": "2026-11-15T09:43:39.725Z",
+      "run_id": "orch:2ce5a991-c43b-56be-ba3f-93563349775d",
+      "attempt": 2,
+      "checkpoint_note": "Prior completion retained; Context preparation tests passed within the broader Context run."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify pre-admission binding using the Gateway artifact route, moto task store, and host read methods",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Revalidated in the final Gateway task suites.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make prepared evidence available to the actual task without changing its grants"
+      },
+      "started_at": "2026-11-15T08:53:06.744Z",
+      "finished_at": "2026-11-15T08:53:06.744Z",
+      "run_id": "orch:b2e9491c-9930-5637-8522-9501cf522413",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the final Gateway task suites."
+    },
+    {
+      "id": "AC-02-t5",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify worker artifact HTTP read invokes current authority and rejects invalid packages",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Worker HTTP regressions passed in the final task suites.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep protected evidence inaccessible after authority changes"
+      },
+      "started_at": "2026-11-15T09:10:09.649Z",
+      "finished_at": "2026-11-15T09:10:09.649Z",
+      "run_id": "orch:b2e9491c-9930-5637-8522-9501cf522413",
+      "attempt": 1,
+      "checkpoint_note": "Worker HTTP regressions passed in the final task suites."
+    },
+    {
+      "id": "AC-02-t6",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify human task detail and artifact downloads recheck authority and deny revoked or expired packages",
+      "status": "done",
+      "covers": [
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/tasks/test_product_context_consumption.py"
+      ],
+      "note": "Detail, download, replay, streaming, session-release, and lease-cleanup regressions passed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep protected evidence inaccessible after authority changes"
+      },
+      "started_at": "2026-11-15T09:15:23.364Z",
+      "finished_at": "2026-11-15T09:15:23.364Z",
+      "run_id": "orch:b2e9491c-9930-5637-8522-9501cf522413",
+      "attempt": 1,
+      "checkpoint_note": "Detail, download, replay, streaming, session-release, and lease-cleanup regressions passed."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Request W2 Product Context integration evidence on the eventual reviewed main revision",
+      "status": "in_progress",
+      "covers": [],
+      "files": [
+        "modules/agent-context/eval/product_context/wave-request.json"
+      ],
+      "note": "Prior unfinished status preserved; not worked during this repair batch.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make prepared evidence available to the actual task without changing its grants"
+      },
+      "started_at": "2026-11-15T15:06:03.543Z",
+      "finished_at": null,
+      "run_id": "cd6bcba3-f050-5837-bc45-90affa2ebfbe",
+      "attempt": 4,
+      "checkpoint_note": "Prior unfinished status preserved; not worked during this repair batch."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify W2 evaluation request schema and selected scenario count without running a live evaluation",
+      "status": "open",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [
+        "modules/agent-context/eval/product_context/wave-request.json"
+      ],
+      "note": "Prior open status preserved; no evaluation dispatched or acceptance claimed.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make prepared evidence available to the actual task without changing its grants"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Prior open status preserved; no evaluation dispatched or acceptance claimed."
+    }
+  ]
+}

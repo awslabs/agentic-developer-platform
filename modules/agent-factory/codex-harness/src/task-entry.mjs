@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /** Embedded Task lifecycle. Stdout is bounded IPC; no child-owned credentials. */
-import { createHash } from 'node:crypto';
 import { ArtifactTransfers } from './task-contracts/artifact-transfer.js';
+import { taskModelInput } from './product-evidence.mjs';
 import { parseHostFrame, assertInvestigatorReport } from './task-contracts/protocol.js';
 import { HostBridge, decode, encode, MAX_FRAME_BYTES } from './task-sdk/protocol.mjs';
 import { modelExecutionFailure } from './task-sdk/execution-failure.mjs';
@@ -50,7 +50,7 @@ async function run() {
   let repair = false;
   let previous;
   let reportFailure;
-  const input = { instructions: start.instructions, inputs: start.inputs ?? {}, acceptance_criteria: start.acceptance_criteria ?? [], artifacts: modelInputTransport ? (start.artifacts ?? []).map(({ content, ...artifact }) => ({ ...artifact, byte_length: Buffer.byteLength(content), content_sha256: createHash("sha256").update(content).digest("hex") })) : start.artifacts ?? [],
+  const input = { ...taskModelInput(start, modelInputTransport),
     ...(modelInputTransport ? { work_plan: "Begin by reading the admitted Task board through task_board.read. Follow its acceptance criteria and dependencies. Retrieve referenced evidence through task_artifacts.read and continue until next_offset is null; a digest or excerpt is not proof of review. Before repository.write or repository.commit, report the relevant items in_progress through task_board.update. Before validation.run, report the items being checked as validating. These progress milestones are required: if a tool returns task_board_update_required, no operation ran; update the board and make a new tool call. Keep each work item current with observed activity; batch related items in one atomic update when changes overlap. After a failed check, return affected items to in_progress for repair or mark them blocked. Mark done only after checking the item's criteria with actual attached result evidence. Account for every item before the final report, and report blocked items honestly; only the host verifies overall completion. The complete evidence remains attached; never silently omit criteria or patch tails." } : {}) };
   const outputContract = {
     instruction: 'Return only one JSON object, without Markdown fences or extra fields. Report only observed results; address unmet requirements in uncertainties. Each finding.evidence_refs is an array of ref STRINGS. Top-level evidence_refs is an array of exact objects from the supplied evidence list. Do not invent provenance or use URLs as ref IDs. Confidence, if included, must be low, medium or high, never numeric.',
