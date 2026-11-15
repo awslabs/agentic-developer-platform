@@ -895,6 +895,29 @@ def schemas():
         "expected_predecessor_task_id": {"type": "string", "pattern": r"^tsk_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
         "reason": {**text(1000), "pattern": r"\S"},
     })
+    definitions["ContinuumPreparedIntentInput"] = obj({
+        "expected_receipt_sha256": ref("Hash"), "expected_task_request_sha256": ref("Hash"),
+        "reason": {**text(1000), "pattern": r"\S"}, "auto_rescan": {"type": "boolean"},
+        "delivery_mode": enum("pull_request", "auto_merge"),
+        "review_constraints": definitions["ContinuumRemediationInput"]["properties"]["review_constraints"],
+    })
+    correction_key = {"type": "string", "pattern": r"^[A-Za-z0-9_-]{16,128}$"}
+    definitions["ContinuumPreparedIntentRevision"] = obj({
+        "revision": {"const": 2}, "operation_key": correction_key, "request_digest": ref("Hash"),
+        "reason": {**text(1000), "pattern": r"\S"}, "original_receipt_sha256": ref("Hash"),
+        "original_task_request_sha256": ref("Hash"), "supersession_guard_sha256": ref("Hash"),
+    })
+    definitions["ContinuumPreparedIntentCorrection"] = obj({
+        "state": enum("pending", "refused"), "operation_key": correction_key, "request_digest": ref("Hash"),
+    })
+    definitions["ContinuumPreparedIntentPreview"] = obj({
+        "expected_receipt_sha256": ref("Hash"), "expected_task_request_sha256": ref("Hash"),
+        "idempotency_key": text(255), "state": text(64), "auto_rescan": {"type": "boolean"},
+        "delivery_mode": enum("pull_request", "auto_merge"),
+        "review_constraints": definitions["ContinuumRemediationInput"]["properties"]["review_constraints"],
+        "revision": {"type": "integer", "enum": [1, 2]},
+        "correction_state": {"oneOf": [enum("pending", "refused", "complete"), {"type": "null"}]},
+    })
     replan_path = {**text(512), "pattern": r"^(?!.*(?:^|/)(?:\.{1,2}|\.[gG][iI][tT])(?:/|$))[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*$"}
     definitions["ContinuumRemediationReplanInput"] = obj({
         **definitions["ContinuumRemediationRetryInput"]["properties"],
@@ -926,11 +949,15 @@ def schemas():
         "then": {"required": ["merge_commit", "observed_at"]},
         "else": {"not": {"required": ["merge_commit"]}},
     }]
+    definitions["ContinuumRequiredCI"] = obj({
+        "head_revision": {"type": "string", "pattern": "^[a-f0-9]{40}$"},
+        "state": enum("pending", "passed", "blocked"), "reason_codes": array(text(128), 32),
+    })
     definitions["ContinuumRemediationContinuation"] = obj({
         "schema": {"const": "continuum-continuation/v1"}, "mode": {"const": "server"},
         "operation_id": {"type": "string", "format": "uuid"},
         "state": enum("queued", "running", "waiting", "unknown", "blocked", "complete"),
-        "stage": enum("waiting_task", "waiting_validation", "waiting_scan", "waiting_merge", "complete"),
+        "stage": enum("waiting_task", "waiting_validation", "waiting_scan", "waiting_ci", "waiting_merge", "complete"),
         "reason_code": {"type": ["string", "null"], "maxLength": 255},
         "updated_at": {"type": "string", "format": "date-time"},
         "expires_at": {"type": "string", "format": "date-time"},
@@ -938,6 +965,9 @@ def schemas():
     })
     definitions["ContinuumRemediationReceipt"] = obj({
         "continuation": ref("ContinuumRemediationContinuation"),
+        "ci": ref("ContinuumRequiredCI"),
+        "prepared_intent": ref("ContinuumPreparedIntentRevision"),
+        "prepared_intent_correction": ref("ContinuumPreparedIntentCorrection"),
         "state": enum("reviewed", "awaiting_artifacts", "awaiting_board", "delivery_limit_exceeded", "task_pending", "pr_ready_unverified", "awaiting_rescan", "rescan_preparing", "rescan_pending", "verified_in_revision", "findings_remain"),
         "task_request": {"type": "object"}, "patch_upload": {"type": "object"},
         "task_board_enabled": {"type": "boolean"}, "board_upload": {"type": "object"}, "evidence_artifact_ids": array(text(255), 3), "idempotency_key": text(255), "fixed": {"type": "boolean"},
@@ -953,7 +983,7 @@ def schemas():
         "attempt_kind": enum("retry", "replan"), "scope_amendment_sha256": ref("Hash"),
         "attempt_id": {"type": ["string", "null"], "format": "uuid"}, "attempt_number": {"type": "integer", "minimum": 1, "maximum": 32},
         "predecessor_task_id": {"type": ["string", "null"], "maxLength": 255},
-    }, optional=("continuation", "task_id", "patch_upload", "task_board_enabled", "board_upload", "evidence_artifact_ids", "task_observation", "candidate_result_id", "verified_revision", "rescan_native_ref", "deployment_verified", "merge_verified", "patch_artifact_ids", "review_constraints", "auto_rescan", "publication", "candidate_run_id", "candidate_run_state", "rescan_plan", "rescan_readiness", "delivery_mode", "merge", "attempt_id", "attempt_number", "predecessor_task_id", "attempt_kind", "scope_amendment_sha256"))
+    }, optional=("ci", "prepared_intent", "prepared_intent_correction", "continuation", "task_id", "patch_upload", "task_board_enabled", "board_upload", "evidence_artifact_ids", "task_observation", "candidate_result_id", "verified_revision", "rescan_native_ref", "deployment_verified", "merge_verified", "patch_artifact_ids", "review_constraints", "auto_rescan", "publication", "candidate_run_id", "candidate_run_state", "rescan_plan", "rescan_readiness", "delivery_mode", "merge", "attempt_id", "attempt_number", "predecessor_task_id", "attempt_kind", "scope_amendment_sha256"))
     definitions["ContinuumRemediationReceipt"]["allOf"] = [{
         "if": {"required": ["merge"]},
         "then": {"required": ["delivery_mode", "publication", "task_id"],
@@ -1013,6 +1043,8 @@ OPERATIONS = [
     ("prepareContinuumRemediation", "post", "/results/{result_id}/continuum-patches/{artifact_id}/prepare", "ContinuumRemediationPrepareInput", "ContinuumRemediationReceipt", "receipt", "remediation prepare", "Retain reviewed patch and authenticated Task handoff"),
     ("getContinuumRemediationContext", "get", "/results/{result_id}/continuum-patches/{artifact_id}/context", None, "ContinuumRemediationContext", "read", "remediation context", "Enrolled Product repository, reviewed defaults and selected native patches"),
     ("getContinuumRemediationStatus", "get", "/results/{result_id}/continuum-patches/{artifact_id}/status", None, "ContinuumRemediationReceipt", "read", "remediation status", "Read current Task, validated PR and rescan proof without starting work"),
+    ("getPreparedContinuumIntent", "get", "/results/{result_id}/continuum-patches/{artifact_id}/prepared-intent", None, "ContinuumPreparedIntentPreview", "read", "-", "Read owner-only correction preconditions"),
+    ("revisePreparedContinuumIntent", "post", "/results/{result_id}/continuum-patches/{artifact_id}/prepared-intent", "ContinuumPreparedIntentInput", "ContinuumRemediationReceipt", "receipt", "-", "Revise prepared intent and retire the original Task key"),
     ("getContinuumRemediationAttempts", "get", "/results/{result_id}/continuum-patches/{artifact_id}/attempts", None, "ContinuumRemediationAttempts", "read", "remediation attempts", "Read linked repair history and native retry eligibility without starting work"),
     ("retryContinuumRemediation", "post", "/results/{result_id}/continuum-patches/{artifact_id}/retry", "ContinuumRemediationRetryInput", "ContinuumRemediationReceipt", "receipt", "remediation retry", "Prepare one linked successor from the original sealed evidence after proven native cleanup"),
     ("replanContinuumRemediation", "post", "/results/{result_id}/continuum-patches/{artifact_id}/replan", "ContinuumRemediationReplanInput", "ContinuumRemediationReceipt", "receipt", "remediation replan", "Prepare one owner-authorized scope amendment preserving original evidence, checks and scan allowance"),
@@ -1132,10 +1164,13 @@ def compact_mcp_definitions(value):
 def pack_mcp_schema(value):
     """Share identical private schemas within one flat Draft 2020-12 resource.
 
-    Public parameter bodies and definition roots remain directly inspectable.
+    Public parameter bodies and public definition roots remain directly inspectable.
+    Closed private objects requiring every named property use the equivalent
+    minimum property count, without repeating every field name a second time.
     Only later copies of identical inline schemas under $defs become local
-    anchor references; each first copy stays at its original location. No validation keyword or
-    instance value is removed. Other URI scopes/dialects are left unchanged.
+    anchor references; each first copy stays at its original location. All
+    validation constraints and instance values remain equivalent. Other URI
+    scopes/dialects are left unchanged.
     """
     from collections import Counter
 
@@ -1175,6 +1210,52 @@ def pack_mcp_schema(value):
 
     if not supported(value, root=True):
         return value
+
+    def rewrite(node, transform):
+        if not isinstance(node, dict):
+            return node
+        result = dict(node)
+        for field in maps:
+            if field in node:
+                result[field] = {name: transform(child) for name, child in node[field].items()}
+        for field in singles:
+            if field in node:
+                result[field] = transform(node[field])
+        for field in sequences:
+            if field in node:
+                result[field] = [transform(child) for child in node[field]]
+        return result
+
+    def compact_closed(node):
+        if not isinstance(node, dict):
+            return node
+        result = rewrite(node, compact_closed)
+        properties, required = result.get("properties", {}), result.get("required", [])
+        # With no extra or pattern-matched properties allowed, an object with
+        # N named properties can have at least N only by supplying every name.
+        # Keep stricter existing minima and leave partially optional objects
+        # untouched. Traverse schema positions only, never instance values.
+        if (result.get("type") == "object" and result.get("additionalProperties") is False
+                and properties and not result.get("patternProperties")
+                and len(required) == len(properties) and set(required) == set(properties)):
+            result.pop("required")
+            result["minProperties"] = max(len(properties), result.get("minProperties", 0))
+        return result
+
+    public = set()
+
+    def public_roots(node):
+        if not isinstance(node, dict):
+            return
+        reference = node.get("$ref", "")
+        if reference.startswith("#/$defs/"):
+            public.add(reference[len("#/$defs/"):])
+        for child in children(node):
+            public_roots(child)
+
+    public_roots({key: node for key, node in value.items() if key != "$defs"})
+    definitions = {name: rewrite(node, compact_closed) if name in public else compact_closed(node)
+                   for name, node in definitions.items()}
     # Keep the first body at its original schema location. A local anchor lets
     # later identical bodies reuse it without another copy in $defs. Counting
     # and rewriting visit schema positions only, never const/enum/annotations.
@@ -1200,21 +1281,6 @@ def pack_mcp_schema(value):
     def anchor_name(index):
         letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
         return letters[index] if index < len(letters) else letters[index % len(letters)] + str(index // len(letters))
-
-    def rewrite(node, transform):
-        if not isinstance(node, dict):
-            return node
-        result = dict(node)
-        for field in maps:
-            if field in node:
-                result[field] = {name: transform(child) for name, child in node[field].items()}
-        for field in singles:
-            if field in node:
-                result[field] = transform(node[field])
-        for field in sequences:
-            if field in node:
-                result[field] = [transform(child) for child in node[field]]
-        return result
 
     def share(node):
         if not isinstance(node, dict):
@@ -1287,7 +1353,7 @@ def artifacts():
     matrix = [["operation_id", "method", "path", "input", "output", "effect", "UI", "CLI (adp service)", "MCP"]]
     prefix = "/v1/products/{product_id}/projects/{project_id}/services/{service_id}"
     for name, method, suffix, request, response, effect, cli, ui in OPERATIONS:
-        key_schema = {"type": "string", "pattern": r"^[A-Za-z0-9_-]{16,128}$"} if name in {"retryContinuumRemediation", "replanContinuumRemediation"} else text(255)
+        key_schema = {"type": "string", "pattern": r"^[A-Za-z0-9_-]{16,128}$"} if name in {"retryContinuumRemediation", "replanContinuumRemediation", "revisePreparedContinuumIntent"} else text(255)
         path = prefix.rsplit("/", 1)[0] if name == "listServices" else prefix + suffix
         parameters = [{"name": field, "in": "path", "required": True, "schema": text(255)} for field in re.findall(r"{([^}]+)}", path)]
         if response.endswith("List"):

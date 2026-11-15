@@ -371,10 +371,10 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
                 onChange={event => setDeliveryMode(event.target.value as 'pull_request' | 'auto_merge')}>
                 <option value="pull_request">Create a PR</option><option value="auto_merge">Automatically merge</option>
               </select></label>
-              <p>Automatic merge completes the PR after checks and any selected rescan pass. GitHub’s required approvals still apply. Merging may start the repository’s deployment workflows. Applies to new repairs after saving.</p>
+              <p>One ADP Task fixes and reviews the changes, opens the pull request, and completes automatic merge after required CI checks pass. A failed CI check keeps the PR open. GitHub’s required approvals still apply. Merging may start the repository’s deployment workflows. Applies to new repairs after saving.</p>
               <label><input type="checkbox" checked={autoRescan} disabled={editingLocked}
                 onChange={event => setAutoRescan(event.target.checked)} /> Run a Continuum verification rescan after each repair</label>
-              <p>Applies to new repairs for this Product after saving. Adds one paid scan of the validated PR revision using the original scan scope and existing limits. Off by default. Without it, ADP opens a PR after repository checks pass and leaves security verification pending. Existing repairs retain their saved choice.</p>
+              <p>Optional: adds one paid scan of the validated PR revision using the original scan scope and existing limits. Off by default. Without it, the same Task completes its repair through CI and automatic merge, with no additional agent or Continuum scan. Existing repairs retain their saved choice.</p>
             </div>}
             <p className="security-unavailable">Pen testing · Not available yet</p>
           </section>

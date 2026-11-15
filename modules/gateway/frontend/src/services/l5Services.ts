@@ -758,7 +758,7 @@ export interface SecurityRemediationContinuation {
   mode: 'server';
   operation_id: string;
   state: 'queued' | 'running' | 'waiting' | 'blocked' | 'unknown' | 'complete';
-  stage: 'waiting_task' | 'waiting_validation' | 'waiting_publication' | 'waiting_scan' | 'waiting_merge' | 'complete';
+  stage: 'waiting_task' | 'waiting_validation' | 'waiting_publication' | 'waiting_scan' | 'waiting_ci' | 'waiting_merge' | 'complete';
   reason_code: string | null;
   updated_at: string;
   expires_at: string;
@@ -807,7 +807,13 @@ export interface SecurityPublicationAmendment {
   validation_reexecuted: false;
   scan_revision?: string;
 }
+export interface SecurityRemediationCi {
+  head_revision: string;
+  state: 'pending' | 'passed' | 'blocked';
+  reason_codes: string[];
+}
 export interface SecurityRemediationReceipt {
+  ci?: SecurityRemediationCi;
   publication_phase?: SecurityPublicationPhase;
   publication_recovery_available?: boolean;
   publication_ref_recovery_available?: boolean;

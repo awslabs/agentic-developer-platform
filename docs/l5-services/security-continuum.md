@@ -105,11 +105,11 @@ In Product → Security settings, **Repair delivery** offers two choices:
 
 - **Create a PR** (default): one repair Task reviews the proposal, applies the
   repair, runs independent repository checks and opens the PR.
-- **Automatically merge**: the same Task opens the validated PR, then ADP merges
-  its exact published commit when GitHub's required checks and approvals pass.
-  There is no additional AI reviewer Task. A repository requiring an independent
-  approval still needs that approval; ADP cannot approve its own PR or bypass the
-  requirement. A merge can trigger the repository's deployment workflows.
+- **Automatically merge**: one repair Task reviews the findings, applies and
+  reviews the combined repair, runs repository validation and opens its PR. ADP
+  completes that same Task's native merge operation after required CI passes.
+  No second reviewer Task is created. Repository-required GitHub approvals still
+  apply. A merge can trigger the repository's deployment workflows.
 
 The existing administrator-owned Task repository policy must explicitly enroll
 `remediation_auto_merge: true` before a repair starts. The Product preference does
@@ -119,6 +119,20 @@ each merge attempt. Its installation needs contents and pull-request write plus
 the rule/check observer's read permissions, including administration read. Missing
 permissions stop the operation; ADP never expands App permissions automatically.
 The repair Task receives no merge credential or merge tool.
+
+Automatic delivery continues on the server after the browser closes, retaining
+that repair's Task and merge-operation identity. The receipt exposes `ci` with the
+exact PR head, state and reason codes. ADP rechecks current owner and Task
+repository authority, the final PR head and target, required CI and GitHub's rules
+immediately before its journaled merge. Failed CI leaves the PR open; correcting
+CI and rechecking resumes the same delivery without starting another agent. An
+uncertain merge is reconciled by reading that attempt, without repeating the
+merge write.
+
+With `auto_rescan: false`, the workflow performs no Continuum rescan and keeps
+`fixed: false` after merge. The UI reports **Merged after CI; no rescan requested**;
+the original AWS findings remain unchanged. The developer's review is part of
+the same repair Task, not an independent security verification.
 
 The setting is stored as `continuum_delivery_mode` (`pull_request` or `auto_merge`).
 Each repair retains its delivery choice. Changing the default cannot upgrade an
@@ -165,11 +179,12 @@ merge effects retain their original identities for reconciliation; a retry canno
 submit replacements. Expiry stops new effects and automatic observations without
 declaring an unresolved provider operation successful or cancelled.
 
-With automatic merge selected, ADP proceeds after the selected validation: repository
-checks alone when rescan is off, or a complete clean scan of the published revision
-when rescan is on. Failed or incomplete scans, or remaining findings, stop the merge.
+With automatic merge selected, ADP requires passing repository checks and CI,
+for the same Task’s exact published revision. Selecting rescan adds a complete
+clean Continuum scan of that revision. Failed or incomplete
+selected scans, or remaining findings in them, stop the merge.
 The UI displays waiting checks, merge-queue progress, merge failures and the observed
-merge commit. **Merged; security verification pending** does not mark findings fixed.
+merge commit. **Merged after CI; no rescan requested** does not mark findings fixed.
 A verified scan proves its scanned revision, not deployment or a later base-branch
 revision.
 
@@ -333,6 +348,52 @@ commits and published GitHub commits can have different hashes; the retained
 publication receipt binds them. Native finding IDs change between scans, so
 absence of the original ID is never used as proof of a fix. Selecting fewer fixes
 does not weaken the requirement for a completely clean verification scan.
+
+## Correct a prepared repair before Task admission
+
+The original human owner can revise one prepared repair's delivery preferences
+and review constraints through the Product Security API, before its Task is
+accepted. Read `GET .../results/{result_id}/continuum-patches/{artifact_id}/prepared-intent`
+for the authoritative receipt and Task request hashes. POST the same path with a
+new `Idempotency-Key` (16–128 letters, digits, underscores or hyphens) and exactly:
+
+```json
+{
+  "expected_receipt_sha256": "<hash from GET>",
+  "expected_task_request_sha256": "<hash from GET>",
+  "reason": "Owner selected one repair Task and required CI without another scan.",
+  "auto_rescan": false,
+  "delivery_mode": "auto_merge",
+  "review_constraints": ["Preserve the original scope and checks; review within this repair Task and require CI before its native merge."]
+}
+```
+
+The server journals the correction under the same repair root, permanently
+retires its original Task key, then activates revision 2. Original Task acceptance
+and retirement compete on the same conditional DynamoDB item. If acceptance wins,
+the correction is refused and the original Task remains available for ordinary
+reconciliation. If retirement wins, delayed original submissions return
+`409 idempotency_conflict` and cannot dispatch. Current Product ownership,
+repository/source identity, enrolled detached checks and merge permission are
+checked again before activation; no Task permission or scan authority is granted.
+
+The full original receipt is archived unchanged internally. The response exposes
+its hashes and guard proof, preserves source identity, findings, patch bytes and
+acceptance criteria, and returns a new ordinary Task request/key. Upload the new
+evidence and board through the existing artifact API and `/prepare` stages using
+the frozen revised preferences and constraints; old artifact IDs are refused.
+Submit only the final `reviewed` request through the ordinary Task API. This
+correction endpoint itself starts no Task, scan or merge. With `auto_rescan:false`,
+the same Task’s delivery can proceed through required CI and native merge, but the
+repair remains `fixed:false` without complete scan verification.
+
+After an uncertain response, retry the **same POST body and key**, including its
+original expected hashes. Pending corrections block ordinary repair writes until
+the durable guard is reconciled; transport failure never proves a Task absent.
+An exact completed retry returns the retained revised receipt. Changed retries,
+second corrections, scope-amended roots, linked successors and existing Task,
+publication, scan or controller intent are refused. Read/status operations remain
+available during recovery. This advanced API has no dedicated CLI command.
 
 ## Recovery and bounds
 

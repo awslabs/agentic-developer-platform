@@ -151,3 +151,25 @@ def test_replan_contract_requires_explicit_additions_without_replacing_original_
                  "result_id": "result", "artifact_id": "patch", "input": body, "idempotency_key": "owner-replan-key-0001"}
     Draft202012Validator(tool["inputSchema"]).validate(arguments)
     assert "attempt_id" not in tool["inputSchema"]["properties"]
+
+
+def test_prepared_intent_correction_is_strict_and_cannot_replace_source_or_scan_authority():
+    schema = json.loads((CONTRACT / "schemas.json").read_text())
+    validator = Draft202012Validator({**schema, "$ref": "#/$defs/ContinuumPreparedIntentInput"})
+    body = {"expected_receipt_sha256": "a" * 64, "expected_task_request_sha256": "b" * 64,
+            "reason": "Owner selected one repair Task and CI.", "auto_rescan": False,
+            "delivery_mode": "auto_merge", "review_constraints": ["Preserve original protocol and check lineage."]}
+    validator.validate(body)
+    for change in ({"source_ref": {}}, {"acceptance_criteria": []}, {"patch_artifact_ids": []},
+                   {"auto_rescan": "false"}, {"reason": " "}, {"expected_receipt_sha256": "stale"}):
+        assert not validator.is_valid({**body, **change})
+    tools = {item["x-http-operation"]: item for item in json.loads((CONTRACT / "mcp-tools.json").read_text())}
+    assert tools["getPreparedContinuumIntent"]["annotations"]["readOnlyHint"] is True
+    tool = tools["revisePreparedContinuumIntent"]
+    assert tool["annotations"]["readOnlyHint"] is False
+    arguments = {"product_id": "product", "project_id": "project", "service_id": "security", "result_id": "result",
+                 "artifact_id": "patch", "input": body, "idempotency_key": "prepared-intent-key-01"}
+    tool_validator = Draft202012Validator(tool["inputSchema"])
+    tool_validator.validate(arguments)
+    assert not tool_validator.is_valid({**arguments, "idempotency_key": "short"})
+    assert not tool_validator.is_valid({**arguments, "attempt_id": "implicit-latest"})

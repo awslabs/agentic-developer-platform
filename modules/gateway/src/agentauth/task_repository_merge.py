@@ -33,6 +33,7 @@ async def advance(*, db, tenant, plan, attempted, prior, authorize, claim, recor
     method = (prior or {}).get("method")
 
     claimed = False
+    ci = None
 
     async def authority(*, read_only=False):
         if read_only:
@@ -48,6 +49,7 @@ async def advance(*, db, tenant, plan, attempted, prior, authorize, claim, recor
             "reason_codes": list(reasons),
             "observed_at": datetime.now(UTC).isoformat(),
             **({"method": method} if method else {}),
+            **({"ci": ci} if ci is not None else {}),
             **extra,
         }
 
@@ -133,13 +135,23 @@ async def advance(*, db, tenant, plan, attempted, prior, authorize, claim, recor
             )
 
             async def eligibility():
+                nonlocal ci
                 await authority()
                 observation = await GitHubMergeObserver(client, token, lambda: datetime.now(UTC)).observe(identity)
                 if observation.head_sha != head or observation.base_ref != binding["base_branch"]:
                     raise OperationRefusedError("Validated Task head or target changed")
                 if plan.get("amendment") and observation.base_sha != plan["amendment"].get("base_revision"):
                     raise OperationRefusedError("Amendment frozen PR base changed")
-                return evaluate_observation(observation)
+                decision = evaluate_observation(observation)
+                from src.orchestration.merge_evidence import evaluate_required_checks
+
+                checks, _ = evaluate_required_checks(observation)
+                ci = {
+                    "head_revision": head,
+                    "state": "passed" if not checks else "pending" if all(r.value == "required_check_pending" for r in checks) else "blocked",
+                    "reason_codes": [r.value for r in checks],
+                }
+                return decision
 
             decision = await eligibility()
             if not decision.eligible:

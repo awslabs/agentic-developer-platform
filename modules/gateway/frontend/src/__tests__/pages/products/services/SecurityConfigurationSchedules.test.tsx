@@ -74,6 +74,8 @@ describe('Security scheduled assessments in the configuration page', () => {
     const label = 'Run a Continuum verification rescan after each repair';
     const view = mount();
     expect(await screen.findByRole('checkbox', {name: label})).not.toBeChecked();
+    expect(screen.getByText(/Without it, the same Task completes its repair through CI and automatic merge, with no additional agent or Continuum scan/)).toBeVisible();
+    expect(screen.getByText(/A failed CI check keeps the PR open/)).toBeVisible();
     expect(screen.getByRole('combobox', {name: 'Repair delivery'})).toHaveValue('pull_request');
     await userEvent.selectOptions(screen.getByRole('combobox', {name: 'Repair delivery'}), 'auto_merge');
     await userEvent.click(screen.getByRole('checkbox', {name: label}));

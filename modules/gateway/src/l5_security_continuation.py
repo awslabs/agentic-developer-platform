@@ -427,6 +427,9 @@ async def advance(backend, job):
             return "blocked", "waiting_merge", "remediation_amendment_pending"
         await fence(backend.db)
         receipt = await merge(backend, *args, **selector)
+    ci = receipt.get("ci") or {}
+    if ci.get("state") in {"pending", "blocked"} and (receipt.get("merge") or {}).get("state") in {"waiting", "blocked"}:
+        return ("waiting" if ci["state"] == "pending" else "blocked"), "waiting_ci", next(iter(ci.get("reason_codes") or []), None)
     merged = receipt.get("merge") or {}
     state = merged.get("state")
     if state == "merged":

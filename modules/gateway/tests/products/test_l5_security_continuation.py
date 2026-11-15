@@ -172,6 +172,34 @@ async def test_get_does_not_adopt_legacy_task(continuation):
     assert (await h.read())[1] == []
 
 
+@pytest.mark.parametrize(
+    "ci,merge,expected",
+    [
+        ("pending", "waiting", ("waiting", "waiting_ci", None)),
+        ("blocked", "blocked", ("blocked", "waiting_ci", None)),
+        ("passed", "merged", ("complete", "complete", None)),
+    ],
+)
+async def test_same_task_delivery_reports_ci_and_merge_without_opted_out_scan(continuation, monkeypatch, ci, merge, expected):
+    h = continuation
+    receipt = {"task_observation": {"validated_commit": HEAD}, "delivery_mode": "auto_merge", "auto_rescan": False}
+    monkeypatch.setattr(flow, "fence", AsyncMock())
+    monkeypatch.setattr(security_remediation, "inspect", AsyncMock(return_value=receipt))
+    merged = {**receipt, "ci": {"state": ci}, "merge": {"state": merge}}
+    monkeypatch.setattr("src.l5_security_remediation_merge.start", AsyncMock(return_value=merged))
+    rescan = AsyncMock()
+    monkeypatch.setattr("src.l5_security_remediation_rescan.start", rescan)
+    job = SimpleNamespace(
+        request={"result_id": "result", "artifact_id": "patch"},
+        product_id="product",
+        project_id="project",
+        expires_at=datetime.now(UTC) + timedelta(minutes=5),
+    )
+    async with h.sessions() as db:
+        assert await flow.advance(h.Backend(db), job) == expected
+    rescan.assert_not_awaited()
+
+
 async def test_failed_task_readback_rolls_back_binding_and_enqueued_job(continuation):
     h = continuation
     async with h.sessions() as db:

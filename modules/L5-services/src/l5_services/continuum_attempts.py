@@ -83,6 +83,8 @@ async def resolve_row(session, key, actor_id, *, attempt_id=None, write=False):
     ):
         raise HTTPException(404, detail={"code": "not_found"})
     row = matches[0] if matches else root
+    if write and (row.receipt.get("prepared_intent_correction") or {}).get("state") == "pending":
+        raise conflict("remediation_prepared_intent_pending")
     if write and rows and row is not rows[-1]:
         raise conflict("remediation_attempt_superseded")
     return root, row, rows
@@ -230,6 +232,13 @@ def retry_material(receipt):
             "Report incompatible proposals instead of weakening validation or dropping findings. Do not merge from this Task or claim vulnerability "
             "resolution before the separately authorized optional Continuum rescan."
         )
+        if receipt.get("prepared_intent"):
+            request["instructions"] = receipt["prepared_intent"]["task_instructions"]
+        elif payload.get("prepared_intent"):
+            # Linked successors retain the corrected delivery choice without
+            # duplicating the root's archived original receipt.
+            from l5_services.continuum_prepared_intent import task_instructions
+            request["instructions"] = task_instructions(receipt["auto_rescan"])
         from l5_services.continuum_replan import instructions
         instructions(request)
         return request, patches, context

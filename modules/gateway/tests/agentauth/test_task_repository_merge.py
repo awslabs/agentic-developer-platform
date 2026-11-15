@@ -403,3 +403,16 @@ async def test_rechecks_commit_checks_and_rules_immediately_before_effect(harnes
     h.authority.side_effect = authority
     result = await h.advance()
     assert result["state"] == "blocked" and not h.writes and not h.journal["attempted"]
+
+
+async def test_ci_pending_preserves_same_task_and_does_not_merge(harness):
+    harness.data["checks"]["check_runs"][0].update(status="in_progress", conclusion=None)
+    result = await harness.advance()
+    assert result["state"] == "waiting" and result["ci"]["state"] == "pending"
+    assert harness.writes == [] and not harness.journal["attempted"]
+
+
+async def test_passing_ci_completes_one_native_merge_for_the_repair_task(harness):
+    result = await harness.advance()
+    assert result["state"] == "merged" and result["ci"]["state"] == "passed"
+    assert len(harness.writes) == 1

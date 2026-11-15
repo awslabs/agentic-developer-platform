@@ -264,6 +264,26 @@ def create_results_router(backend_dependency):
         response.headers["Cache-Control"] = "no-store"
         return await prepare(store, result_id, artifact_id, body, attempt_id=attempt_id)
 
+    @router.post("/results/{result_id}/continuum-patches/{artifact_id}/prepared-intent", operation_id="revisePreparedContinuumIntent")
+    async def revise_prepared_intent(product_id: str, project_id: str, service_id: str,
+                                     result_id: str, artifact_id: str, body: dict, response: Response,
+                                     idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
+                                     backend=Depends(backend_dependency)):
+        if service_id != "security":
+            raise HTTPException(404, detail={"code": "not_found"})
+        if idempotency_key is None:
+            raise HTTPException(428, detail={"code": "precondition_required"})
+        response.headers["Cache-Control"] = "no-store"
+        return await backend.security_remediation_prepared_intent(product_id, project_id, result_id, artifact_id, body, idempotency_key)
+
+    @router.get("/results/{result_id}/continuum-patches/{artifact_id}/prepared-intent", operation_id="getPreparedContinuumIntent")
+    async def get_prepared_intent(product_id: str, project_id: str, service_id: str,
+                                  result_id: str, artifact_id: str, response: Response, backend=Depends(backend_dependency)):
+        if service_id != "security":
+            raise HTTPException(404, detail={"code": "not_found"})
+        response.headers["Cache-Control"] = "no-store"
+        return await backend.security_remediation_prepared_intent(product_id, project_id, result_id, artifact_id)
+
     @router.post("/results/{result_id}/continuum-patches/{artifact_id}/retry", operation_id="retryContinuumRemediation")
     async def retry_continuum_remediation(product_id: str, project_id: str, service_id: str,
                                           result_id: str, artifact_id: str, body: dict, response: Response,

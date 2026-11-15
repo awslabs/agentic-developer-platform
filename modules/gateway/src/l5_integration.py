@@ -2237,6 +2237,13 @@ class GatewayConfigurationBackend:
 
         return await start(self, product_id, project_id, result_id, artifact_id, attempt_id=attempt_id)
 
+    async def security_remediation_prepared_intent(self, product_id, project_id, result_id, artifact_id, body=None, idempotency_key=None):
+        from src.l5_security_prepared_intent import preview, start
+
+        if body is None:
+            return await preview(self, product_id, project_id, result_id, artifact_id)
+        return await start(self, product_id, project_id, result_id, artifact_id, body, idempotency_key)
+
     async def security_remediation_rescan(self, product_id, project_id, result_id, artifact_id, *, attempt_id=None):
         from src.l5_security_remediation_rescan import start
 

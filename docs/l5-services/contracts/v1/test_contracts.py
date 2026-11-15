@@ -12,10 +12,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 from jsonschema import Draft202012Validator, FormatChecker
-from referencing import Registry, Resource
-from referencing.jsonschema import DRAFT202012
 
 from catalog import OPERATIONS, artifacts, compact_mcp_definitions, compact_mcp_schema, pack_mcp_schema
+from schema_equivalence import expanded_mcp_schema
 
 ROOT = Path(__file__).resolve().parent
 RECORD = {
@@ -61,66 +60,6 @@ def setup_intent(request):
     }
 
 
-MAPS = {'$defs', 'definitions', 'properties', 'patternProperties', 'dependentSchemas'}
-SINGLES = {'additionalProperties', 'unevaluatedProperties', 'propertyNames', 'items',
-           'contains', 'unevaluatedItems', 'contentSchema', 'not', 'if', 'then', 'else'}
-SEQUENCES = {'allOf', 'anyOf', 'oneOf', 'prefixItems'}
-
-
-def expanded_mcp_schema(schema):
-    """Expand actual schema refs with the standards resolver, preserving literals.
-
-    Current canonical contracts are acyclic. Ref-sibling conjunctions are kept
-    explicit so we never silently overwrite a sibling constraint while reviewing.
-    Anchors/definition registries only identify reference targets and are omitted
-    from the expanded comparison. Every reachable and retained definition is
-    separately resolved and expanded to reject dangling references.
-    """
-    resource = Resource.from_contents(schema, default_specification=DRAFT202012)
-    resolver = Registry().with_resource('urn:adp:review:root', resource).resolver('urn:adp:review:root')
-    memo = {}
-    references = set()
-
-    def visit(node, active=frozenset()):
-        if not isinstance(node, dict):
-            return node
-        reference = node.get('$ref')
-        target = None
-        if reference is not None:
-            assert isinstance(reference, str) and reference.startswith('#'), reference
-            references.add(reference)
-            assert reference not in active, ('canonical cycle', reference)
-            if reference not in memo:
-                memo[reference] = visit(resolver.lookup(reference).contents, active | {reference})
-            target = memo[reference]
-        result = {}
-        for keyword, value in node.items():
-            if keyword in {'$ref', '$defs', 'definitions', '$anchor'}:
-                continue
-            if keyword in MAPS:
-                result[keyword] = {name: visit(child, active) for name, child in value.items()}
-            elif keyword in SINGLES:
-                result[keyword] = visit(value, active)
-            elif keyword in SEQUENCES:
-                result[keyword] = [visit(child, active) for child in value]
-            else:
-                # Includes const/enum/default/examples and arbitrary annotations.
-                result[keyword] = value
-        if (result.get("type") == "string" and result.get("enum")
-                and all(isinstance(item, str) for item in result["enum"])):
-            result.pop("type")
-        if reference is None:
-            return result
-        if not result:
-            return target
-        return {'$review_ref_conjunction': [target, result]}
-
-    result = visit(schema)
-    for definition in schema.get('$defs', {}).values():
-        visit(definition)
-    return result, len(references)
-
-
 class ReviewContractChecks(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -136,6 +75,23 @@ class ReviewContractChecks(unittest.TestCase):
         validator = Draft202012Validator(self.tools[operation][direction + "Schema"], format_checker=FormatChecker())
         errors = list(validator.iter_errors(value))
         self.assertEqual(not errors, expected, [error.message for error in errors])
+
+    def test_shared_schema_comparison_keeps_non_equivalent_object_constraints_distinct(self):
+        canonical = {"type": "object", "properties": {"left": {"type": "integer"}, "right": {"type": "string"}},
+                     "required": ["left", "right"], "additionalProperties": False}
+        packed = {key: value for key, value in canonical.items() if key != "required"} | {"minProperties": 2}
+        self.assertEqual(expanded_mcp_schema(canonical)[0], expanded_mcp_schema(packed)[0])
+        for altered in ({**packed, "minProperties": 1}, {**packed, "minProperties": 3},
+                        {**packed, "additionalProperties": True},
+                        {**packed, "patternProperties": {"^extra": {"type": "integer"}}},
+                        {**packed, "properties": {**packed["properties"], "right": {"type": "integer"}}}):
+            self.assertNotEqual(expanded_mcp_schema(canonical)[0], expanded_mcp_schema(altered)[0])
+        for value, expected in [({"left": 1, "right": "ok"}, True), ({"left": 1}, False),
+                                ({"right": "ok"}, False), ({"left": 1, "extra": "ok"}, False),
+                                ({"left": 1, "right": "ok", "extra": 1}, False),
+                                ({"left": True, "right": "ok"}, False), ([], False)]:
+            self.assertEqual(Draft202012Validator(canonical).is_valid(value), expected)
+            self.assertEqual(Draft202012Validator(packed).is_valid(value), expected)
 
     def test_mcp_compaction_preserves_enum_and_const_acceptance(self):
         cases = [
@@ -314,9 +270,20 @@ class ReviewContractChecks(unittest.TestCase):
                     self.assertEqual({k: v for k, v in before[direction].items() if k != "$defs"},
                                      {k: v for k, v in after[direction].items() if k != "$defs"})
                     self.assertEqual(before[direction].get("$defs", {}).keys(), after[direction].get("$defs", {}).keys())
-                    # Original definition roots remain inspectable, including ArtifactRef.properties.
+                    # Definition bodies/properties remain inspectable. The
+                    # only removable private root keyword is an all-fields
+                    # required list replaced by its exact minimum count.
                     for name, definition in before[direction].get("$defs", {}).items():
-                        self.assertLessEqual(definition.keys(), after[direction]["$defs"][name].keys())
+                        packed_definition = after[direction]["$defs"][name]
+                        removed = definition.keys() - packed_definition.keys()
+                        if removed:
+                            self.assertEqual(removed, {"required"})
+                            self.assertEqual(definition["type"], "object")
+                            self.assertIs(definition["additionalProperties"], False)
+                            self.assertFalse(definition.get("patternProperties"))
+                            self.assertEqual(set(definition["required"]), set(definition["properties"]))
+                            self.assertEqual(packed_definition["minProperties"],
+                                             max(len(definition["properties"]), definition.get("minProperties", 0)))
         self.assertLess(len(json.dumps(packed_tools, separators=(",", ":")).encode()), 512 * 1024)
 
         # Validate real accepted/rejected request fixtures through each applicable
@@ -374,6 +341,39 @@ class ReviewContractChecks(unittest.TestCase):
             self.assertIs(pack_mcp_schema(value), value)
         self.assertEqual(pack_mcp_schema(packed), packed)
 
+    def test_mcp_private_closed_object_packing_preserves_missing_extra_and_typed_fields(self):
+        from itertools import product
+
+        literal = {"type": "object", "properties": {"x": {}}, "required": ["x"], "additionalProperties": False}
+        leaf = {"type": "object", "properties": {
+            "name": {"type": "string", "minLength": 2}, "count": {"type": "integer"}, "literal": {"const": literal}},
+            "required": ["name", "count", "literal"], "additionalProperties": False,
+            "default": literal, "examples": [literal]}
+        public = {"type": "object", "properties": {"item": {"$ref": "#/$defs/PrivateLeaf"}},
+                  "required": ["item"], "additionalProperties": False}
+        cases = [leaf, {**leaf, "required": ["name"]}, {**leaf, "additionalProperties": True},
+                 {**leaf, "patternProperties": {"^extra": {"type": "string"}}},
+                 {**leaf, "minProperties": 2}, {**leaf, "minProperties": 4},
+                 {**leaf, "maxProperties": 2}, {**leaf, "dependentRequired": {"name": ["other"]}}]
+        missing = object()
+        instances = [False, 0, None, "text", [], {}, {"name": "ok", "count": 1, "literal": literal, "extra": "ok"}]
+        for name, count, value in product([missing, "ok", "x", 1], [missing, 1, True, "1"], [missing, literal, {}]):
+            instances.append({key: item for key, item in (("name", name), ("count", count), ("literal", value))
+                              if item is not missing})
+        for private in cases:
+            schema = {"$ref": "#/$defs/PublicRoot", "$defs": {"PublicRoot": public, "PrivateLeaf": private}}
+            frozen = json.dumps(schema, sort_keys=True)
+            packed = pack_mcp_schema(schema)
+            self.assertEqual(json.dumps(schema, sort_keys=True), frozen)
+            self.assertEqual(packed["$defs"]["PublicRoot"]["required"], ["item"])
+            self.assertEqual(packed["$defs"]["PrivateLeaf"]["default"], literal)
+            self.assertEqual(packed["$defs"]["PrivateLeaf"]["examples"], [literal])
+            before, after = Draft202012Validator(schema), Draft202012Validator(packed)
+            for instance in instances:
+                self.assertEqual(before.is_valid({"item": instance}), after.is_valid({"item": instance}), (private, instance))
+            self.assertFalse(after.is_valid({}))
+            self.assertFalse(after.is_valid({"item": {"name": "ok", "count": 1, "literal": literal}, "extra": 1}))
+
     def test_mcp_reference_audit_rejects_missing_and_ambiguous_anchors(self):
         from referencing.exceptions import NoSuchAnchor
         from validate import walk_mcp_refs
@@ -424,6 +424,40 @@ class ReviewContractChecks(unittest.TestCase):
             self.valid("ContinuumSourcePathMapping", {**mapping, "repository_root": root}, False)
         self.valid("ContinuumSourcePathMapping", {**mapping, "source_ref": {**RECORD, "record_revision": "HEAD"}}, False)
         self.valid("ContinuumSourcePathMapping", {**mapping, "shell": "untrusted"}, False)
+
+    def test_continuum_ci_and_waiting_stage_cross_every_receipt_transport(self):
+        ci = {"head_revision": "a" * 40, "state": "passed", "reason_codes": []}
+        continuation = {"schema": "continuum-continuation/v1", "mode": "server",
+                        "operation_id": "00000000-0000-4000-8000-000000000001", "state": "waiting",
+                        "stage": "waiting_ci", "reason_code": "required_check_pending",
+                        "updated_at": "2026-01-01T00:00:00Z", "expires_at": "2026-01-02T00:00:00Z", "retry_at": None}
+        receipt = {"state": "pr_ready_unverified", "task_request": {}, "idempotency_key": "example-key",
+                   "fixed": False, "task_id": "repair-task", "task_observation": {}, "auto_rescan": False,
+                   "delivery_mode": "auto_merge", "publication": {
+                       "provider": "github", "url": "https://github.com/example/repository/pull/1", "number": 1,
+                       "branch": "repair", "head_revision": "a" * 40, "validation_status": "passed"},
+                   "ci": ci, "continuation": continuation}
+        cases = [receipt]
+        for state in ("pending", "blocked"):
+            cases.append({**receipt, "ci": {**ci, "state": state, "reason_codes": ["required_check_" + state]},
+                          "continuation": {**continuation, "stage": "waiting_ci"}})
+        operations = [name for name, _method, _path, _input, output, *_ in OPERATIONS
+                      if output == "ContinuumRemediationReceipt"]
+        for value in cases:
+            self.valid("ContinuumRemediationReceipt", value)
+            for operation in operations:
+                self.tool_valid(operation, "output", {"data": value, "http_status": 200})
+        invalid = [
+            {**receipt, "review": {"task_id": "unexpected-second-task"}},
+            {**receipt, "ci": {**ci, "head_revision": "HEAD"}},
+            {**receipt, "ci": {**ci, "state": "approved"}},
+            {**receipt, "merge": {"state": "waiting", "head_revision": "a" * 40, "reason_codes": [], "ci": ci}},
+            {**receipt, "continuation": {**continuation, "stage": "waiting_anything"}},
+        ]
+        for value in invalid:
+            self.valid("ContinuumRemediationReceipt", value, False)
+            for operation in operations:
+                self.tool_valid(operation, "output", {"data": value, "http_status": 200}, False)
 
     def test_continuum_owner_review_context_input_is_bounded(self):
         base = {'repository_alias':'product-repo','acceptance_criteria':['Existing regressions pass.']}

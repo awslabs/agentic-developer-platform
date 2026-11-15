@@ -22,7 +22,17 @@ from l5_services.continuum_review_context import encoded, review_constraints, re
 
 def public_receipt(receipt):
     """Keep internal configuration/CAS journal details off the client boundary."""
-    result = deepcopy({key: value for key, value in receipt.items() if key not in {"rescan_workflow", "merge_workflow", "merge_history", "task_board_request_sha256"}})
+    result = deepcopy({key: value for key, value in receipt.items() if key not in {"rescan_workflow", "merge_workflow", "merge_history", "task_board_request_sha256", "prepared_intent_correction", "prepared_intent"}})
+    if receipt.get("prepared_intent"):
+        result["prepared_intent"] = {key: deepcopy(value) for key, value in receipt["prepared_intent"].items()
+                                     if key in {"revision", "operation_key", "request_digest", "reason", "original_receipt_sha256",
+                                                "original_task_request_sha256"}}
+        guard = receipt["prepared_intent"].get("supersession_guard")
+        if guard:
+            result["prepared_intent"]["supersession_guard_sha256"] = guard["record_sha256"]
+    if receipt.get("prepared_intent_correction"):
+        saved = receipt["prepared_intent_correction"]
+        result["prepared_intent_correction"] = {key: saved[key] for key in ("state", "operation_key", "request_digest")}
     if receipt.get("merge_history"):
         result["merge_history"] = [deepcopy(item.get("merge")) for item in receipt["merge_history"]]
     renewals = epochs(receipt.get("rescan_workflow") or {})
@@ -85,6 +95,9 @@ async def prepare(store, result_id, artifact_id, body, *, attempt_id=None):
     if prior:
         from l5_services.continuum_attempts import resolve_row
         await resolve_row(store.session, key, store.actor_id, write=True)
+        if prior.receipt.get("prepared_intent"):
+            from l5_services.continuum_prepared_intent import prepare_uploads
+            return await prepare_uploads(store, run, result_id, artifact_id, body, prior)
     board_mode = body.get("task_board", prior.receipt.get("task_board_enabled", False) if prior else False)
     if prior and board_mode != prior.receipt.get("task_board_enabled", False):
         raise HTTPException(409, detail={"code": "remediation_already_prepared"})

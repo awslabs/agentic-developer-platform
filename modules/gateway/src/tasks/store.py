@@ -922,6 +922,9 @@ class TaskStore:
           dispatch intent either.
         """
         existing = self._read_idempotency(idempotency_pk)
+        from src.tasks.prepared_intent import require_live_request
+
+        require_live_request(existing)
         if existing is None:
             reasons = _cancellation_reasons(exc) if isinstance(exc, ClientError) else []
             if len(reasons) > 8 and reasons[8] == "ConditionalCheckFailed":

@@ -9464,6 +9464,192 @@
         "reason"
       ]
     },
+    "ContinuumPreparedIntentInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "expected_receipt_sha256": {
+          "$ref": "#/$defs/Hash"
+        },
+        "expected_task_request_sha256": {
+          "$ref": "#/$defs/Hash"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000,
+          "pattern": "\\S"
+        },
+        "auto_rescan": {
+          "type": "boolean"
+        },
+        "delivery_mode": {
+          "type": "string",
+          "enum": [
+            "pull_request",
+            "auto_merge"
+          ]
+        },
+        "review_constraints": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000,
+            "pattern": "\\S"
+          },
+          "maxItems": 20
+        }
+      },
+      "required": [
+        "expected_receipt_sha256",
+        "expected_task_request_sha256",
+        "reason",
+        "auto_rescan",
+        "delivery_mode",
+        "review_constraints"
+      ]
+    },
+    "ContinuumPreparedIntentRevision": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "revision": {
+          "const": 2
+        },
+        "operation_key": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{16,128}$"
+        },
+        "request_digest": {
+          "$ref": "#/$defs/Hash"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000,
+          "pattern": "\\S"
+        },
+        "original_receipt_sha256": {
+          "$ref": "#/$defs/Hash"
+        },
+        "original_task_request_sha256": {
+          "$ref": "#/$defs/Hash"
+        },
+        "supersession_guard_sha256": {
+          "$ref": "#/$defs/Hash"
+        }
+      },
+      "required": [
+        "revision",
+        "operation_key",
+        "request_digest",
+        "reason",
+        "original_receipt_sha256",
+        "original_task_request_sha256",
+        "supersession_guard_sha256"
+      ]
+    },
+    "ContinuumPreparedIntentCorrection": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "pending",
+            "refused"
+          ]
+        },
+        "operation_key": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{16,128}$"
+        },
+        "request_digest": {
+          "$ref": "#/$defs/Hash"
+        }
+      },
+      "required": [
+        "state",
+        "operation_key",
+        "request_digest"
+      ]
+    },
+    "ContinuumPreparedIntentPreview": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "expected_receipt_sha256": {
+          "$ref": "#/$defs/Hash"
+        },
+        "expected_task_request_sha256": {
+          "$ref": "#/$defs/Hash"
+        },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "state": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "auto_rescan": {
+          "type": "boolean"
+        },
+        "delivery_mode": {
+          "type": "string",
+          "enum": [
+            "pull_request",
+            "auto_merge"
+          ]
+        },
+        "review_constraints": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000,
+            "pattern": "\\S"
+          },
+          "maxItems": 20
+        },
+        "revision": {
+          "type": "integer",
+          "enum": [
+            1,
+            2
+          ]
+        },
+        "correction_state": {
+          "oneOf": [
+            {
+              "type": "string",
+              "enum": [
+                "pending",
+                "refused",
+                "complete"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "expected_receipt_sha256",
+        "expected_task_request_sha256",
+        "idempotency_key",
+        "state",
+        "auto_rescan",
+        "delivery_mode",
+        "review_constraints",
+        "revision",
+        "correction_state"
+      ]
+    },
     "ContinuumRemediationReplanInput": {
       "type": "object",
       "additionalProperties": false,
@@ -9726,6 +9912,38 @@
         }
       ]
     },
+    "ContinuumRequiredCI": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "head_revision": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{40}$"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "pending",
+            "passed",
+            "blocked"
+          ]
+        },
+        "reason_codes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "maxItems": 32
+        }
+      },
+      "required": [
+        "head_revision",
+        "state",
+        "reason_codes"
+      ]
+    },
     "ContinuumRemediationContinuation": {
       "type": "object",
       "additionalProperties": false,
@@ -9757,6 +9975,7 @@
             "waiting_task",
             "waiting_validation",
             "waiting_scan",
+            "waiting_ci",
             "waiting_merge",
             "complete"
           ]
@@ -9802,6 +10021,15 @@
       "properties": {
         "continuation": {
           "$ref": "#/$defs/ContinuumRemediationContinuation"
+        },
+        "ci": {
+          "$ref": "#/$defs/ContinuumRequiredCI"
+        },
+        "prepared_intent": {
+          "$ref": "#/$defs/ContinuumPreparedIntentRevision"
+        },
+        "prepared_intent_correction": {
+          "$ref": "#/$defs/ContinuumPreparedIntentCorrection"
         },
         "state": {
           "type": "string",

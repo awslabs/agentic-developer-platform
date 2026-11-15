@@ -74,6 +74,12 @@ class TaskAdmission:
         idem_key = idempotency_partition(tenant=caller.tenant_id, canonical_principal=caller.principal_id, idempotency_key=idempotency_key)
         existing = await run_in_threadpool(self.repository._read_idempotency, idem_key)
         if existing:
+            from src.tasks.prepared_intent import SupersededRequestError, require_live_request
+
+            try:
+                require_live_request(existing)
+            except SupersededRequestError:
+                raise TaskAdmissionError("idempotency_conflict", 409) from None
             if existing["request_digest"] != digest:
                 raise TaskAdmissionError("idempotency_conflict", 409)
             task = await run_in_threadpool(self.repository.read_task, existing["task_id"])
@@ -321,6 +327,10 @@ class TaskAdmission:
             # A definitive cancelled transaction and absent idempotency record
             # proves no provider could have spent this reservation.
             await self.budget.abort_admission(reservation)
+            from src.tasks.prepared_intent import SupersededRequestError
+
+            if isinstance(exc, SupersededRequestError):
+                raise TaskAdmissionError("idempotency_conflict", 409) from None
             if "rate" in str(exc):
                 raise TaskAdmissionError("rate_limited", 429) from None
             if "capacity" in str(exc):

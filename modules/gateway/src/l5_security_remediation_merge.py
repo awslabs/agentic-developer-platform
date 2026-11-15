@@ -83,7 +83,9 @@ class Journal:
             await self.backend.db.commit()
             return False
         receipt["merge_workflow"].update(attempted=True, evidence=evidence)
-        receipt["merge"] = status
+        receipt["merge"] = {key: value for key, value in status.items() if key != "ci"}
+        if status.get("ci") is not None:
+            receipt["ci"] = status["ci"]
         row.receipt, row.updated_at = receipt, datetime.now(UTC)
         await self.backend.db.commit()
         return True
@@ -108,7 +110,9 @@ class Journal:
             if receipt["merge_workflow"].get("attempted") and not after_attempt:
                 await self.backend.db.commit()
                 return public_receipt(receipt)
-            receipt["merge"] = status
+            receipt["merge"] = {key: value for key, value in status.items() if key != "ci"}
+            if status.get("ci") is not None:
+                receipt["ci"] = status["ci"]
             receipt["merge_verified"] = status["state"] == "merged"
             if status["state"] == "merged":
                 receipt["merge_workflow"]["attempted"] = True
