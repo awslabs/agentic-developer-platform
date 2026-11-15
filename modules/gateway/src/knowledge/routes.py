@@ -48,6 +48,7 @@ from src.knowledge.product_access import ProductAccess, require_product_access
 from src.knowledge.product_explain import router as product_explain_router
 from src.knowledge.product_impact import router as product_impact_router
 from src.knowledge.product_map import router as product_map_router
+from src.knowledge.product_prepare_routes import router as product_prepare_router
 from src.knowledge.product_source_routes import router as product_source_router
 from src.knowledge.product_storage_routes import router as product_storage_router
 from src.knowledge.product_trace import router as product_trace_router
@@ -1319,6 +1320,7 @@ _router.include_router(product_storage_router)
 _router.include_router(capability_router)
 _router.include_router(index_request_router)
 _router.include_router(product_explain_router)
+_router.include_router(product_prepare_router)
 _router.include_router(product_impact_router)
 _router.include_router(product_map_router)
 _router.include_router(product_trace_router)

@@ -186,7 +186,7 @@ async def _fence_service_authority(gateway_db, actor, product_id, claims):
         raise HTTPException(404, "Product evidence is no longer available")
 
 
-async def _service_claims(gateway_db, actor, product_id, *, lock=False):
+async def _service_claims(gateway_db, actor, product_id, *, lock=False, optional_missing=None):
     from src.internal.l5_consumer_routes import human_consumer_request
     from src.knowledge.understanding_l5_reads import read_comparison
 
@@ -206,6 +206,8 @@ async def _service_claims(gateway_db, actor, product_id, *, lock=False):
             result = await read_comparison(gateway_db, actor, product_id, row.publication_id, publication_reader=human_consumer_request)
         except HTTPException as error:
             if error.status_code in (404, 503):
+                if error.status_code == 503 and optional_missing is not None:
+                    optional_missing.append("findings")
                 continue
             raise
         for entry in result["entries"]:
@@ -233,11 +235,17 @@ async def _service_claims(gateway_db, actor, product_id, *, lock=False):
     return claims
 
 
-async def _collect_claims(body, context_db, gateway_db, actor, product_id, result, *, lock=False):
+async def _collect_claims(body, context_db, gateway_db, actor, product_id, result, *, lock=False, optional_missing=None):
     claims = list(await _source_records(context_db, gateway_db, actor, product_id, [item.asset.id for item in result.items], lock=lock))
     if body.source_filters:
         claims = [claim for claim in claims if claim["source_id"] in body.source_filters]
-    guides = await read_guides(context_db, gateway_db, actor, product_id, lock=lock)
+    try:
+        guides = await read_guides(context_db, gateway_db, actor, product_id, lock=lock)
+    except HTTPException as error:
+        if optional_missing is None or error.status_code != 503:
+            raise
+        optional_missing.append("guides")
+        guides = []
     source_coverage = []
     guide_count = 0
     for guide in guides:
@@ -267,7 +275,16 @@ async def _collect_claims(body, context_db, gateway_db, actor, product_id, resul
                         ]
                 claims.append(claim)
                 guide_count += 1
-    services = await _service_claims(gateway_db, actor, product_id, lock=lock)
+    try:
+        service_options = {"lock": lock}
+        if optional_missing is not None:
+            service_options["optional_missing"] = optional_missing
+        services = await _service_claims(gateway_db, actor, product_id, **service_options)
+    except HTTPException as error:
+        if optional_missing is None or error.status_code != 503:
+            raise
+        optional_missing.append("findings")
+        services = []
     claims.extend(claim for claim in services if not body.source_filters or claim["source_id"] in body.source_filters)
     source_coverage.extend({"source_id": claim["source_id"], "kind": claim["kind"], "coverage": claim["coverage"]} for claim in claims)
     return claims, source_coverage
@@ -325,7 +342,7 @@ def _bound_claims(claims, body, model_token_limit):
     }
 
 
-async def verify_answer_current(answer, context_db, gateway_db, actor, product_id):
+async def verify_answer_current(answer, context_db, gateway_db, actor, product_id, *, allow_optional_unavailable=False):
     """Fence the exact cited claims, without a second search or a second budget admission."""
     await require_product_access(gateway_db, actor, product_id, lock=True)
     rows = await context_db.execute(
@@ -344,11 +361,12 @@ async def verify_answer_current(answer, context_db, gateway_db, actor, product_i
         product_id,
         SimpleNamespace(items=[SimpleNamespace(asset=SimpleNamespace(id=asset_id)) for asset_id in asset_ids]),
         lock=True,
+        optional_missing=[] if allow_optional_unavailable else None,
     )
     current = _cite(claims)
     for section in answer.sections:
         for cited in section.claims:
-            expected = cited.model_dump(exclude_unset=True)
+            expected = cited if isinstance(cited, dict) else cited.model_dump(exclude_unset=True)
             if not any(
                 all(claim.get(field, [] if field == "corrections" else None) == value for field, value in expected.items()) for claim in current
             ):
