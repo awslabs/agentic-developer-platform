@@ -153,6 +153,49 @@ async def reconcile_flow_meter(session, *, org_id: str, flow_id: str, policy: Ex
             )
             for receipt in receipts:
                 if target.key() in (receipt.reservation_scope_keys or []):
+
+                    async def restore_missing(scope):
+                        # A missing initial observation has no Redis marker to
+                        # reconcile. Its durable gap plus a matching priced usage
+                        # row allow adding the receipt's charge, never guessing $0.
+                        from src.shared.models.usage import UsageLog
+
+                        gap = gaps.get(receipt.request_id)
+                        if gap is None:
+                            return False
+                        observed = list(
+                            await session.scalars(
+                                select(UsageLog.timestamp)
+                                .where(
+                                    UsageLog.org_id == org_id,
+                                    UsageLog.request_id == receipt.request_id,
+                                    UsageLog.user_id == receipt.user_id,
+                                    UsageLog.cost_usd == receipt.cost_usd,
+                                    UsageLog.flow_id == flow_id,
+                                )
+                                .limit(2)
+                            )
+                        )
+                        if len(observed) != 1:
+                            return False
+                        started = observed[0].replace(tzinfo=UTC) if observed[0].tzinfo is None else observed[0]
+                        discovered = gap.created_at.replace(tzinfo=UTC) if gap.created_at.tzinfo is None else gap.created_at
+                        if started > discovered:
+                            return False
+                        restored = await store.restore_missing_observation(
+                            receipt.request_id, receipt.cost_usd, scope, observed_at=started.timestamp()
+                        )
+                        if restored:
+                            logging.getLogger(__name__).info(
+                                "Restored missing observation from scoped settlement receipt org=%s flow=%s request_id=%s scope=%s cost_usd=%s",
+                                org_id,
+                                flow_id,
+                                receipt.request_id,
+                                scope.key(),
+                                receipt.cost_usd,
+                            )
+                        return restored
+
                     # Repair the related lifetime counters before clearing the
                     # flow marker that makes this receipt discoverable. Each key
                     # was captured by the gateway with the original admission.
@@ -164,10 +207,14 @@ async def reconcile_flow_meter(session, *, org_id: str, flow_id: str, policy: Ex
                     for key in receipt.reservation_scope_keys:
                         match = re.fullmatch(rf"budget:resv:\{{{re.escape(org_id)}\}}:(run|chain):(.+):run:lifetime", key)
                         if match:
-                            lifetime = ReservationTarget(org_id, match[1], match[2], "run", "lifetime", Decimal(0))
+                            lifetime = ReservationTarget(
+                                org_id, match[1], match[2], "run", "lifetime", Decimal(0), ttl_seconds=budget_config.budget_run_cap_ttl_seconds
+                            )
                             repaired = await store.reconcile_receipt(receipt.request_id, receipt.cost_usd, lifetime, lifetime_receipt=True)
                             if not repaired:
                                 repaired = await store.reconcile_observed_receipt(receipt.request_id, receipt.cost_usd, lifetime)
+                            if not repaired:
+                                repaired = await restore_missing(lifetime)
                             related_settled &= repaired
                     # Keep the flow marker discoverable if a related lifetime
                     # counter could not be repaired. Missing scopes stay closed.
@@ -176,6 +223,8 @@ async def reconcile_flow_meter(session, *, org_id: str, flow_id: str, policy: Ex
                     repaired = await store.reconcile_receipt(receipt.request_id, receipt.cost_usd, target)
                     if not repaired:
                         repaired = await store.reconcile_observed_receipt(receipt.request_id, receipt.cost_usd, target)
+                    if not repaired:
+                        repaired = await restore_missing(target)
                     if repaired and receipt.request_id in gaps:
                         gaps[receipt.request_id].resolved_at = datetime.now(UTC)
                         await session.flush()

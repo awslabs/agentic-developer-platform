@@ -166,3 +166,92 @@ async def test_malformed_observation_marker_stays_untouched(meter, value):
     before = await meter.client.hgetall(run.key())
     assert not await meter.store.reconcile_observed_receipt("cancelled", Decimal("0.25"), run)
     assert await meter.client.hgetall(run.key()) == before
+
+
+async def missing_observation_evidence(meter, session, *, usage=True, receipt_changes=None):
+    from datetime import UTC, datetime
+
+    from src.shared.models.usage import UsageLog
+
+    started = datetime.fromtimestamp(meter.clock[0] - 10, UTC)
+    gap = BudgetAccountingGap(request_id="cancelled", scope_key=flow_key(meter.policy.org_id, "flow"), created_at=started)
+    session.add(gap)
+    session.add(receipt(meter, **(receipt_changes or {})))
+    if usage:
+        session.add(
+            UsageLog(
+                org_id=meter.policy.org_id,
+                request_id="cancelled",
+                user_id="worker",
+                flow_id="flow",
+                timestamp=started,
+                department_id="",
+                team_id="",
+                model="openai.test",
+                input_tokens=10,
+                output_tokens=2,
+                cost_usd=Decimal("0.25"),
+                latency_ms=50,
+                status_code=200,
+            )
+        )
+    await session.commit()
+    return gap
+
+
+async def test_failed_initial_observation_restores_receipt_in_live_scopes_once(meter, db_session_factory):
+    run = replace(meter.target, entity_type="run", entity_id="worker", require_initialization=False)
+    chain = replace(run, entity_type="chain", entity_id="chain")
+    for scope in [meter.target, run, chain]:
+        assert await meter.store.observe("prior", [scope])
+        await meter.store.reconcile("prior", Decimal(7), [scope])
+    before = {scope.key(): await meter.client.hgetall(scope.key()) for scope in [meter.target, run, chain]}
+    ttls = {scope.key(): await meter.client.pttl(scope.key()) for scope in [meter.target, run, chain]}
+    async with db_session_factory() as session:
+        await missing_observation_evidence(meter, session, receipt_changes={"reservation_scope_keys": [meter.target.key(), run.key(), chain.key()]})
+        session.add(BudgetAccountingGap(request_id="another-gap", scope_key=flow_key(meter.policy.org_id, "flow")))
+        await session.commit()
+        assert (await reconcile(meter, session)).total_usd == Decimal("7.25")
+        assert (await session.get(BudgetAccountingGap, "cancelled")).resolved_at is not None
+        assert (await session.get(BudgetAccountingGap, "another-gap")).resolved_at is None
+        assert (await read_enforcement(session, org_id=meter.policy.org_id, flow_id="flow")).accounting_incomplete
+        await session.rollback()  # Redis succeeded, gap update did not commit.
+    async with db_session_factory() as session:
+        assert (await reconcile(meter, session)).total_usd == Decimal("7.25")
+        await session.commit()
+    for scope in [meter.target, run, chain]:
+        fields = await meter.client.hgetall(scope.key())
+        value = fields.pop("cancelled")
+        assert Decimal(value.split(":")[0]) == Decimal("0.25")
+        assert fields == before[scope.key()]
+        assert await meter.client.pttl(scope.key()) <= ttls[scope.key()]
+
+
+@pytest.mark.parametrize(
+    "damage", ["no_usage", "foreign_receipt", "wrong_scope", "no_counter", "no_anchor", "historical", "existing", "marker", "expired_usage"]
+)
+async def test_missing_observation_restoration_requires_complete_proof(meter, db_session_factory, damage):
+    async with db_session_factory() as session:
+        changes = {"org_id": "other"} if damage == "foreign_receipt" else {"reservation_scope_keys": ["other"]} if damage == "wrong_scope" else {}
+        gap = await missing_observation_evidence(meter, session, usage=damage != "no_usage", receipt_changes=changes)
+        key = meter.target.key()
+        if damage == "no_counter":
+            await meter.client.delete(key)
+        elif damage == "no_anchor":
+            await meter.client.hdel(key, "__initialized__")
+        elif damage == "historical":
+            await meter.client.hset(key, "__historical_spend__", "7:999999999")
+        elif damage == "existing":
+            await meter.client.hset(key, "cancelled", "1:999999999")
+        elif damage == "marker":
+            await meter.client.hset(key, "unbounded:cancelled", "0:999999999")
+        elif damage == "expired_usage":
+            meter.clock[0] += meter.target.ttl_seconds + 1
+            # The existing flow-retention upgrade may extend the anchor; take
+            # that unrelated maintenance out of the recovery comparison.
+            await meter.store.extend_flow_retention(meter.target)
+        before = await meter.client.hgetall(key)
+        await reconcile(meter, session)
+        assert gap.resolved_at is None
+        assert (await read_enforcement(session, org_id=meter.policy.org_id, flow_id="flow")).accounting_incomplete
+        assert await meter.client.hgetall(key) == before

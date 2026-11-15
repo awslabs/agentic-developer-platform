@@ -62,6 +62,7 @@ get ``None`` from :meth:`ReservationStore.reserve` to signal exactly that.
 from __future__ import annotations
 
 import json
+import math
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -851,6 +852,53 @@ class ReservationStore:
         """
         return bool(
             await (await self._get_client()).eval(script, 1, target.key(), request_id, str(actual_usd), self._clock(), "1" if lifetime else "0")
+        )
+
+    async def restore_missing_observation(self, request_id: str, actual_usd: Decimal, target: ReservationTarget, *, observed_at: float) -> bool:
+        """Debit a scoped durable receipt after its initial observation failed.
+
+        Caller must verify the unresolved SQL gap and matching usage identity.
+        Only a missing field in a live, unseeded counter can be added. Existing
+        fields/markers, lost counters and historical aggregates are untouched.
+        The original request time bounds retention; recovery never grants a new
+        lifetime or changes the key TTL. Exact replays use normal reconciliation.
+        """
+        lifetime = target.entity_type in {"run", "chain"} and target.period_type == "run" and target.period_start == "lifetime"
+        now = self._clock()
+        if (
+            not actual_usd.is_finite()
+            or actual_usd < 0
+            or not math.isfinite(observed_at)
+            or observed_at > now
+            or not (self._is_flow_meter(target) or lifetime)
+            or request_id.startswith(("__", "recovery-"))
+        ):
+            return False
+        deadline = observed_at + self._ttl_for(target)
+        if deadline <= now:
+            return False
+        script = """
+        local key, id, now = KEYS[1], ARGV[1], tonumber(ARGV[3])
+        local ttl = redis.call('PTTL', key)
+        if ttl <= 0 or redis.call('HEXISTS', key, '__historical_spend__') == 1 then return 0 end
+        for _, prefix in ipairs({'', 'unbounded:', 'pending:', 'bounded:', 'retained:'}) do
+            if redis.call('HEXISTS', key, prefix .. id) == 1 then return 0 end
+        end
+        local deadline = math.min(tonumber(ARGV[4]), now + ttl / 1000)
+        if ARGV[5] ~= '1' then
+            local anchor = redis.call('HGET', key, '__initialized__')
+            if not anchor then return 0 end
+            local a, d = string.match(anchor, '^([^:]+):([^:]+)$')
+            a, d = tonumber(a), tonumber(d)
+            if a ~= 0 or not d or d ~= d or d == math.huge or d <= now then return 0 end
+            deadline = math.min(deadline, d)
+        end
+        if deadline <= now then return 0 end
+        redis.call('HSET', key, id, ARGV[2] .. ':' .. deadline)
+        return 1
+        """
+        return bool(
+            await (await self._get_client()).eval(script, 1, target.key(), request_id, str(actual_usd), now, deadline, "1" if lifetime else "0")
         )
 
     async def reconcile_receipt(self, request_id: str, actual_usd: Decimal, target: ReservationTarget, *, lifetime_receipt: bool = False) -> bool:
