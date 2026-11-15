@@ -1096,7 +1096,8 @@ class ReservationStore:
         The caller verifies the original flow gap and Project-attributed usage.
         Project preparation precedes provider admission, so this request cannot
         belong to the meter's opening balance. Never create a missing meter or
-        touch outstanding holds. The normal per-request proof prevents replay.
+        touch unrelated holds. Settle this request's retained hold, if present,
+        only after the caller verifies attribution. Exact proof prevents replay.
         """
         if (
             target.entity_type != "project"
@@ -1120,14 +1121,22 @@ class ReservationStore:
         if redis.call('PTTL', key) ~= -1 or amount(redis.call('HGET', key, '__initialized__')) ~= 0 then return 0 end
         local settled = amount(redis.call('HGET', key, '__settled__'))
         if not settled then return 0 end
+        local retained = redis.call('HEXISTS', key, 'retained:' .. id) == 1
+        local has_fields = false
         for _, prefix in ipairs({'', 'unbounded:', 'pending:', 'bounded:', 'retained:'}) do
-            if redis.call('HEXISTS', key, prefix .. id) == 1 then return 0 end
+            if redis.call('HEXISTS', key, prefix .. id) == 1 then has_fields = true end
         end
         local proof = key .. ':settled:' .. id
         local prior = redis.call('GET', proof)
-        if prior then return tonumber(prior) == tonumber(ARGV[2]) and 1 or 0 end
+        if prior then
+            return not has_fields and tonumber(prior) == tonumber(ARGV[2]) and 1 or 0
+        end
+        -- Only a retained Project hold or a wholly missing observation can be
+        -- recovered. Partial markers without their retained proof stay closed.
+        if has_fields and not retained then return 0 end
         redis.call('HSET', key, '__settled__', tostring(settled + tonumber(ARGV[2])) .. ':1000000000000000')
         redis.call('SET', proof, ARGV[2])
+        redis.call('HDEL', key, id, 'pending:' .. id, 'retained:' .. id, 'bounded:' .. id, 'unbounded:' .. id)
         return 1
         """
         return bool(await (await self._get_client()).eval(script, 1, target.key(), request_id, str(actual)))

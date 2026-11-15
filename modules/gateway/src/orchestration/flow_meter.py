@@ -228,10 +228,8 @@ async def reconcile_flow_meter(session, *, org_id: str, flow_id: str, policy: Ex
                                 from src.budget.project_budget import project_target
 
                                 project = project_target(org_id, project_match[1])
-                                # Existing retained holds follow their normal
-                                # settlement path. A missing observation needs
-                                # the extra gap/usage proof before adding spend.
-                                await store.release_project_receipt(receipt.request_id, receipt.cost_usd, project)
+                                # Verify attribution before touching either a
+                                # retained hold or a missing observation.
                                 related_settled &= await restore_missing(project)
                     # Keep the flow marker discoverable if a related lifetime
                     # counter could not be repaired. Missing scopes stay closed.

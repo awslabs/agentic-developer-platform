@@ -285,20 +285,23 @@ async def test_project_charge_is_retained_once_before_flow_gap_resolves(meter, d
     assert await meter.store.snapshot(project) is None  # Other live usage still unknown.
 
 
-@pytest.mark.parametrize("damage", ["missing", "anchor", "settled", "foreign_project", "conflicting_proof"])
-async def test_project_restoration_does_not_clear_gap_without_its_proof(meter, db_session_factory, damage):
+@pytest.mark.parametrize("observation_landed", [False, True])
+@pytest.mark.parametrize("damage", ["missing", "anchor", "settled", "foreign_project", "conflicting_proof", "smaller_proof"])
+async def test_project_restoration_does_not_clear_gap_without_its_proof(meter, db_session_factory, damage, observation_landed):
     from src.budget.project_budget import project_target
 
     project = project_target(meter.policy.org_id, "other" if damage == "foreign_project" else "project")
     await meter.store.initialize_project_meter(project, Decimal(7))
+    if observation_landed:
+        assert await meter.store.observe("cancelled", [project])
     if damage == "missing":
         await meter.client.delete(project.key())
     elif damage == "anchor":
         await meter.client.hdel(project.key(), "__initialized__")
     elif damage == "settled":
         await meter.client.hset(project.key(), "__settled__", "malformed")
-    elif damage == "conflicting_proof":
-        await meter.client.set(project.key() + ":settled:cancelled", "0.5")
+    elif damage in {"conflicting_proof", "smaller_proof"}:
+        await meter.client.set(project.key() + ":settled:cancelled", "0.5" if damage == "conflicting_proof" else "0.1")
     before = await meter.client.hgetall(project.key())
     async with db_session_factory() as session:
         gap = await missing_observation_evidence(meter, session, receipt_changes={"reservation_scope_keys": [meter.target.key(), project.key()]})
