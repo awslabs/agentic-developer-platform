@@ -210,7 +210,7 @@ def test_unresolved_changes_and_incomplete_coverage():
         resolve_diff_changes("diff --git a/src/service.py b/src/service.py\n@@ -2 +2 @@\n-    return 9\n+    return 2\n", base, head)
 
 
-def test_diff_byte_boundary_and_traversal_bounds():
+def _assert_diff_byte_boundary_and_traversal_bounds():
     base = publication("src/service.py", "def serve():\n    return 1\n", "base-commit")
     head = publication("src/service.py", "def serve():\n    return 2\n", "head-commit")
     hunk = ("diff --git a/src/service.py b/src/service.py\n"
@@ -231,6 +231,10 @@ def test_diff_byte_boundary_and_traversal_bounds():
         resolve_diff_changes(maximum + "x", base, head)
     with pytest.raises(ValueError, match="traversal bounds"):
         recommend_impact(resolved, base, head, max_nodes=201)
+
+
+def test_diff_byte_boundary_and_traversal_bounds():
+    _assert_diff_byte_boundary_and_traversal_bounds()
 
 
 @pytest.mark.parametrize("kind,status,reason", [
@@ -304,7 +308,7 @@ def test_scoped_diff_reports_coverage_gaps(kind, status, reason):
             assert result["affected"] == result["candidate_tests"] == []
 
 
-def test_recorded_callers_and_heuristic_tests_are_separate():
+def _assert_recorded_callers_and_heuristic_tests_are_separate():
     path = "src/service.py"
     old = "def serve():\n    return 1\n"
     new = "def serve():\n    return 2\n"
@@ -358,6 +362,71 @@ def test_recorded_callers_and_heuristic_tests_are_separate():
     assert result["affected"][0]["edge_evidence_refs"] == [
         {"start": 7, "end": 12, "version_id": "head-commit"}]
     assert result["coverage"]["test_coverage"] == "incomplete"
+
+
+def test_recorded_callers_and_heuristic_tests_are_separate():
+    _assert_recorded_callers_and_heuristic_tests_are_separate()
+
+
+@pytest.mark.asyncio
+async def test_bounds_legacy_and_advisory_only(monkeypatch, tmp_path):
+    """Stable SCN-04 entry point, including the bounds split into focused tests."""
+    from unittest.mock import AsyncMock
+
+    from starlette.requests import Request
+    from starlette.responses import JSONResponse
+
+    from door.acl import SearchHit
+
+    def forbidden_effect(*args, **kwargs):
+        raise AssertionError("Impact recommendations must not execute commands")
+
+    monkeypatch.setattr("subprocess.Popen", forbidden_effect)
+    monkeypatch.setattr("os.system", forbidden_effect)
+    monkeypatch.chdir(tmp_path)
+    _assert_diff_byte_boundary_and_traversal_bounds()
+    _assert_recorded_callers_and_heuristic_tests_are_separate()
+    assert list(tmp_path.iterdir()) == []
+
+    # Qualified diff support must preserve the existing target-based response.
+    backend = AsyncMock(return_value=[SearchHit("org/repo", {
+        "repo_id": "org/repo", "file": "caller.py", "source": "code-index-fallback",
+    })])
+    monkeypatch.setattr(server, "impact", backend)
+    monkeypatch.setattr(server.state, "s3_client", object())
+    monkeypatch.setattr(server.config, "s3_bucket", "isolated-impact-fixture")
+    monkeypatch.setattr(server, "_authorized_structural_request",
+                        lambda target, caller: (target, "owned-index/"))
+    monkeypatch.setattr(server, "_apply_acl", lambda hits, caller: hits)
+    legacy = await server._handle_impact({"target": "org/repo::serve"}, None)
+    assert legacy["verdict"] == "contained"
+    assert legacy["target"] == "org/repo::serve"
+    assert legacy["blast_radius"] == 1
+    assert legacy["affected"] == [backend.return_value[0].data]
+    assert backend.await_args.args == ("org/repo::serve",)
+    assert backend.await_args.kwargs["cross_repo"] is False
+
+    # Exercise the actual HTTP middleware's MCP envelope guard. The transport
+    # authentication fixture is separate from these boundary assertions.
+    packet = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+        "name": "impact", "arguments": {"product_id": "product-one", "diff": "diff"}}}
+    encoded = json.dumps(packet).encode()
+    maximum = encoded + b" " * (65535 - len(encoded))
+    next_handler = AsyncMock(return_value=JSONResponse({"reached_mcp": True}))
+
+    async def request(body):
+        async def receive():
+            return {"type": "http.request", "body": body, "more_body": False}
+        return Request({"type": "http", "method": "POST", "path": "/mcp/",
+                        "headers": [], "query_string": b""}, receive)
+
+    accepted = await server.authenticate_request(await request(maximum), next_handler)
+    assert accepted.status_code == 200
+    oversized = await server.authenticate_request(await request(maximum + b" "), next_handler)
+    assert oversized.status_code == 422
+    assert json.loads(oversized.body)["code"] == "invalid_mcp_envelope"
+    assert next_handler.await_count == 1
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_traversal_limits_never_turn_missing_callers_into_complete_coverage():

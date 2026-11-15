@@ -160,6 +160,8 @@ jobs:
             ${{ runner.temp }}/product-context-evaluation/run-*.json
             ${{ runner.temp }}/product-context-evaluation/run-*/fixtures.json
             ${{ runner.temp }}/product-context-evaluation/run-*/operations.json
+            ${{ runner.temp }}/product-context-evaluation/run-*/*.xml
+            ${{ runner.temp }}/product-context-evaluation/run-*/*.log
           if-no-files-found: warn
           retention-days: 14
           source-directory: ${{ github.workspace }}/evaluated-source
