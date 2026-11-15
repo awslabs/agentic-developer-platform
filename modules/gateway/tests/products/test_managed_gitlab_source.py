@@ -105,8 +105,11 @@ async def managed_source_setup(test_client, db_session, source_member, monkeypat
             assert parse_qs(request.content.decode()) == {"token": ["ephemeral-fixture-token"], "client_id": ["native-cli-app"]}
             state["revocations"] += 1
             return httpx.Response(200, json={})
-        assert request.method == "GET" and request.headers["authorization"] == "Bearer ephemeral-fixture-token"
+        assert request.headers["authorization"] == "Bearer ephemeral-fixture-token"
         assert "private-token" not in request.headers
+        if state.get("provider_request"):
+            return await state["provider_request"](request)
+        assert request.method == "GET"
         state["reads"].append(request.url.path)
         if state.get("during_read"):
             await state["during_read"]()

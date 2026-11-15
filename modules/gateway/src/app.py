@@ -164,6 +164,7 @@ UNIT_MODULES = [
     "src.products.routes",
     "src.products.shared_profile_routes",
     "src.gitlab.home_routes",
+    "src.gitlab.repository_routes",
     "src.gitlab.automation_routes",
     "src.products.evaluation_cleanup_routes",
     "src.products.runtime_proof_routes",

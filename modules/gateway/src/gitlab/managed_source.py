@@ -8,6 +8,7 @@ import asyncio
 import hashlib
 import json
 import re
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import timedelta
 
@@ -97,9 +98,11 @@ async def binding_connection(db, actor, binding):
     return connection
 
 
-async def response_json(client, method, url, *, limit=MAX_BYTES, **kwargs):
+async def response_json(client, method, url, *, limit=MAX_BYTES, expected=200, missing_ok=False, **kwargs):
     async with client.stream(method, url, **kwargs) as response:
-        if response.status_code != 200:
+        if response.status_code == 404 and missing_ok:
+            return None, {}
+        if response.status_code != expected:
             refuse()
         data = bytearray()
         async for chunk in response.aiter_bytes():
@@ -121,6 +124,43 @@ def validate_repository(connection, row):
         or not isinstance(row.get("path_with_namespace"), str)
         or row["path_with_namespace"].rsplit("/", 1)[0] != connection.full_path
     ):
+        refuse()
+
+
+@asynccontextmanager
+async def native_oauth(connection):
+    """Keep the current human’s temporary native credential inside Gateway."""
+    key = await asyncio.to_thread(gitlab_sso._load_signing_key)
+    if not key:
+        refuse()
+    try:
+        async with httpx.AsyncClient(timeout=10, follow_redirects=False, trust_env=False) as client:
+            issued, _ = await response_json(
+                client,
+                "POST",
+                connection.instance_url + "/-/adp/cli/token",
+                limit=16384,
+                json={"assertion": gitlab_sso.mint_cli_assertion(connection.subject, connection.org_id, key)},
+            )
+            if not isinstance(issued, dict):
+                refuse()
+            token, client_id = issued.get("access_token"), issued.get("client_id")
+            if not isinstance(token, str) or not token or not isinstance(client_id, str) or not client_id:
+                refuse()
+            try:
+                if (
+                    issued.get("subject") != connection.subject
+                    or issued.get("user_id") != connection.native_user_id
+                    or issued.get("token_type") != "Bearer"
+                ):
+                    refuse()
+                yield client, {"Authorization": "Bearer " + token}
+            finally:
+                # Revoke the temporary access/refresh-token pair even on a denied read.
+                async with client.stream("POST", connection.instance_url + "/oauth/revoke", data={"token": token, "client_id": client_id}) as revoked:
+                    if revoked.status_code != 200:
+                        refuse()
+    except (httpx.HTTPError, ValueError, KeyError, TypeError):
         refuse()
 
 
@@ -151,42 +191,15 @@ async def read(connection, method, path, query, body=None):
             }.items()
         ):
             refuse()
-    key = await asyncio.to_thread(gitlab_sso._load_signing_key)
-    if not key:
-        refuse()
     try:
-        async with httpx.AsyncClient(timeout=10, follow_redirects=False, trust_env=False) as client:
-            issued, _ = await response_json(
+        async with native_oauth(connection) as (client, authorization):
+            data, paging = await response_json(
                 client,
-                "POST",
-                connection.instance_url + "/-/adp/cli/token",
-                limit=16384,
-                json={"assertion": gitlab_sso.mint_cli_assertion(connection.subject, connection.org_id, key)},
+                "GET",
+                connection.instance_url + "/api/v4/" + path,
+                params={key: value[0] for key, value in query.items()},
+                headers=authorization,
             )
-            if not isinstance(issued, dict):
-                refuse()
-            token, client_id = issued.get("access_token"), issued.get("client_id")
-            if not isinstance(token, str) or not token or not isinstance(client_id, str) or not client_id:
-                refuse()
-            try:
-                if (
-                    issued.get("subject") != connection.subject
-                    or issued.get("user_id") != connection.native_user_id
-                    or issued.get("token_type") != "Bearer"
-                ):
-                    refuse()
-                data, paging = await response_json(
-                    client,
-                    "GET",
-                    connection.instance_url + "/api/v4/" + path,
-                    params={key: value[0] for key, value in query.items()},
-                    headers={"Authorization": "Bearer " + token},
-                )
-            finally:
-                # Revoke the temporary access/refresh-token pair even on a denied read.
-                async with client.stream("POST", connection.instance_url + "/oauth/revoke", data={"token": token, "client_id": client_id}) as revoked:
-                    if revoked.status_code != 200:
-                        refuse()
         if project:
             validate_repository(connection, data)
             if str(data["id"]) != project[1]:

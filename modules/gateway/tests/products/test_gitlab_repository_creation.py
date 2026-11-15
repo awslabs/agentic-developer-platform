@@ -1,0 +1,185 @@
+"""Product create -> native OAuth/provider -> verified, durable shared Profile."""
+
+import json
+from urllib.parse import unquote
+
+import httpx
+import pytest
+from sqlalchemy import delete, func, select
+
+from src.gitlab import repository_routes
+from src.products.models import ProductOperation, ProductSourceBinding
+from src.shared.models.organization import TeamMembership
+from tests.products.test_i08_api import mutation
+from tests.products.test_managed_gitlab_source import managed_source_setup  # noqa: F401
+from tests.products.test_shared_profile import knowledge_store  # noqa: F401
+
+
+@pytest.fixture
+async def creation(managed_source_setup, monkeypatch):  # noqa: F811
+    source = managed_source_setup
+    source["url"] = f"/v1/products/{source['product'].id}/gitlab/repositories"
+    state = source["state"]
+    state.update(repositories={}, creates=0, lose_response=False)
+    monkeypatch.setenv("FEATURE_DEVLAKE_CONNECTORS_ENABLED", "false")
+
+    async def provider(request):
+        path = unquote(request.url.path.removeprefix("/gitlab/api/v4/"))
+        if request.method == "POST":
+            assert path == "projects"
+            body = json.loads(request.content)
+            assert body["namespace_id"] == source["home"].group_id
+            assert body["visibility"] == "private" and body["initialize_with_readme"] is True
+            full_path = source["home"].full_path + "/" + body["path"]
+            if full_path in state["repositories"]:
+                return httpx.Response(400, json={"message": "already exists"})
+            state["creates"] += 1
+            row = {
+                **source["repository"],
+                "id": 10,
+                "creator_id": 11,
+                "archived": False,
+                "name": body["name"],
+                "description": body["description"],
+                "path_with_namespace": full_path,
+            }
+            state["repositories"][full_path] = row
+            if state["lose_response"]:
+                state["lose_response"] = False
+                raise httpx.ReadTimeout("Provider accepted creation; response lost")
+            return httpx.Response(201, json=row)
+        assert request.method == "GET"
+        row = state["repositories"].get(path.removeprefix("projects/"))
+        return httpx.Response(200, json=row) if row else httpx.Response(404, json={"message": "missing"})
+
+    state["provider_request"] = provider
+    return source
+
+
+async def test_create_is_visible_in_shared_profile_without_manual_binding(creation, test_client, db_session, knowledge_store):  # noqa: F811
+    source = creation
+    headers = mutation(1, "create_gitlab_123456")
+    result = await test_client.post(source["url"], json={"name": "checkout"}, headers=headers)
+    assert result.status_code == 201, result.text
+    assert result.json()["status"] == "healthy"
+    profile = (await test_client.get(f"/v1/products/{source['product'].id}/profile")).json()
+    assert len(profile["resources"]) == 1
+    resource = profile["resources"][0]
+    assert resource["label"] == source["home"].full_path + "/checkout"
+    assert resource["bindings"][0]["project_id"] == profile["base_project_id"]
+    assert resource["bindings"][0]["status"] == "healthy"
+    assert next(item for item in profile["completion"]["sections"] if item["id"] == "repositories")["status"] == "complete"
+    replay = await test_client.post(source["url"], json={"name": "checkout"}, headers=headers)
+    assert replay.status_code == 200 and replay.json()["id"] == result.json()["id"]
+    assert source["state"]["creates"] == 1
+    assert source["state"]["exchanges"] == source["state"]["revocations"] == 1
+    assert await db_session.scalar(select(func.count()).select_from(ProductSourceBinding)) == 1
+    assert "ephemeral-fixture-token" not in result.text
+
+
+@pytest.mark.parametrize("failure", ["provider_response", "before_link"])
+async def test_interrupted_creation_reconciles_without_duplicate(creation, test_client, db_session, monkeypatch, failure):
+    source = creation
+    headers = mutation(1, "retry_gitlab_123456")
+    if failure == "provider_response":
+        source["state"]["lose_response"] = True
+    else:
+        original = repository_routes.authority
+        calls = 0
+
+        async def interrupted(*args):
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                from fastapi import HTTPException
+
+                raise HTTPException(503, detail={"code": "temporary_failure"})
+            return await original(*args)
+
+        monkeypatch.setattr(repository_routes, "authority", interrupted)
+    first = await test_client.post(source["url"], json={"name": "checkout"}, headers=headers)
+    assert first.status_code in (404, 503), first.text
+    assert source["state"]["creates"] == 1
+    assert await db_session.scalar(select(func.count()).select_from(ProductSourceBinding)) == 0
+    retry = await test_client.post(source["url"], json={"name": "checkout"}, headers=headers)
+    assert retry.status_code == 201, retry.text
+    assert retry.json()["status"] == "healthy"
+    assert source["state"]["creates"] == 1
+    assert source["state"]["exchanges"] == source["state"]["revocations"] == 2
+    operation = await db_session.scalar(select(ProductOperation).where(ProductOperation.operation == "createGitlabRepository"))
+    assert operation.state == "succeeded" and operation.provider_operation_id == "10"
+
+
+@pytest.mark.parametrize("changed", ["description", "creator_id", "namespace"])
+async def test_does_not_adopt_unrelated_repository(creation, test_client, db_session, changed):
+    source = creation
+    source["state"]["lose_response"] = True
+    headers = mutation(1, "unrelated_gitlab_1234")
+    await test_client.post(source["url"], json={"name": "checkout"}, headers=headers)
+    row = next(iter(source["state"]["repositories"].values()))
+    row[changed] = {"description": "Someone else's repository", "creator_id": 99, "namespace": {"id": 99, "kind": "group"}}[changed]
+    retry = await test_client.post(source["url"], json={"name": "checkout"}, headers=headers)
+    assert retry.status_code in (404, 409), retry.text
+    assert await db_session.scalar(select(func.count()).select_from(ProductSourceBinding)) == 0
+    assert source["state"]["creates"] == 1
+
+
+async def test_permission_revocation_blocks_retry(creation, test_client, db_session):
+    source = creation
+    source["state"]["lose_response"] = True
+    headers = mutation(1, "revoke_gitlab_123456")
+    await test_client.post(source["url"], json={"name": "checkout"}, headers=headers)
+    await db_session.execute(delete(TeamMembership))
+    await db_session.commit()
+    denied = await test_client.post(source["url"], json={"name": "checkout"}, headers=headers)
+    assert denied.status_code in (403, 404), denied.text
+    assert source["state"]["exchanges"] == 1
+
+
+async def test_retry_finishes_a_manually_linked_created_repository(creation, test_client, db_session):
+    source = creation
+    source["state"]["lose_response"] = True
+    headers = mutation(1, "manual_recover_gitlab_1234")
+    await test_client.post(source["url"], json={"name": "checkout"}, headers=headers)
+    linked = await test_client.post(
+        source["root"] + "/bindings", json={**source["selection"], "native_id": "10"}, headers=mutation(1, "manual_link_gitlab_1234")
+    )
+    assert linked.status_code == 201, linked.text
+    retry = await test_client.post(source["url"], json={"name": "checkout"}, headers=headers)
+    assert retry.status_code == 201, retry.text
+    assert retry.json()["id"] == linked.json()["id"] and retry.json()["status"] == "healthy"
+    assert await db_session.scalar(select(func.count()).select_from(ProductSourceBinding)) == 1
+    assert source["state"]["creates"] == 1
+
+
+async def test_viewer_cannot_create_even_with_product_visibility(creation, test_client, db_session):
+    from sqlalchemy import update
+
+    await db_session.execute(update(TeamMembership).values(role="viewer"))
+    await db_session.commit()
+    result = await test_client.post(creation["url"], json={"name": "checkout"}, headers=mutation(1, "viewer_gitlab_123456"))
+    assert result.status_code == 403, result.text
+    assert creation["state"]["exchanges"] == 0
+
+
+async def test_changed_request_cannot_reuse_a_creation_receipt(creation, test_client):
+    headers = mutation(1, "conflict_gitlab_123456")
+    result = await test_client.post(creation["url"], json={"name": "checkout"}, headers=headers)
+    assert result.status_code == 201, result.text
+    result = await test_client.post(creation["url"], json={"name": "other"}, headers=headers)
+    assert result.status_code == 409 and result.json()["detail"]["code"] == "idempotency_conflict"
+    assert creation["state"]["creates"] == 1
+
+
+@pytest.mark.parametrize(
+    "body,revision,status",
+    [
+        ({"name": "../elsewhere"}, 1, 422),
+        ({"name": "repo", "namespace_id": 99}, 1, 422),
+        ({"name": "repo"}, 2, 412),
+    ],
+)
+async def test_invalid_create_has_no_provider_effect(creation, test_client, body, revision, status):
+    result = await test_client.post(creation["url"], json=body, headers=mutation(revision, "invalid_gitlab_123456"))
+    assert result.status_code == status, result.text
+    assert creation["state"]["creates"] == creation["state"]["exchanges"] == 0
