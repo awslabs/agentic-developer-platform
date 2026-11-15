@@ -18,24 +18,46 @@ TREE = "b" * 40
 
 
 def correction():
-    return {"schema_version": "1.0", "status": "blocked", "code": "task_board_update_required",
-            "tool": "validation.run", "operation_started": False, "board_revision": 2,
-            "required_status": "validating", "message": "Report the items being validated before requesting a new call."}
+    return {
+        "schema_version": "1.0",
+        "status": "blocked",
+        "code": "task_board_update_required",
+        "tool": "validation.run",
+        "operation_started": False,
+        "board_revision": 2,
+        "required_status": "validating",
+        "message": "Report the items being validated before requesting a new call.",
+    }
 
 
 def validation(*, status="passed"):
-    return {"check": "acceptance", "commit": COMMIT, "tree": TREE, "status": status,
-            "specificationDigest": "c" * 64, "environmentDigest": "d" * 64, "archiveSha256": "e" * 64,
-            "exitCode": 0 if status == "passed" else 1, "reason": "completed"}
+    return {
+        "check": "acceptance",
+        "commit": COMMIT,
+        "tree": TREE,
+        "status": status,
+        "specificationDigest": "c" * 64,
+        "environmentDigest": "d" * 64,
+        "archiveSha256": "e" * 64,
+        "exitCode": 0 if status == "passed" else 1,
+        "reason": "completed",
+    }
 
 
 class Evidence:
     def __init__(self):
-        self.identity = SimpleNamespace(task_id="tsk_" + str(uuid.uuid4()), invocation_id=str(uuid.uuid4()),
-            generation=1, runtime_attempt_id=str(uuid.uuid4()), tenant="fixture", canonical_principal="fixture-owner")
+        self.identity = SimpleNamespace(
+            task_id="tsk_" + str(uuid.uuid4()),
+            invocation_id=str(uuid.uuid4()),
+            generation=1,
+            runtime_attempt_id=str(uuid.uuid4()),
+            tenant="fixture",
+            canonical_principal="fixture-owner",
+        )
         self.rows, self.records, self.contents = [], {}, {}
-        self.repository = SimpleNamespace(table_name="fixture", _client=SimpleNamespace(
-            query=Mock(side_effect=lambda **kwargs: {"Items": [_serialize(row) for row in self.rows]})))
+        self.repository = SimpleNamespace(
+            table_name="fixture", _client=SimpleNamespace(query=Mock(side_effect=lambda **kwargs: {"Items": [_serialize(row) for row in self.rows]}))
+        )
         self.authorize = Mock()
         self.reader = TaskValidationEvidence(self.repository, artifacts=self, authorize=self.authorize)
 
@@ -44,16 +66,34 @@ class Evidence:
         encoded = rfc8785.dumps(result)
         digest = hashlib.sha256(encoded).hexdigest()
         artifact = {"artifact_id": identifier, "content_sha256": digest, "byte_length": len(encoded)}
-        self.records[identifier] = SimpleNamespace(task_id=self.identity.task_id, tenant_id=self.identity.tenant,
-            owner_principal_id=self.identity.canonical_principal, version=1, content_type="application/json", content_sha256=digest)
+        self.records[identifier] = SimpleNamespace(
+            task_id=self.identity.task_id,
+            tenant_id=self.identity.tenant,
+            owner_principal_id=self.identity.canonical_principal,
+            version=1,
+            content_type="application/json",
+            content_sha256=digest,
+        )
         self.contents[identifier] = encoded
-        binding = {"turn_id": str(uuid.uuid4()), "call_id": str(uuid.uuid4()), "tool": "validation.run",
-            "arguments_json": json.dumps({"check": "acceptance", "commit": COMMIT}), "invocation_id": self.identity.invocation_id,
-            "generation": self.identity.generation, "runtime_attempt_id": self.identity.runtime_attempt_id}
-        row = {**binding, "task_id": self.identity.task_id,
+        binding = {
+            "turn_id": str(uuid.uuid4()),
+            "call_id": str(uuid.uuid4()),
+            "tool": "validation.run",
+            "arguments_json": json.dumps({"check": "acceptance", "commit": COMMIT}),
+            "invocation_id": self.identity.invocation_id,
+            "generation": self.identity.generation,
+            "runtime_attempt_id": self.identity.runtime_attempt_id,
+        }
+        row = {
+            **binding,
+            "task_id": self.identity.task_id,
             "scope": {"tenant": self.identity.tenant, "canonical_principal": self.identity.canonical_principal},
-            "request_digest": payload_digest(binding), "operation_status": "confirmed", "automatic_replay_permitted": False,
-            "is_error": is_error, "content": json.dumps({"result": result, "artifact": artifact})}
+            "request_digest": payload_digest(binding),
+            "operation_status": "confirmed",
+            "automatic_replay_permitted": False,
+            "is_error": is_error,
+            "content": json.dumps({"result": result, "artifact": artifact}),
+        }
         self.rows.append(row)
         return row, identifier
 
@@ -75,17 +115,36 @@ def test_verified_no_effect_correction_is_not_evidence_and_does_not_poison_later
     assert evidence.read() == [], "A correction alone must never satisfy an acceptance check"
     _, artifact = evidence.add(validation())
     result = evidence.read(tree=TREE)
-    assert result == [{"check": "acceptance", "commit": COMMIT, "specificationDigest": "c" * 64,
-                       "environmentDigest": "d" * 64, "status": "passed", "receipt": artifact}]
+    assert result == [
+        {
+            "check": "acceptance",
+            "commit": COMMIT,
+            "specificationDigest": "c" * 64,
+            "environmentDigest": "d" * 64,
+            "status": "passed",
+            "receipt": artifact,
+        }
+    ]
     assert evidence.authorize.call_count == 4
 
 
-@pytest.mark.parametrize("changed", [
-    {"code": "arbitrary_error"}, {"operation_started": True}, {"operation_started": 0},
-    {"tool": "repository.write"}, {"required_status": "in_progress"}, {"board_revision": True},
-    {"board_revision": 0}, {"board_revision": "2"}, {"schema_version": "2.0"}, {"status": "failed"},
-    {"message": ""}, {"unexpected": True},
-])
+@pytest.mark.parametrize(
+    "changed",
+    [
+        {"code": "arbitrary_error"},
+        {"operation_started": True},
+        {"operation_started": 0},
+        {"tool": "repository.write"},
+        {"required_status": "in_progress"},
+        {"board_revision": True},
+        {"board_revision": 0},
+        {"board_revision": "2"},
+        {"schema_version": "2.0"},
+        {"status": "failed"},
+        {"message": ""},
+        {"unexpected": True},
+    ],
+)
 def test_unknown_or_fabricated_corrective_result_still_blocks(changed):
     evidence = Evidence()
     evidence.add({**correction(), **changed}, is_error=True)
@@ -94,11 +153,20 @@ def test_unknown_or_fabricated_corrective_result_still_blocks(changed):
         evidence.read()
 
 
-@pytest.mark.parametrize("changed", [
-    {"operation_status": "unknown"}, {"operation_status": "pending"}, {"is_error": False}, {"is_error": 1},
-    {"automatic_replay_permitted": True}, {"runtime_attempt_id": str(uuid.uuid4())},
-    {"request_digest": "f" * 64}, {"arguments_json": '{}'}, {"scope": {"tenant": "other", "canonical_principal": "fixture-owner"}},
-])
+@pytest.mark.parametrize(
+    "changed",
+    [
+        {"operation_status": "unknown"},
+        {"operation_status": "pending"},
+        {"is_error": False},
+        {"is_error": 1},
+        {"automatic_replay_permitted": True},
+        {"runtime_attempt_id": str(uuid.uuid4())},
+        {"request_digest": "f" * 64},
+        {"arguments_json": "{}"},
+        {"scope": {"tenant": "other", "canonical_principal": "fixture-owner"}},
+    ],
+)
 def test_corrective_outcome_still_requires_original_confirmed_identity_and_binding(changed):
     evidence = Evidence()
     row, _ = evidence.add(correction(), is_error=True)

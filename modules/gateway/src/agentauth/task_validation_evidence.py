@@ -83,10 +83,7 @@ class TaskValidationEvidence:
                     raise ValueError()
                 result, artifact = content["result"], content["artifact"]
                 encoded = rfc8785.dumps(result)
-                if (
-                    len(encoded) != artifact["byte_length"]
-                    or hashlib.sha256(encoded).hexdigest() != artifact["content_sha256"]
-                ):
+                if len(encoded) != artifact["byte_length"] or hashlib.sha256(encoded).hexdigest() != artifact["content_sha256"]:
                     raise ValueError()
                 if row["is_error"]:
                     if not _is_board_milestone_correction(result):
@@ -96,8 +93,9 @@ class TaskValidationEvidence:
                         result["check"] != arguments["check"]
                         or result["commit"] != arguments["commit"]
                         or result["status"] not in {"passed", "failed"}
-                        or any(not re.fullmatch(r"[a-f0-9]{64}", result[key])
-                               for key in ("specificationDigest", "environmentDigest", "archiveSha256"))
+                        or any(
+                            not re.fullmatch(r"[a-f0-9]{64}", result[key]) for key in ("specificationDigest", "environmentDigest", "archiveSha256")
+                        )
                     ):
                         raise ValueError()
                     if result["status"] == "passed" and (
