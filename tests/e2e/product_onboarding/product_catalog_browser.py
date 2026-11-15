@@ -66,9 +66,6 @@ def manage_membership_and_view_contribution(page, provider, fixture):
     writes = provider.state.document["catalog_writes"]
     portfolio = writes["browser_portfolio"]["receipt"]
     name = writes["browser_portfolio"]["payload"]["name"]
-    current_portfolio = journal.read("/api/v1/catalog/portfolios/" + quote(portfolio["id"], safe=""))
-    assert (current_portfolio["id"], current_portfolio["revision"], current_portfolio["data"]["name"]) == (
-        portfolio["id"], portfolio["revision"], name)
     path = "/api/v1/catalog/portfolios/" + quote(portfolio["id"], safe="") + "/memberships"
     starts = provider.state.document["catalog_suite"]["membership_clock"][:10] + "T00:00:00Z"
     before = journal.read(product_path(fixture))
@@ -76,8 +73,11 @@ def manage_membership_and_view_contribution(page, provider, fixture):
     product_ref = native_ref(provider.state.binding, fixture, "adp.profile", "product", fixture["product_id"], before["revision"])
     payload = {"portfolio_ref": portfolio_ref, "product_ref": product_ref,
                "source_refs": [portfolio_ref, product_ref], "valid_from": starts}
-    assert collection(journal, path) == [], "Browser must add the first owned membership"
     with catalog_editor(provider):
+        current_portfolio = journal.read("/api/v1/catalog/portfolios/" + quote(portfolio["id"], safe=""))
+        assert (current_portfolio["id"], current_portfolio["revision"], current_portfolio["data"]["name"]) == (
+            portfolio["id"], portfolio["revision"], name)
+        assert collection(journal, path) == [], "Browser must add the first owned membership"
         inject_tokens_and_navigate(page, provider.owner, path=product_path(fixture).removeprefix("/api/v1"))
         open_product_section(page)
         page.get_by_text("Organization and Portfolios").click()

@@ -273,7 +273,7 @@ def test_product_create(page, base_url, deployed_features, product_case_evidence
         assert receipt == {"product_id": product_id, "project_id": project_id}, "Browser destination differs from persisted Product receipt"
         page.reload(wait_until="domcontentloaded")
         expect(page.get_by_role("heading", name=run_name)).to_be_visible()
-        information = page.get_by_role("region", name="Information", exact=True)
+        information = page.get_by_role("region", name="Product details and team", exact=True)
         expect(information).to_contain_text(purpose)
         expect(information).to_contain_text(users[0])
         expect(page.get_by_role("combobox", name="Delivery scope", exact=True)).to_have_count(0)
@@ -386,6 +386,7 @@ def test_product_conflict_denial(page, base_url, deployed_features, product_case
     other = patch_product(request, base_url, owner, path, profile["revision"], other_purpose)
     assert other.status == 200, f"Concurrent edit did not commit: HTTP {other.status}"
     page.reload(wait_until="domcontentloaded")
+    open_product_section(page)
     expect(page.get_by_role("heading", name="Review conflicting changes")).to_be_visible()
     expect(page.get_by_label("Purpose")).to_have_value(drafted_purpose)
 
@@ -448,7 +449,7 @@ def test_product_evidence(page, base_url, deployed_features, product_case_eviden
         expect(page.get_by_role("heading", name=name)).to_be_visible()
         page.reload(wait_until="domcontentloaded")
         expect(page.get_by_role("heading", name=name)).to_be_visible()
-        expect(page.get_by_role("region", name="Information", exact=True)).to_contain_text(purpose)
+        expect(page.get_by_role("region", name="Product details and team", exact=True)).to_contain_text(purpose)
         assert_saved_profile(product_api(request, base_url, owner, path),
                              fixture["product_id"], fixture["project_id"], name, purpose, users)
         directory = private_capture_directory(os.environ["E2E_SCREENSHOT_DIR"])
