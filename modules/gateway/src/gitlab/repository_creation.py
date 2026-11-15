@@ -11,7 +11,7 @@ from src.product_onboarding.repository_creation import repository_marker
 async def create_or_reconcile(connection, name, operation_id):
     # The persisted operation marker distinguishes our interrupted create from
     # an unrelated repository with the same name. Never adopt by name alone.
-    marker = repository_marker(operation_id)
+    marker = f"<!-- {repository_marker(operation_id)} -->"
     path = connection.full_path + "/" + name
     endpoint = connection.instance_url + "/api/v4/projects"
     async with native_oauth(connection) as (client, authorization):
