@@ -10,6 +10,7 @@ import { taskHarness, parseTaskReport, TaskReportError } from './task-adapter.js
 import { runAdmittedSession } from './session.js';
 import { TaskTools } from './task-tools.js';
 import { ResponsesBridgeError } from './responses-proxy.js';
+import { ToolOutcomeError } from './tool-server.js';
 import { startTelemetry, activeTraceparent, observeOperation } from './telemetry.js';
 
 console.log = console.info = console.debug = () => {};
@@ -22,7 +23,9 @@ function finish(error, report) {
   terminal = true;
   if (bridge) {
     if (bridge.cancelCommand) bridge.send('cancelled', { command_id: bridge.cancelCommand, partial_findings: null });
-    else if (error) bridge.send('error', modelExecutionFailure(error, bridge.failure, 'Codex Task') ?? { code: 'process_failed', message: error instanceof TaskReportError ? `Codex Task report failed validation: ${error.code}.` : error instanceof ResponsesBridgeError ? `Codex Task model bridge failed: ${error.code}.` : 'Codex Task did not complete with validated output and current authority.' });
+    else if (error) bridge.send('error', error instanceof ToolOutcomeError
+      ? { code: 'process_failed', message: 'Codex Task tool outcome is unconfirmed; host reconciliation is required before retrying.' }
+      : modelExecutionFailure(error, bridge.failure, 'Codex Task') ?? { code: 'process_failed', message: error instanceof TaskReportError ? `Codex Task report failed validation: ${error.code}.` : error instanceof ResponsesBridgeError ? `Codex Task model bridge failed: ${error.code}.` : 'Codex Task did not complete with validated output and current authority.' });
     else bridge.send('result', { report });
   }
   bridge?.fail(error ?? new Error('task lifecycle ended'));

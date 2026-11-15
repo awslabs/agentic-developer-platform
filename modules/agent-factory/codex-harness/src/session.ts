@@ -209,6 +209,9 @@ export async function runAdmittedSession(input: AdmittedSession, host: SessionHo
       if (maxOperations !== undefined && modelOperations >= maxOperations) throw new Error("Persona completion exhausted model budget");
       if (continuation > 0) tools?.advanceClient();
       const evidence = await runSdkTurn(thread, nextPrompt, { ...turnContext, previousUsage }, event => host.progress(event));
+      // An SDK report cannot settle an uncertain host operation, even when the
+      // SDK returns normally after an MCP transport refusal.
+      if (tools?.failure) throw tools.failure;
       previousUsage = evidence.usage;
       if (host.takeSteering) {
         await host.assertCurrent(signal);
@@ -234,7 +237,7 @@ export async function runAdmittedSession(input: AdmittedSession, host: SessionHo
         + "Keep the original report schema and cite the confirmed tool artifacts.";
     }
   } catch (error) {
-    if (!proxy?.failure && error instanceof Error
+    if (!tools?.failure && !proxy?.failure && error instanceof Error
       && error.message.startsWith("Codex Exec exited with ")
       && error.message.includes("required MCP servers failed to initialize: adp:")) {
       // SDK stderr begins with incidental warnings and can contain private
@@ -243,7 +246,9 @@ export async function runAdmittedSession(input: AdmittedSession, host: SessionHo
         ? "ADP tool startup timed out while checking live authority; SDK session did not start"
         : "Required ADP tool server failed to initialize; SDK session did not start");
     }
-    throw proxy?.failure ?? error;
+    // A refused MCP result may cause a later SDK history-validation failure.
+    // Preserve the original tool uncertainty instead of blaming model input.
+    throw tools?.failure ?? proxy?.failure ?? error;
   } finally {
     try { await proxy?.close(); }
     finally {
