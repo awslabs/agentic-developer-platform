@@ -2241,6 +2241,12 @@ class GatewayConfigurationBackend:
 
         return await start(self, product_id, project_id, result_id, artifact_id, attempt_id=attempt_id)
 
+    async def security_remediation_amendment(self, product_id, project_id, result_id, artifact_id, body, *, prepare=False, attempt_id=None):
+        from src.l5_security_publication_amendment import apply
+        from src.l5_security_publication_amendment import prepare as prepare_plan
+
+        return await (prepare_plan if prepare else apply)(self, product_id, project_id, result_id, artifact_id, body, attempt_id=attempt_id)
+
     async def security_remediation_merge(self, product_id, project_id, result_id, artifact_id, *, attempt_id=None):
         from src.l5_security_remediation_merge import start
 

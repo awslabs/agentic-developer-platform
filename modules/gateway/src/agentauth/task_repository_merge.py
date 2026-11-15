@@ -137,6 +137,8 @@ async def advance(*, db, tenant, plan, attempted, prior, authorize, claim, recor
                 observation = await GitHubMergeObserver(client, token, lambda: datetime.now(UTC)).observe(identity)
                 if observation.head_sha != head or observation.base_ref != binding["base_branch"]:
                     raise OperationRefusedError("Validated Task head or target changed")
+                if plan.get("amendment") and observation.base_sha != plan["amendment"].get("base_revision"):
+                    raise OperationRefusedError("Amendment frozen PR base changed")
                 return evaluate_observation(observation)
 
             decision = await eligibility()
@@ -191,7 +193,10 @@ async def advance(*, db, tenant, plan, attempted, prior, authorize, claim, recor
         # automation. Lost ownership must retain the normal non-disclosing error.
         if error.status_code == 404:
             raise
-        return await save(result("outcome_unknown" if attempted or claimed else "blocked", ["merge_authority_unavailable"]))
+        reason = "merge_authority_unavailable"
+        if not (attempted or claimed) and isinstance(error.detail, dict) and error.detail.get("code") == "remediation_amendment_pending":
+            reason = "remediation_amendment_pending"
+        return await save(result("outcome_unknown" if attempted or claimed else "blocked", [reason]))
     except EvidenceUnavailableError as error:
         return await save(result("blocked", [error.reason.value]))
     except (ProviderUnavailableError, httpx.HTTPError, TimeoutError):

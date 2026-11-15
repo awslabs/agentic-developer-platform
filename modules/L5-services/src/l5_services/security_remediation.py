@@ -21,7 +21,10 @@ from l5_services.continuum_review_context import encoded, review_constraints, re
 
 def public_receipt(receipt):
     """Keep internal configuration/CAS journal details off the client boundary."""
-    return deepcopy({key: value for key, value in receipt.items() if key not in {"rescan_workflow", "merge_workflow", "task_board_request_sha256"}})
+    result = deepcopy({key: value for key, value in receipt.items() if key not in {"rescan_workflow", "merge_workflow", "merge_history", "task_board_request_sha256"}})
+    if receipt.get("merge_history"):
+        result["merge_history"] = [deepcopy(item.get("merge")) for item in receipt["merge_history"]]
+    return result
 
 
 async def selection(store, result_id, artifact_id):
@@ -251,7 +254,11 @@ async def inspect(store, result_id, artifact_id, *, task_id=None, candidate_resu
     receipt = deepcopy(row.receipt)
     # A journaled merge may already have closed the PR. Only the merge endpoint
     # reconciles that exact provider operation; ordinary status never mutates it.
-    if (receipt.get("merge_workflow") or {}).get("attempted"):
+    pending_amendment = (receipt.get("publication_amendment") or {}).get("state") in {"prepared", "running", "unknown"}
+    if (receipt.get("merge_workflow") or {}).get("attempted") or (pending_amendment and not persist):
+        # An uncertain amendment can already have advanced H to D. Ordinary
+        # status shows the authenticated journal; only its explicit reconcile
+        # operation observes that new head or changes amendment state.
         if any((task_id and task_id != receipt.get("task_id"),
                 candidate_run_id and candidate_run_id != receipt.get("candidate_run_id"),
                 candidate_result_id and candidate_result_id != receipt.get("candidate_result_id"))):

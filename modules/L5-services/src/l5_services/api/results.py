@@ -337,6 +337,26 @@ def create_results_router(backend_dependency):
         return await backend.security_remediation_publication(product_id, project_id, result_id, artifact_id,
                                                               attempt_id=attempt_id)
 
+    @router.post("/results/{result_id}/continuum-patches/{artifact_id}/publication-amendment-plan", operation_id="prepareContinuumPublicationAmendment")
+    async def publication_amendment_plan(product_id: str, project_id: str, service_id: str,
+                                         result_id: str, artifact_id: str, body: dict, response: Response,
+                                         backend=Depends(backend_dependency), attempt_id: str | None = None):
+        if service_id != "security":
+            raise HTTPException(404, detail={"code": "not_found"})
+        response.headers["Cache-Control"] = "no-store"
+        return await backend.security_remediation_amendment(product_id, project_id, result_id, artifact_id, body,
+                                                            prepare=True, attempt_id=attempt_id)
+
+    @router.post("/results/{result_id}/continuum-patches/{artifact_id}/publication-amendment", operation_id="applyContinuumPublicationAmendment")
+    async def publication_amendment(product_id: str, project_id: str, service_id: str,
+                                    result_id: str, artifact_id: str, body: dict, response: Response,
+                                    backend=Depends(backend_dependency), attempt_id: str | None = None):
+        if service_id != "security":
+            raise HTTPException(404, detail={"code": "not_found"})
+        response.headers["Cache-Control"] = "no-store"
+        return await backend.security_remediation_amendment(product_id, project_id, result_id, artifact_id, body,
+                                                            attempt_id=attempt_id)
+
     @router.post("/results/{result_id}/continuum-patches/{artifact_id}/rescan-plan", operation_id="prepareContinuumRemediationRescan")
     async def continuum_remediation_rescan_plan(product_id: str, project_id: str, service_id: str,
                                                 result_id: str, artifact_id: str, body: dict, response: Response,

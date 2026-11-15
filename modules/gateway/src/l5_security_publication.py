@@ -129,6 +129,9 @@ async def authorize(backend, run, task_id, request, frozen, *, read_only=False, 
 
 
 async def decorate(backend, run, receipt, *, lock_sources=True):
+    from src.l5_security_publication_amendment import decorate as amendment_view
+
+    receipt = await amendment_view(backend, run, receipt, lock_sources=lock_sources)
     task_id = receipt.get("task_id")
     if not task_id:
         return receipt
@@ -352,7 +355,14 @@ async def observation(actor, run, task_id, request, *, db, with_repository=False
     async def reauthorize():
         await authorize(backend, run, task_id, request, plan["frozen"], read_only=True, lock_sources=lock_sources)
 
-    proof = await core.observe(db=db, tenant=run.tenant_id, operation_id=job.id, plan=plan, receipt=completion, reauthorize=reauthorize)
+    from src.l5_security_publication_amendment import observe as amendment_observation
+
+    proof = await amendment_observation(
+        backend, run, task_id, request, completion, plan,
+        lock_sources=lock_sources,
+    )
+    if proof is None:
+        proof = await core.observe(db=db, tenant=run.tenant_id, operation_id=job.id, plan=plan, receipt=completion, reauthorize=reauthorize)
     observed = {**original, **proof["observed"]}
     return (observed, proof["frozen"]) if with_repository else observed
 
