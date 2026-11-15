@@ -164,6 +164,29 @@ async def test_retry_preserves_group_identity_and_launch_is_product_bound(home_s
     assert claims["return_path"] == "/gitlab/" + home.full_path
     assert claims["tenant_id"] == source_member.org_id
     assert launch.headers["cache-control"] == "no-store"
+    assert (await test_client.get(path)).json()["can_create"] is True
+    creation = await test_client.post(path + "/launch?destination=create_repository")
+    assert creation.status_code == 200
+    token = parse_qs(urlsplit(creation.json()["redirect_url"]).query)["jwt"][0]
+    claims = jwt.decode(token, key.public_key(), algorithms=["RS256"], audience="adp-gitlab-dev")
+    assert claims["return_path"] == f"/gitlab/projects/new?namespace_id={home.group_id}"
+    assert claims["sub"] == source_member.user_id
+    assert (await test_client.post(path + "/launch?destination=https://other.example.test")).status_code == 422
+
+
+async def test_repository_creation_requires_ready_home_and_developer_role(home_setup, test_client, db_session, source_member, monkeypatch):
+    product, _, admin = home_setup
+    path = f"/v1/products/{product.id}/gitlab"
+    monkeypatch.setattr("src.gitlab.home_routes._load_signing_key", lambda: pytest.fail("Denied creation must not mint a login"))
+    assert (await test_client.post(path + "/launch?destination=create_repository")).status_code == 202
+    membership = await db_session.scalar(select(TeamMembership).where(TeamMembership.user_id == source_member.user_id))
+    membership.role = "viewer"
+    await db_session.commit()
+    await reconcile_product(db_session, admin, product, URL)
+    await db_session.commit()
+    view = (await test_client.get(path)).json()
+    assert view["status"] == "ready" and view["can_create"] is False
+    assert (await test_client.post(path + "/launch?destination=create_repository")).status_code == 403
 
 
 async def test_product_members_may_create_repositories_without_becoming_maintainers(home_setup, db_session):
@@ -257,6 +280,7 @@ async def test_foreign_tenant_nonmember_and_service_cannot_launch(home_setup, ap
     response = await test_client.post(f"/v1/products/{product.id}/gitlab/launch")
     assert response.status_code == 404
     assert product.name not in response.text
+    assert (await test_client.post(f"/v1/products/{product.id}/gitlab/launch?destination=create_repository")).status_code == 404
 
 
 async def test_namespace_collision_is_not_adopted(home_setup, db_session):

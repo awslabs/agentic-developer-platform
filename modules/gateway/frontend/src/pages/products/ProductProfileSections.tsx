@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { Button, Modal } from '@/components/ui';
 import { ProviderIcon } from '@/components/ui/ProviderIcon';
 import { getSharedProductProfile, productReceipt, updateSharedProductProfile, type ProfileEnvironment, type ProfileResource, type ProfileSection, type SharedProductProfile, type SharedProfilePatch, type ProductProfile } from '@/services/products';
 import ProductSources from './ProductSources';
 import ProductConnectionSetup from './ProductConnectionSetup';
 import ProductGitlabHome from './ProductGitlabHome';
+import ProductAddResource from './ProductAddResource';
 import { workspacePath } from './productWorkspaceNavigation';
 
 const sectionNames = { details: 'Product details', repositories: 'Code repositories', environments: 'Environments', backlog: 'Backlog', knowledge: 'Knowledge' };
@@ -20,6 +21,7 @@ export default function ProductProfileSections({ productId, projectId, revision,
   const [message, setMessage] = useState('');
   const [saving, setSaving] = useState(false);
   const [connections, setConnections] = useState(false);
+  const [addResource, setAddResource] = useState<{ kind: 'repository' | 'aws'; initialProvider?: 'github' } | null>(null);
   const [connectionSetup, setConnectionSetup] = useState<{ projectId: string; service?: 'jira' } | null>(null);
   const setupTrigger = useRef<HTMLButtonElement | null>(null);
   const [connectionProject, setConnectionProject] = useState('');
@@ -32,6 +34,7 @@ export default function ProductProfileSections({ productId, projectId, revision,
   const pending = useRef<{ revision: number; patch: SharedProfilePatch; receipt: string } | null>(null);
   const request = useRef(0);
   const location = useLocation();
+  const [, setSearchParams] = useSearchParams();
 
   const refresh = useCallback(async () => {
     const version = ++request.current;
@@ -49,7 +52,9 @@ export default function ProductProfileSections({ productId, projectId, revision,
     void refresh(); return () => { counter.current++; };
   }, [refresh, revision]);
   useEffect(() => {
-    if (profile?.base_project_id && (location.hash === "#product-connections" || new URLSearchParams(location.search).has("connection_setup"))) {
+    if (profile?.base_project_id && new URLSearchParams(location.search).get('connection_setup') === 'github') {
+      setAddResource({ kind: 'repository', initialProvider: 'github' });
+    } else if (profile?.base_project_id && (location.hash === "#product-connections" || new URLSearchParams(location.search).has("connection_setup"))) {
       setConnectionProject(profile.base_project_id); setConnections(true);
     }
   }, [location.hash, location.search, profile?.base_project_id]);
@@ -95,6 +100,10 @@ export default function ProductProfileSections({ productId, projectId, revision,
     setConnectionSetup({ projectId: profile.base_project_id ?? projectId, service });
   }
   const disabled = saving || retryWrite || !profile?.can_edit;
+  function openResource(trigger: HTMLButtonElement, kind: 'repository' | 'aws') {
+    setupTrigger.current = trigger;
+    setAddResource({ kind });
+  }
   const applicable = (section: ProfileSection) => !profile?.not_applicable.includes(section);
   const toggleApplicable = (section: ProfileSection) => void save({ not_applicable: applicable(section)
     ? [...(profile?.not_applicable ?? []), section] : (profile?.not_applicable ?? []).filter(item => item !== section) });
@@ -121,11 +130,7 @@ export default function ProductProfileSections({ productId, projectId, revision,
 
   return <>
     <section id="product-connections" className="blueprint-card product-card space-y-3" aria-label="Product Profile completion">
-      <div className="product-section-heading"><div><h2>Profile</h2><p className="product-muted">Shared across this product’s projects. Describe what the product uses.</p></div>
-        <div className="flex flex-wrap gap-2">
-          {!connections && <Button disabled={!profile || saving || retryWrite} onClick={event => openConnectionSetup(event.currentTarget)}>Add connection</Button>}
-          <Button variant="secondary" aria-expanded={connections} aria-controls="product-connection-manager" onClick={() => connections ? setConnections(false) : openConnections()}>Manage connections</Button>
-        </div></div>
+      <div className="product-section-heading"><div><h2>Profile</h2><p className="product-muted">Your product’s code, environments, backlog and knowledge.</p></div></div>
       {error && <p role="alert">{error} <button type="button" className="product-text-button" onClick={() => void refresh()}>Retry</button></p>}
       {!profile && !error && <p role="status">Loading Profile…</p>}
       {profile && <><p>{profile.completion.completed} of {profile.completion.applicable} sections complete</p>
@@ -136,6 +141,12 @@ export default function ProductProfileSections({ productId, projectId, revision,
       {message && <p role="status">{message}</p>}
       {retryWrite && <Button variant="secondary" disabled={saving} onClick={() => void save(pending.current!.patch)}>Check save status</Button>}
     </section>
+    {addResource && profile?.can_edit && <ProductAddResource key={`${productId}:${addResource.kind}`} productId={productId} projectId={profile.base_project_id ?? projectId} {...addResource}
+      onSaved={() => { void refresh(); onSaved(); }} onClose={() => {
+        setAddResource(null);
+        setSearchParams(current => { const next = new URLSearchParams(current); next.delete('connection_setup'); return next; }, { replace: true });
+        window.setTimeout(() => setupTrigger.current?.focus(), 0);
+      }} />}
     {connectionSetup && <ProductConnectionSetup productId={productId} projectId={connectionSetup.projectId} initialService={connectionSetup.service}
       onSaved={() => { void refresh(); onSaved(); }}
       onClose={() => {
@@ -156,7 +167,7 @@ export default function ProductProfileSections({ productId, projectId, revision,
     {children}
     <section id="product-repositories" className="blueprint-card product-card space-y-3" aria-label="Code repositories">
       <div className="product-section-heading"><div><h2>Code repositories</h2><p className="product-muted">Identify product code and reference repositories. Choose a default when useful.</p></div>
-        <Button variant="secondary" disabled={disabled} onClick={() => openConnections()}>Add repository</Button></div>
+        <Button variant="secondary" disabled={disabled} onClick={event => openResource(event.currentTarget, 'repository')}>Add repository</Button></div>
       {repositories.length > 8 && <label className="block">Find a repository<input className="product-profile-input" value={query} onChange={event => { setQuery(event.target.value); setShowAll(false); }} placeholder="Search repositories" /></label>}
       <ul>{(showAll ? filtered : filtered.slice(0, 8)).map(resource => resourceLine(resource,
         <Button variant="secondary" disabled={disabled} onClick={() => setRepository({ ...resource })}>Edit</Button>))}</ul>
@@ -165,7 +176,8 @@ export default function ProductProfileSections({ productId, projectId, revision,
     </section>
     <section id="product-environments" className="blueprint-card product-card space-y-3" aria-label="Environments">
       <div className="product-section-heading"><div><h2>Environments</h2><p className="product-muted">Name your Dev, Test, Prod or custom environments and map them to connected accounts.</p></div>
-        <Button variant="secondary" disabled={disabled} onClick={() => setEnvironment({ id: crypto.randomUUID(), name: '', environment_class: 'development', resource_id: targets[0]?.id ?? '', deployment_target: '' })}>Add environment</Button></div>
+        <div className="flex flex-wrap gap-2"><Button variant="secondary" disabled={disabled} onClick={event => openResource(event.currentTarget, 'aws')}>Add AWS account</Button>
+        {targets.length > 0 && <Button variant="secondary" disabled={disabled} onClick={() => setEnvironment({ id: crypto.randomUUID(), name: '', environment_class: 'development', resource_id: targets[0]?.id ?? '', deployment_target: '' })}>Add environment</Button>}</div></div>
       <ul>{profile?.environments.map(env => <li key={env.id} className="product-profile-resource"><ProviderIcon provider={targets.find(target => target.id === env.resource_id)?.provider ?? ''} />
         <div className="min-w-0 flex-1"><strong>{env.name}</strong><p className="product-muted">{environmentClasses.find(([value]) => value === env.environment_class)?.[1]} · {targets.find(target => target.id === env.resource_id)?.label}</p>
           {env.deployment_target && <p className="break-words">{env.deployment_target}</p>}</div><Button variant="secondary" disabled={disabled} onClick={() => setEnvironment({ ...env })}>Edit</Button></li>)}</ul>
@@ -175,7 +187,6 @@ export default function ProductProfileSections({ productId, projectId, revision,
       <div className="product-section-heading"><div><h2>Backlog</h2><p className="product-muted">Connect a Jira Space and optional board, or another source where this product’s work is planned.</p></div>
         <div className="flex flex-wrap gap-2">
           <Button disabled={disabled} onClick={event => openConnectionSetup(event.currentTarget, 'jira')}>Connect Jira</Button>
-          <Button variant="secondary" disabled={disabled} onClick={() => openConnections()}>Add backlog</Button>
         </div></div>
       <ul>{backlog.map(resource => resourceLine(resource))}</ul>{!backlog.length && <p className="product-muted">No accessible backlog linked yet.</p>}{applicability('backlog')}
     </section>
@@ -185,6 +196,10 @@ export default function ProductProfileSections({ productId, projectId, revision,
       <p>{profile?.knowledge_count == null ? 'Open Knowledge to view the shared collection.' : `${profile.knowledge_count} shared knowledge ${profile.knowledge_count === 1 ? 'source' : 'sources'}`}</p>
       <ul>{documents.map(resource => resourceLine(resource))}</ul>{applicability('knowledge')}
     </section>
+    <details className="product-profile-more"><summary>Other tools and advanced settings</summary>
+      <p className="product-muted">Manage workflows, additional providers and connections used by individual projects.</p>
+      <Button variant="secondary" disabled={disabled} aria-expanded={connections} aria-controls="product-connection-manager" onClick={() => connections ? setConnections(false) : openConnections()}>Manage connections</Button>
+    </details>
     <Modal isOpen={!!repository} onClose={() => { if (!saving && !retryWrite) setRepository(null); }} title="Repository" size="sm">
       {repository && <form className="product-workspace space-y-4" onSubmit={event => { event.preventDefault(); void save({ repositories: { [repository.id]: { purpose: repository.purpose ?? 'product_code', label: repository.label } }, ...(repository.default ? { default_repository: repository.id } : profile?.resources.some(r => r.id === repository.id && r.default) ? { default_repository: null } : {}) }); }}>
         <label className="block">Name<input className="product-profile-input" required maxLength={200} value={repository.label} disabled={disabled} onChange={event => setRepository({ ...repository, label: event.target.value })} /></label>
@@ -200,7 +215,7 @@ export default function ProductProfileSections({ productId, projectId, revision,
         <label className="block">Name<input className="product-profile-input" value={environment.name} required maxLength={200} disabled={disabled} placeholder="e.g. Dev, Test, Prod or Preview" onChange={event => setEnvironment({ ...environment, name: event.target.value })} /></label>
         <label className="block">Type<select className="product-profile-input" value={environment.environment_class} disabled={disabled} onChange={event => setEnvironment({ ...environment, environment_class: event.target.value as ProfileEnvironment['environment_class'] })}>{environmentClasses.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
         <label className="block">Connected account or deployment application<select className="product-profile-input" value={environment.resource_id} required disabled={disabled} onChange={event => setEnvironment({ ...environment, resource_id: event.target.value })}><option value="">Select an account</option>{targets.map(target => <option key={target.id} value={target.id}>{target.label}</option>)}</select></label>
-        <button type="button" className="product-text-button" disabled={disabled} onClick={() => { setEnvironment(null); openConnections('advanced'); }}>Connect an account</button>
+        <button type="button" className="product-text-button" disabled={disabled} onClick={event => { setEnvironment(null); openResource(event.currentTarget, 'aws'); }}>Add AWS account</button>
         <label className="block">Deployment target (optional)<input className="product-profile-input" value={environment.deployment_target} maxLength={512} disabled={disabled} placeholder="e.g. application, cluster / namespace or stack" onChange={event => setEnvironment({ ...environment, deployment_target: event.target.value })} /></label>
         <div className="flex flex-wrap gap-3"><Button type="submit" disabled={disabled || !environment.resource_id}>Save environment</Button>
           {profile?.environments.some(env => env.id === environment.id) && <Button variant="secondary" disabled={disabled} onClick={() => void save({ environments: { [environment.id]: null } })}>Remove environment</Button>}</div>

@@ -11,10 +11,32 @@ repository used for epics. Named environments have a type, a connected account
 or deployment application, and an optional deployment target. Dev and Prod can
 share an account while identifying different namespaces, stacks or applications.
 
-Manage connections reuses the existing source picker. New product defaults are
-linked through the Base Project. The connection manager can also inspect another
-Project's explicit source selections. Knowledge opens the existing Product team
-collection; personal knowledge remains separate.
+Use **Add repository** to choose GitHub or ADP GitLab. GitHub lists repositories
+from an authorized organization. ADP GitLab offers existing repositories in the
+Product's managed space and **Create repository**, which opens GitLab's native
+form in another tab with that space preselected. After creating, refresh the list
+and add the repository to the Product. ADP sign-in and team membership supply
+GitLab access; no separate token is requested. Creation requires a ready space
+and a team role mapped to GitLab Developer or higher. Existing source admission
+and verification requirements still apply.
+
+Use **Add AWS account** in Environments to select an existing verified account
+or connect a new one, then name its environment. Setup returns to account
+selection. Additional environments can share the same account. Product additions
+use the Base Project automatically. **Other tools and advanced settings** retains
+the full connection manager, workflows, repository templates and explicit Project
+selections. Knowledge opens the existing Product team collection; personal
+knowledge remains separate.
+
+The GitLab creation handoff requires both the updated Gateway and the GitLab
+SSO validator installed by
+[`configure-portal-sso.py`](../../modules/source-control/gitlab/scripts/configure-portal-sso.py).
+Roll out the validator before enabling the new Gateway/frontend journey; an
+older validator rejects the signed native-form query. The validator accepts
+only `/projects/new?namespace_id=<positive integer>` under GitLab's configured
+relative root, in addition to existing home paths. Arbitrary return URLs and
+queries remain rejected. Validate the native form and Product binding on the
+target deployment after rollout; local fixtures do not establish live acceptance.
 
 ## Persistence and API
 

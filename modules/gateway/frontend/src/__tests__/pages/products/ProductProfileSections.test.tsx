@@ -6,7 +6,7 @@ import ProductProfileSections from '@/pages/products/ProductProfileSections';
 import { getSharedProductProfile, updateSharedProductProfile, type SharedProductProfile } from '@/services/products';
 
 vi.mock('@/services/products', async original => ({ ...await original<typeof import('@/services/products')>(), getSharedProductProfile: vi.fn(), updateSharedProductProfile: vi.fn() }));
-vi.mock('@/pages/products/ProductSources', () => ({ default: ({ projectId }: { projectId: string }) => <p>Connections for {projectId}</p> }));
+vi.mock('@/pages/products/ProductSources', () => ({ default: ({ projectId, intent }: { projectId: string; intent?: string }) => <p>Connections for {projectId}{intent && ` (${intent})`}</p> }));
 vi.mock('@/pages/products/ProductGitlabHome', () => ({ default: () => null }));
 const fixture: SharedProductProfile = {
   product_id: 'product', revision: 7, base_project_id: 'base', can_edit: true, not_applicable: [], knowledge_count: 2,
@@ -34,8 +34,31 @@ describe('Shared Product Profile', () => {
     expect(screen.getByText('Connection: needs verification')).toBeVisible();
     expect(screen.getByRole('link', { name: 'Open Knowledge' })).toHaveAttribute('href', '/products/product/projects/launch/knowledge');
     expect(getSharedProductProfile).toHaveBeenCalledWith('product');
+    await userEvent.click(screen.getByText('Other tools and advanced settings'));
     await userEvent.click(screen.getByRole('button', { name: 'Manage connections' }));
     expect(screen.getByText('Connections for base')).toBeVisible();
+  });
+
+  it('offers repository providers directly and adds AWS through the Base project', async () => {
+    mount(); await screen.findByText('4 of 5 sections complete');
+    expect(screen.queryByRole('button', { name: 'Add connection' })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Add repository' }));
+    const dialog = screen.getByRole('dialog', { name: 'Add repository' });
+    expect(within(dialog).getByRole('button', { name: /ADP GitLab/ })).toBeVisible();
+    await userEvent.click(within(dialog).getByRole('button', { name: /GitHub/ }));
+    expect(screen.getByText('Connections for base (github)')).toBeVisible();
+    expect(screen.queryByRole('combobox', { name: 'Project using these connections' })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Done' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Add AWS account' }));
+    expect(screen.getByRole('dialog', { name: 'Add AWS account' })).toBeVisible();
+    expect(screen.getByText('Connections for base (aws)')).toBeVisible();
+  });
+
+  it('disables additions when the shared Profile is read-only', async () => {
+    vi.mocked(getSharedProductProfile).mockResolvedValue({ ...fixture, can_edit: false });
+    mount(); await screen.findByText('4 of 5 sections complete');
+    expect(screen.getByRole('button', { name: 'Add repository' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Add AWS account' })).toBeDisabled();
   });
 
   it('saves repository purpose and default in one product-level write', async () => {
