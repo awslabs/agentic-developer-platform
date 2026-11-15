@@ -155,7 +155,7 @@ REQUIRED_EVENT_DATA: dict[str, tuple[str, ...]] = {
 #: only defensible while it is checked.
 EVENT_DATA_ENUMS: dict[str, frozenset[str]] = {
     "status": frozenset({"accepted", "queued", "running", "waiting_for_input", "cancel_requested", "completed", "failed", "cancelled"}),
-    "stage": frozenset({"evidence_inventory", "analysis", "clarification", "synthesis"}),
+    "stage": frozenset({"evidence_inventory", "analysis", "clarification", "synthesis", "implementation", "validation", "publication"}),
     "command_status": frozenset({"accepted", "consumed", "rejected", "cancelled"}),
     "handoff": frozenset({"not_started", "prepared", "sent", "confirmed", "unknown"}),
     "outcome": frozenset({"completed", "failed", "cancelled"}),

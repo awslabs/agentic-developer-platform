@@ -140,8 +140,8 @@
           "description": "Authored progress text naming evidence inspected or findings so far."
         },
         "stage": {
-          "enum": ["evidence_inventory", "analysis", "clarification", "synthesis"],
-          "description": "Investigator v1 stages from design section 3."
+          "enum": ["evidence_inventory", "analysis", "clarification", "synthesis", "implementation", "validation", "publication"],
+          "description": "Reported Task activity; semantic tool stages do not assert validation or delivery success."
         },
         "command_id": { "$ref": "common.schema.json#/$defs/command_id" },
         "command_status": { "$ref": "common.schema.json#/$defs/command_status" },

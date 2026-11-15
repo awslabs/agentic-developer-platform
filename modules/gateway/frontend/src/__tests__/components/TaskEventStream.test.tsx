@@ -14,6 +14,20 @@ beforeEach(() => {
   });
 });
 afterEach(() => vi.useRealTimers());
+it.each(['implementation', 'validation', 'publication'])('shows %s tool activity without moving board cards', stage => {
+  render(<TaskEventStream taskId="task" isOpen presentation="progress" />);
+  act(() => {
+    send({ kind: 'snapshot', status: 'running', taskBoard });
+    send({ kind: 'event', cursor: 'task:1', event: {
+      task_id: 'task', sequence: 1, type: 'progress.updated', timestamp: 'now',
+      data: { stage, message: 'An admitted tool is running.' },
+    } });
+  });
+  expect(screen.getByText(`${stage} · now`)).toBeVisible();
+  expect(screen.getByText('An admitted tool is running.')).toBeVisible();
+  expect(within(screen.getByRole('region', { name: 'Pending work items' })).getAllByRole('article')).toHaveLength(2);
+  expect(screen.getByText('0 of 2 work items done')).toBeVisible();
+});
 it('refreshes confirmed status once for a terminal snapshot even when the terminal event is also replayed', () => {
   const terminal = vi.fn();
   render(<TaskEventStream taskId="task" isOpen onTerminal={terminal} presentation="progress" />);
