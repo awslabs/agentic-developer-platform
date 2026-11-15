@@ -347,6 +347,11 @@ async def test_captured_shaped_chain_preserves_inputs_without_writes(history):
     "boundary",
     [
         "missing_original",
+        "original_change_schema",
+        "intermediate_change_schema",
+        "duplicate_unlink",
+        "enrichment_after_unlink",
+        "duplicate_create",
         "missing_intermediate",
         "missing_operation",
         "unknown_operation",
@@ -403,6 +408,34 @@ async def test_ambiguous_or_meaningful_changes_remain_stale(history, boundary):
     h = history
     if boundary == "missing_original":
         await h.db.delete(h.changes[46])
+    elif boundary in {"original_change_schema", "intermediate_change_schema"}:
+        h.changes[46 if boundary == "original_change_schema" else 52].schema_version = "future-schema"
+    elif boundary in {"duplicate_unlink", "enrichment_after_unlink", "duplicate_create"}:
+        # A second syntactically valid transition must not reuse consumed proof.
+        target = 52 if boundary == "duplicate_create" else 54
+        source = {"duplicate_unlink": 53, "enrichment_after_unlink": 52, "duplicate_create": 51}[boundary]
+        operation, change = h.operations[target], h.changes[target]
+        prior = h.operations[source]
+        operation.operation, operation.request, operation.receipt = prior.operation, deepcopy(prior.request), deepcopy(prior.receipt)
+        operation.session_id, operation.binding_id, operation.binding_generation = prior.session_id, prior.binding_id, prior.binding_generation
+        operation.expected_revision = target - 1 if boundary == "duplicate_unlink" else None
+        if "revision" in operation.request:
+            operation.request["revision"] = target - 1
+        if "expected_revision" in operation.request:
+            operation.request["expected_revision"] = target - 1
+        if "revision" in operation.receipt:
+            operation.receipt["revision"] = target
+        hashed = dict(operation.request)
+        if boundary != "enrichment_after_unlink":
+            hashed.update(product_id=PRODUCT, project_id=SIBLING, expected_revision=target - 1)
+        operation.request_hash = digest(hashed)
+        change.changed_paths, change.relationship_versions = deepcopy(h.changes[source].changed_paths), []
+        change.source_revisions = deepcopy(h.changes[source].source_revisions)
+        snapshot = deepcopy(h.changes[source].snapshot)
+        snapshot["revision"] = target
+        if "scope_snapshots" in snapshot:
+            snapshot["scope_snapshots"][PROJECT] = deepcopy(h.snapshots[target])
+        change.snapshot = snapshot
     elif boundary == "missing_intermediate":
         await h.db.delete(h.changes[52])
     elif boundary == "missing_operation":

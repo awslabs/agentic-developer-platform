@@ -148,7 +148,7 @@ def _relationship_change(operation, change, relationships):
             relationships[change.project_id] = row
         return valid
     previous = relationships.get(change.project_id)
-    return bool(previous) and (
+    valid = bool(previous) and (
         set(request) == {"expected_revision", "product_id", "project_id"}
         and request["project_id"] == change.project_id
         and bool(row.get("valid_to"))
@@ -159,6 +159,9 @@ def _relationship_change(operation, change, relationships):
         and row.get("relationship_revision") == "2"
         and row.get("supersedes_revision") == "1"
     )
+    if valid:
+        relationships.pop(change.project_id)
+    return valid
 
 
 async def _side_transition(db, configuration, version, operation, change, previous, selected, relationships, created):
@@ -225,7 +228,7 @@ async def _side_transition(db, configuration, version, operation, change, previo
     if selected is None or change.changed_paths != ["/bindings"]:
         return False
     if operation.operation == "unlinkBinding":
-        return (
+        valid = (
             sibling
             and set(request) == {"binding_id"}
             and isinstance(request["binding_id"], str)
@@ -236,6 +239,9 @@ async def _side_transition(db, configuration, version, operation, change, previo
             and (change.project_id, request["binding_id"]) in created
             and receipt == {"binding_id": request["binding_id"], "revision": change.revision}
         )
+        if valid:
+            created.pop((change.project_id, request["binding_id"]))
+        return valid
     if operation.operation != "createBinding":
         return False
     selection = request.get("selection")
@@ -254,6 +260,8 @@ async def _side_transition(db, configuration, version, operation, change, previo
     ):
         return False
     if sibling:
+        if (change.project_id, receipt["binding_id"]) in created:
+            return False
         created[(change.project_id, receipt["binding_id"])] = selection
         return True
     binding = await db.get(ProductSourceBinding, (change.tenant_id, receipt["binding_id"]), populate_existing=True)
@@ -298,13 +306,14 @@ async def unchanged_profile_inputs(db, configuration, version, current, rows, ve
         .execution_options(populate_existing=True)
     )
     expected = _selected(original.snapshot, project_id) if original is not None else None
-    if not _scoped(expected, tenant, product_id, project_id, saved):
+    if original is None or original.schema_version != "1.0" or not _scoped(expected, tenant, product_id, project_id, saved):
         return False
     expected = deepcopy(expected)
     relationships, created = {}, {}
     for number, (operation, change) in enumerate(rows, start=saved + 1):
         if (
             change.revision != number
+            or change.schema_version != "1.0"
             or change.tenant_id != tenant
             or change.product_id != product_id
             or operation.tenant_id != tenant
