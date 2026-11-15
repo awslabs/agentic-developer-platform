@@ -28,13 +28,14 @@ class SourceAssignment:
 
 
 class TaskGitHubSource(GitHubProvider):
-    def __init__(self, *, binding, token, reauthorize, client=None):
+    def __init__(self, *, binding, token, reauthorize, client=None, selected_commit=None, on_selected=None):
         self.binding = binding
         branch = binding["base_branch"]
         super().__init__(
             token=token, assignment=SourceAssignment(binding["repository"], int(binding["repository_id"]), branch, branch), client=client
         )
         self.reauthorize = reauthorize
+        self.selected_commit, self.on_selected = selected_commit, on_selected
 
     async def _call(self, method, path, **kwargs):
         if method != "GET":
@@ -52,7 +53,11 @@ class TaskGitHubSource(GitHubProvider):
             raise OperationRefusedError("Task source ref did not resolve to a commit")
         if self.binding.get("source_revision") and head != self.binding["source_revision"]:
             raise OperationRefusedError("Task source branch moved from its enrolled revision")
+        if self.selected_commit is not None and head != self.selected_commit:
+            raise OperationRefusedError("Task source branch moved from its selected commit")
         await self.reauthorize()
+        if self.on_selected is not None:
+            await self.on_selected(head)
         return {"branch_head": head, "default_branch_head": head}
 
     async def download(self):
@@ -102,7 +107,7 @@ async def authorize_source_connection(*, db, tenant, binding):
     return installation_id
 
 
-async def fetch_task_source(*, db, tenant, frozen, reauthorize, provider_client=None):
+async def fetch_task_source(*, db, tenant, frozen, reauthorize, provider_client=None, selected_commit=None, on_selected=None):
     validate_frozen_repository(frozen)
     binding = frozen["binding"]
 
@@ -115,7 +120,9 @@ async def fetch_task_source(*, db, tenant, frozen, reauthorize, provider_client=
         org_id=tenant, installation_id=installation_id, repository=binding["repository"], permissions={"contents": "read", "metadata": "read"}
     )
     await authorize()
-    async with TaskGitHubSource(binding=binding, token=token, reauthorize=authorize, client=provider_client) as provider:
+    async with TaskGitHubSource(
+        binding=binding, token=token, reauthorize=authorize, client=provider_client, selected_commit=selected_commit, on_selected=on_selected
+    ) as provider:
         result = await provider.download()
     await authorize()
     return result

@@ -116,6 +116,135 @@ async def inspect(state, **kwargs):
     )
 
 
+def source_preparation(state, *, status="pending", expired=True):
+    now = datetime.now(UTC)
+    stamp = (now + timedelta(seconds=-60 if expired else 60)).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    frozen = {"alias": "fixture", "binding": {"source_revision": "a" * 40}}
+    state.grant["repository_binding"] = frozen
+    binding = {"identity": IDENTITY, "repository_binding": frozen}
+    digest = payload_digest(binding)
+    row = {
+        "event_id": task_ops_partition(TASK),
+        "arrived_at": "SOURCE_PREPARATION#" + digest,
+        "record_type": "TASK_SOURCE_PREPARATION",
+        "schema_version": "1.0",
+        "binding": binding,
+        "request_digest": digest,
+        "owner_token": "10000000-0000-4000-8000-000000000004",
+        "operation_status": status,
+        "deadline_at": stamp,
+        "lease_expires_at": stamp,
+        "worker_authorized_until": stamp,
+        "selected_commit": "a" * 40,
+    }
+    source = {
+        "event_id": task_ops_partition(TASK),
+        "arrived_at": "SOURCE#" + digest,
+        "record_type": "TASK_SOURCE",
+        "schema_version": "1.0",
+        "binding": binding,
+        "commit": "a" * 40,
+    }
+    return row, source
+
+
+@pytest.mark.parametrize("status", ["pending", "confirmed"])
+async def test_closed_source_preparation_preserves_original_row_and_full_inventory_proof(state, status):
+    row, source = source_preparation(state, status=status)
+    state.client.put_item(TableName="requests", Item=_serialize(row))
+    if status == "confirmed":
+        state.client.put_item(TableName="requests", Item=_serialize(source))
+    before = state.client.scan(TableName="requests")["Items"]
+    result = await inspect(state)
+    assert result["allowed"] is True
+    assert state.client.scan(TableName="requests")["Items"] == before
+    assert row["operation_status"] == status
+    state.budget.settle_admission.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "active",
+        "lease_active",
+        "authorization_active",
+        "foreign_identity",
+        "foreign_binding",
+        "bad_digest",
+        "bad_key",
+        "wrong_type",
+        "wrong_schema",
+        "bad_owner",
+        "bad_time",
+        "selected_commit",
+        "unknown",
+        "unexpected_field",
+        "confirmed_missing_source",
+        "confirmed_wrong_source",
+        "pending_with_source",
+        "duplicate",
+    ],
+)
+async def test_source_preparation_cannot_bypass_native_recovery(state, fault):
+    row, source = source_preparation(state)
+    extra = []
+    if fault == "active":
+        row, source = source_preparation(state, expired=False)
+    elif fault in {"lease_active", "authorization_active"}:
+        field = "lease_expires_at" if fault == "lease_active" else "worker_authorized_until"
+        row[field] = (datetime.now(UTC) + timedelta(seconds=60)).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    elif fault == "foreign_identity":
+        row["binding"]["identity"] = {**IDENTITY, "runtime_attempt_id": "other"}
+    elif fault == "foreign_binding":
+        row["binding"]["repository_binding"] = {"alias": "other", "binding": {}}
+    elif fault == "bad_digest":
+        row["request_digest"] = "0" * 64
+    elif fault == "bad_key":
+        row["arrived_at"] = "SOURCE_PREPARATION#arbitrary"
+    elif fault == "wrong_type":
+        row["record_type"] = "OTHER"
+    elif fault == "wrong_schema":
+        row["schema_version"] = "2.0"
+    elif fault == "bad_owner":
+        row["owner_token"] = None
+    elif fault == "bad_time":
+        row["deadline_at"] = "2026-01-01T00:00:00Z"
+    elif fault == "selected_commit":
+        row["selected_commit"] = "b" * 40
+    elif fault == "unknown":
+        row["operation_status"] = "unknown"
+    elif fault == "unexpected_field":
+        row["mutable_work"] = True
+    elif fault.startswith("confirmed_"):
+        row["operation_status"] = "confirmed"
+        if fault == "confirmed_wrong_source":
+            source["commit"] = "b" * 40
+            extra.append(source)
+    elif fault == "pending_with_source":
+        extra.append(source)
+    elif fault == "duplicate":
+        extra.append({**row, "arrived_at": "SOURCE_PREPARATION#" + "0" * 64})
+    for item in [row, *extra]:
+        state.client.put_item(TableName="requests", Item=_serialize(item))
+    result = await inspect(state)
+    assert result["allowed"] is False and result["blocker"]["code"] == "task_source_preparation_unconfirmed"
+    state.budget.verify_settlement.assert_not_awaited()
+
+
+@pytest.mark.parametrize("status", ["pending", "confirmed", "failed", "unknown"])
+async def test_completion_preparation_never_authorizes_another_repair(state, status):
+    row = {
+        "event_id": task_ops_partition(TASK),
+        "arrived_at": "COMPLETION_PREPARATION#" + "a" * 64,
+        "record_type": "TASK_COMPLETION_PREPARATION",
+        "operation_status": status,
+    }
+    state.client.put_item(TableName="requests", Item=_serialize(row))
+    result = await inspect(state)
+    assert result["allowed"] is False and result["blocker"]["code"] == "task_publication_reconciliation_required"
+    state.budget.verify_settlement.assert_not_awaited()
+
+
 async def test_eligibility_requires_real_closed_inventory_and_read_only_ledger_proof(state):
     before = {table: state.client.scan(TableName=table)["Items"] for table in ("requests", "validation")}
     state.client.query = Mock(wraps=state.client.query)

@@ -25,10 +25,13 @@ from lib.task_errors import TaskRunClientError
 
 CYBER_TOOLS_ENDPOINT_ENV = "ADP_CYBER_TOOLS_ENDPOINT"
 RUN_CREDENTIAL_HEADER = "X-Adp-Run-Credential"
+PROVIDER_PROTOCOL_HEADER = "X-Adp-Task-Provider-Protocol"
+PROVIDER_PROTOCOL = "async-v1"
 _TRACEPARENT = ContextVar("adp_task_traceparent", default=None)
 _TRACE_PATTERN = r"00-(?!0{32}-)[a-f0-9]{32}-(?!0{16}-)[a-f0-9]{16}-0[01]"
 _MAX_RESPONSE_BYTES = 1024 * 1024
 _ARTIFACT_OPERATIONS = frozenset({"read", "list", "read_range", "board_read", "board_update"})
+_PENDING_OPERATIONS = frozenset({"repository-source", "repository-publication", "repository-completion", "finalize"})
 _ACTIONS = frozenset(
     {
         "bootstrap",
@@ -133,6 +136,8 @@ class TaskRunClient:
         self._deadline = 0.0
         self._stopping = False
         self.validation_stop_event = threading.Event()
+        self.provider_progress = None
+        self._repository_binding = None
 
     def _cyber_url(self) -> str:
         endpoint = self._cyber_endpoint
@@ -207,6 +212,10 @@ class TaskRunClient:
             headers["X-Amzn-Trace-Id"] = f"Root=1-{trace_id[:8]}-{trace_id[8:]};Parent={span_id};Sampled={1 if flags == '01' else 0}"
         if run_bound:
             headers[RUN_CREDENTIAL_HEADER] = self._run_credential or ""
+            if action in _PENDING_OPERATIONS:
+                # Signed negotiation lets new gateways retain the original
+                # synchronous contract for Jobs using a pre-polling image.
+                headers[PROVIDER_PROTOCOL_HEADER] = PROVIDER_PROTOCOL
         try:
             from adp_trigger.transport_identity import gateway_signing_region, worker_credentials
 
@@ -233,7 +242,8 @@ class TaskRunClient:
                 ) as response:
                     if response.status_code >= 500:
                         raise TaskRunClientUnavailable(f"task {action} outcome unavailable (HTTP {response.status_code})")
-                    if response.status_code != expected_status and not (gateway_tool and response.status_code == 202):
+                    provider_pending = response.status_code == 202 and action in _PENDING_OPERATIONS
+                    if response.status_code != expected_status and not (gateway_tool and response.status_code == 202) and not provider_pending:
                         raise TaskRunClientError("task service refused operation")
                     raw = response.raw.read(_MAX_RESPONSE_BYTES + 1, decode_content=True)
                     if len(raw) > _MAX_RESPONSE_BYTES:
@@ -241,6 +251,10 @@ class TaskRunClient:
                     value = json.loads(raw)
                     if not isinstance(value, dict):
                         raise TaskRunClientError("invalid task response")
+                    if provider_pending:
+                        self._validate_provider_pending(action, body, value)
+                    elif action in _PENDING_OPERATIONS and value.get("operation_status") == "pending":
+                        raise TaskRunClientError("Task provider pending response requires HTTP 202")
                     return value
         except TaskRunClientError:
             raise
@@ -337,10 +351,10 @@ class TaskRunClient:
         return self._post("model", body, run_bound=True)
 
     def repository_source(self, body: dict) -> dict:
-        return self._post("repository-source", body, run_bound=True)
+        return self._provider_operation("repository-source", body)
 
     def repository_publication(self, body: dict) -> dict:
-        return self._post("repository-publication", body, run_bound=True)
+        return self._provider_operation("repository-publication", body)
 
     def repository_completion(self, body: dict) -> dict:
         if self._workspace_tools is None or self._publication_tool is None:
@@ -348,7 +362,7 @@ class TaskRunClient:
         state = self._workspace_tools.workspace.state()
         if not state["clean"]:
             return {"status": "unverified"}
-        result = self._post("repository-completion", body, run_bound=True)
+        result = self._provider_operation("repository-completion", body)
         if result.get("status") == "unverified":
             return result
         if (result.get("status") != "verified" or result.get("local_head") != state["localHead"]
@@ -357,7 +371,72 @@ class TaskRunClient:
         return result
 
     def tool_authorize(self, body: dict) -> dict:
-        return self._post("tool-authorize", body, run_bound=True)
+        result = self._post("tool-authorize", body, run_bound=True)
+        if body.get("tool") == "repository.read":
+            attempt = body.get("attempt", {})
+            expected = {**attempt.get("run", {}), "runtime_attempt_id": attempt.get("runtime_attempt_id")}
+            binding = result.get("task", {}).get("repository_binding")
+            if (result.get("schema_version") != "1.0" or not isinstance(binding, dict)
+                    or any(result.get("identity", {}).get(key) != value for key, value in expected.items())
+                    or self._repository_binding is not None and self._repository_binding != binding):
+                raise TaskRunClientError("Task source authority differs")
+            self._repository_binding = copy.deepcopy(binding)
+        return result
+
+    def _validate_provider_pending(self, action, body, value):
+        fields = {"schema_version", "operation_status", "operation", "operation_id", "attempt", "repository_binding", "deadline_at", "retry_after_seconds"}
+        try:
+            deadline = datetime.fromisoformat(value["deadline_at"].replace("Z", "+00:00"))
+            attempt = value["attempt"]
+            if (set(value) != fields or value["schema_version"] != "1.0" or value["operation_status"] != "pending"
+                    or action not in _PENDING_OPERATIONS or value["operation"] != action or value["attempt"] != body.get("attempt")
+                    or not isinstance(attempt, dict) or set(attempt) != {"run", "runtime_attempt_id"}
+                    or not isinstance(attempt["run"], dict) or set(attempt["run"]) != {"task_id", "invocation_id", "generation"}
+                    or type(attempt["run"]["generation"]) is not int
+                    or not isinstance(value["operation_id"], str) or not re.fullmatch(r"[a-f0-9]{64}", value["operation_id"])
+                    or not isinstance(value["repository_binding"], dict) or not value["repository_binding"]
+                    or self._repository_binding is None or value["repository_binding"] != self._repository_binding
+                    or type(value["retry_after_seconds"]) is not int or not 1 <= value["retry_after_seconds"] <= 5
+                    or deadline.tzinfo is None or not self._clock() < deadline.timestamp() <= min(self._deadline, self._clock() + 600)
+                    or action == "finalize" and body.get("outcome") != "completed"):
+                raise ValueError
+        except (KeyError, TypeError, ValueError, AttributeError):
+            raise TaskRunClientError("Task provider pending contract differs") from None
+        return deadline.timestamp()
+
+    def _provider_check(self, action, body):
+        if self._stopping or self.validation_stop_event.is_set() or self._deadline and self._clock() >= self._deadline:
+            raise TaskRunClientError("Task provider operation stopped")
+        if self.provider_progress is not None:
+            self.provider_progress(action)
+            return
+        control = self.control({"schema_version": "1.0", "attempt": body["attempt"], "last_receipt_cursor": None})
+        if (control.get("schema_version") != "1.0" or control.get("task_id") != body["attempt"]["run"]["task_id"]
+                or control.get("attempt_valid") is not True or control.get("cancel_requested") is not False):
+            raise TaskRunClientError("Task provider operation no longer authorized")
+
+    def _provider_operation(self, action, body):
+        # Reserve the bounded operation window on its original proof. Polls use
+        # normal renewal but never extend the server's immutable deadline.
+        with self._credential_lock:
+            if self._bootstrap_body is not None and self._credential_expiry < min(self._clock() + 660, self._deadline):
+                self._bootstrap(self._bootstrap_body, renewal=True)
+        pending = None
+        while True:
+            self._provider_check(action, body)
+            if pending is not None and self._clock() >= datetime.fromisoformat(pending["deadline_at"].replace("Z", "+00:00")).timestamp():
+                raise TaskRunClientError("Task provider operation deadline elapsed")
+            result = self._post(action, body, run_bound=True)
+            if action != "finalize" or result.get("operation_status") == "pending":
+                self._provider_check(action, body)
+            if result.get("operation_status") != "pending":
+                return result
+            deadline = self._validate_provider_pending(action, body, result)
+            if pending is not None and result != pending:
+                raise TaskRunClientError("Task provider operation changed during polling")
+            pending = copy.deepcopy(result)
+            if self.validation_stop_event.wait(min(result["retry_after_seconds"], max(0, deadline - self._clock()))):
+                raise TaskRunClientError("Task provider operation stopped")
 
     def tool_operation(self, body: dict) -> dict:
         # Trusted host only. Owner tokens must not be included in child frames.
@@ -588,6 +667,8 @@ class TaskRunClient:
     def finalize(self, body: dict) -> dict:
         if not self._validation_stopped(cancel=body.get("outcome") != "completed"):
             raise TaskRunClientUnavailable("Validation termination is unconfirmed")
+        if body.get("outcome") == "completed" and self._repository_binding is not None:
+            return self._provider_operation("finalize", body)
         return self._post("finalize", body, run_bound=True)
 
     def settlement(self, body: dict) -> dict:

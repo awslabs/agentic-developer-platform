@@ -167,6 +167,41 @@ def test_unknown_artifact_operation_is_refused_before_transport(transport, opera
     assert calls == []
 
 
+@pytest.mark.parametrize("action", ["repository-source", "repository-publication", "repository-completion", "finalize"])
+@pytest.mark.parametrize("status,valid", [(202, True), (200, False), (201, True), (202, False)])
+def test_only_exact_supported_http202_is_known_pending(transport, monkeypatch, action, status, valid):
+    run = client.TaskRunClient()
+    run._run_credential = "test-run-secret"
+    run._deadline = run._clock() + 600
+    run._repository_binding = {"alias": "application", "binding": {"repository": "org/repo"}}
+    attempt = {"run": {"task_id": "task-1", "invocation_id": "invocation-1", "generation": 1}, "runtime_attempt_id": "attempt-1"}
+    body = {"schema_version": "1.0", "attempt": attempt, **({"outcome": "completed"} if action == "finalize" else {})}
+    value = {"schema_version": "1.0", "operation_status": "pending", "operation": action, "operation_id": "a" * 64,
+             "attempt": attempt, "repository_binding": run._repository_binding,
+             "deadline_at": datetime.fromtimestamp(run._clock() + 300, UTC).isoformat(), "retry_after_seconds": 2}
+    if not valid:
+        value["unexpected"] = True
+    session = client.requests.Session
+    original = session.post
+
+    def post(self, url, **kwargs):
+        response = original(self, url, **kwargs)
+        response.status_code = status
+        response.raw.read.return_value = json.dumps(value).encode()
+        return response
+
+    monkeypatch.setattr(session, "post", post)
+    if status == 202 and valid:
+        assert run._post(action, body, run_bound=True) == value
+        calls, _ = transport
+        sent = {key.lower(): value for key, value in calls[-1][1]["headers"].items()}
+        assert sent[client.PROVIDER_PROTOCOL_HEADER.lower()] == "async-v1"
+        assert client.PROVIDER_PROTOCOL_HEADER.lower() in sent["authorization"]
+    else:
+        with pytest.raises(client.TaskRunClientError):
+            run._post(action, body, run_bound=True)
+
+
 def test_model_wire_preserves_utf8_instead_of_expanding_unicode(transport):
     calls, _ = transport
     run = client.TaskRunClient()

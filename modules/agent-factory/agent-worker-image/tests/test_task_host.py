@@ -1457,6 +1457,46 @@ def test_workspace_is_bound_before_child_start_and_removed_on_startup_failure(tm
     if source_refused:
         client.bind_workspace.assert_not_called()
 
+
+@pytest.mark.parametrize("stop", ["cancel_before", "cancel_during", "deadline"])
+def test_source_preparation_reports_native_progress_and_stops_before_child(tmp_path, monkeypatch, assignment_and_bootstrap, stop):
+    from unittest.mock import Mock
+
+    assignment, envelope, bootstrap = assignment_and_bootstrap
+    bootstrap["model_binding"]["transport"] = "openai_responses"
+    bootstrap["harness"] = {"tools": [{"permission": "repository.read"}]}
+    if stop == "deadline":
+        bootstrap["limits"]["deadline_at"] = (datetime.now(UTC) - timedelta(seconds=1)).isoformat()
+    monkeypatch.setattr("lib.task_host.validate_bootstrap", lambda value, assignment: value)
+    events = []
+    client = FakeClient(bootstrap, events, cancel=stop == "cancel_before")
+    client.bind_workspace = Mock()
+    reports = []
+    report = client.report
+    client.report = lambda body: (reports.append(body), report(body))[1]
+
+    def provision(current_client, **kwargs):
+        assert stop == "cancel_during"
+        for _ in range(5):
+            current_client.provider_progress("repository-source")
+        assert len(reports) == 1  # Five quick polls do not flood Task events.
+        current_client.cancel = True
+        current_client.provider_progress("repository-source")
+        pytest.fail("Cancellation must stop preparation")
+
+    monkeypatch.setattr("lib.codex_source.provision_workspace", provision)
+    child = Mock(side_effect=AssertionError("developer process must not start"))
+    monkeypatch.setattr("lib.task_host.subprocess.Popen", child)
+    host = TaskHost(client=client, work_root=tmp_path / "work", command_resolver=lambda _: ["fixture-child"])
+    assert host.run(assignment, envelope, heartbeat=FakeHeartbeat(events), acknowledge=lambda: events.append("ack")) == TASK_EXIT_FAILED
+    child.assert_not_called()
+    client.bind_workspace.assert_not_called()
+    assert client.finalize_body["outcome"] == ("failed" if stop == "deadline" else "cancelled")
+    assert client.finalize_body["error"]["code"] == ("deadline_exceeded" if stop == "deadline" else "cancelled_by_client")
+    if reports:
+        assert reports[0]["event_type"] == "progress.updated"
+        assert reports[0]["data"]["stage"] == "evidence_inventory"
+
 @pytest.mark.parametrize(
     "status,handoff,usage,code,expected",
     [

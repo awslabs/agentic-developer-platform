@@ -153,6 +153,48 @@ async def eligible(state):
 
 
 @pytest.mark.asyncio
+async def test_expired_source_preparation_is_sealed_in_read_closure_and_never_rewritten(recovery):
+    state = recovery
+    frozen = {"alias": "fixture", "binding": {"source_revision": "a" * 40}}
+    state.grant["repository_binding"] = frozen
+    state.client.put_item(TableName="authority", Item=_serialize_authority(state.grant))
+    identity = {key: state.task[key] for key in ("task_id", "invocation_id", "generation", "runtime_attempt_id")} | state.task["scope"]
+    binding = {"identity": identity, "repository_binding": frozen}
+    row = {
+        "event_id": task_ops_partition(TASK),
+        "arrived_at": "SOURCE_PREPARATION#" + payload_digest(binding),
+        "record_type": "TASK_SOURCE_PREPARATION",
+        "schema_version": "1.0",
+        "binding": binding,
+        "request_digest": payload_digest(binding),
+        "owner_token": "10000000-0000-4000-8000-000000000004",
+        "operation_status": "pending",
+        "deadline_at": "2026-01-01T00:00:00.000000Z",
+        "lease_expires_at": "2026-01-01T00:00:00.000000Z",
+        "worker_authorized_until": "2026-01-01T00:00:00.000000Z",
+    }
+    state.client.put_item(TableName="requests", Item=_serialize(row))
+    preview = await reconcile_board_read(**state.args)
+    assert preview["plan"]["basis"]["source_preparations"] == [row]
+    await reconcile_board_read(**state.args, apply=True, expected_snapshot=preview["snapshot"])
+    assert state.repo._get(row["event_id"], row["arrived_at"]) == row
+    assert (await eligible(state))["allowed"] is True
+    changed = {**row, "owner_token": "10000000-0000-4000-8000-000000000005"}
+    state.client.put_item(TableName="requests", Item=_serialize(changed))
+    assert (await eligible(state))["allowed"] is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("key", ["SOURCE_PREPARATION#unbound", "COMPLETION_PREPARATION#unbound"])
+async def test_unknown_preparation_cannot_be_hidden_by_board_read_exception(recovery, key):
+    state = recovery
+    state.client.put_item(TableName="requests", Item=_serialize({"event_id": task_ops_partition(TASK), "arrived_at": key}))
+    with pytest.raises((KeyError, ValueError)):
+        await reconcile_board_read(**state.args)
+    state.evidence.read.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_audited_read_closure_keeps_unknown_receipt_and_preserves_model_and_task(recovery):
     state = recovery
     before = {table: state.client.scan(TableName=table)["Items"] for table in ("requests", "authority", "validation")}

@@ -7,8 +7,11 @@ new-Task admission path remains responsible for current enrollment and budget.
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import replace
+from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
+from uuid import UUID
 
 from botocore.exceptions import BotoCoreError, ClientError
 from redis.exceptions import RedisError
@@ -22,6 +25,93 @@ from src.tasks.store import TaskStoreError, _deserialize, _serialize
 
 def blocked(code, message):
     return {"allowed": False, "blocker": {"code": code, "message": message}}
+
+
+def stopped_source_preparations(task, grant, operations, *, now=None):
+    """Classify exact source coordination rows without inventing a closure.
+
+    Confirmed preparation requires the atomically committed source receipt.
+    Pending preparation stays pending; only after every native time fence has
+    elapsed may a conclusively stopped Task proceed to the other recovery checks.
+    This does not assert that a provider fetch or temporary S3 write never ran.
+    """
+    rows = [
+        row for row in operations if row.get("arrived_at", "").startswith("SOURCE_PREPARATION") or row.get("record_type") == "TASK_SOURCE_PREPARATION"
+    ]
+    if not rows:
+        return []
+    if len(rows) != 1:
+        raise ValueError("Source preparation inventory is not singular")
+    scope = task["scope"]
+    identity = {key: task[key] for key in ("task_id", "invocation_id", "generation", "runtime_attempt_id")} | scope
+    frozen = grant.get("repository_binding")
+    if not isinstance(frozen, dict) or set(frozen) != {"alias", "binding"} or not isinstance(frozen["binding"], dict):
+        raise ValueError("Source preparation repository authority is unavailable")
+    binding = {"identity": identity, "repository_binding": frozen}
+    digest = payload_digest(binding)
+    partition = task_ops_partition(task["task_id"])
+    row = rows[0]
+    required = {
+        "event_id",
+        "arrived_at",
+        "record_type",
+        "schema_version",
+        "binding",
+        "request_digest",
+        "owner_token",
+        "operation_status",
+        "deadline_at",
+        "lease_expires_at",
+        "worker_authorized_until",
+    }
+    if (
+        set(row) - {"selected_commit"} != required
+        or row["event_id"] != partition
+        or row["arrived_at"] != "SOURCE_PREPARATION#" + digest
+        or row["record_type"] != "TASK_SOURCE_PREPARATION"
+        or row["schema_version"] != "1.0"
+        or row["binding"] != binding
+        or row["request_digest"] != digest
+    ):
+        raise ValueError("Source preparation identity or schema differs")
+    if not isinstance(row["owner_token"], str):
+        raise ValueError("Source preparation owner is invalid")
+    owner = UUID(row["owner_token"])
+    if owner.version != 4 or str(owner) != row["owner_token"]:
+        raise ValueError("Source preparation owner is invalid")
+    times = {}
+    for field in ("deadline_at", "lease_expires_at", "worker_authorized_until"):
+        value = row[field]
+        if not isinstance(value, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z", value):
+            raise ValueError("Source preparation time fence is invalid")
+        times[field] = datetime.strptime(value, "%Y-%m-%dT%H:%M:%S.%fZ").replace(tzinfo=UTC)
+    if any(times[field] > times["deadline_at"] for field in ("lease_expires_at", "worker_authorized_until")):
+        raise ValueError("Source preparation time fence exceeds its deadline")
+    selected = row.get("selected_commit")
+    pinned = frozen["binding"].get("source_revision")
+    if selected is not None and (
+        not isinstance(selected, str) or not re.fullmatch(r"[a-f0-9]{40}", selected) or pinned is not None and selected != pinned
+    ):
+        raise ValueError("Source preparation selected commit differs")
+    sources = [item for item in operations if item.get("arrived_at", "").startswith("SOURCE#")]
+    if row["operation_status"] == "confirmed":
+        if (
+            len(sources) != 1
+            or selected is None
+            or sources[0].get("event_id") != partition
+            or sources[0].get("arrived_at") != "SOURCE#" + digest
+            or sources[0].get("record_type") != "TASK_SOURCE"
+            or sources[0].get("schema_version") != "1.0"
+            or sources[0].get("binding") != binding
+            or sources[0].get("commit") != selected
+        ):
+            raise ValueError("Confirmed source preparation lacks its exact source receipt")
+    elif row["operation_status"] == "pending":
+        if sources or max(times.values()) > (now or datetime.now(UTC)):
+            raise ValueError("Source preparation is active or its outcome is inconsistent")
+    else:
+        raise ValueError("Source preparation outcome is unconfirmed")
+    return rows
 
 
 def _inventory(repository, *, table, partition, prefix=None):
@@ -80,6 +170,21 @@ def _read(repository, task_id, tenant, principal, validation_table):
     ):
         return blocked("task_capacity_release_unconfirmed", "The exact Task attempt has not confirmed execution-capacity release.")
     operations = _inventory(repository, table=repository.table_name, partition=task_ops_partition(task_id))
+    # Completion observation can only follow publication. Even a failed or
+    # expired observer cannot authorize a second repair of that publication.
+    if any(
+        row.get("arrived_at", "").startswith(("COMPLETION_PREPARATION", "COMPLETION#")) or row.get("record_type") == "TASK_COMPLETION_PREPARATION"
+        for row in operations
+    ):
+        return blocked(
+            "task_publication_reconciliation_required", "Completion or its preparation exists; reconcile the publication before another repair."
+        )
+    try:
+        stopped_source_preparations(task, grant, operations)
+    except (KeyError, ValueError, TypeError, AttributeError):
+        return blocked(
+            "task_source_preparation_unconfirmed", "The exact repository-source preparation is active, malformed, or lacks its native source receipt."
+        )
     model_rows = []
     unresolved_reads = []
     for row in operations:
