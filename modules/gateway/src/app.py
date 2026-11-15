@@ -163,6 +163,8 @@ UNIT_MODULES = [
     "src.pool.routes",
     "src.products.routes",
     "src.products.shared_profile_routes",
+    # #10058: read-only Product AWS environments, each with a named availability reason.
+    "src.products.aws_environment_routes",
     "src.gitlab.home_routes",
     "src.gitlab.repository_routes",
     "src.gitlab.automation_routes",
