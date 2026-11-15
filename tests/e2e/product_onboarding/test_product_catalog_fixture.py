@@ -129,6 +129,25 @@ def test_owned_catalog_manifest_retries_and_cleanup_require_both_receipts(tmp_pa
         record_membership_cleanup(state, {"Commerce": expected["Commerce"]})
 
 
+def test_separate_products_in_one_run_have_disjoint_keys_and_legacy_retries_keep_keys():
+    binding = {"run_id": "two-pass-run", "source_revision": "a" * 40,
+               "tenant_id": "tenant", "actor_id": "actor"}
+    plan = pinned_membership_scenario("a" * 40, "b" * 40, binding["run_id"], "2026-11-15T00:00:00Z")
+    first_product = {"product_id": "first", "project_id": "first-project", "product_name": "Same name"}
+    second_product = {"product_id": "second", "project_id": "second-project", "product_name": "Same name"}
+    first, second = LocalState(binding), LocalState(binding)
+    one = begin_membership_fixture(first, plan, first_product)
+    two = begin_membership_fixture(second, plan, second_product)
+    keys = lambda document: {key for entry in document["portfolios"] for key in entry["keys"].values()}
+    assert keys(one).isdisjoint(keys(two))
+    assert begin_membership_fixture(second, plan, second_product) == two
+    # Recovery must never replace an already-dispatched legacy key.
+    first.document["catalog"]["portfolios"][0]["keys"]["membership"] = "original-legacy-key"
+    restored = begin_membership_fixture(first, plan, first_product)
+    assert restored["portfolios"][0]["keys"]["membership"] == "original-legacy-key"
+    assert first.saved == 1
+
+
 def test_browser_state_refuses_release_with_unfinished_catalog_cleanup():
     state = object.__new__(BrowserRunState)
     state.document = {"cases": {}, "catalog": {"cleanup_pending": True}}
