@@ -17,6 +17,11 @@ python-ulid>=2.0.0,<5.0.0
 neo4j>=5.15,<6.0
 mcp>=1.28.0,<2.0.0
 
+# Product diff impact imports these grammars when the Door application starts.
+tree-sitter==0.25.2
+tree-sitter-python==0.25.0
+tree-sitter-typescript==0.23.2
+
 # OpenTelemetry — Door query tracing (Issue #1754)
 opentelemetry-api>=1.20.0,<2.0.0
 opentelemetry-sdk>=1.20.0,<2.0.0

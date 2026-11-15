@@ -12,6 +12,8 @@ on:
       - 'modules/agent-context/manifests/**'
       - 'modules/agent-context/scripts/**'
       - 'modules/agent-context/images/ingestion/**'
+      - 'modules/agent-context/images/context-mcp/**'
+      - 'modules/gateway/security/stdlib/**'
       - 'modules/agent-context/door/**'
       - 'modules/agent-context/agent_context/**'
       - 'modules/agent-context/pipeline/**'
@@ -39,6 +41,8 @@ on:
       - 'modules/agent-context/manifests/**'
       - 'modules/agent-context/scripts/**'
       - 'modules/agent-context/images/ingestion/**'
+      - 'modules/agent-context/images/context-mcp/**'
+      - 'modules/gateway/security/stdlib/**'
       - 'modules/agent-context/door/**'
       - 'modules/agent-context/agent_context/**'
       - 'modules/agent-context/pipeline/**'
@@ -61,6 +65,32 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  door-image:
+    name: Door production dependencies
+    runs-on: arc-runner-org
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13.16'
+
+      - name: Exercise Door with only production dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          runtime_dir=$(mktemp -d)
+          trap 'rm -rf "$runtime_dir"' EXIT
+          cp modules/agent-context/images/context-mcp/{requirements.txt,smoke.py} "$runtime_dir/"
+          cp -R modules/agent-context/{door,personal_context} "$runtime_dir/"
+          python -m venv "$runtime_dir/venv"
+          "$runtime_dir/venv/bin/pip" install -r "$runtime_dir/requirements.txt"
+          "$runtime_dir/venv/bin/pip" install --no-deps libs/python/adp-common
+          "$runtime_dir/venv/bin/python" -I "$runtime_dir/smoke.py"
+
   lint:
     name: Lint
     runs-on: arc-runner-org
