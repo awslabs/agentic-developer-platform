@@ -545,7 +545,14 @@ def main():
         try:
             provider = build_provider(os.environ, CLOUDFRONT_URL.rstrip("/"), request, control, recovery_run_id=run_id,
                                       scope_editor_enabled=os.environ.get("PRODUCT_B03_MODE") == "true")
-            receipt = provider.recover()
+            if provider.state.namespace in {"pass-1-issue-8273", "pass-2-issue-8273"}:
+                import boto3
+                from tests.e2e.new_ui.product_fixture_bootstrap import read_configuration
+                from tests.e2e.product_onboarding.product_catalog_suite import CatalogSuite
+                configuration = read_configuration(boto3.Session(region_name=os.environ["AWS_REGION"]).client("secretsmanager"), "dev")
+                receipt = CatalogSuite(provider, dict(os.environ), configuration).cleanup()
+            else:
+                receipt = provider.recover()
             path = Path("test-results").resolve()
             path.mkdir(parents=True, exist_ok=True, mode=0o700)
             private_json(path / ("product-recovery-" + run_id + ".json"), receipt)
