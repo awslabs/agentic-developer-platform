@@ -28,9 +28,9 @@ def _same_attempt(row, identity):
 def latest_validation_results(repository, *, identity, entries):
     """Select from already verified (journal row, result, artifact) entries.
 
-All receipts must first pass the ordinary identity, outcome and artifact gates,
-including earlier failures. This read-only selection changes no journal data.
-"""
+    All receipts must first pass the ordinary identity, outcome and artifact gates,
+    including earlier failures. This read-only selection changes no journal data.
+    """
     if not entries:
         return []
     try:
