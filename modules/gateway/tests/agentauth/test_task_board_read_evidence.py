@@ -9,6 +9,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from src.agentauth import task_board_read_evidence as module
 from src.agentauth.task_board_read_evidence import HistoricalBoardReadEvidence, _events, image_sources
 
 ACCOUNT = "123456789012"
@@ -144,3 +145,91 @@ def test_repeated_or_cyclic_event_token_is_incomplete_not_success(tokens):
     logs = SimpleNamespace(filter_log_events=Mock(side_effect=[{"events": [], "nextToken": token} for token in tokens]))
     with pytest.raises(ValueError, match="did not progress"):
         _events(logs, "fixture", start=1, end=2, needle="fixture")
+
+
+def log_event(identifier, message="fixture"):
+    return {"eventId": identifier, "message": message, "logStreamName": "stream", "timestamp": 1, "ingestionTime": 2}
+
+
+def test_complete_large_request_inventory_uses_native_pages_without_more_calls():
+    # A noisy but exact request exceeds the former 40 * 100 event ceiling.
+    # Model the API honoring a requested limit while also returning fewer than
+    # that limit because of its independent page-byte boundary.
+    expected = [log_event(f"{i:05d}") for i in range(4274)]
+
+    def page(**kwargs):
+        assert {key: value for key, value in kwargs.items() if key not in {"limit", "nextToken"}} == {
+            "logGroupName": "fixture",
+            "startTime": 1,
+            "endTime": 2,
+            "filterPattern": '"request"',
+        }
+        offset = int(kwargs.get("nextToken", "0"))
+        rows = expected[offset : offset + min(kwargs["limit"], 850)]
+        return {"events": rows, **({"nextToken": str(offset + len(rows))} if rows else {})}
+
+    logs = SimpleNamespace(filter_log_events=Mock(side_effect=page))
+    assert _events(logs, "fixture", start=1, end=2, needle="request") == expected
+    assert logs.filter_log_events.call_count == 7
+
+
+def test_empty_and_partial_pages_continue_until_token_is_absent_and_deduplicate():
+    first, last = log_event("1"), log_event("2")
+    pages = [
+        {"events": [], "nextToken": "first"},
+        {"events": [last], "nextToken": "second"},
+        {"events": [], "nextToken": "third"},
+        {"events": [dict(last), first], "nextToken": "fourth"},
+        {"events": []},
+    ]
+    logs = SimpleNamespace(filter_log_events=Mock(side_effect=pages))
+    assert _events(logs, "fixture", start=1, end=2, needle="fixture") == [first, last]
+    assert [call.kwargs.get("nextToken") for call in logs.filter_log_events.call_args_list] == [None, "first", "second", "third", "fourth"]
+
+
+@pytest.mark.parametrize("complete", [False, True])
+def test_call_bound_never_returns_a_partial_inventory(complete):
+    pages = [{"events": [log_event(str(index))], "nextToken": str(index)} for index in range(40)]
+    if complete:
+        pages[-1].pop("nextToken")
+    logs = SimpleNamespace(filter_log_events=Mock(side_effect=pages))
+    if complete:
+        assert len(_events(logs, "fixture", start=1, end=2, needle="fixture")) == 40
+    else:
+        with pytest.raises(ValueError, match="inventory is incomplete"):
+            _events(logs, "fixture", start=1, end=2, needle="fixture")
+    assert logs.filter_log_events.call_count == 40
+
+
+@pytest.mark.parametrize("field", ["message", "logStreamName", "timestamp", "ingestionTime"])
+def test_duplicate_event_id_cannot_replace_different_historical_contents(field):
+    original = log_event("1")
+    replacement = {**original, field: "different"}
+    logs = SimpleNamespace(filter_log_events=Mock(side_effect=[{"events": [original], "nextToken": "second"}, {"events": [replacement]}]))
+    with pytest.raises(ValueError, match="duplicate event contents differ"):
+        _events(logs, "fixture", start=1, end=2, needle="fixture")
+
+
+@pytest.mark.parametrize("overflow", [False, True])
+def test_retained_event_count_bound_is_independent_of_native_page_size(overflow):
+    first_page = [log_event(str(index)) for index in range(10000)]
+    second_page = [log_event("10000")] if overflow else [dict(first_page[-1])]
+    logs = SimpleNamespace(filter_log_events=Mock(side_effect=[{"events": first_page, "nextToken": "second"}, {"events": second_page}]))
+    if overflow:
+        with pytest.raises(ValueError, match="event count exceeds bound"):
+            _events(logs, "fixture", start=1, end=2, needle="fixture")
+    else:
+        assert len(_events(logs, "fixture", start=1, end=2, needle="fixture")) == 10000
+
+
+@pytest.mark.parametrize("overflow", [False, True])
+def test_retained_bytes_are_bounded_in_utf8_without_charging_identical_duplicates(monkeypatch, overflow):
+    event = log_event("1", "Unicode: \N{GREEK SMALL LETTER PI}")
+    encoded_bytes = len(json.dumps(event, ensure_ascii=False, separators=(",", ":")).encode())
+    monkeypatch.setattr(module, "_MAX_EVENT_BYTES", encoded_bytes - int(overflow))
+    logs = SimpleNamespace(filter_log_events=Mock(side_effect=[{"events": [event], "nextToken": "second"}, {"events": [dict(event)]}]))
+    if overflow:
+        with pytest.raises(ValueError, match="event bytes exceed bound"):
+            _events(logs, "fixture", start=1, end=2, needle="fixture")
+    else:
+        assert _events(logs, "fixture", start=1, end=2, needle="fixture") == [event]

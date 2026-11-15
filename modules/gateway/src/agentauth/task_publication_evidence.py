@@ -20,6 +20,20 @@ from src.agentauth.task_repository_scope import selected
 from src.tasks.records import payload_digest
 
 
+def _operation_trace_warning(value, operation_key):
+    # The text filter also matches the named asyncio task emitted by the
+    # structured logger. Recognize only this observed OpenTelemetry warning,
+    # with no operation/exception fields or unknown extras. Its enclosing
+    # request, pod and immutable image are verified before classification.
+    return (
+        set(value) == {"level", "message", "module", "request_id", "taskName", "timestamp"}
+        and value["module"] == "opentelemetry.trace.span"
+        and value["level"] == "WARNING"
+        and value["message"] == "Invalid key/value pair (xrsr, None) found."
+        and value["taskName"] == "task-provider:" + operation_key
+    )
+
+
 class HistoricalPublicationEvidence:
     def __init__(
         self, *, aws, artifacts, account, region, log_group, gateway_request_id, worker_namespace, gateway_namespace, worker_image, gateway_image
@@ -90,7 +104,7 @@ class HistoricalPublicationEvidence:
             correlated |= basis["identity"]["task_id"] in value.get("message", "") or basis["identity"]["invocation_id"] in value.get("message", "")
         if not correlated:
             raise ValueError("Historical worker Task correlation is absent")
-        boundaries, pods, callbacks = {}, set(), []
+        boundaries, pods, callbacks, expected_operations = {}, set(), [], []
         for event in request:
             value, pod = _envelope(event)
             if (
@@ -109,7 +123,13 @@ class HistoricalPublicationEvidence:
                 boundaries[kind] = (event, value)
             if value.get("operation_key") == operation_key:
                 callbacks.append((event, value))
-        if len(pods) != 1 or set(boundaries) != {"request_start", "request_end"} or len(callbacks) != 1 or operations != [callbacks[0][0]]:
+                expected_operations.append(event)
+            elif _operation_trace_warning(value, operation_key):
+                expected_operations.append(event)
+        # Retain and compare the full raw inventory, including every classified
+        # warning. Unknown matches, missing records and changed duplicate bytes
+        # cannot be discarded to manufacture a unique stopped callback.
+        if len(pods) != 1 or set(boundaries) != {"request_start", "request_end"} or len(callbacks) != 1 or operations != expected_operations:
             raise ValueError("Complete exact serial publisher callback correlation is required")
         first, last = boundaries["request_start"], boundaries["request_end"]
         callback, stopped = callbacks[0]

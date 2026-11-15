@@ -191,3 +191,109 @@ async def test_historical_uncertainty_is_ineligible(historical, fault):
         h.artifacts.read_artifact.return_value = raw
     with pytest.raises(ValueError):
         await h.evidence.read(h.basis)
+
+
+def trace_warning(h, identifier="4"):
+    warning = h.event(
+        identifier,
+        {
+            "timestamp": "2026-01-01T10:00:06Z",
+            "level": "WARNING",
+            "message": "Invalid key/value pair (xrsr, None) found.",
+            "module": "opentelemetry.trace.span",
+            "request_id": h.request_id,
+            "taskName": "task-provider:" + h.operation,
+        },
+        h.gateway_pod,
+    )
+    h.rows[h.request_id].append(warning)
+    h.rows[h.operation].append(warning)
+    return warning
+
+
+@pytest.mark.asyncio
+async def test_known_trace_warnings_remain_in_complete_raw_inventories(historical):
+    h = historical
+    trace_warning(h)
+    trace_warning(h, "5")
+    proof = await h.evidence.read(h.basis)
+    validate_proof(proof, h.basis)
+    assert proof["publisher"]["callback_event_id"] == "3"
+    for kind, query in (("gateway", h.request_id), ("operation", h.operation)):
+        raw_inventory = [
+            {"id": e["eventId"], "stream": e["logStreamName"], "sha256": hashlib.sha256(e["message"].encode()).hexdigest()} for e in h.rows[query]
+        ]
+        assert proof["request_evidence"][kind] == {"count": len(raw_inventory), "sha256": module.payload_digest(raw_inventory)}
+    assert proof["request_evidence"]["operation"]["count"] == 3
+    assert proof["provider_http_status"] is None and proof["no_effect_proven"] is False and proof["replay_permitted"] is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "unknown_message",
+        "wrong_module",
+        "wrong_level",
+        "wrong_task_name",
+        "extra_key",
+        "missing_key",
+        "conflicting_operation",
+        "duplicate_callback",
+        "exception_field",
+        "wrong_request",
+        "wrong_pod",
+        "wrong_image",
+        "wrong_container",
+        "wrong_namespace",
+        "raw_log_differs",
+        "not_in_request",
+        "absent_from_operation",
+        "operation_bytes_differ",
+        "callback_absent_from_operation",
+    ],
+)
+async def test_warning_classification_never_discards_unknown_or_inconsistent_operation_evidence(historical, fault):
+    h = historical
+    warning = trace_warning(h)
+    value_changes = {
+        "unknown_message": {"message": "Some other warning"},
+        "wrong_module": {"module": "unreviewed.logger"},
+        "wrong_level": {"level": "ERROR"},
+        "wrong_task_name": {"taskName": "task-provider:other"},
+        "extra_key": {"unexpected": "data"},
+        "conflicting_operation": {"operation_key": "publication:" + "0" * 64},
+        "duplicate_callback": {"operation_key": h.operation},
+        "exception_field": {"exception_type": "OperationRefusedError"},
+        "wrong_request": {"request_id": "other-request"},
+    }
+    pod_changes = {
+        "wrong_pod": {"pod_id": "other-pod"},
+        "wrong_image": {"container_hash": "other-image"},
+        "wrong_container": {"container_name": "other-container"},
+        "wrong_namespace": {"namespace_name": "other-namespace"},
+    }
+    if fault in value_changes:
+        change_event(warning, value=value_changes[fault])
+    elif fault in pod_changes:
+        change_event(warning, pod=pod_changes[fault])
+    elif fault == "missing_key":
+        envelope = json.loads(warning["message"])
+        value = json.loads(envelope["log"])
+        value.pop("timestamp")
+        envelope.update(log=json.dumps(value), log_processed=value)
+        warning["message"] = json.dumps(envelope)
+    elif fault == "raw_log_differs":
+        change_event(warning, value={"level": "ERROR"}, inconsistent=True)
+    elif fault == "not_in_request":
+        h.rows[h.request_id].remove(warning)
+    elif fault == "absent_from_operation":
+        h.rows[h.operation].remove(warning)
+    elif fault == "operation_bytes_differ":
+        changed = copy.deepcopy(warning)
+        changed["ingestionTime"] = 1234
+        h.rows[h.operation][-1] = changed
+    elif fault == "callback_absent_from_operation":
+        h.rows[h.operation].remove(h.callback)
+    with pytest.raises(ValueError):
+        await h.evidence.read(h.basis)

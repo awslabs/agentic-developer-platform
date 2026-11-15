@@ -24,6 +24,9 @@ from src.agentauth.task_board_read_recovery import CONTRACT, SOURCE_HASHES
 from src.tasks.records import payload_digest
 
 _MAX_LAYER_BYTES = 512 * 1024 * 1024
+_MAX_EVENT_PAGES = 40
+_MAX_EVENTS = 10000
+_MAX_EVENT_BYTES = 16 * 1024 * 1024
 
 
 def image_sources(ecr, *, image, account, region, expected):
@@ -105,12 +108,25 @@ def image_sources(ecr, *, image, account, region, expected):
 
 def _events(logs, group, *, start, end, needle):
     events, token, seen = {}, None, set()
-    for _ in range(40):
-        args = {"logGroupName": group, "startTime": start, "endTime": end, "filterPattern": '"' + needle + '"', "limit": 100}
+    retained_bytes = 0
+    for _ in range(_MAX_EVENT_PAGES):
+        # FilterLogEvents may return partial or empty pages with a nextToken.
+        # Use its native page size; the small response limit formerly exhausted
+        # the call bound on a complete, otherwise bounded request inventory.
+        args = {"logGroupName": group, "startTime": start, "endTime": end, "filterPattern": '"' + needle + '"', "limit": 10000}
         if token:
             args["nextToken"] = token
         page = logs.filter_log_events(**args)
         for event in page.get("events", []):
+            if event["eventId"] in events:
+                if events[event["eventId"]] != event:
+                    raise ValueError("Historical duplicate event contents differ")
+                continue
+            if len(events) >= _MAX_EVENTS:
+                raise ValueError("Historical event count exceeds bound")
+            retained_bytes += len(json.dumps(event, ensure_ascii=False, separators=(",", ":")).encode())
+            if retained_bytes > _MAX_EVENT_BYTES:
+                raise ValueError("Historical event bytes exceed bound")
             events[event["eventId"]] = event
         following = page.get("nextToken")
         if not following:
