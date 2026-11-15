@@ -5,7 +5,7 @@ import { MemoryRouter } from 'react-router-dom';
 import Knowledge from '@/pages/Knowledge';
 import {
   getProductContextConfiguration, setProductContextConfiguration, listProductKnowledgeSources, listAssets,
-  listProductGuides,
+  listProductGuides, getProductMap,
   type ProductContextConfigurationView,
 } from '@/services/knowledge';
 import { getContextStorage } from '@/services/contextStorage';
@@ -15,7 +15,7 @@ vi.mock('@/contexts/ToastContext', () => ({ useToast: () => ({ success: vi.fn(),
 vi.mock('@/services/knowledge', () => ({
   getProductContextConfiguration: vi.fn(), setProductContextConfiguration: vi.fn(),
   listProductKnowledgeSources: vi.fn(), listAssets: vi.fn(),
-  listProductGuides: vi.fn(),
+  listProductGuides: vi.fn(), getProductMap: vi.fn(),
 }));
 vi.mock('@/services/contextStorage', () => ({ getContextStorage: vi.fn() }));
 
@@ -43,6 +43,9 @@ describe('Product Context Setup (AC-04 / SCN-04)', () => {
   beforeEach(() => {
     vi.resetAllMocks();
     vi.mocked(listProductGuides).mockResolvedValue({ guides: [] });
+    vi.mocked(getProductMap).mockImplementation(async productId => ({ schema_version: 1, product_id: productId,
+      groups: [], components: [], edges: [], coverage: { status: 'partial', omissions: ['no_current_publications'],
+        analyzed_revisions: [], source_count: 0, max_nodes: 200, truncated: false } }));
     vi.mocked(getProductContextConfiguration).mockImplementation(async productId => configuration(productId));
     vi.mocked(listProductKnowledgeSources).mockImplementation(async productId => ({ product_id: productId, items: [{
       binding_id: '11111111-1111-1111-1111-111111111111', name: 'Delivery repository',

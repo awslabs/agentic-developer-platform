@@ -26,6 +26,14 @@ def requested_product(operation: str, arguments: dict) -> str | None:
     if operation in {"explain", "trace"}:
         return product_id
     if operation == "understand":
+        if arguments.get("view") == "map":
+            if (
+                set(arguments) - {"product_id", "view", "max_nodes"}
+                or type(arguments.get("max_nodes", 200)) is not int
+                or not 1 <= arguments.get("max_nodes", 200) <= 200
+            ):
+                raise HTTPException(422, "Invalid Product map request")
+            return product_id
         asset_id = arguments.get("asset_id")
         target = arguments.get("target")
         if (

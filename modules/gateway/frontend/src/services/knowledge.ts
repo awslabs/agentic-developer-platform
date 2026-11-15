@@ -20,6 +20,28 @@ import type {
   BulkCommitResponse,
 } from '@/types';
 
+export interface ProductMap {
+  schema_version: number;
+  product_id: string;
+  groups: Array<{ id: string; source_id: string; name: string; analyzed_revision: string; publication_id: string }>;
+  components: Array<{ id: string; group_id: string; source_id: string; record_id: string; type: string;
+    name: string; file: string; line?: number; responsibility: string; analyzed_revision: string;
+    origin: string; coverage: Record<string, unknown>; evidence_refs: Array<{
+      version_id: string; start: number; end: number; object_key: string }> }>;
+  edges: Array<{ id: string; from_id: string; to_id: string; relation_type: string; source_id: string }>;
+  coverage: { status: string; omissions: string[]; analyzed_revisions: string[]; source_count: number;
+    max_nodes: number; truncated: boolean };
+}
+
+export async function getProductMap(productId: string, signal?: AbortSignal): Promise<ProductMap> {
+  const result = await apiClient.get<ProductMap>(`/agent-context/products/${encodeURIComponent(productId)}/map`, signal);
+  if (result?.product_id !== productId || result.schema_version !== 1 || !Array.isArray(result.groups)
+      || !Array.isArray(result.components) || !Array.isArray(result.edges) || !result.coverage) {
+    throw new Error('Product map changed or is unavailable. Refresh to retry.');
+  }
+  return result;
+}
+
 export interface ProductGuideSection {
   guide_id: string;
   section_id: string;

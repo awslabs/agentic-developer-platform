@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import ProductOverview from '@/pages/products/ProductOverview';
 import { getProduct, listProductScopes } from '@/services/products';
-import { listAssets, createAsset, listProductKnowledgeSources, listProductGuides } from '@/services/knowledge';
+import { listAssets, createAsset, listProductKnowledgeSources, listProductGuides, getProductMap } from '@/services/knowledge';
 
 vi.mock('@/pages/products/ProductSources', () => ({ default: () => null }));
 
@@ -17,7 +17,7 @@ vi.mock('@/services/products', async (importOriginal) => ({
   getProduct: vi.fn(), listProductScopes: vi.fn(),
 }));
 vi.mock('@/services/knowledge', () => ({ listAssets: vi.fn(), createAsset: vi.fn(),
-  listProductGuides: vi.fn(),
+  listProductGuides: vi.fn(), getProductMap: vi.fn(),
   listProductKnowledgeSources: vi.fn().mockResolvedValue({ product_id: 'product-one', items: [], after: null }),
 }));
 
@@ -31,6 +31,9 @@ describe('Product Context tab', () => {
   beforeEach(() => {
     vi.resetAllMocks();
     vi.mocked(listProductGuides).mockResolvedValue({ guides: [] });
+    vi.mocked(getProductMap).mockImplementation(async productId => ({ schema_version: 1, product_id: productId,
+      groups: [], components: [], edges: [], coverage: { status: 'partial', omissions: ['no_current_publications'],
+        analyzed_revisions: [], source_count: 0, max_nodes: 200, truncated: false } }));
     sessionStorage.clear();
     vi.mocked(listProductScopes).mockResolvedValue(['project-a', 'project-b']);
     vi.mocked(getProduct).mockImplementation(async (productId, projectId) => ({

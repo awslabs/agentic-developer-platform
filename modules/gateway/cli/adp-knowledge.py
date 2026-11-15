@@ -61,6 +61,10 @@ def parser():
     explain.add_argument("--max-tokens", type=int, default=4000)
     explain.add_argument("--freshness", choices=("current", "include_stale"), default="current")
     explain.add_argument("--json", action="store_true")
+    architecture = commands.add_parser("map")
+    architecture.add_argument("--product", required=True)
+    architecture.add_argument("--max-nodes", type=int, default=200)
+    architecture.add_argument("--json", action="store_true")
     trace = commands.add_parser("trace")
     trace.add_argument("target", help="Qualified Product record ID")
     trace.add_argument("--product", required=True)
@@ -372,6 +376,16 @@ def execute(args, client):
         return guides_command(args, client)
     if action == "explain":
         return explain_command(args, client)
+    if action == "map":
+        if not 1 <= args.max_nodes <= 200:
+            raise common.CliError("Map nodes must be between 1 and 200.", "usage_error", 1)
+        product = identifier(args.product)
+        value = client.request("GET", f"/agent-context/products/{product}/map?max_nodes={args.max_nodes}")
+        if (not isinstance(value, dict) or value.get("product_id") != product or value.get("schema_version") != 1
+                or not isinstance(value.get("groups"), list) or not isinstance(value.get("components"), list)
+                or not isinstance(value.get("edges"), list) or not isinstance(value.get("coverage"), dict)):
+            invalid_response("Product map response is incomplete.")
+        return common.envelope("ok", "knowledge map", value)
     if action == "trace":
         return trace_command(args, client)
     if action == "storage":

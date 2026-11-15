@@ -468,6 +468,20 @@ async def _serve(request: Request, packet: dict, runtime):
             raise ValueError("knowledge discovery unavailable")
         tools = validate_tools(result.get("tools"))
         if os.environ.get("AGENT_CONTEXT_ENABLED", "").lower() == "true":
+            tools = [
+                {
+                    **tool,
+                    "description": tool["description"] + "; Product view=map needs product_id (no target or asset_id)",
+                    "inputSchema": {
+                        **tool["inputSchema"],
+                        "properties": {**tool["inputSchema"]["properties"], "view": {"type": "string", "enum": ["map"]}},
+                        "required": [field for field in tool["inputSchema"].get("required", []) if field != "target"],
+                    },
+                }
+                if tool["name"] == "understand"
+                else tool
+                for tool in tools
+            ]
             from src.internal.tools_context_configuration import DESCRIPTORS
             from src.internal.tools_product_explain import DESCRIPTOR
             from src.internal.tools_product_trace import DESCRIPTOR as TRACE_DESCRIPTOR
@@ -529,6 +543,22 @@ async def _serve(request: Request, packet: dict, runtime):
             result = await (
                 execute(arguments, claims["principal"], db, request) if operation == "explain" else execute(arguments, claims["principal"], db)
             )
+            await check_policy(claims, operation, db, runtime)
+            if await asyncio.to_thread(current_binding) != binding:
+                raise ValueError("knowledge deployment changed")
+            check_fresh(claims)
+            return JSONResponse({"jsonrpc": "2.0", "id": request_id, "result": result}, headers={"Cache-Control": "no-store"})
+    if operation == "understand" and arguments.get("view") == "map":
+        if os.environ.get("AGENT_CONTEXT_ENABLED", "").lower() != "true":
+            raise HTTPException(404, "knowledge tool unavailable")
+        from src.internal.tools_product_map import execute
+
+        async with locked_human_identity(claims["principal"]) as (_, db):
+            await check_policy(claims, operation, db, runtime)
+            await authorize_product(db, user_id=claims["principal"]["user_id"], tenant_id=claims["principal"]["tenant_id"], product_id=product_id)
+            check_fresh(claims)
+            await claim_request(claims, runtime)
+            result = await execute(arguments, claims["principal"], db)
             await check_policy(claims, operation, db, runtime)
             if await asyncio.to_thread(current_binding) != binding:
                 raise ValueError("knowledge deployment changed")

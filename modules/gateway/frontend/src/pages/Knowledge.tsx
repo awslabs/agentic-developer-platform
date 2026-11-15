@@ -16,6 +16,7 @@ import { ProductSourcesPanel } from '@/components/knowledge/ProductSourcesPanel'
 import { ProductStoragePanel } from '@/components/knowledge/ProductStoragePanel';
 import { ProductContextSetup } from '@/components/knowledge/ProductContextSetup';
 import { ProductGuidesPanel } from '@/components/knowledge/ProductGuidesPanel';
+import { ProductExplore } from '@/components/knowledge/ProductExplore';
 import { contextDocumentDownload } from '@/services/contextStorage';
 import { listAssets, searchKnowledge, getAssetDetail, deleteAsset, reindexAsset } from '@/services/knowledge';
 import { useToast } from '@/contexts/ToastContext';
@@ -248,6 +249,7 @@ function KnowledgeContent({ productId, projectId }: { productId?: string; projec
 
       {productId && <ProductContextSetup key={`setup:${productId}`} productId={productId} />}
       {productId && <ProductGuidesPanel key={`guides:${productId}`} productId={productId} />}
+      {productId && <ProductExplore key={`explore:${productId}`} productId={productId} />}
       {productId && <ProductSourcesPanel key={`sources:${productId}`} productId={productId} onChanged={() => void loadAssets()} />}
       {productId && <ProductStoragePanel key={`storage:${productId}`} productId={productId} onChanged={() => void loadAssets()} />}
 

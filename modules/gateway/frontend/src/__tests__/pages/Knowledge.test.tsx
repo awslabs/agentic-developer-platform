@@ -22,6 +22,7 @@ vi.mock('@/services/knowledge', () => ({
   getAssetStatus: vi.fn(),
   listProductGuides: vi.fn(),
   getProductGuide: vi.fn(),
+  getProductMap: vi.fn(),
 }));
 
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 'user-001', orgId: 'org-001' } }) }));
@@ -32,7 +33,7 @@ vi.mock('@/contexts/ToastContext', () => ({
   useToast: () => mockToast,
 }));
 
-import { listAssets, searchKnowledge, getAssetDetail, deleteAsset, reindexAsset, getAssetStatus, listProductGuides } from '@/services/knowledge';
+import { listAssets, searchKnowledge, getAssetDetail, deleteAsset, reindexAsset, getAssetStatus, listProductGuides, getProductMap } from '@/services/knowledge';
 
 const mockListAssets = listAssets as ReturnType<typeof vi.fn>;
 const mockSearchKnowledge = vi.mocked(searchKnowledge);
@@ -110,6 +111,9 @@ describe('Context page', () => {
     mockDeleteAsset.mockResolvedValue(undefined);
     mockReindexAsset.mockResolvedValue({ ...mockAsset1, status: 'registered' });
     vi.mocked(listProductGuides).mockResolvedValue({ guides: [] });
+    vi.mocked(getProductMap).mockImplementation(async productId => ({ schema_version: 1, product_id: productId,
+      groups: [], components: [], edges: [], coverage: { status: 'partial', omissions: ['no_current_publications'],
+        analyzed_revisions: [], source_count: 0, max_nodes: 200, truncated: false } }));
     vi.mocked(getAssetStatus).mockResolvedValue({
       assetId: 'asset-001', sourceRef: mockAsset1.sourceRef, repoFound: true,
       runId: 'run-001', runStatus: 'completed', runStartedAt: null,

@@ -24,6 +24,21 @@ spec.loader.exec_module(k)
 ASSET_ID = "11111111-1111-4111-8111-111111111111"
 
 
+def test_product_map_cli_uses_shared_view(client):
+    architecture = {
+        "schema_version": 1,
+        "product_id": ASSET_ID,
+        "groups": [{"id": "repository:source"}],
+        "components": [],
+        "edges": [],
+        "coverage": {"status": "partial", "omissions": ["unavailable_sources"]},
+    }
+    client.request.return_value = architecture
+    result = run(client, "knowledge", "map", "--product", ASSET_ID, "--max-nodes", "10", "--json")
+    assert result == k.common.envelope("ok", "knowledge map", architecture)
+    client.request.assert_called_once_with("GET", f"/agent-context/products/{ASSET_ID}/map?max_nodes=10")
+
+
 def test_product_explain_preserves_citations_revisions_and_coverage(client):
     answer = {
         "sections": [
