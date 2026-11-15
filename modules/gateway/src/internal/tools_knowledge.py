@@ -406,7 +406,7 @@ def require_read_admission(operation, arguments, claims=None):
             raise HTTPException(503, "knowledge_admission_unavailable")
         memory.validate_arguments(operation, arguments)
         return
-    if operation == "explain" and os.environ.get("AGENT_CONTEXT_ENABLED", "").lower() != "true":
+    if operation in {"explain", "trace"} and os.environ.get("AGENT_CONTEXT_ENABLED", "").lower() != "true":
         raise HTTPException(404, "knowledge tool unavailable")
     if (
         operation == "search"
@@ -414,7 +414,7 @@ def require_read_admission(operation, arguments, claims=None):
         and not (arguments.get("product_id") and arguments.get("scope") == "docs")
     ):
         raise HTTPException(503, "knowledge_admission_unavailable")
-    if operation not in {"search", "understand", "impact", "browse", "secure", "explain"}:
+    if operation not in {"search", "understand", "impact", "browse", "secure", "explain", "trace"}:
         raise HTTPException(404, "knowledge tool unavailable")
 
 
@@ -470,8 +470,9 @@ async def _serve(request: Request, packet: dict, runtime):
         if os.environ.get("AGENT_CONTEXT_ENABLED", "").lower() == "true":
             from src.internal.tools_context_configuration import DESCRIPTORS
             from src.internal.tools_product_explain import DESCRIPTOR
+            from src.internal.tools_product_trace import DESCRIPTOR as TRACE_DESCRIPTOR
 
-            tools = validate_tools([*tools, *DESCRIPTORS, DESCRIPTOR])
+            tools = validate_tools([*tools, *DESCRIPTORS, DESCRIPTOR, TRACE_DESCRIPTOR])
         if await asyncio.to_thread(current_binding, metadata_only=True) != binding:
             raise ValueError("knowledge deployment changed")
         if binding["target_status"] == "READY" and os.environ.get("ADP_TOOLS_KNOWLEDGE_TARGET_ID"):
@@ -501,7 +502,7 @@ async def _serve(request: Request, packet: dict, runtime):
     claims = await verify_facade(arguments.pop("adp_assertion", None), operation, arguments, request_id)
     from src.agentauth.product_knowledge import authorize_product, authorize_product_structure, requested_product
 
-    if operation == "explain" and os.environ.get("AGENT_CONTEXT_ENABLED", "").lower() != "true":
+    if operation in {"explain", "trace"} and os.environ.get("AGENT_CONTEXT_ENABLED", "").lower() != "true":
         raise HTTPException(404, "knowledge tool unavailable")
     product_id = requested_product(operation, arguments)
     from src.internal import tools_context_configuration as context_tools
@@ -514,15 +515,20 @@ async def _serve(request: Request, packet: dict, runtime):
             result = await context_tools.execute(operation, arguments, claims["principal"], db)
             check_fresh(claims)
             return JSONResponse({"jsonrpc": "2.0", "id": request_id, "result": result}, headers={"Cache-Control": "no-store"})
-    if operation == "explain":
-        from src.internal.tools_product_explain import execute
+    if operation in {"explain", "trace"}:
+        if operation == "explain":
+            from src.internal.tools_product_explain import execute
+        else:
+            from src.internal.tools_product_trace import execute
 
         async with locked_human_identity(claims["principal"]) as (_, db):
             await check_policy(claims, operation, db, runtime)
             await authorize_product(db, user_id=claims["principal"]["user_id"], tenant_id=claims["principal"]["tenant_id"], product_id=product_id)
             check_fresh(claims)
             await claim_request(claims, runtime)
-            result = await execute(arguments, claims["principal"], db, request)
+            result = await (
+                execute(arguments, claims["principal"], db, request) if operation == "explain" else execute(arguments, claims["principal"], db)
+            )
             await check_policy(claims, operation, db, runtime)
             if await asyncio.to_thread(current_binding) != binding:
                 raise ValueError("knowledge deployment changed")

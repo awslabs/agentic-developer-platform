@@ -61,6 +61,14 @@ def parser():
     explain.add_argument("--max-tokens", type=int, default=4000)
     explain.add_argument("--freshness", choices=("current", "include_stale"), default="current")
     explain.add_argument("--json", action="store_true")
+    trace = commands.add_parser("trace")
+    trace.add_argument("target", help="Qualified Product record ID")
+    trace.add_argument("--product", required=True)
+    trace.add_argument("--destination")
+    trace.add_argument("--source-filter", action="append", default=[])
+    trace.add_argument("--max-depth", type=int, default=3)
+    trace.add_argument("--max-nodes", type=int, default=200)
+    trace.add_argument("--json", action="store_true")
     adp_context_storage.add_parser(commands)
     guides = commands.add_parser("guides").add_subparsers(dest="guide_action", required=True)
     for action in ("list", "read"):
@@ -364,6 +372,8 @@ def execute(args, client):
         return guides_command(args, client)
     if action == "explain":
         return explain_command(args, client)
+    if action == "trace":
+        return trace_command(args, client)
     if action == "storage":
         return adp_context_storage.execute(args, client)
     if action == "bulk":
@@ -440,6 +450,25 @@ def explain_command(args, client):
                    for section in answer["sections"])):
         invalid_response("Explain answer is incomplete.")
     return common.envelope("ok", "knowledge explain", answer)
+
+
+def trace_command(args, client):
+    product = identifier(args.product)
+    target = args.target
+    if (not 0 < len(target) <= 512 or (args.destination is not None and not 0 < len(args.destination) <= 512)
+            or not 0 <= args.max_depth <= 8 or not 1 <= args.max_nodes <= 200 or len(args.source_filter) > 50):
+        raise common.CliError("Trace target, destination, sources or bounds are invalid.", "usage_error", 1)
+    sources = [identifier(source) for source in args.source_filter]
+    answer = client.request("POST", "/agent-context/products/" + product + "/trace", {
+        "target": target, "destination": args.destination, "source_filters": sources,
+        "max_depth": args.max_depth, "max_nodes": args.max_nodes,
+    })
+    if (not isinstance(answer, dict) or answer.get("target") != target
+            or answer.get("status") not in {"ok", "partial", "not_found"}
+            or not isinstance(answer.get("paths"), list) or not isinstance(answer.get("gaps"), list)
+            or not isinstance(answer.get("coverage"), dict) or type(answer.get("truncated")) is not bool):
+        invalid_response("Trace answer is incomplete.")
+    return common.envelope("ok", "knowledge trace", answer)
 
 
 def guides_command(args, client):

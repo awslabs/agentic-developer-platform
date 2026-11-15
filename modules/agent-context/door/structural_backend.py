@@ -16,6 +16,7 @@ import logging
 import re
 from typing import Any
 
+from adp_platform_common.product_trace import trace_product_records
 from fastapi import HTTPException
 
 from .acl import SearchHit, _normalize_repo_name
@@ -24,6 +25,13 @@ from .tracing import get_tracer
 log = logging.getLogger(__name__)
 
 _structural_tracer = get_tracer("knowledge-layer.door.structural")
+
+
+def trace_product_structure(publications: list[dict], target: str, *, destination: str | None = None,
+                            max_depth: int = 3, max_nodes: int = 200) -> dict:
+    """Trace only records returned by the graph-disabled Product reader."""
+    return trace_product_records(publications, target, destination=destination,
+                                 max_depth=max_depth, max_nodes=max_nodes)
 
 
 def read_product_structure(pool, acl_store, principal, product_id: str, asset_id: str,

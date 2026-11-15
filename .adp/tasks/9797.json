@@ -1,0 +1,384 @@
+{
+  "version": 2,
+  "issue": 9797,
+  "updated_at": "2026-11-15T02:19:17.711Z",
+  "node_address": "adp-8149/epic-8149/w2/s4",
+  "flow_id": "483b74aa-8da8-462e-a73b-395c91eb4558",
+  "scope_hash": "f89a61618781e65efc955070935e87e2dae274ae0055661df9210515e2122c26",
+  "plan": [
+    {
+      "id": "trace-paths",
+      "title": "Follow supported feature paths with source evidence",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "trace-inference",
+      "title": "Distinguish recorded relationships from inference",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "trace-gaps",
+      "title": "Show gaps without exposing inaccessible content",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "trace-bounds",
+      "title": "Return the same bounded trace through every client",
+      "status": "done",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-c-wire",
+        "AC-04-t1",
+        "AC-04-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "verify-ci-followup",
+      "title": "Verify the prepared revision and preserve required checks",
+      "status": "done",
+      "taskIds": [
+        "CI-15-reproduction",
+        "CI-local-verification"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Compose ordered typed paths from qualified structural records",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "libs/python/adp-common/src/adp_platform_common/product_trace.py",
+        "modules/agent-context/door/structural_backend.py"
+      ],
+      "note": "Preserved completed R1 repair; known-path and converging-path regressions pass on the prepared tree.",
+      "planStep": {
+        "id": "trace-paths",
+        "title": "Follow supported feature paths with source evidence"
+      },
+      "commits": [
+        "1909f92"
+      ],
+      "started_at": "2026-11-14T22:44:41.731Z",
+      "finished_at": "2026-11-14T22:47:05.149Z",
+      "run_id": "orch:dbcef4c5-583d-52cf-86cc-20fbb047ec07",
+      "attempt": 1,
+      "checkpoint_note": "Preserved completed R1 repair; known-path and converging-path regressions pass on the prepared tree."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Assert independently enumerated endpoint-to-handler-to-worker path in integration fixture",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/agent-context/tests/integration/test_product_trace.py"
+      ],
+      "note": "From /work/repo: /tmp/s4-review-venv/bin/python -m pytest modules/agent-context/tests/integration/test_product_trace.py -q — 14 passed, including known-path and diamond evidence assertions.",
+      "planStep": {
+        "id": "trace-paths",
+        "title": "Follow supported feature paths with source evidence"
+      },
+      "commits": [
+        "252efc2"
+      ],
+      "started_at": "2026-11-14T22:47:05.149Z",
+      "finished_at": "2026-11-14T22:47:05.149Z",
+      "run_id": "orch:dbcef4c5-583d-52cf-86cc-20fbb047ec07",
+      "attempt": 1,
+      "checkpoint_note": "From /work/repo: /tmp/s4-review-venv/bin/python -m pytest modules/agent-context/tests/integration/test_product_trace.py -q — 14 passed, including known-path and diamond evidence assertions."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Preserve inference and refuse name-only cross-source joins",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "libs/python/adp-common/src/adp_platform_common/product_trace.py"
+      ],
+      "note": "Completed implementation remains unchanged; inference and qualified-identity regression passes.",
+      "planStep": {
+        "id": "trace-inference",
+        "title": "Distinguish recorded relationships from inference"
+      },
+      "commits": [
+        "372f045"
+      ],
+      "started_at": "2026-11-14T22:47:05.149Z",
+      "finished_at": "2026-11-14T22:47:55.436Z",
+      "run_id": "orch:dbcef4c5-583d-52cf-86cc-20fbb047ec07",
+      "attempt": 1,
+      "checkpoint_note": "Completed implementation remains unchanged; inference and qualified-identity regression passes."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Assert ambiguous names do not join and inferred edges retain their origin",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/agent-context/tests/integration/test_product_trace.py"
+      ],
+      "note": "Ambiguity and inference assertions pass in the 14-test integration selector.",
+      "planStep": {
+        "id": "trace-inference",
+        "title": "Distinguish recorded relationships from inference"
+      },
+      "started_at": "2026-11-14T22:47:55.436Z",
+      "finished_at": "2026-11-14T22:47:55.436Z",
+      "run_id": "orch:dbcef4c5-583d-52cf-86cc-20fbb047ec07",
+      "attempt": 1,
+      "checkpoint_note": "Ambiguity and inference assertions pass in the 14-test integration selector."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Report missing transitions and filter invalid or unauthorized sources before traversal",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "libs/python/adp-common/src/adp_platform_common/product_trace.py",
+        "modules/gateway/src/knowledge/product_trace.py"
+      ],
+      "note": "Preserved completed R2 repair and unchanged Gateway authorization; missing/revoked transition regressions pass.",
+      "planStep": {
+        "id": "trace-gaps",
+        "title": "Show gaps without exposing inaccessible content"
+      },
+      "commits": [
+        "0380641"
+      ],
+      "started_at": "2026-11-14T22:47:55.436Z",
+      "finished_at": "2026-11-14T22:50:35.876Z",
+      "run_id": "orch:dbcef4c5-583d-52cf-86cc-20fbb047ec07",
+      "attempt": 1,
+      "checkpoint_note": "Preserved completed R2 repair and unchanged Gateway authorization; missing/revoked transition regressions pass."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Assert missing-edge partial status and no fabricated continuation",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/agent-context/tests/integration/test_product_trace.py"
+      ],
+      "note": "Target-only gaps, visible continuations, deduplication, and unreachable-branch assertions pass.",
+      "planStep": {
+        "id": "trace-gaps",
+        "title": "Show gaps without exposing inaccessible content"
+      },
+      "started_at": "2026-11-14T22:50:35.876Z",
+      "finished_at": "2026-11-14T22:50:35.876Z",
+      "run_id": "orch:dbcef4c5-583d-52cf-86cc-20fbb047ec07",
+      "attempt": 1,
+      "checkpoint_note": "Target-only gaps, visible continuations, deduplication, and unreachable-branch assertions pass."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Assert revoked Context entry or source grant removes hidden paths, summaries and links",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/agent-context/tests/integration/test_product_trace.py"
+      ],
+      "note": "Revoked-source and release-time denial assertions pass, including hidden relationship/evidence exclusion.",
+      "planStep": {
+        "id": "trace-gaps",
+        "title": "Show gaps without exposing inaccessible content"
+      },
+      "started_at": "2026-11-14T22:50:35.876Z",
+      "finished_at": "2026-11-14T22:50:35.876Z",
+      "run_id": "orch:dbcef4c5-583d-52cf-86cc-20fbb047ec07",
+      "attempt": 1,
+      "checkpoint_note": "Revoked-source and release-time denial assertions pass, including hidden relationship/evidence exclusion."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Deduplicate cycles and enforce deterministic depth and entity budgets",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "libs/python/adp-common/src/adp_platform_common/product_trace.py"
+      ],
+      "note": "Completed path-local cycle detection and separate budgets remain unchanged; bounded traversal regressions pass.",
+      "planStep": {
+        "id": "trace-bounds",
+        "title": "Return the same bounded trace through every client"
+      },
+      "commits": [
+        "fac3edc"
+      ],
+      "started_at": "2026-11-14T22:50:35.876Z",
+      "finished_at": "2026-11-14T22:51:18.538Z",
+      "run_id": "orch:dbcef4c5-583d-52cf-86cc-20fbb047ec07",
+      "attempt": 1,
+      "checkpoint_note": "Completed path-local cycle detection and separate budgets remain unchanged; bounded traversal regressions pass."
+    },
+    {
+      "id": "AC-04-c-wire",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Connect trace discovery and admission to HTTP, MCP and CLI",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/knowledge/routes.py",
+        "modules/gateway/src/internal/tools_product_trace.py",
+        "modules/gateway/cli/adp-knowledge.py"
+      ],
+      "note": "Transport implementation remains unchanged; all four actual transport tests pass.",
+      "planStep": {
+        "id": "trace-bounds",
+        "title": "Return the same bounded trace through every client"
+      },
+      "commits": [
+        "c8f5e86"
+      ],
+      "started_at": "2026-11-14T22:51:18.538Z",
+      "finished_at": "2026-11-14T22:55:20.946Z",
+      "run_id": "orch:dbcef4c5-583d-52cf-86cc-20fbb047ec07",
+      "attempt": 1,
+      "checkpoint_note": "Transport implementation remains unchanged; all four actual transport tests pass."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Assert cycles, bounds, coverage and deterministic truncation in integration fixture",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/agent-context/tests/integration/test_product_trace.py"
+      ],
+      "note": "Cycle, entity/depth limits, ordering, convergence, and path-count assertions pass in the integration selector.",
+      "planStep": {
+        "id": "trace-bounds",
+        "title": "Return the same bounded trace through every client"
+      },
+      "started_at": "2026-11-14T22:51:18.538Z",
+      "finished_at": "2026-11-14T22:51:18.538Z",
+      "run_id": "orch:dbcef4c5-583d-52cf-86cc-20fbb047ec07",
+      "attempt": 1,
+      "checkpoint_note": "Cycle, entity/depth limits, ordering, convergence, and path-count assertions pass in the integration selector."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Exercise actual HTTP, MCP and CLI transports and compare trace payloads",
+      "status": "done",
+      "covers": [
+        "AC-04-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/knowledge/test_product_trace_clients.py"
+      ],
+      "note": "From /work/repo/modules/gateway: /tmp/s4-review-venv/bin/python -m pytest tests/knowledge/test_product_trace_clients.py -q — 4 passed.",
+      "planStep": {
+        "id": "trace-bounds",
+        "title": "Return the same bounded trace through every client"
+      },
+      "started_at": "2026-11-14T22:55:20.946Z",
+      "finished_at": "2026-11-14T22:55:20.946Z",
+      "run_id": "orch:dbcef4c5-583d-52cf-86cc-20fbb047ec07",
+      "attempt": 1,
+      "checkpoint_note": "From /work/repo/modules/gateway: /tmp/s4-review-venv/bin/python -m pytest tests/knowledge/test_product_trace_clients.py -q — 4 passed."
+    },
+    {
+      "id": "CI-15-reproduction",
+      "kind": "test",
+      "criterion": "Required CI",
+      "title": "Investigate migration timeouts without weakening validation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/migrations/test_146_merge_l5_request_logs.py",
+        "modules/gateway/tests/migrations/test_161_merge_connector_finops.py",
+        "modules/gateway/tests/migrations/test_152_merge_gitlab_prevention.py",
+        "modules/gateway/tests/migrations/test_107_repository_eval_display.py"
+      ],
+      "note": "Using PATH=/tmp/s4-review-venv/bin:$PATH in /work/repo/modules/gateway, ran: pytest tests/migrations/test_146_merge_l5_request_logs.py tests/migrations/test_161_merge_connector_finops.py tests/migrations/test_152_merge_gitlab_prevention.py tests/migrations/test_107_repository_eval_display.py -q --tb=short -m 'not live_only and not chat_ports' --timeout=60 -n 4 --dist loadfile --durations=15 — 32 p",
+      "planStep": {
+        "id": "verify-ci-followup",
+        "title": "Verify the prepared revision and preserve required checks"
+      },
+      "started_at": "2026-11-15T02:19:17.711Z",
+      "finished_at": "2026-11-15T02:19:17.711Z",
+      "run_id": "cc6c9186-c4dd-5e7b-bdd4-7c3635fa9d1c",
+      "attempt": 1,
+      "checkpoint_note": "Using PATH=/tmp/s4-review-venv/bin:$PATH in /work/repo/modules/gateway, ran: pytest tests/migrations/test_146_merge_l5_request_logs.py tests/migrations/test_161_merge_connector_finops.py tests/migrations/test_152_merge_gitlab_prevention.py tests/migrations/test_107_repository_eval_display.py -q --tb=short -m 'not live_only and not chat_ports' --timeout=60 -n 4 --dist loadfile --durations=15 — 32 p"
+    },
+    {
+      "id": "CI-local-verification",
+      "kind": "test",
+      "criterion": "Required CI",
+      "title": "Validate affected base-merge checks and final packages",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/gateway-ci.yml",
+        "tests/e2e/product_onboarding/test_i18.py",
+        "tests/e2e/product_onboarding/test_i19.py",
+        "tests/e2e/product_onboarding/test_i20.py",
+        "platform/scripts/tests/test_gateway_deploy_efficiency.py"
+      ],
+      "note": "From modules/gateway: /tmp/s4-review-venv/bin/ruff check src/ tests/ pricing_policy/ deployment_evidence/; /tmp/s4-review-venv/bin/ruff format --check src/ tests/ pricing_policy/ deployment_evidence/ — both passed, 3250 files formatted. From /work/repo: uvx --from ruff==0.15.20 ruff check modules/agent-context — passed. AWS_EC2_METADATA_DISABLED=true PYTHONPATH=.:modules/gateway BG_TOKEN_SECRET_KE",
+      "planStep": {
+        "id": "verify-ci-followup",
+        "title": "Verify the prepared revision and preserve required checks"
+      },
+      "started_at": "2026-11-15T02:19:17.711Z",
+      "finished_at": "2026-11-15T02:19:17.711Z",
+      "run_id": "cc6c9186-c4dd-5e7b-bdd4-7c3635fa9d1c",
+      "attempt": 1,
+      "checkpoint_note": "From modules/gateway: /tmp/s4-review-venv/bin/ruff check src/ tests/ pricing_policy/ deployment_evidence/; /tmp/s4-review-venv/bin/ruff format --check src/ tests/ pricing_policy/ deployment_evidence/ — both passed, 3250 files formatted. From /work/repo: uvx --from ruff==0.15.20 ruff check modules/agent-context — passed. AWS_EC2_METADATA_DISABLED=true PYTHONPATH=.:modules/gateway BG_TOKEN_SECRET_KE"
+    }
+  ]
+}
