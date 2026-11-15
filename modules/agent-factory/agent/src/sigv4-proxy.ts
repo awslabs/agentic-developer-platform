@@ -227,6 +227,8 @@ const server = http.createServer(async (req, res) => {
   let proxyReq: http.ClientRequest | undefined;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let attempt = 0;
+  let rateLimitAttempts = 0;
+  let rateLimitDeadline: number | undefined;
   const admissionKey = Symbol();
   res.once('close', () => {
     admissionProgress.clear(admissionKey);
@@ -252,7 +254,7 @@ const server = http.createServer(async (req, res) => {
 
   const dispatch = async (): Promise<void> => {
     if (res.destroyed) return;
-    if (attempt && Date.now() >= deadline) { exhausted(); return; }
+    if ((attempt || rateLimitAttempts) && Date.now() >= deadline) { exhausted(); return; }
     let signed: { headers: Record<string, string> };
     try {
       if (process.env.ADP_AGENT_AUTHORITY_ENABLED === 'true') {
@@ -272,7 +274,7 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(502); res.end('Proxy signing error'); return;
     }
     if (res.destroyed) return;
-    if (attempt && Date.now() >= deadline) { exhausted(); return; }
+    if ((attempt || rateLimitAttempts) && Date.now() >= deadline) { exhausted(); return; }
     console.log(`[proxy] → ${method} ${upstreamUrl} (${body.length}b)`);
 
     const upstreamRequest = https.request({
@@ -314,6 +316,30 @@ const server = http.createServer(async (req, res) => {
           try { payload = JSON.parse(Buffer.concat(chunks).toString('utf8')); }
           catch { payload = undefined; }
           const error = payload?.error;
+          // Only the gateway's explicit pre-provider rejection is safe to
+          // replay. Generic/provider 429s and interrupted streams pass through.
+          if (proxyRes.statusCode === 429 && error === 'rate_limited' &&
+              proxyRes.headers['x-adp-admission-rejected'] === 'rate_limit') {
+            admissionProgress.clear(admissionKey);
+            rateLimitDeadline ??= Math.min(deadline, Date.now() + 120_000);
+            const remaining = rateLimitDeadline - Date.now();
+            const wait = Math.max(retryAfterMs(proxyRes.headers['retry-after']),
+              1000 * 2 ** rateLimitAttempts + Math.random() * 200);
+            if (rateLimitAttempts >= 3 || wait >= remaining) {
+              forward(); res.end(); return;
+            }
+            rateLimitAttempts += 1;
+            console.log(`[proxy] waiting for gateway rate limit (attempt ${rateLimitAttempts}/3)`);
+            retryTimer = setTimeout(() => {
+              const elapsedTimer = retryTimer;
+              retryTimer = undefined;
+              if (elapsedTimer) clearTimeout(elapsedTimer);
+              if (res.destroyed) return;
+              if (Date.now() >= rateLimitDeadline!) { forward(); res.end(); }
+              else void dispatch();
+            }, wait);
+            return;
+          }
           const settlement = typeof payload?.detail === 'object' && payload.detail !== null
             ? payload.detail as Record<string, unknown> : payload;
           const settlementError = settlement?.error;
