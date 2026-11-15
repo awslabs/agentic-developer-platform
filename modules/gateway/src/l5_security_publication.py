@@ -358,7 +358,12 @@ async def observation(actor, run, task_id, request, *, db, with_repository=False
     from src.l5_security_publication_amendment import observe as amendment_observation
 
     proof = await amendment_observation(
-        backend, run, task_id, request, completion, plan,
+        backend,
+        run,
+        task_id,
+        request,
+        completion,
+        plan,
         lock_sources=lock_sources,
     )
     if proof is None:

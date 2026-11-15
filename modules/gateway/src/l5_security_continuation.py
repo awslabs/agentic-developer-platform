@@ -60,7 +60,15 @@ def status(job):
 
 
 async def enqueue(
-    backend, run, result_id, artifact_id, receipt, *, attempt_id=None, publication_operation_id=None, publication_ref_recovery_operation_id=None,
+    backend,
+    run,
+    result_id,
+    artifact_id,
+    receipt,
+    *,
+    attempt_id=None,
+    publication_operation_id=None,
+    publication_ref_recovery_operation_id=None,
     publication_amendment_operation_id=None,
 ):
     """Runs under the exact repair row lock, in the Task handoff transaction."""
