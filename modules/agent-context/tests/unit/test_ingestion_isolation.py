@@ -26,6 +26,42 @@ def manifests(name):
     return list(yaml.safe_load_all(re.sub(r"\$\{(\w+)\}", r"fixture-\1", raw)))
 
 
+@pytest.mark.parametrize(
+    "name,variable,default",
+    [
+        ("repo-refresh-cronjob.yaml", "INGESTION_REFRESH_SCHEDULE", "*/15 * * * *"),
+        ("knowledge-maintenance-cronjob.yaml", "INGESTION_MAINTENANCE_SCHEDULE", "0 6 * * *"),
+        ("vuln-scan-cronjob.yaml", "VULN_SCAN_SCHEDULE", "0 7 * * *"),
+    ],
+)
+@pytest.mark.parametrize("override", [None, "*/5 * * * *"])
+def test_rendered_cronjob_preserves_real_schedule(name, variable, default, override):
+    import subprocess
+
+    # Exercise the deployment renderer and checked-in defaults. Placeholder
+    # strings cannot detect YAML interpreting a leading '*' as an alias.
+    environment = {"PATH": os.environ["PATH"]}
+    if override is not None:
+        environment[variable] = override
+    rendered = subprocess.check_output(
+        [
+            "bash",
+            "-c",
+            'set -eu; source "$1/scripts/_common.sh"; load_config "$1"; '
+            'template_file "$1/manifests/$2"',
+            "fixture",
+            str(ROOT),
+            name,
+        ],
+        env=environment,
+        text=True,
+        timeout=10,
+    )
+    document = yaml.safe_load(rendered)
+    assert document["kind"] == "CronJob"
+    assert document["spec"]["schedule"] == (override or default)
+
+
 def test_content_worker_has_no_shared_credentials_tokens_or_storage():
     doc = manifests("ingestion-scaledjob.yaml")[0]
     template = doc["spec"]["jobTargetRef"]["template"]
