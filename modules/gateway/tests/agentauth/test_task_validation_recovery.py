@@ -131,6 +131,8 @@ async def test_cancelled_validation_can_repair_without_replaying_or_rewriting_hi
         "unadmitted",
         "mutable_image",
         "check_timeout",
+        "check_boolean_timeout",
+        "check_fractional_timeout",
         "source_commit",
         "missing_source",
         "job_unknown",
@@ -186,6 +188,10 @@ async def test_cancelled_job_never_bypasses_ownership_or_native_gates(cancelled,
         s.grant["repository_binding"]["binding"]["validation_checks"][0]["image"] = "registry/check:latest"
     elif fault == "check_timeout":
         s.grant["repository_binding"]["binding"]["validation_checks"][0]["timeout_seconds"] = 121
+    elif fault in {"check_boolean_timeout", "check_fractional_timeout"}:
+        s.grant["repository_binding"]["binding"]["validation_checks"][0]["timeout_seconds"] = (
+            True if fault == "check_boolean_timeout" else 1.5
+        )
     elif fault == "source_commit":
         s.source["commit"] = "c" * 40
     elif fault == "job_unknown":

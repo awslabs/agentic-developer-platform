@@ -88,6 +88,8 @@ def cancelled_validation_tool(*, task, grant, operations, tools, jobs):
         or admitted[0].get("definition", {}).get("name") != codex_tool_name("validation.run")
         or len(selected) != 1
         or not re.fullmatch(r"[^\s@]+@sha256:[a-f0-9]{64}", selected[0].get("image", ""))
+        or isinstance(selected[0].get("timeout_seconds"), bool)
+        or int(selected[0].get("timeout_seconds", 0)) != selected[0].get("timeout_seconds", 0)
         or not 1 <= selected[0].get("timeout_seconds", 0) <= 120
     ):
         raise ValueError("Validation was not admitted for the isolated service")
