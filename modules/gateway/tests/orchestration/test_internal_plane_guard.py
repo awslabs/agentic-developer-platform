@@ -647,6 +647,11 @@ class TestOrchestrationRouterIsOperatorPlane:
             ("/orchestration/flows/{flow_id}/continuation/accept", "POST"): "Permission.PLAN_APPROVE",
             ("/orchestration/flows/{flow_id}/evaluation/preview", "POST"): "Permission.PLAN_APPROVE",
             ("/orchestration/flows/{flow_id}/evaluation/accept", "POST"): "Permission.PLAN_APPROVE",
+            # Scoped manual reviews retain approval records, but grant no
+            # execution authority and cannot replace node-completion evidence.
+            ("/orchestration/flows/{flow_id}/evidence-reviews/preview", "POST"): "Permission.PLAN_APPROVE",
+            ("/orchestration/flows/{flow_id}/evidence-reviews/accept", "POST"): "Permission.PLAN_APPROVE",
+            ("/orchestration/flows/{flow_id}/evidence-reviews/{decision_id}", "GET"): "Permission.PLAN_APPROVE",
             # Human owner exceptions use the same approval boundary; never internal routes.
             ("/orchestration/flows/{flow_id}/evaluation-waiver/preview", "POST"): "Permission.PLAN_APPROVE",
             ("/orchestration/flows/{flow_id}/evaluation-waiver/accept", "POST"): "Permission.PLAN_APPROVE",

@@ -102,6 +102,7 @@ from src.orchestration.display_state import FlowStatus
 from src.orchestration.draft_revision_routes import router as draft_revision_router
 from src.orchestration.evaluation_acceptance_routes import router as evaluation_acceptance_router
 from src.orchestration.evaluation_waiver_routes import router as evaluation_waiver_router
+from src.orchestration.evidence_review_routes import router as evidence_review_router
 from src.orchestration.execution_policy import PolicySummary, summarize_policy
 from src.orchestration.execution_read import MAX_EXECUTIONS_PER_PAGE, load_flow_execution_view
 from src.orchestration.executor_read import OperationsExecutorSummary
@@ -2762,6 +2763,7 @@ router.include_router(shared_concurrency_router)
 router.include_router(shared_retry_router)
 router.include_router(shared_window_router)
 router.include_router(evaluation_acceptance_router)
+router.include_router(evidence_review_router)
 router.include_router(build_completion_router)
 router.include_router(devlake_completion_router)
 router.include_router(external_completion_router)
