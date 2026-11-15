@@ -172,6 +172,7 @@ async def reconcile_flow_meter(session, *, org_id: str, flow_id: str, policy: Ex
                                     UsageLog.user_id == receipt.user_id,
                                     UsageLog.cost_usd == receipt.cost_usd,
                                     UsageLog.flow_id == flow_id,
+                                    *([UsageLog.project_id == scope.entity_id] if scope.entity_type == "project" else []),
                                 )
                                 .limit(2)
                             )
@@ -182,9 +183,14 @@ async def reconcile_flow_meter(session, *, org_id: str, flow_id: str, policy: Ex
                         discovered = gap.created_at.replace(tzinfo=UTC) if gap.created_at.tzinfo is None else gap.created_at
                         if started > discovered:
                             return False
-                        restored = await store.restore_missing_observation(
-                            receipt.request_id, receipt.cost_usd, scope, observed_at=started.timestamp()
-                        )
+                        if scope.entity_type == "project":
+                            if started.timestamp() > store._clock():
+                                return False
+                            restored = await store.restore_missing_project_observation(receipt.request_id, receipt.cost_usd, scope)
+                        else:
+                            restored = await store.restore_missing_observation(
+                                receipt.request_id, receipt.cost_usd, scope, observed_at=started.timestamp()
+                            )
                         if restored:
                             logging.getLogger(__name__).info(
                                 "Restored missing observation from scoped settlement receipt org=%s flow=%s request_id=%s scope=%s cost_usd=%s",
@@ -216,6 +222,17 @@ async def reconcile_flow_meter(session, *, org_id: str, flow_id: str, policy: Ex
                             if not repaired:
                                 repaired = await restore_missing(lifetime)
                             related_settled &= repaired
+                        elif receipt.request_id in gaps:
+                            project_match = re.fullmatch(rf"budget:resv:\{{{re.escape(org_id)}\}}:project:(.+):run:1970-01-01", key)
+                            if project_match:
+                                from src.budget.project_budget import project_target
+
+                                project = project_target(org_id, project_match[1])
+                                # Existing retained holds follow their normal
+                                # settlement path. A missing observation needs
+                                # the extra gap/usage proof before adding spend.
+                                await store.release_project_receipt(receipt.request_id, receipt.cost_usd, project)
+                                related_settled &= await restore_missing(project)
                     # Keep the flow marker discoverable if a related lifetime
                     # counter could not be repaired. Missing scopes stay closed.
                     if not related_settled:

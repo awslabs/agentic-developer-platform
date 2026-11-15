@@ -184,6 +184,7 @@ async def missing_observation_evidence(meter, session, *, usage=True, receipt_ch
                 request_id="cancelled",
                 user_id="worker",
                 flow_id="flow",
+                project_id="project",
                 timestamp=started,
                 department_id="",
                 team_id="",
@@ -255,3 +256,54 @@ async def test_missing_observation_restoration_requires_complete_proof(meter, db
         assert gap.resolved_at is None
         assert (await read_enforcement(session, org_id=meter.policy.org_id, flow_id="flow")).accounting_incomplete
         assert await meter.client.hgetall(key) == before
+
+
+@pytest.mark.parametrize("observation_landed", [False, True])
+async def test_project_charge_is_retained_once_before_flow_gap_resolves(meter, db_session_factory, observation_landed):
+    from src.budget.project_budget import project_target
+
+    project = project_target(meter.policy.org_id, "project")
+    await meter.store.initialize_project_meter(project, Decimal(7))
+    if observation_landed:
+        assert await meter.store.observe("cancelled", [project])
+    # A separate obligation must remain outstanding throughout recovery.
+    assert await meter.store.observe("other-live", [project])
+    other = {k: v for k, v in (await meter.client.hgetall(project.key())).items() if "other-live" in k}
+    async with db_session_factory() as session:
+        await missing_observation_evidence(meter, session, receipt_changes={"reservation_scope_keys": [meter.target.key(), project.key()]})
+        assert (await reconcile(meter, session)).total_usd == Decimal("0.25")
+        assert (await session.get(BudgetAccountingGap, "cancelled")).resolved_at is not None
+        await session.rollback()
+    async with db_session_factory() as session:
+        assert (await reconcile(meter, session)).total_usd == Decimal("0.25")
+        await session.commit()
+    fields = await meter.client.hgetall(project.key())
+    assert fields["__settled__"] == "7.25:1000000000000000"
+    assert {k: v for k, v in fields.items() if "other-live" in k} == other
+    assert await meter.client.get(project.key() + ":settled:cancelled") == "0.250000"
+    assert await meter.client.ttl(project.key()) == -1
+    assert await meter.store.snapshot(project) is None  # Other live usage still unknown.
+
+
+@pytest.mark.parametrize("damage", ["missing", "anchor", "settled", "foreign_project", "conflicting_proof"])
+async def test_project_restoration_does_not_clear_gap_without_its_proof(meter, db_session_factory, damage):
+    from src.budget.project_budget import project_target
+
+    project = project_target(meter.policy.org_id, "other" if damage == "foreign_project" else "project")
+    await meter.store.initialize_project_meter(project, Decimal(7))
+    if damage == "missing":
+        await meter.client.delete(project.key())
+    elif damage == "anchor":
+        await meter.client.hdel(project.key(), "__initialized__")
+    elif damage == "settled":
+        await meter.client.hset(project.key(), "__settled__", "malformed")
+    elif damage == "conflicting_proof":
+        await meter.client.set(project.key() + ":settled:cancelled", "0.5")
+    before = await meter.client.hgetall(project.key())
+    async with db_session_factory() as session:
+        gap = await missing_observation_evidence(meter, session, receipt_changes={"reservation_scope_keys": [meter.target.key(), project.key()]})
+        await reconcile(meter, session)
+        assert gap.resolved_at is None
+        assert (await read_enforcement(session, org_id=meter.policy.org_id, flow_id="flow")).accounting_incomplete
+        assert await meter.client.hget(meter.target.key(), "cancelled") is None
+        assert await meter.client.hgetall(project.key()) == before

@@ -1090,6 +1090,48 @@ class ReservationStore:
             str(actual),
         )
 
+    async def restore_missing_project_observation(self, request_id: str, actual: Decimal, target: ReservationTarget) -> bool:
+        """Retain a gap's scoped receipt when Project observation never landed.
+
+        The caller verifies the original flow gap and Project-attributed usage.
+        Project preparation precedes provider admission, so this request cannot
+        belong to the meter's opening balance. Never create a missing meter or
+        touch outstanding holds. The normal per-request proof prevents replay.
+        """
+        if (
+            target.entity_type != "project"
+            or not target.require_initialization
+            or not target.retain_until_settlement
+            or not actual.is_finite()
+            or actual < 0
+            or request_id.startswith(("__", "recovery-"))
+        ):
+            return False
+        script = """
+        local key, id = KEYS[1], ARGV[1]
+        local function amount(value)
+            if not value then return nil end
+            local a, d = string.match(value, '^([^:]+):([^:]+)$')
+            a, d = tonumber(a), tonumber(d)
+            if not a or not d or a ~= a or d ~= d or a < 0 or a == math.huge
+                or d ~= 1000000000000000 then return nil end
+            return a
+        end
+        if redis.call('PTTL', key) ~= -1 or amount(redis.call('HGET', key, '__initialized__')) ~= 0 then return 0 end
+        local settled = amount(redis.call('HGET', key, '__settled__'))
+        if not settled then return 0 end
+        for _, prefix in ipairs({'', 'unbounded:', 'pending:', 'bounded:', 'retained:'}) do
+            if redis.call('HEXISTS', key, prefix .. id) == 1 then return 0 end
+        end
+        local proof = key .. ':settled:' .. id
+        local prior = redis.call('GET', proof)
+        if prior then return tonumber(prior) == tonumber(ARGV[2]) and 1 or 0 end
+        redis.call('HSET', key, '__settled__', tostring(settled + tonumber(ARGV[2])) .. ':1000000000000000')
+        redis.call('SET', proof, ARGV[2])
+        return 1
+        """
+        return bool(await (await self._get_client()).eval(script, 1, target.key(), request_id, str(actual)))
+
     async def close(self) -> None:
         """Close the Redis client."""
         if self._client:
