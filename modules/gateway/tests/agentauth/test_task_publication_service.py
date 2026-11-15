@@ -81,7 +81,7 @@ def publication(store, monkeypatch):
         store,
         artifacts=artifacts,
         staging=SimpleNamespace(read=lambda _: {"commit": SOURCE}),
-        validations=SimpleNamespace(read=validations),
+        validations=SimpleNamespace(read_latest=validations),
         authorize=authorize,
         publisher=publisher,
     )
@@ -134,7 +134,7 @@ async def test_invalid_validation_never_claims_or_publishes(publication, fault):
         def mismatch(**kw):
             raise TaskStoreError("Validation tree differs from publication")
 
-        s.service.validations.read = mismatch
+        s.service.validations.read_latest = mismatch
     with pytest.raises(TaskStoreError):
         await s.service.execute(s.identity, **s.arguments)
     s.publisher.assert_not_awaited()

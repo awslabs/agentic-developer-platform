@@ -45,6 +45,29 @@ class TaskValidationEvidence:
         self.authorize = authorize
 
     def read(self, *, identity, commit, tree=None):
+        return [self._evidence(result, artifact) for _, result, artifact in self._read(identity=identity, commit=commit, tree=tree)]
+
+    def read_latest(self, *, identity, commit, tree):
+        """Publication uses the latest ordered outcome, retaining all history."""
+        from src.agentauth.task_validation_selection import latest_validation_results
+
+        entries = self._read(identity=identity, commit=commit, tree=tree)
+        latest = latest_validation_results(self.repository, identity=identity, entries=entries)
+        self.authorize(identity, "validation.run")
+        return [self._evidence(result, artifact) for _, result, artifact in latest]
+
+    @staticmethod
+    def _evidence(result, artifact):
+        return {
+            "check": result["check"],
+            "commit": result["commit"],
+            "specificationDigest": result["specificationDigest"],
+            "environmentDigest": result["environmentDigest"],
+            "status": result["status"],
+            "receipt": artifact["artifact_id"],
+        }
+
+    def _read(self, *, identity, commit, tree=None):
         if not isinstance(commit, str) or not re.fullmatch(r"[a-f0-9]{40}(?:[a-f0-9]{24})?", commit):
             raise TaskStoreError("Invalid completion commit")
         self.authorize(identity, "validation.run")
@@ -69,16 +92,7 @@ class TaskValidationEvidence:
             if result["commit"] == commit:
                 if tree is not None and result.get("tree") != tree:
                     raise TaskStoreError("Validation tree differs from publication")
-                evidence.append(
-                    {
-                        "check": result["check"],
-                        "commit": commit,
-                        "specificationDigest": result["specificationDigest"],
-                        "environmentDigest": result["environmentDigest"],
-                        "status": result["status"],
-                        "receipt": artifact["artifact_id"],
-                    }
-                )
+                evidence.append((row, result, artifact))
         self.authorize(identity, "validation.run")
         return evidence
 
