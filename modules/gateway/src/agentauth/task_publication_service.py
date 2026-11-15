@@ -23,6 +23,7 @@ from src.agentauth.task_publication_background import (
     utc_now,
     worker_authorized_until,
 )
+from src.agentauth.task_publication_diagnostics import failure_diagnostic
 from src.agentauth.task_repository_policy import TaskValidationCheck
 from src.agentauth.task_repository_publication import TaskChangeManifest, task_publication_branch
 from src.agentauth.task_repository_scope import selected
@@ -240,25 +241,25 @@ class TaskPublicationService:
                 try:
                     async with timeout(remaining_seconds(row, self.clock())):
                         await self._publish(identity, manifest, binding, fingerprint, row)
-                except (Exception, CancelledError):
-                    await run_in_threadpool(self._unknown, identity, row)
+                except (Exception, CancelledError) as error:
+                    await run_in_threadpool(self._unknown, identity, row, error)
                     raise
 
             try:
                 launch("publication:" + fingerprint, publish)
-            except Exception:
-                await run_in_threadpool(self._unknown, identity, row)
+            except Exception as error:
+                await run_in_threadpool(self._unknown, identity, row, error)
                 raise TaskStoreError("Task publication was not launched; reconciliation required") from None
         return pending_receipt(row, operation="repository-publication", attempt=attempt)
 
-    def _unknown(self, identity, row):
+    def _unknown(self, identity, row, error=None):
         # Recording an uncertain outcome cannot grant authority or perform a
         # provider effect. Keep even a revoked attempt's no-replay journal.
         try:
             self.repository._client.update_item(
                 TableName=self.repository.table_name,
                 Key=_serialize({"event_id": task_ops_partition(identity.task_id), "arrived_at": KEY}),
-                UpdateExpression="SET operation_status = :unknown",
+                UpdateExpression="SET operation_status = :unknown, failure_diagnostic = :diagnostic",
                 ConditionExpression="owner_token = :owner AND request_digest = :digest AND operation_status = :pending",
                 ExpressionAttributeValues=_serialize(
                     {
@@ -266,6 +267,7 @@ class TaskPublicationService:
                         ":digest": row["request_digest"],
                         ":pending": "pending",
                         ":unknown": "unknown",
+                        ":diagnostic": failure_diagnostic(error),
                     }
                 ),
             )

@@ -33,7 +33,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
 from src.shared.database import get_db, get_session_factory
-from src.tasks import authz, errors, http, snapshot, streaming, validation_results
+from src.tasks import authz, errors, http, publication_status, snapshot, streaming, validation_results
 from src.tasks.events import CursorError, parse_cursor
 from src.tasks.read_store import TaskRecord, TaskStore
 from src.tasks.response import TaskStreamingResponse
@@ -171,9 +171,17 @@ async def read_task(task_id: str, request: Request, db: AsyncSession = Depends(g
     store = get_store()
     record = authz.authorize_task(caller, store, task_id)
     projection = await run_in_threadpool(validation_results.snapshot, store, record)
-    if projection is not None:
+    publication = await run_in_threadpool(publication_status.snapshot, store, record)
+    if projection is not None or publication is not None:
         record = authz.authorize_task(caller, store, task_id)
-    return http.ok(snapshot.render(record, request_id=http.request_id(request), validation_results=validation_results.for_record(projection, record)))
+    return http.ok(
+        snapshot.render(
+            record,
+            request_id=http.request_id(request),
+            validation_results=validation_results.for_record(projection, record),
+            publication_status=publication_status.for_record(publication, record),
+        )
+    )
 
 
 @router.get("/{task_id}/events")

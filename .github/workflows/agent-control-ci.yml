@@ -421,7 +421,7 @@ jobs:
 
       - name: Install dependencies
         working-directory: modules/gateway
-        run: pip install -e '.[dev]' -e '../L5-services[dev]'
+        run: pip install -e '.[dev]' -e '../L5-services[dev]' -e '../../libs/python/adp-common[l5-consumers]'
 
       - name: Lint control modules
         working-directory: modules/gateway
@@ -725,7 +725,7 @@ jobs:
 
       - name: Install dependencies
         working-directory: modules/gateway
-        run: pip install -e '.[dev]' -e '../L5-services[dev]'
+        run: pip install -e '.[dev]' -e '../L5-services[dev]' -e '../../libs/python/adp-common[l5-consumers]'
 
       - name: Setup Node for chat ports
         uses: actions/setup-node@v7

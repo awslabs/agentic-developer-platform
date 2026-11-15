@@ -214,10 +214,13 @@ def _read(repository, task_id, tenant, principal, validation_table):
     unresolved_reads = []
     unresolved_updates = []
     unresolved_validations = []
+    publications = []
+    unresolved_publications = []
     for row in operations:
         key = row["arrived_at"]
         if key.startswith("PUBLICATION#"):
-            return blocked("task_publication_reconciliation_required", "A publication was prepared or attempted; reconcile it before another repair.")
+            publications.append(row)
+            continue
         if not key.startswith(("MODEL#", "TOOL#")):
             continue
         if row.get("scope") != scope or any(
@@ -230,6 +233,8 @@ def _read(repository, task_id, tenant, principal, validation_table):
                 unresolved_reads.append(row)
             elif key.startswith("TOOL#") and row.get("tool") == "task_board.update":
                 unresolved_updates.append(row)
+            elif key.startswith("TOOL#") and row.get("tool") == "change.create":
+                unresolved_publications.append(row)
             elif key.startswith("TOOL#") and row.get("tool") == "validation.run":
                 unresolved_validations.append(row)
             else:
@@ -258,6 +263,23 @@ def _read(repository, task_id, tenant, principal, validation_table):
             return blocked("task_validation_stop_unconfirmed", "A validation job is still running, unknown, or belongs to another attempt.")
         if job.get("request_digest") != payload_digest({"identity": identity, "request": job.get("request")}):
             return blocked("task_validation_inventory_unconfirmed", "The validation job binding does not match its receipt.")
+    closure = None
+    if publications or unresolved_publications:
+        from src.agentauth.task_publication_recovery import publication_closure
+
+        complete_validation = _inventory(repository, table=validation_table, partition=task_partition(task_id))
+        if len(publications) != 1 or len(unresolved_publications) != 1 or complete_validation != [native, *jobs]:
+            return blocked("task_publication_reconciliation_required", "Publication and complete validation evidence require reconciliation.")
+        closure = publication_closure(
+            repository=repository,
+            task=task,
+            grant=grant,
+            operations=operations,
+            validation=complete_validation,
+            tool=unresolved_publications[0],
+        )
+        if closure is None:
+            return blocked("task_publication_reconciliation_required", "The stopped publication lacks its exact independent audit.")
     if unresolved_validations:
         from src.agentauth.task_validation_recovery import cancelled_validation_tool
 
@@ -279,10 +301,19 @@ def _read(repository, task_id, tenant, principal, validation_table):
             repository=repository, task=task, grant=grant, operations=operations, validation=[native, *jobs], tool=unresolved_updates[0]
         ):
             return blocked("task_operation_outcome_unconfirmed", "A board update lacks its audited native no-effect reconciliation.")
-    return {"task": task, "grant": grant, "operations": operations, "models": model_rows, "validation": native, "jobs": jobs, "identity": identity}
+    return {
+        "task": task,
+        "grant": grant,
+        "operations": operations,
+        "models": model_rows,
+        "validation": native,
+        "jobs": jobs,
+        "identity": identity,
+        "publication_closure": closure,
+    }
 
 
-async def inspect_recovery(repository, *, task_id, tenant, principal, validation_table=None, budget=None):
+async def inspect_recovery(repository, *, task_id, tenant, principal, validation_table=None, budget=None, publication_visibility=None):
     """Return a safe blocker or a sealed proof from actual native readback."""
     validation_table = os.environ.get("ADP_VALIDATION_TABLE", "") if validation_table is None else validation_table
     try:
@@ -310,6 +341,18 @@ async def inspect_recovery(repository, *, task_id, tenant, principal, validation
                 target = replace(budget._target(scope="task:" + task_id, cap=grant["limits"]["max_usd"]), entity_type="run")
                 await budget.verify_settlement(row["turn_id"], cost, [target])
         await budget.verify_settlement(reservation["reservation_id"], amount, [_restore_target(value) for value in reservation["targets"]])
+        visibility = None
+        closure = evidence["publication_closure"]
+        if closure is not None:
+            if publication_visibility is None:
+                return blocked("task_publication_visibility_unconfirmed", "A fresh canonical provider and current owner check is required.")
+            try:
+                from src.agentauth.task_publication_visibility import validate_visibility
+
+                visibility = await publication_visibility(closure["plan"]["basis"])
+                validate_visibility(visibility, task_id=task_id, frozen=grant["repository_binding"])
+            except Exception:
+                return blocked("task_publication_visibility_unconfirmed", "Publication visibility or current owner authority could not be confirmed.")
         # Terminal state alone does not stop late settlement. Re-read the exact
         # inventories after ledger reads; changed evidence must be reviewed again.
         refreshed = await run_in_threadpool(_read, repository, task_id, tenant, principal, validation_table)
@@ -325,6 +368,9 @@ async def inspect_recovery(repository, *, task_id, tenant, principal, validation
             "reservation_id": reservation["reservation_id"],
             "priced_total_usd": str(amount),
         }
+        if closure is not None:
+            proof["publication_recovery_snapshot"] = closure["snapshot"]
+            proof["publication_visibility_sha256"] = payload_digest(visibility)
         return {"allowed": True, "blocker": None, "proof": proof}
     except (BotoCoreError, ClientError, TaskStoreError):
         return blocked("task_recovery_unconfirmed", "The native Task or validation inventory could not be read.")

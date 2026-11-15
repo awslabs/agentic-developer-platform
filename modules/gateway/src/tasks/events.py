@@ -384,6 +384,7 @@ def snapshot_frame(
     oldest_event_cursor: str | None,
     task_board: dict | None = None,
     validation_results: dict | None = None,
+    publication_status: dict | None = None,
 ) -> dict:
     """Build the opening SSE frame: current state, deliberately not a position.
 
@@ -406,6 +407,7 @@ def snapshot_frame(
         "advances_last_event_id": False,
         **({"task_board": task_board} if task_board is not None else {}),
         **({"validation_results": validation_results} if validation_results is not None else {}),
+        **({"publication_status": publication_status} if publication_status is not None else {}),
     }
 
 

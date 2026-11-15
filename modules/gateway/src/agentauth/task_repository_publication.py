@@ -15,7 +15,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from src.agentauth.github_operation_service import installation_token
 from src.agentauth.github_operations import OperationRefusedError
-from src.agentauth.github_provider import FileChange, GitHubProvider, ProviderConflictError
+from src.agentauth.github_provider import FileChange, GitHubProvider, ProviderConflictError, ProviderRequestError
+from src.agentauth.task_publication_diagnostics import provider_stage
 from src.agentauth.task_repository_policy import validate_frozen_repository
 from src.agentauth.task_repository_scope import ScopedTree, projection, selected, tree_sha
 from src.agentauth.task_repository_source import SourceAssignment, authorize_source_connection
@@ -106,7 +107,11 @@ class TaskGitHubPublication(GitHubProvider):
 
     async def _call(self, method, path, **kwargs):
         await self.reauthorize()
-        result = await super()._call(method, path, **kwargs)
+        try:
+            result = await super()._call(method, path, **kwargs)
+        except ProviderRequestError as error:
+            error.publication_stage = provider_stage(method, path, repository=self.repo, branch=self.assignment.branch)
+            raise
         if method == "GET" and path == f"/repos/{self.repo}/git/commits/{self.manifest.source_revision}":
             if result.get("tree", {}).get("sha") != self.provider_base_tree:
                 raise ProviderConflictError("Materialized source tree differs from provider source")

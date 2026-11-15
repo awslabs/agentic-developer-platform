@@ -43,7 +43,7 @@ from dataclasses import dataclass
 
 from starlette.concurrency import run_in_threadpool
 
-from src.tasks import errors, validation_results
+from src.tasks import errors, publication_status, validation_results
 from src.tasks.events import (
     encode_event,
     encode_heartbeat,
@@ -175,7 +175,8 @@ async def stream_events(
     try:
         record = await request.recheck()
         projection = await run_in_threadpool(validation_results.snapshot, store, record)
-        if projection is not None:
+        publication = await run_in_threadpool(publication_status.snapshot, store, record)
+        if projection is not None or publication is not None:
             record = await request.recheck()
     except TaskStoreError:
         logger.warning("Task API stream refused: task storage unavailable", exc_info=True)
@@ -190,6 +191,7 @@ async def stream_events(
             oldest_event_cursor=record.oldest_event_cursor,
             task_board=record.task_board,
             validation_results=validation_results.for_record(projection, record),
+            publication_status=publication_status.for_record(publication, record),
         )
     )
 

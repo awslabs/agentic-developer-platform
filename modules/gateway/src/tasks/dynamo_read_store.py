@@ -221,6 +221,11 @@ class DynamoTaskReadStore:
             self._validation_results = ValidationResults(self.repository, self)
         return self._validation_results.read(record)
 
+    def read_publication_status(self, record):
+        from src.tasks.publication_status import read
+
+        return read(self.repository, record)
+
     def read_events(self, *, task_id: str, after_sequence: int, limit: int) -> list[TaskEvent]:
         try:
             return [_event(row) for row in self.repository.read_events(task_id=task_id, after_sequence=after_sequence, limit=limit)]

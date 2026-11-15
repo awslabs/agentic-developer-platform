@@ -28,7 +28,7 @@ from src.tasks.read_store import TaskRecord
 NONTERMINAL_STATUSES = frozenset({"accepted", "queued", "running", "waiting_for_input", "cancel_requested"})
 
 
-def render(record: TaskRecord, *, request_id: str, validation_results: dict | None = None) -> dict:
+def render(record: TaskRecord, *, request_id: str, validation_results: dict | None = None, publication_status: dict | None = None) -> dict:
     """Build the snapshot body for ``GET /v1/tasks/{task_id}``.
 
     ``request_id`` is threaded in from the route rather than generated here: the
@@ -92,5 +92,8 @@ def render(record: TaskRecord, *, request_id: str, validation_results: dict | No
 
     if validation_results is not None:
         body["validation_results"] = validation_results
+
+    if publication_status is not None:
+        body["publication_status"] = publication_status
 
     return body

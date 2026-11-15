@@ -111,6 +111,7 @@
       "properties": {
         "task_board": { "$ref": "task-board.schema.json#/$defs/BoardSnapshot" },
         "validation_results": { "$ref": "validation-results.schema.json#/$defs/snapshot" },
+        "publication_status": { "$ref": "publication-status.schema.json#/$defs/snapshot" },
         "product_id": { "type": "string", "minLength": 1, "maxLength": 36 },
         "project_id": { "type": "string", "minLength": 1, "maxLength": 255 },
         "schema_version": { "$ref": "common.schema.json#/$defs/schema_version" },

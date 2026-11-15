@@ -381,4 +381,49 @@ async def recovery_eligibility(actor, run, task_id, request, *, db):
     from src.agentauth.task_recovery_eligibility import inspect_recovery
 
     await task_observation(actor, run, task_id, request, db=db)
-    return await inspect_recovery(TaskStore(), task_id=task_id, tenant=actor.org_id, principal="human:" + actor.user_id)
+
+    async def visibility(basis):
+        return await stopped_publication_visibility(actor, run, task_id, request, basis, db=db)
+
+    return await inspect_recovery(
+        TaskStore(),
+        task_id=task_id,
+        tenant=actor.org_id,
+        principal="human:" + actor.user_id,
+        publication_visibility=visibility,
+    )
+
+
+async def stopped_publication_visibility(actor, run, task_id, request, basis, *, db):
+    """Fresh current-owner/Product/policy checks for each provider GET and retry.
+
+    This grants no old Task authority. Only the native successor admission path
+    may create a new Task after consuming the separate audit.
+    """
+    from src.admin.membership_revocation import require_not_revoked_context
+    from src.agentauth.task_publication_visibility import observe_stopped_publication
+    from src.agentauth.task_repository_policy import require_current_repository
+    from src.agentauth.task_service_policy import TaskServicePolicyStore
+
+    frozen = basis["publication"]["binding"]["repository_binding"]
+    if (
+        basis["identity"]["task_id"] != task_id
+        or basis["identity"]["tenant"] != actor.org_id
+        or basis["identity"]["canonical_principal"] != "human:" + actor.user_id
+    ):
+        raise HTTPException(404, detail={"code": "not_found"})
+
+    async def reauthorize():
+        await require_not_revoked_context(actor, db)
+        await task_observation(actor, run, task_id, request, db=db)
+        policy = await run_in_threadpool(TaskServicePolicyStore().get, tenant_id=actor.org_id, canonical_principal_id="human:" + actor.user_id)
+        if (
+            not policy
+            or policy.get("status") != "active"
+            or request["persona"] not in policy.get("allowed_personas", [])
+            or not {"submit", "read", "artifacts"}.issubset(policy.get("task_scopes", []))
+        ):
+            raise HTTPException(409, detail={"code": "remediation_task_not_enrolled"})
+        require_current_repository(frozen, policy)
+
+    return await observe_stopped_publication(db=db, tenant=actor.org_id, task_id=task_id, frozen=frozen, reauthorize=reauthorize)
