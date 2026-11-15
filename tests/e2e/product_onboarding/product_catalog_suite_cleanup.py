@@ -18,11 +18,23 @@ def cleanup(suite):
     if "catalog_suite" not in state.document:
         # The recovery marker precedes setup. No catalog mutation can precede
         # this journal, but the provider may already hold its ownership lock.
-        return provider.recover()
+        receipt = provider.recover()
+        if state.document.get("cases") == {} and not state.document.get("catalog_writes"):
+            return {**receipt, "setup_aborted": True, "no_work_created": True}
+        return receipt
     restore_scope_owner_role(provider)
     restore_catalog_role(provider)
     restore_team(provider)
     saved = deepcopy(state.document["catalog_suite"])
+    if not state.document["cases"] and not state.document.get("catalog_writes"):
+        # Every Product/relationship write has a durable case or intent first.
+        # Preserve the original setup error while proving the empty attempt was
+        # restored. Never manufacture a case to satisfy acceptance validation.
+        restore_private_team(provider)
+        if provider.snapshot() != saved["before"]:
+            raise ValueError("Aborted catalog setup changed pre-existing Product discovery")
+        state.save({**state.document, "catalog_suite": {**saved, "cleanup_pending": False}})
+        return {**provider.recover(), "setup_aborted": True, "no_work_created": True}
     if "cleanup_at" not in saved:
         saved["cleanup_at"] = state.document.get("catalog_recovery", {}).get("cleanup_at") or wire(datetime.now(timezone.utc))
         state.save({**state.document, "catalog_suite": saved})
