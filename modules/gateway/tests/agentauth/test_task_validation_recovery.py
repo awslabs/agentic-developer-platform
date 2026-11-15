@@ -189,9 +189,7 @@ async def test_cancelled_job_never_bypasses_ownership_or_native_gates(cancelled,
     elif fault == "check_timeout":
         s.grant["repository_binding"]["binding"]["validation_checks"][0]["timeout_seconds"] = 121
     elif fault in {"check_boolean_timeout", "check_fractional_timeout"}:
-        s.grant["repository_binding"]["binding"]["validation_checks"][0]["timeout_seconds"] = (
-            True if fault == "check_boolean_timeout" else 1.5
-        )
+        s.grant["repository_binding"]["binding"]["validation_checks"][0]["timeout_seconds"] = True if fault == "check_boolean_timeout" else 1.5
     elif fault == "source_commit":
         s.source["commit"] = "c" * 40
     elif fault == "job_unknown":
