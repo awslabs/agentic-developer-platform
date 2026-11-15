@@ -47,7 +47,7 @@ def fixture_run(scenario):
         actor = headers["Authorization"].removeprefix("Bearer synthetic-")
         calls.append((path, actor, params))
         status = 200
-        response_headers = {"X-Catalog-View": "historical"}
+        response_headers = {"x-catalog-view": "historical"}
         if path == "/api/auth/me":
             body = {"account_type": "human", "is_admin": False,
                     "org_id": plan["actors"][actor]["tenant_id"],
@@ -82,8 +82,10 @@ def fixture_run(scenario):
             project_id = path.split("/")[-2]
             if actor == "revoked" or (actor == "authorized" and project_id in (second["project_id"], "unknown")):
                 status = 403 if actor == "revoked" else 404
-                body = {"detail": ("Private outcome" if faults.get("leaked_detail") and project_id != "unknown"
-                                   else "Unavailable"), **({"total": 1} if faults.get("leaked_count") else {})}
+                code = "permission_denied" if status == 403 else "not_found"
+                body = {"code": code, "message": ("Private outcome" if faults.get("leaked_detail") and project_id != "unknown"
+                                                   else code.replace("_", " ")),
+                        **({"total": 1} if faults.get("leaked_count") else {})}
             else:
                 receipt = expected["contributions"][project_id]
                 time = "before" if params.get("decision_at") == [plan["timeline"]["before_correction"]] else "after"
@@ -99,6 +101,8 @@ def fixture_run(scenario):
                 body = {"items": rows}
         else:
             raise AssertionError("Unexpected Product/catalog route")
+        if path.endswith(("/memberships", "/contributions")) and faults.get("history_header_path", "not-selected") in path:
+            response_headers = {} if faults.get("missing_history_header") else {"x-catalog-view": "current"}
         return SimpleNamespace(status=status, headers=response_headers, json=lambda: deepcopy(body))
 
     provider = SimpleNamespace(state=state, binding=binding, run_id=binding["run_id"],
@@ -192,3 +196,15 @@ def test_history_expectations_are_owned_and_cannot_change_after_recorded_attempt
 @pytest.fixture
 def scenario():
     return scenario_fixture.__wrapped__()
+
+
+@pytest.mark.parametrize("path", ["/memberships", "/contributions"])
+@pytest.mark.parametrize("missing", [False, True])
+def test_history_live_readback_requires_historical_header(scenario, monkeypatch, path, missing):
+    provider, sessions, _, faults = fixture_run(scenario)
+    faults.update(history_header_path=path, missing_history_header=missing)
+    monkeypatch.setattr("tests.e2e.product_onboarding.product_catalog_live_history.check_served_assets",
+                        lambda *args: None)
+    with pytest.raises(AssertionError, match="membership|Contribution"):
+        verify_live_history(provider, sessions, provider.binding["source_revision"],
+                            lambda product, editor: [{"id": product["work_id"], "project_id": product["project_id"]}])
