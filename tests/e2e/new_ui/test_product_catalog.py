@@ -95,3 +95,6 @@ def test_catalog_membership(page, base_url, deployed_features, product_catalog_p
         observed = matching_rows(browser_reads[portfolio["id"]], fixture, portfolio)
         if not observed or any(row != expected[portfolio["id"]] for row in observed):
             raise AssertionError("Served browser membership response differs from independent catalog readback")
+
+    from tests.e2e.product_onboarding.product_catalog_browser import manage_membership_and_view_contribution
+    manage_membership_and_view_contribution(page, product_catalog_provider, fixture)

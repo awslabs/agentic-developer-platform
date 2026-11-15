@@ -48,7 +48,9 @@ def test_recovery_plan_pins_release_owner_clock_and_collectable_local_selectors(
                              "portfolios": ["Commerce", "Shared services"]}
     assert plan["clock"] == state.document["catalog"]["plan"]["clock"]
     for selector in RECOVERY_SELECTORS.values():
-        result = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", selector],
+        result = subprocess.run([sys.executable, "-m", "pytest", "-p",
+                                 "tests.e2e.product_onboarding.catalog_gateway_fixtures",
+                                 "--collect-only", "-q", selector],
                                 cwd=ROOT, capture_output=True, text=True, timeout=30)
         assert result.returncode == 0, result.stdout + result.stderr
         assert result.stdout.splitlines().count(selector) == 1
