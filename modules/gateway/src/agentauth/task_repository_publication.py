@@ -142,6 +142,16 @@ class TaskGitHubPublication(GitHubProvider):
                 raise ProviderConflictError("Provider commit differs from validated publication")
         return result
 
+    async def _prepare_tree(self, changes):
+        if self.binding.get("path_prefixes"):
+            snapshot = await ScopedTree(self, self.binding["path_prefixes"]).load(self.manifest.source_revision)
+            if projection(snapshot.files) != self.manifest.base_tree:
+                raise ProviderConflictError("Scoped workspace source differs from provider source")
+            projected, self.provider_tree = snapshot.overlay(changes)
+            if projected != self.manifest.tree:
+                raise ProviderConflictError("Scoped provider changes differ from validated workspace")
+            self.provider_base_tree = tree_sha(snapshot.root)
+
     async def publish(self, *, title, body, changes):
         if not isinstance(title, str) or not title.strip() or len(title) > 255 or not isinstance(body, str) or len(body.encode()) > 16384:
             raise OperationRefusedError("Task change description exceeds bound")
@@ -155,14 +165,7 @@ class TaskGitHubPublication(GitHubProvider):
             prior = await self._call("GET", f"/repos/{self.repo}/pulls?head={owner}:{self.assignment.branch}&state=all&per_page=100&page=1")
             if not isinstance(prior, list) or prior:
                 raise ProviderConflictError("Publication operation pull-request visibility is not empty")
-        if self.binding.get("path_prefixes"):
-            snapshot = await ScopedTree(self, self.binding["path_prefixes"]).load(self.manifest.source_revision)
-            if projection(snapshot.files) != self.manifest.base_tree:
-                raise ProviderConflictError("Scoped workspace source differs from provider source")
-            projected, self.provider_tree = snapshot.overlay(changes)
-            if projected != self.manifest.tree:
-                raise ProviderConflictError("Scoped provider changes differ from validated workspace")
-            self.provider_base_tree = tree_sha(snapshot.root)
+        await self._prepare_tree(changes)
         await self._call("GET", f"/repos/{self.repo}/git/commits/{self.manifest.source_revision}")
         published = state["branch_head"]
         marker = f"ADP-Task: {self.task_id}\nADP-Local-Commit: {self.manifest.local_head}"
@@ -289,6 +292,14 @@ async def observe_task_change(*, db, tenant, task_id, frozen, receipt, reauthori
         pull = await provider._call("GET", f"/repos/{provider.repo}/pulls/{receipt['number']}")
         provider._require_assigned_pull_request(pull)
         commit = await provider._call("GET", f"/repos/{provider.repo}/git/commits/{receipt['provider_head']}")
+        if receipt.get("ref_recovery_operation_id") is not None:
+            recovery_id = receipt["ref_recovery_operation_id"]
+            task_publication_branch(task_id, recovery_id)
+            marker = f"ADP-Task: {task_id}\nADP-Local-Commit: {receipt['local_head']}\nADP-Publication-Operation: {publication_operation_id}"
+            if not commit.get("message", "").startswith(f"ADP-Publication-Ref-Recovery: {recovery_id}\n\n") or not commit.get("message", "").endswith(
+                marker
+            ):
+                raise ProviderConflictError("Recovered commit marker differs")
         if (
             state["branch_head"] != receipt["provider_head"]
             or pull.get("head", {}).get("sha") != receipt["provider_head"]

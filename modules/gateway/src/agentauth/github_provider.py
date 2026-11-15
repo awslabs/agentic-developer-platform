@@ -45,6 +45,7 @@ from src.agentauth.github_operations import (
     OperationAssignment,
     OperationRefusedError,
 )
+from src.agentauth.github_response_diagnostics import GitHubResponseDiagnostic, response_diagnostic
 
 logger = logging.getLogger("bedrockgateway.agentauth.github_provider")
 
@@ -55,7 +56,7 @@ _TIMEOUT = 30.0
 
 @dataclass(frozen=True)
 class ProviderFailure:
-    """Fixed diagnostics, never provider response content or evidence of no effect."""
+    """Fixed classifications and allowlisted hints, never raw responses or proof of no effect."""
 
     category: Literal[
         "timeout",
@@ -71,6 +72,7 @@ class ProviderFailure:
         "unexpected_response",
     ]
     http_status: int | None = None
+    response: GitHubResponseDiagnostic | None = None
 
 
 class ProviderRequestError(OperationRefusedError):
@@ -344,14 +346,19 @@ class GitHubProvider:
             raise ProviderUnavailableError(f"provider did not respond to {method} {path}", failure=ProviderFailure(category)) from exc
         if response.status_code in expect:
             return response.json() if response.content else None
+        diagnostic = response_diagnostic(response)
         if response.status_code == 404:
-            raise ProviderNotFoundError("provider resource was not found", failure=ProviderFailure("not_found", 404))
+            raise ProviderNotFoundError("provider resource was not found", failure=ProviderFailure("not_found", 404, diagnostic))
         if response.status_code in (409, 422):
             # 422 on a ref update is how GitHub reports "not a fast-forward".
-            raise ProviderConflictError(f"provider reports a conflict for {method} {path}", failure=ProviderFailure("conflict", response.status_code))
+            raise ProviderConflictError(
+                f"provider reports a conflict for {method} {path}", failure=ProviderFailure("conflict", response.status_code, diagnostic)
+            )
         if response.status_code >= 500 or _rate_limited(response):
             category = "rate_limited" if _rate_limited(response) else "provider_unavailable"
-            raise ProviderUnavailableError(f"provider is unavailable for {method} {path}", failure=ProviderFailure(category, response.status_code))
+            raise ProviderUnavailableError(
+                f"provider is unavailable for {method} {path}", failure=ProviderFailure(category, response.status_code, diagnostic)
+            )
         if response.status_code in (401, 403):
             rules_path = f"/repos/{self.repo}/rules/branches/{quote(self.assignment.default_branch, safe='')}?per_page=100"
             if response.status_code == 403 and method == "GET" and path == rules_path:
@@ -363,7 +370,7 @@ class GitHubProvider:
                     "Upgrade to GitHub Pro or make this repository public to enable this feature."
                 ):
                     raise ProviderBranchRulesUnavailableError(
-                        "branch rules unavailable on repository plan", failure=ProviderFailure("branch_rules_unavailable", 403)
+                        "branch rules unavailable on repository plan", failure=ProviderFailure("branch_rules_unavailable", 403, diagnostic)
                     )
             workflow_operation = (
                 method == "PUT"
@@ -384,17 +391,19 @@ class GitHubProvider:
                     message,
                 ):
                     raise WorkflowPermissionRequiredError(
-                        "GitHub requires workflow permission for this operation", failure=ProviderFailure("workflows_permission_required", 403)
+                        "GitHub requires workflow permission for this operation",
+                        failure=ProviderFailure("workflows_permission_required", 403, diagnostic),
                     )
             # Do not retry: a mediated call is authorized before it is made, so
             # the provider disagreeing means our authority is genuinely absent.
             category = "authentication_required" if response.status_code == 401 else "refused"
-            raise ProviderRequestError("provider refused the mediated operation", failure=ProviderFailure(category, response.status_code))
+            raise ProviderRequestError("provider refused the mediated operation", failure=ProviderFailure(category, response.status_code, diagnostic))
         # An out-of-contract response (including202 Accepted) is not evidence
         # that a mutation was refused or had no effect. Preserve uncertainty.
         error = ProviderUnavailableError if method in {"POST", "PATCH", "PUT", "DELETE"} else ProviderRequestError
         raise error(
-            f"provider returned an unexpected response for {method} {path}", failure=ProviderFailure("unexpected_response", response.status_code)
+            f"provider returned an unexpected response for {method} {path}",
+            failure=ProviderFailure("unexpected_response", response.status_code, diagnostic),
         )
 
     # --- Read -------------------------------------------------------------

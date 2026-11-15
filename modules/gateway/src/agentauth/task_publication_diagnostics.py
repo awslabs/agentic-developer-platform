@@ -8,6 +8,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from src.agentauth.github_provider import ProviderFailure, ProviderRequestError
+from src.agentauth.github_response_diagnostics import GitHubResponseDiagnostic
 
 
 class PublicationDiagnostic(BaseModel):
@@ -43,6 +44,7 @@ class PublicationDiagnostic(BaseModel):
         "unexpected_response",
     ]
     http_status: int | None = Field(default=None, ge=100, le=599)
+    response: GitHubResponseDiagnostic | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 def provider_stage(method, path, *, repository, branch):
@@ -85,6 +87,7 @@ def failure_diagnostic(error):
                 stage=error.publication_stage or "publication",
                 category=error.failure.category,
                 http_status=error.failure.http_status,
+                response=error.failure.response,
             ).model_dump()
         except ValueError:
             pass

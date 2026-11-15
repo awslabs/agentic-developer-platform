@@ -68,8 +68,8 @@ it.each(['reviewed', 'awaiting_artifacts'])('resumes a CLI-prepared %s receipt t
   fireEvent.click(screen.getByRole('button', { name: 'Continue repair and verification' }));
   expect(await screen.findByText('Applying the repair, running checks, and opening a pull request')).toBeInTheDocument();
   expect(calls).toEqual(state === 'awaiting_artifacts'
-    ? ['context', 'status', 'attempts', 'prepare', 'task-artifacts', 'prepare', 'tasks', 'verify']
-    : ['context', 'status', 'attempts', 'prepare', 'tasks', 'verify']);
+    ? ['context', 'attempts', 'status', 'prepare', 'task-artifacts', 'prepare', 'tasks', 'verify']
+    : ['context', 'attempts', 'status', 'prepare', 'tasks', 'verify']);
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 });
 
@@ -114,7 +114,8 @@ it('submits and restores one linked board attempt through the real UI transport 
     if (operation === 'attempts') return response({ current_attempt_id: currentAttempt, attempts: [{
       attempt_id: null, attempt_number: 1, predecessor_task_id: null, task_id: predecessor,
       state: 'failed', error: original.task_observation!.error, retry_allowed: currentAttempt === null, retry_blocker: null,
-    }] });
+    }, ...(currentAttempt ? [{ attempt_id: currentAttempt, attempt_number: 2, predecessor_task_id: predecessor,
+      task_id: taskId, state: 'task_pending', retry_allowed: false, retry_blocker: null }] : [])] });
     if (operation === 'retry') {
       expect(JSON.parse(init.body as string)).toEqual({ expected_predecessor_task_id: predecessor,
         reason: 'Continue the repair with a task board using the retained scan evidence.' });
@@ -155,8 +156,8 @@ it('submits and restores one linked board attempt through the real UI transport 
   expect(await screen.findByText('Applying the repair, running checks, and opening a pull request')).toBeVisible();
   expect(screen.getByText('Attempt 1: failed.')).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Refresh repair status' }));
-  await waitFor(() => expect(calls).toEqual(['context', 'status', 'attempts', 'retry', 'task-artifacts', 'prepare',
-    'task-artifacts', 'prepare', 'tasks', 'verify', 'status', 'attempts', 'status']));
+  await waitFor(() => expect(calls).toEqual(['context', 'attempts', 'status', 'retry', 'task-artifacts', 'prepare',
+    'task-artifacts', 'prepare', 'tasks', 'verify', 'attempts', 'status']));
   expect(screen.getByText(/Repair attempt 2/)).toBeVisible();
   expect(screen.getByText(/Original Task stopped before model work/)).toBeVisible();
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();

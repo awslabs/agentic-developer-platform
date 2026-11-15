@@ -5,7 +5,7 @@ import { getContinuumRemediationContext, getContinuumRemediationStatus, planCont
   verifyContinuumRemediation, uploadContinuumPatchArtifacts, mergeContinuumRemediation,
   getContinuumRemediationAttempts, retryContinuumRemediation, continueContinuumPublication,
   type SecurityResult, type SecurityRemediationReceipt, type SecurityRemediationContext, type ContinuumArtifact,
-  type SecurityRemediationAttempt } from '@/services/l5Services';
+  type SecurityRemediationAttempt, type SecurityRemediationAttempts } from '@/services/l5Services';
 
 const stopped = new Set(['failed', 'partial', 'cancelled', 'blocked', 'expired', 'outcome_unknown']);
 function confirmedContinuation(receipt: SecurityRemediationReceipt) {
@@ -37,10 +37,36 @@ function confirmedPublicationPhase(receipt: SecurityRemediationReceipt) {
     || !Number.isFinite(Date.parse(phase.updated_at)) || !Number.isFinite(Date.parse(phase.expires_at))) return null;
   return phase;
 }
+function confirmedPublicationRefRecovery(receipt: SecurityRemediationReceipt) {
+  const phase = confirmedPublicationPhase(receipt);
+  const recovery = receipt.publication_ref_recovery;
+  if (!phase || phase.state !== 'unknown' || phase.diagnostic?.stage !== 'ref_create' || phase.diagnostic.http_status !== 403
+    || !recovery || recovery.schema !== 'remediation-publication-ref-recovery/v1'
+    || typeof recovery.operation_id !== 'string' || !recovery.operation_id || recovery.operation_id === phase.operation_id
+    || typeof recovery.source_task_id !== 'string' || !recovery.source_task_id
+    || recovery.publication_operation_id !== phase.operation_id || recovery.source_task_id !== receipt.task_id
+    || !['queued', 'running', 'unknown', 'confirmed'].includes(recovery.state)
+    || (recovery.reason_code !== null && typeof recovery.reason_code !== 'string')
+    || recovery.prior_git_objects !== 'may_exist' || recovery.task_resumed !== false || recovery.validation_reexecuted !== false
+    || (recovery.diagnostic && (typeof recovery.diagnostic.stage !== 'string' || typeof recovery.diagnostic.category !== 'string'
+      || (recovery.diagnostic.http_status !== null && (!Number.isInteger(recovery.diagnostic.http_status)
+        || recovery.diagnostic.http_status < 100 || recovery.diagnostic.http_status > 599))))
+    || typeof recovery.updated_at !== 'string' || typeof recovery.expires_at !== 'string'
+    || !Number.isFinite(Date.parse(recovery.updated_at)) || !Number.isFinite(Date.parse(recovery.expires_at))) return null;
+  return recovery;
+}
+function publicationRefRecoveryAvailable(receipt: SecurityRemediationReceipt) {
+  const phase = confirmedPublicationPhase(receipt);
+  return receipt.publication_ref_recovery_available === true && !('publication_ref_recovery' in receipt)
+    && typeof receipt.task_id === 'string' && Boolean(receipt.task_id)
+    && phase?.state === 'unknown' && phase.diagnostic?.stage === 'ref_create' && phase.diagnostic.http_status === 403;
+}
 function finished(receipt: SecurityRemediationReceipt) {
   if (receipt.merge && ['merged', 'blocked', 'outcome_unknown'].includes(receipt.merge.state)) return true;
   const phase = confirmedPublicationPhase(receipt);
-  if ('publication_phase' in receipt && (!phase || ['unknown', 'blocked'].includes(phase.state))) return true;
+  const recovery = confirmedPublicationRefRecovery(receipt);
+  if ('publication_ref_recovery' in receipt && (!recovery || recovery.state === 'unknown')) return true;
+  if ('publication_phase' in receipt && (!phase || (!recovery && ['unknown', 'blocked'].includes(phase.state)))) return true;
   return (receipt.delivery_mode !== 'auto_merge' && (receipt.fixed || (receipt.state === 'pr_ready_unverified' && !receipt.auto_rescan)))
     || receipt.state === 'findings_remain' || stopped.has(receipt.state)
     || (!phase && stopped.has(receipt.task_observation?.state ?? '')) || stopped.has(receipt.candidate_run_state ?? '')
@@ -55,9 +81,12 @@ function progress(receipt: SecurityRemediationReceipt, serverManaged = false) {
   if (stopped.has(receipt.candidate_run_state ?? '')) return 'Verification scan needs attention';
   if (stopped.has(receipt.rescan_readiness?.state ?? '')) return 'Provider readiness check needs attention';
   const phase = confirmedPublicationPhase(receipt);
+  const recovery = confirmedPublicationRefRecovery(receipt);
+  if ('publication_ref_recovery' in receipt && !recovery) return 'Publication recovery status needs confirmation';
   if ('publication_phase' in receipt && !phase) return 'Publication recovery status needs confirmation';
-  if (phase?.state === 'unknown') return 'Publication outcome needs confirmation';
-  if (phase?.state === 'blocked') return 'Publication needs attention';
+  if (recovery?.state === 'unknown') return 'Publication recovery outcome needs confirmation';
+  if (!recovery && phase?.state === 'unknown') return 'Publication outcome needs confirmation';
+  if (!recovery && phase?.state === 'blocked') return 'Publication needs attention';
   if (receipt.task_observation?.state === 'failed' && !phase) return 'Repair Task failed';
   if (receipt.task_observation?.state === 'cancelled') return 'Repair Task cancelled';
   if (!phase && stopped.has(receipt.task_observation?.state ?? '')) return 'Repair Task needs attention';
@@ -68,6 +97,7 @@ function progress(receipt: SecurityRemediationReceipt, serverManaged = false) {
   if (continuation && continuation.state !== 'complete' && Date.parse(continuation.expires_at) <= Date.now()) return 'Workflow permission has expired; confirm the saved outcome';
   if (receipt.merge?.state === 'queued') return 'Waiting in the GitHub merge queue';
   if (receipt.merge?.state === 'waiting') return 'Waiting for GitHub checks before merging';
+  if (recovery && ['queued', 'running'].includes(recovery.state)) return 'Recovering publication of the completed repair';
   if (phase && ['queued', 'running'].includes(phase.state)) return 'Publishing the completed repair';
   if (continuation?.stage === 'waiting_validation' && !phase) return 'Waiting for repository validation';
   if (receipt.delivery_mode === 'auto_merge' && (receipt.fixed || receipt.state === 'pr_ready_unverified')) return 'Checks passed; preparing automatic merge';
@@ -91,18 +121,46 @@ function pullRequestUrl(receipt: SecurityRemediationReceipt): string | undefined
 
 type RepairScope = readonly [string, string, string, string];
 async function currentRepair(scope: RepairScope) {
-  const original = await getContinuumRemediationStatus(...scope);
+  const originalFallback = async (historyNotFound = false) => {
+    try {
+      const original = await getContinuumRemediationStatus(...scope);
+      return { receipt: { ...original, retry_allowed: false, retry_blocker: null },
+        attempts: [] as SecurityRemediationAttempt[], historyConfirmed: false };
+    } catch (error) {
+      // Both native reads must report absence before a new repair is offered.
+      if (historyNotFound && (error as { status?: number })?.status === 404) throw error;
+      // An unconfirmed history cannot establish that there is no saved repair.
+      throw new Error('Saved repair history could not be confirmed');
+    }
+  };
+  let history: SecurityRemediationAttempts;
   try {
-    const history = await getContinuumRemediationAttempts(...scope);
-    if (!Array.isArray(history.attempts) || (history.current_attempt_id !== null && typeof history.current_attempt_id !== 'string')) {
+    history = await getContinuumRemediationAttempts(...scope);
+    const validId = (id: unknown) => id === null || (typeof id === 'string' && id.trim().length > 0);
+    if (!history || !Array.isArray(history.attempts) || !validId(history.current_attempt_id)
+      || history.attempts.some((attempt, index) => !attempt || !validId(attempt.attempt_id) || typeof attempt.state !== 'string'
+        || (attempt.attempt_id === null) !== (index === 0) || attempt.attempt_number !== index + 1
+        || typeof attempt.retry_allowed !== 'boolean')
+      || new Set(history.attempts.map(attempt => attempt.attempt_id)).size !== history.attempts.length
+      || (history.attempts.length ? history.attempts[history.attempts.length - 1].attempt_id !== history.current_attempt_id : history.current_attempt_id !== null)) {
       throw new Error('Repair history was not confirmed');
     }
-    const receipt = history.current_attempt_id ? await getContinuumRemediationStatus(...scope, history.current_attempt_id) : original;
+  } catch (error) {
+    return originalFallback((error as { status?: number })?.status === 404);
+  }
+  try {
+    // Resolve the selected attempt first. Its predecessor need not load before
+    // the current workflow and board can be shown.
+    const receipt = history.current_attempt_id ? await getContinuumRemediationStatus(...scope, history.current_attempt_id)
+      : await getContinuumRemediationStatus(...scope);
+    if ((receipt.attempt_id ?? null) !== history.current_attempt_id) throw new Error('The repair attempt changed');
     const current = history.attempts.find(attempt => attempt.attempt_id === history.current_attempt_id);
     return { receipt: { ...receipt, retry_allowed: current?.retry_allowed === true, retry_blocker: current?.retry_blocker ?? null },
       attempts: history.attempts, historyConfirmed: true };
-  } catch {
-    return { receipt: { ...original, retry_allowed: false, retry_blocker: null }, attempts: [], historyConfirmed: false };
+  } catch (error) {
+    if (history.current_attempt_id) return originalFallback();
+    if (!history.attempts.length) throw error;
+    throw new Error('Saved repair status could not be confirmed');
   }
 }
 
@@ -140,7 +198,9 @@ function Patch({ productId, projectId, result, artifact, patches, productAutoRes
   const setReceipt = useCallback((saved: SecurityRemediationReceipt) => {
     // A missing or unrecognized follow-up field cannot transfer a server-owned
     // attempt back to browser automation. Linked attempts have separate intent.
-    if ('continuation' in saved) serverAttempts.current.add(saved.attempt_id ?? 'original');
+    if ('continuation' in saved || 'publication_phase' in saved || 'publication_ref_recovery' in saved) {
+      serverAttempts.current.add(saved.attempt_id ?? 'original');
+    }
     setRetainedReceipt(saved);
   }, []);
   const [attempts, setAttempts] = useState<SecurityRemediationAttempt[]>([]);
@@ -159,6 +219,8 @@ function Patch({ productId, projectId, result, artifact, patches, productAutoRes
   const serverManaged = Boolean(receipt && serverAttempts.current.has(receipt.attempt_id ?? 'original'));
   const continuation = receipt && confirmedContinuation(receipt);
   const publicationPhase = receipt && confirmedPublicationPhase(receipt);
+  const publicationRefRecovery = receipt && confirmedPublicationRefRecovery(receipt);
+  const canRecoverPublicationRef = Boolean(receipt && publicationRefRecoveryAvailable(receipt));
 
   const hasReceipt = Boolean(receipt);
   useEffect(() => {
@@ -274,15 +336,21 @@ function Patch({ productId, projectId, result, artifact, patches, productAutoRes
     } finally { action.current = false; if (alive.current) setBusy(false); }
   }
   async function continuePublication() {
-    if (action.current || !ready || !receipt?.publication_recovery_available || receipt.publication_phase) return;
+    if (action.current || !ready || !receipt
+      || (!canRecoverPublicationRef && !(receipt.publication_recovery_available === true && !receipt.publication_phase))) return;
     action.current = true; setBusy(true); setError('');
     try {
       const saved = await continueContinuumPublication(...scope, receipt.attempt_id);
       if (!alive.current) return;
-      if (!confirmedPublicationPhase(saved) || !confirmedContinuation(saved)) throw new Error('Publication was not confirmed');
+      if ((saved.attempt_id ?? null) !== (receipt.attempt_id ?? null) || !confirmedPublicationPhase(saved) || !confirmedContinuation(saved)
+        || (canRecoverPublicationRef && (!confirmedPublicationRefRecovery(saved) || saved.task_id !== receipt.task_id
+          || saved.publication_phase?.operation_id !== receipt.publication_phase?.operation_id))) throw new Error('Publication was not confirmed');
       setReceipt(saved);
     } catch {
-      if (alive.current) setError('Publication admission could not be confirmed. Refresh saved progress before continuing.');
+      if (alive.current) {
+        setReady(false); setWatching(false);
+        setError('Publication admission could not be confirmed. Refresh saved progress before continuing.');
+      }
     } finally { action.current = false; if (alive.current) setBusy(false); }
   }
   async function retry() {
@@ -369,9 +437,25 @@ function Patch({ productId, projectId, result, artifact, patches, productAutoRes
       </p>}
       {publicationPhase && <section aria-label="Publication recovery">
         <p>Completed fixes and {publicationPhase.retained_check_count} passing checks are retained from {publicationPhase.retained_validation_count} validation runs.</p>
-        <p>The original repair Task stopped during publication. ADP continues the publication step and then follows your saved verification and delivery choices.</p>
+        <p>{['unknown', 'blocked'].includes(publicationPhase.state)
+          ? 'The original publication attempt stopped. Its outcome and response remain recorded.'
+          : publicationPhase.state === 'confirmed'
+            ? 'The completed repair was published. Verification and delivery use your saved choices.'
+            : 'ADP is publishing the completed fixes using the retained checks.'}</p>
         {publicationPhase.diagnostic && <p>Publication response: {publicationPhase.diagnostic.stage.replace(/_/g, ' ')}; {publicationPhase.diagnostic.category.replace(/_/g, ' ')}{publicationPhase.diagnostic.http_status ? ` (HTTP ${publicationPhase.diagnostic.http_status})` : ''}.</p>}
       </section>}
+      {publicationRefRecovery && <section aria-label="Publication recovery attempt">
+        <h6>Publication recovery attempt</h6>
+        <p>{publicationRefRecovery.state === 'queued' ? 'Recovery is queued.'
+          : publicationRefRecovery.state === 'running' ? 'Recovery is publishing the completed fixes.'
+            : publicationRefRecovery.state === 'confirmed' ? 'Recovery confirmed publication.'
+              : 'Recovery stopped with an unconfirmed outcome. Refresh to view its saved progress.'}</p>
+        {publicationRefRecovery.diagnostic && <p>Recovery response: {publicationRefRecovery.diagnostic.stage.replace(/_/g, ' ')}; {publicationRefRecovery.diagnostic.category.replace(/_/g, ' ')}{publicationRefRecovery.diagnostic.http_status ? ` (HTTP ${publicationRefRecovery.diagnostic.http_status})` : ''}.</p>}
+      </section>}
+      {canRecoverPublicationRef && <>
+        <p>The saved fix and passing checks are available for one publication recovery.</p>
+        <button type="button" disabled={busy || !ready} onClick={() => void continuePublication()}>Recover publication</button>
+      </>}
       {receipt.publication_recovery_available && !receipt.publication_phase && <>
         <p>The completed fixes and passing checks can be reused to finish publication.</p>
         <button type="button" disabled={busy || !ready} onClick={() => void continuePublication()}>Continue publication</button>
@@ -394,6 +478,7 @@ function Patch({ productId, projectId, result, artifact, patches, productAutoRes
       {receipt.merge?.merge_commit && <p>Merged commit: {receipt.merge.merge_commit}. Deployment status is tracked separately.</p>}
       <details><summary>Repair references</summary><p>State: {receipt.state}. Task: {receipt.task_id ?? 'not submitted'}.</p>
         {publicationPhase && <p>Publication operation: {publicationPhase.operation_id}. State: {publicationPhase.state}. Original Task: {receipt.task_observation?.state}.</p>}
+        {publicationRefRecovery && <p>Publication recovery operation: {publicationRefRecovery.operation_id}. State: {publicationRefRecovery.state}.</p>}
         {receipt.candidate_run_id && <p>Verification run: {receipt.candidate_run_id}. State: {receipt.candidate_run_state ?? 'pending'}.</p>}
         {receipt.candidate_result_id && <p>Verification result: {receipt.candidate_result_id}.</p>}
       </details>

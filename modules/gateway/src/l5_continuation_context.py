@@ -111,6 +111,8 @@ async def fence(db, *, read_only=False, seal=False):
     )
     if request.get("publication_operation_id") != (row.receipt.get("publication_phase") or {}).get("operation_id"):
         raise refused()
+    if request.get("publication_ref_recovery_operation_id") != (row.receipt.get("publication_ref_recovery") or {}).get("operation_id"):
+        raise refused()
     if digest(intent(row.receipt)) != request["intent_sha256"]:
         raise refused()
     pointer = row.receipt.get("continuation")

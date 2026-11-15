@@ -778,9 +778,25 @@ export interface SecurityPublicationPhase {
   task_resumed: false;
   validation_reexecuted: false;
 }
+export interface SecurityPublicationRefRecovery {
+  schema: 'remediation-publication-ref-recovery/v1';
+  operation_id: string;
+  publication_operation_id: string;
+  source_task_id: string;
+  state: 'queued' | 'running' | 'unknown' | 'confirmed';
+  reason_code: string | null;
+  diagnostic?: SecurityPublicationPhase['diagnostic'];
+  updated_at: string;
+  expires_at: string;
+  prior_git_objects: 'may_exist';
+  task_resumed: false;
+  validation_reexecuted: false;
+}
 export interface SecurityRemediationReceipt {
   publication_phase?: SecurityPublicationPhase;
   publication_recovery_available?: boolean;
+  publication_ref_recovery_available?: boolean;
+  publication_ref_recovery?: SecurityPublicationRefRecovery;
   continuation?: SecurityRemediationContinuation;
   attempt_id?: string | null;
   attempt_number?: number;

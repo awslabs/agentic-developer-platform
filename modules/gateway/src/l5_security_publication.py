@@ -134,7 +134,9 @@ async def decorate(backend, run, receipt):
         return receipt
     job = await read_job(backend.db, backend.actor, run, task_id, receipt["task_request"])
     if job is not None:
-        return {**receipt, "publication_phase": status(job)}
+        from src.l5_security_publication_ref_recovery import decorate as recovery_view
+
+        return await recovery_view(backend, run, {**receipt, "publication_phase": status(job)}, job)
     if (receipt.get("task_observation") or {}).get("state") != "failed" or has_effect_intent(receipt):
         return receipt
     try:
@@ -168,6 +170,13 @@ async def start(backend, product_id, project_id, result_id, artifact_id, *, atte
     await task_observation(backend.actor, run, task_id, receipt["task_request"], db=backend.db)
     existing = await read_job(backend.db, backend.actor, run, task_id, receipt["task_request"], lock=True)
     if existing is not None:
+        from src.l5_security_publication_ref_recovery import eligible
+        from src.l5_security_publication_ref_recovery import identifier as recovery_identifier
+        from src.l5_security_publication_ref_recovery import start as recover
+
+        recovery = await backend.db.get(ProductOperation, (run.tenant_id, recovery_identifier(run.tenant_id, existing.id)))
+        if eligible(existing) or recovery is not None:
+            return await recover(backend, run, row, existing, attempt_id=attempt_id)
         # Repeated POST returns the original phase without a new deadline/send.
         return await store.security_remediation_continuation(run, result_id, artifact_id, public_receipt(receipt), attempt_id=attempt_id)
     if has_effect_intent(receipt):
@@ -233,6 +242,10 @@ async def advance(backend, continuation, run, receipt):
     job = await read_job(backend.db, backend.actor, run, task_id, request, lock=True)
     if job is None or continuation.request.get("publication_operation_id") != job.id or job.request["intent_sha256"] != digest(intent(receipt)):
         raise refused("remediation_publication_changed")
+    if continuation.request.get("publication_ref_recovery_operation_id"):
+        from src.l5_security_publication_ref_recovery import advance as recover
+
+        return await recover(backend, continuation, run, receipt, job)
     if job.state == "confirmed":
         return None
     if job.state != "queued":
@@ -322,7 +335,14 @@ async def observation(actor, run, task_id, request, *, db, with_repository=False
     if original.get("state") != "failed":
         return (original, frozen) if with_repository else original
     job = await read_job(db, actor, run, task_id, request)
-    if job is None or job.state != "confirmed":
+    if job is None:
+        return (original, frozen) if with_repository else original
+    completion = (job.receipt or {}).get("completion") if job.state == "confirmed" else None
+    if job.state != "confirmed":
+        from src.l5_security_publication_ref_recovery import completion as recovered_completion
+
+        completion = await recovered_completion(db, job)
+    if completion is None:
         return (original, frozen) if with_repository else original
     backend = GatewayConfigurationBackend(db, actor)
     plan = job.request["plan"]
@@ -332,9 +352,7 @@ async def observation(actor, run, task_id, request, *, db, with_repository=False
     async def reauthorize():
         await authorize(backend, run, task_id, request, plan["frozen"], read_only=True)
 
-    proof = await core.observe(
-        db=db, tenant=run.tenant_id, operation_id=job.id, plan=plan, receipt=(job.receipt or {}).get("completion"), reauthorize=reauthorize
-    )
+    proof = await core.observe(db=db, tenant=run.tenant_id, operation_id=job.id, plan=plan, receipt=completion, reauthorize=reauthorize)
     observed = {**original, **proof["observed"]}
     return (observed, proof["frozen"]) if with_repository else observed
 
@@ -353,7 +371,6 @@ async def completed_evidence(db, *, tenant_id, owner_id, run, receipt, result_id
         job = await read_job(db, SimpleNamespace(org_id=tenant_id, user_id=owner_id), run, receipt["task_id"], receipt["task_request"])
         if (
             job is None
-            or job.state != "confirmed"
             or job.request.get("intent_sha256") != digest(intent(receipt))
             or any(
                 job.request.get(key) != value for key, value in (("result_id", result_id), ("artifact_id", artifact_id), ("attempt_id", attempt_id))
@@ -362,13 +379,20 @@ async def completed_evidence(db, *, tenant_id, owner_id, run, receipt, result_id
             or (job.receipt or {}).get("attempted") is not True
         ):
             return False
+        completion = (job.receipt or {}).get("completion") if job.state == "confirmed" else None
+        if job.state != "confirmed":
+            from src.l5_security_publication_ref_recovery import completion as recovered_completion
+
+            completion = await recovered_completion(db, job)
+        if completion is None:
+            return False
         plan = job.request["plan"]
         if plan.get("scope") != {"tenant": tenant_id, "canonical_principal": "human:" + owner_id} or (
             plan.get("product_id"),
             plan.get("project_id"),
         ) != (run.product_id, run.project_id):
             return False
-        expected = core.completion_evidence(plan=plan, operation_id=job.id, receipt=job.receipt.get("completion"))["observed"]
+        expected = core.completion_evidence(plan=plan, operation_id=job.id, receipt=completion)["observed"]
         return all(observed.get(key) == value for key, value in expected.items()) and receipt.get("publication") == expected["publication"]
     except (HTTPException, KeyError, TypeError, ValueError, TaskStoreError):
         return False

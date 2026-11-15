@@ -254,6 +254,32 @@ async def observe(*, db, tenant, operation_id, plan, receipt, reauthorize, provi
     return completion_evidence(plan=plan, operation_id=operation_id, receipt=receipt)
 
 
+async def recover(*, db, tenant, operation_id, recovery_operation_id, plan, reauthorize, pre_ref, provider_client=None):
+    """Separate once-only ref recovery, invoked after its durable service claim."""
+    from src.agentauth.task_repository_ref_recovery import recover_ref
+
+    require(plan.get("schema") == PLAN and plan["scope"]["tenant"] == tenant, "Publication plan tenant or schema differs")
+    publication = await recover_ref(
+        db=db,
+        tenant=tenant,
+        task_id=plan["source_task_id"],
+        frozen=plan["frozen"],
+        manifest=plan["manifest"],
+        title=plan["title"],
+        body=plan["body"],
+        reauthorize=reauthorize,
+        provider_client=provider_client,
+        publication_operation_id=operation_id,
+        recovery_operation_id=recovery_operation_id,
+        pre_ref=pre_ref,
+    )
+    receipt = _receipt(plan, operation_id, publication)
+    await observe(
+        db=db, tenant=tenant, operation_id=operation_id, plan=plan, receipt=receipt, reauthorize=reauthorize, provider_client=provider_client
+    )
+    return receipt
+
+
 def completion_evidence(*, plan, operation_id, receipt):
     """Check persisted service evidence without provider IO or new authority.
 

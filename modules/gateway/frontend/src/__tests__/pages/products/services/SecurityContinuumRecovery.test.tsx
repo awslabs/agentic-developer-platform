@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import SecurityContinuumResults from '@/pages/products/services/SecurityContinuumResults';
 import * as api from '@/services/l5Services';
 import { readTaskEvents } from '@/services/taskActivity';
-import type { SecurityRemediationReceipt, SecurityResult } from '@/services/l5Services';
+import type { SecurityRemediationAttempts, SecurityRemediationReceipt, SecurityResult } from '@/services/l5Services';
 
 vi.mock('@/services/taskActivity', () => ({ readTaskEvents: vi.fn() }));
 vi.mock('@/services/l5Services', () => ({ prepareContinuumRemediation: vi.fn(), startContinuumRemediationTask: vi.fn(),
@@ -25,6 +25,9 @@ const prepared: SecurityRemediationReceipt = { ...original, attempt_id: 'success
   idempotency_key: 'successor-key', task_board_enabled: true, retry_allowed: false,
   task_request: { ...original.task_request, inputs: { repository_binding: 'repo', task_board: { artifact_id: 'new-board' } } } };
 const running: SecurityRemediationReceipt = { ...prepared, state: 'task_pending', task_id: 'successor-task', task_observation: { state: 'running' } };
+const currentHistory: SecurityRemediationAttempts = { current_attempt_id: 'successor', attempts: [originalSummary,
+  { attempt_id: 'successor', attempt_number: 2, predecessor_task_id: 'original-task', task_id: 'successor-task',
+    state: 'task_pending', retry_allowed: false, retry_blocker: null }] };
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -70,7 +73,7 @@ it('uses one retry action to submit the linked board Task and retain the origina
 });
 
 it('restores the latest attempt and its original settings on reload without restarting either Task', async () => {
-  vi.mocked(api.getContinuumRemediationAttempts).mockResolvedValue({ current_attempt_id: 'successor', attempts: [originalSummary] });
+  vi.mocked(api.getContinuumRemediationAttempts).mockResolvedValue(currentHistory);
   mount();
   expect(await screen.findByText(/Repair attempt 2/)).toBeVisible();
   expect(api.getContinuumRemediationStatus).toHaveBeenCalledWith('product', 'project', 'result', 'patch', 'successor');
@@ -80,6 +83,95 @@ it('restores the latest attempt and its original settings on reload without rest
   expect(api.retryContinuumRemediation).not.toHaveBeenCalled();
   expect(api.startContinuumRemediationTask).not.toHaveBeenCalled();
   expect(api.startContinuumRemediationRescan).not.toHaveBeenCalled();
+});
+
+it('loads the selected attempt without waiting for an unavailable original status', async () => {
+  vi.mocked(api.getContinuumRemediationAttempts).mockResolvedValue(currentHistory);
+  vi.mocked(api.getContinuumRemediationStatus).mockImplementation(async (_p, _j, _r, _a, attempt) =>
+    attempt ? running : new Promise(() => {}));
+  mount();
+  expect(await screen.findByText(/Repair attempt 2/)).toBeVisible();
+  expect(screen.getByText(/Original Task failed before model work/)).toBeVisible();
+  expect(api.getContinuumRemediationStatus).toHaveBeenCalledExactlyOnceWith('product', 'project', 'result', 'patch', 'successor');
+  expect(api.prepareContinuumRemediation).not.toHaveBeenCalled();
+  expect(api.retryContinuumRemediation).not.toHaveBeenCalled();
+  expect(api.startContinuumRemediationTask).not.toHaveBeenCalled();
+  expect(api.startContinuumRemediationRescan).not.toHaveBeenCalled();
+  expect(api.mergeContinuumRemediation).not.toHaveBeenCalled();
+});
+
+it('retains the original as read-only fallback when the selected status cannot be read', async () => {
+  vi.mocked(api.getContinuumRemediationAttempts).mockResolvedValue(currentHistory);
+  vi.mocked(api.getContinuumRemediationStatus).mockImplementation(async (_p, _j, _r, _a, attempt) => {
+    if (attempt) throw { status: 404 };
+    return original;
+  });
+  mount();
+  expect(await screen.findByText(/Repair history could not be confirmed/)).toBeVisible();
+  expect(screen.getByText('Repair Task failed')).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Retry repair' })).not.toBeInTheDocument();
+  expect(api.prepareContinuumRemediation).not.toHaveBeenCalled();
+  expect(api.retryContinuumRemediation).not.toHaveBeenCalled();
+  expect(api.startContinuumRemediationTask).not.toHaveBeenCalled();
+});
+
+it.each(['unavailable history', 'selected attempt missing', 'original attempt missing'])('does not offer a fresh repair when %s leaves saved progress unconfirmed', async failure => {
+  if (failure === 'unavailable history') vi.mocked(api.getContinuumRemediationAttempts).mockRejectedValue(new Error('history unavailable'));
+  else vi.mocked(api.getContinuumRemediationAttempts).mockResolvedValue({
+    current_attempt_id: failure === 'selected attempt missing' ? 'successor' : null, attempts: [originalSummary] });
+  vi.mocked(api.getContinuumRemediationStatus).mockRejectedValue({ status: 404 });
+  mount();
+  expect(await screen.findByText(/Repair settings or saved progress could not be loaded/)).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Repair and merge' })).toBeDisabled();
+  expect(api.prepareContinuumRemediation).not.toHaveBeenCalled();
+  expect(api.retryContinuumRemediation).not.toHaveBeenCalled();
+  expect(api.startContinuumRemediationTask).not.toHaveBeenCalled();
+});
+
+it('allows a new repair only after both native history and original status confirm absence', async () => {
+  vi.mocked(api.getContinuumRemediationAttempts).mockRejectedValue({ status: 404 });
+  vi.mocked(api.getContinuumRemediationStatus).mockRejectedValue({ status: 404 });
+  mount();
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Repair and merge' })).toBeEnabled());
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(api.prepareContinuumRemediation).not.toHaveBeenCalled();
+  expect(api.startContinuumRemediationTask).not.toHaveBeenCalled();
+});
+
+it.each([
+  { current_attempt_id: '' }, { current_attempt_id: ' ' }, { current_attempt_id: 2 }, { current_attempt_id: 'unlisted' },
+  { current_attempt_id: null, attempts: currentHistory.attempts },
+  { current_attempt_id: null, attempts: [...currentHistory.attempts].reverse() },
+  { attempts: [originalSummary, originalSummary] }, { attempts: [null] },
+])('keeps malformed or inconsistent repair history read-only: %j', async change => {
+  vi.mocked(api.getContinuumRemediationAttempts).mockResolvedValue({ current_attempt_id: null, attempts: [originalSummary],
+    ...change } as unknown as SecurityRemediationAttempts);
+  mount();
+  expect(await screen.findByText(/Repair history could not be confirmed/)).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Retry repair' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Repair and merge' })).not.toBeInTheDocument();
+  expect(api.getContinuumRemediationStatus).toHaveBeenCalledExactlyOnceWith('product', 'project', 'result', 'patch');
+  expect(api.prepareContinuumRemediation).not.toHaveBeenCalled();
+  expect(api.retryContinuumRemediation).not.toHaveBeenCalled();
+  expect(api.startContinuumRemediationTask).not.toHaveBeenCalled();
+});
+
+it('does not infer a fresh repair from malformed history and an absent original receipt', async () => {
+  vi.mocked(api.getContinuumRemediationAttempts).mockResolvedValue({ current_attempt_id: '', attempts: [] });
+  vi.mocked(api.getContinuumRemediationStatus).mockRejectedValue({ status: 404 });
+  mount();
+  expect(await screen.findByText(/Repair settings or saved progress could not be loaded/)).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Repair and merge' })).toBeDisabled();
+  expect(api.prepareContinuumRemediation).not.toHaveBeenCalled();
+});
+
+it('keeps a status for a different selected attempt read-only', async () => {
+  vi.mocked(api.getContinuumRemediationAttempts).mockResolvedValue(currentHistory);
+  vi.mocked(api.getContinuumRemediationStatus).mockResolvedValue(original);
+  mount();
+  expect(await screen.findByText(/Repair history could not be confirmed/)).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Retry repair' })).not.toBeInTheDocument();
+  expect(api.retryContinuumRemediation).not.toHaveBeenCalled();
 });
 
 it('continues the same successor after an upload interruption without retrying its predecessor again', async () => {
@@ -166,7 +258,7 @@ it.each(['status', 'history'])('disables previously eligible retry when refresh 
 
 it('retains the selected attempt through the optional rescan continuation', async () => {
   const saved = { ...running, auto_rescan: true };
-  vi.mocked(api.getContinuumRemediationAttempts).mockResolvedValue({ current_attempt_id: 'successor', attempts: [originalSummary] });
+  vi.mocked(api.getContinuumRemediationAttempts).mockResolvedValue(currentHistory);
   vi.mocked(api.getContinuumRemediationStatus).mockImplementation(async (_p, _j, _r, _a, attempt) => attempt ? saved : original);
   vi.mocked(api.prepareContinuumRemediation).mockResolvedValue(saved);
   mount();
@@ -186,7 +278,7 @@ it('retains the selected attempt through the optional rescan continuation', asyn
 
 it('uses the selected attempt for automated merge without enabling an unselected rescan', async () => {
   const saved = { ...running, delivery_mode: 'auto_merge' as const };
-  vi.mocked(api.getContinuumRemediationAttempts).mockResolvedValue({ current_attempt_id: 'successor', attempts: [originalSummary] });
+  vi.mocked(api.getContinuumRemediationAttempts).mockResolvedValue(currentHistory);
   vi.mocked(api.getContinuumRemediationStatus).mockImplementation(async (_p, _j, _r, _a, attempt) => attempt ? saved : original);
   vi.mocked(api.prepareContinuumRemediation).mockResolvedValue(saved);
   mount();

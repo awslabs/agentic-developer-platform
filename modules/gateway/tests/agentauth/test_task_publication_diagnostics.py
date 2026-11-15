@@ -127,7 +127,8 @@ async def test_ref_timeout_retains_diagnostics_and_prepared_tree_without_replay(
     assert scope.requests.count(("POST", ROOT + "/git/refs")) == 1
 
 
-async def test_real_adapter_failure_persists_only_sanitized_diagnostic_and_never_relaunches(background, scope):
+@pytest.mark.parametrize("valid_headers", [True, False])
+async def test_real_adapter_failure_persists_only_sanitized_diagnostic_and_never_relaunches(background, scope, valid_headers):
     b, s = background, background.s
     scope.branch_name = "adp-task-" + s.identity.task_id.removeprefix("tsk_")
     scope.owner.return_value = (SimpleNamespace(tenant_id=s.identity.tenant), resolver.OwnerState.RESOLVED)
@@ -136,7 +137,15 @@ async def test_real_adapter_failure_persists_only_sanitized_diagnostic_and_never
     def refuse(request):
         if request.method == "POST" and request.url.path == ROOT + "/git/refs":
             scope.requests.append((request.method, request.url.path))
-            return httpx.Response(403, json={"message": MESSAGE, "token": "private-token"})
+            return httpx.Response(
+                403,
+                json={"message": MESSAGE, "token": "private-token"},
+                headers={
+                    "x-github-request-id": "ABCD:12345:ABCDEF:12345678:ABCDEF12" if valid_headers else "private-token",
+                    "x-accepted-github-permissions": "contents=write" if valid_headers else "contents=write;private-token",
+                    "authorization": "Bearer private-token",
+                },
+            )
         return handle(request)
 
     async def publisher(**kwargs):
@@ -149,7 +158,10 @@ async def test_real_adapter_failure_persists_only_sanitized_diagnostic_and_never
         await b.launch.work[0][1]()
     row = s.service.read(s.identity)
     assert row["operation_status"] == "unknown" and row["automatic_replay_permitted"] is False
-    assert row["failure_diagnostic"] == {"stage": "ref_create", "category": "workflows_permission_required", "http_status": 403}
+    expected = {"stage": "ref_create", "category": "workflows_permission_required", "http_status": 403}
+    if valid_headers:
+        expected["response"] = {"request_id": "ABCD:12345:ABCDEF:12345678:ABCDEF12", "accepted_permissions": "contents=write"}
+    assert row["failure_diagnostic"] == expected
     assert "private" not in json.dumps(row)
     from src.tasks import publication_status
 

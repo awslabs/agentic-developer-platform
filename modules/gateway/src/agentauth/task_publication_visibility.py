@@ -21,7 +21,7 @@ from src.agentauth.task_repository_source import authorize_source_connection
 CONTRACT = "task-publication-canonical-visibility-v1"
 
 
-def validate_visibility(value, *, task_id, frozen):
+def validate_visibility(value, *, task_id, frozen, publication_operation_id=None):
     binding = frozen["binding"]
     expected = {
         "contract": CONTRACT,
@@ -30,7 +30,7 @@ def validate_visibility(value, *, task_id, frozen):
         "repository_id": binding["repository_id"],
         "base_branch": binding["base_branch"],
         "source_revision": binding["source_revision"],
-        "branch": task_publication_branch(task_id),
+        "branch": task_publication_branch(task_id, publication_operation_id),
         "branch_http_status": 404,
         "pull_request_state": "all",
         "pull_request_count": 0,
@@ -61,10 +61,10 @@ def _links(headers):
     return parsed
 
 
-async def observe_stopped_publication(*, db, tenant, task_id, frozen, reauthorize, provider_client=None):
+async def observe_stopped_publication(*, db, tenant, task_id, frozen, reauthorize, provider_client=None, publication_operation_id=None):
     validate_frozen_repository(frozen)
     binding = frozen["binding"]
-    branch = task_publication_branch(task_id)
+    branch = task_publication_branch(task_id, publication_operation_id)
     if binding["provider"] != "github" or not binding.get("source_revision") or branch == binding["base_branch"]:
         raise OperationRefusedError("Stopped publication requires an exact distinct GitHub branch and frozen source")
 
@@ -173,7 +173,7 @@ async def observe_stopped_publication(*, db, tenant, task_id, frozen, reauthoriz
                 "pagination_complete": True,
                 "pages": page,
             }
-            validate_visibility(result, task_id=task_id, frozen=frozen)
+            validate_visibility(result, task_id=task_id, frozen=frozen, publication_operation_id=publication_operation_id)
             return result
     finally:
         if owned:

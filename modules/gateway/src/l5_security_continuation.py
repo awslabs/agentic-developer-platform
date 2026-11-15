@@ -59,7 +59,9 @@ def status(job):
     }
 
 
-async def enqueue(backend, run, result_id, artifact_id, receipt, *, attempt_id=None, publication_operation_id=None):
+async def enqueue(
+    backend, run, result_id, artifact_id, receipt, *, attempt_id=None, publication_operation_id=None, publication_ref_recovery_operation_id=None
+):
     """Runs under the exact repair row lock, in the Task handoff transaction."""
     from src.auth.l5_owner_delegation import _owner
     from src.products.models import Product, Project
@@ -67,6 +69,11 @@ async def enqueue(backend, run, result_id, artifact_id, receipt, *, attempt_id=N
     if receipt.get("publication_phase") and publication_operation_id is None:
         return (await decorate(backend, run, result_id, artifact_id, receipt, attempt_id=attempt_id))["continuation"]
     if publication_operation_id is not None and (receipt.get("publication_phase") or {}).get("operation_id") != publication_operation_id:
+        raise refused()
+    if publication_ref_recovery_operation_id is not None and (
+        publication_operation_id is None
+        or (receipt.get("publication_ref_recovery") or {}).get("operation_id") != publication_ref_recovery_operation_id
+    ):
         raise refused()
     actor = backend.actor
     if (
@@ -105,6 +112,9 @@ async def enqueue(backend, run, result_id, artifact_id, receipt, *, attempt_id=N
     if publication_operation_id is not None:
         request["publication_operation_id"] = publication_operation_id
         key.append(publication_operation_id)
+    if publication_ref_recovery_operation_id is not None:
+        request["publication_ref_recovery_operation_id"] = publication_ref_recovery_operation_id
+        key.append(publication_ref_recovery_operation_id)
     key_hash = digest(key)
     identifier = str(uuid5(NAMESPACE_URL, OPERATION + ":" + key_hash))
     job = await backend.db.get(ProductOperation, (run.tenant_id, identifier), with_for_update=True, populate_existing=True)
@@ -171,6 +181,8 @@ async def decorate(backend, run, result_id, artifact_id, receipt, *, attempt_id=
         raise refused()
     phase = (receipt.get("publication_phase") or {}).get("operation_id")
     if job.request.get("publication_operation_id") != phase:
+        raise refused()
+    if job.request.get("publication_ref_recovery_operation_id") != (receipt.get("publication_ref_recovery") or {}).get("operation_id"):
         raise refused()
     from src.l5_security_publication import decorate as phase_status
 
