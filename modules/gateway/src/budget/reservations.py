@@ -291,11 +291,10 @@ for i = 1, #KEYS do
             redis.call('HDEL', KEYS[i], 'pending:' .. request_id)
             redis.call('HDEL', KEYS[i], 'bounded:' .. request_id)
             redis.call('HDEL', KEYS[i], 'unbounded:' .. request_id)
-            local retained = false
-            for _, field in ipairs(redis.call('HKEYS', KEYS[i])) do
-                if string.sub(field, 1, 9) == 'retained:' then retained = true end
-            end
-            if not retained and redis.call('TTL', KEYS[i]) < ttl then redis.call('EXPIRE', KEYS[i], ttl) end
+            -- Retained holds make their key persistent when admitted. Preserve
+            -- every persistent key without scanning unrelated request fields.
+            local key_ttl = redis.call('TTL', KEYS[i])
+            if key_ttl >= 0 and key_ttl < ttl then redis.call('EXPIRE', KEYS[i], ttl) end
             adjusted = adjusted + 1
         elseif redis.call('HEXISTS', KEYS[i], '__initialized__') == 0 then
             -- Strict accounting is not a disposable settlement-lag cache.
@@ -583,17 +582,18 @@ class ReservationStore:
         end
         for i = 1, #KEYS do
             local ttl = tonumber(ARGV[1 + 2 * i])
+            local previous_ttl = redis.call('TTL', KEYS[i])
             redis.call('HSET', KEYS[i], ARGV[1], '0:' .. (now + ttl))
             redis.call('HSET', KEYS[i], 'unbounded:' .. ARGV[1], '0:' .. now)
             if ARGV[2 + 2 * i] == '1' then
                 redis.call('HSET', KEYS[i], 'retained:' .. ARGV[1], '0:' .. now)
                 redis.call('PERSIST', KEYS[i])
             end
-            local retained = false
-            for _, field in ipairs(redis.call('HKEYS', KEYS[i])) do
-                if string.sub(field, 1, 9) == 'retained:' then retained = true end
+            -- Existing persistent keys retain their obligations. New and
+            -- expiring ordinary keys still receive their bounded retention.
+            if ARGV[2 + 2 * i] ~= '1' and previous_ttl ~= -1 and previous_ttl < ttl then
+                redis.call('EXPIRE', KEYS[i], ttl)
             end
-            if not retained and redis.call('TTL', KEYS[i]) < ttl then redis.call('EXPIRE', KEYS[i], ttl) end
         end
         return 1
         """
