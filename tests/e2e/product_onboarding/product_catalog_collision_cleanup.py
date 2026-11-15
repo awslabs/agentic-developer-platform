@@ -48,6 +48,11 @@ def reconcile_primary_collision(suite):
     require(entry["provision"]["portfolio"] == sibling.get("provision", {}).get("portfolio"))
     portfolio = sibling.get("receipts", {}).get("portfolio")
     require(isinstance(portfolio, dict) and all(portfolio.get(key) for key in ("id", "revision", "change_id")))
+    relationship = sibling.get("receipts", {}).get("relationship")
+    require(isinstance(relationship, dict) and all(relationship.get(key) for key in ("id", "revision", "change_id")))
+    prior_cleanup = previous.get("cleanup_observations", {}).get(sibling["name"], {})
+    require(prior_cleanup.get("closed_revision") and prior_cleanup.get("current_memberships") == []
+            and prior_cleanup.get("portfolio_status") == "retired")
     original = entry["provision"]
     require(original["product_ref"]["record_id"] == catalog["product"]["product_id"])
     require(original["product_ref"]["project_id"] == catalog["product"]["project_id"])

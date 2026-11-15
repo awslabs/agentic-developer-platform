@@ -25,9 +25,9 @@ def collision():
         cases={"primary": {"manifest": product}}, catalog_suite={"cleanup_at": "2026-11-15T11:00:00Z"})
     sibling = deepcopy(entry)
     sibling["provision"]["product_ref"].update(record_id="old", project_id="old-project")
-    sibling["receipts"] = {"portfolio": receipt}
+    sibling["receipts"] = {"portfolio": receipt, "relationship": {"id": "old-membership", "revision": "1", "change_id": "old-link"}}
     prior = {"binding": binding, "catalog": {"product": old_product, "portfolios": [sibling, {}], "cleanup_pending": False,
-                    "cleanup_observations": {"Commerce": {"retired_revision": "2"}}},
+                    "cleanup_observations": {"Commerce": {"retired_revision": "2", "closed_revision": "2", "current_memberships": [], "portfolio_status": "retired"}}},
              "catalog_suite": {"cleanup_pending": False}, "cases": {"primary": {"manifest": old_product, "cleanup": {"owned_absent": True}}}}
     state.read = lambda key: (deepcopy(prior), '"original-etag"')
     observed = {"id": receipt["id"], "revision": "2", "data": {"lifecycle_status": "retired"}}
