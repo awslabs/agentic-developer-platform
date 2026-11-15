@@ -78,7 +78,9 @@ jobs:
       - name: Install live browser and gateway dependencies
         run: |
           set -euo pipefail
-          python -m pip install ./modules/gateway pytest pytest-timeout playwright requests 'PyJWT[crypto]'
+          # Match the exercised Context CI browser toolchain. Newer unpinned
+          # drivers can require libraries before --with-deps can even start.
+          python -m pip install ./modules/gateway pytest pytest-timeout 'playwright==1.63.0' requests 'PyJWT[crypto]'
           python -m playwright install chromium --with-deps
       - name: Establish trusted deployment identity
         uses: ./.github/actions/trusted-deployment
