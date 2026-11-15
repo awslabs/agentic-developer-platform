@@ -105,6 +105,7 @@ async def create_repository(
             await db.commit()
         except IntegrityError:
             await db.rollback()
+            await db.refresh(product)
             operation = await db.scalar(query)
             if operation is None:
                 raise HTTPException(409, detail={"code": "idempotency_conflict"}) from None
