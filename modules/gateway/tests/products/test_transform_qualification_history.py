@@ -124,8 +124,27 @@ async def test_expired_execution_authority_keeps_identical_unknown_history_and_c
 
 @pytest.mark.parametrize(
     "changed",
-    ["nonhuman", "admin", "owner", "operator", "org", "product", "project", "service", "installed_scope", "source", "connection", "relationship",
-     "intent_actor", "intent_action", "intent_product", "intent_project", "intent_service", "intent_configuration", "intent_hash"],
+    [
+        "nonhuman",
+        "admin",
+        "owner",
+        "operator",
+        "org",
+        "product",
+        "project",
+        "service",
+        "installed_scope",
+        "source",
+        "connection",
+        "relationship",
+        "intent_actor",
+        "intent_action",
+        "intent_product",
+        "intent_project",
+        "intent_service",
+        "intent_configuration",
+        "intent_hash",
+    ],
 )
 async def test_expired_history_still_requires_current_scoped_owner_and_unchanged_intent(
     installed_operator_candidate, test_client, db_session, source_member, monkeypatch, changed
@@ -167,10 +186,19 @@ async def test_expired_history_still_requires_current_scoped_owner_and_unchanged
     elif changed == "intent_action":
         intent.request = {**intent.request, "action": "create"}
     elif changed == "intent_configuration":
-        db_session.add(Configuration(
-            tenant_id=config.tenant_id, configuration_id="another-config", product_id=config.product_id, project_id=config.project_id,
-            service_id="finops", relationship_revision="1", owner_id=config.owner_id, current_revision=1, handoff_state="linked",
-        ))
+        db_session.add(
+            Configuration(
+                tenant_id=config.tenant_id,
+                configuration_id="another-config",
+                product_id=config.product_id,
+                project_id=config.project_id,
+                service_id="finops",
+                relationship_revision="1",
+                owner_id=config.owner_id,
+                current_revision=1,
+                handoff_state="linked",
+            )
+        )
         await db_session.flush()
         intent.configuration_id = "another-config"
     elif changed == "intent_hash":
