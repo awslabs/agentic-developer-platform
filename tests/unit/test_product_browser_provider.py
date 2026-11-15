@@ -1343,6 +1343,8 @@ def test_interrupted_suite_recovery_retains_verified_cleanup_and_original_namesp
     ("issue-8252", "issue-8252", True), ("", None, True),
     ("pass-1-baseline", "pass-1-baseline", True), ("pass-2-baseline", "pass-2-baseline", True),
     ("pass-1-baseline", "pass-2-baseline", False),
+    ("pass-1-issue-8273", "pass-1-issue-8273", True), ("pass-2-issue-8273", "pass-2-issue-8273", True),
+    ("pass-1-issue-8273", "pass-2-issue-8273", False), ("pass-2-issue-8273", "pass-1-baseline", False),
     ("issue-8252", "issue-8250", False), ("issue-8252", None, False),
     ("", "issue-8252", False), ("", "missing", False),
 ])
@@ -1354,7 +1356,8 @@ def test_recovery_workflow_checks_original_suite_and_receipt(tmp_path, namespace
     inputs = workflow.get("on", workflow.get(True))["workflow_dispatch"]["inputs"]
     assert inputs["suite_id"]["default"] == "legacy"
     assert set(inputs["suite_id"]["options"]) == {
-        "legacy", "issue-8250", "issue-8252", "issue-8258", "issue-8268", "pass-1-baseline", "pass-2-baseline"}
+        "legacy", "issue-8250", "issue-8252", "issue-8258", "issue-8268", "pass-1-baseline", "pass-2-baseline",
+        "pass-1-issue-8273", "pass-2-issue-8273"}
     job = workflow["jobs"]["recover"]
     assert job["env"]["PRODUCT_SUITE_ID"] == "${{ inputs.suite_id != 'legacy' && inputs.suite_id || '' }}"
     assert workflow["concurrency"]["group"] == "cli-live-eval-dev"
@@ -1374,7 +1377,9 @@ def test_recovery_workflow_checks_original_suite_and_receipt(tmp_path, namespace
 
 
 @pytest.mark.parametrize("namespace,accepted", [("pass-1-baseline", True), ("pass-2-baseline", True),
-                                               ("pass-3-baseline", False), ("pass-1-foreign", False)])
+                                               ("pass-3-baseline", False), ("pass-1-foreign", False),
+                                               ("pass-1-issue-8273", True), ("pass-2-issue-8273", True),
+                                               ("pass-3-issue-8273", False), ("pass-2-issue-8274", False)])
 def test_recovery_workflow_baseline_namespace_guard(namespace, accepted):
     import yaml
 
