@@ -3,10 +3,13 @@
 from copy import deepcopy
 import hashlib
 import json
+from pathlib import Path
+from uuid import uuid4
 from urllib.parse import quote, urlencode
 
 from tests.e2e.new_ui.product_fixture_ports import checked_json
 from tests.e2e.product_onboarding.product_catalog_provision import native_ref
+from tests.e2e.product_onboarding.product_v02_record import private_json
 
 
 def require(value):
@@ -82,7 +85,7 @@ def reconcile_primary_collision(suite):
              "observed_memberships": memberships, "rejected_labels": sorted(labels), "acceptance_complete": False}
     existing = state.document.get("catalog_rejected_setup")
     if existing is not None:
-        require(existing == {**proof, "rejection": {"status": 409, "body": {"detail": {"code": "conflict", "message": "conflict"}}}})
+        require(existing == {**proof, "rejection": {"status": 409, "body": {"code": "conflict", "message": "conflict"}}})
         return labels
     headers = provider.headers(provider.owner)
     # Replays use original keys and payloads. Only the existing receipt is read;
@@ -92,8 +95,22 @@ def reconcile_primary_collision(suite):
     require(receipt == portfolio)
     response = provider.request.post(provider.base_url + path + "/memberships", data=payload,
         headers={**headers, "Idempotency-Key": entry["keys"]["membership"]}, timeout=30_000)
-    require(response.status == 409 and response.json() == {"detail": {"code": "conflict", "message": "conflict"}})
-    proof["rejection"] = {"status": response.status, "body": response.json()}
+    try:
+        body = response.json()
+    except ValueError:
+        body = None
+    rejection = {"status": response.status, "body": body}
+    # Keep the actual wire response even when recovery stops. This is diagnostic
+    # evidence, never a cleanup or acceptance receipt.
+    directory = Path("test-results")
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    private_json(directory / ("product-catalog-collision-" + uuid4().hex + ".json"), {
+        "contract": "catalog-collision-response/v1", "run_id": state.binding["run_id"],
+        "suite_id": state.namespace, "source_revision": state.binding["source_revision"],
+        "request_sha256": digest(payload), "response": rejection, "acceptance_complete": False,
+    })
+    require(rejection == {"status": 409, "body": {"code": "conflict", "message": "conflict"}})
+    proof["rejection"] = rejection
     value = deepcopy(state.document)
     value["catalog_rejected_setup"] = proof
     value["catalog"].update(cleanup_pending=False, partial_setup_rejected=True)
