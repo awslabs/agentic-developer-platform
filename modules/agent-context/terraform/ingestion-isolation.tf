@@ -70,7 +70,8 @@ resource "aws_iam_role_policy" "ingestion_control" {
       { Effect = "Allow", Action = ["s3:ListBucket"], Resource = "arn:${data.aws_partition.ingestion.partition}:s3:::${local.bucket_name}" },
       { Effect = "Allow", Action = ["dynamodb:PutItem"], Resource = module.dynamodb_state.table_arn },
       { Effect = "Allow", Action = ["kms:Decrypt", "kms:GenerateDataKey", "kms:DescribeKey"], Resource = aws_kms_key.dynamodb.arn },
-      { Effect = "Allow", Action = ["sqs:DeleteMessage"], Resource = module.sqs_ingestion.queue_arn },
+      # Queue acknowledgement lives beside publishing in the Gateway's existing
+      # managed data policy, preserving its inline-policy and attachment limits.
       {
         Effect = "Allow"
         Action = ["s3vectors:CreateIndex", "s3vectors:PutVectors", "s3vectors:QueryVectors", "s3vectors:ListVectors", "s3vectors:DeleteVectors"]

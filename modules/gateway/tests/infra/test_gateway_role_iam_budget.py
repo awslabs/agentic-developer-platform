@@ -250,6 +250,34 @@ class TestConsolidatedManagedPolicies:
         assert not any(statement["Sid"] == "ProductLegacyEvaluatorRoleIdentity" for document in worst.values() for statement in document["Statement"])
 
     @pytest.mark.parametrize("enabled", [True, False])
+    @pytest.mark.parametrize("configured_queue", ["", "arn:aws:sqs:ap-southeast-2:123456789012:custom-ingestion"])
+    def test_ingestion_acknowledgement_uses_only_the_configured_ingestion_queue(self, enabled, configured_queue):
+        fixture = gateway_fixture(*WORST, everything_on=True)
+        fixture["var.enable_agent_context_sqs"] = enabled
+        fixture["var.agent_context_ingestion_queue_arn"] = configured_queue
+        scope = hcl.Scope(fixture, sorted(GATEWAY_INFRA.glob("*.tf")))
+        groups = scope.local("gateway_role_policy_statements")
+        grants = [
+            (group, statement) for group, statements in groups.items() for statement in statements if "sqs:DeleteMessage" in statement["Action"]
+        ]
+        queue = configured_queue or "arn:aws:sqs:ap-southeast-2:123456789012:adp-staging-eks-cluster-context-ingestion"
+        assert grants == (
+            [
+                (
+                    "data",
+                    {
+                        "Sid": "IngestionSQSPublish",
+                        "Effect": "Allow",
+                        "Action": ["sqs:SendMessage", "sqs:DeleteMessage", "sqs:GetQueueUrl"],
+                        "Resource": queue,
+                    },
+                )
+            ]
+            if enabled
+            else []
+        )
+
+    @pytest.mark.parametrize("enabled", [True, False])
     def test_l5_grant_is_optional_send_only_on_its_work_queue(self, enabled):
         fixture = gateway_fixture(*WORST, everything_on=True)
         fixture["var.enable_l5_security"] = enabled

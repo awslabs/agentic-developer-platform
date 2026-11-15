@@ -410,11 +410,14 @@ locals {
       {
         # Issue #1797: Phase 1 inline ingestion dispatch. The gateway publishes
         # to the agent-context ingestion queue when a user registers or
-        # reindexes a knowledge asset.
+        # reindexes a knowledge asset, and acknowledges completed ingestion.
+        # Keep acknowledgement here to avoid consuming another role attachment
+        # or exceeding the shared role's aggregate inline-policy limit.
         Sid    = "IngestionSQSPublish"
         Effect = "Allow"
         Action = [
           "sqs:SendMessage",
+          "sqs:DeleteMessage",
           "sqs:GetQueueUrl"
         ]
         Resource = var.agent_context_ingestion_queue_arn != "" ? var.agent_context_ingestion_queue_arn : "arn:${data.aws_partition.current.partition}:sqs:${var.aws_region}:${local.gateway_role_policy_account}:${local.cluster_name}-context-ingestion"
