@@ -467,6 +467,9 @@ def run_catalog_suite(cases, *, evidence_root, execute, namespace_prefix=None):
     observations = _pytest_results(
         selectors, execute=execute, evidence_dir=directory,
         working_directory=attempt, environment_overrides={"PRODUCT_B03_MODE": "false",
+            "PRODUCT_CATALOG_LIVE_ENABLED": "1",
+            "PYTEST_PLUGINS": "tests.e2e.product_onboarding.product_catalog_live",
+            "PRODUCT_CATALOG_FIXTURE_PATH": str(attempt / "test-results" / "catalog-membership.json"),
             "PRODUCT_SUITE_ID": suite_namespace("issue-8273", namespace_prefix)},
     )
     results = {}

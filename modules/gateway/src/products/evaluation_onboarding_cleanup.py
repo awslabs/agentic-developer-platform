@@ -31,6 +31,7 @@ FINANCIAL_CASES = (
     "financial_invalid_period",
     "financial_resume",
 )
+CATALOG_CASES = ("catalog_primary", "catalog_secondary")
 SOURCE_CASES = ("source_reuse", "source_status", "source_recovery")
 GUIDANCE_CASES = ("guidance_effects", "guidance_resume")
 HANDOFF_CASES = ("connection_handoff", "repository_recovery", "repository_cleanup")
@@ -39,8 +40,9 @@ OPERATIONS = {"createProduct", "createBinding", "unlinkBinding", "startOnboardin
 
 async def retire_onboarding_product(db, manifest, create, product, project, require, *, case, validate_financial_expiry=False):
     tenant_id, actor_id = manifest["tenant_id"], manifest["actor_id"]
-    require(case in (*FINANCIAL_CASES, *SOURCE_CASES, *GUIDANCE_CASES, *HANDOFF_CASES), "Unsupported onboarding fixture")
-    source_case, effects_case = case in SOURCE_CASES, case == "guidance_effects"
+    require(case in (*FINANCIAL_CASES, *SOURCE_CASES, *GUIDANCE_CASES, *HANDOFF_CASES, *CATALOG_CASES), "Unsupported onboarding fixture")
+    catalog_case = case in CATALOG_CASES
+    source_case, effects_case = case in (*SOURCE_CASES, *CATALOG_CASES), case == "guidance_effects"
     handoff_case = case in HANDOFF_CASES
     repository_case = case in ("repository_recovery", "repository_cleanup")
     adoption_case = case == "repository_cleanup"
@@ -86,7 +88,16 @@ async def retire_onboarding_product(db, manifest, create, product, project, requ
             op.product_id == product.id
             and op.project_id == project.id
             and op.actor_id == actor_id
-            and (op.operation in OPERATIONS or verification or handoff or preview or adoption or expiry)
+            and (
+                op.operation in OPERATIONS
+                or verification
+                or handoff
+                or preview
+                or adoption
+                or expiry
+                or catalog_case
+                and op.operation in {"updateProject", "updateProduct"}
+            )
             and (
                 op.state == "succeeded"
                 or finished_model
@@ -130,8 +141,13 @@ async def retire_onboarding_product(db, manifest, create, product, project, requ
     )
     session_ids = {session.id for session in sessions}
     starting_points = [op for op in operations if op.operation == "updateProduct"]
-    require(len(starting_points) <= (1 if adoption_case else 0), "Onboarding fixture has unrelated Product edits")
+    require(len(starting_points) <= (2 if catalog_case else 1 if adoption_case else 0), "Onboarding fixture has unrelated Product edits")
     for operation in starting_points:
+        if catalog_case:
+            from src.products.evaluation_catalog_cleanup import validate_team_edit
+
+            validate_team_edit(operation, create, product, project, case, require)
+            continue
         require(
             operation.request
             == {"product_id": product.id, "project_id": project.id, "expected_revision": 1, "patch": {"starting_point": "running_product"}}
@@ -304,6 +320,8 @@ async def retire_onboarding_product(db, manifest, create, product, project, requ
     }
     if effects_case:
         allowed_paths |= {"/steps/information", "/product/purpose"}
+    if catalog_case:
+        allowed_paths |= {"/product/team_id", "/project/provenance"}
     if adoption_case:
         allowed_paths.add("/product/starting_point")
     operation_ids = {op.id for op in operations}
@@ -314,7 +332,7 @@ async def retire_onboarding_product(db, manifest, create, product, project, requ
         scopes = change.snapshot.get("scope_snapshots", {})
         return (
             change.project_id == project.id
-            or (effects_case or adoption_case)
+            or (effects_case or adoption_case or catalog_case)
             and change.project_id is None
             and isinstance(scopes, dict)
             and set(scopes) == {project.id}
@@ -348,7 +366,7 @@ async def retire_onboarding_product(db, manifest, create, product, project, requ
         initial
         and product.team_id == initial.get("team_id")
         and all(getattr(product, name) == create.request[name] for name in ("name", "intended_users"))
-        and product.starting_point == ("running_product" if starting_points else create.request["starting_point"])
+        and product.starting_point == ("running_product" if adoption_case and starting_points else create.request["starting_point"])
         and product.purpose in ((create.request["purpose"], "Confirmed by direct edit") if effects_case else (create.request["purpose"],))
         and product.domain is None
         and not product.goals
@@ -365,7 +383,11 @@ async def retire_onboarding_product(db, manifest, create, product, project, requ
     except ValueError:
         require(False, "Onboarding fixture configuration is invalid")
     financials = configuration.get("financials", {})
-    if source_case:
+    if catalog_case:
+        from src.products.evaluation_catalog_cleanup import validate_catalog_configuration
+
+        await validate_catalog_configuration(db, manifest, product, project, configuration, operations, sources, require)
+    elif source_case:
         environments = configuration.get("advanced", {}).get("environments", [])
         require(
             not project.provenance

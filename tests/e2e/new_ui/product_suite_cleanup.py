@@ -23,7 +23,7 @@ def validate_cleanup(receipt, environment):
     lock = receipt.get("ownership_lock")
     if (not isinstance(cases, dict) or not cases
             or not isinstance(memberships, dict) or "owner" not in memberships
-            or not set(memberships) <= {"owner", "editor"}
+            or not set(memberships) <= {"owner", "editor", "catalog_peer"}
             or not isinstance(lock, dict) or lock.get("released") is not True
             or not isinstance(lock.get("version"), str) or not lock["version"]):
         raise ValueError("Suite cleanup needs cases, membership observations and a released lock")

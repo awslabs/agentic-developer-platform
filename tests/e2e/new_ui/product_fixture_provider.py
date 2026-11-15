@@ -27,7 +27,7 @@ from tests.e2e.new_ui.product_live_release import (
     selection_from_environment,
     verified_frontend_release,
 )
-from tests.e2e.new_ui.product_recovery import CLI_JOURNEY_CASES, FINANCIAL_CASES, GUIDANCE_CASES, HANDOFF_CASES, ProductRun, S10_CASES, SOURCE_CASES
+from tests.e2e.new_ui.product_recovery import CATALOG_CASES, CLI_JOURNEY_CASES, FINANCIAL_CASES, GUIDANCE_CASES, HANDOFF_CASES, ProductRun, S10_CASES, SOURCE_CASES
 from tests.e2e.new_ui.product_release import check_served_assets
 from tests.e2e.product_onboarding.product_v02_record import private_json
 
@@ -87,7 +87,8 @@ class BrowserFixtureProvider:
                 raise ValueError("fixture identity inventory is not bounded and isolated")
             matching = [user for user in users if user.get("id") == actor and user.get("org_id") == tenant_id
                         and user.get("cognito_sub") == subject and user.get("cognito_username") == credentials[label]["username"]
-                        and user.get("role") == "member"]
+                        and (user.get("role") == "member" or recover and label == "owner"
+                             and state.document.get("catalog_owner_role_restore_required") and user.get("role") == "org_admin")]
             if len(matching) != 1:
                 raise ValueError("fixture login does not map to its ordinary canonical actor")
         self.editor_membership = None
@@ -105,7 +106,17 @@ class BrowserFixtureProvider:
                 restore_scope_owner_role(self)
                 self.editor_membership.restore(state)
             self.membership.restore(state)
-        baseline = self.membership.baseline()
+        if recover and state.document.get("catalog_owner_role_restore_required"):
+            from tests.e2e.product_onboarding.product_catalog_actor import restore_catalog_role
+
+            restore_catalog_role(self)
+        catalog_extra_team = recover and state.document.get("catalog_owner_team_restore_required")
+        if catalog_extra_team:
+            from tests.e2e.product_onboarding.product_catalog_actor import recover_owner_observation
+
+            baseline = recover_owner_observation(self)
+        else:
+            baseline = self.membership.baseline()
         editor_baseline = self.editor_membership.baseline() if self.editor_membership is not None else None
         self.owner = PrivateSession(authenticate(TestCredentials(**credentials["owner"])))
         self.observer = PrivateSession(authenticate(TestCredentials(**credentials["owner"])))
@@ -128,7 +139,7 @@ class BrowserFixtureProvider:
             state.claim()
         if "membership" not in state.document and not state.document["cases"]:
             state.save({**state.document, "membership": baseline})
-        elif Membership.shape(baseline) != Membership.shape(state.document["membership"]):
+        elif not catalog_extra_team and Membership.shape(baseline) != Membership.shape(state.document["membership"]):
             raise ValueError("recovery fixture membership differs from the original baseline")
         if editor_baseline is not None:
             if "scope_editor_membership" not in state.document and not state.document["cases"]:
@@ -182,7 +193,7 @@ class BrowserFixtureProvider:
             name_suffix="-" + case if case in ("resume_ui", "resume_cli", "progress", "recovery",
                                                "guidance_idea", "guidance_existing_assets", "guidance_running_product",
                                                "v11_idea", "v11_existing_assets", "v11_running_product", "v11_resume", "v11_release",
-                                               *S10_CASES, *FINANCIAL_CASES, *SOURCE_CASES, *GUIDANCE_CASES, *CLI_JOURNEY_CASES, *HANDOFF_CASES) else "",
+                                               *S10_CASES, *FINANCIAL_CASES, *SOURCE_CASES, *GUIDANCE_CASES, *CLI_JOURNEY_CASES, *HANDOFF_CASES, *CATALOG_CASES) else "",
         )
 
     def cleanup(self, case, request):
@@ -290,6 +301,10 @@ class BrowserFixtureProvider:
             record.cleanup.append(receipt)
 
     def recover(self):
+        if self.state.document.get("catalog_peer_restore_required"):
+            from tests.e2e.product_onboarding.product_catalog_actor import restore_team
+
+            restore_team(self)
         if self.state.document.get("release_recovery", {}).get("restore_required"):
             from tests.e2e.product_onboarding.product_v10_rollback import restore_pending
 
@@ -302,7 +317,17 @@ class BrowserFixtureProvider:
         self.membership.restore(self.state)
         receipts = {case: self.cleanup(case, self.request) for case in self.state.document["cases"]}
         memberships = {}
-        for label, membership in (("owner", self.membership), ("editor", self.editor_membership)):
+        checked_memberships = [("owner", self.membership), ("editor", self.editor_membership)]
+        if "catalog_peer" in self.state.document:
+            from tests.e2e.product_onboarding.product_catalog_actor import _membership
+
+            peer_membership = _membership(self)
+            baseline = self.state.document["catalog_peer"]["baseline"]
+            observed = peer_membership.baseline()
+            if Membership.shape(baseline) != Membership.shape(observed):
+                raise RuntimeError("Catalog peer membership was not independently restored")
+            memberships["catalog_peer"] = {"baseline": baseline, "observed": observed}
+        for label, membership in checked_memberships:
             if membership is None:
                 continue
             observed = membership.baseline()

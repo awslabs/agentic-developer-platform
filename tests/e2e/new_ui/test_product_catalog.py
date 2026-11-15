@@ -39,7 +39,7 @@ def test_catalog_membership(page, base_url, deployed_features, product_catalog_p
     from playwright.sync_api import expect
 
     assert deployed_features.get("product_profile") is True
-    fixture = load_membership_fixture(os.environ["PRODUCT_CATALOG_FIXTURE_PATH"], product_catalog_provider.binding,
+    fixture = load_membership_fixture(product_catalog_provider.catalog_fixture_path, product_catalog_provider.binding,
                                       os.environ["PRODUCT_EXPECTED_REVISION"])
     check_served_assets(product_catalog_provider.request, base_url, product_catalog_provider.frontend,
                         fixture["source_revision"])
