@@ -14,6 +14,7 @@ from fastapi import HTTPException
 from sqlalchemy.exc import IntegrityError
 
 from l5_services.models.security_remediation import SecurityRemediation
+from l5_services.continuum_authority import effective_workflow, epochs, public_epoch
 from l5_services.continuum_source_paths import ContinuumSourcePaths
 from l5_services.source_manifest import SourceIntegrityError
 from l5_services.continuum_review_context import encoded, review_constraints, review_context
@@ -24,6 +25,9 @@ def public_receipt(receipt):
     result = deepcopy({key: value for key, value in receipt.items() if key not in {"rescan_workflow", "merge_workflow", "merge_history", "task_board_request_sha256"}})
     if receipt.get("merge_history"):
         result["merge_history"] = [deepcopy(item.get("merge")) for item in receipt["merge_history"]]
+    renewals = epochs(receipt.get("rescan_workflow") or {})
+    if renewals:
+        result["rescan_authorizations"] = [public_epoch(epoch) for epoch in renewals]
     return result
 
 
@@ -348,7 +352,9 @@ async def inspect(store, result_id, artifact_id, *, task_id=None, candidate_resu
                        verified_revision=commit if clean else None,
                        rescan_native_ref=candidate_run.native_job_ref, fixed=clean,
                        deployment_verified=False, merge_verified=False)
-    readiness = (receipt.get("rescan_workflow") or {}).get("readiness_operation")
+    readiness = effective_workflow(receipt.get("rescan_workflow") or {}).get("readiness_operation")
+    if not readiness and epochs(receipt.get("rescan_workflow") or {}):
+        receipt.pop("rescan_readiness", None)
     if readiness:
         receipt["rescan_readiness"] = await readiness_observation(store, run, readiness)
         if not receipt.get("candidate_run_id") and receipt.get("state") == "awaiting_rescan":

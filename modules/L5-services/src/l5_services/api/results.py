@@ -370,6 +370,36 @@ def create_results_router(backend_dependency):
         response.headers["Cache-Control"] = "no-store"
         return await rescan_plan(store, result_id, artifact_id, attempt_id=attempt_id)
 
+    @router.get("/results/{result_id}/continuum-patches/{artifact_id}/rescan-authorization", operation_id="previewContinuumRescanAuthorization")
+    async def preview_rescan_authorization(product_id: str, project_id: str, service_id: str,
+                                           result_id: str, artifact_id: str, response: Response,
+                                           backend=Depends(backend_dependency), attempt_id: str | None = None):
+        if service_id != "security":
+            raise HTTPException(404, detail={"code": "not_found"})
+        result = await backend.security_remediation_rescan_authorization(
+            product_id, project_id, result_id, artifact_id, attempt_id=attempt_id)
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["ETag"] = f'"{result["scope"]["configuration"]["hash"]}"'
+        return result
+
+    @router.post("/results/{result_id}/continuum-patches/{artifact_id}/rescan-authorization", operation_id="renewContinuumRescanAuthorization")
+    async def renew_rescan_authorization(product_id: str, project_id: str, service_id: str,
+                                         result_id: str, artifact_id: str, body: dict, response: Response,
+                                         idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
+                                         if_match: str | None = Header(None, alias="If-Match"),
+                                         backend=Depends(backend_dependency), attempt_id: str | None = None):
+        if service_id != "security":
+            raise HTTPException(404, detail={"code": "not_found"})
+        from pydantic import ValidationError
+        try:
+            result = await backend.security_remediation_rescan_authorization(
+                product_id, project_id, result_id, artifact_id, attempt_id=attempt_id,
+                body=body, idempotency_key=idempotency_key, if_match=if_match)
+        except ValidationError:
+            raise HTTPException(422, detail={"code": "validation_error"}) from None
+        response.headers["Cache-Control"] = "no-store"
+        return result
+
     @router.post("/results/{result_id}/continuum-patches/{artifact_id}/rescan-start", operation_id="startContinuumRemediationRescan")
     async def continuum_remediation_rescan_start(product_id: str, project_id: str, service_id: str,
                                                  result_id: str, artifact_id: str, body: dict, response: Response,

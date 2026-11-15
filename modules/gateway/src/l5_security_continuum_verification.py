@@ -63,6 +63,9 @@ async def start(backend, product_id, project_id, result_id, artifact_id, receipt
     _, version = await backend.current(product_id, project_id, "security")
     if (version.revision, version.hash) != (configuration["revision"], configuration["hash"]):
         raise conflict("remediation_configuration_changed", "The unchanged Security configuration must still match the verification plan.")
+    from src.l5_security_rescan_authorization import retire
+
+    await retire(backend, product_id, project_id, journal)
     readiness = await ensure_ready(backend, product_id, project_id, plan, journal)
     if readiness is not True:
         return {**receipt, **readiness}

@@ -2247,6 +2247,15 @@ class GatewayConfigurationBackend:
 
         return await (prepare_plan if prepare else apply)(self, product_id, project_id, result_id, artifact_id, body, attempt_id=attempt_id)
 
+    async def security_remediation_rescan_authorization(
+        self, product_id, project_id, result_id, artifact_id, *, attempt_id=None, body=None, idempotency_key=None, if_match=None
+    ):
+        from src.l5_security_rescan_authorization import preview, renew
+
+        if body is None:
+            return await preview(self, product_id, project_id, result_id, artifact_id, attempt_id=attempt_id)
+        return await renew(self, product_id, project_id, result_id, artifact_id, body, idempotency_key, if_match, attempt_id=attempt_id)
+
     async def security_remediation_merge(self, product_id, project_id, result_id, artifact_id, *, attempt_id=None):
         from src.l5_security_remediation_merge import start
 
