@@ -340,7 +340,8 @@ async def test_revocation_between_claim_and_effect_is_enforced(authority):
     assert effects == [] and (await h.read_phase()).state == "unknown"
 
 
-async def test_observer_keeps_failed_state_and_requires_verified_phase_evidence(publication, monkeypatch):
+@pytest.mark.parametrize("lock_sources", [True, False])
+async def test_observer_keeps_failed_state_and_requires_verified_phase_evidence(publication, monkeypatch, lock_sources):
     h = publication
     await h.start()
     await flow.run(h.sessions, await flow.claim(h.sessions), backend_factory=h.Backend)
@@ -351,7 +352,10 @@ async def test_observer_keeps_failed_state_and_requires_verified_phase_evidence(
     monkeypatch.setattr("src.l5_integration.GatewayConfigurationBackend", h.Backend)
     row, _ = await h.read()
     async with h.sessions() as db:
-        observed = await phase.observation(h.actor, h.original, TASK, row.receipt["task_request"], db=db)
+        observed = await phase.observation(h.actor, h.original, TASK, row.receipt["task_request"], db=db, lock_sources=lock_sources)
+        assert h.original_reader.await_args.kwargs["lock_sources"] is lock_sources
+        await observer.await_args.kwargs["reauthorize"]()
+        assert h.authorize.await_args.kwargs == {"read_only": True, "lock_sources": lock_sources}
         assert observed["state"] == "failed" and observed["validated_commit"] == HEAD
         assert observed["error"]["code"] == "task_failed"
     assert observer.await_count == 1

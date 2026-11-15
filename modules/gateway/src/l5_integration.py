@@ -2354,7 +2354,7 @@ class GatewayConfigurationBackend:
                 )
             )
 
-    async def result_store(self, product_id, project_id, service_id):
+    async def result_store(self, product_id, project_id, service_id, *, remediation_read_only=False):
         if service_id == "transform" and not self.transform_result_reader_ready:
             raise HTTPException(503, detail={"code": "capability_unavailable"})
 
@@ -2414,12 +2414,12 @@ class GatewayConfigurationBackend:
         async def security_remediation_task(run, task_id, request):
             from src.l5_security_publication import observation as task_observation
 
-            return await task_observation(self.actor, run, task_id, request, db=self.db)
+            return await task_observation(self.actor, run, task_id, request, db=self.db, lock_sources=not remediation_read_only)
 
         async def security_remediation_defaults(run):
             from src.l5_security_remediation import remediation_defaults
 
-            return await remediation_defaults(self.actor, run, db=self.db)
+            return await remediation_defaults(self.actor, run, db=self.db, lock_sources=not remediation_read_only)
 
         async def security_remediation_replan_policy(run, alias, paths, criteria, exclusions, delivery):
             from src.l5_security_remediation import remediation_replan_policy
@@ -2429,7 +2429,7 @@ class GatewayConfigurationBackend:
         async def security_remediation_recovery(run, task_id, request):
             from src.l5_security_remediation import recovery_eligibility
 
-            return await recovery_eligibility(self.actor, run, task_id, request, db=self.db)
+            return await recovery_eligibility(self.actor, run, task_id, request, db=self.db, lock_sources=not remediation_read_only)
 
         async def security_remediation_run(run_id):
             return await self.get_run(product_id, project_id, "security", run_id)
@@ -2442,7 +2442,7 @@ class GatewayConfigurationBackend:
         async def security_remediation_continuation(run, result_id, artifact_id, receipt, *, attempt_id=None):
             from src.l5_security_continuation import decorate
 
-            return await decorate(self, run, result_id, artifact_id, receipt, attempt_id=attempt_id)
+            return await decorate(self, run, result_id, artifact_id, receipt, attempt_id=attempt_id, lock_sources=not remediation_read_only)
 
         return ResultStore(
             self.db,

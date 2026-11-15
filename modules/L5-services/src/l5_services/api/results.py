@@ -14,7 +14,7 @@ def create_results_router(backend_dependency):
     router = APIRouter(tags=["l5-security"])
 
     async def scoped(backend, product_id, project_id, service_id, *, cost_read=False,
-                     artifact_read=False, contribution_read=False):
+                     artifact_read=False, contribution_read=False, remediation_read_only=False):
         if service_id == "well_architected":
             store = await backend.result_store(product_id, project_id, service_id)
             runs = getattr(store, "runs", {})
@@ -41,6 +41,8 @@ def create_results_router(backend_dependency):
             return store
         if service_id not in ({"security", "devops", "finops"} if cost_read else {"security", "devops"}):
             raise HTTPException(404, detail={"code": "not_found"})
+        if remediation_read_only:
+            return await backend.result_store(product_id, project_id, service_id, remediation_read_only=True)
         return await backend.result_store(product_id, project_id, service_id)
 
     @router.get("/results", operation_id="listResults")
@@ -297,7 +299,7 @@ def create_results_router(backend_dependency):
         if service_id != "security":
             raise HTTPException(404, detail={"code": "not_found"})
         from l5_services.continuum_attempts import history
-        store = await scoped(backend, product_id, project_id, service_id)
+        store = await scoped(backend, product_id, project_id, service_id, remediation_read_only=True)
         response.headers["Cache-Control"] = "no-store"
         return await history(store, result_id, artifact_id)
 
@@ -308,7 +310,7 @@ def create_results_router(backend_dependency):
         if service_id != "security":
             raise HTTPException(404, detail={"code": "not_found"})
         from l5_services.security_remediation import context
-        store = await scoped(backend, product_id, project_id, service_id)
+        store = await scoped(backend, product_id, project_id, service_id, remediation_read_only=True)
         response.headers["Cache-Control"] = "no-store"
         return await context(store, result_id, artifact_id)
 
@@ -319,7 +321,7 @@ def create_results_router(backend_dependency):
         if service_id != "security":
             raise HTTPException(404, detail={"code": "not_found"})
         from l5_services.security_remediation import inspect
-        store = await scoped(backend, product_id, project_id, service_id)
+        store = await scoped(backend, product_id, project_id, service_id, remediation_read_only=True)
         response.headers["Cache-Control"] = "no-store"
         return await inspect(store, result_id, artifact_id, refresh=True, persist=False, attempt_id=attempt_id)
 

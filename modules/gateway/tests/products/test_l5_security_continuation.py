@@ -56,7 +56,7 @@ async def continuation(pg_url, monkeypatch):  # noqa: F811
         def __init__(self, db, subject=actor, **_):
             self.db, self.actor = db, subject
 
-        async def result_store(self, *_):
+        async def result_store(self, *_, **__):
             async def handoff(run, result, artifact, receipt, **kw):
                 return await flow.enqueue(self, run, result, artifact, receipt, **kw)
 

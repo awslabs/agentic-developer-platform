@@ -149,12 +149,12 @@ async def enqueue(
     return status(job)
 
 
-async def decorate(backend, run, result_id, artifact_id, receipt, *, attempt_id=None):
+async def decorate(backend, run, result_id, artifact_id, receipt, *, attempt_id=None, lock_sources=True):
     pointer = receipt.get("continuation")
     if pointer is None:
         from src.l5_security_publication import decorate as phase_status
 
-        return await phase_status(backend, run, receipt)
+        return await phase_status(backend, run, receipt, lock_sources=lock_sources)
     if not isinstance(pointer, dict) or pointer.get("schema") != SCHEMA or pointer.get("mode") != "server":
         raise refused()
     job = await backend.db.get(ProductOperation, (run.tenant_id, pointer.get("operation_id")), populate_existing=True)
@@ -186,7 +186,7 @@ async def decorate(backend, run, result_id, artifact_id, receipt, *, attempt_id=
         raise refused()
     from src.l5_security_publication import decorate as phase_status
 
-    return await phase_status(backend, run, {**receipt, "continuation": status(job)})
+    return await phase_status(backend, run, {**receipt, "continuation": status(job)}, lock_sources=lock_sources)
 
 
 def available(now):
