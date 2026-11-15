@@ -61,7 +61,7 @@ def cleanup(suite):
                 raise ValueError("Catalog contribution cleanup was not independently observed")
         # The historical membership was closed during setup, the peer remains
         # untouched until recovery's own preservation check has finished.
-        for prefix in ("history", "peer"):
+        for prefix in ("history", "peer", "browser"):
             membership = writes.get(prefix + "_membership")
             portfolio = writes.get(prefix + "_portfolio")
             if membership and prefix + "_membership_close" not in writes:

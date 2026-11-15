@@ -141,6 +141,9 @@ class CatalogSuite:
             prepare_history(provider, [first, second], works, actors, valid_from=saved["valid_from"], switch=saved["switch"],
                             requirements_revision=b["source_revision"], journal=self.journal)
             prepare_membership(provider, first, clock=saved["membership_clock"], requirements_revision=b["source_revision"], fixture_path=fixture_path)
+            self.journal.write("browser_portfolio", "post", "/api/v1/catalog/portfolios",
+                {"name": "Browser managed " + provider.run_id, "lifecycle_status": "active",
+                 "owner_ref": {"kind": "user", "id": b["actor_id"]}})
             portfolio = self.journal.write("peer_portfolio", "post", "/api/v1/catalog/portfolios",
                 {"name": "Recovery peer " + provider.run_id, "lifecycle_status": "active", "owner_ref": {"kind": "user", "id": b["actor_id"]}})
             profile = self.journal.read(product_path(peer))

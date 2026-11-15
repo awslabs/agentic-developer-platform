@@ -21,10 +21,12 @@ class CatalogJournal:
             self.provider.base_url + path,
             headers=self.provider.headers(session or self.provider.owner), timeout=30_000))
 
-    def write(self, label, method, path, payload, *, profile=None, revision=None, statuses=(200, 201), key=None):
-        """A lost reply never changes the request, expected revision or key."""
+    def prepare(self, label, method, path, payload, *, profile=None, revision=None, key=None, expected_profile_revision=None):
+        """Persist original intent before an API helper or real browser sends it."""
         if method not in ("post", "patch", "delete") or not path.startswith("/api/v1/"):
             raise ValueError("Catalog fixture write is outside its public API contract")
+        if expected_profile_revision is not None and profile is None:
+            raise ValueError("Browser Product revision requires its owned Product")
         journal = deepcopy(self.state.document.get("catalog_writes", {}))
         intent = journal.get(label)
         selection = {"method": method, "path": path, "payload": deepcopy(payload),
@@ -37,6 +39,8 @@ class CatalogJournal:
                 current = self.read(selection["profile"])
                 if any(current.get(key) != profile[key] for key in ("product_id", "project_id")):
                     raise ValueError("Catalog Product revision belongs to another scope")
+                if expected_profile_revision is not None and str(current["revision"]) != expected_profile_revision:
+                    raise ValueError("Browser Product revision changed before intent was recorded")
                 headers["If-Profile-Revision"] = str(current["revision"])
             elif revision is not None:
                 headers["If-Match"] = str(revision)
@@ -47,6 +51,13 @@ class CatalogJournal:
               or revision is not None and intent["headers"].get("If-Match") != str(revision)
               or key is not None and intent["key"] != key):
             raise ValueError("Catalog retry changed its original write intent")
+        if expected_profile_revision is not None and intent["headers"].get("If-Profile-Revision") != expected_profile_revision:
+            raise ValueError("Browser Product revision differs from its original intent")
+        return deepcopy(intent)
+
+    def write(self, label, method, path, payload, *, profile=None, revision=None, statuses=(200, 201), key=None):
+        """A lost reply never changes the request, expected revision or key."""
+        intent = self.prepare(label, method, path, payload, profile=profile, revision=revision, key=key)
         if "receipt" in intent:
             return deepcopy(intent["receipt"])
         receipt = checked_json(getattr(self.provider.request, method)(

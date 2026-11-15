@@ -71,6 +71,43 @@ def test_catalog_revision_changes_refused_before_remote_write():
     assert len(calls) == 1 and calls[0]["headers"]["If-Match"] == "1"
 
 
+def test_browser_intent_is_durable_before_send_and_lost_reply_replays_original_request():
+    state = State()
+    calls = []
+    payload = {"valid_from": "2026-11-15T00:00:00Z"}
+
+    def post(url, **kwargs):
+        original = state.document["catalog_writes"]["browser"]
+        assert original["payload"] == kwargs["data"] == payload
+        assert original["key"] == kwargs["headers"]["Idempotency-Key"] == "browser-key"
+        calls.append(url)
+        return SimpleNamespace(status=201, json=lambda: {"id": "original-browser-relationship", "revision": "1"})
+
+    provider = SimpleNamespace(state=state, request=SimpleNamespace(post=post),
+                               base_url="https://example.invalid", owner={}, headers=lambda _: {})
+    journal = CatalogJournal(provider)
+    journal.prepare("browser", "post", "/api/v1/catalog/portfolios/p/memberships", payload, key="browser-key")
+    assert not calls
+    # The browser may have committed remotely without returning a receipt. The
+    # recovery path must replay that exact key and body, never invent new intent.
+    receipt = journal.write("browser", "post", "/api/v1/catalog/portfolios/p/memberships", payload)
+    assert receipt["id"] == "original-browser-relationship" and len(calls) == 1
+    assert state.document["catalog_writes"]["browser"]["receipt"] == receipt
+
+
+def test_stale_browser_product_revision_records_no_replayable_intent():
+    state = State()
+    product = {"product_id": "p", "project_id": "j"}
+    provider = SimpleNamespace(state=state, request=SimpleNamespace(get=lambda *a, **kw: SimpleNamespace(
+        status=200, json=lambda: {**product, "revision": 8})),
+        base_url="https://example.invalid", owner={}, headers=lambda _: {})
+    journal = CatalogJournal(provider)
+    with pytest.raises(ValueError, match="revision changed"):
+        journal.prepare("browser", "post", "/api/v1/products/p/projects/j/onboarding-sessions", {},
+                        profile=product, key="browser-key", expected_profile_revision="7")
+    assert state.document == {}
+
+
 def test_recovery_before_catalog_setup_releases_provider_ownership():
     from tests.e2e.product_onboarding.product_catalog_suite_cleanup import cleanup
 
