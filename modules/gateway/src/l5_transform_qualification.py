@@ -31,8 +31,8 @@ def aware(value):
     return value.replace(tzinfo=value.tzinfo or UTC).astimezone(UTC)
 
 
-async def installed_candidate():
-    """Only deployment-controlled immutable component evidence admits candidates."""
+async def installed_candidate(*, require_unexpired=True):
+    """Verify immutable component evidence; only execution requires fresh evidence."""
     from hashlib import sha256
 
     try:
@@ -59,7 +59,7 @@ async def installed_candidate():
             record.get("schema") != "transform-operator-candidate/v1"
             or record.get("native_qualified") is not False
             or expiry.tzinfo is None
-            or expiry <= datetime.now(UTC)
+            or (require_unexpired and expiry <= datetime.now(UTC))
             or digest(proof) != pins["isolation_sha256"]
             or proof.get("node_name") != pins["node_name"]
             or proof.get("node_uid") != pins["node_uid"]
@@ -88,17 +88,22 @@ async def installed_candidate():
         raise denied(status=503) from None
 
 
-async def selected_owner(backend, product_id, project_id, service_id):
+async def candidate_owner(backend, product_id, project_id, service_id, *, require_unexpired=True):
     if service_id != "transform" or backend.actor.account_type != "human" or not backend.actor.is_admin:
         raise denied("not_found", 404)
     config, version = await backend.current(product_id, project_id, service_id)
-    installed = await installed_candidate()
+    installed = await installed_candidate(require_unexpired=require_unexpired)
     if (
         config.owner_id != backend.actor.user_id
         or backend.actor.user_id not in installed["operator_ids"]
         or installed["scope"] != {"tenant_id": config.tenant_id, "product_id": product_id, "project_id": project_id}
     ):
         raise denied("not_found", 404)
+    return config, version, installed
+
+
+async def selected_owner(backend, product_id, project_id, service_id):
+    config, version, installed = await candidate_owner(backend, product_id, project_id, service_id)
     store, verified = await backend.binding_authority(product_id, project_id, service_id)
     grant = await backend.db.get(CredentialServiceDelegation, verified["authorization"]["delegation_id"], populate_existing=True)
     if grant is None or not {"source:pin", "source:read", "credential:session"} <= set(grant.operations or []):
@@ -269,9 +274,17 @@ def create_router(backend_dependency):
 
     @router.get("/{operation_id}")
     async def observe(product_id: str, project_id: str, service_id: str, operation_id: str, response: Response, backend=Depends(backend_dependency)):
-        _, _, installed, store, _, _ = await selected_owner(backend, product_id, project_id, service_id)
+        config, _, installed = await candidate_owner(backend, product_id, project_id, service_id, require_unexpired=False)
+        # Retained history uses current Product/source/connection read authority.
+        # Expired execution consent cannot authorize work or hide its outcome.
+        store = await backend.binding_store(product_id, project_id, service_id)
         intent = await backend.db.get(SetupIntent, (backend.actor.org_id, operation_id), populate_existing=True)
-        if intent is None or intent.actor_id != backend.actor.user_id or intent.request.get("action") != ACTION:
+        if (
+            intent is None
+            or intent.configuration_id != config.configuration_id
+            or intent.actor_id != backend.actor.user_id
+            or intent.request.get("action") != ACTION
+        ):
             raise denied("not_found", 404)
         response.headers["Cache-Control"] = "no-store"
         return {
