@@ -143,9 +143,9 @@ run "gateway_backend_profile_is_bounded" {
   assert {
     condition = (
       contains(jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement[1].NotAction, "kms:Decrypt") &&
-      one([for s in jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement : s if try(s.Sid, "") == "AllowGatewaySecretDecrypt"]).Resource == "arn:aws:kms:us-east-1:123456789012:key/12345678-1234-1234-1234-123456789012" &&
-      one([for s in jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement : s if try(s.Sid, "") == "AllowGatewaySecretDecrypt"]).Condition.StringEquals["kms:ViaService"] == "secretsmanager.us-east-1.amazonaws.com" &&
-      toset(one([for s in jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement : s if try(s.Sid, "") == "AllowGatewaySecretDecrypt"]).Condition.StringEquals["kms:EncryptionContext:SecretARN"]) == toset(local.gateway_backend_secret_arns) &&
+      one([for s in jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement : s if s.Effect == "Allow" && try(s.Action, "") == "kms:Decrypt" && try(s.Condition.StringEquals["kms:ViaService"], "") == "secretsmanager.us-east-1.amazonaws.com"]).Resource == "arn:aws:kms:us-east-1:123456789012:key/12345678-1234-1234-1234-123456789012" &&
+      one([for s in jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement : s if s.Effect == "Allow" && try(s.Action, "") == "kms:Decrypt" && try(s.Condition.StringEquals["kms:ViaService"], "") == "secretsmanager.us-east-1.amazonaws.com"]).Condition.StringEquals["kms:ViaService"] == "secretsmanager.us-east-1.amazonaws.com" &&
+      toset(one([for s in jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement : s if s.Effect == "Allow" && try(s.Action, "") == "kms:Decrypt" && try(s.Condition.StringEquals["kms:ViaService"], "") == "secretsmanager.us-east-1.amazonaws.com"]).Condition.StringEquals["kms:EncryptionContext:SecretARN"]) == toset(local.gateway_backend_secret_arns) &&
       contains([for s in jsondecode(aws_iam_role_policy.gateway_backend[0].policy).Statement : s.Action if s.Effect == "Allow"], "kms:Decrypt")
     )
     error_message = "Gateway secret decryption must use the exact Secrets Manager key and secret encryption context."
@@ -160,8 +160,8 @@ run "gateway_backend_profile_is_bounded" {
   }
   assert {
     condition = (
-      one([for s in jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement : s if try(s.Sid, "") == "AllowGatewayParameterDecrypt"]).Resource == "arn:aws:kms:us-east-1:123456789012:key/0a0a0a0a-0a0a-0a0a-0a0a-0a0a0a0a0a0a" &&
-      one([for s in jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement : s if try(s.Sid, "") == "AllowGatewayParameterDecrypt"]).Condition.StringEquals["kms:ViaService"] == "ssm.us-east-1.amazonaws.com" &&
+      one([for s in jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement : s if s.Effect == "Allow" && try(s.Action, "") == "kms:Decrypt" && try(s.Condition.StringEquals["kms:ViaService"], "") == "ssm.us-east-1.amazonaws.com"]).Resource == "arn:aws:kms:us-east-1:123456789012:key/0a0a0a0a-0a0a-0a0a-0a0a-0a0a0a0a0a0a" &&
+      one([for s in jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement : s if s.Effect == "Allow" && try(s.Action, "") == "kms:Decrypt" && try(s.Condition.StringEquals["kms:ViaService"], "") == "ssm.us-east-1.amazonaws.com"]).Condition.StringEquals["kms:ViaService"] == "ssm.us-east-1.amazonaws.com" &&
       contains([for s in jsondecode(aws_iam_role_policy.gateway_backend[0].policy).Statement : try(s.Resource, "") if s.Action == "kms:Decrypt"], "arn:aws:kms:us-east-1:123456789012:key/0a0a0a0a-0a0a-0a0a-0a0a-0a0a0a0a0a0a")
     )
     error_message = "The deploy role decrypts the agent-authority SecureString parameters only through SSM in this region, on webhook-ingress's DynamoDB key (#8223)."
