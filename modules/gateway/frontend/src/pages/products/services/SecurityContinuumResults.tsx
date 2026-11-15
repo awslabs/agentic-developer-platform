@@ -230,18 +230,26 @@ function Patch({ productId, projectId, result, artifact, patches, productAutoRes
   useEffect(() => {
     alive.current = true;
     let current = true;
-    void Promise.allSettled([
-      getContinuumRemediationContext(productId, projectId, result.result_id, artifact.artifactId),
-      currentRepair([productId, projectId, result.result_id, artifact.artifactId]),
-    ]).then(([defaults, saved]) => {
+    const defaults = getContinuumRemediationContext(productId, projectId, result.result_id, artifact.artifactId)
+      .then(value => {
+        if (current) setContext(value);
+        return true;
+      }, () => false);
+    // Saved progress has its own retained settings. A slow defaults lookup must
+    // not hide the confirmed current attempt or prevent its Task updates.
+    void currentRepair([productId, projectId, result.result_id, artifact.artifactId]).then(saved => {
       if (!current) return;
-      if (defaults.status === 'fulfilled') setContext(defaults.value);
-      if (saved.status === 'fulfilled') {
-        setReceipt(saved.value.receipt); setAttempts(saved.value.attempts);
-        setSelectedIds(saved.value.receipt.patch_artifact_ids ?? [artifact.artifactId]);
-        setReady(saved.value.historyConfirmed);
-        if (!saved.value.historyConfirmed) setError('Repair history could not be confirmed. Showing the original attempt; refresh before continuing.');
-      } else if (saved.reason?.status === 404 && defaults.status === 'fulfilled') {
+      setReceipt(saved.receipt); setAttempts(saved.attempts);
+      setSelectedIds(saved.receipt.patch_artifact_ids ?? [artifact.artifactId]);
+      setReady(saved.historyConfirmed);
+      if (!saved.historyConfirmed) setError('Repair history could not be confirmed. Showing the original attempt; refresh before continuing.');
+      setLoading(false);
+    }, async reason => {
+      // Only confirmed absence can use defaults to enable a new repair. Other
+      // read failures remain visible even while the defaults request is pending.
+      const newRepairReady = reason?.status === 404 && await defaults;
+      if (!current) return;
+      if (newRepairReady) {
         setReady(true);
       } else {
         setError('Repair settings or saved progress could not be loaded. Refresh this result to try again.');

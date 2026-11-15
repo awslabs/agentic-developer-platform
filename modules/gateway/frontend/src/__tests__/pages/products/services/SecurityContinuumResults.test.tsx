@@ -4,7 +4,7 @@ import { readTaskEvents, type TaskUpdate } from '@/services/taskActivity';
 vi.mock('@/services/taskActivity', () => ({ readTaskEvents: vi.fn() }));
 import SecurityContinuumResults from '@/pages/products/services/SecurityContinuumResults';
 import * as api from '@/services/l5Services';
-import type { SecurityResult, SecurityRemediationReceipt } from '@/services/l5Services';
+import type { SecurityResult, SecurityRemediationContext, SecurityRemediationReceipt } from '@/services/l5Services';
 import { taskBoard } from '../../../fixtures/taskBoard';
 vi.mock('@/services/l5Services', () => ({ prepareContinuumRemediation: vi.fn(), startContinuumRemediationTask: vi.fn(),
   uploadContinuumPatchArtifacts: vi.fn(), verifyContinuumRemediation: vi.fn(), getContinuumRemediationContext: vi.fn(),
@@ -43,6 +43,104 @@ function serverReceipt(): SecurityRemediationReceipt {
       state: 'waiting', stage: 'waiting_task', reason_code: null, updated_at: new Date().toISOString(),
       expires_at: new Date(Date.now() + 3600000).toISOString(), retry_at: null } };
 }
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((accept, refuse) => { resolve = accept; reject = refuse; });
+  return { promise, resolve, reject };
+}
+
+it.each(['resolved', 'rejected'])('shows the selected saved Task board while defaults are pending and retains it when defaults are %s', async outcome => {
+  const defaults = await vi.mocked(api.getContinuumRemediationContext)('product', 'project', 'result', 'patch');
+  const pending = deferred<SecurityRemediationContext>();
+  vi.mocked(api.getContinuumRemediationContext).mockReturnValue(pending.promise);
+  const saved = { ...serverReceipt(), attempt_id: 'successor', attempt_number: 2, task_board_enabled: true,
+    auto_rescan: false, delivery_mode: 'pull_request' as const };
+  vi.mocked(api.getContinuumRemediationAttempts).mockResolvedValue({ current_attempt_id: 'successor', attempts: [
+    { attempt_id: null, attempt_number: 1, predecessor_task_id: null, task_id: 'old-task', state: 'failed', retry_allowed: false, retry_blocker: null },
+    { attempt_id: 'successor', attempt_number: 2, predecessor_task_id: 'old-task', task_id: 'task', state: 'task_pending', retry_allowed: false, retry_blocker: null },
+  ] });
+  vi.mocked(api.getContinuumRemediationStatus).mockImplementation(async (_p, _j, _r, _a, attempt) => {
+    if (attempt !== 'successor') throw new Error('Only the selected attempt should be read');
+    return saved;
+  });
+  render(<SecurityContinuumResults productId="product" projectId="project" result={result} productAutoRescan productDeliveryMode="auto_merge" />);
+  await screen.findByRole('region', { name: 'Repair Task progress' });
+  expect(api.getContinuumRemediationStatus).toHaveBeenCalledExactlyOnceWith('product', 'project', 'result', 'patch', 'successor');
+  await waitFor(() => expect(readTaskEvents).toHaveBeenCalledTimes(1));
+  const [, , signal, send] = vi.mocked(readTaskEvents).mock.calls[0];
+  act(() => send({ kind: 'snapshot', status: 'running', taskBoard }));
+  const board = screen.getByRole('region', { name: 'Task board' });
+  expect(board).toBeVisible();
+  expect(screen.getByText(/Repair attempt 2/)).toBeVisible();
+  expect(screen.getByText('Delivery: Create a PR for review.')).toBeVisible();
+  expect(screen.getByText(/Verification rescan not selected/)).toBeVisible();
+  expect(screen.queryByText('Loading saved repair settings…')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /Repair and|Continue repair/ })).not.toBeInTheDocument();
+  await act(async () => {
+    if (outcome === 'resolved') pending.resolve({ ...defaults, auto_rescan: true, delivery_mode: 'auto_merge', auto_merge_allowed: true });
+    else pending.reject({ status: 503 });
+  });
+  expect(screen.getByRole('region', { name: 'Task board' })).toBe(board);
+  expect(screen.getByText('Delivery: Create a PR for review.')).toBeVisible();
+  expect(screen.getByText(/Verification rescan not selected/)).toBeVisible();
+  expect(screen.queryByText(/Repair settings or saved progress could not be loaded/)).not.toBeInTheDocument();
+  expect(readTaskEvents).toHaveBeenCalledTimes(1);
+  expect(signal.aborted).toBe(false);
+  expect(api.prepareContinuumRemediation).not.toHaveBeenCalled();
+  expect(api.retryContinuumRemediation).not.toHaveBeenCalled();
+  expect(api.startContinuumRemediationTask).not.toHaveBeenCalled();
+  expect(api.planContinuumRemediationRescan).not.toHaveBeenCalled();
+  expect(api.startContinuumRemediationRescan).not.toHaveBeenCalled();
+  expect(api.mergeContinuumRemediation).not.toHaveBeenCalled();
+});
+
+it.each(['resolved', 'rejected'])('requires confirmed defaults for a new repair after confirmed absence when defaults are %s', async outcome => {
+  const defaults = await vi.mocked(api.getContinuumRemediationContext)('product', 'project', 'result', 'patch');
+  const pending = deferred<SecurityRemediationContext>();
+  vi.mocked(api.getContinuumRemediationContext).mockReturnValue(pending.promise);
+  vi.mocked(api.getContinuumRemediationAttempts).mockRejectedValue({ status: 404 });
+  render(<SecurityContinuumResults productId="product" projectId="project" result={result} productAutoRescan />);
+  await waitFor(() => expect(api.getContinuumRemediationStatus).toHaveBeenCalledTimes(1));
+  const start = screen.getByRole('button', { name: 'Repair and verify' });
+  expect(start).toBeDisabled();
+  expect(screen.getByText('Loading saved repair settings…')).toBeVisible();
+  fireEvent.click(start);
+  expect(api.prepareContinuumRemediation).not.toHaveBeenCalled();
+  await act(async () => {
+    if (outcome === 'resolved') pending.resolve(defaults);
+    else pending.reject({ status: 503 });
+  });
+  if (outcome === 'resolved') expect(start).toBeEnabled();
+  else {
+    expect(start).toBeDisabled();
+    expect(screen.getByRole('alert')).toHaveTextContent('Repair settings or saved progress could not be loaded');
+  }
+  expect(screen.queryByText('Loading saved repair settings…')).not.toBeInTheDocument();
+  expect(readTaskEvents).not.toHaveBeenCalled();
+  expect(api.prepareContinuumRemediation).not.toHaveBeenCalled();
+  expect(api.startContinuumRemediationTask).not.toHaveBeenCalled();
+});
+
+it.each(['history unavailable', 'status forbidden'])('reports %s before defaults settle and never treats that error as repair absence', async failure => {
+  const defaults = await vi.mocked(api.getContinuumRemediationContext)('product', 'project', 'result', 'patch');
+  const pending = deferred<SecurityRemediationContext>();
+  vi.mocked(api.getContinuumRemediationContext).mockReturnValue(pending.promise);
+  if (failure === 'history unavailable') vi.mocked(api.getContinuumRemediationAttempts).mockRejectedValue({ status: 503 });
+  else vi.mocked(api.getContinuumRemediationStatus).mockRejectedValue({ status: 403 });
+  render(<SecurityContinuumResults productId="product" projectId="project" result={result} productAutoRescan />);
+  const alert = await screen.findByRole('alert');
+  expect(alert).toHaveTextContent('Repair settings or saved progress could not be loaded');
+  expect(screen.queryByText('Loading saved repair settings…')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Repair and verify' })).toBeDisabled();
+  await act(async () => pending.resolve(defaults));
+  expect(alert).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Repair and verify' })).toBeDisabled();
+  expect(readTaskEvents).not.toHaveBeenCalled();
+  expect(api.prepareContinuumRemediation).not.toHaveBeenCalled();
+  expect(api.startContinuumRemediationTask).not.toHaveBeenCalled();
+});
 
 it.each([false, true])('restores server progress after reload and observes delivery with rescan=%s without browser mutations', async autoRescan => {
   const saved = { ...serverReceipt(), auto_rescan: autoRescan };
