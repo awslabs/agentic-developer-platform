@@ -113,7 +113,8 @@ function progress(receipt: SecurityRemediationReceipt, serverManaged = false) {
   if (continuation && continuation.state !== 'complete' && Date.parse(continuation.expires_at) <= Date.now()) return 'Workflow permission has expired; confirm the saved outcome';
   if (receipt.merge?.state === 'queued') return 'Waiting in the GitHub merge queue';
   if (receipt.merge?.state === 'waiting') return 'Waiting for GitHub checks before merging';
-  if (amendment?.state === 'confirmed' && receipt.delivery_mode === 'auto_merge') return 'CI correction published; preparing GitHub merge checks';
+  if (amendment?.state === 'confirmed' && receipt.delivery_mode === 'auto_merge'
+    && continuation?.stage === 'waiting_merge') return 'CI correction published; preparing GitHub merge checks';
   if (recovery && ['queued', 'running'].includes(recovery.state)) return 'Recovering publication of the completed repair';
   if (phase && ['queued', 'running'].includes(phase.state)) return 'Publishing the completed repair';
   if (continuation?.stage === 'waiting_validation' && !phase) return 'Waiting for repository validation';
