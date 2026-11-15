@@ -4,8 +4,10 @@ load_profile_connector_settings() {
   local settings_reader="$1" settings_environment="$2" mode_name
   BG_PRODUCT_PROFILE_ENABLED=$("$settings_reader" "/adp/${settings_environment}/gateway/product-profile-enabled" "false")
   BG_PRODUCT_ONBOARDING_ENABLED=$("$settings_reader" "/adp/${settings_environment}/gateway/product-onboarding-enabled" "false")
+  BG_CATALOG_ENABLED=$("$settings_reader" "/adp/${settings_environment}/gateway/catalog-enabled" "false")
   [[ "$BG_PRODUCT_PROFILE_ENABLED" == "true" ]] || BG_PRODUCT_PROFILE_ENABLED="false"
   [[ "$BG_PRODUCT_ONBOARDING_ENABLED" == "true" ]] || BG_PRODUCT_ONBOARDING_ENABLED="false"
+  [[ "$BG_CATALOG_ENABLED" == "true" ]] || BG_CATALOG_ENABLED="false"
   FEATURE_DEVLAKE_CONNECTORS_ENABLED=$("$settings_reader" "/adp/${settings_environment}/gateway/feature-devlake-connectors" "false")
   DEVLAKE_COLLECTION_ENABLED=$("$settings_reader" "/adp/${settings_environment}/gateway/devlake-collection-enabled" "false")
   for mode_name in FEATURE_DEVLAKE_CONNECTORS_ENABLED DEVLAKE_COLLECTION_ENABLED; do
