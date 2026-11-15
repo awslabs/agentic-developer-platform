@@ -8,10 +8,11 @@ def open_product_section(page, section="Product information"):
     workspace.wait_for(state="visible")
     if section == "Product information":
         workspace.get_by_role("button", name="Profile", exact=True).click()
-        editor = page.get_by_role("button", name="Edit information", exact=True)
-        if editor.count():
+        editor = page.get_by_role("button", name=re.compile(r"^(Edit information|Close details editor)$"))
+        editor.wait_for(state="visible")
+        if editor.get_attribute("aria-expanded") == "false":
             editor.click()
-        page.get_by_label("Purpose", exact=True).wait_for(state="visible")
+        page.get_by_role("textbox", name="Purpose", exact=True).wait_for(state="visible")
         return
     if section == "Financials":
         workspace.get_by_role("button", name="Budget & spend", exact=True).click()
