@@ -6,16 +6,39 @@ concurrent request tracking, and retry-after calculation.
 """
 
 from datetime import UTC, datetime, timedelta
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
 from src.ratelimit.backends.in_memory import InMemoryBackend
+from src.ratelimit.enforcement_middleware import RateLimitEnforcementMiddleware
 from src.ratelimit.models import EntityType, LimitType
 from src.ratelimit.service import RateLimitService
 from src.ratelimit.token_bucket import TokenBucket
 from src.shared.schemas.auth import TokenContext
 from src.shared.schemas.common import RateLimitCheckResult
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("denied_at", ["check", "consume"])
+async def test_rate_limit_retry_marker_means_provider_was_not_called(token_context, denied_at):
+    downstream = AsyncMock()
+    service = AsyncMock()
+    denied = RateLimitCheckResult(allowed=False, limit_type="rpm", limit=120, remaining=0, retry_after_seconds=5)
+    service.check_rate_limit.return_value = denied if denied_at == "check" else RateLimitCheckResult(allowed=True)
+    service.consume_rate_limit.return_value = denied
+    middleware = RateLimitEnforcementMiddleware(downstream, ratelimit_service=service)
+    send = AsyncMock()
+    await middleware(
+        {"type": "http", "path": "/openai/v1/responses", "state": {"token_context": token_context}},
+        AsyncMock(return_value={"type": "http.request", "body": b"{}", "more_body": False}),
+        send,
+    )
+    downstream.assert_not_awaited()
+    response = send.await_args_list[0].args[0]
+    assert response["status"] == 429
+    assert dict(response["headers"])[b"x-adp-admission-rejected"] == b"rate_limit"
+    assert dict(response["headers"])[b"retry-after"] == b"5"
 
 
 @pytest.fixture

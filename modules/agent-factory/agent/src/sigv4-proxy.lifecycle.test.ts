@@ -124,7 +124,8 @@ test('aborted upstream closes downstream and clears the watchdog', async () => {
 });
 
 
-test('a pre-provider budget hold waits for Retry-After, re-signs, and forwards only the admitted response', async () => {
+test.each(['budget_reservations_pending', 'rate_limited'])(
+  'a pre-provider %s waits for Retry-After, re-signs, and forwards only the admitted response', async error => {
   const arrivals: number[] = [];
   const bodies: string[] = [];
   const f = await fixture((req, res) => {
@@ -134,8 +135,9 @@ test('a pre-provider budget hold waits for Retry-After, re-signs, and forwards o
     req.on('end', () => {
       bodies.push(Buffer.concat(chunks).toString());
       if (arrivals.length === 1) {
-        res.writeHead(429, { 'content-type': 'application/json', 'retry-after': '1.4', 'x-amzn-errortype': 'ThrottlingException' });
-        res.end(JSON.stringify({ error: 'budget_reservations_pending', details: { scope: 'flow' } }));
+        res.writeHead(429, { 'content-type': 'application/json', 'retry-after': '1.4',
+          ...(error === 'rate_limited' ? { 'x-adp-admission-rejected': 'rate_limit' } : {}) });
+        res.end(JSON.stringify({ error, details: { scope: 'flow' } }));
       } else {
         res.writeHead(200, { 'content-type': 'text/event-stream' });
         res.end('data: completed\n\n');
@@ -158,7 +160,8 @@ test('a pre-provider budget hold waits for Retry-After, re-signs, and forwards o
     expect(arrivals[1] - arrivals[0]).toBeGreaterThanOrEqual(1300);
     expect(bodies).toEqual(['{"input":"test"}', '{"input":"test"}']);
     expect(f.signed).toEqual(['credential-1', 'credential-2']);
-    expect(f.logger.log).toHaveBeenCalledWith(expect.stringContaining('waiting for budget holds'));
+    expect(f.logger.log).toHaveBeenCalledWith(expect.stringContaining(
+      error === 'rate_limited' ? 'waiting for gateway rate limit' : 'waiting for budget holds'));
     expect(f.timers.size).toBe(0);
   } finally { await f.close(); }
 });
@@ -315,6 +318,7 @@ test.each([
 });
 
 test.each([
+  [429, 'rate_limited', 'application/json'], // no pre-provider marker
   [429, 'rate_limit_exceeded', 'application/json'],
   [402, 'budget_exceeded', 'application/json'],
   [503, 'service_unavailable', 'application/json'],
@@ -556,5 +560,59 @@ test.each(['admitted', 'deadline'])('older Gateway refusing optional diagnostics
     expect(reports).toEqual(['budget_reservations_pending', 'not_waiting']);
     expect(f.timers.size).toBe(0);
     expect(f.logger.error).toHaveBeenCalledTimes(2);
+  } finally { await f.close(); }
+});
+
+test('local rate limit retries are bounded and preserve the final refusal', async () => {
+  let calls = 0;
+  const payload = JSON.stringify({ error: 'rate_limited' });
+  const f = await fixture((_req, res) => {
+    calls += 1;
+    res.writeHead(429, { 'content-type': 'application/json', 'retry-after': '0',
+      'x-adp-admission-rejected': 'rate_limit' });
+    res.end(payload);
+  });
+  try {
+    expect(await responseFor(f.options)).toMatchObject({ status: 429, body: payload });
+    expect(calls).toBe(4);
+    expect(f.timers.size).toBe(0);
+  } finally { await f.close(); }
+}, 12000);
+
+test('a rate-limit wait cannot cross the accepted policy expiry', async () => {
+  let calls = 0;
+  const payload = JSON.stringify({ error: 'rate_limited' });
+  const f = await fixture((_req, res) => {
+    calls += 1;
+    res.writeHead(429, { 'content-type': 'application/json', 'retry-after': '5',
+      'x-adp-admission-rejected': 'rate_limit' });
+    res.end(payload);
+  }, { ADP_ACCEPTED_POLICY_EXPIRES_AT: new Date(Date.now() + 3000).toISOString() });
+  try {
+    expect(await responseFor(f.options)).toMatchObject({ status: 429, body: payload });
+    expect(calls).toBe(1);
+    expect(f.timers.size).toBe(0);
+  } finally { await f.close(); }
+});
+
+test('disconnect during local rate-limit wait cancels the pending retry', async () => {
+  const arrived = deferred();
+  let calls = 0;
+  const f = await fixture((_req, res) => {
+    calls += 1;
+    res.writeHead(429, { 'content-type': 'application/json', 'retry-after': '1',
+      'x-adp-admission-rejected': 'rate_limit' });
+    res.end(JSON.stringify({ error: 'rate_limited' }));
+    arrived.resolve();
+  });
+  try {
+    const client = http.get(f.options);
+    client.on('error', () => {});
+    await arrived.promise;
+    await new Promise(r => setTimeout(r, 50));
+    client.destroy();
+    await new Promise(r => setTimeout(r, 1200));
+    expect(calls).toBe(1);
+    expect(f.timers.size).toBe(0);
   } finally { await f.close(); }
 });
