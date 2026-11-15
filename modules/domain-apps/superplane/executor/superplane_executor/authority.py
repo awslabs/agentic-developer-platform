@@ -100,7 +100,18 @@ class GatewayAuthority:
         self.workload_file = Path(workload_token_file)
         self.session = session or botocore.session.get_session()
         self.client = client or httpx.AsyncClient(
-            timeout=10,
+            # Default covers every path without an explicit per-path timeout
+            # override below (bootstrap/lease/heartbeat/dispatch). These are
+            # deliberately NOT retried on transport failure (see .post(): a
+            # mutating call that times out client-side may still have
+            # succeeded server-side, so replaying it risks a double effect).
+            # Observed production incident (2026-11-15): a connect-phase
+            # timeout of 10s was too tight for a freshly-scheduled pod's
+            # first outbound connection, causing OperationRefused on an
+            # otherwise-healthy gateway and cluster. Widening only the
+            # connect phase reduces that false-timeout rate without adding
+            # any retry or changing read/write bounds.
+            timeout=httpx.Timeout(10, connect=25),
             follow_redirects=False,
             trust_env=False,
             # Control calls are bounded and independently signed. Do not let
