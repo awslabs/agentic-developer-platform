@@ -216,6 +216,50 @@ def test_grouped_release_rejects_changed_retained_inputs(path):
         release.validate_candidate(receipt, **observations)
 
 
+CONFIG_BEFORE = ('# Daily ingestion\nLITELLM_PORT=4000\n'
+                 'INGESTION_REFRESH_SCHEDULE="${INGESTION_REFRESH_SCHEDULE:-0 6 * * *}"\n')
+CONFIG_AFTER = ('# Frequent ingestion, separate maintenance\nLITELLM_PORT=4000\n'
+                'INGESTION_REFRESH_SCHEDULE="${INGESTION_REFRESH_SCHEDULE:-*/15 * * * *}"\n'
+                'INGESTION_MAINTENANCE_SCHEDULE="${INGESTION_MAINTENANCE_SCHEDULE:-0 6 * * *}"\n')
+
+
+def test_grouped_preflight_reads_both_immutable_configs(monkeypatch):
+    receipt, _ = release_fixture()
+    payload = json.dumps(receipt).encode()
+    config = "modules/agent-context/config.env"
+    reads = []
+    other_read = fake_release_read(receipt, changed=[config])
+
+    def read(command):
+        if command[:2] == ["git", "show"]:
+            reads.append(command[2])
+            return {f'{receipt["baseline_revision"]}:{config}': CONFIG_BEFORE,
+                    f'{receipt["build_revision"]}:{config}': CONFIG_AFTER}[command[2]]
+        return other_read(command)
+
+    monkeypatch.setenv("ECR_REGISTRY", "registry.example.invalid")
+    monkeypatch.setattr(release.subprocess, "run", lambda *args, **kwargs: SimpleNamespace(returncode=0))
+    assert release.preflight(payload, hashlib.sha256(payload).hexdigest(), ROOT, "dev", read)
+    assert reads == [f'{receipt["baseline_revision"]}:{config}', f'{receipt["build_revision"]}:{config}']
+
+
+@pytest.mark.parametrize("after", [
+    CONFIG_AFTER.replace("LITELLM_PORT=4000", "LITELLM_PORT=4001"),
+    CONFIG_AFTER + 'DEEPWIKI_ENABLED="false"\n',
+    CONFIG_AFTER.replace("*/15 * * * *", "$(touch /tmp/untrusted)"),
+    CONFIG_AFTER.replace("*/15 * * * *", "`id`"),
+    CONFIG_AFTER + 'INGESTION_REFRESH_SCHEDULE="${INGESTION_REFRESH_SCHEDULE:-0 6 * * *}"\n',
+    CONFIG_AFTER + 'INGESTION_REFRESH_SCHEDULE="x"; LITELLM_PORT=1\n',
+    'VALUE="\n' + CONFIG_AFTER + '"\n',
+    CONFIG_AFTER.replace("LITELLM_PORT=4000", "LITELLM_PORT=4000\\"),
+])
+def test_schedule_exception_rejects_retained_changes_and_shell_syntax(after):
+    receipt, observations = release_fixture()
+    observations["changed_paths"] = ["modules/agent-context/config.env"]
+    with pytest.raises(ValueError, match="Retained component changes"):
+        release.validate_candidate(receipt, **observations, configuration_sources=(CONFIG_BEFORE, after))
+
+
 def retained_read(*, ready=True, image=None, config="original"):
     digest = "sha256:" + "a" * 64
 

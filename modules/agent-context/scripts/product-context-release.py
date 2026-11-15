@@ -55,7 +55,39 @@ def rehearse_recovery(active, recovery, before, after, activation_count):
             "schema_heads": recovery["schema_heads"], "retained_state": after}
 
 
-def validate_candidate(receipt, *, approved_sources, source_heads, changed_paths, observed_builds):
+def ingestion_schedule_only(before, after):
+    """Compare source text without executing shell; unknown syntax fails closed."""
+    def retained(text):
+        lines, schedules = [], set()
+        for line in text.splitlines():
+            if not line.strip() or line.lstrip().startswith("#"):
+                continue
+            # Accept only standalone assignments. In particular, never strip a
+            # schedule-looking line from a multiline string or shell command.
+            if "$(" in line or not re.fullmatch(
+                r'[A-Z][A-Z0-9_]*=(?:"[^"\\`]*"|[a-zA-Z0-9_./:-]+)(?:\s+#.*)?', line,
+            ):
+                raise ValueError("Unsupported configuration syntax")
+            schedule = re.fullmatch(
+                r'(INGESTION_(?:REFRESH|MAINTENANCE)_SCHEDULE)="\$\{\1:-'
+                r'[0-9*/,-]+(?: [0-9*/,-]+){4}\}"', line,
+            )
+            if schedule:
+                if schedule[1] in schedules:
+                    raise ValueError("Duplicate ingestion schedule")
+                schedules.add(schedule[1])
+            else:
+                lines.append(line)
+        return lines
+
+    try:
+        return isinstance(before, str) and isinstance(after, str) and retained(before) == retained(after)
+    except ValueError:
+        return False
+
+
+def validate_candidate(receipt, *, approved_sources, source_heads, changed_paths, observed_builds,
+                       configuration_sources=None):
     """Compare a proposed receipt with independently selected sources and build readback."""
     if not isinstance(receipt, dict) or set(receipt) != {
         "schema_version", "baseline_revision", "build_revision", "components", "schema_heads",
@@ -99,8 +131,11 @@ def validate_candidate(receipt, *, approved_sources, source_heads, changed_paths
         path.startswith("modules/agent-context/manifests/") and path.rsplit("/", 1)[-1].startswith(
             ("zoekt", "litellm", "deepwiki")
         ) or path in {"modules/agent-context/scripts/resolve-deepwiki-image.sh",
-                      "modules/agent-context/scripts/ensure-zoekt-auth.py",
-                      "modules/agent-context/config.env"}
+                      "modules/agent-context/scripts/ensure-zoekt-auth.py"}
+        or (path == "modules/agent-context/config.env" and not (
+            isinstance(configuration_sources, tuple) and len(configuration_sources) == 2
+            and ingestion_schedule_only(*configuration_sources)
+        ))
         for path in changed_paths
     ):
         raise ValueError("Retained component changes require a separate approved promotion")
@@ -175,9 +210,13 @@ def preflight(receipt_bytes, approved_digest, repository, environment, read):
         "context": migration_heads(repository / "modules/agent-context/alembic"),
         "gateway": migration_heads(repository / "modules/gateway/alembic"),
     }
+    config = "modules/agent-context/config.env"
+    configuration_sources = tuple(read(["git", "show", f"{revision}:{config}"])
+                                  for revision in (baseline, source)) if config in changed_paths else None
     validate_candidate(receipt, approved_sources={
         name: component["source_revision"] for name, component in receipt["components"].items()
-    }, source_heads=source_heads, changed_paths=changed_paths, observed_builds=builds)
+    }, source_heads=source_heads, changed_paths=changed_paths, observed_builds=builds,
+        configuration_sources=configuration_sources)
     return {"ADP_RELEASE_DOOR_IMAGE": receipt["components"]["door"]["image"],
             "ADP_RELEASE_INGESTION_IMAGE": receipt["components"]["ingestion"]["image"]}
 
