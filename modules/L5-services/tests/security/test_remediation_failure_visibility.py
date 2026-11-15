@@ -47,7 +47,8 @@ def owned_task(monkeypatch):
         },
     }
 
-    async def source(*_):
+    async def source(db, current_actor, current_run, *, lock):
+        assert current_actor is actor and current_run is run and lock is True
         return {
             "provider": "github",
             "repository_id": "repo",

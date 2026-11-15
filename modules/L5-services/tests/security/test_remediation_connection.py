@@ -81,11 +81,12 @@ async def test_canonical_connection_and_repository_fences(monkeypatch, change):
         if change == "owner_denied":
             raise HTTPException(404)
 
-    async def connection(db, current_actor, binding, *, lock):
+    async def connection(db, current_actor, binding, *, lock, refresh):
         assert (
             current_actor is actor
             and binding.installation_id == CONNECTION
             and lock is True
+            and refresh is True
         )
         calls.append("connection")
         if change == "connection_denied":
