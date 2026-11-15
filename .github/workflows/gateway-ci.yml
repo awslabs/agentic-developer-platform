@@ -293,6 +293,19 @@ jobs:
           ruff check src/ tests/ pricing_policy/ deployment_evidence/
           ruff format --check src/ tests/ pricing_policy/ deployment_evidence/
 
+      - name: Check catalog implementation scenarios offline
+        env:
+          AWS_EC2_METADATA_DISABLED: 'true'
+          PYTHONPATH: .:modules/gateway
+          BG_TOKEN_SECRET_KEY: test-secret-key-do-not-use-in-production
+          JWT_SECRET_KEY: test-secret-key-do-not-use-in-production
+        run: |
+          python -m pytest -q -o asyncio_mode=auto \
+            -p tests.e2e.product_onboarding.catalog_gateway_fixtures \
+            tests/e2e/product_onboarding/test_i18.py \
+            tests/e2e/product_onboarding/test_i19.py \
+            tests/e2e/product_onboarding/test_i20.py
+
       - name: Check Product browser fixture integration offline
         env:
           AWS_EC2_METADATA_DISABLED: 'true'
