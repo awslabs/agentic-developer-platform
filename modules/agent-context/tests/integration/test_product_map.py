@@ -5,11 +5,20 @@ from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import HTTPException
-from src.knowledge import product_map
 
 PRODUCT = "11111111-1111-4111-8111-111111111111"
 SOURCE = "22222222-2222-4222-8222-222222222222"
 OTHER = "33333333-3333-4333-8333-333333333333"
+
+
+@pytest.fixture
+def product_map(monkeypatch):
+    # A wave runs each selector in a fresh process, without other Gateway tests
+    # first importing authentication with their synthetic key.
+    monkeypatch.setenv("BG_TOKEN_SECRET_KEY", "synthetic-product-map-test-key-only")
+    from src.knowledge import product_map
+
+    return product_map
 
 
 def publication(source=SOURCE, revision="rev-a", *, name="same-name", partial=False):
@@ -71,7 +80,7 @@ def publication(source=SOURCE, revision="rev-a", *, name="same-name", partial=Fa
     }
 
 
-def test_ui_and_agent_share_map_identity():
+def test_ui_and_agent_share_map_identity(product_map):
     result = product_map.group_map(PRODUCT, [publication()])
     assert result["schema_version"] == 1
     assert result["groups"][0]["id"] == f"repository:{SOURCE}"
@@ -84,7 +93,7 @@ def test_ui_and_agent_share_map_identity():
 
 
 @pytest.mark.asyncio
-async def test_http_and_understand_map_share_one_read_model(monkeypatch):
+async def test_http_and_understand_map_share_one_read_model(monkeypatch, product_map):
     import json
 
     from fastapi import Response
@@ -113,13 +122,13 @@ async def test_http_and_understand_map_share_one_read_model(monkeypatch):
     assert json.loads(mediated["content"][0]["text"]) == architecture
 
 
-def test_accessible_navigation_and_product_switch():
+def test_accessible_navigation_and_product_switch(product_map):
     result = product_map.group_map(PRODUCT, [publication()])
     assert result["components"][0]["group_id"] == result["groups"][0]["id"]
     assert all(edge["relation_type"] == "calls" for edge in result["edges"])
 
 
-def test_graph_disabled_partial_and_truncated_map():
+def test_graph_disabled_partial_and_truncated_map(product_map):
     result = product_map.group_map(
         PRODUCT, [publication(partial=True), publication(OTHER, "rev-b")], max_nodes=1
     )
@@ -134,7 +143,7 @@ def test_graph_disabled_partial_and_truncated_map():
     }
 
 
-def test_qualified_joins_and_hidden_sources():
+def test_qualified_joins_and_hidden_sources(product_map):
     result = product_map.group_map(PRODUCT, [publication(), publication(OTHER)])
     assert len(result["components"]) == 4
     assert len(result["edges"]) == 2
@@ -144,7 +153,7 @@ def test_qualified_joins_and_hidden_sources():
 
 
 @pytest.mark.asyncio
-async def test_map_filters_revoked_sources_before_assembly(monkeypatch):
+async def test_map_filters_revoked_sources_before_assembly(monkeypatch, product_map):
     actor = SimpleNamespace(org_id="tenant-one")
     monkeypatch.setattr(product_map, "require_product_access", AsyncMock())
     source = {

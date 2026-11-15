@@ -98,6 +98,17 @@ def test_absent_future_selector_is_incomplete(tmp_path):
     assert evidence["reason"] == "selector_not_implemented"
 
 
+@pytest.mark.parametrize("case_id", ["s5-SCN-01", "s5-SCN-02", "s5-SCN-03", "s5-SCN-04", "s7-SCN-04"])
+def test_wave_selectors_run_without_prior_suite_initialization(tmp_path, monkeypatch, case_id):
+    monkeypatch.delenv("BG_TOKEN_SECRET_KEY", raising=False)
+    case = next(case for case in runner.selected_cases("w2") if case["id"] == case_id)
+    assertions, status, evidence = runner.execute_case(
+        case, tmp_path, tmp_path / "unused-target.json", "integration")
+    assert status is None
+    assert all(assertions.values()), (tmp_path / (case_id + ".log")).read_text()
+    assert evidence["junit_sha256"]
+
+
 @pytest.mark.parametrize("module", ["gateway", "agent-context"])
 @pytest.mark.parametrize("outcome", ["pass", "skip", "fail"])
 def test_case_process_uses_selected_source_and_rejects_nonpassing_tests(tmp_path, monkeypatch, module, outcome):
