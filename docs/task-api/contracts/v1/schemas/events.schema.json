@@ -176,6 +176,7 @@
       "required": ["schema_version", "frame", "task_id", "version", "status", "high_water_cursor", "oldest_event_cursor"],
       "properties": {
         "task_board": { "$ref": "task-board.schema.json#/$defs/BoardSnapshot" },
+        "validation_results": { "$ref": "validation-results.schema.json#/$defs/snapshot" },
         "schema_version": { "$ref": "common.schema.json#/$defs/schema_version" },
         "frame": { "const": "snapshot" },
         "task_id": { "$ref": "common.schema.json#/$defs/task_id" },

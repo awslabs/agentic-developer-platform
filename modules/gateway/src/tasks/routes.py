@@ -30,9 +30,10 @@ from collections.abc import AsyncIterator
 
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.concurrency import run_in_threadpool
 
 from src.shared.database import get_db, get_session_factory
-from src.tasks import authz, errors, http, snapshot, streaming
+from src.tasks import authz, errors, http, snapshot, streaming, validation_results
 from src.tasks.events import CursorError, parse_cursor
 from src.tasks.read_store import TaskRecord, TaskStore
 from src.tasks.response import TaskStreamingResponse
@@ -167,8 +168,12 @@ async def read_task(task_id: str, request: Request, db: AsyncSession = Depends(g
     is not a second-class consumer.
     """
     caller = await caller_for(request, db)
-    record = authz.authorize_task(caller, get_store(), task_id)
-    return http.ok(snapshot.render(record, request_id=http.request_id(request)))
+    store = get_store()
+    record = authz.authorize_task(caller, store, task_id)
+    projection = await run_in_threadpool(validation_results.snapshot, store, record)
+    if projection is not None:
+        record = authz.authorize_task(caller, store, task_id)
+    return http.ok(snapshot.render(record, request_id=http.request_id(request), validation_results=validation_results.for_record(projection, record)))
 
 
 @router.get("/{task_id}/events")

@@ -62,62 +62,10 @@ class TaskValidationEvidence:
             row = _deserialize(item)
             if row.get("tool") != "validation.run":
                 continue
-            if (
-                row.get("task_id") != identity.task_id
-                or row.get("invocation_id") != identity.invocation_id
-                or row.get("generation") != identity.generation
-                or row.get("runtime_attempt_id") != identity.runtime_attempt_id
-                or row.get("scope") != {"tenant": identity.tenant, "canonical_principal": identity.canonical_principal}
-                or row.get("operation_status") != "confirmed"
-                or row.get("automatic_replay_permitted") is not False
-                or type(row.get("is_error")) is not bool
-            ):
-                raise TaskStoreError("Validation tool outcome is not confirmed for this attempt")
-            binding = {key: row[key] for key in ("turn_id", "call_id", "tool", "arguments_json", "invocation_id", "generation", "runtime_attempt_id")}
-            if payload_digest(binding) != row.get("request_digest"):
-                raise TaskStoreError("Validation tool binding digest differs")
-            try:
-                arguments = json.loads(row["arguments_json"])
-                content = json.loads(row["content"])
-                if not isinstance(arguments, dict) or set(arguments) != {"check", "commit"} or set(content) != {"result", "artifact"}:
-                    raise ValueError()
-                result, artifact = content["result"], content["artifact"]
-                encoded = rfc8785.dumps(result)
-                if len(encoded) != artifact["byte_length"] or hashlib.sha256(encoded).hexdigest() != artifact["content_sha256"]:
-                    raise ValueError()
-                if row["is_error"]:
-                    if not _is_board_milestone_correction(result):
-                        raise ValueError()
-                else:
-                    if (
-                        result["check"] != arguments["check"]
-                        or result["commit"] != arguments["commit"]
-                        or result["status"] not in {"passed", "failed"}
-                        or any(
-                            not re.fullmatch(r"[a-f0-9]{64}", result[key]) for key in ("specificationDigest", "environmentDigest", "archiveSha256")
-                        )
-                    ):
-                        raise ValueError()
-                    if result["status"] == "passed" and (
-                        type(result["exitCode"]) is not int or result["exitCode"] != 0 or result["reason"] != "completed"
-                    ):
-                        raise ValueError()
-            except (KeyError, ValueError, TypeError):
-                raise TaskStoreError("Validation execution receipt is invalid") from None
-            record = self.artifacts.load_artifact(artifact_id=artifact["artifact_id"])
-            if (
-                not record
-                or record.task_id != identity.task_id
-                or record.tenant_id != identity.tenant
-                or record.owner_principal_id != identity.canonical_principal
-                or record.version != 1
-                or record.content_type != "application/json"
-                or record.content_sha256 != artifact["content_sha256"]
-                or self.artifacts.read_artifact(record=record) != encoded
-            ):
-                raise TaskStoreError("Validation execution artifact is unavailable or differs")
-            if row["is_error"]:
+            verified = self.verify_row(row=row, identity=identity)
+            if verified is None:
                 continue
+            result, artifact = verified
             if result["commit"] == commit:
                 if tree is not None and result.get("tree") != tree:
                     raise TaskStoreError("Validation tree differs from publication")
@@ -133,3 +81,59 @@ class TaskValidationEvidence:
                 )
         self.authorize(identity, "validation.run")
         return evidence
+
+    def verify_row(self, *, row, identity):
+        """Verify one confirmed receipt; arbitrary artifact JSON is never authority."""
+        if (
+            row.get("task_id") != identity.task_id
+            or row.get("invocation_id") != identity.invocation_id
+            or row.get("generation") != identity.generation
+            or row.get("runtime_attempt_id") != identity.runtime_attempt_id
+            or row.get("scope") != {"tenant": identity.tenant, "canonical_principal": identity.canonical_principal}
+            or row.get("operation_status") != "confirmed"
+            or row.get("automatic_replay_permitted") is not False
+            or type(row.get("is_error")) is not bool
+        ):
+            raise TaskStoreError("Validation tool outcome is not confirmed for this attempt")
+        binding = {key: row[key] for key in ("turn_id", "call_id", "tool", "arguments_json", "invocation_id", "generation", "runtime_attempt_id")}
+        if payload_digest(binding) != row.get("request_digest"):
+            raise TaskStoreError("Validation tool binding digest differs")
+        try:
+            arguments = json.loads(row["arguments_json"])
+            content = json.loads(row["content"])
+            if not isinstance(arguments, dict) or set(arguments) != {"check", "commit"} or set(content) != {"result", "artifact"}:
+                raise ValueError()
+            result, artifact = content["result"], content["artifact"]
+            encoded = rfc8785.dumps(result)
+            if len(encoded) != artifact["byte_length"] or hashlib.sha256(encoded).hexdigest() != artifact["content_sha256"]:
+                raise ValueError()
+            if row["is_error"]:
+                if not _is_board_milestone_correction(result):
+                    raise ValueError()
+            else:
+                if (
+                    result["check"] != arguments["check"]
+                    or result["commit"] != arguments["commit"]
+                    or result["status"] not in {"passed", "failed"}
+                    or any(not re.fullmatch(r"[a-f0-9]{64}", result[key]) for key in ("specificationDigest", "environmentDigest", "archiveSha256"))
+                ):
+                    raise ValueError()
+                if result["status"] == "passed" and (
+                    type(result["exitCode"]) is not int or result["exitCode"] != 0 or result["reason"] != "completed"
+                ):
+                    raise ValueError()
+        except (KeyError, ValueError, TypeError):
+            raise TaskStoreError("Validation execution receipt is invalid") from None
+        record = self.artifacts.load_artifact(artifact_id=artifact["artifact_id"])
+        if (
+            not record
+            or record.task_id != identity.task_id
+            or record.tenant_id != identity.tenant
+            or record.owner_principal_id != identity.canonical_principal
+            or record.version != 1
+            or record.content_type != "application/json"
+            or record.content_sha256 != artifact["content_sha256"]
+            or self.artifacts.read_artifact(record=record) != encoded
+        ):
+            raise TaskStoreError("Validation execution artifact is unavailable or differs")
+        return None if row["is_error"] else (result, artifact)

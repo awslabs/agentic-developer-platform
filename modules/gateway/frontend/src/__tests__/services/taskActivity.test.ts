@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readTaskEvents, getMyTaskActivity } from '@/services/taskActivity';
 import { taskBoard } from '../fixtures/taskBoard';
+import { validation } from '../fixtures/taskValidation';
 vi.mock('@/services/auth', () => ({ getAccessToken: () => 'test-token' }));
 const task = 'tsk_12345678-1234-4123-8123-123456789abc';
 const snapshot = { schema_version: '1.0', frame: 'snapshot', task_id: task, status: 'running', advances_last_event_id: false };
@@ -45,6 +46,12 @@ describe('canonical Task activity', () => {
     const update = vi.fn();
     await readTaskEvents(task, undefined, new AbortController().signal, update);
     expect(update).toHaveBeenCalledWith({ kind: 'snapshot', status: 'running', taskBoard });
+  });
+  it('hydrates verified validation outcomes from a reconnect snapshot without manufacturing an event', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response(`event: snapshot\ndata: ${JSON.stringify({ ...snapshot, validation_results: validation })}\n\n`)));
+    const update = vi.fn();
+    await readTaskEvents(task, undefined, new AbortController().signal, update);
+    expect(update).toHaveBeenCalledWith({ kind: 'snapshot', status: 'running', validationResults: validation });
   });
   it('rejects an unsupported board snapshot instead of displaying misleading progress', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response(`event: snapshot\ndata: ${JSON.stringify({ ...snapshot, task_board: { ...taskBoard, schema_version: '9.0' } })}\n\n`)));
