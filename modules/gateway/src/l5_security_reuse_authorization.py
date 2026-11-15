@@ -27,6 +27,7 @@ from src.products.models import Product, ProductOperation, Project
 from src.shared.identity.product_scope import owner_scope, product_member
 from src.shared.models.audit import AuditLog
 from src.shared.models.vault import CredentialServiceDelegation
+from src.tasks.product_evidence_identity import TaskEvidenceReader
 
 OPERATION = "authorizeSecurityResultReuse"
 
@@ -39,9 +40,11 @@ def aware(value):
     return value.replace(tzinfo=value.tzinfo or UTC)
 
 
-async def owner(backend, product_id, project_id, result_id, *, active=True):
+async def owner(backend, product_id, project_id, result_id, *, active=True, existing_package=False):
     actor, db = backend.actor, backend.db
-    if actor.account_type != "human" or actor.auth_source != "jwt" or actor.token_use != "access":
+    authenticated_owner = getattr(actor, "auth_source", None) == "jwt" and getattr(actor, "token_use", None) == "access"
+    package_reader = existing_package and isinstance(actor, TaskEvidenceReader)
+    if actor.account_type != "human" or not (authenticated_owner or package_reader):
         raise denied()
     member = await product_member(db, user_id=actor.user_id, org_id=actor.org_id, username=actor.cognito_username)
     product = await db.scalar(
@@ -75,11 +78,11 @@ async def owner(backend, product_id, project_id, result_id, *, active=True):
     return member, run, result
 
 
-async def selection(backend, product_id, project_id, result_id):
+async def selection(backend, product_id, project_id, result_id, *, existing_package=False):
     from src.l5_integration import GatewayConfigurationBackend
     from src.l5_service_identity import worker_id
 
-    member, run, result = await owner(backend, product_id, project_id, result_id)
+    member, run, result = await owner(backend, product_id, project_id, result_id, existing_package=existing_package)
     # A signed login subject and its canonical workspace identity are the same
     # human. Preserve the verified token's private claims while resolving it.
     reader = GatewayConfigurationBackend(backend.db, backend.actor.model_copy(update={"user_id": member.id}))
@@ -263,7 +266,7 @@ async def current_reuse(backend, run, publication):
     if len(grants) != 1:
         return None
     try:
-        _, scope = await selection(backend, run.product_id, run.project_id, publication.result_id)
+        _, scope = await selection(backend, run.product_id, run.project_id, publication.result_id, existing_package=True)
     except HTTPException:
         return None
     grant = grants[0]

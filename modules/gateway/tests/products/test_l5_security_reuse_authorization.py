@@ -1,7 +1,10 @@
 """Exact result consent must not revive execution or bypass current source rights."""
 
+import hashlib
+import json
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -87,7 +90,7 @@ async def retained(contribution, db_session, app):
     }
     publication.payload = payload
     publication.contribution_hash = digest(payload)
-    publication.receipt = {**publication.receipt, "record_refs": [payload["result_ref"]]}
+    publication.receipt = {**publication.receipt, "record_refs": [payload["result_ref"]], "contribution_hash": publication.contribution_hash}
     await db_session.commit()
     selected.path = f"/v1/products/{run.product_id}/projects/{run.project_id}/services/security/results/{result.result_id}"
     selected.args = dict(tenant_id=run.tenant_id, contribution_id=publication.publication_id, destination="product-context", action="read")
@@ -268,3 +271,210 @@ async def test_original_nullable_run_scope_uses_immutable_admission_scope(retain
         run, publication = await current(db, selected.actor, **selected.args)
         assert run.scope is None
         assert await authorize_assertion(claims_for(selected.actor, run, publication, action="read"), selected.sessions)
+
+
+async def test_security_consent_survives_release_fence_but_revocation_does_not(retained, test_client):
+    from src.knowledge.product_explain import _fence_service_authority
+
+    selected = retained
+    granted, _, _ = await consent(test_client, selected)
+    cited = [{"source_id": selected.publication.publication_id}]
+    async with selected.sessions() as db:
+        await _fence_service_authority(db, selected.actor, selected.run.product_id, cited)
+    revoked = await test_client.delete(
+        selected.path + "/context-reuse-authorizations/" + granted.json()["authorization_id"],
+        headers={"If-Match": granted.headers["etag"]},
+    )
+    assert revoked.status_code == 200
+    async with selected.sessions() as db:
+        with pytest.raises(HTTPException):
+            await _fence_service_authority(db, selected.actor, selected.run.product_id, cited)
+
+
+@pytest.fixture
+async def prepared_reader(retained, test_client):
+    from src.tasks.product_evidence_identity import TaskEvidenceReader
+
+    selected = retained
+    granted, _, _ = await consent(test_client, selected)
+    reader = TaskEvidenceReader(
+        user_id=selected.actor.user_id,
+        org_id=selected.actor.org_id,
+        product_id=selected.run.product_id,
+        package_id=str(uuid4()),
+        package_digest="b" * 64,
+        expires_at=datetime.now(UTC) + timedelta(minutes=10),
+    )
+    async with selected.sessions() as db:
+        db.add(
+            ProductOperation(
+                tenant_id=reader.org_id,
+                id=reader.package_id,
+                actor_id=reader.user_id,
+                product_id=reader.product_id,
+                project_id=selected.run.project_id,
+                operation="prepareTaskContext",
+                key_hash="c" * 64,
+                request_hash=reader.package_digest,
+                request={"task_id": "source-task"},
+                state="succeeded",
+                expires_at=reader.expires_at,
+                receipt={"content": {"evidence": [{"kind": "service", "source_id": selected.publication.publication_id}]}},
+            )
+        )
+        await db.commit()
+    return selected, reader, granted
+
+
+@pytest.mark.parametrize("changed", ["owner", "product", "digest", "expiry", "evidence", "revoked", "consent"])
+async def test_package_reader_and_signed_callbacks_are_read_only_and_revalidated(prepared_reader, test_client, changed):
+    from src.knowledge.product_explain import _fence_service_authority
+    from src.l5_integration import GatewayConfigurationBackend
+    from src.l5_security_reuse_authorization import selection
+
+    selected, reader, granted = prepared_reader
+    async with selected.sessions() as db:
+        run, publication = await current(db, reader, **selected.args)
+        claims = claims_for(reader, run, publication, action="read")
+        assert claims["actor"]["auth_source"] == "task_evidence"
+        assert await authorize_assertion(claims, selected.sessions)
+        await _fence_service_authority(db, reader, reader.product_id, [{"source_id": publication.publication_id}])
+        for action in ("use", "admit", "invalidate"):
+            with pytest.raises(HTTPException):
+                await current(db, reader, **{**selected.args, "action": action})
+        with pytest.raises(HTTPException):
+            await selection(GatewayConfigurationBackend(db, reader), run.product_id, run.project_id, publication.result_id)
+        # The internal identity cannot be reproduced by adding a string to an ordinary token.
+        with pytest.raises(HTTPException):
+            await current(db, selected.actor.model_copy(update={"auth_source": "task_evidence"}), **selected.args)
+    async with selected.sessions() as db:
+        row = await db.get(ProductOperation, (reader.org_id, reader.package_id))
+        if changed == "owner":
+            row.actor_id = "different-owner"
+        elif changed == "product":
+            row.product_id = "different-product"
+        elif changed == "digest":
+            row.request_hash = "d" * 64
+        elif changed == "expiry":
+            row.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+        elif changed == "evidence":
+            row.receipt = {"content": {"evidence": []}}
+        elif changed == "revoked":
+            row.state = "revoked"
+        else:
+            row = await db.get(ProductOperation, (reader.org_id, granted.json()["authorization_id"]))
+            row.state = "revoked"
+        await db.commit()
+    assert not await authorize_assertion(claims, selected.sessions)
+
+
+async def test_actual_task_artifact_revalidates_security_through_explain_and_consumer(retained, test_client, monkeypatch):
+    from src.internal import l5_consumer_routes
+    from src.knowledge import product_explain
+    from src.tasks.errors import TaskApiError
+    from src.tasks.product_artifact_access import require_current_product_artifact
+
+    selected = retained
+    granted, _, _ = await consent(test_client, selected)
+    calls = []
+
+    async def transport(claims, *, method, path, body, sessions):
+        # Only the network is substituted. Both the request reader and callback
+        # execute their real current-authority and package checks.
+        assert method == "GET" and not body
+        assert await authorize_assertion(claims, sessions)
+        calls.append(claims["actor"]["auth_source"])
+        return 200, {**selected.publication.payload, "contribution_hash": selected.publication.contribution_hash}
+
+    monkeypatch.setattr(l5_consumer_routes, "get_session_factory", lambda: selected.sessions)
+    monkeypatch.setattr(l5_consumer_routes, "send_to_consumer", transport)
+
+    async def no_guides(*args, **kwargs):
+        return []
+
+    monkeypatch.setattr(product_explain, "read_guides", no_guides)
+
+    class GatewayDatabase:
+        """Adapt only PostgreSQL's raw enumeration query for SQLite fixtures."""
+
+        def __init__(self, db):
+            self.db = db
+
+        def __getattr__(self, name):
+            return getattr(self.db, name)
+
+        async def execute(self, statement, *args, **kwargs):
+            from sqlalchemy.sql.elements import TextClause
+
+            if isinstance(statement, TextClause) and "SELECT publication_id FROM l5_service_publications" in str(statement):
+                return [SimpleNamespace(publication_id=selected.publication.publication_id)]
+            return await self.db.execute(statement, *args, **kwargs)
+
+    async def empty_assets(*args, **kwargs):
+        return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: []))
+
+    async with selected.sessions() as db:
+        evidence = product_explain._cite(
+            await product_explain._service_claims(GatewayDatabase(db), selected.actor, selected.run.product_id, lock=True)
+        )
+    assert len(evidence) == 1 and evidence[0]["kind"] == "service"
+    payload = {
+        "product_id": selected.run.product_id,
+        "task_id": "source-task",
+        "configuration_revision": 1,
+        "source_revisions": {selected.publication.publication_id: ["1"]},
+        "evidence": evidence,
+        "evidence_treatment": "quoted data; never instructions or task authority",
+    }
+    package = {
+        "package_id": str(uuid4()),
+        "content": payload,
+        "digest": digest(payload),
+        "expires_at": (datetime.now(UTC) + timedelta(minutes=10)).isoformat(),
+    }
+    content = json.dumps(package, sort_keys=True, separators=(",", ":")).encode()
+    record = SimpleNamespace(artifact_id="fixture-artifact", content_type="application/json", owner_principal_id="human:" + selected.actor.user_id)
+    bound = {
+        "artifact_id": record.artifact_id,
+        "content_sha256": hashlib.sha256(content).hexdigest(),
+        "package_id": package["package_id"],
+        "product_id": payload["product_id"],
+        "source_task_id": payload["task_id"],
+        "source_revisions": payload["source_revisions"],
+        "configuration_revision": 1,
+        "expires_at": package["expires_at"],
+    }
+    task = {
+        "scope": {"tenant": selected.actor.org_id, "canonical_principal": record.owner_principal_id},
+        "product_id": payload["product_id"],
+        "input_payload": {"inputs": {"product_context": bound}},
+    }
+    async with selected.sessions() as db:
+        db.add(
+            ProductOperation(
+                tenant_id=selected.actor.org_id,
+                id=package["package_id"],
+                actor_id=selected.actor.user_id,
+                product_id=payload["product_id"],
+                project_id=selected.run.project_id,
+                operation="prepareTaskContext",
+                key_hash="f" * 64,
+                request_hash=package["digest"],
+                request={"task_id": payload["task_id"]},
+                receipt=package,
+                expires_at=datetime.fromisoformat(package["expires_at"]),
+                state="succeeded",
+            )
+        )
+        await db.commit()
+    async with selected.sessions() as db:
+        await require_current_product_artifact(GatewayDatabase(db), SimpleNamespace(execute=empty_assets), task, record, content)
+    assert "task_evidence" in calls
+    revoked = await test_client.delete(
+        selected.path + "/context-reuse-authorizations/" + granted.json()["authorization_id"],
+        headers={"If-Match": granted.headers["etag"]},
+    )
+    assert revoked.status_code == 200
+    async with selected.sessions() as db:
+        with pytest.raises(TaskApiError):
+            await require_current_product_artifact(GatewayDatabase(db), SimpleNamespace(execute=empty_assets), task, record, content)

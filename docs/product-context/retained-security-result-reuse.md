@@ -28,6 +28,14 @@ bind the particular authorization so replacement consent cannot revive an old
 assertion. Without valid consent the existing execution-authority checks remain
 in force.
 
+Durable Task artifact reads use an internal package identity, not a fabricated
+owner login. It is restricted to the original preparing owner, Product, package
+digest, expiry and service contributions actually cited in the frozen package.
+Each signed consumer callback rechecks that package and current result consent.
+This identity can only read; it cannot create or revoke consent, publish results
+or record a new task-use association. Those operations retain their authenticated
+owner requirements.
+
 Consent and revocation use the Product operation journal and audit log. Neither
 changes the original run, result, publication, execution grants or binding.
 This capability alone is not live task-consumption evidence for epic #8149.

@@ -12,6 +12,7 @@ from src.knowledge.product_prepare import _canonical
 from src.products.models import ProductOperation
 from src.shared.models.organization import User
 from src.tasks import errors
+from src.tasks.product_evidence_identity import TaskEvidenceReader
 from src.tasks.read_store import TaskStoreError
 
 
@@ -97,12 +98,16 @@ async def require_current_product_artifact(db, context_db, task, record, content
             SimpleNamespace(sections=[SimpleNamespace(claims=payload["evidence"])]),
             context_db,
             db,
-            SimpleNamespace(
+            TaskEvidenceReader(
                 org_id=task["scope"]["tenant"],
                 user_id=actor.id,
                 cognito_username=actor.cognito_username or "",
                 account_type="human",
                 is_admin=False,
+                product_id=payload["product_id"],
+                package_id=package["package_id"],
+                package_digest=package["digest"],
+                expires_at=expiry,
             ),
             payload["product_id"],
             allow_optional_unavailable=True,
