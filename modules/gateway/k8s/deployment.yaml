@@ -528,6 +528,8 @@ spec:
               value: '__L5_CONSUMER_TARGETS__'
             - name: BG_PRODUCT_PROFILE_ENABLED
               value: "__BG_PRODUCT_PROFILE_ENABLED__"
+            - name: BG_CATALOG_ENABLED
+              value: "__BG_CATALOG_ENABLED__"
             - name: BG_INSIGHTS_RESULTS_BUCKET
               value: "__BG_INSIGHTS_RESULTS_BUCKET__"
             - name: ADP_POD_UID
