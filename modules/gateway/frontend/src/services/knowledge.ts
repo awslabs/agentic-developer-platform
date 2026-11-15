@@ -206,6 +206,33 @@ export interface ProductKnowledgeSource {
   error?: string | null;
 }
 
+export interface ProductDiffImpact {
+  source_binding_id: string;
+  base_revision: string;
+  head_revision: string;
+  changes: Array<{ old_path: string; new_path: string; status: string; reason: string }>;
+  omissions: Array<{ status: string; reason: string; old_path?: string; new_path?: string }>;
+  affected: Array<{ record_id: string; file: string; source_revision: string; evidence_refs: Array<{ start: number; end: number }>; reason?: string }>;
+  components: Array<{ file: string; source_id: string }>;
+  candidate_tests: Array<{ file: string; reason: string; source_revision: string; evidence_refs: Array<{ start: number; end: number }>; advisory: true }>;
+  coverage: { test_coverage: string; unresolved_changes: number; dynamic_calls: string };
+  truncated: boolean;
+}
+
+export async function getProductDiffImpact(productId: string, request: {
+  source_binding_id: string; base_revision: string; head_revision: string; diff: string;
+}): Promise<ProductDiffImpact> {
+  const result = await apiClient.post<ProductDiffImpact>(
+    `/agent-context/products/${encodeURIComponent(productId)}/impact`, request,
+  );
+  if (result?.source_binding_id !== request.source_binding_id || result.base_revision !== request.base_revision
+      || result.head_revision !== request.head_revision || !Array.isArray(result.candidate_tests)
+      || !Array.isArray(result.affected) || !Array.isArray(result.omissions) || !result.coverage) {
+    throw new Error('Could not confirm the pinned impact result. Please retry.');
+  }
+  return result;
+}
+
 export async function listProductKnowledgeSources(productId: string, after?: string) {
   const result = await apiClient.get<{ product_id: string; items: ProductKnowledgeSource[]; after: string | null }>(
     `/agent-context/products/${encodeURIComponent(productId)}/sources${buildQueryString({ after })}`,

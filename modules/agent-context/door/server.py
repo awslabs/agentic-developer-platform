@@ -50,7 +50,9 @@ from .project_filter import (
 )
 from .remember_backend import recall_memory, remember
 from .search_backend import ZoektSearchBackend, ZoektUnavailable
-from .structural_backend import impact, read_product_structure, understand, understand_product_structure
+from .product_diff_impact import recommend_impact, resolve_diff_changes
+from .structural_backend import (impact, read_product_impact_publications, read_product_structure,
+                                 understand, understand_product_structure)
 from .tracing import get_tracer, setup_tracing, shutdown_tracing
 
 log = logging.getLogger(__name__)
@@ -93,9 +95,16 @@ TOOLS: list[dict[str, Any]] = [
             "bounded at 100, grouped by repo. Prefer this over grep for blast-radius analysis."
         ),
         "parameters": {
-            "target": {"type": "string", "required": True},
+            "target": {"type": "string", "required": False},
             "cross_repo": {"type": "boolean", "required": False},
             "project": {"type": "string", "required": False},
+            "product_id": {"type": "string", "required": False},
+            "source_binding_id": {"type": "string", "required": False},
+            "base_revision": {"type": "string", "required": False},
+            "head_revision": {"type": "string", "required": False},
+            "diff": {"type": "string", "required": False},
+            "max_depth": {"type": "integer", "required": False},
+            "max_nodes": {"type": "integer", "required": False},
         },
     },
     {
@@ -478,6 +487,20 @@ async def authenticate_request(request: Request, call_next):
     denial = await check_request_auth(request)
     if denial is not None:
         return denial
+    if request.method == "POST" and request.url.path.rstrip("/") == "/mcp":
+        body = await request.body()
+        try:
+            packet = json.loads(body)
+            params = packet.get("params", {}) if isinstance(packet, dict) else {}
+            arguments = params.get("arguments", {}) if isinstance(params, dict) else {}
+        except (ValueError, TypeError):
+            packet, params, arguments = {}, {}, {}
+        if (isinstance(packet, dict) and packet.get("method") == "tools/call"
+                and params.get("name") == "impact" and isinstance(arguments, dict)
+                and (arguments.get("source_binding_id") or arguments.get("diff") is not None)):
+            if len(body) >= 65536 or len(json.dumps(packet.get("id")).encode()) > 128:
+                return JSONResponse({"error": "Qualified impact MCP envelope exceeds limits",
+                                     "code": "invalid_mcp_envelope"}, status_code=422)
     return await call_next(request)
 
 
@@ -694,15 +717,19 @@ async def _dispatch_tool(
 
     requested_product = arguments.get("product_id")
     authorized_product = caller.product_id if caller else ""
+    if name == "impact" and arguments.get("diff") is not None and not requested_product:
+        return {"error": "Qualified diff requires a Product", "code": "invalid_product_impact"}
     if requested_product or authorized_product:
         if not authorized_product or requested_product != authorized_product or not caller.run_bound:
             return {"error": "Product knowledge authority required", "code": "product_access_denied"}
         product_understand = (name == "understand" and not arguments.get("project")
                               and isinstance(arguments.get("asset_id"), str))
+        product_impact = (name == "impact" and not arguments.get("project")
+                          and isinstance(arguments.get("source_binding_id"), str))
         product_search = (name == "search" and arguments.get("scope", "code") in {"code", "docs"}
                           and not arguments.get("project"))
-        if not (product_search or product_understand):
-            return {"error": "Product knowledge supports scoped search or qualified understand without a legacy project scope",
+        if not (product_search or product_understand or product_impact):
+            return {"error": "Product knowledge requires a qualified source without a legacy project scope",
                     "code": "unsupported_product_operation"}
 
     # Gate 1: the ACL store must be live for any verb that authorises against
@@ -726,6 +753,8 @@ async def _dispatch_tool(
 
     if requested_product and name == "understand":
         return await _handle_product_understand(arguments, caller)
+    if requested_product and name == "impact":
+        return await _handle_product_impact(arguments, caller)
 
     project_scope = _resolve_project_scope(arguments, caller)
     if isinstance(project_scope, dict):
@@ -1171,6 +1200,35 @@ async def _handle_product_understand(arguments: dict[str, Any], caller: CallerPr
         return {"error": "Product structure not found" if error.status_code == 404 else "Product structure unavailable",
                 "code": "product_structure_not_found" if error.status_code == 404 else "product_structure_unavailable"}
     return understand_product_structure(publication, target, max_depth=max_depth, max_nodes=max_nodes)
+
+
+async def _handle_product_impact(arguments: dict[str, Any], caller: CallerPrincipal) -> dict[str, Any]:
+    diff = arguments.get("diff")
+    base_revision = arguments.get("base_revision")
+    head_revision = arguments.get("head_revision")
+    max_depth = arguments.get("max_depth", 3)
+    max_nodes = arguments.get("max_nodes", 200)
+    if (arguments.get("target") or not isinstance(diff, str) or not diff
+            or len(diff.encode("utf-8")) > 32768
+            or not isinstance(base_revision, str) or not 0 < len(base_revision) <= 128
+            or not isinstance(head_revision, str) or not 0 < len(head_revision) <= 128
+            or type(max_depth) is not int or not 0 <= max_depth <= 8
+            or type(max_nodes) is not int or not 1 <= max_nodes <= 200):
+        return {"error": "Invalid qualified diff or traversal bounds", "code": "invalid_product_impact"}
+    try:
+        base, head = read_product_impact_publications(
+            state.db_pool, state.acl_store, caller, caller.product_id,
+            arguments["source_binding_id"], base_revision, head_revision,
+            s3_client=state.s3_client, bucket=config.s3_bucket)
+        changes = resolve_diff_changes(diff, base, head)
+        result = recommend_impact(changes, base, head, max_depth=max_depth, max_nodes=max_nodes)
+    except ValueError:
+        return {"error": "Invalid or unsupported diff", "code": "invalid_product_impact"}
+    except HTTPException as error:
+        return {"error": "Product impact source not found" if error.status_code == 404 else "Product impact unavailable",
+                "code": "product_structure_not_found" if error.status_code == 404 else "product_structure_unavailable"}
+    result["source_binding_id"] = arguments["source_binding_id"]
+    return result
 
 
 async def _handle_impact(

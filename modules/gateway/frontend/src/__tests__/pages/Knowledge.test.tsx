@@ -22,6 +22,7 @@ vi.mock('@/services/knowledge', () => ({
   getAssetStatus: vi.fn(),
   listProductGuides: vi.fn(),
   getProductGuide: vi.fn(),
+  getProductDiffImpact: vi.fn(),
   getProductMap: vi.fn(),
 }));
 
@@ -34,6 +35,7 @@ vi.mock('@/contexts/ToastContext', () => ({
 }));
 
 import { listAssets, searchKnowledge, getAssetDetail, deleteAsset, reindexAsset, getAssetStatus, listProductGuides, getProductMap } from '@/services/knowledge';
+import { getProductDiffImpact } from '@/services/knowledge';
 
 const mockListAssets = listAssets as ReturnType<typeof vi.fn>;
 const mockSearchKnowledge = vi.mocked(searchKnowledge);
@@ -120,6 +122,33 @@ describe('Context page', () => {
       stages: [{ stage: 'clone', status: 'verified', artifactRef: null, error: null,
         startedAt: null, completedAt: null, metrics: { files: 50 }, workerPod: null }],
     });
+  });
+
+  it('shows read-only advisory impact for a Product, never for personal context', async () => {
+    const user = userEvent.setup();
+    const binding = '11111111-1111-4111-8111-111111111111';
+    vi.mocked(getProductDiffImpact).mockResolvedValue({
+      source_binding_id: binding, base_revision: 'base', head_revision: 'head', changes: [], omissions: [],
+      affected: [{ record_id: 'caller', file: 'app.py', source_revision: 'head', evidence_refs: [{ start: 3, end: 7 }] }],
+      components: [], candidate_tests: [{ file: 'test_app.py', source_revision: 'head',
+        reason: 'direct_call', evidence_refs: [{ start: 8, end: 12 }], advisory: true }],
+      coverage: { test_coverage: 'incomplete', unresolved_changes: 0, dynamic_calls: 'unknown' }, truncated: false,
+    });
+    const personal = renderKnowledge();
+    expect(screen.queryByRole('region', { name: 'Impact' })).not.toBeInTheDocument();
+    personal.unmount();
+    renderKnowledge('product-a');
+    await user.type(screen.getByLabelText('Source binding ID'), binding);
+    await user.type(screen.getByLabelText('Base revision'), 'base');
+    await user.type(screen.getByLabelText('Head revision'), 'head');
+    await user.type(screen.getByLabelText('Unified diff'), 'diff --git a/app.py b/app.py');
+    await user.click(screen.getByRole('button', { name: 'Analyze impact' }));
+    expect(await screen.findByText(/test_app.py.*direct_call/)).toBeInTheDocument();
+    expect(screen.getByText(/Coverage: incomplete/)).toBeInTheDocument();
+    expect(vi.mocked(getProductDiffImpact)).toHaveBeenCalledWith('product-a', {
+      source_binding_id: binding, base_revision: 'base', head_revision: 'head', diff: 'diff --git a/app.py b/app.py',
+    });
+    expect(screen.queryByRole('button', { name: /run|execute|edit/i })).not.toBeInTheDocument();
   });
 
   it('renders the page title and description', async () => {

@@ -298,6 +298,49 @@ def test_product_understand_requires_qualified_asset_and_target_without_legacy_s
         requested_product("impact", arguments)
 
 
+@pytest.mark.parametrize("refusal", [None, "before", "after"])
+async def test_product_impact_rechecks_current_binding_across_mcp_dispatch(bridge, monkeypatch, refusal):
+    from src.agentauth import product_knowledge
+    from src.shared import database_agent_context
+
+    product_id = "00000000-0000-0000-0000-000000000001"
+    binding = "00000000-0000-0000-0000-000000000003"
+    arguments = {
+        "product_id": product_id,
+        "source_binding_id": binding,
+        "base_revision": "old",
+        "head_revision": "new",
+        "diff": "diff --git a/src/a.py b/src/a.py\n@@ -1 +1 @@\n-old\n+new\n",
+    }
+    assert product_knowledge.requested_product("impact", arguments) == product_id
+    for invalid in ({"target": "legacy"}, {"diff": "x" * 32769}, {"head_revision": ""}, {"project": "legacy"}, {"source_binding_id": "invalid"}):
+        with pytest.raises(HTTPException) as denied:
+            product_knowledge.requested_product("impact", {**arguments, **invalid})
+        assert denied.value.status_code == 422
+    monkeypatch.setattr(product_knowledge, "authorize_product", AsyncMock())
+    calls = []
+
+    async def sessions():
+        yield "scoped-context-db"
+
+    async def authorize(context_db, gateway_db, **kwargs):
+        assert context_db == "scoped-context-db"
+        assert kwargs == {"tenant_id": PRINCIPAL["tenant_id"], "product_id": product_id, "source_binding_id": binding}
+        calls.append(kwargs)
+        if refusal == "before" and len(calls) == 1 or refusal == "after" and len(calls) == 2:
+            raise HTTPException(404, "Source grant revoked")
+
+    monkeypatch.setattr(database_agent_context, "get_agent_context_db", sessions)
+    monkeypatch.setattr(product_knowledge, "authorize_product_impact", authorize)
+    bridge.policy["allowed_tools"].append("knowledge.impact")
+    bridge.policy["consented_tools"].append("knowledge.impact")
+    bridge.policy["tool_max_cost_usd"]["knowledge.impact"] = "0.01"
+    result = await bridge.client.post(mediator.PATH, headers=HEADERS, json=packet("impact", arguments))
+    assert result.status_code == (404 if refusal else 200)
+    assert len(calls) == (1 if refusal == "before" else 2)
+    assert len(bridge.forwards) == (0 if refusal == "before" else 1)
+
+
 async def test_personal_search_uses_existing_signed_human_identity(bridge):
     response = await bridge.client.post(mediator.PATH, headers=HEADERS, json=packet(arguments={"query": "notes", "scope": "personal"}))
     assert response.status_code == 200

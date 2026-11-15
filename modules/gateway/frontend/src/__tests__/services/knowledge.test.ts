@@ -6,7 +6,7 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { listAssets, searchKnowledge, getAssetDetail, createAsset, deleteAsset, reindexAsset, getAccessibleRepos,
-  listProductGuides, getProductGuide } from '@/services/knowledge';
+  listProductGuides, getProductGuide, getProductDiffImpact } from '@/services/knowledge';
 
 // Mock the API client
 vi.mock('@/services/api', () => ({
@@ -53,6 +53,16 @@ const mockApiAsset = {
 describe('knowledge service', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  it('returns the same pinned advisory response and refuses mismatched revisions', async () => {
+    const request = { source_binding_id: 'binding-a', base_revision: 'base-a', head_revision: 'head-a', diff: 'diff' };
+    const result = { ...request, affected: [], candidate_tests: [{ file: 'test.py', reason: 'direct_call', advisory: true }],
+      omissions: [], coverage: { test_coverage: 'incomplete', unresolved_changes: 0, dynamic_calls: 'unknown' } };
+    mockPost.mockResolvedValueOnce(result).mockResolvedValueOnce({ ...result, head_revision: 'other' });
+    expect(await getProductDiffImpact('product-a', request)).toEqual(result);
+    expect(mockPost).toHaveBeenCalledWith('/agent-context/products/product-a/impact', request);
+    await expect(getProductDiffImpact('product-a', request)).rejects.toThrow('pinned impact');
   });
 
   it('uses separate Product routes for guide lists and exact details', async () => {

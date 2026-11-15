@@ -514,7 +514,7 @@ async def _serve(request: Request, packet: dict, runtime):
         raise HTTPException(400, "invalid knowledge request")
     arguments = dict(arguments)
     claims = await verify_facade(arguments.pop("adp_assertion", None), operation, arguments, request_id)
-    from src.agentauth.product_knowledge import authorize_product, authorize_product_structure, requested_product
+    from src.agentauth.product_knowledge import authorize_product, authorize_product_impact, authorize_product_structure, requested_product
 
     if operation in {"explain", "trace"} and os.environ.get("AGENT_CONTEXT_ENABLED", "").lower() != "true":
         raise HTTPException(404, "knowledge tool unavailable")
@@ -600,14 +600,23 @@ async def _serve(request: Request, packet: dict, runtime):
         if product_id:
             await authorize_product(db, user_id=claims["principal"]["user_id"], tenant_id=claims["principal"]["tenant_id"], product_id=product_id)
             identity["x-product-id"] = product_id
-        if product_id and operation == "understand":
+        if product_id and operation in {"understand", "impact"}:
             from src.shared.database_agent_context import get_agent_context_db
 
             async with aclosing(get_agent_context_db()) as sessions:
                 context_db = await anext(sessions)
-                await authorize_product_structure(
-                    context_db, db, tenant_id=claims["principal"]["tenant_id"], product_id=product_id, asset_id=arguments["asset_id"]
-                )
+                if operation == "impact":
+                    await authorize_product_impact(
+                        context_db,
+                        db,
+                        tenant_id=claims["principal"]["tenant_id"],
+                        product_id=product_id,
+                        source_binding_id=arguments["source_binding_id"],
+                    )
+                else:
+                    await authorize_product_structure(
+                        context_db, db, tenant_id=claims["principal"]["tenant_id"], product_id=product_id, asset_id=arguments["asset_id"]
+                    )
         await check_policy(claims, operation, db, runtime)
         check_fresh(claims)
         native = None
@@ -672,12 +681,21 @@ async def _serve(request: Request, packet: dict, runtime):
         await check_policy(claims, operation, db, runtime)
         if product_id:
             await authorize_product(db, user_id=claims["principal"]["user_id"], tenant_id=claims["principal"]["tenant_id"], product_id=product_id)
-        if product_id and operation == "understand":
+        if product_id and operation in {"understand", "impact"}:
             async with aclosing(get_agent_context_db()) as sessions:
                 context_db = await anext(sessions)
-                await authorize_product_structure(
-                    context_db, db, tenant_id=claims["principal"]["tenant_id"], product_id=product_id, asset_id=arguments["asset_id"]
-                )
+                if operation == "impact":
+                    await authorize_product_impact(
+                        context_db,
+                        db,
+                        tenant_id=claims["principal"]["tenant_id"],
+                        product_id=product_id,
+                        source_binding_id=arguments["source_binding_id"],
+                    )
+                else:
+                    await authorize_product_structure(
+                        context_db, db, tenant_id=claims["principal"]["tenant_id"], product_id=product_id, asset_id=arguments["asset_id"]
+                    )
         if await asyncio.to_thread(current_binding) != binding:
             raise ValueError("knowledge deployment changed")
         check_fresh(claims)

@@ -24,6 +24,53 @@ spec.loader.exec_module(k)
 ASSET_ID = "11111111-1111-4111-8111-111111111111"
 
 
+def test_product_diff_impact_is_read_only_and_preserves_advice(client, tmp_path):
+    diff = tmp_path / "change.diff"
+    diff.write_text("diff --git a/app.py b/app.py\n", encoding="utf-8")
+    answer = {
+        "source_binding_id": ASSET_ID,
+        "base_revision": "base",
+        "head_revision": "head",
+        "candidate_tests": [{"file": "test_app.py", "reason": "direct_call", "advisory": True}],
+        "coverage": {"test_coverage": "incomplete"},
+    }
+    client.request.return_value = answer
+    result = run(
+        client,
+        "knowledge",
+        "impact",
+        "--product",
+        ASSET_ID,
+        "--source",
+        ASSET_ID,
+        "--base",
+        "base",
+        "--head",
+        "head",
+        "--diff-file",
+        str(diff),
+        "--json",
+    )
+    assert result == k.common.envelope("ok", "knowledge impact", answer)
+    client.request.assert_called_once_with(
+        "POST",
+        f"/agent-context/products/{ASSET_ID}/impact",
+        {
+            "source_binding_id": ASSET_ID,
+            "base_revision": "base",
+            "head_revision": "head",
+            "diff": diff.read_text(),
+            "max_depth": 3,
+            "max_nodes": 200,
+        },
+    )
+    diff.write_text("x" * 32769)
+    client.request.reset_mock()
+    with pytest.raises(k.common.CliError):
+        run(client, "knowledge", "impact", "--product", ASSET_ID, "--source", ASSET_ID, "--base", "base", "--head", "head", "--diff-file", str(diff))
+    client.request.assert_not_called()
+
+
 def test_product_map_cli_uses_shared_view(client):
     architecture = {
         "schema_version": 1,

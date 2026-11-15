@@ -14,7 +14,14 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.responses import Response
 
 from src.agentauth.grants import AUTHORITY_SERVICE_POLICY
-from src.agentauth.product_knowledge import authorize_product, authorize_product_structure, product_from_body, product_structure_asset_from_body
+from src.agentauth.product_knowledge import (
+    authorize_product,
+    authorize_product_impact,
+    authorize_product_structure,
+    product_from_body,
+    product_impact_binding_from_body,
+    product_structure_asset_from_body,
+)
 from src.agentauth.routes import AgentRuntime, get_agent_runtime, require_agent_transport
 from src.agentauth.run_services import live_context
 from src.shared.database import get_session_factory
@@ -32,7 +39,9 @@ router = APIRouter(prefix="/internal/v1/agent/self", tags=["agent-authority"], d
 
 
 @asynccontextmanager
-async def locked_door_identity(record, grant, *, product_id: str | None = None, structure_asset: str | None = None):
+async def locked_door_identity(
+    record, grant, *, product_id: str | None = None, structure_asset: str | None = None, impact_binding: str | None = None
+):
     """Read current tenant membership and linked identity, locking through use.
 
     These shared locks prevent membership removal or identity reassignment while
@@ -100,6 +109,12 @@ async def locked_door_identity(record, grant, *, product_id: str | None = None, 
             async with aclosing(get_agent_context_db()) as sessions:
                 context_db = await anext(sessions)
                 await authorize_product_structure(context_db, db, tenant_id=record.tenant_id, product_id=product_id, asset_id=structure_asset)
+        if impact_binding:
+            from src.shared.database_agent_context import get_agent_context_db
+
+            async with aclosing(get_agent_context_db()) as sessions:
+                context_db = await anext(sessions)
+                await authorize_product_impact(context_db, db, tenant_id=record.tenant_id, product_id=product_id, source_binding_id=impact_binding)
         # Platform teams are not GitHub teams. Do not fabricate GitHub ACL grants.
         yield headers
         if product_id:
@@ -110,6 +125,12 @@ async def locked_door_identity(record, grant, *, product_id: str | None = None, 
             async with aclosing(get_agent_context_db()) as sessions:
                 context_db = await anext(sessions)
                 await authorize_product_structure(context_db, db, tenant_id=record.tenant_id, product_id=product_id, asset_id=structure_asset)
+        if impact_binding:
+            from src.shared.database_agent_context import get_agent_context_db
+
+            async with aclosing(get_agent_context_db()) as sessions:
+                context_db = await anext(sessions)
+                await authorize_product_impact(context_db, db, tenant_id=record.tenant_id, product_id=product_id, source_binding_id=impact_binding)
 
 
 async def bounded_body(request: Request) -> bytes:
@@ -182,6 +203,9 @@ async def own_knowledge(path: str, request: Request, runtime: AgentRuntime = Dep
             structure_asset = product_structure_asset_from_body(body, target_path)
             if structure_asset:
                 product_options["structure_asset"] = structure_asset
+            impact_binding = product_impact_binding_from_body(body, target_path)
+            if impact_binding:
+                product_options["impact_binding"] = impact_binding
             async with locked_door_identity(initial[2], initial[3], **product_options) as identity:
                 current = await live_context(request, runtime)
                 if initial[1:] != current[1:]:

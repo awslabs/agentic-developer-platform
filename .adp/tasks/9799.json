@@ -1,0 +1,441 @@
+{
+  "version": 2,
+  "issue": 9799,
+  "updated_at": "2026-11-15T06:25:27.648Z",
+  "node_address": "adp-8149/epic-8149/w2/s7",
+  "flow_id": "483b74aa-8da8-462e-a73b-395c91eb4558",
+  "scope_hash": "1b0bec098e4b65e5cd01ebcf4369bed339cef6ae9802b8b804383c3ec93f2b9e",
+  "plan": [
+    {
+      "id": "diff",
+      "title": "Explain what changed at the requested source revisions",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t2"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "impact",
+      "title": "Recommend tests using evidence from affected dependencies",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c2",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t3"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "coverage",
+      "title": "Show uncertainty instead of claiming complete impact",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "authority",
+      "title": "Keep impact attributable and confined to authorized sources",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "clients",
+      "title": "Expose safe, consistent impact results across clients",
+      "status": "done",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-c2",
+        "AC-04-t1",
+        "AC-04-t2",
+        "AC-04-t3"
+      ],
+      "completed": 5,
+      "total": 5
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Resolve pinned diff edits against indexed source revisions, including function-body changes",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-context/door/product_diff_impact.py"
+      ],
+      "note": "Prior completion preserved; unchanged in this continuation.",
+      "planStep": {
+        "id": "diff",
+        "title": "Explain what changed at the requested source revisions"
+      },
+      "commits": [
+        "279e56e"
+      ],
+      "started_at": "2026-11-14T22:43:48.822Z",
+      "finished_at": "2026-11-14T22:47:48.311Z",
+      "run_id": "orch:58dc8e78-d2b7-5f38-9c1a-43f059b550a6",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; unchanged in this continuation."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Return attributable dependents and advisory tests with edges, spans and revisions",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-context/door/product_diff_impact.py"
+      ],
+      "note": "Prior mixed-revision repair preserved; unchanged in this continuation.",
+      "planStep": {
+        "id": "impact",
+        "title": "Recommend tests using evidence from affected dependencies"
+      },
+      "commits": [
+        "2712f78"
+      ],
+      "started_at": "2026-11-14T22:47:48.311Z",
+      "finished_at": "2026-11-14T22:48:56.696Z",
+      "run_id": "orch:58dc8e78-d2b7-5f38-9c1a-43f059b550a6",
+      "attempt": 1,
+      "checkpoint_note": "Prior mixed-revision repair preserved; unchanged in this continuation."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect qualified diff impact to Product API and existing traversal",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-context/door/server.py",
+        "modules/gateway/src/agentauth/knowledge_service.py"
+      ],
+      "note": "Prior completion preserved; unchanged in this continuation.",
+      "planStep": {
+        "id": "impact",
+        "title": "Recommend tests using evidence from affected dependencies"
+      },
+      "commits": [
+        "342d62d"
+      ],
+      "started_at": "2026-11-14T22:48:56.696Z",
+      "finished_at": "2026-11-14T22:55:05.958Z",
+      "run_id": "orch:58dc8e78-d2b7-5f38-9c1a-43f059b550a6",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; unchanged in this continuation."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run pinned-fixture integration assertions for dependents, body edits and related tests — SCN-01",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/agent-context/tests/integration/test_product_diff_impact.py"
+      ],
+      "note": "Prior passing evidence preserved; not rerun in this continuation.",
+      "planStep": {
+        "id": "impact",
+        "title": "Recommend tests using evidence from affected dependencies"
+      },
+      "started_at": "2026-11-14T22:55:05.958Z",
+      "finished_at": "2026-11-14T22:55:05.958Z",
+      "run_id": "orch:58dc8e78-d2b7-5f38-9c1a-43f059b550a6",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence preserved; not rerun in this continuation."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Expose unsupported deletions, renames, ambiguity and missing indexed coverage",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-context/door/product_diff_impact.py"
+      ],
+      "note": "Prior completion preserved; unchanged in this continuation.",
+      "planStep": {
+        "id": "coverage",
+        "title": "Show uncertainty instead of claiming complete impact"
+      },
+      "commits": [
+        "2c85a90"
+      ],
+      "started_at": "2026-11-14T22:55:05.958Z",
+      "finished_at": "2026-11-14T22:57:55.619Z",
+      "run_id": "orch:58dc8e78-d2b7-5f38-9c1a-43f059b550a6",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; unchanged in this continuation."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run pinned-fixture negative assertions for unresolved changes and incomplete coverage — SCN-02",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/agent-context/tests/integration/test_product_diff_impact.py"
+      ],
+      "note": "Prior passing evidence preserved; not rerun in this continuation.",
+      "planStep": {
+        "id": "coverage",
+        "title": "Show uncertainty instead of claiming complete impact"
+      },
+      "started_at": "2026-11-14T22:57:55.619Z",
+      "finished_at": "2026-11-14T22:57:55.619Z",
+      "run_id": "orch:58dc8e78-d2b7-5f38-9c1a-43f059b550a6",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence preserved; not rerun in this continuation."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Recheck source grants and prevent cross-repository name-only joins",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-context/door/structural_backend.py"
+      ],
+      "note": "Prior completion preserved; unchanged in this continuation.",
+      "planStep": {
+        "id": "authority",
+        "title": "Keep impact attributable and confined to authorized sources"
+      },
+      "commits": [
+        "65daf83"
+      ],
+      "started_at": "2026-11-14T22:57:55.619Z",
+      "finished_at": "2026-11-14T23:00:23.847Z",
+      "run_id": "orch:58dc8e78-d2b7-5f38-9c1a-43f059b550a6",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; unchanged in this continuation."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run two-Product fixture denial and false-name cross-repository assertions — SCN-03",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/agent-context/tests/integration/test_product_diff_impact.py"
+      ],
+      "note": "Prior passing evidence preserved; not rerun in this continuation.",
+      "planStep": {
+        "id": "authority",
+        "title": "Keep impact attributable and confined to authorized sources"
+      },
+      "started_at": "2026-11-14T23:00:23.847Z",
+      "finished_at": "2026-11-14T23:00:23.847Z",
+      "run_id": "orch:58dc8e78-d2b7-5f38-9c1a-43f059b550a6",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence preserved; not rerun in this continuation."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Bound diff and complete MCP envelope without weakening legacy impact limits",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-context/door/server.py",
+        "modules/agent-context/door/mcp_app.py"
+      ],
+      "note": "Prior completion preserved; no limits changed.",
+      "planStep": {
+        "id": "clients",
+        "title": "Expose safe, consistent impact results across clients"
+      },
+      "commits": [
+        "c5475b9"
+      ],
+      "started_at": "2026-11-14T23:00:23.847Z",
+      "finished_at": "2026-11-14T23:05:11.328Z",
+      "run_id": "orch:58dc8e78-d2b7-5f38-9c1a-43f059b550a6",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; no limits changed."
+    },
+    {
+      "id": "AC-04-c2",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Show read-only Impact panel and thin CLI/MCP parity",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/knowledge/product_impact.py",
+        "modules/gateway/frontend/src/components/knowledge/ProductImpactPanel.tsx",
+        "modules/gateway/cli/adp-knowledge.py"
+      ],
+      "note": "Prior completion and reviewed conflict resolution preserved.",
+      "planStep": {
+        "id": "clients",
+        "title": "Expose safe, consistent impact results across clients"
+      },
+      "commits": [
+        "3cd27af",
+        "f8bd0a9"
+      ],
+      "started_at": "2026-11-14T23:05:11.328Z",
+      "finished_at": "2026-11-14T23:23:16.883Z",
+      "run_id": "orch:58dc8e78-d2b7-5f38-9c1a-43f059b550a6",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion and reviewed conflict resolution preserved."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run boundary-fixture assertions for maximum/oversized MCP envelopes and traversal — SCN-04",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/agent-context/tests/integration/test_product_diff_impact.py",
+        "modules/agent-context/tests/unit/test_mcp_lifespan.py"
+      ],
+      "note": "Prior passing evidence preserved; not rerun in this continuation.",
+      "planStep": {
+        "id": "clients",
+        "title": "Expose safe, consistent impact results across clients"
+      },
+      "started_at": "2026-11-14T23:05:11.328Z",
+      "finished_at": "2026-11-14T23:05:11.328Z",
+      "run_id": "orch:58dc8e78-d2b7-5f38-9c1a-43f059b550a6",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence preserved; not rerun in this continuation."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run legacy impact, API/UI agreement and advisory-only client assertions — SCN-04",
+      "status": "done",
+      "covers": [
+        "AC-04-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/knowledge/test_product_diff_impact_clients.py",
+        "modules/gateway/tests/cli/test_adp_knowledge.py",
+        "modules/gateway/frontend/src/__tests__/pages/Knowledge.test.tsx",
+        "modules/gateway/frontend/src/__tests__/services/knowledge.test.ts"
+      ],
+      "note": "Prior passing evidence preserved; not rerun in this continuation.",
+      "planStep": {
+        "id": "clients",
+        "title": "Expose safe, consistent impact results across clients"
+      },
+      "started_at": "2026-11-14T23:23:16.883Z",
+      "finished_at": "2026-11-14T23:23:16.883Z",
+      "run_id": "orch:58dc8e78-d2b7-5f38-9c1a-43f059b550a6",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence preserved; not rerun in this continuation."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run pinned-fixture syntax mapping assertions for Python and TypeScript body edits",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/agent-context/tests/integration/test_product_diff_impact.py"
+      ],
+      "note": "Prior passing evidence preserved; not rerun in this continuation.",
+      "planStep": {
+        "id": "diff",
+        "title": "Explain what changed at the requested source revisions"
+      },
+      "started_at": "2026-11-14T22:47:48.311Z",
+      "finished_at": "2026-11-14T22:47:48.311Z",
+      "run_id": "orch:58dc8e78-d2b7-5f38-9c1a-43f059b550a6",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence preserved; not rerun in this continuation."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run synthetic pinned-record tests for dependent edges and advisory test labels",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [
+        "modules/agent-context/tests/integration/test_product_diff_impact.py"
+      ],
+      "note": "Prior stable-ID and revision-dependent-ID regression evidence preserved; not rerun.",
+      "planStep": {
+        "id": "impact",
+        "title": "Recommend tests using evidence from affected dependencies"
+      },
+      "started_at": "2026-11-14T22:48:56.696Z",
+      "finished_at": "2026-11-14T22:48:56.696Z",
+      "run_id": "orch:58dc8e78-d2b7-5f38-9c1a-43f059b550a6",
+      "attempt": 1,
+      "checkpoint_note": "Prior stable-ID and revision-dependent-ID regression evidence preserved; not rerun."
+    },
+    {
+      "id": "AC-04-t3",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run final-tree pinned CI lint, format, type, build and full relevant test suites",
+      "status": "done",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-c2"
+      ],
+      "files": [
+        ".github/workflows/agent-context-ci.yml",
+        ".github/workflows/gateway-ci.yml",
+        "modules/gateway/cli/command-manifest.json"
+      ],
+      "note": "Historical completion preserved, not asserted as final-head CI proof. No suites rerun per operator steering. Required Gateway failure and pending checks remain controller-owned.",
+      "planStep": {
+        "id": "clients",
+        "title": "Expose safe, consistent impact results across clients"
+      },
+      "commits": [
+        "61d5f36"
+      ],
+      "started_at": "2026-11-14T23:23:16.883Z",
+      "finished_at": "2026-11-15T03:25:36.673Z",
+      "run_id": "orch:58dc8e78-d2b7-5f38-9c1a-43f059b550a6",
+      "attempt": 1,
+      "checkpoint_note": "Historical completion preserved, not asserted as final-head CI proof. No suites rerun per operator steering. Required Gateway failure and pending checks remain controller-owned."
+    }
+  ]
+}

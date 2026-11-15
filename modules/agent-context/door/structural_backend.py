@@ -35,7 +35,7 @@ def trace_product_structure(publications: list[dict], target: str, *, destinatio
 
 
 def read_product_structure(pool, acl_store, principal, product_id: str, asset_id: str,
-                           *, s3_client, bucket: str) -> dict:
+                           *, s3_client, bucket: str, source_revision: str | None = None) -> dict:
     """Read one current Product publication without consulting Neptune or legacy S3."""
     if (principal is None or not principal.is_resolved or not principal.run_bound
             or not principal.tenant_id or principal.product_id != product_id
@@ -44,6 +44,8 @@ def read_product_structure(pool, acl_store, principal, product_id: str, asset_id
         raise HTTPException(404, "Product structure not found")
     if pool is None or acl_store is None or s3_client is None or not bucket:
         raise HTTPException(503, "Product structure storage unavailable")
+    if source_revision is not None and (not isinstance(source_revision, str) or not 0 < len(source_revision) <= 128):
+        raise HTTPException(422, "Invalid source revision")
     try:
         permitted = acl_store.get_allowed_product_assets(principal, {asset_id})
     except Exception:
@@ -57,25 +59,30 @@ def read_product_structure(pool, acl_store, principal, product_id: str, asset_id
         raise HTTPException(503, "Product structure storage unavailable") from None
     try:
         with connection.cursor() as cursor:
-            cursor.execute("""SELECT p.id::text, p.source_revision, p.source_hash, p.producer_version,
+            archive = source_revision is not None
+            attempt_column = "p.attempt_id::text AS artifact_attempt," if archive else ""
+            current_join = "" if archive else """AND asset.ingestion_attempt_id=p.attempt_id
+                  AND asset.metadata->'context_plan'->>'source_revision'=p.source_revision
+                  AND (asset.metadata->'context_plan'->>'configuration_revision')::bigint=p.configuration_revision"""
+            revision_clause = ("AND p.source_revision=%s AND p.state IN ('current','superseded')"
+                               if archive else "AND p.attempt_id=%s::uuid AND p.state='current'")
+            cursor.execute(f"""SELECT p.id::text, p.source_revision, p.source_hash, p.producer_version,
                 p.configuration_revision, p.binding_generation, p.artifact_manifest,
+                {attempt_column}
                 r.record_id, r.kind, r.native_ref, r.payload, r.evidence_refs,
                 r.origin, r.coverage, r.from_id, r.to_id, r.relation_type
                 FROM understanding_publications AS p
                 JOIN knowledge_assets AS asset ON asset.id=p.asset_id
                   AND asset.tenant_id=p.tenant_id AND asset.product_id=p.product_id
-                  AND asset.ingestion_attempt_id=p.attempt_id
+                  {current_join}
                   AND asset.status IN ('complete', 'partial')
                   AND asset.product_source IS NOT NULL
                   AND (asset.product_source->>'binding_generation')::bigint=p.binding_generation
-                  AND asset.metadata->'context_plan'->>'source_revision'=p.source_revision
-                  AND (asset.metadata->'context_plan'->>'configuration_revision')::bigint=p.configuration_revision
                 JOIN understanding_records AS r ON r.publication_id=p.id
                 WHERE p.tenant_id=%s AND p.product_id=%s AND p.asset_id=%s::uuid
-                  AND p.attempt_id=%s::uuid AND p.state='current' AND p.producer='structure'
-                  AND r.kind!='annotation'
+                  {revision_clause} AND p.producer='structure' AND r.kind!='annotation'
                 ORDER BY r.record_id LIMIT 1001""",
-                (principal.tenant_id, product_id, asset_id, attempt_id))
+                (principal.tenant_id, product_id, asset_id, source_revision if archive else attempt_id))
             columns = [column.name for column in cursor.description]
             rows = [dict(zip(columns, row)) for row in cursor.fetchall()]
     except Exception:
@@ -87,8 +94,9 @@ def read_product_structure(pool, acl_store, principal, product_id: str, asset_id
     if len(rows) > 1000 or len({row["id"] for row in rows}) != 1:
         raise HTTPException(503, "Product structure publication exceeds limits")
     publication = rows[0]
+    artifact_attempt = publication["artifact_attempt"] if source_revision is not None else attempt_id
     expected_prefix = (f"tenants/{principal.tenant_id}/products/{product_id}/content/"
-                       f"assets/{asset_id}/attempts/{attempt_id}/structure/")
+                       f"assets/{asset_id}/attempts/{artifact_attempt}/structure/")
     manifest = publication["artifact_manifest"]
     if (not isinstance(manifest, list) or len(manifest) != 1 or not isinstance(manifest[0], dict)):
         raise HTTPException(503, "Product structure artifact unavailable")
@@ -126,7 +134,7 @@ def read_product_structure(pool, acl_store, principal, product_id: str, asset_id
         raise
     except Exception:
         raise HTTPException(503, "Product structure authority unavailable") from None
-    return {
+    result = {
         "publication_id": publication["id"], "source_revision": publication["source_revision"],
         "source_hash": publication["source_hash"], "producer_version": publication["producer_version"],
         "configuration_revision": publication["configuration_revision"],
@@ -136,6 +144,9 @@ def read_product_structure(pool, acl_store, principal, product_id: str, asset_id
                      "evidence_refs", "origin", "coverage", "from_id", "to_id", "relation_type")}
                     for row in rows],
     }
+    if source_revision is not None:
+        result["source_bytes"] = body
+    return result
 
 
 def understand_product_structure(publication: dict, target: str, *, max_depth: int = 3,
@@ -224,6 +235,58 @@ def _product_definition(record: dict) -> dict:
     return {"record_id": record["record_id"], "native_ref": record["native_ref"],
             "evidence_refs": record["evidence_refs"], "origin": record["origin"],
             "coverage": record["coverage"], **record["payload"]}
+
+
+def read_product_impact_publications(pool, acl_store, principal, product_id: str,
+                                     source_binding_id: str, base_revision: str,
+                                     head_revision: str, *, s3_client, bucket: str) -> tuple[dict, dict]:
+    """Resolve a binding only through its current authorized asset, then read exact revisions."""
+    if (principal is None or not principal.is_resolved or not principal.run_bound
+            or not principal.tenant_id or principal.product_id != product_id
+            or not isinstance(source_binding_id, str)
+            or not re.fullmatch(r"[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}", source_binding_id)):
+        raise HTTPException(404, "Product structure not found")
+    if pool is None or acl_store is None:
+        raise HTTPException(503, "Product structure storage unavailable")
+    try:
+        connection = pool.getconn()
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute("""SELECT id::text, ingestion_attempt_id::text
+                    FROM knowledge_assets WHERE tenant_id=%s AND product_id=%s
+                    AND product_source->>'binding_id'=%s
+                    AND status IN ('complete','partial') AND product_source IS NOT NULL
+                    ORDER BY id LIMIT 2""", (principal.tenant_id, product_id, source_binding_id))
+                rows = cursor.fetchall()
+        finally:
+            pool.putconn(connection)
+    except Exception:
+        raise HTTPException(503, "Product structure storage unavailable") from None
+    if len(rows) != 1:
+        raise HTTPException(404, "Product structure not found")
+    asset_id, attempt_id = rows[0]
+    try:
+        permitted = acl_store.get_allowed_product_assets(principal, {asset_id})
+    except Exception:
+        raise HTTPException(503, "Product structure authority unavailable") from None
+    if permitted.get(asset_id) != attempt_id:
+        raise HTTPException(404, "Product structure not found")
+    base = read_product_structure(pool, acl_store, principal, product_id, asset_id,
+                                  s3_client=s3_client, bucket=bucket, source_revision=base_revision)
+    head = read_product_structure(pool, acl_store, principal, product_id, asset_id,
+                                  s3_client=s3_client, bucket=bucket, source_revision=head_revision)
+    if base["binding_generation"] != head["binding_generation"]:
+        raise HTTPException(404, "Product structure not found")
+    for publication in (base, head):
+        revision = publication["source_revision"]
+        records = publication["records"]
+        publication["records"] = [record for record in records
+                                  if isinstance(record.get("native_ref"), dict)
+                                  and all(record["native_ref"].get(key) == value for key, value in (
+                                      ("tenant_id", principal.tenant_id), ("product_id", product_id),
+                                      ("source_id", asset_id), ("native_revision", revision)))]
+        publication["excluded_cross_source"] = len(publication["records"]) != len(records)
+    return base, head
 
 
 def _normalize_repo_id(repo_id: str) -> str:

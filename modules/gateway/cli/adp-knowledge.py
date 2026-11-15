@@ -61,6 +61,15 @@ def parser():
     explain.add_argument("--max-tokens", type=int, default=4000)
     explain.add_argument("--freshness", choices=("current", "include_stale"), default="current")
     explain.add_argument("--json", action="store_true")
+    impact = commands.add_parser("impact")
+    impact.add_argument("--product", required=True)
+    impact.add_argument("--source", required=True, help="Product source binding UUID")
+    impact.add_argument("--base", required=True)
+    impact.add_argument("--head", required=True)
+    impact.add_argument("--diff-file", required=True, help="Local UTF-8 unified diff; read only")
+    impact.add_argument("--max-depth", type=int, default=3)
+    impact.add_argument("--max-nodes", type=int, default=200)
+    impact.add_argument("--json", action="store_true")
     architecture = commands.add_parser("map")
     architecture.add_argument("--product", required=True)
     architecture.add_argument("--max-nodes", type=int, default=200)
@@ -376,6 +385,8 @@ def execute(args, client):
         return guides_command(args, client)
     if action == "explain":
         return explain_command(args, client)
+    if action == "impact":
+        return impact_command(args, client)
     if action == "map":
         if not 1 <= args.max_nodes <= 200:
             raise common.CliError("Map nodes must be between 1 and 200.", "usage_error", 1)
@@ -466,6 +477,32 @@ def explain_command(args, client):
     return common.envelope("ok", "knowledge explain", answer)
 
 
+def impact_command(args, client):
+    product = identifier(args.product)
+    source = identifier(args.source)
+    if not (0 < len(args.base) <= 128 and 0 < len(args.head) <= 128
+            and 0 <= args.max_depth <= 8 and 1 <= args.max_nodes <= 200):
+        raise common.CliError("Impact revisions or limits are invalid.", "usage_error", 1)
+    try:
+        with open(args.diff_file, "rb") as diff_file:
+            content = diff_file.read(32769)
+        diff = content.decode("utf-8")
+    except (OSError, UnicodeError):
+        raise common.CliError("Diff must be a readable UTF-8 file.", "usage_error", 1) from None
+    if not diff or len(content) > 32768:
+        raise common.CliError("Diff must contain at most 32 KiB.", "usage_error", 1)
+    answer = client.request("POST", "/agent-context/products/" + product + "/impact", {
+        "source_binding_id": source, "base_revision": args.base, "head_revision": args.head,
+        "diff": diff, "max_depth": args.max_depth, "max_nodes": args.max_nodes,
+    })
+    if (not isinstance(answer, dict) or answer.get("source_binding_id") != source
+            or answer.get("base_revision") != args.base or answer.get("head_revision") != args.head
+            or not isinstance(answer.get("candidate_tests"), list)
+            or not isinstance(answer.get("coverage"), dict)):
+        invalid_response("Pinned impact answer is incomplete.")
+    return common.envelope("ok", "knowledge impact", answer)
+
+
 def trace_command(args, client):
     product = identifier(args.product)
     target = args.target
@@ -496,7 +533,8 @@ def guides_command(args, client):
         if not isinstance(value, dict) or not isinstance(value.get("guides"), list):
             invalid_response("Guide list is unavailable.")
         guides = [guide_response(guide) for guide in value["guides"]]
-        return common.envelope("ok", "knowledge guides list", {"guides": guides, **({"coverage": value["coverage"]} if isinstance(value.get("coverage"), dict) else {})})
+        detail = {"guides": guides, **({"coverage": value["coverage"]} if isinstance(value.get("coverage"), dict) else {})}
+        return common.envelope("ok", "knowledge guides list", detail)
     guide_id = identifier(args.guide_id)
     guide = guide_response(client.request("GET", path + "/" + guide_id), guide_id)
     return common.envelope("ok", "knowledge guides read", guide)

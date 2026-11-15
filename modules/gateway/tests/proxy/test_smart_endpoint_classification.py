@@ -3,6 +3,7 @@
 import asyncio
 import json
 import time
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -104,27 +105,54 @@ def enabled_classification(monkeypatch, db_session_factory, token_context):
     return service_module
 
 
-async def test_slow_von_keeps_requested_model_within_total_timeout(monkeypatch, enabled_classification, mock_pool_service, token_context):
+@pytest.mark.parametrize("admission_delay", [0, 0.5])
+async def test_slow_von_keeps_requested_model_within_total_timeout(
+    admission_delay, monkeypatch, enabled_classification, mock_pool_service, token_context
+):
     service_module = enabled_classification
     # Decoupled from the production default (0.5, tuned for real traffic
     # latency -- see test_von_timeout_budget_covers_measured_real_traffic_latency)
     # so this test's own margin stays meaningful regardless of future tuning.
     monkeypatch.setenv("BG_SMART_ENDPOINT_VON_TIMEOUT_SECONDS", "0.1")
 
+    async def admitted_state(db):
+        await asyncio.sleep(admission_delay)
+        return SimpleNamespace(observed="enabled")
+
+    monkeypatch.setattr(service_module, "current_state", AsyncMock(side_effect=admitted_state))
+    transport_cancelled = asyncio.Event()
+    classification_durations = []
+
     async def slow_response(request):
-        await asyncio.sleep(1)
+        try:
+            await asyncio.sleep(1)
+        except asyncio.CancelledError:
+            transport_cancelled.set()
+            raise
         return httpx.Response(200, json=von_response("opus"))
 
     async_client = httpx.AsyncClient
-    monkeypatch.setattr(service_module.httpx, "AsyncClient", lambda **kwargs: async_client(transport=httpx.MockTransport(slow_response), **kwargs))
+
+    @asynccontextmanager
+    async def timed_client(**kwargs):
+        assert kwargs["timeout"] == 0.1
+        start = time.monotonic()
+        try:
+            async with async_client(transport=httpx.MockTransport(slow_response), **kwargs) as client:
+                yield client
+        finally:
+            classification_durations.append(time.monotonic() - start)
+
+    monkeypatch.setattr(service_module.httpx, "AsyncClient", timed_client)
     proxy = ProxyService(pool_service=mock_pool_service)
     proxy._invoke_bedrock_response = AsyncMock(return_value={"content": []})
     proxy._model_resolver.resolve_model = Mock(wraps=proxy._model_resolver.resolve_model)
 
-    start = time.monotonic()
     await proxy.invoke_model(REQUESTED_MODEL, BODY, token_context)
 
-    assert time.monotonic() - start < 0.4
+    assert len(classification_durations) == 1
+    assert classification_durations[0] < 0.4
+    assert transport_cancelled.is_set()
     proxy._model_resolver.resolve_model.assert_called_once_with(REQUESTED_MODEL)
     assert proxy._invoke_bedrock_response.await_args.args[1] == DEFAULT_MODEL_ALIASES[REQUESTED_MODEL]
 
