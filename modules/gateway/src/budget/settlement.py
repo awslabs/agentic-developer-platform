@@ -91,32 +91,40 @@ async def settle_usage(
             await mark_legacy_cohort_settled(db, tenant_id=org_id, request_id=request_id, owner_id=user_id)
         return False
     periods = {"daily": day, "weekly": day - timedelta(days=day.weekday()), "monthly": day.replace(day=1)}
+    rows = []
     for entity_type, entity_id in sorted(set(entities)):
         if not entity_id:
             continue
         entity_periods = {**periods, "run": datetime(1970, 1, 1).date()} if entity_type == "project" else periods
         for period_type, period_start in entity_periods.items():
-            stmt = insert(BudgetUsage).values(
-                id=str(uuid4()),
-                org_id=org_id,
-                entity_type=entity_type,
-                entity_id=entity_id,
-                period_type=period_type,
-                period_start=period_start,
-                total_cost_usd=amount,
-                total_tokens=total_tokens,
-                request_count=1,
-            )
-            await db.execute(
-                stmt.on_conflict_do_update(
-                    index_elements=["org_id", "entity_type", "entity_id", "period_start", "period_type"],
-                    set_={
-                        "total_cost_usd": BudgetUsage.total_cost_usd + amount,
-                        "total_tokens": BudgetUsage.total_tokens + total_tokens,
-                        "request_count": BudgetUsage.request_count + 1,
-                    },
+            rows.append(
+                dict(
+                    id=str(uuid4()),
+                    org_id=org_id,
+                    entity_type=entity_type,
+                    entity_id=entity_id,
+                    period_type=period_type,
+                    period_start=period_start,
+                    total_cost_usd=amount,
+                    total_tokens=total_tokens,
+                    request_count=1,
                 )
             )
+    if rows:
+        # Keep the receipt and every hierarchy/period debit in this transaction,
+        # but avoid one database round trip per counter inside stream finalization.
+        # Sorted, deduplicated entities preserve a consistent row-lock order.
+        stmt = insert(BudgetUsage).values(rows)
+        await db.execute(
+            stmt.on_conflict_do_update(
+                index_elements=["org_id", "entity_type", "entity_id", "period_start", "period_type"],
+                set_={
+                    "total_cost_usd": BudgetUsage.total_cost_usd + amount,
+                    "total_tokens": BudgetUsage.total_tokens + total_tokens,
+                    "request_count": BudgetUsage.request_count + 1,
+                },
+            )
+        )
     if verified_provider_usage:
         await mark_legacy_cohort_settled(db, tenant_id=org_id, request_id=request_id, owner_id=user_id)
     return True
