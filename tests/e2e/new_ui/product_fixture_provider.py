@@ -176,6 +176,13 @@ class BrowserFixtureProvider:
         stored = self.state.document["cases"][case]
         if stored.get("manifest") != manifest:
             raise ValueError("retirement does not match durable ownership")
+        if self.binding.get("scope_fixture_mode") == "connected_scope" and self.state.document.get("scope", {}).get("case") != case:
+            expected = {"scope_fixture_mode": "connected_scope", "fixture_editor_id": self.binding["editor_id"]}
+            if manifest.get("scope") is not None or any(manifest.get(key) not in (None, value) for key, value in expected.items()):
+                raise ValueError("Single-Project retirement differs from its protected fixture identity")
+            manifest = {**manifest, **expected}
+            # Direct browser retirement and recovery must persist identical proof.
+            FixtureStore(self.state, case).save(self.run_id, stored["document"], manifest)
         receipt = self.retire(manifest)
         if self.snapshot() != stored["before"]:
             raise RuntimeError("other Product discovery changed during fixture execution")
@@ -229,13 +236,6 @@ class BrowserFixtureProvider:
         store = FixtureStore(self.state, case)
         document, manifest = store.load(self.run_id)
         if document is not None:
-            if self.binding.get("scope_fixture_mode") == "connected_scope" and scope.get("case") != case:
-                expected = {"scope_fixture_mode": "connected_scope", "fixture_editor_id": self.binding["editor_id"]}
-                if manifest.get("scope") is not None or any(manifest.get(key) not in (None, value) for key, value in expected.items()):
-                    raise ValueError("Single-Project retirement differs from its protected fixture identity")
-                # Persist the exact membership proof before the retirement
-                # call, so a lost response recovers the same owned intent.
-                store.save(self.run_id, document, {**manifest, **expected})
             cleanup = self.run(case, document).retire(request, self.base_url, self.observer)
             if scope.get("cleanup_pending"):
                 from .product_scope_cleanup import confirm_scope_retirement

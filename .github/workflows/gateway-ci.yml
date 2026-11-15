@@ -79,6 +79,7 @@ on:
       - 'modules/gateway/tests/**'
       - 'tests/e2e/new_ui/product_fixture_provider.py'
       - 'tests/unit/test_product_browser_provider.py'
+      - 'tests/unit/test_product_membership_recovery.py'
       # Issue #4145: tests/cli/ exercises the shell helpers in cli/, but a CLI-only
       # edit used to trigger no workflow at all — so bg-cognito-auth.sh changes
       # shipped untested. Keep cli/ in lockstep with the suite that covers it.
@@ -178,6 +179,7 @@ on:
       - 'contracts/**'
       - 'tests/e2e/new_ui/product_fixture_provider.py'
       - 'tests/unit/test_product_browser_provider.py'
+      - 'tests/unit/test_product_membership_recovery.py'
       - 'platform/scripts/adversarial-test-assert.py'
       - 'platform/scripts/adversarial-e2e-config.json'
       - 'modules/gateway/src/**'
@@ -314,6 +316,7 @@ jobs:
           pip install pytest-socket
           python -m pytest \
             tests/unit/test_product_browser_provider.py \
+            tests/unit/test_product_membership_recovery.py \
             tests/unit/test_product_browser_recovery.py \
             tests/e2e/product_onboarding/test_product_completion_inventory.py \
             tests/e2e/product_onboarding/test_product_completion_runner.py \
