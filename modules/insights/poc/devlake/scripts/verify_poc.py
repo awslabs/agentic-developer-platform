@@ -50,16 +50,18 @@ def predecessor_preflight():
     base = os.environ.get("ADP_DEVLAKE_PR_BASE_SHA", "")
     head = os.environ.get("ADP_DEVLAKE_PR_HEAD_SHA", "")
     number = os.environ.get("ADP_DEVLAKE_PR_NUMBER", "")
+    base_ref = os.environ.get("GITHUB_BASE_REF", "")
     if (os.environ.get("GITHUB_REPOSITORY") != "aws-e/adp" or
             not COMMIT.fullmatch(base) or not COMMIT.fullmatch(head) or
-            not number.isdecimal() or int(number) <= 0 or
-            os.environ.get("GITHUB_BASE_REF") != "main"):
+            not number.isdecimal() or int(number) <= 0 or not base_ref):
         raise ValueError("authenticated PR base, head and repository are required")
     changed = git("diff", "--name-only", base + "..." + head, "--", SHARED_CLI)
     if not changed:
         return {"shared_cli": "unchanged"}
     if changed != SHARED_CLI:
         raise ValueError("shared CLI candidate diff is ambiguous")
+    if base_ref != "main":
+        raise ValueError("shared CLI changes require a PR against main")
     candidate = github("pulls/" + number)
     if (candidate["number"] != int(number) or candidate["state"] != "open" or
             candidate["head"]["sha"] != head or candidate["base"]["ref"] != "main" or
