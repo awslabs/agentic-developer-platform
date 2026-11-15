@@ -14,6 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
+from types import SimpleNamespace
 
 SOURCE = Path(__file__).parents[1] / "adp_cred" / "devbox.py"
 spec = importlib.util.spec_from_file_location("devbox_credentials", SOURCE)
@@ -121,3 +122,56 @@ def test_assume_selects_connection_id_with_duplicate_labels(monkeypatch, capsys)
     monkeypatch.setattr(provider, "connections", lambda _: ROWS + [second])
     assert provider.main(["assume", "--connection-id", second["id"]], ENV) == 0
     assert capsys.readouterr().out.strip() == provider.profile(second)
+
+
+REFUSED = [{"id": "connection-two", "label": "staging", "account_id": "210987654321",
+            "reason": "product_aws_consent_required", "reason_detail": None,
+            "next_action": "The connection owner must enable agent access for this AWS connection."}]
+
+
+def test_sync_never_writes_a_profile_for_an_account_that_cannot_be_assumed(tmp_path):
+    """A profile for an unavailable account would turn a clear refusal into an SDK error (#10061)."""
+    config = tmp_path / "config"
+    provider.sync(ENV, str(config), reply({"connections": ROWS, "unavailable": REFUSED}))
+    text = config.read_text()
+    assert provider.profile(ROWS[0]) in text
+    assert "210987654321" not in text and "connection-two" not in text
+
+
+def test_an_unavailable_account_is_reported_with_its_reason_not_omitted():
+    """Before #10061 the box could only answer "nothing", whatever the real cause was."""
+    rows = provider.unavailable_connections(ENV, reply({"connections": ROWS, "unavailable": REFUSED}))
+    assert [(row["id"], row["reason"]) for row in rows] == [("connection-two", "product_aws_consent_required")]
+    # An older gateway omits the key entirely; that must read as "no reasons", not an error.
+    assert provider.unavailable_connections(ENV, reply({"connections": ROWS})) == []
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        {"id": "ok", "label": "l", "reason": "Not A Code"},
+        {"id": "ok", "label": "l"},
+        {"id": "../escape", "label": "l", "reason": "product_aws_grant_absent"},
+    ],
+)
+def test_a_malformed_reason_row_is_refused_rather_than_shown(row):
+    with pytest.raises(provider.Unavailable):
+        provider.unavailable_connections(ENV, reply({"connections": [], "unavailable": [row]}))
+
+
+def test_selecting_an_unavailable_account_reports_why_instead_of_select_one_account():
+    """Naming the wrong problem left the user with nothing to act on (#10061)."""
+    args = SimpleNamespace(label="staging", connection_id=None)
+    opener = reply({"connections": ROWS, "unavailable": REFUSED})
+    original = provider.request
+    provider.request = lambda body, environment, _=None: json.loads(opener(None).read())
+    try:
+        with pytest.raises(provider.Unavailable) as refusal:
+            provider.select(ENV, args)
+        assert "enable agent access" in str(refusal.value)
+        # An account that simply does not exist still gets the generic selection message.
+        with pytest.raises(provider.Unavailable) as missing:
+            provider.select(ENV, SimpleNamespace(label="absent", connection_id=None))
+        assert "Select one connected AWS account" in str(missing.value)
+    finally:
+        provider.request = original
