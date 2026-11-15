@@ -355,6 +355,13 @@ async def run_provider_session(run, claim, transport, sources, provider_factory,
                     verification.result(timeout=35 if service_id == "security" else 12)
                 except Exception as error:
                     verification.cancel()
+                    # An unavailable proof still forbids this provider call.
+                    # Only Continuum polls use the existing bounded read retry;
+                    # submission and other capabilities keep their disposition.
+                    if (service_id == "security" and run.input.get("capability") == "vulnerability_remediation"
+                            and getattr(claim, "kind", None) == "poll"
+                            and isinstance(error, (TimeoutError, ConnectionError, httpx.TransportError))):
+                        raise
                     raise AuthorityRevoked("current Product work unavailable") from error
                 if datetime.now(UTC) >= deadline:
                     raise AuthorityRevoked("broker session expired")

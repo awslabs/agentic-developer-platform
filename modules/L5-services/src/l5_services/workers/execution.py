@@ -841,9 +841,12 @@ class ExecutionService:
             from l5_services.work_store import renew_work_lease
 
             if (self.service_id == "security" and claim.run_input.get("capability") in {"code_review", "vulnerability_remediation"}
-                    and claim.kind in {"execute", "submit", "collect"}):
-                # Collection reads provider findings and patch artifacts under
-                # the same fence. Keep its bound below the 900-second Lambda.
+                    and (claim.kind in {"execute", "submit", "collect"}
+                         or claim.kind == "poll" and claim.run_input.get("capability") == "vulnerability_remediation")):
+                # Continuum polls revalidate the archive and read complete
+                # finding/issue inventories; like collection, they can exceed
+                # the default lease. Retain one fence and keep the operation
+                # bound below the 900-second Lambda.
                 active_claim = claim
                 if not await renew_work_lease(self.sessions, claim, now=self.clock(), lease_seconds=960):
                     raise AuthorityRevoked("Security repository work lease changed")

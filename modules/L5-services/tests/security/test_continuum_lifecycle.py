@@ -1,9 +1,11 @@
 """Real SQL worker transitions keep identity, result eligibility and paid effects separate."""
+import asyncio
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -12,9 +14,10 @@ from l5_services.adapters.protocol import AdapterOutcome
 from l5_services.continuum_eligibility import FIELD, WORK_FIELD, FINDING_STATES, ISSUE_STATES, manifest_digest
 from l5_services.models import AssessmentResult, Configuration, ConfigurationVersion, Finding, Publication, Run, Work, WorkerAttempt
 from l5_services.models.base import Base
+from l5_services.runtime_support import run_provider_session
 from l5_services.security_recovery import request_recovery
 from l5_services.work_store import claim_work, finish_work, renew_work_lease
-from l5_services.workers.execution import ExecutionService
+from l5_services.workers.execution import AuthorityRevoked, ExecutionService
 
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
 NATIVE = dict(tenant_id='tenant', project_id='project', source_connection_id='connection',
@@ -269,6 +272,325 @@ async def prepare_collection(db):
         run.monitoring = {FIELD: obs['result_eligibility'], WORK_FIELD: obs['work_quiescence']}
         (await session.get(Work, ('tenant', 'work'))).kind = 'collect'
         await session.commit()
+
+
+async def guarded_poll_worker(db, monkeypatch, failure, stage='broker'):
+    """Real runtime guard and SQL worker, with only the external transports stubbed."""
+    monkeypatch.setenv('L5_SERVICE_ID', 'security')
+    identity = dict(account_id='123456789012', role_arn='arn:aws:iam::123456789012:role/Selected', region='us-east-1')
+    source = {**NATIVE, 'record_type': 'repository', 'record_id': 'repository', 'record_revision': 'revision'}
+    snapshot = dict(snapshot_id='snapshot', source_ref=source)
+    async with db() as session:
+        run = await session.get(Run, ('tenant', 'run'))
+        run.input = {**run.input, 'sources': [source]}
+        run.admission = {**run.admission, 'provider_identity': identity,
+                         'connection_ref': {**source, 'record_type': 'connection'},
+                         'delegation_id': 'grant', 'delegation_version': 1, 'source_snapshots': [snapshot]}
+        await session.commit()
+    control = SimpleNamespace(failing=True, broker_calls=0, provider_calls=0, now=NOW, failure_seconds=0,
+                              verification_cancelled=False)
+
+    def fail():
+        control.now += timedelta(seconds=control.failure_seconds)
+        if failure == 'read_timeout':
+            raise httpx.ReadTimeout('verification transport did not complete')
+        if failure == 'connect_error':
+            raise httpx.ConnectError('verification transport unavailable')
+        if failure == 'timeout':
+            raise TimeoutError('verification wait did not complete')
+        if failure == 'connection_error':
+            raise ConnectionError('verification connection unavailable')
+
+    async def broker(request):
+        import json
+
+        control.broker_calls += 1
+        selected = json.loads(request.content)
+        issued = dict(operation_id='run', attempt_id=selected['attempt_id'], delegation_revision=1,
+                      provider_identity=identity, expires_at=(datetime.now(UTC) + timedelta(minutes=5)).isoformat())
+        if control.failing and control.broker_calls > 1 and stage == 'broker':
+            if failure == 'pending_verification':
+                try:
+                    await asyncio.Event().wait()
+                finally:
+                    control.verification_cancelled = True
+            fail()
+            if isinstance(failure, int):
+                return httpx.Response(failure, json={'detail': {'code': 'delegation_denied'}})
+            if failure == 'foreign_identity':
+                issued['provider_identity'] = {**identity, 'account_id': '000000000000'}
+            if failure == 'expired':
+                issued['expires_at'] = (datetime.now(UTC) - timedelta(seconds=1)).isoformat()
+        return httpx.Response(200, json=issued)
+
+    async def read_source(*_):
+        if control.failing and stage == 'source':
+            fail()
+            if failure == 'source_changed':
+                return {**snapshot, 'source_ref': {**source, 'record_revision': 'another-revision'}}
+        return snapshot
+
+    class Provider:
+        def client(self, service, *, region_name):
+            assert (service, region_name) == ('continuum', identity['region'])
+            return self
+
+        def get_code_scan(self, **kwargs):
+            assert kwargs == dict(environmentId=NATIVE['record_revision'], scanRunId=NATIVE['record_id'])
+            control.provider_calls += 1
+            return {'status': 'SCANNING'}
+
+    transport = httpx.AsyncClient(base_url='https://gateway.example.invalid', transport=httpx.MockTransport(broker))
+    sources = SimpleNamespace(read_source=AsyncMock(side_effect=read_source))
+
+    async def authorize(run, claim, operation):
+        assert operation == 'observe'
+        return await run_provider_session(run, claim, transport, sources, lambda *_: Provider(),
+                                          service_id='security', allowed_clients={'continuum'})
+
+    async def observe(run, native, claim, scoped):
+        assert native == NATIVE
+        scan = await asyncio.to_thread(scoped.client('continuum').get_code_scan,
+                                       environmentId=native['record_revision'], scanRunId=native['record_id'])
+        obs = observation(run, work='pending', scan=scan['status'], now=control.now)
+        return AdapterOutcome(obs['outcome'], observation=obs)
+
+    worker = ExecutionService(db, None, None, AsyncMock(), authorize, service_id='security',
+                              security_continuum_adapter=SimpleNamespace(observe=observe), clock=lambda: control.now)
+    return worker, control, transport
+
+
+@pytest.mark.parametrize('failure', ['read_timeout', 'connect_error', 'timeout', 'connection_error'])
+@pytest.mark.parametrize('stage', ['broker', 'source'])
+async def test_transient_security_verification_retries_without_an_unverified_provider_read(db, monkeypatch, failure, stage):
+    worker, control, transport = await guarded_poll_worker(db, monkeypatch, failure, stage)
+    try:
+        envelope = (await owed(db))[0]
+        assert await worker.execute(envelope)
+        assert not await worker.execute(envelope)
+        stored = await current(db)
+        assert stored.state == 'running' and stored.provider_state == 'unknown' and stored.native_job_ref == NATIVE
+        assert stored.monitoring['last_poll_error'] == {'code': 'status_read_failed'}
+        assert stored.monitoring['consecutive_poll_errors'] == 1
+        assert control.provider_calls == 0
+        successor, work = await owed(db)
+        assert work.kind == 'poll' and work.due_at.replace(tzinfo=UTC) == NOW + timedelta(seconds=60)
+        async with db() as session:
+            assert await session.scalar(select(func.count()).select_from(Work)) == 2
+            assert await session.scalar(select(func.count()).select_from(WorkerAttempt)) == 0
+        worker.publish.assert_awaited_once()
+        await no_result(db)
+        # The same native scan continues only after fresh source and broker
+        # verification succeeds on the durable successor Work.
+        control.failing = False
+        control.now += timedelta(seconds=60)
+        assert await worker.execute(successor)
+        stored = await current(db)
+        assert stored.state == 'running' and stored.provider_state == 'running' and stored.native_job_ref == NATIVE
+        assert stored.monitoring['consecutive_poll_errors'] == 0 and 'last_poll_error' not in stored.monitoring
+        assert control.provider_calls == 1 and (await owed(db))[1].kind == 'poll'
+        await no_result(db)
+    finally:
+        await transport.aclose()
+
+
+async def test_security_verification_timeout_at_deadline_does_not_extend_polling(db, monkeypatch):
+    worker, control, transport = await guarded_poll_worker(db, monkeypatch, 'read_timeout')
+    async with db() as session:
+        run = await session.get(Run, ('tenant', 'run'))
+        run.deadline_at = NOW + timedelta(seconds=30)
+        await session.commit()
+    control.failure_seconds = 31
+    try:
+        assert await worker.execute((await owed(db))[0])
+        stored = await current(db)
+        assert stored.state == 'expired' and stored.native_job_ref == NATIVE
+        assert stored.monitoring['last_poll_error'] == {'code': 'status_read_failed'}
+        assert control.provider_calls == 0
+        async with db() as session:
+            assert await session.scalar(select(func.count()).select_from(Work)) == 1
+            assert await session.scalar(select(func.count()).select_from(Work).where(Work.completed_at.is_(None))) == 0
+        worker.publish.assert_not_awaited()
+        await no_result(db)
+    finally:
+        await transport.aclose()
+
+
+async def test_security_verification_wait_timeout_cancels_proof_and_schedules_one_poll(db, monkeypatch):
+    worker, control, transport = await guarded_poll_worker(db, monkeypatch, 'pending_verification')
+    schedule = asyncio.run_coroutine_threadsafe
+    cancellations = []
+
+    def bounded_verification(coroutine, loop):
+        future = schedule(coroutine, loop)
+
+        class Verification:
+            def result(self, *, timeout):
+                assert timeout == 35  # The production bound remains unchanged.
+                return future.result(timeout=0.02)
+
+            def cancel(self):
+                cancellations.append(future.cancel())
+
+        return Verification()
+
+    monkeypatch.setattr(asyncio, 'run_coroutine_threadsafe', bounded_verification)
+    try:
+        assert await worker.execute((await owed(db))[0])
+        stored = await current(db)
+        assert stored.state == 'running' and stored.native_job_ref == NATIVE
+        assert stored.monitoring['last_poll_error'] == {'code': 'status_read_failed'}
+        assert cancellations == [True] and control.verification_cancelled
+        assert control.provider_calls == 0 and (await owed(db))[1].kind == 'poll'
+        worker.publish.assert_awaited_once()
+        async with db() as session:
+            assert await session.scalar(select(func.count()).select_from(Work)) == 2
+        await no_result(db)
+    finally:
+        await transport.aclose()
+
+
+@pytest.mark.parametrize('capability,kind', [('vulnerability_remediation', 'submit'), ('vulnerability_remediation', 'collect'),
+                                            ('vulnerability_remediation', 'reconcile'), ('vulnerability_remediation', 'cancel'),
+                                            ('code_review', 'poll'), ('threat_model', 'poll')])
+async def test_verification_timeout_outside_continuum_poll_preserves_authority_failure(db, monkeypatch, capability, kind):
+    worker, control, transport = await guarded_poll_worker(db, monkeypatch, 'read_timeout')
+    run = await current(db)
+    run.input = {**run.input, 'capability': capability}
+    claim = SimpleNamespace(work_id='work', owner='worker', fence=1, kind=kind)
+    try:
+        scoped = await worker.authorize(run, claim, 'observe')
+        with pytest.raises(AuthorityRevoked, match='current Product work unavailable'):
+            await asyncio.to_thread(scoped.client('continuum').get_code_scan,
+                                    environmentId=NATIVE['record_revision'], scanRunId=NATIVE['record_id'])
+        assert control.provider_calls == 0
+    finally:
+        await transport.aclose()
+
+
+@pytest.mark.parametrize('failure,stage', [(401, 'broker'), (403, 'broker'), (409, 'broker'), (410, 'broker'),
+                                          ('foreign_identity', 'broker'), ('expired', 'broker'), ('source_changed', 'source')])
+async def test_definite_security_verification_denial_stops_without_a_provider_read(db, monkeypatch, failure, stage):
+    worker, control, transport = await guarded_poll_worker(db, monkeypatch, failure, stage)
+    try:
+        assert await worker.execute((await owed(db))[0])
+        stored = await current(db)
+        assert stored.state == 'outcome_unknown' and stored.provider_state == 'running' and stored.native_job_ref == NATIVE
+        assert stored.monitoring['last_poll_error']['code'] == 'work_authority_unavailable'
+        assert stored.monitoring['last_poll_error']['stage'] == 'poll'
+        assert control.provider_calls == 0
+        async with db() as session:
+            assert await session.scalar(select(func.count()).select_from(Work)) == 1
+            assert await session.scalar(select(func.count()).select_from(Work).where(Work.completed_at.is_(None))) == 0
+            assert await session.scalar(select(func.count()).select_from(WorkerAttempt)) == 0
+        worker.publish.assert_not_awaited()
+        await no_result(db)
+    finally:
+        await transport.aclose()
+
+
+@pytest.mark.parametrize('scan', ['SCANNING', 'SUCCEEDED'])
+async def test_long_installed_poll_commits_once_and_retains_the_native_scan(db, scan):
+    instant = NOW
+    envelope = (await owed(db))[0]
+
+    async def observe(run, native, claim, provider):
+        nonlocal instant
+        assert adapter.observe.await_count == 1
+        instant += timedelta(seconds=120)
+        # A delayed/duplicate SQS delivery cannot start another observation
+        # while the original worker verifies the source and native inventories.
+        assert not await worker.execute(envelope)
+        obs = observation(run, scan=scan, work='pending' if scan == 'SCANNING' else 'settled', now=instant)
+        return AdapterOutcome(obs['outcome'], observation=obs)
+
+    adapter = SimpleNamespace(observe=AsyncMock(side_effect=observe), submit=AsyncMock(), collect=AsyncMock())
+    worker = ExecutionService(db, None, None, AsyncMock(), AsyncMock(return_value=SimpleNamespace()),
+        security_continuum_adapter=adapter, clock=lambda: instant, service_id='security')
+    assert await worker.execute(envelope)
+    assert not await worker.execute(envelope)
+    run = await current(db)
+    assert run.state == ('running' if scan == 'SCANNING' else 'collecting')
+    assert run.provider_state == ('running' if scan == 'SCANNING' else 'completed')
+    assert run.native_job_ref == NATIVE
+    assert run.monitoring['last_successful_poll_at'] == instant.isoformat()
+    assert run.monitoring['latest_observation']['native_status'] == scan
+    assert run.monitoring[FIELD]['state'] == 'verified'
+    async with db() as session:
+        original = await session.get(Work, ('tenant', 'work'))
+        assert original.completed_at is not None and original.fence == 1
+        assert await session.scalar(select(func.count()).select_from(Work)) == 2
+        assert await session.scalar(select(func.count()).select_from(WorkerAttempt)) == 0
+    assert (await owed(db))[1].kind == ('poll' if scan == 'SCANNING' else 'collect')
+    adapter.observe.assert_awaited_once()
+    adapter.submit.assert_not_awaited()
+    adapter.collect.assert_not_awaited()
+    worker.authorize.assert_awaited_once()
+    worker.publish.assert_awaited_once()
+    await no_result(db)
+
+
+@pytest.mark.parametrize('lost', ['expired', 'replacement', 'run_revision', 'owner'])
+async def test_long_poll_cannot_commit_after_losing_current_authority(db, lost):
+    instant = NOW
+
+    async def observe(run, native, claim, provider):
+        nonlocal instant
+        instant += timedelta(seconds=120)
+        assert await claim_work(db, claim.work_id, claim.generation, now=instant, service_id='security') is None
+        if lost in {'run_revision', 'owner'}:
+            async with db() as session:
+                if lost == 'run_revision':
+                    (await session.get(Run, ('tenant', 'run'))).revision += 1
+                else:
+                    (await session.get(Work, ('tenant', 'work'))).lease_owner = 'another-owner'
+                await session.commit()
+        else:
+            instant = NOW + timedelta(seconds=961)
+            if lost == 'replacement':
+                replacement = await claim_work(db, claim.work_id, claim.generation, now=instant, service_id='security')
+                assert replacement is not None and replacement.fence > claim.fence
+        assert not await renew_work_lease(db, claim, now=instant, lease_seconds=960)
+        obs = observation(run, now=instant)
+        return AdapterOutcome('completed', observation=obs)
+
+    adapter = SimpleNamespace(observe=AsyncMock(side_effect=observe))
+    worker = ExecutionService(db, None, None, AsyncMock(), AsyncMock(return_value=SimpleNamespace()),
+        security_continuum_adapter=adapter, clock=lambda: instant, service_id='security')
+    assert not await worker.execute((await owed(db))[0])
+    run = await current(db)
+    assert run.state == 'running' and run.provider_state == 'running' and run.native_job_ref == NATIVE
+    assert FIELD not in (run.monitoring or {})
+    assert 'last_successful_poll_at' not in (run.monitoring or {})
+    assert (await owed(db))[1].completed_at is None
+    async with db() as session:
+        assert await session.scalar(select(func.count()).select_from(Work)) == 1
+        assert await session.scalar(select(func.count()).select_from(WorkerAttempt)) == 0
+    await no_result(db)
+    worker.publish.assert_not_awaited()
+
+
+async def test_long_poll_rejects_another_native_scan(db):
+    instant = NOW
+
+    async def observe(run, native, claim, provider):
+        nonlocal instant
+        instant += timedelta(seconds=120)
+        obs = observation(run, now=instant)
+        obs['native_job_ref'] = {**NATIVE, 'record_id': 'another-scan'}
+        return AdapterOutcome('completed', observation=obs)
+
+    adapter = SimpleNamespace(observe=AsyncMock(side_effect=observe))
+    worker = ExecutionService(db, None, None, AsyncMock(), AsyncMock(return_value=SimpleNamespace()),
+        security_continuum_adapter=adapter, clock=lambda: instant, service_id='security')
+    with pytest.raises(ValueError, match='provider status does not match pinned job'):
+        await worker.execute((await owed(db))[0])
+    run = await current(db)
+    assert run.state == 'running' and run.native_job_ref == NATIVE
+    assert FIELD not in (run.monitoring or {})
+    assert (await owed(db))[1].completed_at is None
+    await no_result(db)
+    worker.publish.assert_not_awaited()
 
 
 async def test_long_installed_collection_keeps_lease_and_registers_result_once(db):
