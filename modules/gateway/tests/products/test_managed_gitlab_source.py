@@ -181,6 +181,46 @@ async def test_managed_home_is_available_without_vault_setup(managed_source_setu
     assert "ephemeral-fixture-token" not in listed.text and "fixture-refresh" not in listed.text
 
 
+@pytest.mark.parametrize("connector_mode", ["absent", "disabled", "tenant_disabled"])
+async def test_native_profile_works_without_devlake_admission(
+    managed_source_setup, test_client, db_session, source_member, monkeypatch, connector_mode
+):
+    source = managed_source_setup
+    admission = await db_session.get(ConnectorModuleAdmission, source_member.org_id)
+    if connector_mode == "absent":
+        monkeypatch.delenv("FEATURE_DEVLAKE_CONNECTORS_ENABLED", raising=False)
+        await db_session.delete(admission)
+    else:
+        monkeypatch.setenv("FEATURE_DEVLAKE_CONNECTORS_ENABLED", "true" if connector_mode == "tenant_disabled" else "false")
+        admission.enabled = False
+    await db_session.commit()
+
+    listed = await test_client.get(source["root"] + "/sources", params={"connection_kind": "managed_gitlab", "connection_id": source["product"].id})
+    assert listed.status_code == 200, listed.text
+    assert listed.json()["items"][0]["resources"][0]["native_id"] == "5"
+    created = await test_client.post(source["root"] + "/bindings", json=source["selection"], headers=mutation(1, "native_without_devlake_bind"))
+    assert created.status_code == 201, created.text
+    binding_id = created.json()["id"]
+    verified = await test_client.post(source["root"] + f"/bindings/{binding_id}/verify", headers=mutation(2, "native_without_devlake_verify"))
+    assert verified.status_code == 202 and verified.json()["status"] == "succeeded", verified.text
+    bindings = (await test_client.get(source["root"] + "/bindings")).json()["items"]
+    assert bindings[0]["status"] == "healthy"
+    assert await db_session.scalar(select(func.count()).select_from(UserCredential)) == 0
+
+    # The optional enrichment path must remain off, without an extra provider read.
+    session = await test_client.post(source["root"] + "/onboarding-sessions", json={}, headers=mutation(2, "native_without_devlake_session"))
+    assert session.status_code == 201, session.text
+    before = (source["state"]["exchanges"], list(source["state"]["reads"]))
+    discovery = await test_client.post(
+        source["root"] + f"/onboarding-sessions/{session.json()['id']}/discoveries",
+        json={"binding_ids": [binding_id], "adapter": "devlake"},
+        headers=mutation(2, "disabled_devlake_discovery"),
+    )
+    assert discovery.status_code == 503 and discovery.json()["detail"]["code"] == "feature_disabled", discovery.text
+    assert (source["state"]["exchanges"], source["state"]["reads"]) == before
+    assert source["state"]["exchanges"] == source["state"]["revocations"]
+
+
 async def test_managed_selection_verifies_and_retries_without_duplicate(managed_gitlab_source, test_client, db_session):
     source = managed_gitlab_source
     duplicate = await test_client.post(source["root"] + "/bindings", json=source["selection"], headers=mutation(2, "managed_gitlab_retry_1234"))
@@ -219,7 +259,7 @@ async def test_managed_home_revocation_denies_reads(managed_gitlab_source, test_
         relation = await db_session.scalar(select(ProductProjectBinding).where(ProductProjectBinding.product_id == source["product"].id))
         relation.valid_to = utcnow()
     elif change == "flag":
-        monkeypatch.setenv("FEATURE_DEVLAKE_CONNECTORS_ENABLED", "false")
+        monkeypatch.setenv("FEATURE_GITLAB_ENABLED", "false")
     await db_session.commit()
     actor = source_member.model_copy(update={"org_id": "foreign-tenant"}) if change == "tenant" else source_member
     binding = await db_session.get(ProductSourceBinding, (source_member.org_id, source["binding_id"]))

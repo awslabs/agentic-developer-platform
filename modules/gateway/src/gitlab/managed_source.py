@@ -49,9 +49,9 @@ class ManagedGitlabConnection:
 
 
 async def resolve(db, actor, product_id, *, project_id=None):
-    from src.product_onboarding.discovery import connector_enabled
-
-    if actor.account_type != "human" or not homes.enabled() or not await connector_enabled(db, actor.org_id):
+    # Native repository selection uses GitLab's own OAuth and Product authority.
+    # Optional DevLake enrichment keeps its separate admission checks at dispatch.
+    if actor.account_type != "human" or not homes.enabled():
         return None
     try:
         product, member = await homes.scoped_product(db, actor, product_id)
