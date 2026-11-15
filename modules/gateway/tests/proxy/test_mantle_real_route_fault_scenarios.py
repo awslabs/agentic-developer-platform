@@ -222,9 +222,7 @@ def test_f03_authenticated_sigkill_keeps_sql_hold_and_journal_evidence(metering_
 
 
 @pytest.mark.parametrize("admission_delay_seconds", [0, 5.1])
-async def test_f04_cross_org_person_barrier_does_not_block_disjoint_person(
-    metering_db, journal, context, monkeypatch, admission_delay_seconds
-):
+async def test_f04_cross_org_person_barrier_does_not_block_disjoint_person(metering_db, journal, context, monkeypatch, admission_delay_seconds):
     """Test identity barriers after admission, independently of runner I/O latency."""
     await seed_person(metering_db, users=[("root-a", "tenant-1", "123"), ("root-b", "tenant-2", "125")])
     activate_person_scopes(
