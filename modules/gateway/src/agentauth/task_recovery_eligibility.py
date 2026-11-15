@@ -187,6 +187,7 @@ def _read(repository, task_id, tenant, principal, validation_table):
         )
     model_rows = []
     unresolved_reads = []
+    unresolved_validations = []
     for row in operations:
         key = row["arrived_at"]
         if key.startswith("PUBLICATION#"):
@@ -201,6 +202,8 @@ def _read(repository, task_id, tenant, principal, validation_table):
         if row.get("operation_status") != "confirmed" and not rejected_no_send:
             if key.startswith("TOOL#") and row.get("tool") == "task_board.read":
                 unresolved_reads.append(row)
+            elif key.startswith("TOOL#") and row.get("tool") == "validation.run":
+                unresolved_validations.append(row)
             else:
                 return blocked("task_operation_outcome_unconfirmed", "A model or tool operation still has an unconfirmed outcome.")
         if key.startswith("MODEL#"):
@@ -227,6 +230,13 @@ def _read(repository, task_id, tenant, principal, validation_table):
             return blocked("task_validation_stop_unconfirmed", "A validation job is still running, unknown, or belongs to another attempt.")
         if job.get("request_digest") != payload_digest({"identity": identity, "request": job.get("request")}):
             return blocked("task_validation_inventory_unconfirmed", "The validation job binding does not match its receipt.")
+    if unresolved_validations:
+        from src.agentauth.task_validation_recovery import cancelled_validation_tool
+
+        try:
+            cancelled_validation_tool(task=task, grant=grant, operations=operations, tools=unresolved_validations, jobs=jobs)
+        except (KeyError, ValueError, TypeError, AttributeError, OverflowError):
+            return blocked("task_operation_outcome_unconfirmed", "The pending validation tool lacks exact native cancelled-job evidence.")
     if unresolved_reads:
         from src.agentauth.task_board_read_recovery import has_read_closure
 
