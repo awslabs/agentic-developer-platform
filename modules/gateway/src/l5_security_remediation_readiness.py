@@ -13,6 +13,7 @@ from hashlib import sha256
 from fastapi import HTTPException
 from l5_services.api.bindings import _intent_hash
 from l5_services.api.configuration import view
+from l5_services.continuum_authority import control_key
 from l5_services.models.setup import SetupIntent
 from l5_services.security_registration import current_continuum, current_registration
 from sqlalchemy import select
@@ -213,6 +214,9 @@ async def ensure_ready(backend, product_id, project_id, plan, journal):
 
     configuration, version, binding, workflow = await selected(backend, product_id, project_id, plan, journal)
     pin = workflow.get("readiness_input")
+    renewal = workflow.get("authorization_epoch")
+    if renewal and workflow.get("renewal_retirement") is None:
+        raise conflict("remediation_authorization_retirement_pending")
     if pin is not None:
         validate_pin(pin, configuration, version, binding)
         operation = await retained(backend, product_id, project_id, pin, journal)
@@ -220,7 +224,7 @@ async def ensure_ready(backend, product_id, project_id, plan, journal):
             return await outcome(backend, product_id, project_id, plan, journal, pin, operation)
         if binding.generation != pin["binding_generation"]:
             raise conflict("remediation_readiness_operation_changed")
-    elif current_registration(binding) is not None and current_continuum(binding, version.settings) is not None:
+    elif not renewal and current_registration(binding) is not None and current_continuum(binding, version.settings) is not None:
         return True
     if binding.state != "ready":
         raise conflict("remediation_readiness_binding_busy")
@@ -229,6 +233,17 @@ async def ensure_ready(backend, product_id, project_id, plan, journal):
         # expired while a previous admission was being reviewed or retried.
         raise conflict("remediation_readiness_authority_conflict")
     if pin is None:
+        if renewal:
+            approved = renewal["request"]["scope"]["readiness_check"]
+            if approved != {
+                "request": check_request(binding, version),
+                "binding_revision": binding.revision,
+                "binding_generation": binding.generation,
+                "next_generation": binding.generation + 1,
+                "identity": identity(binding),
+                "scope": binding.scope,
+            }:
+                raise conflict("remediation_authorization_scope_changed")
         pin = await journal.once(
             "readiness_input",
             {
@@ -242,7 +257,7 @@ async def ensure_ready(backend, product_id, project_id, plan, journal):
                 "next_generation": binding.generation + 1,
                 "identity": deepcopy(identity(binding)),
                 "if_match": f'"{binding.revision}"',
-                "idempotency_key": key(plan, "readiness-check"),
+                "idempotency_key": control_key(plan, "readiness-check", workflow),
                 "request": check_request(binding, version),
             },
         )
@@ -264,6 +279,8 @@ async def ensure_ready(backend, product_id, project_id, plan, journal):
                 **({continuum.CONSENT: verification} if verification is not None else {}),
             )
             scope = preview["scope"]
+            if renewal and preview != renewal["request"]["scope"]["replacement_grant"]:
+                raise conflict("remediation_authorization_scope_changed")
             if (
                 scope["binding_generation"] != pin["next_generation"]
                 or scope["configuration_hash"] != pin["configuration_hash"]
@@ -277,6 +294,8 @@ async def ensure_ready(backend, product_id, project_id, plan, journal):
             expires = datetime.now(UTC) + timedelta(seconds=lifetime)
             if deadline() is not None:
                 expires = min(expires, deadline())
+            if renewal:
+                expires = datetime.fromisoformat(renewal["request"]["expires_at"])
             request = await journal.once(
                 "readiness_delegation_input",
                 {
@@ -299,7 +318,7 @@ async def ensure_ready(backend, product_id, project_id, plan, journal):
                 project_id,
                 "security",
                 GrantRequest.model_validate({name: value for name, value in request.items() if name != "if_match"}),
-                key(plan, "readiness-delegation"),
+                control_key(plan, "readiness-delegation", workflow),
                 request["if_match"],
             )
         except HTTPException as error:

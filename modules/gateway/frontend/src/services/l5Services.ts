@@ -792,11 +792,29 @@ export interface SecurityPublicationRefRecovery {
   task_resumed: false;
   validation_reexecuted: false;
 }
+export interface SecurityPublicationAmendment {
+  schema: 'remediation-publication-amendment/v1';
+  operation_id: string;
+  state: 'prepared' | 'running' | 'unknown' | 'confirmed' | 'blocked';
+  source_head_revision: string;
+  head_revision?: string;
+  plan_sha256: string;
+  upstream_commit: string;
+  paths: string[];
+  correction_sha256: string;
+  reason_code: string | null;
+  validation_inherited: true;
+  validation_reexecuted: false;
+  scan_revision?: string;
+}
 export interface SecurityRemediationReceipt {
   publication_phase?: SecurityPublicationPhase;
   publication_recovery_available?: boolean;
   publication_ref_recovery_available?: boolean;
   publication_ref_recovery?: SecurityPublicationRefRecovery;
+  publication_amendment?: SecurityPublicationAmendment;
+  amended_publication?: { provider: 'github'; url: string; number: number; branch: string; head_revision: string;
+    source_head_revision: string; amendment_operation_id: string; equivalence_receipt_sha256: string; validation_status: 'inherited' };
   continuation?: SecurityRemediationContinuation;
   attempt_id?: string | null;
   attempt_number?: number;

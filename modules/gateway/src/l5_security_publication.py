@@ -94,7 +94,7 @@ async def retained_plan(actor, run, task_id, *, audit_snapshot=None):
     return await run_in_threadpool(read)
 
 
-async def authorize(backend, run, task_id, request, frozen, *, read_only=False):
+async def authorize(backend, run, task_id, request, frozen, *, read_only=False, lock_sources=True):
     from src.admin.membership_revocation import require_not_revoked_context
     from src.agentauth.task_repository_policy import require_current_repository
     from src.agentauth.task_service_policy import TaskServicePolicyStore
@@ -114,7 +114,7 @@ async def authorize(backend, run, task_id, request, frozen, *, read_only=False):
             raise refused("remediation_publication_disabled")
     # This is the existing strict reader, not the recovered observation wrapper.
     # It binds current Product/source rights and all original Task inputs.
-    observed = await task_observation(backend.actor, run, task_id, request, db=backend.db)
+    observed = await task_observation(backend.actor, run, task_id, request, db=backend.db, lock_sources=lock_sources)
     if observed.get("state") != "failed" or observed.get("validated_commit"):
         raise refused("remediation_publication_task_changed")
     policy = await run_in_threadpool(TaskServicePolicyStore().get, tenant_id=run.tenant_id, canonical_principal_id="human:" + backend.actor.user_id)
@@ -128,7 +128,10 @@ async def authorize(backend, run, task_id, request, frozen, *, read_only=False):
     require_current_repository(frozen, policy)
 
 
-async def decorate(backend, run, receipt):
+async def decorate(backend, run, receipt, *, lock_sources=True):
+    from src.l5_security_publication_amendment import decorate as amendment_view
+
+    receipt = await amendment_view(backend, run, receipt, lock_sources=lock_sources)
     task_id = receipt.get("task_id")
     if not task_id:
         return receipt
@@ -136,7 +139,7 @@ async def decorate(backend, run, receipt):
     if job is not None:
         from src.l5_security_publication_ref_recovery import decorate as recovery_view
 
-        return await recovery_view(backend, run, {**receipt, "publication_phase": status(job)}, job)
+        return await recovery_view(backend, run, {**receipt, "publication_phase": status(job)}, job, lock_sources=lock_sources)
     if (receipt.get("task_observation") or {}).get("state") != "failed" or has_effect_intent(receipt):
         return receipt
     try:
@@ -326,12 +329,12 @@ async def advance(backend, continuation, run, receipt):
     return "waiting", "waiting_validation", None
 
 
-async def observation(actor, run, task_id, request, *, db, with_repository=False):
+async def observation(actor, run, task_id, request, *, db, with_repository=False, lock_sources=True):
     """Original Task evidence first, then a distinct service-verified phase proof."""
     from src.l5_integration import GatewayConfigurationBackend
     from src.l5_security_remediation import task_observation
 
-    original, frozen = await task_observation(actor, run, task_id, request, db=db, with_repository=True)
+    original, frozen = await task_observation(actor, run, task_id, request, db=db, with_repository=True, lock_sources=lock_sources)
     if original.get("state") != "failed":
         return (original, frozen) if with_repository else original
     job = await read_job(db, actor, run, task_id, request)
@@ -350,9 +353,21 @@ async def observation(actor, run, task_id, request, *, db, with_repository=False
         raise refused("remediation_publication_evidence_changed")
 
     async def reauthorize():
-        await authorize(backend, run, task_id, request, plan["frozen"], read_only=True)
+        await authorize(backend, run, task_id, request, plan["frozen"], read_only=True, lock_sources=lock_sources)
 
-    proof = await core.observe(db=db, tenant=run.tenant_id, operation_id=job.id, plan=plan, receipt=completion, reauthorize=reauthorize)
+    from src.l5_security_publication_amendment import observe as amendment_observation
+
+    proof = await amendment_observation(
+        backend,
+        run,
+        task_id,
+        request,
+        completion,
+        plan,
+        lock_sources=lock_sources,
+    )
+    if proof is None:
+        proof = await core.observe(db=db, tenant=run.tenant_id, operation_id=job.id, plan=plan, receipt=completion, reauthorize=reauthorize)
     observed = {**original, **proof["observed"]}
     return (observed, proof["frozen"]) if with_repository else observed
 

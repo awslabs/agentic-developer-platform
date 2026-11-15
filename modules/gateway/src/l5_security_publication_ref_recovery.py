@@ -119,7 +119,7 @@ def status(job):
     }
 
 
-async def decorate(backend, run, receipt, source):
+async def decorate(backend, run, receipt, source, *, lock_sources=True):
     from src import l5_security_publication as phase
 
     job = await read_job(backend.db, source)
@@ -132,7 +132,9 @@ async def decorate(backend, run, receipt, source):
         try:
             await stopped_controller(backend.db, source, (receipt.get("continuation") or {}).get("operation_id"))
             plan = source.request["plan"]
-            await phase.authorize(backend, run, receipt["task_id"], receipt["task_request"], plan["frozen"], read_only=True)
+            await phase.authorize(
+                backend, run, receipt["task_id"], receipt["task_request"], plan["frozen"], read_only=True, lock_sources=lock_sources
+            )
             available = await phase.retained_plan(backend.actor, run, receipt["task_id"], audit_snapshot=plan["audit_snapshot"]) == plan
         except Exception:
             available = False

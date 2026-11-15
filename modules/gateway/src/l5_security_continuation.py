@@ -60,7 +60,16 @@ def status(job):
 
 
 async def enqueue(
-    backend, run, result_id, artifact_id, receipt, *, attempt_id=None, publication_operation_id=None, publication_ref_recovery_operation_id=None
+    backend,
+    run,
+    result_id,
+    artifact_id,
+    receipt,
+    *,
+    attempt_id=None,
+    publication_operation_id=None,
+    publication_ref_recovery_operation_id=None,
+    publication_amendment_operation_id=None,
 ):
     """Runs under the exact repair row lock, in the Task handoff transaction."""
     from src.auth.l5_owner_delegation import _owner
@@ -73,6 +82,11 @@ async def enqueue(
     if publication_ref_recovery_operation_id is not None and (
         publication_operation_id is None
         or (receipt.get("publication_ref_recovery") or {}).get("operation_id") != publication_ref_recovery_operation_id
+    ):
+        raise refused()
+    if publication_amendment_operation_id is not None and (
+        (receipt.get("publication_amendment") or {}).get("operation_id") != publication_amendment_operation_id
+        or (receipt.get("publication_amendment") or {}).get("state") != "confirmed"
     ):
         raise refused()
     actor = backend.actor
@@ -115,6 +129,9 @@ async def enqueue(
     if publication_ref_recovery_operation_id is not None:
         request["publication_ref_recovery_operation_id"] = publication_ref_recovery_operation_id
         key.append(publication_ref_recovery_operation_id)
+    if publication_amendment_operation_id is not None:
+        request["publication_amendment_operation_id"] = publication_amendment_operation_id
+        key.append(publication_amendment_operation_id)
     key_hash = digest(key)
     identifier = str(uuid5(NAMESPACE_URL, OPERATION + ":" + key_hash))
     job = await backend.db.get(ProductOperation, (run.tenant_id, identifier), with_for_update=True, populate_existing=True)
@@ -149,12 +166,12 @@ async def enqueue(
     return status(job)
 
 
-async def decorate(backend, run, result_id, artifact_id, receipt, *, attempt_id=None):
+async def decorate(backend, run, result_id, artifact_id, receipt, *, attempt_id=None, lock_sources=True):
     pointer = receipt.get("continuation")
     if pointer is None:
         from src.l5_security_publication import decorate as phase_status
 
-        return await phase_status(backend, run, receipt)
+        return await phase_status(backend, run, receipt, lock_sources=lock_sources)
     if not isinstance(pointer, dict) or pointer.get("schema") != SCHEMA or pointer.get("mode") != "server":
         raise refused()
     job = await backend.db.get(ProductOperation, (run.tenant_id, pointer.get("operation_id")), populate_existing=True)
@@ -184,9 +201,13 @@ async def decorate(backend, run, result_id, artifact_id, receipt, *, attempt_id=
         raise refused()
     if job.request.get("publication_ref_recovery_operation_id") != (receipt.get("publication_ref_recovery") or {}).get("operation_id"):
         raise refused()
+    if job.request.get("publication_amendment_operation_id") and job.request["publication_amendment_operation_id"] != (
+        receipt.get("publication_amendment") or {}
+    ).get("operation_id"):
+        raise refused()
     from src.l5_security_publication import decorate as phase_status
 
-    return await phase_status(backend, run, {**receipt, "continuation": status(job)})
+    return await phase_status(backend, run, {**receipt, "continuation": status(job)}, lock_sources=lock_sources)
 
 
 def available(now):
@@ -323,6 +344,14 @@ async def advance(backend, job):
     selector = {"attempt_id": request.get("attempt_id")}
     await fence(backend.db, read_only=True)
     saved = deepcopy((await _row(backend, request)).receipt)
+    amendment = saved.get("publication_amendment")
+    if amendment and amendment.get("state") != "confirmed" and not (saved.get("merge_workflow") or {}).get("attempted"):
+        # A claimed append may already have moved the PR to D. Do not inspect
+        # H's provider head until that append is reconciled. Existing H scans
+        # keep their identity and active controller; no replacement is admitted.
+        if saved.get("auto_rescan") is True and saved.get("state") != "verified_in_revision":
+            return "waiting", "waiting_scan", "remediation_amendment_pending"
+        return "blocked", "waiting_merge", "remediation_amendment_pending"
     if request.get("publication_operation_id"):
         from l5_services.security_remediation import selection
 
@@ -391,6 +420,11 @@ async def advance(backend, job):
             return "waiting", "waiting_scan", None
         if receipt.get("delivery_mode") != "auto_merge":
             return "complete", "complete", None
+        amendment = receipt.get("publication_amendment")
+        if amendment and amendment.get("state") != "confirmed":
+            # Finish the retained H scan first. A prepared or uncertain append
+            # pauses only pre-effect merge and confirmation creates a D job.
+            return "blocked", "waiting_merge", "remediation_amendment_pending"
         await fence(backend.db)
         receipt = await merge(backend, *args, **selector)
     merged = receipt.get("merge") or {}

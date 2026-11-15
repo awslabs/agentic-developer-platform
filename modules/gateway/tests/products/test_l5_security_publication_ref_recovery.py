@@ -51,6 +51,18 @@ async def assert_immutable(h):
         assert recovery.snapshot(controller) == h.controller_snapshot
 
 
+@pytest.mark.parametrize("lock_sources", [True, False])
+async def test_ref_recovery_eligibility_preserves_observer_lock_mode(refused_publication, lock_sources):
+    h = refused_publication
+    row, _ = await h.read()
+    async with h.sessions() as db:
+        result = await flow.decorate(h.Backend(db), h.original, "result", "patch", row.receipt, lock_sources=lock_sources)
+    assert result["publication_ref_recovery_available"] is True
+    assert h.authorize.await_args.kwargs == {"read_only": True, "lock_sources": lock_sources}
+    h.recover.assert_not_awaited()
+    await assert_immutable(h)
+
+
 async def test_concurrent_owner_admission_is_additive_and_deterministic(refused_publication):
     h = refused_publication
     first, second = await asyncio.gather(h.start(), h.start())

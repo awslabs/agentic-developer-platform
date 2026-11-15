@@ -133,7 +133,7 @@ class BindingInput(BaseModel):
         return self
 
 
-async def connection_access(db: AsyncSession, actor: TokenContext, binding: ProductSourceBinding, *, lock=False):
+async def connection_access(db: AsyncSession, actor: TokenContext, binding: ProductSourceBinding, *, lock=False, refresh=False):
     if actor.account_type != "human":
         return None
     if getattr(binding, "managed_gitlab_product_id", None):
@@ -156,7 +156,7 @@ async def connection_access(db: AsyncSession, actor: TokenContext, binding: Prod
     if actor is None:
         return None
     if binding.installation_id is not None:
-        mapping = await db.get(ChannelTenantMap, binding.installation_id, with_for_update=lock, populate_existing=lock)
+        mapping = await db.get(ChannelTenantMap, binding.installation_id, with_for_update=lock, populate_existing=lock or refresh)
         if (
             mapping is None
             or mapping.org_id != actor.org_id
@@ -180,7 +180,9 @@ async def connection_access(db: AsyncSession, actor: TokenContext, binding: Prod
         or_(*visible),
     )
     if lock:
-        query = query.with_for_update().execution_options(populate_existing=True)
+        query = query.with_for_update()
+    if lock or refresh:
+        query = query.execution_options(populate_existing=True)
     credential = await db.scalar(query)
     if credential is None or (credential.provider or credential.service) != binding.provider:
         return None

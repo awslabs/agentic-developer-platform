@@ -588,7 +588,7 @@ async def authorize(backend, product_id, project_id, service_id, body, key, etag
     return _view(grant)
 
 
-async def revoke_grant(backend, product_id, project_id, service_id, delegation_id, if_match):
+async def revoke_grant(backend, product_id, project_id, service_id, delegation_id, if_match, *, continuum_authorization=None):
     # Revocation deliberately remains possible after source/connection expiry,
     # configuration disablement, or archive. It only removes authority.
     await _owner(backend, product_id, project_id, service_id, active=False)
@@ -618,7 +618,10 @@ async def revoke_grant(backend, product_id, project_id, service_id, delegation_i
             raise _error(412, "stale_revision", "Delegation changed. Read delegations again.")
         backend.db.add(
             AuditLog(
-                org_id=backend.actor.org_id, actor_id=backend.actor.user_id, event_type="l5_service_revoked", details={"delegation_id": grant.id}
+                org_id=backend.actor.org_id,
+                actor_id=backend.actor.user_id,
+                event_type="l5_service_revoked",
+                details={"delegation_id": grant.id, **({"continuum_authorization": continuum_authorization} if continuum_authorization else {})},
             )
         )
         await backend.db.commit()

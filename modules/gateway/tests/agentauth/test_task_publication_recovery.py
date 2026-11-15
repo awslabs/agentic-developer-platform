@@ -470,7 +470,8 @@ async def test_closed_validation_partition_must_have_no_unaccounted_rows(recover
 
 
 @pytest.mark.asyncio
-async def test_product_recovery_wires_a_fresh_observer_on_each_eligibility_read(recovery, monkeypatch):
+@pytest.mark.parametrize("lock_sources", [True, False])
+async def test_product_recovery_wires_a_fresh_observer_on_each_eligibility_read(recovery, monkeypatch, lock_sources):
     from src import l5_security_remediation as product
     from src.agentauth import task_recovery_eligibility as eligibility
 
@@ -488,15 +489,17 @@ async def test_product_recovery_wires_a_fresh_observer_on_each_eligibility_read(
 
     monkeypatch.setattr(eligibility, "inspect_recovery", inspect)
     for _ in range(2):
-        assert await product.recovery_eligibility(actor, run, TASK, request, db=db) == {"current": True}
+        assert await product.recovery_eligibility(actor, run, TASK, request, db=db, lock_sources=lock_sources) == {"current": True}
     assert fresh.await_count == task_read.await_count == 2
     assert fresh.call_args.args == (actor, run, TASK, request, basis)
-    assert fresh.call_args.kwargs == {"db": db}
+    assert fresh.call_args.kwargs == {"db": db, "lock_sources": lock_sources}
+    assert task_read.call_args.kwargs == {"db": db, "lock_sources": lock_sources}
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("fault", [None, "revoked_owner", "changed_policy", "inactive_policy", "wrong_identity"])
-async def test_product_provider_observer_rechecks_current_owner_and_policy(recovery, monkeypatch, fault):
+@pytest.mark.parametrize("lock_sources", [True, False])
+async def test_product_provider_observer_rechecks_current_owner_and_policy(recovery, monkeypatch, fault, lock_sources):
     from fastapi import HTTPException
 
     from src import l5_security_remediation as product
@@ -532,10 +535,12 @@ async def test_product_provider_observer_rechecks_current_owner_and_policy(recov
     args = (actor, object(), TASK, {"persona": "developer"}, basis)
     if fault:
         with pytest.raises((ValueError, HTTPException)):
-            await product.stopped_publication_visibility(*args, db=object())
+            await product.stopped_publication_visibility(*args, db=object(), lock_sources=lock_sources)
     else:
-        assert (await product.stopped_publication_visibility(*args, db=object()))["branch_http_status"] == 404
+        assert (await product.stopped_publication_visibility(*args, db=object(), lock_sources=lock_sources))["branch_http_status"] == 404
         assert owner.await_count == observation.await_count == 2
+    for call in observation.await_args_list:
+        assert call.kwargs["lock_sources"] is lock_sources
 
 
 @pytest.mark.asyncio

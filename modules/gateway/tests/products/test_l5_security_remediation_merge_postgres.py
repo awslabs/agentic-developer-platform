@@ -54,6 +54,7 @@ async def test_twelve_concurrent_requests_claim_only_one_merge_and_cannot_erase_
         nonlocal ready
         async with sessions() as db:
             journal = Journal(SimpleNamespace(db=db, actor=SimpleNamespace(user_id="owner")), run, "result", "patch")
+            journal.expected_plan = deepcopy(PLAN)
             ready += 1
             if ready == 12:
                 release.set()
@@ -68,6 +69,7 @@ async def test_twelve_concurrent_requests_claim_only_one_merge_and_cannot_erase_
         assert claimed.count(True) == 1
         async with sessions() as db:
             journal = Journal(SimpleNamespace(db=db, actor=SimpleNamespace(user_id="owner")), run, "result", "patch")
+            journal.expected_plan = deepcopy(PLAN)
             result = await journal.record({"state": "waiting", "head_revision": "b" * 40, "reason_codes": []})
             assert result["merge"]["state"] == "outcome_unknown" and result["merge"]["method"] == "squash"
             assert "merge_workflow" not in result

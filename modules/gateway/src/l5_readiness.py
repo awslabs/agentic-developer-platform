@@ -55,7 +55,16 @@ async def current_profile_revision(db, configuration, version, profile):
     ).all()
     if configuration.handoff_state != "linked" or len(rows) != current_revision - int(saved_revision):
         return False
-    for expected_revision, (operation, change) in enumerate(rows, start=int(saved_revision) + 1):
+    if await _linked_profile_changes(db, configuration, rows, int(saved_revision)):
+        return True
+    from src.l5_profile_continuity import unchanged_profile_inputs
+
+    return await unchanged_profile_inputs(db, configuration, version, profile, rows, _linked_profile_changes)
+
+
+async def _linked_profile_changes(db, configuration, rows, saved_revision):
+    """The existing exact L5 handoff proof, also used for mixed history."""
+    for expected_revision, (operation, change) in enumerate(rows, start=saved_revision + 1):
         request = operation.request or {}
         linked_ref = request.get("configuration_ref") or {}
         linked_revision = linked_ref.get("record_revision")

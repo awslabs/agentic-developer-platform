@@ -360,7 +360,8 @@ async def test_unvalidated_or_remaining_findings_never_close(store):
     'scoped_valid','scoped_source','scoped_tree','scoped_paths','mapped_valid','mapped_request','mapped_provider_paths',
     'live_closed','live_head','live_unavailable','live_revoked','live_receipt',
     'board_valid','board_digest','board_type','board_oversized','board_missing','board_owner'])
-async def test_task_completion_uses_independent_receipt(monkeypatch, store, changed):
+@pytest.mark.parametrize('lock_sources', [True, False])
+async def test_task_completion_uses_independent_receipt(monkeypatch, store, changed, lock_sources):
     from src import l5_security_remediation as bridge
     from src.tasks.records import payload_digest
     from src.agentauth.task_completion_service import required_acceptance
@@ -369,7 +370,8 @@ async def test_task_completion_uses_independent_receipt(monkeypatch, store, chan
     request = (await prepared(store))['task_request']
     expected_repository = {'provider':'github','repository':'tenant/repo','repository_id':'repo','connection_id':'installation:123'}
     authorization_calls = []
-    async def source_repository(*_):
+    async def source_repository(*_, lock=True):
+        assert lock is lock_sources
         authorization_calls.append(True)
         if changed == 'live_revoked' and len(authorization_calls) > 1:
             raise HTTPException(403, detail={'code':'not_authorized'})
@@ -473,12 +475,12 @@ async def test_task_completion_uses_independent_receipt(monkeypatch, store, chan
     actor = SimpleNamespace(account_type='human',user_id='owner',org_id='tenant')
     if changed and changed not in {"artifact_valid", "scoped_valid", "mapped_valid", "board_valid"}:
         with pytest.raises(HTTPException) as error:
-            await bridge.task_observation(actor,store.runs['original'],TASK,request,db=object())
+            await bridge.task_observation(actor,store.runs['original'],TASK,request,db=object(),lock_sources=lock_sources)
         if changed.startswith('live_'):
             assert len(provider_calls) == 1
             assert error.value.status_code == (503 if changed == 'live_unavailable' else 403 if changed == 'live_revoked' else 409)
     else:
-        observed = await bridge.task_observation(actor,store.runs['original'],TASK,request,db=object())
+        observed = await bridge.task_observation(actor,store.runs['original'],TASK,request,db=object(),lock_sources=lock_sources)
         assert observed['validated_commit'] == COMMIT and observed['completion_receipt'] == row['receipt_id']
         assert observed['validated_local_commit'] == 'd'*40
         assert observed['source_revision'] == 'a'*40
@@ -522,7 +524,7 @@ async def test_public_prepare_and_verify_routes(store):
     from fastapi import FastAPI
     from httpx import ASGITransport, AsyncClient
     from l5_services.api.results import create_results_router
-    async def result_store(*_): return store
+    async def result_store(*_, **__): return store
     app = FastAPI()
     app.include_router(create_results_router(lambda:SimpleNamespace(result_store=result_store)),prefix='/v1/products/{product_id}/projects/{project_id}/services/{service_id}')
     path = '/v1/products/product/projects/project/services/security/results/original/continuum-patches/patch'
@@ -919,7 +921,7 @@ async def test_public_workflow_routes_keep_reads_inert_and_server_rescan_keys_sc
                 'review_constraints':[], 'validation_checks':[{'name':'security'}],
                 'repository':{'provider':'github','repository_id':'123','repository':'example/repository'}}
     store.security_remediation_defaults = AsyncMock(return_value=defaults)
-    async def result_store(*_): return store
+    async def result_store(*_, **__): return store
     start = AsyncMock(return_value={'state':'rescan_pending','candidate_run_id':'candidate','fixed':False})
     app = FastAPI()
     app.include_router(create_results_router(lambda:SimpleNamespace(result_store=result_store, security_remediation_rescan=start)),
@@ -995,7 +997,7 @@ async def test_gateway_defaults_resolve_existing_product_repository_policy(store
     if change == 'wrong_revision': policy['repositories']['application']['source_revision'] = 'c' * 40
     if change == 'wrong_owner': actor.user_id = 'foreign'
     if change == 'no_scope': policy['task_scopes'] = ['read']
-    async def repository(*_): return expected
+    async def repository(*_, **__): return expected
     class Policy:
         def get(self, **kwargs):
             assert kwargs == {'tenant_id': 'tenant', 'canonical_principal_id': 'human:owner'}

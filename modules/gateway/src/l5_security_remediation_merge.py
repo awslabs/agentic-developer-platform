@@ -43,6 +43,7 @@ class Journal:
         self.backend, self.run = backend, run
         self.key = (run.tenant_id, result_id, artifact_id)
         self.attempt_id = attempt_id
+        self.expected_plan = None
 
     async def row(self, *, read_only=False):
         await fence(self.backend.db, read_only=read_only)
@@ -51,15 +52,19 @@ class Journal:
 
     async def prepare(self, receipt, plan):
         row = await self.row()
+        from src.l5_security_publication_amendment import fence_merge
+
+        fence_merge(row.receipt, plan)
         if any(row.receipt.get(key) != receipt.get(key) for key in ("task_id", "task_request", "auto_rescan", "delivery_mode")):
             raise refused("remediation_merge_changed")
         saved = row.receipt.get("merge_workflow")
         if saved and saved["plan"] != plan:
             raise refused("remediation_merge_changed")
+        self.expected_plan = deepcopy(plan)
         if not saved:
             row.receipt = {
                 **row.receipt,
-                **receipt,
+                **{key: value for key, value in receipt.items() if key not in {"publication_amendment_evidence", "merge_history"}},
                 "merge_workflow": {"plan": plan},
                 "merge": {"state": "pending", "head_revision": plan["publication"]["head_revision"], "reason_codes": []},
             }
@@ -69,6 +74,11 @@ class Journal:
     async def claim(self, status, evidence):
         row = await self.row()
         receipt = deepcopy(row.receipt)
+        from src.l5_security_publication_amendment import fence_merge
+
+        if self.expected_plan is None or (receipt.get("merge_workflow") or {}).get("plan") != self.expected_plan:
+            raise refused("remediation_merge_changed")
+        fence_merge(receipt, self.expected_plan)
         if receipt["merge_workflow"].get("attempted"):
             await self.backend.db.commit()
             return False
@@ -81,6 +91,16 @@ class Journal:
     async def record(self, status, *, after_attempt=False):
         row = await self.row(read_only=True)
         receipt = deepcopy(row.receipt)
+        # An amendment can archive H while this observer is still reading H.
+        # Neither an absent workflow nor a new D workflow belongs to this call.
+        current = receipt.get("merge_workflow") or {}
+        if (
+            self.expected_plan is None
+            or current.get("plan") != self.expected_plan
+            or (status is not None and status.get("head_revision") != self.expected_plan["publication"]["head_revision"])
+        ):
+            await self.backend.db.commit()
+            return public_receipt(receipt)
         # A concurrent stale observer cannot downgrade a confirmed merge.
         if status is not None and receipt.get("merge", {}).get("state") != "merged":
             # A pre-effect observer must not overwrite a concurrently claimed
@@ -151,20 +171,32 @@ async def start(backend, product_id, project_id, result_id, artifact_id, *, atte
         if observed.get("publication") != receipt["publication"]:
             raise refused("remediation_publication_changed")
         await authorize(backend, run, frozen)
+        from src.l5_security_publication_amendment import merge_publication
+
+        publication, amendment = await merge_publication(backend, run, receipt)
         plan = {
             "task_id": receipt["task_id"],
             "repository": frozen,
-            "publication": receipt["publication"],
+            "publication": publication,
+            **({"amendment": amendment} if amendment else {}),
             **({"publication_operation_id": observed["publication_operation_id"]} if observed.get("publication_operation_id") else {}),
             "operation_key": str(uuid5(NAMESPACE_URL, ":".join((run.tenant_id, result_id, artifact_id, "merge")))),
         }
         saved = await journal.prepare(receipt, plan)
         workflow = saved["merge_workflow"]
+    journal.expected_plan = deepcopy(workflow["plan"])
 
     async def current_authority():
         # Verification locks the receipt before the Product source. Keep the
         # same order, including after prepare/claim/record commit their locks.
-        await journal.row()
+        current = await journal.row()
+        from src.l5_security_publication_amendment import fence_merge, merge_publication
+
+        fence_merge(current.receipt, workflow["plan"])
+        if workflow["plan"].get("amendment"):
+            publication, amendment = await merge_publication(backend, run, current.receipt)
+            if publication != workflow["plan"]["publication"] or amendment != workflow["plan"]["amendment"]:
+                raise refused("remediation_amendment_merge_changed")
         await authorize(backend, run, workflow["plan"]["repository"])
 
     async def read_authority():

@@ -324,6 +324,34 @@ async def test_authority_revoked_after_first_observation_prevents_merge(harness)
     assert not h.writes and not h.journal["attempted"]
 
 
+@pytest.mark.parametrize("late_change", [False, True])
+async def test_amendment_frozen_base_is_required_at_both_fresh_merge_observations(harness, late_change):
+    h = harness
+    h.plan["amendment"] = {"base_revision": BASE}
+    if late_change:
+        count = 0
+
+        async def move_base():
+            nonlocal count
+            count += 1
+            if count == 3:
+                h.data["pr"]["base"]["sha"] = "d" * 40
+
+        h.authority.side_effect = move_base
+    else:
+        h.data["pr"]["base"]["sha"] = "d" * 40
+    result = await h.advance()
+    assert result["state"] == "blocked" and not h.writes and not h.journal["attempted"]
+
+
+async def test_pre_effect_amendment_wait_keeps_specific_restart_reason(harness):
+    h = harness
+    h.authority.side_effect = HTTPException(409, detail={"code": "remediation_amendment_pending"})
+    result = await h.advance()
+    assert result["state"] == "blocked" and result["reason_codes"] == ["remediation_amendment_pending"]
+    assert not h.writes and not h.journal["attempted"]
+
+
 async def test_losing_concurrent_claim_preserves_winners_receipt(harness):
     h = harness
     h.controls["claim_wins"] = False

@@ -13,7 +13,7 @@ from src.tasks.records import payload_digest, task_artifact_partition, task_ops_
 from src.tasks.store import TaskStore, TaskStoreError
 
 
-async def remediation_defaults(actor, run, *, db, policy_store=None, repository_reader=None):
+async def remediation_defaults(actor, run, *, db, policy_store=None, repository_reader=None, lock_sources=True):
     """Select one current Product repository's explicitly enrolled repair policy."""
     from src.agentauth.task_repository_policy import repositories
     from src.agentauth.task_repository_scope import selected
@@ -21,7 +21,7 @@ async def remediation_defaults(actor, run, *, db, policy_store=None, repository_
 
     if actor.account_type != "human" or actor.user_id != run.admission["scope"].get("owner_id"):
         raise HTTPException(404, detail={"code": "not_found"})
-    expected = await (repository_reader or source_repository)(db, actor, run)
+    expected = await (repository_reader or source_repository)(db, actor, run, lock=lock_sources)
     try:
         policy = await run_in_threadpool(
             (policy_store or TaskServicePolicyStore()).get,
@@ -107,7 +107,7 @@ async def remediation_replan_policy(actor, run, alias, paths, criteria, exclusio
         raise HTTPException(409, detail={"code": "remediation_replan_policy_unconfirmed"}) from None
 
 
-async def source_repository(db, actor, run, *, github_client=None):
+async def source_repository(db, actor, run, *, github_client=None, lock=True):
     """Resolve the Product connection UUID through current installation ownership.
 
     A Product may already select the candidate commit by verification time. Its
@@ -127,27 +127,29 @@ async def source_repository(db, actor, run, *, github_client=None):
     if source.get("tenant_id") != actor.org_id or source.get("project_id") != run.project_id or source.get("record_type") != "repository_commit":
         raise denied
     await scoped_product(db, actor, run.product_id, run.project_id)
-    matches = (
-        await db.scalars(
-            select(ProductSourceBinding)
-            .where(
-                ProductSourceBinding.tenant_id == actor.org_id,
-                ProductSourceBinding.project_id == run.project_id,
-                ProductSourceBinding.installation_id == source["source_connection_id"],
-                ProductSourceBinding.native_id == source["record_id"],
-                ProductSourceBinding.kind == "repository",
-                ProductSourceBinding.provider == "github",
-                ProductSourceBinding.unlinked_at.is_(None),
-                ProductSourceBinding.status != "revoked",
-            )
-            .with_for_update()
-            .execution_options(populate_existing=True)
+    query = (
+        select(ProductSourceBinding)
+        .where(
+            ProductSourceBinding.tenant_id == actor.org_id,
+            ProductSourceBinding.project_id == run.project_id,
+            ProductSourceBinding.installation_id == source["source_connection_id"],
+            ProductSourceBinding.native_id == source["record_id"],
+            ProductSourceBinding.kind == "repository",
+            ProductSourceBinding.provider == "github",
+            ProductSourceBinding.unlinked_at.is_(None),
+            ProductSourceBinding.status != "revoked",
         )
-    ).all()
+        .execution_options(populate_existing=True)
+    )
+    # Only the explicitly read-only Product GET stores omit effect fences.
+    # Fresh reads still validate current source and connection ownership.
+    if lock:
+        query = query.with_for_update()
+    matches = (await db.scalars(query)).all()
     if len(matches) != 1:
         raise denied
     binding = matches[0]
-    mapping = await connection_access(db, actor, binding, lock=True)
+    mapping = await connection_access(db, actor, binding, lock=lock, refresh=True)
     if mapping is None or not github_account_id(mapping.installation_id) or not github_account_id(binding.native_id):
         raise denied
     owned_client = github_client is None
@@ -186,10 +188,10 @@ async def source_repository(db, actor, run, *, github_client=None):
             await github_client.aclose()
 
 
-async def task_observation(actor, run, task_id, request, *, db, with_repository=False):
+async def task_observation(actor, run, task_id, request, *, db, with_repository=False, lock_sources=True):
     if actor.account_type != "human" or actor.user_id != run.admission["scope"].get("owner_id"):
         raise HTTPException(404, detail={"code": "not_found"})
-    expected_repository = await source_repository(db, actor, run)
+    expected_repository = await source_repository(db, actor, run, lock=lock_sources)
 
     def read():
         repository = TaskStore()
@@ -353,7 +355,7 @@ async def task_observation(actor, run, task_id, request, *, db, with_repository=
         from src.agentauth.github_provider import ProviderUnavailableError
 
         async def reauthorize():
-            if await source_repository(db, actor, run) != expected_repository:
+            if await source_repository(db, actor, run, lock=lock_sources) != expected_repository:
                 raise HTTPException(403, detail={"code": "remediation_repository_changed"})
 
         try:
@@ -376,14 +378,14 @@ async def task_observation(actor, run, task_id, request, *, db, with_repository=
     return (observed, frozen) if with_repository else observed
 
 
-async def recovery_eligibility(actor, run, task_id, request, *, db):
+async def recovery_eligibility(actor, run, task_id, request, *, db, lock_sources=True):
     """Preserve Product/source ownership before reading generic recovery proof."""
     from src.agentauth.task_recovery_eligibility import inspect_recovery
 
-    await task_observation(actor, run, task_id, request, db=db)
+    await task_observation(actor, run, task_id, request, db=db, lock_sources=lock_sources)
 
     async def visibility(basis):
-        return await stopped_publication_visibility(actor, run, task_id, request, basis, db=db)
+        return await stopped_publication_visibility(actor, run, task_id, request, basis, db=db, lock_sources=lock_sources)
 
     return await inspect_recovery(
         TaskStore(),
@@ -394,7 +396,7 @@ async def recovery_eligibility(actor, run, task_id, request, *, db):
     )
 
 
-async def stopped_publication_visibility(actor, run, task_id, request, basis, *, db):
+async def stopped_publication_visibility(actor, run, task_id, request, basis, *, db, lock_sources=True):
     """Fresh current-owner/Product/policy checks for each provider GET and retry.
 
     This grants no old Task authority. Only the native successor admission path
@@ -415,7 +417,7 @@ async def stopped_publication_visibility(actor, run, task_id, request, basis, *,
 
     async def reauthorize():
         await require_not_revoked_context(actor, db)
-        await task_observation(actor, run, task_id, request, db=db)
+        await task_observation(actor, run, task_id, request, db=db, lock_sources=lock_sources)
         policy = await run_in_threadpool(TaskServicePolicyStore().get, tenant_id=actor.org_id, canonical_principal_id="human:" + actor.user_id)
         if (
             not policy

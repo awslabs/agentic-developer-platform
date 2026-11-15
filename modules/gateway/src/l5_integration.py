@@ -2241,6 +2241,21 @@ class GatewayConfigurationBackend:
 
         return await start(self, product_id, project_id, result_id, artifact_id, attempt_id=attempt_id)
 
+    async def security_remediation_amendment(self, product_id, project_id, result_id, artifact_id, body, *, prepare=False, attempt_id=None):
+        from src.l5_security_publication_amendment import apply
+        from src.l5_security_publication_amendment import prepare as prepare_plan
+
+        return await (prepare_plan if prepare else apply)(self, product_id, project_id, result_id, artifact_id, body, attempt_id=attempt_id)
+
+    async def security_remediation_rescan_authorization(
+        self, product_id, project_id, result_id, artifact_id, *, attempt_id=None, body=None, idempotency_key=None, if_match=None
+    ):
+        from src.l5_security_rescan_authorization import preview, renew
+
+        if body is None:
+            return await preview(self, product_id, project_id, result_id, artifact_id, attempt_id=attempt_id)
+        return await renew(self, product_id, project_id, result_id, artifact_id, body, idempotency_key, if_match, attempt_id=attempt_id)
+
     async def security_remediation_merge(self, product_id, project_id, result_id, artifact_id, *, attempt_id=None):
         from src.l5_security_remediation_merge import start
 
@@ -2354,7 +2369,7 @@ class GatewayConfigurationBackend:
                 )
             )
 
-    async def result_store(self, product_id, project_id, service_id):
+    async def result_store(self, product_id, project_id, service_id, *, remediation_read_only=False):
         if service_id == "transform" and not self.transform_result_reader_ready:
             raise HTTPException(503, detail={"code": "capability_unavailable"})
 
@@ -2414,12 +2429,12 @@ class GatewayConfigurationBackend:
         async def security_remediation_task(run, task_id, request):
             from src.l5_security_publication import observation as task_observation
 
-            return await task_observation(self.actor, run, task_id, request, db=self.db)
+            return await task_observation(self.actor, run, task_id, request, db=self.db, lock_sources=not remediation_read_only)
 
         async def security_remediation_defaults(run):
             from src.l5_security_remediation import remediation_defaults
 
-            return await remediation_defaults(self.actor, run, db=self.db)
+            return await remediation_defaults(self.actor, run, db=self.db, lock_sources=not remediation_read_only)
 
         async def security_remediation_replan_policy(run, alias, paths, criteria, exclusions, delivery):
             from src.l5_security_remediation import remediation_replan_policy
@@ -2429,7 +2444,7 @@ class GatewayConfigurationBackend:
         async def security_remediation_recovery(run, task_id, request):
             from src.l5_security_remediation import recovery_eligibility
 
-            return await recovery_eligibility(self.actor, run, task_id, request, db=self.db)
+            return await recovery_eligibility(self.actor, run, task_id, request, db=self.db, lock_sources=not remediation_read_only)
 
         async def security_remediation_run(run_id):
             return await self.get_run(product_id, project_id, "security", run_id)
@@ -2442,7 +2457,7 @@ class GatewayConfigurationBackend:
         async def security_remediation_continuation(run, result_id, artifact_id, receipt, *, attempt_id=None):
             from src.l5_security_continuation import decorate
 
-            return await decorate(self, run, result_id, artifact_id, receipt, attempt_id=attempt_id)
+            return await decorate(self, run, result_id, artifact_id, receipt, attempt_id=attempt_id, lock_sources=not remediation_read_only)
 
         return ResultStore(
             self.db,

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { TaskEventStream } from '@/components/TaskEventStream';
+import { confirmedPublicationAmendment, hasPublicationAmendment, SecurityContinuumAmendment } from './SecurityContinuumAmendment';
 import { getContinuumRemediationContext, getContinuumRemediationStatus, planContinuumRemediationRescan,
   prepareContinuumRemediation, startContinuumRemediationRescan, startContinuumRemediationTask,
   verifyContinuumRemediation, uploadContinuumPatchArtifacts, mergeContinuumRemediation,
@@ -62,6 +63,9 @@ function publicationRefRecoveryAvailable(receipt: SecurityRemediationReceipt) {
     && phase?.state === 'unknown' && phase.diagnostic?.stage === 'ref_create' && phase.diagnostic.http_status === 403;
 }
 function finished(receipt: SecurityRemediationReceipt) {
+  const amendment = confirmedPublicationAmendment(receipt);
+  if (hasPublicationAmendment(receipt) && (!amendment || ['unknown', 'blocked'].includes(amendment.state))) return true;
+  if (amendment && ['prepared', 'running'].includes(amendment.state)) return false;
   if (receipt.merge && ['merged', 'blocked', 'outcome_unknown'].includes(receipt.merge.state)) return true;
   const phase = confirmedPublicationPhase(receipt);
   const recovery = confirmedPublicationRefRecovery(receipt);
@@ -73,6 +77,18 @@ function finished(receipt: SecurityRemediationReceipt) {
     || stopped.has(receipt.rescan_readiness?.state ?? '');
 }
 function progress(receipt: SecurityRemediationReceipt, serverManaged = false) {
+  const amendment = confirmedPublicationAmendment(receipt);
+  if (hasPublicationAmendment(receipt) && !amendment) return 'CI correction status needs confirmation';
+  if (amendment?.state === 'unknown') return 'CI correction outcome needs confirmation';
+  if (amendment?.state === 'blocked') return 'CI correction needs attention';
+  if (amendment && ['prepared', 'running'].includes(amendment.state)) {
+    const continuation = confirmedContinuation(receipt);
+    if (serverManaged && !continuation) return 'Automatic workflow status needs confirmation';
+    if (continuation?.state === 'blocked') return 'Automatic workflow needs attention';
+    if (continuation?.state === 'unknown') return 'Automatic workflow outcome needs confirmation';
+    if (continuation && Date.parse(continuation.expires_at) <= Date.now()) return 'Workflow permission has expired; confirm the saved outcome';
+    return amendment.state === 'prepared' ? 'CI correction prepared' : 'Correcting the pull request’s CI workflow';
+  }
   if (receipt.merge?.state === 'merged') return receipt.fixed ? 'Merged; fix verified in the scanned revision' : 'Merged; security verification pending';
   if (receipt.merge?.state === 'outcome_unknown') return 'Merge outcome needs confirmation';
   if (receipt.merge?.state === 'blocked') return 'Automatic merge needs attention';
@@ -97,6 +113,7 @@ function progress(receipt: SecurityRemediationReceipt, serverManaged = false) {
   if (continuation && continuation.state !== 'complete' && Date.parse(continuation.expires_at) <= Date.now()) return 'Workflow permission has expired; confirm the saved outcome';
   if (receipt.merge?.state === 'queued') return 'Waiting in the GitHub merge queue';
   if (receipt.merge?.state === 'waiting') return 'Waiting for GitHub checks before merging';
+  if (amendment?.state === 'confirmed' && receipt.delivery_mode === 'auto_merge') return 'CI correction published; preparing GitHub merge checks';
   if (recovery && ['queued', 'running'].includes(recovery.state)) return 'Recovering publication of the completed repair';
   if (phase && ['queued', 'running'].includes(phase.state)) return 'Publishing the completed repair';
   if (continuation?.stage === 'waiting_validation' && !phase) return 'Waiting for repository validation';
@@ -198,7 +215,7 @@ function Patch({ productId, projectId, result, artifact, patches, productAutoRes
   const setReceipt = useCallback((saved: SecurityRemediationReceipt) => {
     // A missing or unrecognized follow-up field cannot transfer a server-owned
     // attempt back to browser automation. Linked attempts have separate intent.
-    if ('continuation' in saved || 'publication_phase' in saved || 'publication_ref_recovery' in saved) {
+    if ('continuation' in saved || 'publication_phase' in saved || 'publication_ref_recovery' in saved || hasPublicationAmendment(saved)) {
       serverAttempts.current.add(saved.attempt_id ?? 'original');
     }
     setRetainedReceipt(saved);
@@ -220,7 +237,9 @@ function Patch({ productId, projectId, result, artifact, patches, productAutoRes
   const continuation = receipt && confirmedContinuation(receipt);
   const publicationPhase = receipt && confirmedPublicationPhase(receipt);
   const publicationRefRecovery = receipt && confirmedPublicationRefRecovery(receipt);
-  const canRecoverPublicationRef = Boolean(receipt && publicationRefRecoveryAvailable(receipt));
+  const publicationAmendment = receipt && confirmedPublicationAmendment(receipt);
+  const currentMerge = receipt && (!hasPublicationAmendment(receipt) || publicationAmendment?.state === 'confirmed') ? receipt.merge : undefined;
+  const canRecoverPublicationRef = Boolean(receipt && !hasPublicationAmendment(receipt) && publicationRefRecoveryAvailable(receipt));
 
   const hasReceipt = Boolean(receipt);
   useEffect(() => {
@@ -230,18 +249,26 @@ function Patch({ productId, projectId, result, artifact, patches, productAutoRes
   useEffect(() => {
     alive.current = true;
     let current = true;
-    void Promise.allSettled([
-      getContinuumRemediationContext(productId, projectId, result.result_id, artifact.artifactId),
-      currentRepair([productId, projectId, result.result_id, artifact.artifactId]),
-    ]).then(([defaults, saved]) => {
+    const defaults = getContinuumRemediationContext(productId, projectId, result.result_id, artifact.artifactId)
+      .then(value => {
+        if (current) setContext(value);
+        return true;
+      }, () => false);
+    // Saved progress has its own retained settings. A slow defaults lookup must
+    // not hide the confirmed current attempt or prevent its Task updates.
+    void currentRepair([productId, projectId, result.result_id, artifact.artifactId]).then(saved => {
       if (!current) return;
-      if (defaults.status === 'fulfilled') setContext(defaults.value);
-      if (saved.status === 'fulfilled') {
-        setReceipt(saved.value.receipt); setAttempts(saved.value.attempts);
-        setSelectedIds(saved.value.receipt.patch_artifact_ids ?? [artifact.artifactId]);
-        setReady(saved.value.historyConfirmed);
-        if (!saved.value.historyConfirmed) setError('Repair history could not be confirmed. Showing the original attempt; refresh before continuing.');
-      } else if (saved.reason?.status === 404 && defaults.status === 'fulfilled') {
+      setReceipt(saved.receipt); setAttempts(saved.attempts);
+      setSelectedIds(saved.receipt.patch_artifact_ids ?? [artifact.artifactId]);
+      setReady(saved.historyConfirmed);
+      if (!saved.historyConfirmed) setError('Repair history could not be confirmed. Showing the original attempt; refresh before continuing.');
+      setLoading(false);
+    }, async reason => {
+      // Only confirmed absence can use defaults to enable a new repair. Other
+      // read failures remain visible even while the defaults request is pending.
+      const newRepairReady = reason?.status === 404 && await defaults;
+      if (!current) return;
+      if (newRepairReady) {
         setReady(true);
       } else {
         setError('Repair settings or saved progress could not be loaded. Refresh this result to try again.');
@@ -336,7 +363,7 @@ function Patch({ productId, projectId, result, artifact, patches, productAutoRes
     } finally { action.current = false; if (alive.current) setBusy(false); }
   }
   async function continuePublication() {
-    if (action.current || !ready || !receipt
+    if (action.current || !ready || !receipt || hasPublicationAmendment(receipt)
       || (!canRecoverPublicationRef && !(receipt.publication_recovery_available === true && !receipt.publication_phase))) return;
     action.current = true; setBusy(true); setError('');
     try {
@@ -354,7 +381,7 @@ function Patch({ productId, projectId, result, artifact, patches, productAutoRes
     } finally { action.current = false; if (alive.current) setBusy(false); }
   }
   async function retry() {
-    if (action.current || !ready || receipt?.retry_allowed !== true || !receipt.task_id) return;
+    if (action.current || !ready || receipt?.retry_allowed !== true || !receipt.task_id || hasPublicationAmendment(receipt)) return;
     action.current = true; setBusy(true); setError(''); setWatching(false);
     const predecessor = receipt;
     try {
@@ -397,7 +424,7 @@ function Patch({ productId, projectId, result, artifact, patches, productAutoRes
     } finally { action.current = false; if (alive.current) setBusy(false); }
   }
   async function continueMerge() {
-    if (action.current || !ready || (serverManaged && !continuation)) return;
+    if (action.current || !ready || (serverManaged && !continuation) || (receipt && hasPublicationAmendment(receipt))) return;
     action.current = true;
     setBusy(true); setError('');
     try {
@@ -452,30 +479,34 @@ function Patch({ productId, projectId, result, artifact, patches, productAutoRes
               : 'Recovery stopped with an unconfirmed outcome. Refresh to view its saved progress.'}</p>
         {publicationRefRecovery.diagnostic && <p>Recovery response: {publicationRefRecovery.diagnostic.stage.replace(/_/g, ' ')}; {publicationRefRecovery.diagnostic.category.replace(/_/g, ' ')}{publicationRefRecovery.diagnostic.http_status ? ` (HTTP ${publicationRefRecovery.diagnostic.http_status})` : ''}.</p>}
       </section>}
+      <SecurityContinuumAmendment receipt={receipt} />
       {canRecoverPublicationRef && <>
         <p>The saved fix and passing checks are available for one publication recovery.</p>
         <button type="button" disabled={busy || !ready} onClick={() => void continuePublication()}>Recover publication</button>
       </>}
-      {receipt.publication_recovery_available && !receipt.publication_phase && <>
+      {!hasPublicationAmendment(receipt) && receipt.publication_recovery_available && !receipt.publication_phase && <>
         <p>The completed fixes and passing checks can be reused to finish publication.</p>
         <button type="button" disabled={busy || !ready} onClick={() => void continuePublication()}>Continue publication</button>
       </>}
-      {!receipt.publication_recovery_available && !receipt.publication_phase && receipt.retry_allowed === true && receipt.task_id && <>
+      {!hasPublicationAmendment(receipt) && !receipt.publication_recovery_available && !receipt.publication_phase && receipt.retry_allowed === true && receipt.task_id && <>
         <p>Retry repair starts a linked attempt using the same findings and saved repair settings. It does not request another initial scan.</p>
         <button type="button" disabled={busy || !ready} onClick={() => void retry()}>Retry repair</button>
       </>}
       {!receipt.publication_phase && !receipt.publication_recovery_available && receipt.retry_allowed === false && receipt.retry_blocker && ['failed', 'cancelled'].includes(receipt.task_observation?.state ?? receipt.state)
         && <p>Retry unavailable: {receipt.retry_blocker.message}</p>}
       {prUrl && <p><a href={prUrl} target="_blank" rel="noopener noreferrer">Open pull request{receipt.publication?.number ? ` #${receipt.publication.number}` : ''}</a></p>}
-      {receipt.publication?.validation_status === 'passed' && <p>Repository checks passed. The pull request follows the repository’s normal review process.</p>}
+      {receipt.publication?.validation_status === 'passed' && <p>{hasPublicationAmendment(receipt)
+        ? 'Repository checks passed for the original repair revision. GitHub checks on the corrected PR head are tracked separately.'
+        : 'Repository checks passed. The pull request follows the repository’s normal review process.'}</p>}
       <button type="button" disabled={busy} onClick={() => void refresh()}>Refresh repair status</button>
       {receipt.fixed && <p>Verified in revision {receipt.verified_revision}. Merge and deployment status are tracked separately.</p>}
       {receipt.state === 'findings_remain' && <p>The complete verification scan still reports findings. Review its results before treating this repair as complete.</p>}
-      {receipt.state === 'pr_ready_unverified' && <p>Repository checks passed. No verification rescan was requested; the vulnerabilities remain unverified.</p>}
-      {receipt.merge?.reason_codes.length ? <p>Merge: {receipt.merge.reason_codes.map(reason => reason.replace(/_/g, ' ')).join(', ')}.</p> : null}
-      {receipt.merge && ['blocked', 'outcome_unknown'].includes(receipt.merge.state) && <button type="button" disabled={busy || !ready || (serverManaged && !continuation)}
+      {receipt.state === 'pr_ready_unverified' && <p>{hasPublicationAmendment(receipt) ? 'No verification rescan was requested; the vulnerabilities remain unverified.'
+        : 'Repository checks passed. No verification rescan was requested; the vulnerabilities remain unverified.'}</p>}
+      {currentMerge?.reason_codes.length ? <p>Merge: {currentMerge.reason_codes.map(reason => reason.replace(/_/g, ' ')).join(', ')}.</p> : null}
+      {!hasPublicationAmendment(receipt) && receipt.merge && ['blocked', 'outcome_unknown'].includes(receipt.merge.state) && <button type="button" disabled={busy || !ready || (serverManaged && !continuation)}
         onClick={() => void continueMerge()}>{receipt.merge.state === 'outcome_unknown' ? 'Reconcile merge outcome' : 'Continue automatic merge'}</button>}
-      {receipt.merge?.merge_commit && <p>Merged commit: {receipt.merge.merge_commit}. Deployment status is tracked separately.</p>}
+      {currentMerge?.state === 'merged' && currentMerge.merge_commit && <p>Merged commit: {currentMerge.merge_commit}. Deployment status is tracked separately.</p>}
       <details><summary>Repair references</summary><p>State: {receipt.state}. Task: {receipt.task_id ?? 'not submitted'}.</p>
         {publicationPhase && <p>Publication operation: {publicationPhase.operation_id}. State: {publicationPhase.state}. Original Task: {receipt.task_observation?.state}.</p>}
         {publicationRefRecovery && <p>Publication recovery operation: {publicationRefRecovery.operation_id}. State: {publicationRefRecovery.state}.</p>}

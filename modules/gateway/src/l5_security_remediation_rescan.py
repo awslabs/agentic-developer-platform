@@ -13,6 +13,7 @@ from hashlib import sha256
 from fastapi import HTTPException, Response
 from l5_services.continuum_admission import TERMINAL, _reservation
 from l5_services.continuum_attempts import resolve_row
+from l5_services.continuum_authority import STEPS, effective_workflow, epochs
 from l5_services.models.attempt import WorkerAttempt
 from l5_services.models.configuration import Configuration
 from l5_services.models.receipt import RunReceipt
@@ -82,22 +83,35 @@ def transition(settings, project_configuration, original, candidate, binding_id)
     return choices, project
 
 
+_UNSET = object()
+
+
 class Journal:
     def __init__(self, backend, result_id, artifact_id, *, attempt_id=None):
         self.backend = backend
         self.key = (backend.actor.org_id, result_id, artifact_id)
         self.attempt_id = attempt_id
+        self._epoch = _UNSET
+
+    def pin_epoch(self, workflow):
+        saved = epochs(workflow)
+        current = saved[-1]["request_hash"] if saved else None
+        if self._epoch is _UNSET:
+            self._epoch = current
+        elif self._epoch != current:
+            raise conflict("remediation_authorization_changed", "The scan authorization changed during this operation; resume its retained workflow.")
 
     async def row(self, *, read_only=False):
         from src.l5_continuation_context import fence
 
         await fence(self.backend.db, read_only=read_only)
         _, row, _ = await resolve_row(self.backend.db, self.key, self.backend.actor.user_id, attempt_id=self.attempt_id, write=True)
+        self.pin_epoch(row.receipt.get("rescan_workflow") or {})
         return row
 
     async def read(self):
         row = await self.row(read_only=True)
-        result = deepcopy(row.receipt.get("rescan_workflow") or {})
+        result = effective_workflow(row.receipt.get("rescan_workflow") or {})
         await self.backend.db.commit()
         return result
 
@@ -133,6 +147,9 @@ class Journal:
         row = await self.row()
         receipt = deepcopy(row.receipt)
         workflow = receipt.setdefault("rescan_workflow", {"schema_version": "1.0"})
+        renewals = epochs(workflow)
+        if renewals and name in STEPS:
+            workflow = renewals[-1]["workflow"]
         # Another caller can finish the same stage while provider I/O is in
         # flight. Retain its original inputs, including expiries and CAS pins.
         if name not in workflow:
@@ -428,9 +445,27 @@ async def retained_run(backend, product_id, project_id, plan, run_input):
 async def start(backend, product_id, project_id, result_id, artifact_id, *, attempt_id=None):
     from l5_services.security_remediation import inspect, rescan_plan, selection
 
+    # A server-owned repair advances only under its retained controller lease.
+    # Manual starts must not race owner renewal between journal commits and the
+    # final source-capture/admission boundary.
+    from src.l5_continuation_context import fence
     from src.products.repository_pin import repin
     from src.products.routes import ProjectPatch, update_project
 
+    _, retained, _ = await resolve_row(
+        backend.db,
+        (backend.actor.org_id, result_id, artifact_id),
+        backend.actor.user_id,
+        attempt_id=attempt_id,
+    )
+    pointer = retained.receipt.get("continuation") or {}
+    if pointer.get("mode") == "server":
+        active = await fence(backend.db)
+        if active is None or active.id != pointer.get("operation_id"):
+            raise conflict(
+                "remediation_continuation_owned",
+                "The retained server controller owns this verification scan; read its status or renew its authorization.",
+            )
     selector = {"attempt_id": attempt_id} if attempt_id is not None else {}
     store = await backend.result_store(product_id, project_id, "security")
     receipt = await rescan_plan(store, result_id, artifact_id, **selector)
