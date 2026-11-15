@@ -43,11 +43,26 @@ def verify_live_history(provider, sessions, source_revision, native_reader):
     membership = expected["membership"]
     path = "/api/v1/catalog/portfolios/" + quote(membership["portfolio_id"], safe="") + "/memberships"
     before = read(path, effective_at=timeline["valid_from"], decision_at=timeline["before_correction"])
-    after = read(path, effective_at=timeline["switch"], decision_at=timeline["after_correction"])
+    # The actor has ordinary Product access, not global catalog edit rights.
+    # Read the corrected interval while it is effective, then verify that its
+    # exclusive end boundary hides the now-inaccessible Portfolio.
+    after = read(path, effective_at=timeline["valid_from"], decision_at=timeline["after_correction"])
+    ended = read(path, effective_at=timeline["switch"], decision_at=timeline["after_correction"])
+    absent = read("/api/v1/catalog/portfolios/unknown/memberships",
+                  effective_at=timeline["switch"], decision_at=timeline["after_correction"])
     old_rows, new_rows = checked_json(before)["items"], checked_json(after)["items"]
     if (before.headers.get("X-Catalog-View") != "historical"
             or after.headers.get("X-Catalog-View") != "historical"
-            or len(old_rows) != 1 or new_rows != []
+            or len(old_rows) != 1 or len(new_rows) != 1
+            or new_rows[0].get("relationship_id") != membership["relationship_id"]
+            or new_rows[0].get("supersedes_revision") != membership["revision"]
+            or new_rows[0].get("relationship_revision") != str(int(membership["revision"]) + 1)
+            or new_rows[0].get("valid_from") != membership["valid_from"]
+            or new_rows[0].get("valid_to") != timeline["switch"]
+            or new_rows[0].get("product_ref") != old_rows[0].get("product_ref")
+            or ended.status != 404 or absent.status != 404
+            or ended.json() != absent.json()
+            or ended.json() != {"code": "not_found", "message": "not found"}
             or (old_rows[0]["relationship_id"], old_rows[0]["relationship_revision"], old_rows[0]["valid_from"]) != (
                 membership["relationship_id"], membership["revision"], membership["valid_from"]
             ) or (old_rows[0]["product_ref"]["record_id"], old_rows[0]["product_ref"]["project_id"],

@@ -62,7 +62,19 @@ def fixture_run(scenario):
                 "valid_from": plan["timeline"]["valid_from"],
                 "product_ref": {"record_id": first["product_id"], "project_id": first["project_id"],
                                 "tenant_id": binding["tenant_id"]}}]
-            body = {"items": rows}
+            if rows and params["decision_at"] == [plan["timeline"]["after_correction"]]:
+                rows[0].update(relationship_revision="2", supersedes_revision="1", valid_to=plan["timeline"]["switch"])
+                if faults.get("wrong_membership_end"):
+                    rows[0]["valid_to"] = plan["timeline"]["clock"]
+                if faults.get("stale_membership"):
+                    rows[0]["relationship_revision"] = "1"
+            if not rows or "/unknown/" in path:
+                status = 404
+                body = {"code": "not_found", "message": "not found"}
+                if faults.get("membership_disclosure") and "/unknown/" not in path:
+                    body["total"] = 0
+            else:
+                body = {"items": rows}
         elif path.startswith("/api/v1/products/"):
             product = next(item for item in plan["products"] if item["project_id"] == path.split("/")[-1])
             body = {"product_id": product["product_id"], "project_id": product["project_id"]}
@@ -132,7 +144,7 @@ def test_history_live_readback_checks_three_actors_and_independent_as_of_results
 
 @pytest.mark.parametrize("fault", ["wrong_actor", "leaked_count", "leaked_detail", "duplicate", "stale_expectations",
                                   "reused_session", "foreign_work_scope", "wrong_initiative", "missing_native",
-                                  "duplicated_native"])
+                                  "duplicated_native", "wrong_membership_end", "stale_membership", "membership_disclosure"])
 def test_history_live_readback_fails_closed_on_scope_or_revision_errors(scenario, monkeypatch, fault):
     provider, sessions, _, faults = fixture_run(scenario)
     monkeypatch.setattr("tests.e2e.product_onboarding.product_catalog_live_history.check_served_assets",
@@ -149,6 +161,8 @@ def test_history_live_readback_fails_closed_on_scope_or_revision_errors(scenario
         provider.state.document["catalog_history"]["expected"]["contributions"]["project-1"]["before"]["revision"] = "99"
     elif fault == "foreign_work_scope":
         provider.state.document["catalog_history"]["expected"]["contributions"]["project-1"]["before"]["work_ids"] = ["foreign"]
+    elif fault in ("wrong_membership_end", "stale_membership", "membership_disclosure"):
+        faults[fault] = True
     elif fault == "wrong_initiative":
         provider.state.document["catalog_history"]["expected"]["initiative_id"] = "wrong-initiative"
     else:

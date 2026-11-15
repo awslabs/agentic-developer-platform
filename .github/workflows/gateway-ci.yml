@@ -332,6 +332,7 @@ jobs:
             tests/e2e/product_onboarding/test_product_catalog_history_provision.py \
             tests/e2e/product_onboarding/test_product_catalog_runtime.py \
             tests/e2e/product_onboarding/test_product_catalog_live_membership.py \
+            tests/e2e/product_onboarding/test_product_catalog_live_history.py \
             tests/e2e/product_onboarding/test_product_operation_observer.py \
             tests/e2e/product_onboarding/test_product_v06_connection.py \
             tests/e2e/product_onboarding/test_product_v06_live.py \
