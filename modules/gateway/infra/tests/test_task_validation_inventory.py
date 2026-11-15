@@ -85,13 +85,14 @@ def test_optional_inventory_keeps_existing_grants_and_rollout_gates(terraform_so
     for flag in ("admission", "read", "worker", "recovery"):
         assert outputs["config"]["value"][f"task-api-{flag}-enabled"] == "false"
     if table_name:
-        # Exact permission contract: no writes/Scan, indexes, foreign tables or
-        # non-Task/missing partition keys can be authorized by this statement.
+        # Recovery audits must fence the validation inventory in a condition-only
+        # transaction. No mutations/Scan, indexes, foreign tables or non-Task/
+        # missing partition keys can be authorized by this statement.
         assert policy["Statement"][len(base["Statement"]) :] == [
             {
                 "Sid": "TaskValidationInventoryRead",
                 "Effect": "Allow",
-                "Action": ["dynamodb:GetItem", "dynamodb:Query"],
+                "Action": ["dynamodb:GetItem", "dynamodb:Query", "dynamodb:ConditionCheckItem"],
                 "Resource": TABLE_ARN,
                 "Condition": {
                     "ForAllValues:StringLike": {"dynamodb:LeadingKeys": ["TASK#*"]},
