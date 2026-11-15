@@ -186,6 +186,21 @@ async def _fence_service_authority(gateway_db, actor, product_id, claims):
         raise HTTPException(404, "Product evidence is no longer available")
 
 
+def _service_summaries(kind, summary):
+    """Keep individual Security findings selectable under the package byte cap.
+
+    Every excerpt retains the full publication citation and validation metadata.
+    Index/count make it explicit that a selected finding is part of a larger
+    result; neither the source envelope nor the package limit is changed.
+    """
+    if kind != "security_result" or not isinstance(summary, dict) or not isinstance(summary.get("findings"), list) or not summary["findings"]:
+        return [summary]
+    return [
+        {**summary, "findings": [finding], "finding_index": index, "finding_count": len(summary["findings"])}
+        for index, finding in enumerate(summary["findings"], start=1)
+    ]
+
+
 async def _service_claims(gateway_db, actor, product_id, *, lock=False, optional_missing=None):
     from src.internal.l5_consumer_routes import human_consumer_request
     from src.knowledge.understanding_l5_reads import read_comparison
@@ -214,22 +229,25 @@ async def _service_claims(gateway_db, actor, product_id, *, lock=False, optional
             publication = entry.get("publication")
             if not publication:
                 continue
-            claim = _claim(
-                publication["summary"] if isinstance(publication["summary"], str) else json.dumps(publication["summary"], sort_keys=True),
-                source_id=result["contribution_id"],
-                kind="service",
-                native_revision=entry["native_revision"],
-                analyzed_revision=entry["native_revision"],
-                evidence=publication["evidence_refs"],
-                coverage=publication["coverage"],
-            )
-            if claim:
-                if result.get("detail_status") == "unavailable":
-                    claim["service_status"] = "unavailable"
-                other_revisions = [other["native_revision"] for other in result["entries"] if other["native_revision"] != entry["native_revision"]]
-                if other_revisions:
-                    claim["conflicting_revisions"] = other_revisions
-                claims.append(claim)
+            for summary in _service_summaries(result.get("service_kind"), publication["summary"]):
+                claim = _claim(
+                    summary if isinstance(summary, str) else json.dumps(summary, sort_keys=True),
+                    source_id=result["contribution_id"],
+                    kind="service",
+                    native_revision=entry["native_revision"],
+                    analyzed_revision=entry["native_revision"],
+                    evidence=publication["evidence_refs"],
+                    coverage=publication["coverage"],
+                )
+                if claim:
+                    if result.get("detail_status") == "unavailable":
+                        claim["service_status"] = "unavailable"
+                    other_revisions = [
+                        other["native_revision"] for other in result["entries"] if other["native_revision"] != entry["native_revision"]
+                    ]
+                    if other_revisions:
+                        claim["conflicting_revisions"] = other_revisions
+                    claims.append(claim)
     if lock:
         await _fence_service_authority(gateway_db, actor, product_id, claims)
     return claims

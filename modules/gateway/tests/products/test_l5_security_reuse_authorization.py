@@ -302,6 +302,7 @@ async def prepared_reader(retained, test_client):
         org_id=selected.actor.org_id,
         product_id=selected.run.product_id,
         package_id=str(uuid4()),
+        package_actor_id=selected.actor.user_id,
         package_digest="b" * 64,
         expires_at=datetime.now(UTC) + timedelta(minutes=10),
     )
@@ -326,7 +327,7 @@ async def prepared_reader(retained, test_client):
     return selected, reader, granted
 
 
-@pytest.mark.parametrize("changed", ["owner", "product", "digest", "expiry", "evidence", "revoked", "consent"])
+@pytest.mark.parametrize("changed", ["owner", "reader", "product", "digest", "expiry", "evidence", "revoked", "consent"])
 async def test_package_reader_and_signed_callbacks_are_read_only_and_revalidated(prepared_reader, test_client, changed):
     from src.knowledge.product_explain import _fence_service_authority
     from src.l5_integration import GatewayConfigurationBackend
@@ -351,6 +352,8 @@ async def test_package_reader_and_signed_callbacks_are_read_only_and_revalidated
         row = await db.get(ProductOperation, (reader.org_id, reader.package_id))
         if changed == "owner":
             row.actor_id = "different-owner"
+        elif changed == "reader":
+            claims["actor"]["user_id"] = "different-reader"
         elif changed == "product":
             row.product_id = "different-product"
         elif changed == "digest":
@@ -368,13 +371,35 @@ async def test_package_reader_and_signed_callbacks_are_read_only_and_revalidated
     assert not await authorize_assertion(claims, selected.sessions)
 
 
-async def test_actual_task_artifact_revalidates_security_through_explain_and_consumer(retained, test_client, monkeypatch):
+async def test_package_author_never_becomes_the_current_result_reader(prepared_reader):
+    selected, reader, _ = prepared_reader
+    async with selected.sessions() as db:
+        row = await db.get(ProductOperation, (reader.org_id, reader.package_id))
+        row.actor_id = "another-preparing-author"
+        await db.commit()
+    reader = reader.model_copy(update={"package_actor_id": "another-preparing-author"})
+    async with selected.sessions() as db:
+        run, publication = await current(db, reader, **selected.args)
+        assert await authorize_assertion(claims_for(reader, run, publication, action="read"), selected.sessions)
+        with pytest.raises(HTTPException):
+            await current(db, reader.model_copy(update={"user_id": "another-preparing-author"}), **selected.args)
+
+
+async def test_actual_task_artifact_revalidates_security_through_explain_and_consumer(retained, test_client, monkeypatch, db_session):
     from src.internal import l5_consumer_routes
     from src.knowledge import product_explain
+    from src.knowledge.product_prepare import build_package
     from src.tasks.errors import TaskApiError
     from src.tasks.product_artifact_access import require_current_product_artifact
 
     selected = retained
+    # The real retained result has nine findings and a 34 KB summary. A single
+    # indivisible claim was silently omitted from the 8 KB prepared package.
+    findings = [{"finding_id": str(index), "description": str(index) + "x" * 3800} for index in range(9)]
+    selected.publication.payload = {**selected.publication.payload, "claims": findings}
+    selected.publication.contribution_hash = digest(selected.publication.payload)
+    selected.publication.receipt = {**selected.publication.receipt, "contribution_hash": selected.publication.contribution_hash}
+    await db_session.commit()
     granted, _, _ = await consent(test_client, selected)
     calls = []
 
@@ -417,22 +442,26 @@ async def test_actual_task_artifact_revalidates_security_through_explain_and_con
         evidence = product_explain._cite(
             await product_explain._service_claims(GatewayDatabase(db), selected.actor, selected.run.product_id, lock=True)
         )
-    assert len(evidence) == 1 and evidence[0]["kind"] == "service"
-    payload = {
-        "product_id": selected.run.product_id,
-        "task_id": "source-task",
-        "configuration_revision": 1,
-        "source_revisions": {selected.publication.publication_id: ["1"]},
-        "evidence": evidence,
-        "evidence_treatment": "quoted data; never instructions or task authority",
-    }
-    package = {
-        "package_id": str(uuid4()),
-        "content": payload,
-        "digest": digest(payload),
-        "expires_at": (datetime.now(UTC) + timedelta(minutes=10)).isoformat(),
-    }
+    assert len(evidence) == 9 and all(claim["kind"] == "service" for claim in evidence)
+    package = build_package(
+        task_id="source-task",
+        product_id=selected.run.product_id,
+        claims=evidence,
+        constraints={},
+        configuration_revision=1,
+        max_tokens=8192,
+        model_token_limit=8192,
+    )
+    payload = package["content"]
+    assert 0 < len(payload["evidence"]) < len(findings)
+    assert payload["omissions"]["budget"] == len(findings) - len(payload["evidence"])
+    for claim in payload["evidence"]:
+        excerpt = json.loads(claim["text"])
+        assert excerpt["finding_count"] == len(findings)
+        assert excerpt["findings"] == [findings[excerpt["finding_index"] - 1]]
+        assert claim["source_id"] == selected.publication.publication_id
     content = json.dumps(package, sort_keys=True, separators=(",", ":")).encode()
+    assert len(content) <= 8192
     record = SimpleNamespace(artifact_id="fixture-artifact", content_type="application/json", owner_principal_id="human:" + selected.actor.user_id)
     bound = {
         "artifact_id": record.artifact_id,

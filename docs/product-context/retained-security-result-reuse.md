@@ -36,6 +36,13 @@ This identity can only read; it cannot create or revoke consent, publish results
 or record a new task-use association. Those operations retain their authenticated
 owner requirements.
 
+Security findings are selectable as separate excerpts when the full published
+summary exceeds the existing task-package limit. Each excerpt preserves its
+original finding, validation metadata and publication citation, and states the
+finding's index and the total count. Package omissions remain explicit; receiving
+one excerpt does not mean all findings were included. Original result bytes,
+publication hashes and resource limits are unchanged.
+
 Consent and revocation use the Product operation journal and audit log. Neither
 changes the original run, result, publication, execution grants or binding.
 This capability alone is not live task-consumption evidence for epic #8149.

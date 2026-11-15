@@ -106,6 +106,7 @@ async def require_current_product_artifact(db, context_db, task, record, content
                 is_admin=False,
                 product_id=payload["product_id"],
                 package_id=package["package_id"],
+                package_actor_id=operation.actor_id,
                 package_digest=package["digest"],
                 expires_at=expiry,
             ),

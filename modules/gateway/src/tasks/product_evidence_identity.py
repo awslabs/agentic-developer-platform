@@ -23,6 +23,7 @@ class TaskEvidenceReader(BaseModel):
     is_admin: Literal[False] = False
     product_id: str
     package_id: str
+    package_actor_id: str
     package_digest: str
     expires_at: AwareDatetime
 
@@ -42,7 +43,7 @@ class TaskEvidenceReader(BaseModel):
         return (
             operation.operation == "prepareTaskContext"
             and operation.state == "succeeded"
-            and operation.actor_id == self.user_id
+            and operation.actor_id == self.package_actor_id
             and operation.product_id == product_id
             and operation.request_hash == self.package_digest
             and expiry == self.expires_at
