@@ -326,6 +326,7 @@ jobs:
             tests/e2e/product_onboarding/test_product_catalog_owner.py \
             tests/e2e/product_onboarding/test_product_catalog_journal.py \
             tests/e2e/product_onboarding/test_product_catalog_setup_cleanup.py \
+            tests/e2e/product_onboarding/test_product_catalog_collision_cleanup.py \
             tests/e2e/product_onboarding/test_product_catalog_browser.py \
             tests/e2e/product_onboarding/test_product_catalog_fixture.py \
             tests/e2e/product_onboarding/test_product_catalog_history.py \

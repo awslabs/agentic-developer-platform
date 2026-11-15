@@ -40,9 +40,13 @@ def cleanup(suite):
         state.save({**state.document, "catalog_suite": saved})
     at = saved["cleanup_at"]
     with catalog_editor(provider):
+        from tests.e2e.product_onboarding.product_catalog_collision_cleanup import reconcile_primary_collision
+        rejected_labels = reconcile_primary_collision(suite)
         # A response might have been lost after a remote commit. Reconcile only
         # original persisted requests, never discover-and-delete matching names.
         for label, intent in list(state.document.get("catalog_writes", {}).items()):
+            if label in rejected_labels:
+                continue
             if "receipt" not in intent:
                 profile = None
                 if intent["profile"]:
