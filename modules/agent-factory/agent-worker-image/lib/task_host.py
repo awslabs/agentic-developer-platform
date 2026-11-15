@@ -838,8 +838,27 @@ class TaskHost:
                 admitted = {tool["permission"] for tool in bootstrap["harness"].get("tools", [])}
                 if admitted & WORKSPACE_TOOLS:
                     from lib.codex_source import provision_workspace
+                    preparation_deadline = datetime.fromisoformat(bootstrap["limits"]["deadline_at"].replace("Z", "+00:00"))
+                    preparation_report_at = 0.0
+
+                    def preparation_control(_action):
+                        nonlocal preparation_report_at
+                        if datetime.now(UTC) >= preparation_deadline:
+                            raise TaskHostError("Task deadline exceeded before developer start", code="deadline_exceeded")
+                        control = self._control(assignment, attempt, None)
+                        if control["cancel_requested"]:
+                            raise TaskHostError("Task cancelled before developer start", code="cancelled_by_client")
+                        if time.monotonic() >= preparation_report_at:
+                            self._report(assignment, attempt, {"type": "progress", "report_id": _request_id(),
+                                "message": "Preparing authorized repository source before starting the developer agent.", "stage": "evidence_inventory"})
+                            preparation_report_at = time.monotonic() + 30
+
+                    self.client.provider_progress = preparation_control
+                    preparation_control("repository-source")
                     repository = provision_workspace(self.client, attempt=attempt, root=workspace / "repository")
+                    preparation_control("repository-source")
                     self.client.bind_workspace(attempt=attempt, workspace=repository, tools=admitted)
+                    self.client.provider_progress = None
                     capabilities = []
                     if admitted & {"repository.read", "repository.list", "repository.state"}:
                         capabilities.append("repository.read")
@@ -1371,7 +1390,7 @@ class TaskHost:
                     assignment,
                     attempt,
                     exit_code=stopped_exit_code,
-                    outcome="failed",
+                    outcome="cancelled" if code == "cancelled_by_client" else "failed",
                     report=None,
                     error_code=code,
                     error_message=_safe_message(error),

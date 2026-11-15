@@ -46,7 +46,8 @@ from src.tasks.task_commands import TaskCommands
 
 from tests.agentauth.test_task_model import Price
 from tests.tasks import test_store as storage
-from tests.tasks.test_store import client, store  # noqa: F401
+from tests.tasks.test_store import client  # noqa: F401
+from tests.tasks.test_store import concurrent_store as store  # noqa: F401
 
 spec = importlib.util.spec_from_file_location(
     "worker_fixture", ROOT / "modules/agent-factory/agent-worker-image/tests/test_task_host.py"
@@ -132,6 +133,7 @@ def sdk_otel_collector(request, monkeypatch):
         "tools_developer_otel",
         "tools_developer_many_turns",
         "tools_developer_board",
+        "tools_developer_board_legacy",
         "tools_developer_docker_missing",
         "tools_developer_live",
         "tools_developer_live_retry",
@@ -139,12 +141,12 @@ def sdk_otel_collector(request, monkeypatch):
         "tools_developer_live_github_repair",
     ],
 )
-def test_real_gateway_worker_sdk_completion(client, store, tmp_path, monkeypatch, scenario, caplog):
+def test_real_gateway_worker_sdk_completion(client, store, tmp_path, monkeypatch, request, scenario, caplog):
     def now():
         return datetime.now(UTC)
 
     store._clock = now
-    board_mode = scenario == "tools_developer_board"
+    board_mode = scenario in {"tools_developer_board", "tools_developer_board_legacy"}
     missing_docker = scenario == "tools_developer_docker_missing"
     http_mode = board_mode or missing_docker
     many_turns = scenario == "tools_developer_many_turns"
@@ -898,7 +900,7 @@ def test_real_gateway_worker_sdk_completion(client, store, tmp_path, monkeypatch
             workflow["publication"] = service.read(self.identity())
             return result
 
-        def gateway_repository_completion(self, body):
+        def gateway_repository_completion(self, body, *, operation="repository-completion", request_digest=None):
             from src.agentauth.task_completion_service import TaskCompletionService
             from src.agentauth.task_publication_service import TaskPublicationService
             from src.agentauth.task_source_staging import TaskSourceStaging
@@ -920,7 +922,8 @@ def test_real_gateway_worker_sdk_completion(client, store, tmp_path, monkeypatch
                 validations=TaskValidationEvidence(store, artifacts=reads, authorize=authorize), authorize=authorize, publisher=None)
             from src.tasks.store import TaskStoreError
             try:
-                return asyncio.run(TaskCompletionService(publication, observe=observe).execute(self.identity()))
+                return asyncio.run(TaskCompletionService(publication, observe=observe).execute(
+                    self.identity(), operation=operation, request_digest=request_digest))
             except TaskStoreError:
                 return {"schema_version": "1.0", "task_id": self.identity().task_id, "status": "unverified"}
 
@@ -939,7 +942,11 @@ def test_real_gateway_worker_sdk_completion(client, store, tmp_path, monkeypatch
             assert name in {entry["permission"] for entry in tools}
             events.append("tool-effect")
             if actual_validation or actual_workspace:
-                result = super().tool(name, body)
+                try:
+                    result = super().tool(name, body)
+                except Exception as error:
+                    events.append(f"fixture-tool-error:{name}:{type(error).__name__}:{error}")
+                    raise
                 if actual_live:
                     workflow.setdefault("tool_results", []).append({"tool": name, "status": result.get("result", {}).get("status"),
                         **({"execution": result["result"]} if name == "validation.run" else {})})
@@ -1024,10 +1031,8 @@ def test_real_gateway_worker_sdk_completion(client, store, tmp_path, monkeypatch
                 "expires_at": None,
             }
 
-        def gateway_finalize(self, body):
+        def inspect_finalization_evidence(self, body):
             self.finalize_body = body
-            from src.agentauth.task_budget_settlement import settle_task_admission
-
             identity = self.identity()
             if actual_validation or (actual_workflow and "commit" in workflow):
                 final_head = workflow["commit"] if actual_workflow else validation_head
@@ -1051,8 +1056,16 @@ def test_real_gateway_worker_sdk_completion(client, store, tmp_path, monkeypatch
                     )
                     with pytest.raises(TaskStoreError, match="artifact"):
                         reader.read(identity=identity, commit=final_head)
+            return identity
+
+        def gateway_finalize(self, body):
+            from src.agentauth.task_budget_settlement import settle_task_admission
+            from src.tasks.records import payload_digest
+
+            identity = self.inspect_finalization_evidence(body)
             if actual_developer and body["outcome"] == "completed":
-                self.gateway_repository_completion({"schema_version": "1.0", "attempt": body["attempt"]})
+                self.gateway_repository_completion({"schema_version": "1.0", "attempt": body["attempt"]},
+                    operation="finalize", request_digest=payload_digest(body))
             result = commands.finalize(identity, body)
             settled = asyncio.run(settle_task_admission(store, identity, budget=admission_budget))
             assert actual_live or settled is (scenario != "unknown")
@@ -1081,8 +1094,9 @@ def test_real_gateway_worker_sdk_completion(client, store, tmp_path, monkeypatch
         from board_http_fixture import install_board_http_transport
 
         http_exchanges = install_board_http_transport(
-            gateway, monkeypatch=monkeypatch, reads=reads, policy=policy,
-            events=events, workflow=workflow,
+            gateway, monkeypatch=monkeypatch, request=request, runtime=runtime, pod=pod,
+            reads=reads, policy=policy, events=events, workflow=workflow, admission_budget=admission_budget,
+            asynchronous=scenario != "tools_developer_board_legacy",
         )
     monkeypatch.setattr(
         "lib.task_host.workload_identity", lambda: {"pod_uid": pod.uid, "namespace": pod.namespace}
@@ -1238,6 +1252,12 @@ def test_real_gateway_worker_sdk_completion(client, store, tmp_path, monkeypatch
         assert {action for action, _, status in http_exchanges if status == 200} >= {
             "tool-operation", "tool-authorize", "repository-source", "repository-publication", "repository-completion",
         }
+        for action in ("repository-source", "repository-publication", "repository-completion", "finalize"):
+            statuses = [status for operation, _, status in http_exchanges if operation == action]
+            if scenario == "tools_developer_board_legacy":
+                assert statuses and set(statuses) == {200}
+            else:
+                assert statuses[0] == 202 and statuses[-1] == 200 and set(statuses) == {200, 202}
         assert task["task_board"]["revision"] == 4
         assert len(task["task_board"]["items"]) == 7
         assert all(item["status"] == "done" and item["evidence_refs"] == [workflow["validation_artifact"]] for item in task["task_board"]["items"])

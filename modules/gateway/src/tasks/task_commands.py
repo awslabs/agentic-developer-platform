@@ -623,6 +623,16 @@ class TaskCommands:
             data={"status": outcome, "version": updates["version"], "outcome": outcome},
         )
         transaction.append(self._put(event))
+        if outcome == "completed":
+            from src.agentauth.task_completion_service import completion_finalization_fence
+            from src.tasks.store import TaskStoreError
+
+            try:
+                completion_fence = completion_finalization_fence(self.repo, identity, snapshot, final_digest, now=self.repo._clock())
+            except TaskStoreError:
+                raise errors.state_conflict("Fresh developer completion evidence is unavailable.") from None
+            if completion_fence is not None:
+                transaction.append(completion_fence)
         self._write(transaction)
         self._reconcile_artifact_retention(identity.task_id)
         return {

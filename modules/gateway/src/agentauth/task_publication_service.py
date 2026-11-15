@@ -6,11 +6,23 @@ import hashlib
 import json
 import re
 import uuid
+from asyncio import CancelledError, timeout
 
 import rfc8785
 from botocore.exceptions import ClientError
 from starlette.concurrency import run_in_threadpool
 
+from src.agentauth.task_publication_background import (
+    bounded_deadline,
+    pending_receipt,
+    refresh_worker,
+    remaining_seconds,
+    require_before_deadline,
+    require_live_owner,
+    timestamp,
+    utc_now,
+    worker_authorized_until,
+)
 from src.agentauth.task_repository_policy import TaskValidationCheck
 from src.agentauth.task_repository_publication import TaskChangeManifest, task_publication_branch
 from src.agentauth.task_repository_scope import selected
@@ -22,9 +34,10 @@ PERMISSIONS = ("repository.read", "repository.write", "validation.run", "change.
 
 
 class TaskPublicationService:
-    def __init__(self, repository, *, artifacts, staging, validations, authorize, publisher):
+    def __init__(self, repository, *, artifacts, staging, validations, authorize, publisher, clock=utc_now):
         self.repository, self.artifacts, self.staging = repository, artifacts, staging
         self.validations, self.authorize, self.publisher = validations, authorize, publisher
+        self.clock = clock
 
     def current(self, identity):
         responses = [self.authorize(identity, permission) for permission in PERMISSIONS]
@@ -110,7 +123,7 @@ class TaskPublicationService:
             *self.repository._authority_condition_checks(snapshot=snapshot, runtime_attempt_id=identity.runtime_attempt_id),
         ]
 
-    def claim(self, identity, binding, digest):
+    def claim(self, identity, binding, digest, *, deadline_at=None):
         task = self.current(identity)
         prior = self.read(identity)
         if prior:
@@ -128,6 +141,9 @@ class TaskPublicationService:
             "automatic_replay_permitted": False,
             "owner_token": str(uuid.uuid4()),
         }
+        if deadline_at is not None:
+            row["deadline_at"] = bounded_deadline(deadline_at, task, self.clock())
+            row["worker_authorized_until"] = worker_authorized_until(row["deadline_at"], self.clock())
         try:
             self.repository._client.transact_write_items(
                 TransactItems=[
@@ -150,20 +166,26 @@ class TaskPublicationService:
 
     def settle(self, identity, row, result):
         task = self.current(identity)
-        current = self.read(identity)
-        if current != row:
-            raise TaskStoreError("Task publication ownership changed")
-        updated = {**row, "operation_status": "confirmed", "result": result}
+        if "deadline_at" in row:
+            current = require_live_owner(self.repository, row, self.clock())
+        else:
+            current = self.read(identity)
+            if current != row:
+                raise TaskStoreError("Task publication ownership changed")
+        updated = {**current, "operation_status": "confirmed", "result": result}
+        condition = "owner_token = :owner AND request_digest = :digest AND operation_status = :pending"
+        values = {":owner": row["owner_token"], ":digest": row["request_digest"], ":pending": "pending"}
+        if "deadline_at" in row:
+            condition += " AND deadline_at > :now AND worker_authorized_until > :now"
+            values[":now"] = timestamp(self.clock())
         self.repository._client.transact_write_items(
             TransactItems=[
                 {
                     "Put": {
                         "TableName": self.repository.table_name,
                         "Item": _serialize(updated),
-                        "ConditionExpression": "owner_token = :owner AND request_digest = :digest AND operation_status = :pending",
-                        "ExpressionAttributeValues": _serialize(
-                            {":owner": row["owner_token"], ":digest": row["request_digest"], ":pending": "pending"}
-                        ),
+                        "ConditionExpression": condition,
+                        "ExpressionAttributeValues": _serialize(values),
                     }
                 },
                 *self.fences(identity, task),
@@ -184,18 +206,94 @@ class TaskPublicationService:
                 raise TaskStoreError("Task publication outcome unconfirmed; do not replay")
             return {**row["result"], "receipt_id": fingerprint}
 
+        return await self._publish(identity, manifest, binding, fingerprint, row)
+
+    async def request(self, identity, *, attempt, deadline_at, launch, **arguments):
+        """Start once, or poll the same durable intent without repeating effects.
+
+        The route supplies a tracked launcher and a publisher that opens its own
+        database session and reauthenticates its copied, in-memory workload proof.
+        A failed or vanished owner is never replaced, even after its deadline.
+        """
+        manifest, binding, fingerprint = await run_in_threadpool(self.prepare, identity, **arguments)
+        # Validate the transport binding before claiming or scheduling work.
+        pending_receipt(
+            {"binding": binding, "request_digest": fingerprint, "deadline_at": ""},
+            operation="repository-publication",
+            attempt=attempt,
+        )
+        row, created = await run_in_threadpool(self.claim, identity, binding, fingerprint, deadline_at=deadline_at)
+        if row["operation_status"] == "confirmed":
+            return {**row["result"], "receipt_id": fingerprint}
+        if row["operation_status"] != "pending" or "deadline_at" not in row:
+            raise TaskStoreError("Task publication outcome unconfirmed; do not replay")
+        require_before_deadline(row, self.clock())
+        if not created:
+            task = await run_in_threadpool(self.current, identity)
+            fences = await run_in_threadpool(self.fences, identity, task)
+            row = await run_in_threadpool(refresh_worker, self.repository, row, self.clock(), fences)
+            if row["operation_status"] == "confirmed":
+                return {**row["result"], "receipt_id": fingerprint}
+        if created:
+
+            async def publish():
+                try:
+                    async with timeout(remaining_seconds(row, self.clock())):
+                        await self._publish(identity, manifest, binding, fingerprint, row)
+                except (Exception, CancelledError):
+                    await run_in_threadpool(self._unknown, identity, row)
+                    raise
+
+            try:
+                launch("publication:" + fingerprint, publish)
+            except Exception:
+                await run_in_threadpool(self._unknown, identity, row)
+                raise TaskStoreError("Task publication was not launched; reconciliation required") from None
+        return pending_receipt(row, operation="repository-publication", attempt=attempt)
+
+    def _unknown(self, identity, row):
+        # Recording an uncertain outcome cannot grant authority or perform a
+        # provider effect. Keep even a revoked attempt's no-replay journal.
+        try:
+            self.repository._client.update_item(
+                TableName=self.repository.table_name,
+                Key=_serialize({"event_id": task_ops_partition(identity.task_id), "arrived_at": KEY}),
+                UpdateExpression="SET operation_status = :unknown",
+                ConditionExpression="owner_token = :owner AND request_digest = :digest AND operation_status = :pending",
+                ExpressionAttributeValues=_serialize(
+                    {
+                        ":owner": row["owner_token"],
+                        ":digest": row["request_digest"],
+                        ":pending": "pending",
+                        ":unknown": "unknown",
+                    }
+                ),
+            )
+        except Exception:
+            # Pending is equally non-replayable if durable failure recording is
+            # unavailable. Never replace the authoritative provider exception.
+            pass
+
+    async def _publish(self, identity, manifest, binding, fingerprint, row):
         async def reauthorize():
+            if "deadline_at" in row:
+                await run_in_threadpool(require_live_owner, self.repository, row, self.clock())
+            else:
+                current = await run_in_threadpool(self.read, identity)
+                if current != row:
+                    raise TaskStoreError("Task publication ownership changed")
             task = await run_in_threadpool(self.current, identity)
             if task["repository_binding"] != binding["repository_binding"]:
                 raise TaskStoreError("Task publication repository changed")
 
+        await reauthorize()
         result = await self.publisher(
             tenant=identity.tenant,
             task_id=identity.task_id,
             frozen=binding["repository_binding"],
             manifest=manifest,
-            title=title,
-            body=body,
+            title=binding["title"],
+            body=binding["body"],
             reauthorize=reauthorize,
         )
         # Publication adapter is trusted, but malformed/misbound receipts must not
@@ -206,7 +304,7 @@ class TaskPublicationService:
             "provider": manifest["provider"],
             "repository_id": manifest["repository_id"],
             "source_revision": manifest["source_revision"],
-            "local_head": commit,
+            "local_head": binding["commit"],
             "tree": manifest["tree"],
             "state": "open",
             "draft": False,

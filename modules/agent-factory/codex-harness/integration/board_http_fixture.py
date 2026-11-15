@@ -10,11 +10,13 @@ use Moto and the enrolled validator runs in a real isolated local container.
 
 from __future__ import annotations
 
-import asyncio
+import base64
 import hashlib
 import io
 import json
 import tarfile
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from urllib.parse import urlparse
 
@@ -22,12 +24,29 @@ import requests
 from botocore.credentials import Credentials
 from fastapi import FastAPI
 from fastapi.encoders import jsonable_encoder
-from httpx import ASGITransport, AsyncClient
+from fastapi.testclient import TestClient
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from urllib3.response import HTTPResponse
 
 
-def install_board_http_transport(gateway, *, monkeypatch, reads, policy, events, workflow):
+def install_board_http_transport(
+    gateway,
+    *,
+    monkeypatch,
+    request,
+    runtime,
+    pod,
+    reads,
+    policy,
+    events,
+    workflow,
+    admission_budget,
+    asynchronous=True,
+):
     from src.agentauth import (
+        task_agent_runtime,
+        task_background,
         task_repository_publication,
         task_repository_source,
         task_runtime_routes,
@@ -39,8 +58,8 @@ def install_board_http_transport(gateway, *, monkeypatch, reads, policy, events,
     from src.agentauth.task_repository_policy import repositories
     from src.agentauth.task_source_staging import TaskSourceStaging
     from src.agentauth.task_validation_evidence import TaskValidationEvidence
-    from src.shared.database import get_db
-    from src.tasks import http, internal_artifacts, routes
+    from src.shared import database
+    from src.tasks import command_routes, http, internal_artifacts, routes
 
     store = reads.repository
     source_binding = repositories(policy)["application"]
@@ -52,30 +71,110 @@ def install_board_http_transport(gateway, *, monkeypatch, reads, policy, events,
         "repository-source",
         "repository-publication",
         "repository-completion",
+        "finalize",
     }
 
-    async def authenticate(_):
-        return gateway.identity()
+    # Transport identity remains a fixture, but the original run credential is
+    # really signed by TaskRuntime and capture() checks its actual expiry. The
+    # projected workload represents the bounded token accepted by TokenReview.
+    claims = (
+        base64.urlsafe_b64encode(
+            json.dumps(
+                {
+                    "exp": int((datetime.now(UTC) + timedelta(hours=1)).timestamp()),
+                    "sub": "fixture:" + pod.uid,
+                }
+            ).encode()
+        )
+        .decode()
+        .rstrip("=")
+    )
+    workload_token = "fixture." + claims + ".signature"
+    monkeypatch.setattr("lib.task_run_client.read_workload_token", lambda: workload_token)
+    if not asynchronous:
+        # Emulate the pre-negotiation worker: it signs no protocol header and
+        # accepts only HTTP200 for these operations. Never rewrite signed wire
+        # headers in the delivery fixture or make the production route lie.
+        monkeypatch.setattr("lib.task_run_client._PENDING_OPERATIONS", frozenset())
+
+    async def authenticate(incoming):
+        assert incoming.headers["X-Adp-Workload-Token"] == workload_token
+        return runtime.authenticate(
+            credential=incoming.headers["X-Adp-Run-Credential"], pod=pod, require_attempt=True
+        )
+
+    async def authenticate_settlement(incoming):
+        assert incoming.headers["X-Adp-Workload-Token"] == workload_token
+        return runtime.authenticate_settlement(pod=pod)
 
     monkeypatch.setattr(task_runtime_routes, "authenticate_task_attempt", authenticate)
     monkeypatch.setattr(task_tool_routes, "authenticate_task_attempt", authenticate)
-    monkeypatch.setattr(task_tool_routes, "authenticate_task_settlement", authenticate)
-    monkeypatch.setattr(task_tool_routes, "get_task_agent_runtime", lambda: SimpleNamespace())
+    monkeypatch.setattr(task_tool_routes, "authenticate_task_settlement", authenticate_settlement)
+
+    def fixture_runtime():
+        return SimpleNamespace(env=runtime.env)
+
+    monkeypatch.setattr(task_agent_runtime, "get_task_agent_runtime", fixture_runtime)
+    monkeypatch.setattr(task_tool_routes, "get_task_agent_runtime", fixture_runtime)
     monkeypatch.setattr(
         task_tool_routes, "task_runtime", lambda *args, **kwargs: SimpleNamespace(repository=store)
     )
     monkeypatch.setattr(internal_artifacts, "get_store", lambda: reads)
     monkeypatch.setattr(routes, "get_store", lambda: reads)
+    monkeypatch.setattr(command_routes, "get_store", lambda: reads)
+
+    async def settle_admission(repository, identity):
+        from src.agentauth.task_budget_settlement import settle_task_admission
+
+        assert repository is store
+        assert await settle_task_admission(repository, identity, budget=admission_budget) is True
+
+    monkeypatch.setattr(command_routes, "settle_admission_headroom", settle_admission)
     monkeypatch.setenv(http.FLAG_WORKER, "true")
     monkeypatch.setattr(
         "adp_trigger.transport_identity.worker_credentials",
         lambda _: Credentials("fixture", "fixture", "fixture"),
     )
 
-    async def fetch_source(*, db, tenant, frozen, reauthorize):
-        assert db is None and tenant == gateway.identity().tenant
+    sessions = []
+
+    class OwnedSession(AsyncSession):
+        async def __aenter__(self):
+            await super().__aenter__()
+            self.info["fixture_open"] = True
+            sessions.append(self)
+            return self
+
+        async def __aexit__(self, *args):
+            try:
+                return await super().__aexit__(*args)
+            finally:
+                self.info["fixture_open"] = False
+
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    session_factory = async_sessionmaker(engine, class_=OwnedSession, expire_on_commit=False)
+    monkeypatch.setattr(database, "get_session_factory", lambda: session_factory)
+
+    async def request_session():
+        async with session_factory() as session:
+            session.info["fixture_request"] = True
+            yield session
+
+    async def require_provider_session(db):
+        assert isinstance(db, OwnedSession) and db.info["fixture_open"]
+        assert not db.info.get("fixture_request"), "provider borrowed the HTTP request's session"
+        assert await db.scalar(text("SELECT 1")) == 1
+
+    async def fetch_source(
+        *, db, tenant, frozen, reauthorize, selected_commit=None, on_selected=None
+    ):
+        await require_provider_session(db)
+        assert tenant == gateway.identity().tenant
         assert frozen == {"alias": "application", "binding": source_binding}
+        assert selected_commit in (None, "b" * 40)
         await reauthorize()
+        if on_selected is not None:
+            await on_selected("b" * 40)
         source = io.BytesIO()
         with tarfile.open(fileobj=source, mode="w:gz") as archive:
             for path, content in (
@@ -95,11 +194,12 @@ def install_board_http_transport(gateway, *, monkeypatch, reads, policy, events,
         )
 
     async def authorize_connection(*, db, tenant, binding):
-        assert db is None and tenant == gateway.identity().tenant
+        assert isinstance(db, OwnedSession) and db.info["fixture_open"]
+        assert tenant == gateway.identity().tenant
         assert binding == source_binding
 
     async def publish_change(*, db, **kwargs):
-        assert db is None
+        await require_provider_session(db)
         await kwargs["reauthorize"]()
         proposal = kwargs["manifest"]
         workflow["manifest"] = proposal
@@ -122,7 +222,7 @@ def install_board_http_transport(gateway, *, monkeypatch, reads, policy, events,
         }
 
     async def observe_change(*, db, **kwargs):
-        assert db is None
+        await require_provider_session(db)
         await kwargs["reauthorize"]()
         events.append("completion-observed")
         return dict(kwargs["receipt"])
@@ -147,11 +247,29 @@ def install_board_http_transport(gateway, *, monkeypatch, reads, policy, events,
             publisher=None,
         )
 
-    app = FastAPI()
+    @asynccontextmanager
+    async def lifespan(app):
+        try:
+            yield
+        finally:
+            # Match the gateway's production cancellation/drain before closing
+            # SQL resources. One event loop survives all requests and polls.
+            try:
+                await task_background.drain(app)
+                assert not getattr(app.state, "task_provider_work", {})
+                assert sessions and all(not session.info["fixture_open"] for session in sessions)
+            finally:
+                await engine.dispose()
+
+    app = FastAPI(lifespan=lifespan)
     app.dependency_overrides[require_agent_transport] = lambda: None
-    app.dependency_overrides[get_db] = lambda: None
+    app.dependency_overrides[database.get_db] = request_session
     app.include_router(internal_artifacts.router)
     app.include_router(task_tool_routes.router)
+    app.include_router(command_routes.router)
+    transport = TestClient(app)
+    transport.__enter__()
+    request.addfinalizer(lambda: transport.__exit__(None, None, None))
 
     class Session:
         trust_env = True
@@ -170,8 +288,23 @@ def install_board_http_transport(gateway, *, monkeypatch, reads, policy, events,
             )
             assert self.trust_env is False and kwargs["allow_redirects"] is False
             assert kwargs["headers"]["Authorization"].startswith("AWS4-HMAC-SHA256 ")
-            assert kwargs["headers"]["X-Adp-Workload-Token"] == "fixture-projected-workload"
+            assert kwargs["headers"]["X-Adp-Workload-Token"] == workload_token
             action = parsed.path.removeprefix("/internal/v1/agent/task/")
+            if action in {
+                "repository-source",
+                "repository-publication",
+                "repository-completion",
+                "finalize",
+            }:
+                protocol = kwargs["headers"].get(task_background.PROVIDER_PROTOCOL_HEADER)
+                assert protocol == (task_background.PROVIDER_PROTOCOL if asynchronous else None)
+                signed = (
+                    kwargs["headers"]["Authorization"]
+                    .split("SignedHeaders=", 1)[1]
+                    .split(",", 1)[0]
+                    .split(";")
+                )
+                assert (task_background.PROVIDER_PROTOCOL_HEADER.lower() in signed) is asynchronous
             if action in {"bootstrap", "settlement"}:
                 # Both authenticate with workload proof: settlement must still
                 # work after an attempt's run credential has expired or stopped.
@@ -181,29 +314,26 @@ def install_board_http_transport(gateway, *, monkeypatch, reads, policy, events,
             body = json.loads(kwargs["data"])
             try:
                 if action in routed:
-
-                    async def deliver():
-                        async with AsyncClient(
-                            transport=ASGITransport(app=app),
-                            base_url="https://fixture.execute-api.us-east-1.amazonaws.com",
-                        ) as client:
-                            response = await client.post(
-                                parsed.path, content=kwargs["data"], headers=kwargs["headers"]
-                            )
-                            if action == "repository-publication" and response.status_code == 200:
-                                # A repeated transport delivery returns the same
-                                # durable result and cannot publish a second PR.
-                                duplicate = await client.post(
-                                    parsed.path, content=kwargs["data"], headers=kwargs["headers"]
-                                )
-                                assert (
-                                    duplicate.status_code == response.status_code
-                                    and duplicate.json() == response.json()
-                                )
-                                workflow["publication"] = publication().read(gateway.identity())
-                            return response.status_code, response.content
-
-                    status, content = asyncio.run(deliver())
+                    if action == "finalize":
+                        if gateway.finalize_body is None:
+                            gateway.inspect_finalization_evidence(body)
+                        else:
+                            assert gateway.finalize_body == body, "finalization poll changed body"
+                    response = transport.post(
+                        parsed.path, content=kwargs["data"], headers=kwargs["headers"]
+                    )
+                    if action == "repository-publication" and response.status_code == 200:
+                        # A repeated transport delivery returns the same
+                        # durable result and cannot publish a second PR.
+                        duplicate = transport.post(
+                            parsed.path, content=kwargs["data"], headers=kwargs["headers"]
+                        )
+                        assert (
+                            duplicate.status_code == response.status_code
+                            and duplicate.json() == response.json()
+                        )
+                        workflow["publication"] = publication().read(gateway.identity())
+                    status, content = response.status_code, response.content
                 else:
                     result = getattr(gateway, "gateway_" + action.replace("-", "_"))(body)
                     status, content = 200, json.dumps(jsonable_encoder(result)).encode()

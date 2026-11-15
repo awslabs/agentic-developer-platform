@@ -329,6 +329,7 @@ class ShutdownAdmissionMiddleware:
 async def lifespan(app: FastAPI):
     logger.info("BedrockGateway starting up", extra={"event": "startup"})
     app.state.shutting_down = False
+    app.state.task_provider_work = {}
     app.state.metered_responses_ready = False
 
     # Issue #2918: Only run create_all when BG_DB_AUTO_CREATE=true (local dev).
@@ -492,6 +493,9 @@ async def lifespan(app: FastAPI):
     finally:
         app.state.shutting_down = True
         app.state.metered_responses_ready = False
+        from src.agentauth.task_background import drain as drain_task_provider_work
+
+        await drain_task_provider_work(app)
         if app.state.request_log_queue is not None:
             await app.state.request_log_queue.close()
             app.state.request_log_queue = None

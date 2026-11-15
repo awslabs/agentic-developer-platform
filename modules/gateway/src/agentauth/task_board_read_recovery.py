@@ -77,6 +77,9 @@ def _model_basis(model):
 
 
 def _basis(task, grant, operations, validation):
+    from src.agentauth.task_recovery_eligibility import stopped_source_preparations
+
+    preparations = stopped_source_preparations(task, grant, operations)
     models = [row for row in operations if row["arrived_at"].startswith("MODEL#")]
     tools = [row for row in operations if row["arrived_at"].startswith("TOOL#")]
     if len(models) != 1 or len(tools) != 1:
@@ -85,7 +88,9 @@ def _basis(task, grant, operations, validation):
     if any(row["arrived_at"].startswith("PUBLICATION#") for row in operations):
         raise ValueError("Publication inventory must be empty")
     if any(
-        not row["arrived_at"].startswith(("MODEL#", "TOOL#", "SOURCE#", "BOARD_READ_RECOVERY#", "MODEL_ACCOUNTING_RECOVERY#")) for row in operations
+        row not in preparations
+        and not row["arrived_at"].startswith(("MODEL#", "TOOL#", "SOURCE#", "BOARD_READ_RECOVERY#", "MODEL_ACCOUNTING_RECOVERY#"))
+        for row in operations
     ):
         raise ValueError("Unsupported Task operation inventory")
     if any(any(row.get(key) != task.get(key) for key in _IDENTITY) for row in (model, tool)):
@@ -181,6 +186,7 @@ def _basis(task, grant, operations, validation):
         "tool": tool,
         "model": _model_basis(model),
         "sources": [row for row in operations if row["arrived_at"].startswith("SOURCE#")],
+        **({"source_preparations": preparations} if preparations else {}),
         "validation": validation,
         "workload": {key: grant["workload_" + key] for key in ("uid", "name", "namespace")},
     }
