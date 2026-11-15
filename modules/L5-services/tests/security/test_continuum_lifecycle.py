@@ -271,6 +271,110 @@ async def prepare_collection(db):
         await session.commit()
 
 
+@pytest.mark.parametrize('scan', ['SCANNING', 'SUCCEEDED'])
+async def test_long_installed_poll_commits_once_and_retains_the_native_scan(db, scan):
+    instant = NOW
+    envelope = (await owed(db))[0]
+
+    async def observe(run, native, claim, provider):
+        nonlocal instant
+        assert adapter.observe.await_count == 1
+        instant += timedelta(seconds=120)
+        # A delayed/duplicate SQS delivery cannot start another observation
+        # while the original worker verifies the source and native inventories.
+        assert not await worker.execute(envelope)
+        obs = observation(run, scan=scan, work='pending' if scan == 'SCANNING' else 'settled', now=instant)
+        return AdapterOutcome(obs['outcome'], observation=obs)
+
+    adapter = SimpleNamespace(observe=AsyncMock(side_effect=observe), submit=AsyncMock(), collect=AsyncMock())
+    worker = ExecutionService(db, None, None, AsyncMock(), AsyncMock(return_value=SimpleNamespace()),
+        security_continuum_adapter=adapter, clock=lambda: instant, service_id='security')
+    assert await worker.execute(envelope)
+    assert not await worker.execute(envelope)
+    run = await current(db)
+    assert run.state == ('running' if scan == 'SCANNING' else 'collecting')
+    assert run.provider_state == ('running' if scan == 'SCANNING' else 'completed')
+    assert run.native_job_ref == NATIVE
+    assert run.monitoring['last_successful_poll_at'] == instant.isoformat()
+    assert run.monitoring['latest_observation']['native_status'] == scan
+    assert run.monitoring[FIELD]['state'] == 'verified'
+    async with db() as session:
+        original = await session.get(Work, ('tenant', 'work'))
+        assert original.completed_at is not None and original.fence == 1
+        assert await session.scalar(select(func.count()).select_from(Work)) == 2
+        assert await session.scalar(select(func.count()).select_from(WorkerAttempt)) == 0
+    assert (await owed(db))[1].kind == ('poll' if scan == 'SCANNING' else 'collect')
+    adapter.observe.assert_awaited_once()
+    adapter.submit.assert_not_awaited()
+    adapter.collect.assert_not_awaited()
+    worker.authorize.assert_awaited_once()
+    worker.publish.assert_awaited_once()
+    await no_result(db)
+
+
+@pytest.mark.parametrize('lost', ['expired', 'replacement', 'run_revision', 'owner'])
+async def test_long_poll_cannot_commit_after_losing_current_authority(db, lost):
+    instant = NOW
+
+    async def observe(run, native, claim, provider):
+        nonlocal instant
+        instant += timedelta(seconds=120)
+        assert await claim_work(db, claim.work_id, claim.generation, now=instant, service_id='security') is None
+        if lost in {'run_revision', 'owner'}:
+            async with db() as session:
+                if lost == 'run_revision':
+                    (await session.get(Run, ('tenant', 'run'))).revision += 1
+                else:
+                    (await session.get(Work, ('tenant', 'work'))).lease_owner = 'another-owner'
+                await session.commit()
+        else:
+            instant = NOW + timedelta(seconds=961)
+            if lost == 'replacement':
+                replacement = await claim_work(db, claim.work_id, claim.generation, now=instant, service_id='security')
+                assert replacement is not None and replacement.fence > claim.fence
+        assert not await renew_work_lease(db, claim, now=instant, lease_seconds=960)
+        obs = observation(run, now=instant)
+        return AdapterOutcome('completed', observation=obs)
+
+    adapter = SimpleNamespace(observe=AsyncMock(side_effect=observe))
+    worker = ExecutionService(db, None, None, AsyncMock(), AsyncMock(return_value=SimpleNamespace()),
+        security_continuum_adapter=adapter, clock=lambda: instant, service_id='security')
+    assert not await worker.execute((await owed(db))[0])
+    run = await current(db)
+    assert run.state == 'running' and run.provider_state == 'running' and run.native_job_ref == NATIVE
+    assert FIELD not in (run.monitoring or {})
+    assert 'last_successful_poll_at' not in (run.monitoring or {})
+    assert (await owed(db))[1].completed_at is None
+    async with db() as session:
+        assert await session.scalar(select(func.count()).select_from(Work)) == 1
+        assert await session.scalar(select(func.count()).select_from(WorkerAttempt)) == 0
+    await no_result(db)
+    worker.publish.assert_not_awaited()
+
+
+async def test_long_poll_rejects_another_native_scan(db):
+    instant = NOW
+
+    async def observe(run, native, claim, provider):
+        nonlocal instant
+        instant += timedelta(seconds=120)
+        obs = observation(run, now=instant)
+        obs['native_job_ref'] = {**NATIVE, 'record_id': 'another-scan'}
+        return AdapterOutcome('completed', observation=obs)
+
+    adapter = SimpleNamespace(observe=AsyncMock(side_effect=observe))
+    worker = ExecutionService(db, None, None, AsyncMock(), AsyncMock(return_value=SimpleNamespace()),
+        security_continuum_adapter=adapter, clock=lambda: instant, service_id='security')
+    with pytest.raises(ValueError, match='provider status does not match pinned job'):
+        await worker.execute((await owed(db))[0])
+    run = await current(db)
+    assert run.state == 'running' and run.native_job_ref == NATIVE
+    assert FIELD not in (run.monitoring or {})
+    assert (await owed(db))[1].completed_at is None
+    await no_result(db)
+    worker.publish.assert_not_awaited()
+
+
 async def test_long_installed_collection_keeps_lease_and_registers_result_once(db):
     await prepare_collection(db)
     instant = NOW
