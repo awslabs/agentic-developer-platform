@@ -142,7 +142,7 @@ export default function ProductProfileSections({ productId, projectId, revision,
       {retryWrite && <Button variant="secondary" disabled={saving} onClick={() => void save(pending.current!.patch)}>Check save status</Button>}
     </section>
     {addResource && profile?.can_edit && <ProductAddResource key={`${productId}:${addResource.kind}`} productId={productId} projectId={profile.base_project_id ?? projectId} {...addResource}
-      onSaved={() => { void refresh(); onSaved(); }} onClose={() => {
+      onSaved={() => { if (addResource.kind === 'repository') { setQuery(''); setShowAll(true); } void refresh(); onSaved(); }} onClose={() => {
         setAddResource(null);
         setSearchParams(current => { const next = new URLSearchParams(current); next.delete('connection_setup'); return next; }, { replace: true });
         window.setTimeout(() => setupTrigger.current?.focus(), 0);

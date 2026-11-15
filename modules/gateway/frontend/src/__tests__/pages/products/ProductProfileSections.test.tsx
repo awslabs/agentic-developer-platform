@@ -6,7 +6,7 @@ import ProductProfileSections from '@/pages/products/ProductProfileSections';
 import { getSharedProductProfile, updateSharedProductProfile, type SharedProductProfile } from '@/services/products';
 
 vi.mock('@/services/products', async original => ({ ...await original<typeof import('@/services/products')>(), getSharedProductProfile: vi.fn(), updateSharedProductProfile: vi.fn() }));
-vi.mock('@/pages/products/ProductSources', () => ({ default: ({ projectId, intent }: { projectId: string; intent?: string }) => <p>Connections for {projectId}{intent && ` (${intent})`}</p> }));
+vi.mock('@/pages/products/ProductSources', () => ({ default: ({ projectId, intent, onSaved }: { projectId: string; intent?: string; onSaved: () => void }) => <><p>Connections for {projectId}{intent && ` (${intent})`}</p>{intent === 'github' && <button onClick={onSaved}>Finish repository addition</button>}</> }));
 vi.mock('@/pages/products/ProductGitlabHome', () => ({ default: () => null }));
 const fixture: SharedProductProfile = {
   product_id: 'product', revision: 7, base_project_id: 'base', can_edit: true, not_applicable: [], knowledge_count: 2,
@@ -59,6 +59,21 @@ describe('Shared Product Profile', () => {
     mount(); await screen.findByText('4 of 5 sections complete');
     expect(screen.getByRole('button', { name: 'Add repository' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Add AWS account' })).toBeDisabled();
+  });
+
+  it('reveals a newly added repository beyond the initial eight and clears a previous search', async () => {
+    const resources = Array.from({ length: 9 }, (_, index) => ({ ...fixture.resources[0], id: `repo-${index}`, label: `example/existing-${index}` }));
+    vi.mocked(getSharedProductProfile).mockResolvedValue({ ...fixture, resources });
+    mount(); await screen.findByText('example/existing-0');
+    expect(screen.queryByText('example/existing-8')).not.toBeInTheDocument();
+    await userEvent.type(screen.getByRole('textbox', { name: 'Find a repository' }), 'existing-0');
+    await userEvent.click(screen.getByRole('button', { name: 'Add repository' }));
+    await userEvent.click(screen.getByRole('button', { name: /GitHub/ }));
+    vi.mocked(getSharedProductProfile).mockResolvedValue({ ...fixture, resources: [...resources, { ...fixture.resources[0], id: 'new', label: 'example/new-repository' }] });
+    await userEvent.click(screen.getByRole('button', { name: 'Finish repository addition' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Done' }));
+    expect(await screen.findByText('example/new-repository')).toBeVisible();
+    expect(screen.getByRole('textbox', { name: 'Find a repository' })).toHaveValue('');
   });
 
   it('saves repository purpose and default in one product-level write', async () => {

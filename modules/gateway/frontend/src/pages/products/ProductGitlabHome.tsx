@@ -10,7 +10,7 @@ interface Home {
   can_create?: boolean;
 }
 
-export default function ProductGitlabHome({ productId, onBrowse, disabled = false }: { productId: string; onBrowse?: () => void; disabled?: boolean }) {
+export default function ProductGitlabHome({ productId, onBrowse, onCreate, disabled = false }: { productId: string; onBrowse?: () => void; onCreate?: () => void; disabled?: boolean }) {
   const [home, setHome] = useState<Home | null>(null);
   const [error, setError] = useState('');
   const [opening, setOpening] = useState(false);
@@ -36,22 +36,16 @@ export default function ProductGitlabHome({ productId, onBrowse, disabled = fals
     return () => { cancelled = true; active.current = false; clearTimeout(timer); };
   }, [productId]);
 
-  const open = async (create = false) => {
-    // Open during the click so browsers allow the new tab; keep the picker here.
-    const tab = create ? window.open('about:blank', '_blank') : null;
-    if (create && !tab) { setError('Allow a new tab to open the GitLab repository form, then try again.'); return; }
-    if (tab) tab.opener = null;
+  const open = async () => {
     setOpening(true);
     setError('');
     try {
-      const handoff = await apiClient.post<{ redirect_url?: string; message?: string }>(`/v1/products/${encodeURIComponent(productId)}/gitlab/launch${create ? '?destination=create_repository' : ''}`);
-      if (!active.current) { tab?.close(); return; }
+      const handoff = await apiClient.post<{ redirect_url?: string; message?: string }>(`/v1/products/${encodeURIComponent(productId)}/gitlab/launch`);
+      if (!active.current) return;
       if (!handoff.redirect_url) throw new Error(handoff.message || 'GitLab access is being prepared. Please try again shortly.');
       const destination = validateGitlabDestination(handoff.redirect_url);
-      if (tab) { tab.location.replace(destination); setOpening(false); }
-      else window.location.assign(destination);
+      window.location.assign(destination);
     } catch (reason) {
-      tab?.close();
       if (!active.current) return;
       setError(reason instanceof Error ? reason.message : 'GitLab sign-in is temporarily unavailable.');
       setOpening(false);
@@ -64,10 +58,10 @@ export default function ProductGitlabHome({ productId, onBrowse, disabled = fals
     {error && <p role="alert">{error}</p>}
     <div className="flex flex-wrap gap-2">
       <Button disabled={disabled || opening || home?.status !== 'ready'} onClick={onBrowse}>Add existing repository</Button>
-      <Button variant="secondary" disabled={disabled || opening || !home?.can_create} onClick={() => void open(true)}>Create repository</Button>
+      <Button variant="secondary" disabled={disabled || opening || !home?.can_create || !onCreate} onClick={onCreate}>Create repository</Button>
     </div>
     {home?.status === 'ready' && !home.can_create && <p className="product-muted">Your team role can browse repositories. A team member or lead can create one.</p>}
-    <p className="product-muted">Create opens ADP GitLab in a new tab with this product’s space selected. After creating, refresh the repositories here and add it to the product.</p>
+    <p className="product-muted">New repositories are private, shared with your product team, and added to Profile automatically.</p>
   </section>;
 
   if (home?.status === 'disabled') return null;
