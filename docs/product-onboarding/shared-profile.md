@@ -17,8 +17,10 @@ Product's managed space and **Create repository**, which opens GitLab's native
 form in another tab with that space preselected. After creating, refresh the list
 and add the repository to the Product. ADP sign-in and team membership supply
 GitLab access; no separate token is requested. Creation requires a ready space
-and a team role mapped to GitLab Developer or higher. Existing source admission
-and verification requirements still apply.
+and a team role mapped to GitLab Developer or higher. Native repository listing,
+linking and access verification work independently of the optional DevLake
+module. Product source admission, team membership and verification requirements
+still apply; DevLake enrichment and collection retain their separate controls.
 
 Use **Add AWS account** in Environments to select an existing verified account
 or connect a new one, then name its environment. Setup returns to account
