@@ -31,7 +31,7 @@ from tests.tasks.test_store import NOW, _bind_attempt
 
 
 @pytest.mark.asyncio
-async def test_board_tools_read_publish_and_update_through_real_worker_http(store, adapter, monkeypatch):
+async def test_board_tools_read_publish_and_update_through_real_worker_http(store, adapter, monkeypatch, contract):
     admission, caller, submit, _, _ = setup_admission(store, adapter, monkeypatch)
     admitted = await admission.admit(caller=caller, submit=submit, idempotency_key="board-worker-http", db=None)
     attempt_id = _bind_attempt(store, admitted["task_id"], admitted["invocation_id"])
@@ -102,6 +102,7 @@ async def test_board_tools_read_publish_and_update_through_real_worker_http(stor
             assert record.task_id == admitted["task_id"]
             assert hashlib.sha256(content).hexdigest() == result["artifact"]["content_sha256"]
             assert json.loads(content) == result["result"]
+            assert contract(result["result"], "internal-adapters.schema.json#/$defs/artifact_response") == []
             return result["result"]
 
         board = await tool("task_board.read", {"offset": 0, "limit": 32})
@@ -130,6 +131,28 @@ async def test_board_tools_read_publish_and_update_through_real_worker_http(stor
         )
         assert updated["board_revision"] == 2
         assert store.read_task(admitted["task_id"])["task_board"]["items"][0]["status"] == "in_progress"
+
+        async def move(status, revision):
+            return await tool(
+                "task_board.update",
+                {
+                    "expected_revision": revision,
+                    "updates": [
+                        {"item_id": "first", "status": status, "activity": "Observed validation progress", "evidence_refs": []},
+                    ],
+                },
+            )
+
+        assert (await move("blocked", 2))["board_revision"] == 3
+        before = store.read_task(admitted["task_id"])["task_board"]
+        rejected = await move("validating", 3)
+        assert rejected["status"] == "rejected" and rejected["code"] == "task_board_update_rejected"
+        assert rejected["operation_started"] is False and rejected["board_revision"] == 3
+        assert store.read_task(admitted["task_id"])["task_board"] == before
+        assert "in_progress before validating" in rejected["message"]
+        # The model can use new calls to follow the unchanged transition rules.
+        assert (await move("in_progress", 3))["board_revision"] == 4
+        assert (await move("validating", 4))["board_revision"] == 5
         original = await asyncio.to_thread(worker.artifact, {"schema_version": "1.0", "operation": "read", "run": binding, "artifact_id": ARTIFACT})
         assert base64.b64decode(original["content_base64"]) == window["content"].encode()
 
@@ -142,5 +165,6 @@ async def test_board_tools_read_publish_and_update_through_real_worker_http(stor
         (None, 201),
         ("board_update", 200),
         (None, 201),
+        *[(operation, status) for _ in range(4) for operation, status in [("board_update", 200), (None, 201)]],
         ("read", 200),
     ]

@@ -87,6 +87,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -243,6 +244,20 @@ class TaskStoreError(Exception):
     it with "no such task" is how a storage outage turns into a false ``404`` — or
     worse, into a second execution.
     """
+
+
+class BoardUpdateRejectedError(TaskStoreError):
+    """Deterministic board validation failed before any report transaction.
+
+    This type must never wrap storage, authority, transaction or receipt errors.
+    The report identity was checked first, so an existing committed report cannot
+    be replaced by a rejection of a subsequently observed board revision.
+    """
+
+    def __init__(self, *, request_digest: str, board_revision: int) -> None:
+        self.request_digest = request_digest
+        self.board_revision = board_revision
+        super().__init__("Task board update refused")
 
 
 class AcceptanceConditionError(TaskStoreError):
@@ -1963,28 +1978,66 @@ class TaskStore:
         scope = dict(snapshot["scope"])
         board = None
         if kind == "board.item.updated":
-            from src.tasks.board import apply_updates
+            from src.tasks.board import BoardDefinition, BoardSnapshot, apply_updates
+
+            # Corrupt native progress is not a model input error. Validate its
+            # entire shape and dependency graph before classifying any command.
+            try:
+                native_board = BoardSnapshot.model_validate(snapshot.get("task_board"))
+                if native_board.model_dump() != snapshot["task_board"]:
+                    raise ValueError("Native board snapshot omitted stored fields")
+                BoardDefinition.model_validate(
+                    {
+                        "schema_version": "1.0",
+                        "kind": "task_board",
+                        "title": native_board.title,
+                        "acceptance_criteria": native_board.acceptance_criteria,
+                        "items": [item.model_dump(exclude={"status", "activity", "evidence_refs", "updated_at"}) for item in native_board.items],
+                    }
+                )
+            except (ValueError, TypeError, KeyError) as exc:
+                raise TaskStoreError("Task board snapshot is unavailable") from exc
 
             def attached(ref, *, result_only):
-                attached_ids = snapshot.get("result_artifact_ids", [])
-                if not result_only:
-                    attached_ids = attached_ids + snapshot.get("artifact_ids", [])
-                if ref["artifact_id"] not in attached_ids:
-                    return False
-                artifact = self._get(task_artifact_partition(ref["artifact_id"]), META_SORT_KEY)
-                return bool(
-                    artifact
-                    and artifact.get("scope") == scope
-                    and artifact.get("task_id") == task_id
-                    and artifact.get("content_sha256") == ref["content_sha256"]
-                )
+                try:
+                    attached_ids = snapshot.get("result_artifact_ids", [])
+                    if not result_only:
+                        attached_ids = attached_ids + snapshot.get("artifact_ids", [])
+                    if not isinstance(attached_ids, list) or any(not isinstance(identifier, str) for identifier in attached_ids):
+                        raise ValueError("Invalid native artifact inventory")
+                    if ref["artifact_id"] not in attached_ids:
+                        return False
+                    artifact = self._get(task_artifact_partition(ref["artifact_id"]), META_SORT_KEY)
+                    if (
+                        not isinstance(artifact, dict)
+                        or artifact.get("scope") != scope
+                        or artifact.get("task_id") != task_id
+                        or not isinstance(artifact.get("content_sha256"), str)
+                        or not re.fullmatch(r"[a-f0-9]{64}", artifact["content_sha256"])
+                    ):
+                        raise TaskStoreError("Attached Task board evidence metadata is unavailable")
+                    return artifact["content_sha256"] == ref["content_sha256"]
+                except (ValueError, TypeError, KeyError, AttributeError) as exc:
+                    # Storage decoding/shape failures must bypass command refusal.
+                    raise TaskStoreError("Task board evidence binding is unavailable") from exc
 
+            revision = native_board.revision
             try:
-                if not snapshot.get("task_board"):
-                    raise ValueError("Task has no admitted board")
                 board, data = apply_updates(snapshot["task_board"], data, timestamp=now_iso, evidence_is_attached=attached)
             except (ValueError, TypeError, KeyError) as exc:
-                raise TaskStoreError("Task board update refused") from exc
+                # A duplicate may have committed between the first report lookup
+                # and this snapshot read. Preserve its ordinary idempotent result
+                # instead of turning its now-stale expected revision into refusal.
+                committed = self._get(task_report_partition(task_id), report_key)
+                if committed is not None:
+                    if committed.get("report_digest") != report_digest:
+                        raise IdempotencyConflictError(
+                            task_id=task_id,
+                            stored_digest=str(committed.get("report_digest", "")),
+                            supplied_digest=report_digest,
+                        ) from None
+                    return {"report_id": report_id, "sequence": int(committed["sequence"]), "event_id": str(committed["task_event_id"])}
+                raise BoardUpdateRejectedError(request_digest=report_digest, board_revision=revision) from exc
         report = base_item(
             partition=task_report_partition(task_id),
             sort_key=report_key,

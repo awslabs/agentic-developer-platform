@@ -120,12 +120,37 @@ def _inventory(repository, *, table, partition, prefix=None):
     if prefix:
         condition += " AND begins_with(arrived_at, :prefix)"
         values[":prefix"] = prefix
-    response = repository._client.query(
-        TableName=table, KeyConditionExpression=condition, ExpressionAttributeValues=_serialize(values), ConsistentRead=True, Limit=512
-    )
-    if response.get("LastEvaluatedKey") or len(response.get("Items", [])) >= 512:
-        raise TaskStoreError("Task recovery inventory exceeds its bound")
-    return [_deserialize(row) for row in response.get("Items", [])]
+    arguments = dict(TableName=table, KeyConditionExpression=condition, ExpressionAttributeValues=_serialize(values), ConsistentRead=True, Limit=512)
+    rows = []
+    previous_key = None
+    # DynamoDB can stop at 1 MiB before reaching Limit. Preserve the existing
+    # total-row bound while collecting every page for the later stable re-read.
+    for _ in range(512):
+        response = repository._client.query(**arguments)
+        page = [_deserialize(row) for row in response.get("Items", [])]
+        if len(rows) + len(page) >= 512:
+            raise TaskStoreError("Task recovery inventory exceeds its bound")
+        for row in page:
+            key = row.get("arrived_at")
+            if (
+                row.get("event_id") != partition
+                or not isinstance(key, str)
+                or (prefix and not key.startswith(prefix))
+                or (previous_key is not None and key <= previous_key)
+            ):
+                raise TaskStoreError("Task recovery inventory is out of scope or does not advance")
+            previous_key = key
+        rows.extend(page)
+        cursor = response.get("LastEvaluatedKey")
+        if not cursor:
+            return rows
+        # This exact partition query has no filter: a continuation must name
+        # the last returned item. Empty, repeated, or skipped pages are unsafe.
+        if not page or cursor != _serialize({"event_id": partition, "arrived_at": previous_key}):
+            raise TaskStoreError("Task recovery inventory continuation does not advance")
+        arguments["ExclusiveStartKey"] = cursor
+        arguments["Limit"] = 512 - len(rows)
+    raise TaskStoreError("Task recovery inventory exceeds its page bound")
 
 
 def _read(repository, task_id, tenant, principal, validation_table):
@@ -187,6 +212,7 @@ def _read(repository, task_id, tenant, principal, validation_table):
         )
     model_rows = []
     unresolved_reads = []
+    unresolved_updates = []
     unresolved_validations = []
     for row in operations:
         key = row["arrived_at"]
@@ -202,6 +228,8 @@ def _read(repository, task_id, tenant, principal, validation_table):
         if row.get("operation_status") != "confirmed" and not rejected_no_send:
             if key.startswith("TOOL#") and row.get("tool") == "task_board.read":
                 unresolved_reads.append(row)
+            elif key.startswith("TOOL#") and row.get("tool") == "task_board.update":
+                unresolved_updates.append(row)
             elif key.startswith("TOOL#") and row.get("tool") == "validation.run":
                 unresolved_validations.append(row)
             else:
@@ -244,6 +272,13 @@ def _read(repository, task_id, tenant, principal, validation_table):
             task=task, grant=grant, operations=operations, validation=[native, *jobs], tool=unresolved_reads[0]
         ):
             return blocked("task_operation_outcome_unconfirmed", "A model or tool operation still has an unconfirmed outcome.")
+    if unresolved_updates:
+        from src.agentauth.task_board_update_recovery import has_update_closure
+
+        if len(unresolved_updates) != 1 or not has_update_closure(
+            repository=repository, task=task, grant=grant, operations=operations, validation=[native, *jobs], tool=unresolved_updates[0]
+        ):
+            return blocked("task_operation_outcome_unconfirmed", "A board update lacks its audited native no-effect reconciliation.")
     return {"task": task, "grant": grant, "operations": operations, "models": model_rows, "validation": native, "jobs": jobs, "identity": identity}
 
 

@@ -3,13 +3,14 @@
 # ruff: noqa: F811
 import uuid
 from dataclasses import replace
+from unittest.mock import Mock
 
 import pytest
 
 from src.tasks.board import require_board_completion
 from src.tasks.board_tools import TASK_BOARD_TOOLS
-from src.tasks.records import payload_digest, task_partition
-from src.tasks.store import IdempotencyConflictError, StaleAttemptError, TaskStoreError, _serialize_authority
+from src.tasks.records import payload_digest, task_partition, task_report_partition
+from src.tasks.store import BoardUpdateRejectedError, IdempotencyConflictError, StaleAttemptError, TaskStoreError, _serialize_authority
 from tests.tasks.test_board import ARTIFACT, initial
 from tests.tasks.test_store import TABLE, _bind_attempt, _request, client, store  # noqa: F401
 
@@ -157,17 +158,153 @@ def test_board_capabilities_cannot_be_added_without_validated_plan(store):
         store.accept(replace(request, task_board={**request.task_board, "content_sha256": "d" * 64}))
 
 
-def test_invalid_second_item_rolls_back_entire_batch(store):
+def test_invalid_second_item_rolls_back_entire_batch(store, monkeypatch):
     request = board_request(store)
     store.accept(request)
     attempt = _bind_attempt(store, request.task_id, request.invocation_id)
     command = report(request, attempt)
     command["data"]["updates"].append({"item_id": "second", "status": "in_progress", "activity": "Premature start", "evidence_refs": []})
     before = store.read_task(request.task_id)
-    with pytest.raises(TaskStoreError):
+    transaction = Mock(wraps=store._client.transact_write_items)
+    monkeypatch.setattr(store._client, "transact_write_items", transaction)
+    with pytest.raises(BoardUpdateRejectedError) as rejected:
         store.append_report(**command)
+    assert rejected.value.board_revision == 1
+    assert rejected.value.request_digest == payload_digest(
+        {
+            **{key: command[key] for key in ("task_id", "invocation_id", "generation", "runtime_attempt_id", "data")},
+            "event_type": "board.item.updated",
+            "producer_timestamp": None,
+        }
+    )
+    transaction.assert_not_called()
     assert store.read_task(request.task_id) == before
     assert len(store.read_events(task_id=request.task_id)) == 1
+
+
+@pytest.mark.parametrize("conflicting", [False, True])
+def test_duplicate_report_committed_between_lookup_and_board_read_is_not_rejected(store, monkeypatch, conflicting):
+    request = board_request(store)
+    store.accept(request)
+    attempt = _bind_attempt(store, request.task_id, request.invocation_id)
+    command = report(request, attempt)
+    receipt = store.append_report(**command)
+    if conflicting:
+        command["data"]["updates"][0]["activity"] = "Different request with the same report ID"
+    get = store._get
+    lookups = 0
+
+    def read(partition, key):
+        nonlocal lookups
+        if partition == task_report_partition(request.task_id):
+            lookups += 1
+            if lookups == 1:
+                return None  # First read happened just before the original commit.
+        return get(partition, key)
+
+    monkeypatch.setattr(store, "_get", read)
+    if conflicting:
+        with pytest.raises(IdempotencyConflictError):
+            store.append_report(**command)
+    else:
+        assert store.append_report(**command) == receipt
+    assert lookups == 2
+    assert len(store.read_events(task_id=request.task_id)) == 3
+
+
+def test_report_transaction_response_loss_is_never_a_no_effect_rejection(store, monkeypatch):
+    from botocore.exceptions import EndpointConnectionError
+
+    request = board_request(store)
+    store.accept(request)
+    attempt = _bind_attempt(store, request.task_id, request.invocation_id)
+    write = store._client.transact_write_items
+
+    def lost_response(**kwargs):
+        write(**kwargs)
+        raise EndpointConnectionError(endpoint_url="https://dynamodb.fixture")
+
+    monkeypatch.setattr(store._client, "transact_write_items", lost_response)
+    with pytest.raises(TaskStoreError) as failure:
+        store.append_report(**report(request, attempt))
+    assert not isinstance(failure.value, BoardUpdateRejectedError)
+    assert store.read_task(request.task_id)["task_board"]["revision"] == 2
+
+
+@pytest.mark.parametrize("board", [None, {}, {"revision": True}, {"revision": 0}, {"items": []}])
+def test_missing_or_malformed_native_board_is_not_a_correctable_input_rejection(store, monkeypatch, board):
+    request = board_request(store)
+    store.accept(request)
+    attempt = _bind_attempt(store, request.task_id, request.invocation_id)
+    snapshot = store.read_task(request.task_id)
+    monkeypatch.setattr(store, "read_task", lambda _: {**snapshot, "task_board": board})
+    with pytest.raises(TaskStoreError) as failure:
+        store.append_report(**report(request, attempt))
+    assert not isinstance(failure.value, BoardUpdateRejectedError)
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda board: board["items"][0].pop("status"),
+        lambda board: board["items"][0].pop("dependencies"),
+        lambda board: board["items"][0].pop("input_refs"),
+        lambda board: board["items"][0].update(status="unknown"),
+        lambda board: board["items"][0].update(dependencies=None),
+        lambda board: board["items"][0].update(dependencies=["missing"]),
+        lambda board: board["items"][0].update(dependencies=["second"]),
+        lambda board: board["items"].append(board["items"][0]),
+        lambda board: board["items"][0].update(evidence_refs=[{"artifact_id": "broken"}]),
+    ],
+)
+def test_corrupt_native_items_or_dependency_graph_are_unconfirmed(store, monkeypatch, mutate):
+    request = board_request(store)
+    store.accept(request)
+    attempt = _bind_attempt(store, request.task_id, request.invocation_id)
+    snapshot = store.read_task(request.task_id)
+    mutate(snapshot["task_board"])
+    monkeypatch.setattr(store, "read_task", lambda _: snapshot)
+    with pytest.raises(TaskStoreError) as failure:
+        store.append_report(**report(request, attempt))
+    assert not isinstance(failure.value, BoardUpdateRejectedError)
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        ValueError("decode failure"),
+        TypeError("malformed storage"),
+        KeyError("missing key"),
+        AttributeError("bad record"),
+        None,
+        {},
+        ["bad record"],
+    ],
+)
+def test_evidence_storage_errors_never_become_correctable_input_rejections(store, monkeypatch, failure):
+    from src.tasks.records import task_artifact_partition
+
+    request = board_request(store)
+    store.accept(request)
+    attempt = _bind_attempt(store, request.task_id, request.invocation_id)
+    command = report(request, attempt)
+    command["data"]["updates"][0]["evidence_refs"] = [
+        {"artifact_id": ARTIFACT, "content_sha256": request.task_board["content_sha256"], "pointer": ""},
+    ]
+    get = store._get
+
+    def read(partition, key):
+        if partition == task_artifact_partition(ARTIFACT):
+            if isinstance(failure, Exception):
+                raise failure
+            return failure
+        return get(partition, key)
+
+    monkeypatch.setattr(store, "_get", read)
+    with pytest.raises(TaskStoreError) as caught:
+        store.append_report(**command)
+    assert not isinstance(caught.value, BoardUpdateRejectedError)
+    assert store.read_task(request.task_id)["task_board"]["revision"] == 1
 
 
 def test_native_finalizer_refuses_a_success_report_with_unfinished_board(store):

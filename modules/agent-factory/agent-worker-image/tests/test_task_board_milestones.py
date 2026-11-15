@@ -80,7 +80,7 @@ class Client:
                           "payload": {}, "model_call": {"turn_id": str(uuid.uuid4()), "call_id": str(uuid.uuid4())}}
         def invoke():
             self.effects += 1
-            result = {"status": "executed"}
+            result = {"executed": True}
             return {"protocol_version": 1, "type": "tool.result", "task_id": self.attempt["run"]["task_id"],
                     "request_id": frame["request_id"], "tool": tool, "operation_status": "confirmed", "result": result,
                     "artifact": publish_tool_result(self, attempt=self.attempt, result=result)}

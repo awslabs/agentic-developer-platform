@@ -518,6 +518,9 @@ class TaskRunClient:
             if name == "task_board.update":
                 payload["report_id"] = body["operation_id"]
             result = self.artifact(payload)
+            if name == "task_board.update":
+                from lib.task_board_rejection import board_update_rejected
+                board_update_rejected(result, attempt=body["attempt"], operation_id=body["operation_id"], payload=body["payload"])
             return {"schema_version": "1.0", "task_id": body["attempt"]["run"]["task_id"],
                     "operation_id": body["operation_id"], "operation_status": "confirmed", "result": result,
                     "artifact": publish_tool_result(self, attempt=body["attempt"], result=result)}

@@ -136,7 +136,7 @@ def test_replacement_host_cannot_finalize_with_unknown_validation_work(transport
     ("artifact", {"operation": "read"}, 201, False),
     *[("artifact", {"operation": operation}, status, status == 200)
       for operation in ("list", "read_range", "board_read", "board_update")
-      for status in (200, 201, 202, 204)],
+      for status in (200, 201, 202, 204, 400, 409)],
     ("artifact", {"content_base64": "eA=="}, 200, False),
     ("model", {}, 201, False),
 ])

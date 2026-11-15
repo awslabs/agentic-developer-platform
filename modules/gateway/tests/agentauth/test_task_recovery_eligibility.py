@@ -8,12 +8,13 @@ from unittest.mock import AsyncMock, Mock
 
 import boto3
 import pytest
+from botocore.exceptions import ClientError
 from moto import mock_aws
 
 from src.agentauth.task_budget import TaskBudget, TaskBudgetError
-from src.agentauth.task_recovery_eligibility import inspect_recovery
+from src.agentauth.task_recovery_eligibility import _inventory, inspect_recovery
 from src.tasks.records import payload_digest, task_ops_partition, task_partition
-from src.tasks.store import _serialize
+from src.tasks.store import TaskStoreError, _deserialize, _serialize
 
 TASK = "tsk_10000000-0000-4000-8000-000000000001"
 IDENTITY = {
@@ -336,6 +337,40 @@ async def test_missing_reader_or_settlement_cannot_be_interpreted_as_zero_cost(s
     assert "proof" not in result
 
 
+@pytest.mark.parametrize("audit_state", ["absent", "malformed", "different_call"])
+async def test_unknown_board_update_needs_exact_audited_closure_without_mutating_history(state, audit_state):
+    from src.agentauth.task_board_update_recovery import audit_key
+
+    tool = {
+        **state.operation,
+        "arrived_at": "TOOL#one",
+        "tool": "task_board.update",
+        "call_id": "original-call",
+        "operation_status": "unknown",
+        "content": None,
+        "automatic_replay_permitted": False,
+    }
+    state.client.put_item(TableName="requests", Item=_serialize(tool))
+    if audit_state != "absent":
+        state.client.put_item(
+            TableName="requests",
+            Item=_serialize(
+                {
+                    "event_id": task_ops_partition(TASK),
+                    "arrived_at": audit_key("original-call" if audit_state == "malformed" else "another-call"),
+                    "phase": "complete",
+                }
+            ),
+        )
+    before = state.client.scan(TableName="requests")["Items"]
+    result = await inspect(state)
+    assert result["allowed"] is False
+    assert result["blocker"]["code"] == "task_operation_outcome_unconfirmed"
+    assert state.client.scan(TableName="requests")["Items"] == before
+    state.budget.verify_settlement.assert_not_awaited()
+    state.budget.settle_admission.assert_not_called()
+
+
 async def test_provider_not_started_requires_explicit_rejected_no_send_receipt(state):
     state.operation.update(operation_status="rejected", handoff="not_started", reservation_status="not_reserved", pricing_decision=None)
     state.put()
@@ -422,3 +457,112 @@ async def test_completed_retention_requires_matching_full_inventory_receipt(stat
     assert (await inspect(state))["allowed"] is True
     state.task["artifact_retention"].update(change)
     assert (await inspect(state))["blocker"]["code"] == "task_artifact_retention_unconfirmed"
+
+
+@pytest.mark.parametrize("table", ["requests", "validation"])
+@pytest.mark.parametrize("changed", [False, True])
+async def test_inventory_over_one_megabyte_is_complete_and_rechecked_after_settlement(state, table, changed):
+    partition = task_ops_partition(TASK) if table == "requests" else task_partition(TASK)
+    for index in range(12):
+        row = {"event_id": partition, "arrived_at": f"TRACE#{index:04d}", "payload": "x" * 100_000}
+        if table == "validation":
+            row.update(state.job, arrived_at=f"VALIDATION#{index:04d}", operation_id=str(index))
+        state.client.put_item(TableName=table, Item=_serialize(row))
+    if table == "validation":
+        state.native["validation_operation_count"] = 13
+        state.put()
+
+    original_query = state.client.query
+    expected_rows = []
+    arguments = {
+        "TableName": table,
+        "KeyConditionExpression": "event_id = :task",
+        "ExpressionAttributeValues": _serialize({":task": partition}),
+        "ConsistentRead": True,
+    }
+    while True:
+        page = original_query(**arguments)
+        expected_rows.extend(_deserialize(item) for item in page["Items"])
+        if not page.get("LastEvaluatedKey"):
+            break
+        arguments["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+
+    async def update_late_page(*_):
+        state.client.put_item(TableName=table, Item=_serialize({**row, "payload": "changed" + "x" * 100_000}))
+
+    if changed:
+        state.budget.verify_settlement.side_effect = update_late_page
+    state.client.query = Mock(wraps=original_query)
+    result = await inspect(state)
+    calls = [call.kwargs for call in state.client.query.call_args_list if call.kwargs["TableName"] == table]
+    assert len(calls) == 4 and all(call["ConsistentRead"] is True for call in calls)
+    assert sum("ExclusiveStartKey" in call for call in calls) == 2
+    assert all(call["Limit"] < 512 for call in calls if "ExclusiveStartKey" in call)
+    state.budget.settle_admission.assert_not_called()
+    if changed:
+        assert result["blocker"]["code"] == "task_recovery_changed" and "proof" not in result
+    elif table == "requests":
+        assert result["allowed"] is True
+        assert result["proof"]["operation_inventory_sha256"] == payload_digest(expected_rows)
+    else:
+        assert result["allowed"] is True
+        assert result["proof"]["validation_inventory_sha256"] == payload_digest(
+            {"meta": state.native, "jobs": [item for item in expected_rows if item["arrived_at"].startswith("VALIDATION#")]}
+        )
+
+
+@pytest.mark.parametrize("count", [511, 512, 513])
+def test_inventory_retains_total_row_bound_across_pages(count):
+    rows = [{"event_id": "partition", "arrived_at": f"TOOL#{index:04d}"} for index in range(count)]
+    pages = [
+        {"Items": [_serialize(row) for row in rows[:300]], "LastEvaluatedKey": _serialize(rows[299])},
+        {"Items": [_serialize(row) for row in rows[300:]]},
+    ]
+    repository = SimpleNamespace(_client=SimpleNamespace(query=Mock(side_effect=pages)))
+    if count == 511:
+        assert _inventory(repository, table="table", partition="partition") == rows
+    else:
+        with pytest.raises(TaskStoreError, match="exceeds its bound"):
+            _inventory(repository, table="table", partition="partition")
+    assert repository._client.query.call_count == 2
+    assert repository._client.query.call_args.kwargs["Limit"] == 212
+
+
+@pytest.mark.parametrize("fault", ["duplicate", "backwards", "repeated_cursor", "skipped_cursor", "empty_page", "foreign", "wrong_prefix"])
+def test_inventory_rejects_duplicate_or_unprogressing_pages(fault):
+    first = {"event_id": "partition", "arrived_at": "TOOL#b"}
+    second = {**first, "arrived_at": "TOOL#c"}
+    first_page = {"Items": [_serialize(first)], "LastEvaluatedKey": _serialize(first)}
+    second_page = {"Items": [_serialize(second)]}
+    if fault == "duplicate":
+        second_page["Items"] = [_serialize(first)]
+    elif fault == "backwards":
+        second_page["Items"] = [_serialize({**first, "arrived_at": "TOOL#a"})]
+    elif fault == "repeated_cursor":
+        second_page["LastEvaluatedKey"] = _serialize(first)
+    elif fault == "skipped_cursor":
+        first_page["LastEvaluatedKey"] = _serialize(second)
+    elif fault == "empty_page":
+        first_page["Items"] = []
+    elif fault == "foreign":
+        second_page["Items"] = [_serialize({**second, "event_id": "other"})]
+    else:
+        second_page["Items"] = [_serialize({**second, "arrived_at": "WRONG#c"})]
+    repository = SimpleNamespace(_client=SimpleNamespace(query=Mock(side_effect=[first_page, second_page])))
+    with pytest.raises(TaskStoreError):
+        _inventory(repository, table="table", partition="partition", prefix="TOOL#")
+    assert repository._client.query.call_count <= 2
+
+
+async def test_later_page_read_failure_never_returns_partial_eligibility(state):
+    row = _serialize(state.operation)
+    state.client.query = Mock(
+        side_effect=[
+            {"Items": [row], "LastEvaluatedKey": _serialize({key: state.operation[key] for key in ("event_id", "arrived_at")})},
+            ClientError({"Error": {"Code": "AccessDeniedException", "Message": "second page unavailable"}}, "Query"),
+        ]
+    )
+    result = await inspect(state)
+    assert result["allowed"] is False and result["blocker"]["code"] == "task_recovery_unconfirmed"
+    assert "proof" not in result
+    state.budget.verify_settlement.assert_not_awaited()

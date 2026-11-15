@@ -60,7 +60,7 @@ def content_bytes(store, record):
 
 def execute(store, attempt, body):
     """Called after live tool authorization; storage commits fence it again."""
-    from src.tasks.store import IdempotencyConflictError
+    from src.tasks.store import BoardUpdateRejectedError, IdempotencyConflictError
     from src.tasks.store import TaskStoreError as DurableError
 
     task = store.repository.read_task(attempt.task_id)
@@ -119,6 +119,22 @@ def execute(store, attempt, body):
             "board_revision": events[0]["data"]["board_revision"],
             "item_ids": [item["id"] for item in events[0]["data"]["board_items"]],
             "event_cursor": receipt["event_id"],
+        }
+    except BoardUpdateRejectedError as exc:
+        # Only append_report's pre-transaction validation can produce this
+        # receipt. Generic 4xx/storage failures say nothing about a prior effect.
+        return {
+            **base,
+            "status": "rejected",
+            "code": "task_board_update_rejected",
+            "operation_started": False,
+            "report_id": body["report_id"],
+            "request_digest": exc.request_digest,
+            "board_revision": exc.board_revision,
+            "message": "No board update was committed. Read task_board.read for the current revision and item states, "
+            "then submit a corrected update in a new tool call. Blocked items must move to in_progress before validating. "
+            "Follow the board transition and dependency rules; done requires attached result evidence. "
+            "Do not claim completion or invent evidence.",
         }
     except (ValueError, TypeError, KeyError):
         raise errors.invalid_request("Task artifact or board request does not match its immutable contract.") from None
