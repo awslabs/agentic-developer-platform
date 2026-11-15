@@ -17,7 +17,8 @@ from src.agentauth.task_publication_background import timestamp
 from src.tasks.records import payload_digest, task_ops_partition
 from src.tasks.store import TaskStoreError, _serialize
 from tests.agentauth.test_task_publication_service import publication  # noqa: F401
-from tests.tasks.test_store import NOW, client, store  # noqa: F401
+from tests.tasks.test_store import NOW, client  # noqa: F401
+from tests.tasks.test_store import concurrent_store as store  # noqa: F401
 
 
 class Launcher:

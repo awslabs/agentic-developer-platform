@@ -15,7 +15,8 @@ from src.agentauth.task_source_staging import CHUNK_BYTES, TaskSourceStaging
 from src.agentauth.task_tool_routes import authorize_tool
 from src.tasks.store import TaskStoreError
 from tests.agentauth.test_task_repository_policy import BINDING
-from tests.tasks.test_store import NOW, _bind_attempt, _request, client, store  # noqa: F401
+from tests.tasks.test_store import NOW, _bind_attempt, _request, client  # noqa: F401
+from tests.tasks.test_store import concurrent_store as store  # noqa: F401
 
 
 @pytest.fixture

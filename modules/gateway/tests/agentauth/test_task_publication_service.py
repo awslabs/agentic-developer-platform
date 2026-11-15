@@ -22,7 +22,8 @@ from src.tasks.dynamo_read_store import DynamoTaskReadStore
 from src.tasks.store import TaskStoreError
 from tests.agentauth.test_task_repository_policy import BINDING
 from tests.agentauth.test_task_repository_publication import LOCAL, MANIFEST, REMOTE, SOURCE, TREE
-from tests.tasks.test_store import NOW, _bind_attempt, _request, client, store  # noqa: F401
+from tests.tasks.test_store import NOW, _bind_attempt, _request, client  # noqa: F401
+from tests.tasks.test_store import concurrent_store as store  # noqa: F401
 
 
 @pytest.fixture

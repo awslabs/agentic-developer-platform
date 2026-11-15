@@ -12,7 +12,8 @@ from src.agentauth.task_source_preparation import TaskSourcePreparation
 from src.tasks.records import task_ops_partition, task_partition
 from src.tasks.store import TaskStoreError, _serialize
 from tests.agentauth.test_task_source_staging import staging  # noqa: F401
-from tests.tasks.test_store import NOW, client, store  # noqa: F401
+from tests.tasks.test_store import NOW, client  # noqa: F401
+from tests.tasks.test_store import concurrent_store as store  # noqa: F401
 
 
 def context(s, monkeypatch):

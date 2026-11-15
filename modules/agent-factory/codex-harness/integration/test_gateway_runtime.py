@@ -46,7 +46,8 @@ from src.tasks.task_commands import TaskCommands
 
 from tests.agentauth.test_task_model import Price
 from tests.tasks import test_store as storage
-from tests.tasks.test_store import client, store  # noqa: F401
+from tests.tasks.test_store import client  # noqa: F401
+from tests.tasks.test_store import concurrent_store as store  # noqa: F401
 
 spec = importlib.util.spec_from_file_location(
     "worker_fixture", ROOT / "modules/agent-factory/agent-worker-image/tests/test_task_host.py"
