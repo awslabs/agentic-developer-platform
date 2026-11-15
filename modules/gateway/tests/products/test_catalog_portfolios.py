@@ -306,6 +306,7 @@ async def test_denied_membership_writes_leave_no_versions_or_receipts(test_clien
     assert duplicate.status_code == 409
     changed_retry = await test_client.post(path, json={**payload, "valid_from": "2026-10-18T00:00:00Z"}, headers={"Idempotency-Key": "accepted_1"})
     assert changed_retry.status_code == 409
+    assert changed_retry.json() == {"code": "conflict", "message": "conflict"}
     assert len((await db_session.scalars(select(MembershipVersion))).all()) == 1
     assert len((await db_session.scalars(select(CatalogReceipt))).all()) == baseline_receipts + 1
     invalid_close = await test_client.patch(

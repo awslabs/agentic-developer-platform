@@ -1,4 +1,5 @@
 """A rejected cross-pass intent is neither a successful write nor a deletion target."""
+import json
 from copy import deepcopy
 from types import SimpleNamespace
 
@@ -9,7 +10,8 @@ from tests.e2e.product_onboarding.test_product_catalog_fixture import LocalState
 
 
 @pytest.fixture
-def collision():
+def collision(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
     binding = {"run_id": "run", "tenant_id": "tenant", "actor_id": "actor", "source_revision": "a" * 40}
     state = LocalState(binding)
     state.namespace, state.key = "pass-2-issue-8273", "owned/run-pass-2-issue-8273.json"
@@ -33,7 +35,7 @@ def collision():
     observed = {"id": receipt["id"], "revision": "2", "data": {"lifecycle_status": "retired"}}
     page = {"items": [], "next_cursor": None}
     posts = []
-    response = SimpleNamespace(status=409, json=lambda: {"detail": {"code": "conflict", "message": "conflict"}})
+    response = SimpleNamespace(status=409, json=lambda: {"code": "conflict", "message": "conflict"})
     def post(url, **kwargs):
         posts.append((url, deepcopy(kwargs)))
         if url.endswith("/memberships"):
@@ -91,3 +93,28 @@ def test_noncolliding_or_first_pass_is_not_special_cased(collision):
     prior["catalog"]["portfolios"][0]["keys"]["create"] = "different"
     assert reconcile_primary_collision(suite) == set()
     assert posts == [] and suite.state.saved == 0
+
+
+@pytest.mark.parametrize("status, body", [
+    (409, {"detail": {"code": "conflict", "message": "conflict"}}),
+    (403, {"code": "permission_denied", "message": "permission denied"}),
+    (409, {"code": "another_conflict", "message": "conflict"}),
+    (503, None),
+])
+def test_unexpected_wire_response_is_retained_without_cleanup(collision, tmp_path, status, body):
+    suite, _, _, response, _, _ = collision
+    response.status = status
+    def decode():
+        if body is None:
+            raise ValueError("not JSON")
+        return body
+    response.json = decode
+    with pytest.raises(ValueError, match="original retired sibling proof"):
+        reconcile_primary_collision(suite)
+    records = list((tmp_path / "test-results").glob("product-catalog-collision-*.json"))
+    assert len(records) == 1 and records[0].stat().st_mode & 0o777 == 0o600
+    diagnostic = json.loads(records[0].read_text())
+    assert diagnostic["response"] == {"status": status, "body": body}
+    assert diagnostic["acceptance_complete"] is False
+    assert suite.state.document["catalog"]["cleanup_pending"] is True
+    assert "catalog_rejected_setup" not in suite.state.document
