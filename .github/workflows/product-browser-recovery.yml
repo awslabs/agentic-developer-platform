@@ -85,7 +85,9 @@ jobs:
           python-version: '3.12'
           cache: pip
       - name: Install recovery dependencies
-        run: pip install ./modules/gateway pytest playwright requests 'PyJWT[crypto]'
+        # Match the catalog acceptance toolchain; newer drivers require libatomic
+        # before the API-only recovery process can initialize Playwright.
+        run: pip install ./modules/gateway pytest 'playwright==1.63.0' requests 'PyJWT[crypto]'
       - name: Reconcile original ownership and retain cleanup receipt
         run: |
           set -euo pipefail
