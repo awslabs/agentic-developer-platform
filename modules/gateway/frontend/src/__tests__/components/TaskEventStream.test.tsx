@@ -3,11 +3,17 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { TaskEventStream } from '@/components/TaskEventStream';
 import { readTaskEvents, type TaskUpdate } from '@/services/taskActivity';
 import { taskBoard } from '../fixtures/taskBoard';
+import { validation } from '../fixtures/taskValidation';
+import { readTaskValidation } from '@/services/taskValidation';
 vi.mock('@/services/taskActivity', () => ({ readTaskEvents: vi.fn() }));
+vi.mock('@/services/taskValidation', async importOriginal => ({
+  ...await importOriginal<typeof import('@/services/taskValidation')>(), readTaskValidation: vi.fn(),
+}));
 let send: (update: TaskUpdate) => void;
 let signal: AbortSignal;
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(readTaskValidation).mockResolvedValue(null);
   vi.mocked(readTaskEvents).mockImplementation((_task, _cursor, abort, callback) => {
     signal = abort; send = callback;
     return new Promise(resolve => abort.addEventListener('abort', () => resolve()));
@@ -187,4 +193,71 @@ it('marks truncation when the first retained event starts after sequence one', (
   render(<TaskEventStream taskId="task" isOpen />);
   act(() => send({ kind: 'event', event: { task_id: 'task', sequence: 9, type: 'progress.updated', timestamp: 'now', data: {} }, cursor: 'task:9' }));
   expect(screen.getByText(/Some event history/)).toBeInTheDocument();
+});
+
+it('shows verified failure independently of successful tool transport and board state', () => {
+  render(<TaskEventStream taskId={validation.task_id} isOpen presentation="progress" />);
+  act(() => {
+    send({ kind: 'snapshot', status: 'running', taskBoard, validationResults: validation });
+    send({ kind: 'event', cursor: `${validation.task_id}:1`, event: { task_id: validation.task_id,
+      sequence: 1, type: 'progress.updated', timestamp: 'now', data: { stage: 'validation', message: 'Tool completed: validation.run' } } });
+  });
+  expect(screen.getByText('Tool completed: validation.run')).toBeVisible();
+  expect(screen.getByRole('article', { name: 'protocol: failed' })).toBeVisible();
+  expect(screen.getByText('Reason: process failed · Exit code: 1')).toBeVisible();
+  expect(screen.getByText('a'.repeat(40))).toBeVisible();
+  expect(screen.getByText('0 of 2 work items done')).toBeVisible();
+  expect(screen.queryByText(/protocol: Passed/)).not.toBeInTheDocument();
+});
+
+it('refreshes outcomes from the canonical snapshot when a live validation event arrives, then preserves them on reload', async () => {
+  vi.useFakeTimers();
+  const taskId = validation.task_id;
+  const view = render(<TaskEventStream taskId={taskId} isOpen />);
+  act(() => send({ kind: 'snapshot', status: 'running', validationResults: { ...validation, items: [] } }));
+  const passed = { ...validation, observed_sequence: 2, items: [{ ...validation.items[0], status: 'passed' as const, reason: 'completed', exit_code: 0 }] };
+  vi.mocked(readTaskValidation).mockResolvedValue(passed);
+  act(() => send({ kind: 'event', cursor: `${taskId}:2`, event: { task_id: taskId, sequence: 2,
+    type: 'progress.updated', timestamp: 'now', data: { stage: 'validation', message: 'Tool completed: validation.run' } } }));
+  await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+  expect(readTaskValidation).toHaveBeenCalledOnce();
+  expect(readTaskValidation).toHaveBeenCalledWith(taskId, expect.any(AbortSignal));
+  expect(screen.getByRole('article', { name: 'protocol: passed' })).toBeVisible();
+  view.unmount();
+  render(<TaskEventStream taskId={taskId} isOpen />);
+  act(() => send({ kind: 'snapshot', status: 'completed', validationResults: passed }));
+  expect(screen.getByRole('article', { name: 'protocol: passed' })).toBeVisible();
+});
+
+it('keeps a verified failure visible during an evidence outage and clears it for a new attempt', () => {
+  render(<TaskEventStream taskId={validation.task_id} isOpen />);
+  act(() => send({ kind: 'snapshot', status: 'running', validationResults: validation }));
+  act(() => send({ kind: 'snapshot', status: 'running', validationResults: { ...validation, observed_sequence: 3, status: 'unavailable', items: [] } }));
+  expect(screen.getByText(/Showing previously verified results/)).toBeVisible();
+  expect(screen.getByRole('article', { name: 'protocol: failed' })).toBeVisible();
+  act(() => send({ kind: 'snapshot', status: 'running', validationResults: { ...validation, observed_sequence: 2, items: [] } }));
+  expect(screen.getByRole('article', { name: 'protocol: failed' })).toBeVisible();
+  expect(screen.getByText(/Showing previously verified results/)).toBeVisible();
+  act(() => send({ kind: 'snapshot', status: 'running', validationResults: { ...validation,
+    observed_sequence: 4, generation: 2, runtime_attempt_id: 'b2c3d4e5-f6a7-4829-ab3c-4d5e6f708192', items: [] } }));
+  expect(screen.queryByRole('article', { name: 'protocol: failed' })).not.toBeInTheDocument();
+  expect(screen.getByText('No verified check results yet.')).toBeVisible();
+});
+
+it('fences a delayed prior attempt even if registration did not advance the event cursor', () => {
+  render(<TaskEventStream taskId={validation.task_id} isOpen />);
+  act(() => send({ kind: 'snapshot', status: 'running', validationResults: { ...validation, task_version: 6,
+    runtime_attempt_id: 'b2c3d4e5-f6a7-4829-ab3c-4d5e6f708192', items: [] } }));
+  act(() => send({ kind: 'snapshot', status: 'running', validationResults: validation }));
+  expect(screen.queryByRole('article', { name: 'protocol: failed' })).not.toBeInTheDocument();
+  expect(screen.getByText('No verified check results yet.')).toBeVisible();
+});
+
+it('does not overwrite a newer failure with an earlier delayed read or keep results from another Task', () => {
+  const view = render(<TaskEventStream taskId={validation.task_id} isOpen />);
+  act(() => send({ kind: 'snapshot', status: 'running', validationResults: { ...validation, observed_sequence: 4 } }));
+  act(() => send({ kind: 'snapshot', status: 'running', validationResults: { ...validation, observed_sequence: 2, items: [] } }));
+  expect(screen.getByRole('article', { name: 'protocol: failed' })).toBeVisible();
+  view.rerender(<TaskEventStream taskId="other-task" isOpen />);
+  expect(screen.queryByRole('region', { name: 'Repository check results' })).not.toBeInTheDocument();
 });

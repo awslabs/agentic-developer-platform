@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { readTaskEvents, type TaskEvent } from '@/services/taskActivity';
 import { applyTaskBoardUpdate, type TaskBoardSnapshot } from '@/services/taskBoard';
 import { TaskBoard } from './TaskBoard';
+import { readTaskValidation, sameValidationAttempt, type TaskValidationSnapshot } from '@/services/taskValidation';
+import { TaskValidationResults } from './TaskValidationResults';
 
 function terminalStatus(value?: string) {
   return value && ['completed', 'failed', 'cancelled'].includes(value) ? value : undefined;
@@ -18,6 +20,9 @@ export function TaskEventStream({ taskId, isOpen, onTerminal, presentation = 'ev
   const [board, setBoard] = useState<TaskBoardSnapshot | null>(null);
   const [boardStale, setBoardStale] = useState(false);
   const [taskStatus, setTaskStatus] = useState<string>();
+  const [validation, setValidation] = useState<TaskValidationSnapshot | null>(null);
+  const [validationStale, setValidationStale] = useState(false);
+  const currentValidation = useRef<TaskValidationSnapshot | null>(null);
   const currentBoard = useRef<TaskBoardSnapshot | null>(null);
   const cursor = useRef<string | undefined>(undefined);
   const sequence = useRef(0);
@@ -26,12 +31,42 @@ export function TaskEventStream({ taskId, isOpen, onTerminal, presentation = 'ev
   useEffect(() => {
     cursor.current = undefined; sequence.current = 0; history.current = []; currentBoard.current = null;
     setEvents([]); setGap(false); setBoard(null); setBoardStale(false); setTaskStatus(undefined);
+    currentValidation.current = null; setValidation(null); setValidationStale(false);
   }, [taskId]);
   useEffect(() => {
     if (!isOpen) return;
     const controller = new AbortController();
     let terminal: string | undefined;
     let reconnect: number | undefined;
+    let validationTimer: number | undefined;
+    let refreshing = false, refreshAgain = false;
+    function applyValidation(next: TaskValidationSnapshot | null) {
+      if (controller.signal.aborted) return;
+      const previous = currentValidation.current;
+      if (!next) { setValidationStale(true); return; }
+      if (previous && (next.observed_sequence < previous.observed_sequence || next.task_version < previous.task_version
+        || next.generation < previous.generation)) return;
+      if (next.status === 'unavailable' && previous && sameValidationAttempt(previous, next)) {
+        const retained = { ...previous, observed_sequence: next.observed_sequence, task_version: next.task_version };
+        currentValidation.current = retained; setValidation(retained); setValidationStale(true); return;
+      }
+      currentValidation.current = next; setValidation(next); setValidationStale(next.status !== 'available');
+    }
+    async function refreshValidation() {
+      if (controller.signal.aborted) return;
+      if (refreshing) { refreshAgain = true; return; }
+      refreshing = true;
+      try { applyValidation(await readTaskValidation(taskId, controller.signal)); }
+      catch { if (!controller.signal.aborted) setValidationStale(true); }
+      finally {
+        refreshing = false;
+        if (refreshAgain && !controller.signal.aborted) { refreshAgain = false; scheduleValidation(); }
+      }
+    }
+    function scheduleValidation() {
+      window.clearTimeout(validationTimer);
+      validationTimer = window.setTimeout(() => void refreshValidation(), 250);
+    }
     setStatus('Connecting…');
     void readTaskEvents(taskId, cursor.current, controller.signal, update => {
       if (controller.signal.aborted) return;
@@ -40,6 +75,7 @@ export function TaskEventStream({ taskId, isOpen, onTerminal, presentation = 'ev
         setTaskStatus(update.status);
         currentBoard.current = update.taskBoard ?? null;
         setBoard(currentBoard.current); setBoardStale(false);
+        applyValidation(update.validationResults ?? null);
         setStatus(terminal ? `Task ${terminal}` : `Connected; Task ${update.status ?? 'status unknown'}`);
         if (terminal) callback.current?.();
         return;
@@ -49,6 +85,7 @@ export function TaskEventStream({ taskId, isOpen, onTerminal, presentation = 'ev
       const missingEvents = event.sequence !== sequence.current + 1 || event.type === 'history.gap';
       if (missingEvents) setGap(true);
       sequence.current = event.sequence; cursor.current = update.cursor;
+      if ((event.type === 'progress.updated' && event.data.stage === 'validation') || event.type.startsWith('task.')) scheduleValidation();
       if (event.type === 'board.item.updated') {
         try {
           currentBoard.current = applyTaskBoardUpdate(currentBoard.current, event.data);
@@ -94,7 +131,7 @@ export function TaskEventStream({ taskId, isOpen, onTerminal, presentation = 'ev
         setBoardStale(true);
       }
     });
-    return () => { controller.abort(); window.clearTimeout(reconnect); };
+    return () => { controller.abort(); window.clearTimeout(reconnect); window.clearTimeout(validationTimer); };
   }, [taskId, isOpen, attempt]);
   if (!isOpen) return null;
   return <section aria-label={presentation === 'progress' ? 'Repair Task progress' : 'Task event stream'} className="mt-4 space-y-2">
@@ -104,6 +141,7 @@ export function TaskEventStream({ taskId, isOpen, onTerminal, presentation = 'ev
       : 'Retained Task events; this is not a full native agent transcript.'}</p>
     <p role="status">{status}</p>
     {board && <TaskBoard taskId={taskId} board={board} taskStatus={taskStatus} stale={boardStale} />}
+    {validation && <TaskValidationResults taskId={taskId} snapshot={validation} stale={validationStale} />}
     {gap && <p role="status">Some event history is omitted from this view.</p>}
     <button type="button" className="text-blue-600 underline" onClick={() => setAttempt(value => value + 1)}>Reconnect stream</button>
     <div className="max-h-96 overflow-auto" tabIndex={0} aria-label="Task events">

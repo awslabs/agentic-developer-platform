@@ -83,7 +83,7 @@ class TaskPublicationService:
         source = self.staging.read(identity)
         if not source or source["commit"] != manifest.source_revision:
             raise TaskStoreError("Task publication source differs from staged source")
-        evidence = self.validations.read(identity=identity, commit=commit, tree=manifest.tree)
+        evidence = self.validations.read_latest(identity=identity, commit=commit, tree=manifest.tree)
         for raw_check in binding["validation_checks"]:
             check = TaskValidationCheck.model_validate(raw_check).model_dump()
             expected = hashlib.sha256(rfc8785.dumps(check)).hexdigest()

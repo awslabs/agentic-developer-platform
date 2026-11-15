@@ -376,7 +376,14 @@ def validate_event_data(event_type: str, data: dict) -> None:
 
 
 def snapshot_frame(
-    *, task_id: str, version: int, status: str, high_water_cursor: str | None, oldest_event_cursor: str | None, task_board: dict | None = None
+    *,
+    task_id: str,
+    version: int,
+    status: str,
+    high_water_cursor: str | None,
+    oldest_event_cursor: str | None,
+    task_board: dict | None = None,
+    validation_results: dict | None = None,
 ) -> dict:
     """Build the opening SSE frame: current state, deliberately not a position.
 
@@ -398,6 +405,7 @@ def snapshot_frame(
         "oldest_event_cursor": oldest_event_cursor,
         "advances_last_event_id": False,
         **({"task_board": task_board} if task_board is not None else {}),
+        **({"validation_results": validation_results} if validation_results is not None else {}),
     }
 
 

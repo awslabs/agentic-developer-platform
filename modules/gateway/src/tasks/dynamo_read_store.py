@@ -214,6 +214,13 @@ class DynamoTaskReadStore:
         except (durable.TaskStoreError, KeyError, TypeError, ValueError) as exc:
             raise TaskStoreError("Task storage could not supply a valid snapshot") from exc
 
+    def read_validation_results(self, record):
+        from src.tasks.validation_results import ValidationResults
+
+        if not hasattr(self, "_validation_results"):
+            self._validation_results = ValidationResults(self.repository, self)
+        return self._validation_results.read(record)
+
     def read_events(self, *, task_id: str, after_sequence: int, limit: int) -> list[TaskEvent]:
         try:
             return [_event(row) for row in self.repository.read_events(task_id=task_id, after_sequence=after_sequence, limit=limit)]
