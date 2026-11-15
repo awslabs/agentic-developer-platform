@@ -51,8 +51,8 @@ export const IMPLEMENTED_CAPABILITIES = ['input', 'cancel'] as const;
 
 export type Capability = (typeof IMPLEMENTED_CAPABILITIES)[number];
 
-/** The four authored stages of an investigation (design section 3). */
-export type Stage = 'evidence_inventory' | 'analysis' | 'clarification' | 'synthesis';
+/** Shared authored investigation stages and reported developer tool activity. */
+export type Stage = 'evidence_inventory' | 'analysis' | 'clarification' | 'synthesis' | 'implementation' | 'validation' | 'publication';
 
 /** Model operation outcome as reported by the host. */
 export type OperationStatus = 'pending' | 'confirmed' | 'unknown' | 'rejected';
@@ -888,7 +888,7 @@ export function assertChildFrame(frame: ChildFrame): void {
       requireString(record, 'report_id', 'progress frame', { pattern: UUID4 });
       requireString(record, 'message', 'progress frame', { max: 4000 });
       if (frame.stage !== undefined) {
-        const stages: readonly string[] = ['evidence_inventory', 'analysis', 'clarification', 'synthesis'];
+        const stages: readonly string[] = ['evidence_inventory', 'analysis', 'clarification', 'synthesis', 'implementation', 'validation', 'publication'];
         if (!stages.includes(frame.stage)) {
           throw new ProtocolViolation('progress frame stage is not a contract stage');
         }

@@ -11,6 +11,7 @@ import { startTextResponsesProxy, type TextResponsesHost } from "./responses-pro
 import { runSdkTurn, type Progress } from "./turn.js";
 import { startToolServer, type HostTool, type ToolHost } from "./tool-server.js";
 import { ToolReceipts } from "./tool-receipts.js";
+import { sessionToolTimeoutMs } from "./task-timeouts.js";
 
 export interface SessionHost {
   /** Check the live grant/generation before dispatch and before returning output.
@@ -118,6 +119,7 @@ export async function runAdmittedSession(input: AdmittedSession, host: SessionHo
   const receipts = broker ? new ToolReceipts(broker.definitions, broker.maxCalls, Math.min(maxResponseBytes ?? 32768, 32768)) : undefined;
   callerSignal.throwIfAborted();
   const signal = AbortSignal.any([callerSignal, AbortSignal.timeout(plan.limits.maxDurationMs)]);
+  const toolTimeoutMs = sessionToolTimeoutMs(source.kind, plan.limits.maxDurationMs);
   await host.assertCurrent(signal);
   signal.throwIfAborted();
   const root = await mkdtemp(join(tmpdir(), "adp-codex-session-"));
@@ -134,7 +136,7 @@ export async function runAdmittedSession(input: AdmittedSession, host: SessionHo
       execute: (name, args, active) => receipts.execute({ assertCurrent: signal => host.assertCurrent(signal),
         execute: (...args) => broker.execute(...args) }, name, args, active),
     }, { capabilities: plan.capabilities, maxCalls: broker.maxCalls, maxRequestBytes: 63 * 1024,
-      maxResultBytes: maxResponseBytes ?? 65536, timeoutMs: Math.min(plan.limits.maxDurationMs, 120000), signal,
+      maxResultBytes: maxResponseBytes ?? 65536, timeoutMs: toolTimeoutMs, signal,
       maxClientContinuations: host.takeSteering && source.kind !== "task-api" ? null : host.takeSteering ? plan.limits.maxTurns - 1 : 2 });
     // Task API retains explicit task-grant budgets. Direct persona runs do not
     // inherit the legacy hard-coded model/tool call ceilings.
@@ -173,12 +175,12 @@ export async function runAdmittedSession(input: AdmittedSession, host: SessionHo
           required: true, enabled_tools: broker.definitions.map(tool => tool.name),
           // Initialization and tools/list each recheck live gateway authority.
           // The SDK's short startup default can expire before an allowed read
-          // returns. Keep startup within the same admitted bound as tool calls.
+          // returns. Startup retains its own bounded authority-read allowance.
           startup_timeout_sec: Math.min(120, Math.ceil(plan.limits.maxDurationMs / 1000)),
           // Gateway admission and per-effect checks own approval for these exact
           // host tools. Do not falsely mark write tools as read-only to run headlessly.
           tools: Object.fromEntries(broker.definitions.map(tool => [tool.name, { approval_mode: "approve" }])),
-          tool_timeout_sec: Math.min(120, Math.ceil(plan.limits.maxDurationMs / 1000)) } } } : {}) },
+          tool_timeout_sec: Math.ceil(toolTimeoutMs / 1000) } } } : {}) },
       baseUrl: proxy.baseUrl, apiKey: proxy.token,
       // An allowlist, not a copy of process.env. In particular inherited
       // BG_CONFIG_DIR, tokens, AWS roles, CODEX_HOME and HOME do not propagate.

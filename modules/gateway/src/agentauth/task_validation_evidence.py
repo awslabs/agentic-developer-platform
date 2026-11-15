@@ -16,6 +16,28 @@ from src.tasks.records import payload_digest, task_ops_partition
 from src.tasks.store import TaskStoreError, _deserialize
 
 
+def _is_board_milestone_correction(result):
+    """Recognize the host's exact no-operation validation progress correction.
+
+    The caller still verifies the journal identity, binding and stored artifact.
+    This result is never validation evidence, including when it is the only row.
+    """
+    return (
+        isinstance(result, dict)
+        and set(result) == {"schema_version", "status", "code", "tool", "operation_started", "board_revision", "required_status", "message"}
+        and result["schema_version"] == "1.0"
+        and result["status"] == "blocked"
+        and result["code"] == "task_board_update_required"
+        and result["tool"] == "validation.run"
+        and result["operation_started"] is False
+        and type(result["board_revision"]) is int
+        and result["board_revision"] >= 1
+        and result["required_status"] == "validating"
+        and isinstance(result["message"], str)
+        and 0 < len(result["message"]) <= 4000
+    )
+
+
 class TaskValidationEvidence:
     def __init__(self, repository, *, artifacts, authorize):
         self.repository = repository
@@ -48,7 +70,7 @@ class TaskValidationEvidence:
                 or row.get("scope") != {"tenant": identity.tenant, "canonical_principal": identity.canonical_principal}
                 or row.get("operation_status") != "confirmed"
                 or row.get("automatic_replay_permitted") is not False
-                or row.get("is_error") is not False
+                or type(row.get("is_error")) is not bool
             ):
                 raise TaskStoreError("Validation tool outcome is not confirmed for this attempt")
             binding = {key: row[key] for key in ("turn_id", "call_id", "tool", "arguments_json", "invocation_id", "generation", "runtime_attempt_id")}
@@ -61,19 +83,25 @@ class TaskValidationEvidence:
                     raise ValueError()
                 result, artifact = content["result"], content["artifact"]
                 encoded = rfc8785.dumps(result)
-                if (
-                    result["check"] != arguments["check"]
-                    or result["commit"] != arguments["commit"]
-                    or result["status"] not in {"passed", "failed"}
-                    or any(not re.fullmatch(r"[a-f0-9]{64}", result[key]) for key in ("specificationDigest", "environmentDigest", "archiveSha256"))
-                    or len(encoded) != artifact["byte_length"]
-                    or hashlib.sha256(encoded).hexdigest() != artifact["content_sha256"]
-                ):
+                if len(encoded) != artifact["byte_length"] or hashlib.sha256(encoded).hexdigest() != artifact["content_sha256"]:
                     raise ValueError()
-                if result["status"] == "passed" and (
-                    type(result["exitCode"]) is not int or result["exitCode"] != 0 or result["reason"] != "completed"
-                ):
-                    raise ValueError()
+                if row["is_error"]:
+                    if not _is_board_milestone_correction(result):
+                        raise ValueError()
+                else:
+                    if (
+                        result["check"] != arguments["check"]
+                        or result["commit"] != arguments["commit"]
+                        or result["status"] not in {"passed", "failed"}
+                        or any(
+                            not re.fullmatch(r"[a-f0-9]{64}", result[key]) for key in ("specificationDigest", "environmentDigest", "archiveSha256")
+                        )
+                    ):
+                        raise ValueError()
+                    if result["status"] == "passed" and (
+                        type(result["exitCode"]) is not int or result["exitCode"] != 0 or result["reason"] != "completed"
+                    ):
+                        raise ValueError()
             except (KeyError, ValueError, TypeError):
                 raise TaskStoreError("Validation execution receipt is invalid") from None
             record = self.artifacts.load_artifact(artifact_id=artifact["artifact_id"])
@@ -88,6 +116,8 @@ class TaskValidationEvidence:
                 or self.artifacts.read_artifact(record=record) != encoded
             ):
                 raise TaskStoreError("Validation execution artifact is unavailable or differs")
+            if row["is_error"]:
+                continue
             if result["commit"] == commit:
                 if tree is not None and result.get("tree") != tree:
                     raise TaskStoreError("Validation tree differs from publication")

@@ -133,6 +133,7 @@ def sdk_otel_collector(request, monkeypatch):
         "tools_developer_otel",
         "tools_developer_many_turns",
         "tools_developer_board",
+        "tools_developer_board_milestones",
         "tools_developer_board_legacy",
         "tools_developer_docker_missing",
         "tools_developer_live",
@@ -146,7 +147,8 @@ def test_real_gateway_worker_sdk_completion(client, store, tmp_path, monkeypatch
         return datetime.now(UTC)
 
     store._clock = now
-    board_mode = scenario in {"tools_developer_board", "tools_developer_board_legacy"}
+    missing_milestones = scenario == "tools_developer_board_milestones"
+    board_mode = scenario in {"tools_developer_board", "tools_developer_board_legacy"} or missing_milestones
     missing_docker = scenario == "tools_developer_docker_missing"
     http_mode = board_mode or missing_docker
     many_turns = scenario == "tools_developer_many_turns"
@@ -187,7 +189,7 @@ def test_real_gateway_worker_sdk_completion(client, store, tmp_path, monkeypatch
     actual_publication = scenario == "tools_edit_validate_publish" or actual_developer
     actual_workflow = scenario in {"tools_edit_validate", "tools_edit_validate_publish"} or actual_developer
     actual_workspace = scenario == "tools_workspace" or actual_workflow
-    workflow_calls = 37 if board_mode else 12 if many_turns else 5 if actual_publication else 4
+    workflow_calls = 39 if missing_milestones else 37 if board_mode else 12 if many_turns else 5 if actual_publication else 4
     workflow = {}
     image = os.environ.get("ADP_CODEX_RETRY_IMAGE" if retry_story else "ADP_CODEX_DETACHED_IMAGE" if actual_developer else "ADP_CODEX_VALIDATION_IMAGE")
     docker_failures = []
@@ -531,6 +533,22 @@ def test_real_gateway_worker_sdk_completion(client, store, tmp_path, monkeypatch
     }
 
     def board_operation(index):
+        if missing_milestones:
+            if index == 2:
+                assert events.count("tool-effect") == 1
+                return "repository.write", {"path": "source.txt", "content": "expected\n",
+                    "expected_sha256": hashlib.sha256(b"Task SDK workspace fixture source").hexdigest()}
+            if index == 35:
+                assert not validated_receipts
+                return "validation.run", {"check": "acceptance", "commit": workflow["commit"]}
+            # A new model turn observes the actual corrective tool result before
+            # reporting the missing milestone through the real board route.
+            if index in {3, 36}:
+                output = next(item for item in reversed(model_requests[-1]["input"]) if item.get("type") == "function_call_output")
+                correction = json.loads(output["output"][-1]["text"])["result"]
+                assert correction["code"] == "task_board_update_required" and correction["operation_started"] is False
+                assert correction["required_status"] == ("in_progress" if index == 3 else "validating")
+            index -= (2 if index > 35 else 1 if index > 2 else 0)
         def updates(revision, status, evidence=None):
             return {"expected_revision": revision, "updates": [{"item_id": f"finding-{item}", "status": status,
                 "activity": "Reviewing finding evidence" if status == "in_progress" else "Running independent acceptance" if status == "validating" else "Validated final commit",
@@ -1206,7 +1224,7 @@ def test_real_gateway_worker_sdk_completion(client, store, tmp_path, monkeypatch
 
         row = store._get(
             task_ops_partition(assignment.task_id),
-            TaskToolReceipts._key("fixture_call_31" if board_mode else "fixture_call_1" if actual_workflow else "fixture_call"),
+            TaskToolReceipts._key("fixture_call_32" if missing_milestones else "fixture_call_31" if board_mode else "fixture_call_1" if actual_workflow else "fixture_call"),
         )
         assert row["operation_status"] == "confirmed"
         execution = json.loads(row["content"])["result"]
@@ -1235,7 +1253,7 @@ def test_real_gateway_worker_sdk_completion(client, store, tmp_path, monkeypatch
         assert workflow["publication"]["result"]["local_head"] == workflow["commit"]
         assert gateway._publication_tool is None
     if tool_mode and not actual_live:
-        assert events.count("tool-effect") == (workflow_calls if actual_workflow else 1)
+        assert events.count("tool-effect") == (workflow_calls - (2 if missing_milestones else 0) if actual_workflow else 1)
         for index, invocation in enumerate(model_requests[1:], 1):
             assert len(
                 [item for item in invocation["input"] if item.get("type") == "function_call_output"]
@@ -1275,6 +1293,14 @@ def test_real_gateway_worker_sdk_completion(client, store, tmp_path, monkeypatch
                 assert last["selected_sha256"] == hashlib.sha256(expected.encode()).hexdigest()
         updates = [event for event in store.read_events(task_id=assignment.task_id, limit=1000) if event["type"] == "board.item.updated"]
         assert [event["data"]["board_revision"] for event in updates] == [2, 3, 4]
+        if missing_milestones:
+            for call in (2, 35):
+                refused = store._get(task_ops_partition(assignment.task_id), TaskToolReceipts._key(f"fixture_call_{call}"))
+                assert refused["operation_status"] == "confirmed" and refused["is_error"] is True
+                assert json.loads(refused["content"])["result"]["operation_started"] is False
+            stages = {event["data"].get("stage") for event in store.read_events(task_id=assignment.task_id, limit=1000)
+                      if event["type"] == "progress.updated"}
+            assert {"implementation", "validation", "publication"} <= stages
     if scenario == "unknown":
         enforcement.reconcile_reservation.assert_not_awaited()
         admission_budget.settle_admission.assert_not_awaited()

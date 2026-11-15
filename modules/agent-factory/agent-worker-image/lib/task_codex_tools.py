@@ -82,12 +82,19 @@ def execute_codex_tool(client, *, task_id, attempt, frame, invoke):
     if claimed["operation_status"] != "pending" or not isinstance(owner, str) or not re.fullmatch(_UUID, owner):
         raise TaskRunClientError("Codex tool claim ownership unavailable")
 
-    def settle(status, content=None):
+    def settle(status, content=None, *, is_error=False):
         return client.tool_operation({"schema_version": "1.0", "action": "settle", "attempt": attempt,
-            "call_id": call["call_id"], "owner_token": owner, "status": status, "content": content, "is_error": False})
+            "call_id": call["call_id"], "owner_token": owner, "status": status, "content": content, "is_error": is_error})
 
     try:
-        produced = invoke()
+        from lib.task_board_milestones import board_milestone_correction
+        from lib.task_tool_artifacts import publish_tool_result
+
+        correction = board_milestone_correction(client, attempt=attempt, tool=frame["tool"])
+        is_error = correction is not None
+        produced = ({**base, "operation_status": "confirmed", "result": correction,
+                     "artifact": publish_tool_result(client, attempt=attempt, result=correction)}
+                    if is_error else invoke())
         if (not isinstance(produced, dict) or any(produced.get(key) != value for key, value in base.items())
                 or produced.get("operation_status") not in {"confirmed", "pending", "unknown", "rejected"}):
             raise TaskRunClientError("Codex tool execution receipt invalid")
@@ -103,11 +110,11 @@ def execute_codex_tool(client, *, task_id, attempt, frame, invoke):
             pass
         return {**base, "operation_status": "unknown", "result": {}, "error_code": "tool_outcome_unconfirmed"}
     try:
-        settled = settle(status, content)
+        settled = settle(status, content, is_error=is_error)
         if set(settled) != {"schema_version", "action", "receipt"}:
             raise TaskRunClientError("Unexpected tool settlement fields")
         row = receipt(settled, "settle")
-        if row["operation_status"] != status or row.get("content") != content or row.get("is_error") is not False:
+        if row["operation_status"] != status or row.get("content") != content or row.get("is_error") is not is_error:
             raise TaskRunClientError("Tool settlement differs from execution")
         return result(row)
     except Exception:

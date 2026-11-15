@@ -60,6 +60,25 @@ atomically as one revision. Invalid transitions, evidence or dependencies refuse
 the whole batch. Group updates keep progress reporting from consuming a model
 turn for every individual card transition.
 
+For an admitted board Task, `repository.write` and `repository.commit` require
+at least one explicitly reported `in_progress` item. `validation.run` requires
+an explicitly reported `validating` item. The trusted host reads the current
+board before these operations. When a milestone is missing, it records a
+confirmed tool error with `task_board_update_required` and
+`operation_started: false`; the agent can update the relevant items and make a
+new tool call within its existing allowance. Replaying the refused call retains
+that result and performs no operation. Artifact and repository reads remain
+available so the agent can investigate before deciding which items to work on.
+
+The host never selects item IDs or moves cards from a tool name or changed file.
+These milestones ensure progress is reported; they do not prove that each
+finding is covered. The agent must relate its updates to the actual work and
+evidence. After failed checks it should return affected items to `in_progress`
+or mark them `blocked`, preserving the normal transition and dependency rules.
+Task events report `implementation`, `validation`, and `publication` for the
+corresponding tool activity. Those stages identify work in progress and do not
+certify that checks passed, a vulnerability is resolved, or delivery completed.
+
 `GET /v1/tasks/{task_id}` includes `task_board` when present. Durable
 `board.item.updated` events carry `board_revision` and `board_items`. The UI
 reconciles these with snapshots, ignores older replayed revisions and refreshes
