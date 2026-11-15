@@ -118,6 +118,15 @@ and read-only progress remain available. Unknown model outcomes terminate
 without child replay. Finalization and artifact
 publication remain worker-owned. Structural citations do not prove semantic truth.
 
+Task tools share the host's 180-second receipt budget, including asynchronous
+validation and publication. Both the loopback tool server and SDK MCP client
+allow that budget plus 30 seconds for authority checks, receipt delivery and
+cleanup. The admitted Task deadline and cancellation signal can end either
+earlier; this allowance does not extend host execution or permit replay of an
+unknown outcome. Model requests and MCP startup retain their separate
+120-second transport bounds. `task-timeouts.test.ts` checks the Python host
+budget, SDK configuration and slow tool receipt behavior together.
+
 Build the investigator package first, then `npm run build` here. `build.mjs`
 copies the shared Task protocol/artifact validator and IPC module into `dist`;
 the worker Dockerfile packages this dependency tree without registering a persona.
