@@ -6,6 +6,14 @@ from pathlib import Path
 import pytest
 
 
+def retain_catalog_cleanup(receipt, directory, environment):
+    from tests.e2e.new_ui.product_suite_cleanup import retain_cleanup, retain_setup_cleanup
+
+    if receipt.get("setup_aborted") is True:
+        return retain_setup_cleanup(receipt, directory, environment)
+    return retain_cleanup(receipt, directory, environment)
+
+
 @pytest.fixture(scope="session")
 def catalog_playwright():
     if os.environ.get("PRODUCT_CATALOG_LIVE_ENABLED") != "1":
@@ -21,7 +29,6 @@ def catalog_suite_provider(catalog_playwright):
     from tests.e2e.chat.helpers import fetch_test_credentials, get_cognito_tokens
     from tests.e2e.new_ui.product_fixture_bootstrap import read_configuration
     from tests.e2e.new_ui.product_fixture_provider import build_provider
-    from tests.e2e.new_ui.product_suite_cleanup import retain_cleanup
     from tests.e2e.product_onboarding.product_catalog_suite import CatalogSuite
     from tests.e2e.product_onboarding.product_v02_record import private_json
 
@@ -47,7 +54,7 @@ def catalog_suite_provider(catalog_playwright):
         try:
             if suite is not None and "catalog_suite" in provider.state.document:
                 receipt = suite.cleanup()
-                retain_cleanup(receipt, directory, environment)
+                retain_catalog_cleanup(receipt, directory, environment)
             elif provider is not None:
                 # No catalog writes can precede the catalog_suite journal.
                 provider.recover()
@@ -64,7 +71,7 @@ def recover_attempts(root, environment):
     from tests.e2e.chat.helpers import fetch_test_credentials, get_cognito_tokens
     from tests.e2e.new_ui.product_fixture_bootstrap import read_configuration
     from tests.e2e.new_ui.product_fixture_provider import build_provider
-    from tests.e2e.new_ui.product_suite_cleanup import retain_cleanup, validate_cleanup
+    from tests.e2e.new_ui.product_suite_cleanup import validate_cleanup, validate_setup_cleanup
     from tests.e2e.product_onboarding.product_catalog_suite import CatalogSuite
 
     root = Path(root)
@@ -84,6 +91,12 @@ def recover_attempts(root, environment):
         if value != expected:
             raise ValueError("Catalog recovery marker differs from this original workflow pass")
         selected_environment = {**environment, "PRODUCT_SUITE_ID": expected["suite_id"]}
+        setup_cleanup_path = directory / "catalog-setup-cleanup.json"
+        if setup_cleanup_path.exists():
+            if setup_cleanup_path.is_symlink() or setup_cleanup_path.stat().st_uid != os.getuid() or setup_cleanup_path.stat().st_mode & 0o077:
+                raise ValueError("Catalog setup cleanup receipt is not privately owned")
+            validate_setup_cleanup(json.loads(setup_cleanup_path.read_text()), selected_environment)
+            continue
         cleanup_path = directory / "product-suite-cleanup.json"
         if cleanup_path.exists():
             if cleanup_path.is_symlink() or cleanup_path.stat().st_uid != os.getuid() or cleanup_path.stat().st_mode & 0o077:
@@ -98,7 +111,7 @@ def recover_attempts(root, environment):
                 configuration = read_configuration(boto3.Session(region_name=environment["AWS_REGION"]).client("secretsmanager"), "dev")
                 suite = CatalogSuite(provider, selected_environment, configuration)
                 receipt = suite.cleanup()
-                retain_cleanup(receipt, directory, selected_environment)
+                retain_catalog_cleanup(receipt, directory, selected_environment)
             finally:
                 context.dispose()
 
