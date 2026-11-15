@@ -1,6 +1,7 @@
 """Storage contract assertions; DB-backed cases require an existing isolated test DSN."""
 
 import asyncio
+import hashlib
 import importlib.util
 import json
 import os
@@ -37,12 +38,11 @@ def understanding_database(tmp_path_factory):
             cursor.execute(f'SET search_path TO "{schema}"')
             cursor.execute("""CREATE TABLE knowledge_assets (
                 id uuid PRIMARY KEY, tenant_id text, product_id text, status text NOT NULL DEFAULT 'complete',
-                ingestion_attempt_id uuid, refresh_enabled boolean)""")
+                ingestion_attempt_id uuid, refresh_enabled boolean,
+                asset_type text NOT NULL DEFAULT 'doc')""")
             cursor.execute("""CREATE TABLE l5_contribution_records (
                 record_key varchar(256) PRIMARY KEY, document jsonb NOT NULL, revision bigint NOT NULL)""")
-        path = Path(__file__).resolve().parents[2] / "alembic" / "versions" / "019_product_understanding.py"
-        spec = importlib.util.spec_from_file_location("product_understanding_migration", path)
-        module = importlib.util.module_from_spec(spec)
+        versions = Path(__file__).resolve().parents[2] / "alembic" / "versions"
         class LocalOperations:
             def execute(self, statement):
                 with conn.cursor() as cursor:
@@ -50,8 +50,11 @@ def understanding_database(tmp_path_factory):
 
         with pytest.MonkeyPatch.context() as monkeypatch:
             monkeypatch.setitem(sys.modules, "alembic", SimpleNamespace(op=LocalOperations()))
-            spec.loader.exec_module(module)
-        module.upgrade()
+            for name in ("018_product_context_storage", "019_product_understanding"):
+                spec = importlib.util.spec_from_file_location(name, versions / f"{name}.py")
+                module = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(module)
+                module.upgrade()
         yield conn
     finally:
         with conn.cursor() as cursor:
@@ -681,3 +684,173 @@ async def test_corrections_survive_refresh(admitted_item):
                            (admitted_item.publication,))
             cursor.execute("UPDATE knowledge_assets SET ingestion_attempt_id=%s WHERE id=%s",
                            (admitted_item.attempt, admitted_item.asset))
+
+
+@pytest.mark.asyncio
+async def test_recovery_replays_persisted_product_and_l5_evidence(understanding_database):
+    from fastapi import HTTPException
+    from adp_platform_common.l5_contributions.contract import canonical, digest, storage_key
+    from adp_platform_common.l5_contributions.engine import Consumer, Unavailable
+    from door.acl import CallerPrincipal
+    from door.understanding import read_l5_record, read_record
+    from ..test_product_context_release import release, release_fixture
+
+    connection = understanding_database
+    asset, attempt, publication, upload = (str(uuid.uuid4()) for _ in range(4))
+    key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000000"
+    with connection.cursor() as cursor:
+        cursor.execute("""INSERT INTO knowledge_assets (id, tenant_id, product_id, ingestion_attempt_id)
+            VALUES (%s, 'tenant-one', 'product-one', %s)""", (asset, attempt))
+        cursor.execute("""INSERT INTO product_context_storage
+            (tenant_id, product_id, encryption, kms_key_arn, read_key_arns, updated_by)
+            VALUES ('tenant-one', 'product-one', 'managed', %s, %s::jsonb, 'fixture-owner')""",
+            (key_arn, json.dumps([key_arn])))
+        cursor.execute("""INSERT INTO product_context_uploads
+            (id, tenant_id, product_id, bucket, object_key, filename, content_type,
+             content_length, sha256, kms_key_arn, requested_by, expires_at, source_version_id, asset_id)
+            VALUES (%s, 'tenant-one', 'product-one', 'fixture.invalid', %s, 'owned.md',
+             'text/markdown', 8, %s, %s, 'fixture-owner', now() + interval '1 hour', 'version-owned', %s)""",
+            (upload, "owned/" + upload, "a" * 64, key_arn, asset))
+        cursor.execute("""UPDATE knowledge_assets SET source_upload_id=%s, source_object_version='version-owned'
+            WHERE id=%s""", (upload, asset))
+        cursor.execute("""INSERT INTO understanding_publications
+            (id, tenant_id, product_id, asset_id, attempt_id, binding_generation,
+             source_revision, source_hash, producer, producer_version, configuration_revision,
+             state, artifact_manifest) VALUES
+            (%s, 'tenant-one', 'product-one', %s, %s, 1, 'source-owned', %s,
+             'fixture', '1', 1, 'current', '[{"version_id":"version-owned"}]')""",
+            (publication, asset, attempt, "a" * 64))
+        cursor.execute("""INSERT INTO understanding_records
+            (publication_id, record_id, kind, record_revision, native_ref, payload,
+             evidence_refs, origin, coverage) VALUES
+            (%s, 'owned-item', 'item', 1, %s::jsonb, '{"fact":"retained"}',
+             '[{"version_id":"version-owned","start":0,"end":8}]', 'documented', '{}')""",
+            (publication, json.dumps({"tenant_id": "tenant-one", "product_id": "product-one",
+                                      "source_id": asset, "native_revision": "source-owned"})))
+
+    class PersistedConsumerStore:
+        async def read(self, record_key):
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT document, revision FROM l5_contribution_records WHERE record_key=%s", (record_key,))
+                row = cursor.fetchone()
+            return (row[0], row[1]) if row else (None, 0)
+
+        async def compare_and_set(self, record_key, revision, document):
+            with connection.cursor() as cursor:
+                if revision:
+                    cursor.execute("""UPDATE l5_contribution_records SET document=%s::jsonb, revision=revision+1
+                        WHERE record_key=%s AND revision=%s""", (json.dumps(document), record_key, revision))
+                else:
+                    cursor.execute("""INSERT INTO l5_contribution_records (record_key, document, revision)
+                        VALUES (%s, %s::jsonb, 1) ON CONFLICT DO NOTHING""", (record_key, json.dumps(document)))
+                return cursor.rowcount == 1
+
+    async def authorize(_authority):
+        return True
+
+    store = PersistedConsumerStore()
+    consumer = Consumer(store, authorize)
+    scope = {"tenant_id": "tenant-one", "product_id": "product-one", "project_id": "project-one",
+             "relationship_revision": "1", "owner_id": "fixture-owner", "visibility": "private"}
+    reference = {"tenant_id": "tenant-one", "project_id": "project-one", "record_type": "security_result",
+                 "source_connection_id": "source-one", "record_id": "real-l5", "record_revision": "v1"}
+    payload = {"schema_version": "1.0", "kind": "security_result", "scope": scope, "result_ref": reference,
+               "contribution_id": str(uuid.uuid4()), "run_id": str(uuid.uuid4()),
+               "claims": [{"display_name": "independent"}], "evidence": []}
+    key = storage_key(scope, reference, "product-context", "1.0")
+    authority = {"scope": scope, "result_ref": reference, "destination": "product-context",
+                 "contribution_id": payload["contribution_id"], "contribution_hash": digest(payload),
+                 "run_id": payload["run_id"], "kind": "security_result", "storage_key": key}
+    receipt = await consumer.admit(payload, authority)
+    assert await consumer.admit(payload, authority) == receipt
+    manifest = [{"record_key": key, "record_revision": "v1", "receipt_id": receipt["receipt_id"],
+                 "contribution_hash": digest(payload)}]
+    evidence = [{**manifest[0], "start": 0, "end": len(canonical(payload))}]
+    with connection.cursor() as cursor:
+        cursor.execute("""INSERT INTO understanding_publications
+            (id, tenant_id, product_id, l5_record_key, binding_generation, source_revision,
+             source_hash, producer, producer_version, configuration_revision, attempt_id, state, artifact_manifest)
+            VALUES (%s, 'tenant-one', 'product-one', %s, 1, 'v1', %s, 'security_result', %s,
+             1, %s, 'current', %s::jsonb)""", (str(uuid.uuid4()), key, digest(payload),
+                                               receipt["consumer_revision"], str(uuid.uuid4()), json.dumps(manifest)))
+        cursor.execute("""INSERT INTO understanding_records
+            (publication_id, record_id, kind, record_revision, native_ref, payload,
+             evidence_refs, origin, coverage)
+            SELECT id, 'l5:owned', 'item', 1, %s::jsonb, '{"fact":"retained-l5"}',
+                   %s::jsonb, 'documented', '{}' FROM understanding_publications WHERE l5_record_key=%s""",
+            (json.dumps({"tenant_id": "tenant-one", "product_id": "product-one", "source_id": key,
+                         "native_id": "real-l5", "native_revision": "v1"}), json.dumps(evidence), key))
+
+    revoked_reference = {**reference, "record_revision": "v2"}
+    revoked_payload = {**payload, "result_ref": revoked_reference, "contribution_id": str(uuid.uuid4())}
+    revoked_key = storage_key(scope, revoked_reference, "product-context", "1.0")
+    revoked_authority = {**authority, "result_ref": revoked_reference,
+                         "contribution_id": revoked_payload["contribution_id"],
+                         "contribution_hash": digest(revoked_payload), "storage_key": revoked_key}
+    tombstone = await consumer.invalidate({"invalidation_watermark": 1}, {**revoked_authority, "watermark": 1})
+    with pytest.raises(Unavailable):
+        await consumer.admit(revoked_payload, revoked_authority)
+
+    principal = CallerPrincipal(github_login="owner", tenant_id="tenant-one",
+                                product_id="product-one", owner_sub="fixture-owner", run_bound=True)
+    pool = SimpleNamespace(getconn=lambda: connection, putconn=lambda _connection: None)
+    acl = SimpleNamespace(get_allowed_product_assets=lambda _caller, _ids: {asset: attempt})
+    source = {"record_key": key, "binding_generation": 1, "configuration_revision": 1,
+              "contribution_hash": digest(payload)}
+
+    def observe():
+        product = read_record(pool, acl, principal, "product-one", "owned-item")
+        l5 = read_l5_record(pool, principal, "product-one", key, "l5:owned", source)
+        with connection.cursor() as cursor:
+            cursor.execute("""SELECT source_upload_id::text, source_object_version FROM knowledge_assets WHERE id=%s""",
+                           (asset,))
+            source_link = cursor.fetchone()
+            cursor.execute("""SELECT source_version_id, sha256, kms_key_arn FROM product_context_uploads WHERE id=%s""",
+                           (upload,))
+            upload_metadata = cursor.fetchone()
+            cursor.execute("""SELECT encryption, kms_key_arn, read_key_arns FROM product_context_storage
+                WHERE tenant_id='tenant-one' AND product_id='product-one'""")
+            encryption = cursor.fetchone()
+            cursor.execute("SELECT document, revision FROM l5_contribution_records WHERE record_key=%s", (revoked_key,))
+            revoked = cursor.fetchone()
+        assert source_link == (upload, "version-owned")
+        assert upload_metadata == ("version-owned", "a" * 64, key_arn)
+        assert encryption == ("managed", key_arn, [key_arn])
+        assert revoked[0]["watermark"] == tombstone["applied_watermark"] == 1
+        assert revoked[0]["invalidation_receipt"] == tombstone
+        return {name: "sha256:" + hashlib.sha256(canonical(value)).hexdigest() for name, value in {
+            "native_sources": [source_link, upload_metadata, l5["native_ref"]],
+            "prior_evidence": [product["evidence_refs"], l5["evidence_refs"], l5["payload"]],
+            "tombstones": revoked,
+            "encryption_state": encryption,
+        }.items()}
+
+    before = observe()
+    connection.autocommit = False
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("DELETE FROM understanding_records WHERE publication_id=%s", (publication,))
+            cursor.execute("UPDATE l5_contribution_records SET document=jsonb_set(document, '{watermark}', '1') WHERE record_key=%s", (key,))
+            cursor.execute("UPDATE product_context_storage SET encryption='shared' WHERE product_id='product-one'")
+            cursor.execute("SELECT count(*) FROM understanding_records WHERE publication_id=%s", (publication,))
+            assert cursor.fetchone()[0] == 0
+        with pytest.raises(HTTPException) as interrupted:
+            read_record(pool, acl, principal, "product-one", "owned-item")
+        assert interrupted.value.status_code == 404
+    finally:
+        connection.rollback()
+        connection.autocommit = True
+
+    after = observe()
+    active, _ = release_fixture()
+    recovery = deepcopy(active)
+    recovery["build_revision"] = "c" * 40
+    assert release.rehearse_recovery(active, recovery, before, after, 1)["retained_state"] == before
+    assert await consumer.admit(payload, authority) == receipt
+    assert (await store.read(revoked_key))[0]["watermark"] == 1
+    with pytest.raises(Unavailable):
+        await consumer.read(revoked_authority, projection=True)
+    with pytest.raises(Unavailable):
+        await consumer.admit(revoked_payload, revoked_authority)
+    with pytest.raises(ValueError, match="second and final"):
+        release.rehearse_recovery(active, recovery, before, after, 2)

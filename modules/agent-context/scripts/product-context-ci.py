@@ -71,7 +71,7 @@ def select_wave_run(runs, revision):
     return max(candidates, key=lambda row: row["databaseId"])
 
 
-def validate_baselines(report):
+def validate_baselines(report, *, require_enhanced=False):
     harness = Path(__file__).resolve().parents[1] / "eval/product_context"
     manifest = (harness / "baseline-tasks.json").read_bytes()
     tasks = json.loads(manifest)["cases"]
@@ -116,6 +116,26 @@ def validate_baselines(report):
         if (source.get("git_revision") == "evaluated_source" and
                 citation.get("revision") != report.get("revisions", {}).get("source")):
             return False
+        if require_enhanced:
+            enhanced = row.get("enhanced") or {}
+            if registered:
+                fixture = (report.get("fixture") or {}).get("products", {}).get(expected["source_name"], {})
+                enhanced_assertions = enhanced.get("assertions") or {}
+                if (enhanced.get("status") != "passed"
+                        or enhanced.get("transport") != "authenticated_product_explain"
+                        or enhanced.get("source_id") != fixture.get("asset_id")
+                        or enhanced.get("source_revision") != source["revision"]
+                        or enhanced.get("source_sha256") != source["sha256"]
+                        or set(enhanced_assertions) != {"transport", "pinned_bytes", "expected_source",
+                                                        "product_isolation", "source_revision", "citation_span",
+                                                        "expected_fact", "evidence_refs", "current_coverage"}
+                        or not all(value is True for value in enhanced_assertions.values())
+                        or enhanced.get("usage") is not None and not isinstance(enhanced["usage"], dict)):
+                    return False
+            elif (enhanced.get("status") != "unavailable" or
+                  enhanced.get("reason") != "source_not_registered_in_enhanced_context" or
+                  enhanced.get("usage") is not None):
+                return False
     return True
 
 
@@ -154,7 +174,7 @@ def validate_report(report, mode, wave):
                           and report.get("required_case_ids") == list(required)
                           and report.get("required_assertions") == required
                           and not report.get("incomplete_reason")
-                          and (mode == "qualify" or validate_baselines(report)))
+                          and (mode == "qualify" or validate_baselines(report, require_enhanced=wave == "w3")))
     return result, required
 
 
@@ -163,6 +183,26 @@ def private_json(path, value):
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as stream:
         json.dump(value, stream, indent=2)
+
+
+def protected_s12_binding(binding, directory):
+    if not isinstance(binding, dict):
+        raise ValueError("invalid_s12_private_binding")
+    config = json.loads(json.dumps(binding))
+    prior = config.get("prior_l5")
+    if prior is not None:
+        if not isinstance(prior, dict) or not isinstance(prior.get("actor"), dict):
+            raise ValueError("invalid_prior_actor_binding")
+        actor = prior["actor"]
+        token = actor.pop("access_token", None)
+        if not isinstance(token, str) or not token or len(token) > 8192 or "token_file" in actor:
+            raise ValueError("prior_owner_token_required")
+        token_path = directory / "prior-owner-token"
+        descriptor = os.open(token_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(descriptor, "w") as stream:
+            stream.write(token)
+        actor["token_file"] = str(token_path.resolve())
+    return config
 
 
 def main():
@@ -240,6 +280,8 @@ def main():
             "kubeconfig": str(kubeconfig), "namespace": "agent-context",
             "worker_service_account": "agent-context-sa", "ingestion_timeout_seconds": 600,
         }
+        if "s12" in fixture:
+            config["s12"] = protected_s12_binding(fixture["s12"], directory)
         private_json(directory / "target.json", config)
         print("Protected ordinary fixture identities and worker target resolved.")
         return

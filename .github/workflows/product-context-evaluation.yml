@@ -151,6 +151,9 @@ jobs:
       - name: Summarize actual reports without runtime identities
         if: always()
         run: python3 modules/agent-context/scripts/product-context-ci.py summarize --source evaluated-source --directory "$CONTEXT_EVALUATION_DIR"
+      - name: Remove runner-local prior owner token
+        if: always()
+        run: rm -f "$CONTEXT_EVALUATION_DIR/prior-owner-token"
       - name: Retain private reports and ownership journals
         if: always()
         uses: ./.github/actions/upload-ci-evidence-s3
@@ -160,6 +163,7 @@ jobs:
             ${{ runner.temp }}/product-context-evaluation/run-*.json
             ${{ runner.temp }}/product-context-evaluation/run-*/fixtures.json
             ${{ runner.temp }}/product-context-evaluation/run-*/operations.json
+            ${{ runner.temp }}/product-context-evaluation/run-*/chat-sessions-*.json
             ${{ runner.temp }}/product-context-evaluation/run-*/*.xml
             ${{ runner.temp }}/product-context-evaluation/run-*/*.log
           if-no-files-found: warn

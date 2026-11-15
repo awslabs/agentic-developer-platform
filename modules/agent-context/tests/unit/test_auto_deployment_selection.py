@@ -89,7 +89,10 @@ def test_hold_allows_only_source_pinned_full_dispatch_and_existing_scoped_promot
         with pytest.raises(ValueError, match="immutable source"):
             selection.manual_full_deployment({"manual_source_revision": source}, policy)
     for field in ("manual_source_revision", "adp_source_revision"):
-        assert selection.manual_full_deployment({field: "a" * 40}, policy)
+        assert selection.manual_full_deployment({field: "a" * 40,
+                                                 "release_receipt_sha256": "b" * 64}, policy)
+    with pytest.raises(ValueError, match="receipt digest"):
+        selection.manual_full_deployment({"manual_source_revision": "a" * 40}, policy)
     for field in ("ingestion_only", "deepwiki_only"):
         assert selection.manual_full_deployment({field: "true"}, policy) is False
     with pytest.raises(ValueError, match="Choose one"):

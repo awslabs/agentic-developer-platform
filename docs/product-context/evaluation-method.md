@@ -40,6 +40,34 @@ login. The runner checks resolved paths before writing credentials and discards
 inherited devbox/native/tenant transport settings. Genuine login tokens bootstrap
 the served UI; API requests and responses are not mocked.
 
+For S12 W3 prior-result qualification, private target configuration also supplies
+`s12.prior_l5.actor.access_token` in the protected Secrets Manager fixture binding;
+setup removes it from the target configuration and writes it only to a mode-0600
+runner-local file, referenced as `token_file` during evaluation. The token file
+is never uploaded. Bind `s12.prior_l5.actor.user_id`/`org_id`/`is_admin` to the
+original authenticated human owner, including an admin owner when applicable.
+The actor must differ from both fixture users; `/api/auth/me` verifies the
+complete binding before any prior-result read. Pin the original Product/project, run and
+revision, contribution/result/citation, Task ID, expected decision and complete
+`assessment_run_ids`. Also pin `source_task_id`, `package_id`, `artifact_id`,
+canonical `package_sha256`, `artifact_version`, `source_revisions` and `configuration_revision`
+from the authorized seed/later Task binding. Independently pin
+`security_claim_sha256` (SHA-256 of one expected bounded Security claim's UTF-8
+text), `security_citation_id` and `security_anchor` (a distinguishing phrase in
+both that claim and the expected Task decision). The actual service claim must
+be present in the package with the pinned contribution/revision and evidence;
+a package with no Security claims does not pass even if another source fits.
+Keep tokens, IDs and raw results private.
+
+Coordinate the original owner's real seed and later report Tasks through
+supported APIs **after** the compatible release is deployed, then start W3
+qualification immediately while the prepared package is current (it expires
+after 15 minutes). The evaluator reads the package and Task artifact under
+that owner's token and checks the Task input/consumed artifact references,
+bytes, digest, decision and citations against private pins, with assessment
+IDs unchanged before and after. Expired or denied reads fail; do not renew
+a grant, extend the package TTL or substitute a simulated result.
+
 ## Independent assertions
 
 `sources.json` pins two small public Markdown documents by full commit and byte

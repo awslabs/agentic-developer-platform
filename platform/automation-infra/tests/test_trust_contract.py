@@ -192,7 +192,8 @@ def test_privileged_jobs_have_protected_context_and_early_oidc(kind):
             elif kind == "deployment" and name == "superplane-k8s-deploy.yml":
                 assert job["environment"].startswith("adp-skypilot-deploy-"), name
             elif kind == "deployment" and name == "agent-context-deploy.yml":
-                assert job["environment"].startswith("adp-context-deploy-"), name
+                expected = "adp-gateway-deploy-" if job_name == "activate-gateway-engines" else "adp-context-deploy-"
+                assert job["environment"].startswith(expected), name
             elif kind == "deployment" and name in {"gitlab-infra-apply.yml", "gitlab-runners-apply.yml", "gitlab-runners-qualify.yml"}:
                 assert job["environment"].startswith("adp-gitlab-deploy-"), name
             elif kind == "deployment" and name == "gitlab-flow-configuration.yml":

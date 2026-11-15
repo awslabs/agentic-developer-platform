@@ -59,7 +59,58 @@ def pinned_bytes(task, target, root):
     return raw, source
 
 
-def evaluate(target, tasks=None, *, root=ROOT):
+def enhanced_observation(target, task, source, raw):
+    name = task.get("source_name")
+    owned = target.journal["products"].get(name) if name else None
+    if not owned:
+        return {"status": "unavailable", "reason": "source_not_registered_in_enhanced_context",
+                "usage": None, "elapsed_seconds": None}
+
+    started = time.monotonic()
+    product_id = owned["response"]["product_id"]
+    source_id = owned["asset"]["id"]
+    status, payload = target.api("POST", f"/agent-context/products/{product_id}/explain", {
+        "question": task["expected"]["fact"], "source_filters": [source_id],
+    })
+    payload = payload if status == 200 and isinstance(payload, dict) else {}
+    sections = payload.get("sections")
+    sections = sections if isinstance(sections, list) else []
+    claims = [claim for section in sections if isinstance(section, dict)
+              for claim in (section.get("claims") if isinstance(section.get("claims"), list) else [])
+              if isinstance(claim, dict)]
+    matched = [claim for claim in claims if claim.get("source_id") == source_id]
+    expected = task["expected"]
+    text = normalized(raw.decode("utf-8"))
+    coverage = payload.get("coverage")
+    coverage = coverage if isinstance(coverage, dict) else {}
+    assertions = {
+        "transport": status == 200,
+        "pinned_bytes": digest(raw) == source["sha256"],
+        "expected_source": bool(matched),
+        "product_isolation": bool(claims) and len(matched) == len(claims),
+        "source_revision": bool(matched) and all(
+            claim.get("native_revision") == claim.get("analyzed_revision") == source["revision"]
+            for claim in matched),
+        "citation_span": normalized(expected["span"]) in text and any(
+            normalized(expected["span"]) in normalized(claim["text"]) for claim in matched
+            if isinstance(claim.get("text"), str)),
+        "expected_fact": normalized(expected["fact"]) in text and any(
+            normalized(expected["fact"]) in normalized(claim["text"]) for claim in matched
+            if isinstance(claim.get("text"), str)),
+        "evidence_refs": bool(matched) and all(
+            isinstance(claim.get("evidence"), list) and bool(claim["evidence"])
+            and bool(claim.get("citation_id")) for claim in matched),
+        "current_coverage": coverage.get("status") == "complete"
+                            and payload.get("mixed_revisions") == [],
+    }
+    return {"status": "passed" if all(assertions.values()) else "failed", "assertions": assertions,
+            "elapsed_seconds": round(time.monotonic() - started, 6),
+            "usage": payload.get("usage"), "model": target.config.get("model_id"),
+            "transport": "authenticated_product_explain", "source_id": source_id,
+            "source_revision": source["revision"], "source_sha256": source["sha256"]}
+
+
+def evaluate(target, tasks=None, *, root=ROOT, include_enhanced=False):
     """Observe identical pinned tasks; absence of a registered asset is not success."""
     tasks = tasks if tasks is not None else json.loads(TASKS.read_text())["cases"]
     rows = []
@@ -99,7 +150,13 @@ def evaluate(target, tasks=None, *, root=ROOT):
                                   "reason": ("independent_current_evidence_passed" if choice == "current_context"
                                              else "current_evidence_unavailable_or_failed" if choice != "none"
                                              else "no_supported_baseline")}})
+        if include_enhanced:
+            rows[-1]["enhanced"] = enhanced_observation(target, task, source, raw)
     return {"schema_version": 1, "tasks_sha256": digest(TASKS.read_bytes()),
             "tasks": rows, "candidates": candidates(),
-            "complete": bool(rows) and all(row["direct"]["status"] == "passed" for row in rows),
-            "qualification": "baseline_only; enhanced and unavailable current capabilities not certified"}
+            "complete": bool(rows) and all(
+                row["direct"]["status"] == "passed" and (not include_enhanced or
+                row["enhanced"]["status"] == ("passed" if task.get("source_name") else "unavailable"))
+                for task, row in zip(tasks, rows)),
+            "qualification": ("direct_current_enhanced_comparison" if include_enhanced else
+                              "baseline_only; enhanced and unavailable current capabilities not certified")}

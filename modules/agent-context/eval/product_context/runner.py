@@ -237,7 +237,7 @@ def main(argv=None):
                 assertions, status, evidence = execute_case(case, directory, args.target_config, args.mode,
                                                             target.directory)
                 record(case["id"], assertions, status=status, evidence=evidence)
-            report["baselines"] = evaluate_baselines(target)
+            report["baselines"] = evaluate_baselines(target, include_enhanced=args.wave == "w3")
             if not report["baselines"]["complete"]:
                 report["incomplete_reason"] = "pinned_baseline_incomplete"
     except Exception as exc:

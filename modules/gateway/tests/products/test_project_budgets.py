@@ -147,6 +147,10 @@ async def test_owned_chat_defaults_to_base_and_revoked_member_cannot_continue(db
         "owned-session", work_scope_routes.SessionProject(product_id=product["product_id"]), db_session, source_member, None
     )
     assert result == {"product_id": product["product_id"], "project_id": product["project_id"]}
+    assert await work_scope_routes.read_session_project("owned-session", db_session, source_member, None) == result
+    with pytest.raises(HTTPException) as missing:
+        await work_scope_routes.read_session_project("unbound-session", db_session, source_member, None)
+    assert missing.value.status_code == 404
     child = await attach_session_run(db_session, tenant_id=source_member.org_id, user_id=owner.id, session_id="owned-session", run_id="paid-run")
     assert child.project_id == product["project_id"] and child.run_id == "paid-run"
     owned.return_value = {"messages": [{"role": "user", "content": "started"}]}
@@ -159,6 +163,9 @@ async def test_owned_chat_defaults_to_base_and_revoked_member_cannot_continue(db
     for membership in memberships:
         await db_session.delete(membership)
     await db_session.commit()
+    with pytest.raises(HTTPException) as denied:
+        await work_scope_routes.read_session_project("owned-session", db_session, source_member, None)
+    assert denied.value.status_code == 404
     with pytest.raises(ProjectScopeError):
         await attach_session_run(db_session, tenant_id=source_member.org_id, user_id=owner.id, session_id="owned-session", run_id="paid-run")
 

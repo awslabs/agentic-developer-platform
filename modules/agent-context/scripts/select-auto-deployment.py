@@ -47,13 +47,18 @@ def manual_full_deployment(inputs, policy):
     if scoped:
         if len(scoped) != 1 or any(inputs.get(key) for key in (
             "manual_source_revision", "adp_source_revision", "adp_correlation", "adp_definition_revision",
+            "release_receipt_sha256",
         )):
             raise ValueError("Choose one scoped promotion or a full deployment")
         return False
+    if inputs.get("manual_source_revision") and inputs.get("adp_source_revision"):
+        raise ValueError("Choose one reviewed source revision for a full deployment")
     if policy["automatic_full_deployment"] == "held":
         source = inputs.get("manual_source_revision") or inputs.get("adp_source_revision") or ""
         if not re.fullmatch(r"[0-9a-f]{40}", source):
             raise ValueError("Context release is held: full deployment needs a reviewed immutable source revision")
+        if not re.fullmatch(r"[0-9a-f]{64}", inputs.get("release_receipt_sha256") or ""):
+            raise ValueError("Context release is held: full deployment needs an approved release receipt digest")
     return True
 
 

@@ -32,6 +32,28 @@ def test_workflow_recomputes_verdict_from_complete_assertions(report):
     assert verdict["counts"]["passed"] == 14
 
 
+def test_prior_owner_token_is_runner_local_and_not_in_target_config(tmp_path):
+    token = "synthetic-fixture-token"
+    original = {"prior_l5": {"actor": {"access_token": token, "user_id": "original-owner",
+                                       "org_id": "original-tenant", "is_admin": True}}}
+    config = ci.protected_s12_binding(original, tmp_path)
+    token_path = Path(config["prior_l5"]["actor"]["token_file"])
+    assert token_path.read_text() == token
+    assert token_path.stat().st_mode & 0o777 == 0o600
+    assert token not in json.dumps(config)
+    assert original["prior_l5"]["actor"]["access_token"] == token
+    with pytest.raises(FileExistsError):
+        ci.protected_s12_binding(original, tmp_path)
+
+
+@pytest.mark.parametrize("actor", [{"user_id": "owner"}, {"access_token": ""},
+                                     {"access_token": "fixture", "token_file": "/other"}])
+def test_prior_owner_token_binding_fails_closed(tmp_path, actor):
+    with pytest.raises(ValueError, match="prior_owner_token_required"):
+        ci.protected_s12_binding({"prior_l5": {"actor": actor}}, tmp_path)
+    assert not list(tmp_path.iterdir())
+
+
 @pytest.mark.parametrize("fault", ["missing_case", "missing_assertion", "fake_counts", "cleanup", "wrong_wave", "invented_manifest"])
 def test_workflow_rejects_forged_success(report, fault):
     report = copy.deepcopy(report)
@@ -237,6 +259,65 @@ def test_wave_report_requires_pinned_baselines_and_no_incomplete_reason(wave_rep
         else:
             forged["incomplete_reason"] = "unavailable_capability"
         assert not ci.validate_report(forged, "integration", "w1")[0]["accepted"], fault
+
+
+@pytest.fixture
+def w3_comparison_report(wave_report):
+    report, _ = wave_report
+    _, required = ci.validate_report({}, "integration", "w3")
+    report.update({"wave": "w3", "required_case_ids": list(required), "required_assertions": required,
+                   "results": [{"case_id": key, "status": "passed", "assertions": dict.fromkeys(keys, True)}
+                               for key, keys in required.items()]})
+    assert not ci.validate_report(report, "integration", "w3")[0]["accepted"]
+    sources = json.loads((SCRIPT.parent.parent / "eval/product_context/sources.json").read_text())
+    tasks = json.loads((SCRIPT.parent.parent / "eval/product_context/baseline-tasks.json").read_text())["cases"]
+    for task, row in zip(tasks, report["baselines"]["tasks"]):
+        if task.get("source_name"):
+            name = task["source_name"]
+            row["enhanced"] = {"status": "passed", "transport": "authenticated_product_explain",
+                               "source_id": report["fixture"]["products"][name]["asset_id"],
+                               "source_revision": sources[name]["revision"],
+                               "source_sha256": sources[name]["sha256"],
+                               "usage": None, "assertions": dict.fromkeys(
+                                   ("transport", "pinned_bytes", "expected_source", "product_isolation",
+                                    "source_revision", "citation_span", "expected_fact", "evidence_refs",
+                                    "current_coverage"), True)}
+        else:
+            row["enhanced"] = {"status": "unavailable",
+                               "reason": "source_not_registered_in_enhanced_context", "usage": None}
+    assert ci.validate_report(report, "integration", "w3")[0]["accepted"]
+    return report
+
+
+@pytest.mark.parametrize("fault", ["missing", "wrong_source", "wrong_revision", "wrong_digest",
+                                     "missing_assertion", "false_assertion", "not_observed", "wrong_usage",
+                                     "missing_fallback", "false_fallback"])
+def test_w3_report_requires_pinned_enhanced_observations(w3_comparison_report, fault):
+    report = w3_comparison_report
+    registered = next(row for row in report["baselines"]["tasks"] if row["id"] == "click-pinned-document")
+    unregistered = next(row for row in report["baselines"]["tasks"] if row["id"] == "adp-python-oracle")
+    enhanced = registered["enhanced"]
+    if fault == "missing":
+        del registered["enhanced"]
+    elif fault == "wrong_source":
+        enhanced["source_id"] = "asset-foreign"
+    elif fault == "wrong_revision":
+        enhanced["source_revision"] = "b" * 40
+    elif fault == "wrong_digest":
+        enhanced["source_sha256"] = "0" * 64
+    elif fault == "missing_assertion":
+        del enhanced["assertions"]["citation_span"]
+    elif fault == "false_assertion":
+        enhanced["assertions"]["evidence_refs"] = False
+    elif fault == "not_observed":
+        enhanced["transport"] = "fixture-only"
+    elif fault == "wrong_usage":
+        enhanced["usage"] = "unknown"
+    elif fault == "missing_fallback":
+        del unregistered["enhanced"]
+    else:
+        unregistered["enhanced"]["status"] = "passed"
+    assert not ci.validate_report(report, "integration", "w3")[0]["accepted"]
 
 
 @pytest.mark.parametrize("assertion", ["pinned_bytes", "expected_asset_once", "product_isolation",

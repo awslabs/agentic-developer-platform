@@ -100,11 +100,13 @@ run "gateway_backend_profile_is_bounded" {
         "arn:aws:execute-api:us-east-1:123456789012:abc123def4/test/POST/internal/v1/runtime-proof/schema",
         "arn:aws:s3:::adp-test-deployment-evidence-123456789012",
         "arn:aws:s3:::adp-test-deployment-evidence-123456789012/deployment-evidence/v1/*",
+        "arn:aws:s3:::adp-test-deployment-evidence-123456789012/product-context/release/*",
         "arn:aws:cloudfront::123456789012:distribution/E1234567890",
       ]) &&
       one([for s in jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement : s if try(s.Sid, "") == "DenyOtherEvidencePrefixes"]).Condition.StringNotLike["s3:prefix"] == "deployment-evidence/v1/*" &&
       one([for s in jsondecode(aws_iam_role_policy.gateway_backend[0].policy).Statement : s if s.Action == "execute-api:Invoke"]).Resource == local.gateway_observer_api &&
-      one([for s in jsondecode(aws_iam_role_policy.gateway_backend[0].policy).Statement : s if s.Action == "s3:ListBucket"]).Condition.StringLike["s3:prefix"] == "deployment-evidence/v1/*"
+      one([for s in jsondecode(aws_iam_role_policy.gateway_backend[0].policy).Statement : s if s.Action == "s3:ListBucket"]).Condition.StringLike["s3:prefix"] == "deployment-evidence/v1/*" &&
+      one([for s in jsondecode(aws_iam_role_policy.gateway_backend[0].policy).Statement : s if s.Action == "s3:GetObject"]).Resource == "arn:aws:s3:::adp-test-deployment-evidence-123456789012/product-context/release/*"
     )
     error_message = "Release observation must read only this gateway proof, distribution and evidence prefix."
   }

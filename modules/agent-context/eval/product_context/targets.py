@@ -10,10 +10,13 @@ import base64
 import json
 import os
 from pathlib import Path
+import re
+import stat
 import subprocess
 import sys
 import time
 from urllib.error import HTTPError
+from urllib.parse import quote
 from urllib.request import Request, urlopen
 from uuid import uuid4
 
@@ -92,6 +95,69 @@ class Target:
     def save(self):
         write_private(self.journal_path, self.journal)
 
+    def read_owned_chats(self):
+        try:
+            recorded = json.loads(self.journal_path.read_text())
+            ownership = {"owned_chat_sessions", "chat_sidecars"}
+            original = {key: value for key, value in self.journal.items() if key not in ownership}
+            current = {key: value for key, value in recorded.items() if key not in ownership}
+            sessions = recorded.get("owned_chat_sessions", [])
+            previous = self.journal.get("owned_chat_sessions", [])
+            sidecars = recorded.get("chat_sidecars", [])
+            previous_sidecars = self.journal.get("chat_sidecars", [])
+            if (not isinstance(recorded, dict) or current != original
+                    or not isinstance(sessions, list) or not isinstance(previous, list)
+                    or sessions[:len(previous)] != previous
+                    or not isinstance(sidecars, list) or not isinstance(previous_sidecars, list)
+                    or sidecars[:len(previous_sidecars)] != previous_sidecars
+                    or len(sidecars) != len(set(sidecars))
+                    or any(not isinstance(name, str)
+                           or not re.fullmatch(r"chat-sessions-[a-f0-9]{32}\.json", name)
+                           for name in sidecars)
+                    or any(not isinstance(session, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,160}", session)
+                           for session in sessions)):
+                raise Unavailable("invalid_fixture_journal")
+        except (OSError, ValueError, AttributeError, TypeError) as exc:
+            raise Unavailable("invalid_fixture_journal") from exc
+        self.journal = recorded
+
+    def read_chat_sidecars(self):
+        self.read_owned_chats()
+        names = self.journal.get("chat_sidecars", [])
+        if (not isinstance(names, list) or any(not isinstance(name, str) for name in names)
+                or len(names) != len(set(names))):
+            raise Unavailable("invalid_chat_session_journal")
+        if {path.name for path in self.directory.glob("chat-sessions-*.json")} != set(names):
+            raise Unavailable("invalid_chat_session_journal")
+        scopes = {(owned["response"]["product_id"], owned["response"]["project_id"])
+                  for owned in self.journal["products"].values() if "response" in owned}
+        recorded = []
+        try:
+            for name in names:
+                if not isinstance(name, str) or not re.fullmatch(r"chat-sessions-[a-f0-9]{32}\.json", name):
+                    raise Unavailable("invalid_chat_session_journal")
+                sidecar = json.loads((self.directory / name).read_text())
+                sessions = sidecar["sessions"]
+                if (set(sidecar) != {"run_id", "product_id", "project_id", "sessions", "complete"}
+                        or sidecar["run_id"] != self.journal["run_id"]
+                        or (sidecar["product_id"], sidecar["project_id"]) not in scopes
+                        or not isinstance(sidecar["complete"], bool)
+                        or not isinstance(sessions, list)
+                        or any(not isinstance(session, str)
+                               or not re.fullmatch(r"[A-Za-z0-9_-]{1,160}", session)
+                               for session in sessions)):
+                    raise Unavailable("invalid_chat_session_journal")
+                recorded.append((name, sidecar))
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            raise Unavailable("invalid_chat_session_journal") from exc
+        owned = self.journal.setdefault("owned_chat_sessions", [])
+        for _name, sidecar in recorded:
+            for session in sidecar["sessions"]:
+                if session not in owned:
+                    owned.append(session)
+        self.save()
+        return recorded
+
     def api(self, method, path, body=None, *, actor="owner", headers=None):
         req_headers = {"Content-Type": "application/json", **(headers or {})}
         if actor:
@@ -119,6 +185,51 @@ class Target:
             raise Unavailable("identity_readback_failed")
         write_private(self.directory / (actor + "-session.json"), tokens)
         return identity
+
+    def prior_identity(self, prior):
+        binding = prior.get("actor", {})
+        token_path = Path(binding.get("token_file", ""))
+        if not token_path.is_absolute():
+            raise Unavailable("prior_token_file_required")
+        try:
+            descriptor = os.open(token_path, os.O_RDONLY | os.O_NOFOLLOW)
+            with os.fdopen(descriptor) as stream:
+                mode = os.fstat(stream.fileno()).st_mode
+                if not stat.S_ISREG(mode) or mode & 0o077:
+                    raise Unavailable("prior_token_must_be_private")
+                token = stream.read(8193).strip()
+        except OSError as exc:
+            raise Unavailable("prior_token_unavailable") from exc
+        expected = {key: binding.get(key) for key in ("user_id", "org_id", "is_admin")}
+        if not token or len(token) > 8192 or not all(
+            isinstance(expected[key], str) and expected[key] for key in ("user_id", "org_id")
+        ) or type(expected["is_admin"]) is not bool:
+            raise Unavailable("prior_actor_binding_missing")
+        if expected["user_id"] in {
+            self.config["expected_identities"][actor]["user_id"] for actor in ("owner", "nonmember")
+        }:
+            raise Unavailable("prior_actor_must_be_separate")
+        self.sessions["prior_l5"] = {"access_token": token}
+        try:
+            status, identity = self.api("GET", "/auth/me", actor="prior_l5")
+            if (status != 200 or not isinstance(identity, dict)
+                    or any(identity.get(key) != value for key, value in expected.items())
+                    or identity.get("account_type") != "human"):
+                raise Unavailable("prior_actor_identity_mismatch")
+        except Exception:
+            self.sessions.pop("prior_l5", None)
+            raise
+        return identity
+
+    def prior_artifact(self, task_id, artifact_id):
+        path = "/v1/tasks/" + quote(task_id, safe="") + "/artifacts/" + quote(artifact_id, safe="")
+        request = Request(self.base + "/api" + path, headers={
+            "Authorization": "Bearer " + self.sessions["prior_l5"]["access_token"]}, method="GET")
+        try:
+            with urlopen(request, timeout=40) as response:
+                return response.status, response.read(65537), response.headers.get("X-Adp-Content-Sha256")
+        except HTTPError as exc:
+            return exc.code, None, None
 
     def clients(self, actor):
         # Isolate the legacy auth store as well as the deployment registry.
@@ -254,6 +365,40 @@ class Target:
             raise Unavailable("served_ui_observation_failed")
         return json.loads(output)
 
+    def chat(self, name, query, fact):
+        owned = self.journal["products"][name]
+        sidecar = "chat-sessions-" + uuid4().hex + ".json"
+        self.read_owned_chats()
+        self.journal.setdefault("chat_sidecars", []).append(sidecar)
+        self.save()
+        write_private(self.directory / sidecar,
+                      {"run_id": self.journal["run_id"],
+                       "product_id": owned["response"]["product_id"],
+                       "project_id": owned["response"]["project_id"],
+                       "sessions": [], "complete": False})
+        data = {"mode": "chat", "base_url": self.base, "tokens": self.sessions["owner"],
+                "query": query, "product_id": owned["response"]["product_id"],
+                "project_id": owned["response"]["project_id"],
+                "fact": fact,
+                "playwright_module": self.config["playwright_module"],
+                "run_id": self.journal["run_id"], "session_journal": str(self.directory / sidecar)}
+        try:
+            rc, output = run(["node", str(Path(__file__).with_name("browser.cjs"))],
+                             payload=json.dumps(data), timeout=150)
+            observation = json.loads(output) if output else {}
+        except (subprocess.TimeoutExpired, ValueError):
+            rc, observation = 1, {}
+        finally:
+            self.read_chat_sidecars()
+        session_id = observation.get("session_id") if isinstance(observation, dict) else None
+        if (rc or session_id not in self.journal.get("owned_chat_sessions", [])
+                or not json.loads((self.directory / sidecar).read_text())["complete"]):
+            write_private(self.directory / (name + "-chat-failure.json"),
+                          {"error": "chat_observation_failed", "stage": observation.get("stage")
+                           if isinstance(observation, dict) else None})
+            raise Unavailable("served_chat_observation_failed")
+        return session_id
+
     def worker(self, status):
         names = sorted({s.get("worker_pod") for s in status.get("stages", []) if s.get("worker_pod")})
         if not names:
@@ -270,8 +415,39 @@ class Target:
                                  "images": [x.get("imageID", "") for x in pod["status"].get("containerStatuses", [])]})
         return observations
 
-    def cleanup(self):
+    def close_owned_chats(self):
         assertions = {}
+        scopes = {("owner", owned["response"]["product_id"], owned["response"]["project_id"])
+                  for owned in self.journal["products"].values() if "response" in owned}
+        for session_id in self.journal.get("owned_chat_sessions", []):
+            key = "chat_session:" + session_id
+            assertions[key] = False
+            if not isinstance(session_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,160}", session_id):
+                continue
+            try:
+                status, scope = self.api("GET", f"/chat/sessions/{session_id}/project")
+                if status != 200 or not isinstance(scope, dict) or (
+                    "owner", scope.get("product_id"), scope.get("project_id")) not in scopes:
+                    continue
+                ended, _ = self.api("POST", f"/chat/sessions/{session_id}/end")
+                if ended != 200:
+                    continue
+                for _ in range(30):
+                    read, mode = self.api("GET", f"/chat/sessions/{session_id}/mode")
+                    if read == 200 and isinstance(mode, dict) and mode.get("mode") == "persistent" \
+                            and mode.get("health") == "ended":
+                        assertions[key] = True
+                        break
+                    time.sleep(2)
+            except Exception:
+                pass
+        return assertions
+
+    def cleanup(self):
+        sidecars = self.read_chat_sidecars()
+        assertions = {"chat_observation:" + name: bool(sidecar["complete"] and sidecar["sessions"])
+                      for name, sidecar in sidecars}
+        assertions.update(self.close_owned_chats())
         operations = list(self.operations)
         try:
             recorded = self.read_operations()

@@ -87,7 +87,7 @@ locals {
   gateway_observer_prefix       = "deployment-evidence/v1/"
   gateway_observer_distribution = "arn:aws:cloudfront::${local.gateway_backend_account}:distribution/${local.frontend_cloudfront_id}"
   gateway_observer_actions      = ["execute-api:Invoke", "s3:GetObject", "s3:GetObjectVersion", "s3:ListBucket", "cloudfront:GetDistribution"]
-  gateway_observer_resources    = [local.gateway_observer_api, local.gateway_observer_bucket, "${local.gateway_observer_bucket}/${local.gateway_observer_prefix}*", local.gateway_observer_distribution]
+  gateway_observer_resources    = [local.gateway_observer_api, local.gateway_observer_bucket, "${local.gateway_observer_bucket}/${local.gateway_observer_prefix}*", "${local.gateway_observer_bucket}/product-context/release/*", local.gateway_observer_distribution]
   gateway_backend_ssm_read = [
     "arn:aws:ssm:${var.aws_region}:${local.gateway_backend_account}:parameter/adp/${var.environment}/gateway/*",
     "arn:aws:ssm:${var.aws_region}:${local.gateway_backend_account}:parameter/adp/${var.environment}/agent-context/ingestion-queue-url",
@@ -214,6 +214,7 @@ resource "aws_iam_role_policy" "gateway_backend" {
     local.gateway_capacity_grant,
     { Effect = "Allow", Action = "execute-api:Invoke", Resource = local.gateway_observer_api },
     { Effect = "Allow", Action = ["s3:GetObject", "s3:GetObjectVersion"], Resource = "${local.gateway_observer_bucket}/${local.gateway_observer_prefix}*" },
+    { Effect = "Allow", Action = "s3:GetObject", Resource = "${local.gateway_observer_bucket}/product-context/release/*" },
     { Effect    = "Allow", Action = "s3:ListBucket", Resource = local.gateway_observer_bucket,
       Condition = { StringLike = { "s3:prefix" = "${local.gateway_observer_prefix}*" } },
     },
