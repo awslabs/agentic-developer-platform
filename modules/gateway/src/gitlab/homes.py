@@ -54,7 +54,18 @@ async def desired_members(db, product):
         identity = await login_identity(db, user)
         if identity:
             # Team roles are deliberately mapped; an org display role grants nothing.
-            access = {"viewer": 20, "reporter": 20, "member": 30, "maintainer": 40, "owner": 40, "lead": 40}.get(role, 20)
+            #
+            # Maintainer is the DEFAULT for a Product team member (owner decision,
+            # 2026-11-15). `member` and `lead` are the only roles the team-membership API
+            # accepts (`src/admin/team_memberships.py` VALID_TEAM_ROLES), and anything
+            # unrecognised collapses to `member`, so both reachable roles now map to 40.
+            # The lower entries below are unreachable through any API path today; they are
+            # kept so a future narrower role does not silently inherit Maintainer.
+            #
+            # Owner (50) is still never granted: the ADP operator identity must hold it on
+            # every Product group or provisioning refuses with namespace_ownership_conflict,
+            # which is what lets ADP reconcile membership and complete offboarding.
+            access = {"viewer": 20, "reporter": 20, "member": 40, "maintainer": 40, "owner": 40, "lead": 40}.get(role, 20)
             previous = result.get(identity["id"], {}).get("access_level", 0)
             result[identity["id"]] = {**identity, "access_level": max(previous, access)}
     return result

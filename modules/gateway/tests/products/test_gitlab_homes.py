@@ -151,7 +151,8 @@ async def test_retry_preserves_group_identity_and_launch_is_product_bound(home_s
     assert len(fixture.groups) == 2 and len(fixture.users) == 1
     parent = next(g for g in fixture.groups.values() if g["parent_id"] is None)
     assert fixture.acl[parent["id"]] == {1: 50}
-    assert fixture.acl[first_id] == {1: 50, 10: 30}
+    # 40: a Product team member is a GitLab Maintainer by default (owner decision, 2026-11-15).
+    assert fixture.acl[first_id] == {1: 50, 10: 40}
     assert (await test_client.get(path)).json()["status"] == "ready"
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     pem = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
@@ -205,9 +206,13 @@ async def test_product_members_may_create_repositories_without_becoming_maintain
     await db_session.commit()
 
     group = fixture.groups[home.group_id]
+    # Still `developer`, deliberately: the group setting is the lower of the two bounds and
+    # must not depend on the role ladder. If members are ever narrowed below Maintainer
+    # again, repository creation keeps working without a second change.
     assert group["project_creation_level"] == "developer"
-    # The member keeps Developer: the grant is repository creation and nothing more.
-    assert fixture.acl[home.group_id] == {1: 50, 10: 30}
+    # A member is a Maintainer by default now (owner decision, 2026-11-15); Owner (50) stays
+    # with the ADP operator identity, which is what lets provisioning reconcile the group.
+    assert fixture.acl[home.group_id] == {1: 50, 10: 40}
     # Unchanged by this: no member-made subgroups, no sharing out, still private.
     assert group["subgroup_creation_level"] == "owner"
     assert group["share_with_group_lock"] is True
@@ -266,7 +271,10 @@ async def test_team_role_downgrade_and_archive_revoke_access(home_setup, db_sess
     membership.role = "member"
     await db_session.commit()
     await reconcile_product(db_session, admin, product, URL)
-    assert fixture.acl[home.group_id][10] == 30
+    # Both reachable team roles now map to Maintainer (owner decision, 2026-11-15), so
+    # lead -> member is no longer a downgrade. Revocation is what still removes access,
+    # and that is asserted below; there is no role change that lowers a member's level.
+    assert fixture.acl[home.group_id][10] == 40
     product.lifecycle_status = "retired"
     await db_session.commit()
     await reconcile_product(db_session, admin, product, URL)
@@ -348,7 +356,7 @@ async def test_worker_keeps_binding_on_failure_then_recovers(home_setup, db_sess
     await reconcile_once(db_session_factory, admin, URL)
     await db_session.refresh(home)
     assert home.status == "ready" and home.group_id == group_id
-    assert len(fixture.groups) == 2 and fixture.acl[group_id][10] == 30
+    assert len(fixture.groups) == 2 and fixture.acl[group_id][10] == 40
 
 
 async def test_only_registered_project_bot_survives_home_reconciliation(home_setup, db_session):
