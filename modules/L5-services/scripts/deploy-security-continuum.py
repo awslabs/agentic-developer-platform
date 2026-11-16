@@ -19,7 +19,11 @@ SUBMISSION_SPEC = importlib.util.spec_from_file_location("continuum_submission",
 SUBMISSION = importlib.util.module_from_spec(SUBMISSION_SPEC)
 SUBMISSION_SPEC.loader.exec_module(SUBMISSION)
 ROOT = "security-continuum"
-ADDRESSES = {"aws_iam_role.integration", "aws_iam_role_policy.integration", "aws_iam_role_policy.connection"}
+ADDRESSES = {"aws_iam_role.integration", "aws_iam_role_policy.integration"}
+CONNECTION_ADDRESSES = {
+    "inline": {"aws_iam_role_policy.connection[0]"},
+    "managed": {"aws_iam_policy.connection[0]", "aws_iam_role_policy_attachment.connection[0]"},
+}
 
 
 def verify_bucket(client, selected):
@@ -40,10 +44,11 @@ def validate(config):
     if set(config) != {"schema_version", "environment", "account_id", "region", "state_bucket", "role_arn", "selection"}:
         raise ValueError("Source prerequisite configuration has unexpected fields")
     selected = config["selection"]
-    if (not isinstance(selected, dict) or set(selected) != {
-            "account_id", "region", "tenant_id", "product_id", "project_id", "connection_role_name", "source_bucket", "external_id", "source_connection_id"}
+    required = {"account_id", "region", "tenant_id", "product_id", "project_id", "connection_role_name", "source_bucket", "external_id", "source_connection_id"}
+    if (not isinstance(selected, dict) or required - set(selected) or set(selected) - required - {"connection_policy_mode"}
             or selected["account_id"] != config["account_id"] or selected["region"] != config["region"]
             or any(not isinstance(value, str) or not value for value in selected.values())
+            or selected.get("connection_policy_mode", "inline") not in CONNECTION_ADDRESSES
             or len(selected["external_id"]) < 32
             or not re.fullmatch(r"[A-Za-z0-9_+=,.@-]{1,64}", selected["connection_role_name"])
             or not re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]", selected["source_bucket"])
@@ -53,9 +58,10 @@ def validate(config):
     return selected
 
 
-def review(plan):
+def review(plan, selected=None):
     changes = INFRA.review_plan(plan)
-    if any(row["address"] not in ADDRESSES for row in changes):
+    allowed = ADDRESSES | CONNECTION_ADDRESSES[(selected or {}).get("connection_policy_mode", "inline")]
+    if any(row["address"] not in allowed for row in changes):
         raise ValueError("Source prerequisite plan changes unrelated resources")
     return changes
 
@@ -93,7 +99,7 @@ def deploy(args):
         OPERATOR.saved_receipt(directory, config, planfile)
     else:
         run(["plan", "-input=false", "-lock-timeout=60s", f"-var-file={inputs}", f"-out={planfile}"])
-    changes = review(json.loads(run(["show", "-json", str(planfile)])))
+    changes = review(json.loads(run(["show", "-json", str(planfile)])), selected)
     receipt = {"schema_version": 1, "result": "planned", "service": "security", "scope": scope,
                "account_id": config["account_id"], "region": config["region"], "state_key": state_key,
                "changes": changes, "native_generation_started": False, "native_scan_started": False}

@@ -71,6 +71,55 @@ def operator():
     }
 
 
+@pytest.mark.parametrize("mode", ["inline", "managed"])
+def test_continuum_connection_policy_mode_is_explicit_and_keeps_other_sources(mode):
+    config = manifest()
+    config["services"]["security_continuum"]["connection_policy_mode"] = mode
+    INSTALL.validate(config)
+    compiled = INSTALL.compile_configs(config, operator()["role_arn"])
+    assert compiled["security_continuum"]["selection"]["connection_policy_mode"] == mode
+    assert "connection_policy_mode" not in compiled["well_architected"]["selection"]
+
+
+@pytest.mark.parametrize("mode", ["automatic", None, True])
+def test_invalid_connection_policy_mode_fails_before_operator_calls(tmp_path, monkeypatch, mode):
+    config = manifest()
+    config["services"]["security_continuum"]["connection_policy_mode"] = mode
+    monkeypatch.setattr(OPERATOR, "active_operator", lambda *_: pytest.fail("invalid mode must precede AWS calls"))
+    with pytest.raises(ValueError):
+        INSTALL.setup(args(tmp_path, config))
+    assert not (tmp_path / "receipts").exists()
+
+
+def test_continuum_plan_review_rejects_other_policy_mode_and_unrelated_attachments():
+    module = INSTALL.driver("security_continuum")
+
+    def plan(address, actions=None):
+        return {"resource_changes": [{"address": address, "change": {"actions": actions or ["create"]}}]}
+
+    for mode, addresses in module.CONNECTION_ADDRESSES.items():
+        for address in addresses:
+            assert module.review(plan(address), {"connection_policy_mode": mode})
+            other = "inline" if mode == "managed" else "managed"
+            with pytest.raises(ValueError):
+                module.review(plan(address), {"connection_policy_mode": other})
+        with pytest.raises(ValueError):
+            module.review(plan("aws_iam_role_policy_attachment.unrelated"), {"connection_policy_mode": mode})
+    with pytest.raises(ValueError):
+        module.review(plan("aws_iam_role_policy.connection[0]", ["delete"]), {"connection_policy_mode": "managed"})
+
+
+def test_managed_source_denial_names_exact_policy_without_exposing_external_id(tmp_path):
+    config = manifest()
+    config["services"]["security_continuum"]["connection_policy_mode"] = "managed"
+    compiled = INSTALL.compile_configs(config, operator()["role_arn"])["security_continuum"]
+    OPERATOR.write_private(tmp_path / "failure-receipt.json", {"category": "access_denied", "actions": ["iam:AttachRolePolicy"]})
+    diagnosis = OPERATOR.diagnose_failure(tmp_path, compiled, "security_continuum")
+    assert len(diagnosis["selected_policy_arns"]) == 1
+    assert diagnosis["selected_policy_arns"][0].startswith("arn:aws:iam::000000000000:policy/adp/l5/adp-continuum-")
+    assert compiled["selection"]["external_id"] not in json.dumps(diagnosis)
+
+
 @pytest.mark.parametrize(
     "change", ["platform", "product_profile", "service", "scope", "extra", "secret"]
 )

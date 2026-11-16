@@ -38,7 +38,8 @@ identities from the selected Product, not these illustrative values:
   "services": {
     "well_architected": {},
     "security_continuum": {
-      "external_id": "replace-with-dedicated-private-external-id"
+      "external_id": "replace-with-dedicated-private-external-id",
+      "connection_policy_mode": "managed"
     }
   }
 }
@@ -48,6 +49,15 @@ Select one or both services. Continuum requires a dedicated external ID of at
 least 32 characters; retain its value for subsequent setup attempts. Its source
 bucket must use SSE-S3, versioning and all public-access blocks. The state bucket
 must already exist in the selected Region with access for the selected operator.
+
+For a new Continuum source, `connection_policy_mode: managed` installs a dedicated
+managed policy and one attachment on the selected Product connection. This avoids
+consuming the connection role's shared inline-policy quota. The permissions match
+inline mode. Omitting this setting preserves existing inline installations; the
+Terraform address move retains their policy without replacement. Changing an
+already installed inline policy to managed mode requires a separately reviewed
+migration, because the installer rejects policy deletions. It never removes other
+connection policies to make room.
 
 Platform and Product accounts are independent selections. For a different Product
 account, add `operator_profile` naming that account's authorized operator profile.
@@ -70,8 +80,9 @@ python3 modules/L5-services/scripts/setup-product-sources.py apply \
 
 `apply` validates every selection, creates and reviews all selected plans, and
 then applies those saved binary plans. Each driver checks the saved plan's digest,
-configuration and operator identity. Only the existing three Terraform addresses
-per source root are allowed; deletion, replacement and unrelated changes fail.
+configuration and operator identity. Only the selected source role, source policy,
+and connection policy (plus its attachment in managed mode) are allowed; deletion,
+replacement and unrelated changes fail.
 Each Product keeps separate source-root state and native integration receipts.
 
 For a full fresh platform install or update with an already selected Product

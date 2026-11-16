@@ -13,19 +13,24 @@ provider "aws" {
 
 variable "selection" {
   type = object({
-    account_id           = string
-    region               = string
-    tenant_id            = string
-    product_id           = string
-    project_id           = string
-    source_connection_id = string
-    connection_role_name = string
-    source_bucket        = string
-    external_id          = string
+    account_id             = string
+    region                 = string
+    tenant_id              = string
+    product_id             = string
+    project_id             = string
+    source_connection_id   = string
+    connection_role_name   = string
+    source_bucket          = string
+    external_id            = string
+    connection_policy_mode = optional(string, "inline")
   })
   validation {
     condition     = can(regex("^[0-9]{12}$", var.selection.account_id)) && contains(["us-east-1", "us-west-2"], var.selection.region) && can(regex("^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$", var.selection.source_bucket)) && can(regex("^[A-Za-z0-9_+=,.@-]{1,64}$", var.selection.connection_role_name)) && length(var.selection.external_id) >= 32
     error_message = "Select one supported account/Region, existing Product bucket and connection role, and a dedicated external ID of at least 32 characters."
+  }
+  validation {
+    condition     = contains(["inline", "managed"], var.selection.connection_policy_mode)
+    error_message = "Select inline or managed for the Product connection policy."
   }
 }
 
@@ -69,10 +74,8 @@ resource "aws_iam_role_policy" "integration" {
   })
 }
 
-resource "aws_iam_role_policy" "connection" {
-  name = "adp-continuum-${substr(local.scope, 0, 16)}"
-  role = var.selection.connection_role_name
-  policy = jsonencode({
+locals {
+  connection_policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
       { Effect = "Allow", Action = ["continuum:CreateEnvironment", "continuum:ListEnvironments"], Resource = "*", Condition = local.region },
@@ -82,6 +85,35 @@ resource "aws_iam_role_policy" "connection" {
       { Effect = "Allow", Action = ["s3:ListBucket"], Resource = local.bucket, Condition = { StringLike = { "s3:prefix" = "${local.source_prefix}*" } } }
     ]
   })
+}
+
+# Existing source installations retain their inline policy and state identity.
+# Managed mode is explicit; switching an installed inline policy would require
+# a separately reviewed migration because the source driver rejects deletions.
+moved {
+  from = aws_iam_role_policy.connection
+  to   = aws_iam_role_policy.connection[0]
+}
+
+resource "aws_iam_role_policy" "connection" {
+  count  = var.selection.connection_policy_mode == "inline" ? 1 : 0
+  name   = "adp-continuum-${substr(local.scope, 0, 16)}"
+  role   = var.selection.connection_role_name
+  policy = local.connection_policy
+}
+
+resource "aws_iam_policy" "connection" {
+  count  = var.selection.connection_policy_mode == "managed" ? 1 : 0
+  name   = "adp-continuum-${substr(local.scope, 0, 16)}"
+  path   = "/adp/l5/"
+  policy = local.connection_policy
+  tags   = { ManagedBy = "ADP", Purpose = "continuum-product-connection", "adp:scope" = local.scope }
+}
+
+resource "aws_iam_role_policy_attachment" "connection" {
+  count      = var.selection.connection_policy_mode == "managed" ? 1 : 0
+  role       = var.selection.connection_role_name
+  policy_arn = aws_iam_policy.connection[0].arn
 }
 
 output "integration_role_arn" { value = aws_iam_role.integration.arn }

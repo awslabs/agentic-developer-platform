@@ -119,6 +119,10 @@ def diagnose_failure(directory, config, service):
         operator_role_arn=config["role_arn"],
         selected_role_arns=required_roles(config, service),
     )
+    if service == "security_continuum" and config["selection"].get("connection_policy_mode") == "managed":
+        selected = config["selection"]
+        scope = sha256(":".join(selected[field] for field in ("tenant_id", "product_id", "project_id")).encode()).hexdigest()[:16]
+        receipt["selected_policy_arns"] = [f"arn:aws:iam::{config['account_id']}:policy/adp/l5/adp-continuum-{scope}"]
     if category == "native_service_access_denied":
         receipt["next_action"] = (
             "Verify AWS Continuum eligibility in the selected account and Region, "
@@ -129,8 +133,8 @@ def diagnose_failure(directory, config, service):
     else:
         receipt.update(
             category="source_bootstrap_authority_missing",
-            next_action="An administrator must grant the selected operator initial provisioning access to these exact roles "
-            "and their named inline policies, including any explicit-deny exceptions. "
+            next_action="An administrator must provision or grant initial provisioning access to these exact roles "
+            "and their selected inline or managed policies and attachment, including any explicit-deny exceptions. "
             "The installer cannot grant itself authority; normal Gateway, worker and L5 release roles remain unchanged.",
         )
     write_private(path, receipt)

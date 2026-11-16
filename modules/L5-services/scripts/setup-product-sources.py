@@ -104,9 +104,10 @@ def validate(config, platform_account=None, environment=None):
         )
     for service, options in config["services"].items():
         expected = {"external_id"} if service == "security_continuum" else set()
-        if not isinstance(options, dict) or set(options) != expected:
+        optional = {"connection_policy_mode"} if service == "security_continuum" else set()
+        if not isinstance(options, dict) or expected - set(options) or set(options) - expected - optional:
             raise ValueError(
-                "Service options must contain only the selected Continuum external ID when required"
+                "Select only the Continuum external ID and optional connection policy mode"
             )
     if "github" in config:
         github = config["github"]
