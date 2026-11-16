@@ -206,7 +206,7 @@ advisory. S13 stays deferred. No requirements are hidden in mandatory file lists
 | S7 #9799 | Medium: pinned diff mapping, recommendations and small read-only panel | No test execution or universal completeness; stale/ambiguous revisions fail explicitly. |
 | S8 #9800 | Medium: package assembly/read operation and bounded artifact-ready output | Split runtime consumption into S16; no new transport. |
 | S16 #9832 | Medium: bind/revalidate existing task artifacts across host/SDK paths | No task-grant mutation; test actual consumption and human read isolation. |
-| S12 #9801 | Medium remaining: exact grouped release, final enhanced comparison/live report and cleanup | Hold already done; relevant packaging and release paths are documented. Retain at most two backend/worker activations including recovery. |
+| S12 #9801 | Medium remaining: exact grouped release, final enhanced comparison/live report and cleanup | Hold already done; relevant packaging and release paths are documented. Default to two backend/worker activations including recovery; an explicit owner amendment recorded in S12 and the scoped private activation ledger can extend that campaign without resetting history or waiving acceptance. |
 | W1/W2/W3 #9802/#9803/#9804 | Small each: run-only evidence assessment after named terminal source | No new fixtures in evaluation issues; defects return to owning story. |
 | Retained #8238 | Separately owned epic, not sized as an executable story | Catalog/Portfolio scope and native parent unchanged; no duplicate catalog work. |
 
