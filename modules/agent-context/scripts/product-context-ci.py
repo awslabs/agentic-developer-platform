@@ -185,6 +185,22 @@ def private_json(path, value):
         json.dump(value, stream, indent=2)
 
 
+def workflow_provenance(revision, environment):
+    """Bind the evaluated checkout and exact Actions attempt for native readers.
+
+    gateway_revision is the native envelope's legacy name for the evaluated
+    Gateway source. Installed image evidence remains in the private live report.
+    """
+    if (not re.fullmatch(r"[0-9a-f]{40}", revision)
+            or environment.get("GITHUB_WORKFLOW_SHA") != revision):
+        raise ValueError("workflow_source_mismatch")
+    ids = [environment.get(key, "") for key in ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT")]
+    if any(not re.fullmatch(r"[1-9][0-9]*", value) for value in ids):
+        raise ValueError("workflow_attempt_identity_required")
+    return {"source_revision": revision, "definition_revision": revision,
+            "gateway_revision": revision, "run_id": ids[0], "run_attempt": ids[1]}
+
+
 def protected_s12_binding(binding, directory):
     if not isinstance(binding, dict):
         raise ValueError("invalid_s12_private_binding")
@@ -322,8 +338,7 @@ def main():
               len({row["fixture_run_sha256"] for row in reports}) == expected_runs and
               all(r["accepted"] and r["cleanup_status"] == "passed" for r in reports))
     public = {"schema_version": 1, "mode": mode, "wave": wave, "accepted": passed,
-              "source_revision": revision, "definition_revision": os.environ["GITHUB_WORKFLOW_SHA"],
-              "run_id": int(os.environ["GITHUB_RUN_ID"]), "run_attempt": int(os.environ["GITHUB_RUN_ATTEMPT"]),
+              **workflow_provenance(revision, os.environ),
               "required_runs": expected_runs, "runs": reports}
     private_json(directory / "public/report.json", public)
     print(json.dumps({"accepted": passed, "observed_runs": len(reports), "required_runs": expected_runs}))

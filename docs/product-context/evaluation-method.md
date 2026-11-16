@@ -178,3 +178,11 @@ protected fixture access, cleanup and report publication; a regression check
 requires their job definitions to remain aligned. Changing the W3 workflow
 binding requires the native contract preview and acceptance flow, preserving
 all case IDs and assertions.
+
+Set `bind_workflow_provenance=true` on the accepted report artifact. The public
+report carries the evaluated source and workflow definition revisions plus
+string-valued Actions run and attempt IDs, as required by the native reader.
+Its legacy `gateway_revision` envelope field identifies the evaluated Gateway
+source checkout; it does not replace the installed image and runtime evidence
+in the private live report. Native external delivery completion requires this
+authenticated workflow binding as well as the passing runtime assertions.

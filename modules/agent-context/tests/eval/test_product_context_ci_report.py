@@ -402,3 +402,23 @@ def test_live_workflow_satisfies_dispatch_only_contract_and_preserves_qualificat
     # owned cleanup and artifact retention across the two entrypoints.
     for key in ["jobs", "permissions", "concurrency", "run-name"]:
         assert live[key] == general[key]
+
+
+def test_native_workflow_provenance_uses_exact_source_and_attempt_strings():
+    revision = "a" * 40
+    environment = {"GITHUB_WORKFLOW_SHA": revision, "GITHUB_RUN_ID": "123", "GITHUB_RUN_ATTEMPT": "2"}
+    assert ci.workflow_provenance(revision, environment) == {
+        "source_revision": revision, "definition_revision": revision,
+        "gateway_revision": revision, "run_id": "123", "run_attempt": "2",
+    }
+
+
+@pytest.mark.parametrize("key,value", [
+    ("GITHUB_WORKFLOW_SHA", "b" * 40), ("GITHUB_RUN_ID", ""),
+    ("GITHUB_RUN_ID", "01"), ("GITHUB_RUN_ATTEMPT", "0"), ("GITHUB_RUN_ATTEMPT", "-1"),
+])
+def test_native_workflow_provenance_rejects_missing_or_changed_identity(key, value):
+    environment = {"GITHUB_WORKFLOW_SHA": "a" * 40, "GITHUB_RUN_ID": "123", "GITHUB_RUN_ATTEMPT": "2"}
+    environment[key] = value
+    with pytest.raises(ValueError):
+        ci.workflow_provenance("a" * 40, environment)
