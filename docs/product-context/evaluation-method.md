@@ -163,3 +163,26 @@ includes Wave 1 regression, and Wave 3 includes all scenarios. Integration/live
 modes execute exact selectors and reject missing tests, skipped tests, process
 failures and absent JUnit evidence. S12 owns the final enhanced comparison,
 installed qualification and bounded recovery.
+
+### Explicit live qualification
+
+Use `product-context-live-evaluation.yml` for the W3 live evaluation. Its only
+entrypoint is `workflow_dispatch`, with immutable source, `mode=live` and
+`wave=w3`. A repository evaluation contract with `dispatch_only=true` must bind
+to this workflow: the engine checks all events declared by the definition,
+even when the observed run itself was manually dispatched.
+
+`product-context-evaluation.yml` retains push-triggered W1/W2 integration
+evaluation. Both entrypoints run identical qualification jobs, source checks,
+protected fixture access, cleanup and report publication; a regression check
+requires their job definitions to remain aligned. Changing the W3 workflow
+binding requires the native contract preview and acceptance flow, preserving
+all case IDs and assertions.
+
+Set `bind_workflow_provenance=true` on the accepted report artifact. The public
+report carries the evaluated source and workflow definition revisions plus
+string-valued Actions run and attempt IDs, as required by the native reader.
+Its legacy `gateway_revision` envelope field identifies the evaluated Gateway
+source checkout; it does not replace the installed image and runtime evidence
+in the private live report. Native external delivery completion requires this
+authenticated workflow binding as well as the passing runtime assertions.
