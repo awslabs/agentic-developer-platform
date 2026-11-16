@@ -11,6 +11,53 @@ across the Product's registered repositories. The Product owner authorizes share
 connections; personal connections require their owner. Build and test jobs do
 not need an AWS environment or this consent.
 
+## Set up each Product once
+
+1. In **Product → Profile → Environments**, connect and verify the AWS account
+   and name its environments. Use a Product connection so access survives a
+   change of developer; the Product owner manages this connection.
+2. Select the environments in **GitLab CI**. This consent covers that Product's
+   registered repositories. Adding another repository does not require another
+   AWS login, GitLab application registration, or a new set of CI credentials.
+3. In each repository, choose images and define the build, test and deployment
+   commands in `.gitlab-ci.yml`. Set a deployment job's `environment.name` to the
+   selected environment. The job token identifies its repository; ADP derives
+   the Product and connected AWS role from the current registration and profile.
+   Jobs cannot select another Product or an arbitrary role ARN.
+
+The same setup supports different stacks in different Products: a Python API,
+a Node UI, browser tests, or Terraform deployment can use different images and
+commands. Application infrastructure and Terraform state belong to the
+repository. The shared runner and credential exchange do not contain
+application-specific account, bucket, distribution or Product IDs.
+
+### AWS deployment permissions
+
+CI uses the connected role's existing AWS permissions. Enabling an environment
+for CI does not upgrade a read-only connection or add service permissions.
+Choose deployment access when connecting an account that CI will deploy into,
+or import an existing role with the permissions approved by the account owner.
+This is an account connection setup task, not a repeated authorization for each
+repository or pipeline.
+
+The existing Product AWS setup offers `read-only` and `deploy`. Its generated
+`deploy` role uses AWS `PowerUserAccess`, which grants broad non-IAM access in
+the target account, subject to its guardrails. Its trust is bound to the Product
+and tenant. Account owners who need narrower resource permissions can connect
+a custom deployment role instead; Product identity does not narrow an AWS
+policy's resource scope automatically.
+
+For an existing restricted shared account, some resources may need an initial
+provisioning step by the account owner followed by access to their exact IDs.
+For example, a CloudFront tagging permission cannot be assumed to authorize only
+creation when it also permits retagging existing distributions. Such a resource
+handoff is a consequence of that account's restrictions, not the normal GitLab
+CI onboarding flow for every Product. Keep any imports in the application's
+Terraform workflow and re-plan against its original state before applying.
+
+For a new Product, connect a deployment-capable role up front so its native
+pipeline can provision the application's approved infrastructure directly.
+
 ## Product context and AWS access
 
 Request a job ID token with audience `adp-gitlab-ci`:
@@ -52,6 +99,25 @@ repository needs and replace the illustrative runner tag. Pin image versions
 or digests according to your release policy.
 Use ordinary GitLab services for databases and caches. Private registry
 authentication uses GitLab's existing CI variable mechanism.
+
+Terraform can use GitLab's native state backend separately for every repository.
+Declare `backend "http" {}` in the repository's Terraform root, then configure
+the job without a stored state password:
+
+```sh
+export TF_HTTP_ADDRESS="$CI_API_V4_URL/projects/$CI_PROJECT_ID/terraform/state/app"
+export TF_HTTP_LOCK_ADDRESS="$TF_HTTP_ADDRESS/lock"
+export TF_HTTP_UNLOCK_ADDRESS="$TF_HTTP_ADDRESS/lock"
+export TF_HTTP_LOCK_METHOD=POST TF_HTTP_UNLOCK_METHOD=DELETE
+export TF_HTTP_USERNAME=gitlab-ci-token TF_HTTP_PASSWORD="$CI_JOB_TOKEN"
+/opt/adp-ci/adp-ci aws -- terraform init -input=false
+/opt/adp-ci/adp-ci aws -- terraform plan -input=false
+```
+
+Choose a distinct state name for each stack or environment in a repository.
+GitLab's job-token permissions still apply; state writes require the appropriate
+repository access. Keep state credentials and job ID tokens out of logs and
+artifacts.
 
 ## Shared runner defaults
 
