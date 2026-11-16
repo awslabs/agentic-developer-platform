@@ -172,6 +172,16 @@ class GatewayAuthority:
             read_only = path in {
                 "/internal/v1/controller-execution/authority",
                 "/internal/v1/controller-execution/provider-preflight",
+                # Heartbeat only renews a liveness timestamp server-side
+                # (TaskDelivery.maintain(acknowledge=False)); it deletes no
+                # message and transitions no terminal state, so replaying it
+                # after a transport failure is as safe as the two routes
+                # above. Without this, a single transient ConnectError (e.g.
+                # 2026-11-16 production incident) during the long maintain()
+                # loop permanently loses an otherwise-healthy, already-bound
+                # execution for the rest of its grant -- with no other
+                # recovery path for this domain to reclaim it.
+                "/internal/v1/controller-execution/task/heartbeat",
             }
             # Re-read authority after a transient transport failure. Never replay
             # credential issuance, lease changes, or provider effects.

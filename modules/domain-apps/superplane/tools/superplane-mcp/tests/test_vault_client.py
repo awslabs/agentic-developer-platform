@@ -108,6 +108,7 @@ def vault_credential_body() -> dict:
         "agent_consent": False,
         "created_at": "2026-09-17T12:00:00Z",
         "updated_at": None,
+        "product_id": None,
     }
     missing = fields - set(body)
     assert not missing, (
