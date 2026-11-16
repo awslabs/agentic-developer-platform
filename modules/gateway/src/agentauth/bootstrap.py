@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 from datetime import UTC, datetime, timedelta
 
@@ -14,6 +15,8 @@ from src.agentauth.grants import AUTHORITY_PAID_DOMAIN_OPERATION, AgentAction, D
 from src.agentauth.run_credential import mint_credential
 from src.agentauth.store import AgentAuthorityStore, AuthorityStoreError, _deserialize_grant
 from src.agentauth.workload import VerifiedPod
+
+logger = logging.getLogger(__name__)
 
 
 def envelope_digest(envelope: dict) -> str:
@@ -322,6 +325,24 @@ class BootstrapStore:
             or grant.principal != f"{invocation_id}#{attempt}"
             or grant.authority.org_id != tenant_id
         ):
+            # TEMPORARY diagnostic (2026-11-16): all four conditions below collapse
+            # to the same "authority refused" message, which blocked root-causing a
+            # fresh, uncontested operation's acquire->bootstrap 403 (widened from
+            # domain_operation_routes.py in a prior pass, which only showed this was
+            # BootstrapRefusedError("authority refused") without saying which check
+            # tripped). Remove once root-caused.
+            logger.warning(
+                "live_grant refused (grant lookup): has_grant=%s expires_at_is_none=%s "
+                "is_live=%s tenant_match=%s principal_match=%s org_match=%s "
+                "looked_up_principal=%s",
+                bool(grant),
+                grant.expires_at is None if grant else None,
+                grant.is_live(now) if grant else None,
+                (grant.tenant_id == tenant_id) if grant else None,
+                (grant.principal == f"{invocation_id}#{attempt}") if grant else None,
+                (grant.authority.org_id == tenant_id) if grant else None,
+                f"{invocation_id}#{attempt}",
+            )
             raise BootstrapRefusedError("authority refused")
         authority = self._read(f"TENANT#{tenant_id}", f"AUTHORITY#{grant.authority.reference_id}")
         if (
@@ -330,13 +351,23 @@ class BootstrapStore:
             or authority.get("human_id") != {"S": grant.authority.human_id}
             or authority.get("authority_kind") != {"S": grant.authority.kind}
         ):
+            logger.warning(
+                "live_grant refused (authority record): has_authority=%s status_active=%s human_match=%s kind_match=%s reference_id=%s",
+                bool(authority),
+                (authority.get("status") == {"S": "active"}) if authority else None,
+                (authority.get("human_id") == {"S": grant.authority.human_id}) if authority else None,
+                (authority.get("authority_kind") == {"S": grant.authority.kind}) if authority else None,
+                grant.authority.reference_id,
+            )
             raise BootstrapRefusedError("authority refused")
         if "expires_at" in authority:
             try:
                 expires = datetime.strptime(authority["expires_at"]["S"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
             except (KeyError, TypeError, ValueError):
+                logger.warning("live_grant refused (unparseable authority expiry): raw=%s", authority.get("expires_at"))
                 raise BootstrapRefusedError("authority refused") from None
             if expires <= now:
+                logger.warning("live_grant refused (authority expired): expires_at=%s now=%s", expires.isoformat(), now.isoformat())
                 raise BootstrapRefusedError("authority refused")
         raw_grant = self._read(f"TENANT#{tenant_id}", f"GRANT#{grant.principal}") or {}
         try:
