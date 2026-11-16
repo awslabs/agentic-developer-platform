@@ -64,7 +64,9 @@ insecure-entitlements = []
   enabled = false
 """
 
-UNIT = """[Unit]
+RUNTIME_PATH = "/usr/local/libexec/adp-buildkit-bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+UNIT = f"""[Unit]
 Description=Rootless BuildKit for this disposable GitLab job VM
 Requires=adp-job-firewall.service
 After=adp-job-firewall.service network-online.target
@@ -75,7 +77,7 @@ User=adp-buildkit
 Group=adp-buildkit
 Environment=HOME=/var/lib/adp-buildkit
 Environment=XDG_RUNTIME_DIR=/var/lib/adp-buildkit/runtime
-Environment=PATH=/usr/local/libexec/adp-buildkit-bin:/usr/local/bin:/usr/bin:/bin
+Environment=PATH={RUNTIME_PATH}
 RuntimeDirectory=adp-buildkit
 RuntimeDirectoryMode=0755
 UMask=0077
@@ -184,8 +186,8 @@ def install(archives):
             and 'VERSION_ID="2023"' in Path("/etc/os-release").read_text(), "requires AL2023")
     require(not SOURCE.exists() and not MANIFEST.exists() and not BIN.exists(), "builder already installed")
     require(not any(item.pw_uid == UID or item.pw_name == USER for item in pwd.getpwall()), "builder UID is already used")
-    for name in ("newuidmap", "newgidmap"):
-        require(shutil.which(name), "missing builder prerequisite: " + name)
+    for name in ("newuidmap", "newgidmap", "nsenter", "ip"):
+        require(shutil.which(name, path=RUNTIME_PATH), "missing builder prerequisite: " + name)
     for name in ("subuid", "subgid"):
         path = Path("/etc") / name
         subid_available(path.read_text() if path.exists() else "")

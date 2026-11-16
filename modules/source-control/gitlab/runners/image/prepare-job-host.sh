@@ -20,7 +20,7 @@ for image, name in zip(sys.argv[1:3], ('job', 'helper')):
 PY
 source /etc/os-release
 [[ "$ID" == amzn && "$VERSION_ID" == 2023 ]]
-dnf install -y docker ec2-instance-connect nftables python3 awscli-2 shadow-utils >/dev/null
+dnf install -y docker ec2-instance-connect nftables python3 awscli-2 shadow-utils iproute util-linux >/dev/null
 test -x /opt/aws/bin/eic_run_authorized_keys
 id ec2-instance-connect >/dev/null
 usermod -aG docker ec2-user
