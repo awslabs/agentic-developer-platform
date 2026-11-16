@@ -578,6 +578,7 @@ class TaskModel:
                 content=result["content"],
                 stop_reason=result["stop_reason"],
                 **({"responses_response": result["responses_response"]} if responses_request else {}),
+                **({"discarded_response_sha256": result["discarded_response_sha256"]} if "discarded_response_sha256" in result else {}),
                 reservation_status="reserved",
                 pricing_decision=decision.to_dict(),
                 provider_request_id=result["provider_request_id"],

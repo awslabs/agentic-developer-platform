@@ -8,6 +8,41 @@ import { snapshotPersona } from "./persona.js";
 import { runAdmittedSession } from "./session.js";
 import { ToolOutcomeError } from "./tool-server.js";
 
+test("a progress failure after token-limit delivery cannot authorize continuation", async t => {
+  const snapshot = snapshotPersona(readFileSync(new URL("../personas/architect.json", import.meta.url), "utf8"), new Map());
+  const caps = ["artifacts.publish"] as const;
+  let turns = 0, modelCalls = 0;
+  t.mock.method(Codex.prototype, "startThread", function (this: Codex) {
+    const options = Reflect.get(this, "options") as { baseUrl: string; apiKey: string };
+    return { id: "fixture-thread", async runStreamed() {
+      turns++;
+      return { events: (async function* () {
+        const response = await fetch(`${options.baseUrl}/responses`, { method: "POST", headers: {
+          authorization: `Bearer ${options.apiKey}`, "content-type": "application/json",
+        }, body: JSON.stringify({ model: "fixture", stream: true, store: false, reasoning: { effort: "high" },
+          input: [{ role: "user", content: [{ type: "input_text", text: "fixture" }] }] }) });
+        assert.equal(response.status, 200);
+        assert.match(await response.text(), /response.incomplete/);
+        yield { type: "turn.started" as const };
+      })() };
+    } } as unknown as ReturnType<Codex["startThread"]>;
+  });
+  await assert.rejects(runAdmittedSession({ runId: "fixture", snapshot,
+    policy: { personaKey: "gpt-architect", personaDigest: snapshot.digest, compatibilityClass: "codex-sdk",
+      harnessRevision: HARNESS_CONTRACT_REVISION, canonicalModel: "fixture", allowedEfforts: ["high"],
+      capabilityLayers: { tenant: caps, principal: caps, run: caps, surface: caps, runtime: caps },
+      limits: { maxTurns: 4, maxContextBytes: 65536, maxDurationMs: 25000 }, deadlineMs: Date.now() + 25000 },
+    source: { kind: "task-api", taskId: "task-fixture", generation: 1 }, prompt: "fixture",
+    maxOutputTokens: 64, maxResponseBytes: 48000, signal: new AbortController().signal,
+  }, { async assertCurrent() {}, async progress() { throw new Error("fixture progress unavailable"); }, async model() {
+    modelCalls++;
+    return { operationStatus: "confirmed", response: { id: "limit", status: "incomplete", output: [],
+      incomplete_details: { reason: "max_output_tokens" }, usage: { input_tokens: 10, output_tokens: 64 } } };
+  } }), /fixture progress unavailable/);
+  assert.equal(turns, 1);
+  assert.equal(modelCalls, 1);
+});
+
 // Replace SDK execution only. Admission, the model proxy, MCP transport and
 // receipt history remain real, including their refusal and cleanup paths.
 for (const continuation of ["history failure", "normal report"] as const) {

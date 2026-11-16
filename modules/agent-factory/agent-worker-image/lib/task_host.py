@@ -412,10 +412,18 @@ class TaskHost:
             raise TaskHostError(
                 "confirmed model receipt has no stored result", code="protocol_violation"
             )
-        if status == "confirmed" and "responses_request" in prepared and (
-                not isinstance(response.get("responses_response"), dict)
-                or response["responses_response"].get("status") != "completed"):
-            raise TaskHostError("confirmed Responses receipt has no complete result", code="protocol_violation")
+        if status == "confirmed" and "responses_request" in prepared:
+            result = response.get("responses_response")
+            token_limit = (
+                isinstance(result, dict) and result.get("status") == "incomplete"
+                and result.get("incomplete_details") == {"reason": "max_output_tokens"}
+                and result.get("output") == [] and response.get("stop_reason") == "max_output_tokens"
+                and isinstance(result.get("usage"), dict)
+                and type(result["usage"].get("output_tokens")) is int
+                and (result.get("usage") or {}).get("output_tokens") == prepared["responses_request"]["max_output_tokens"]
+            )
+            if not isinstance(result, dict) or (result.get("status") != "completed" and not token_limit):
+                raise TaskHostError("confirmed Responses receipt has no complete result", code="protocol_violation")
         if status != "confirmed" and (
             response.get("content") is not None or response.get("stop_reason") is not None or response.get("responses_response") is not None
         ):

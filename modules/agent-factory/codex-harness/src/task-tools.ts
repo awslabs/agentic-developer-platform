@@ -60,7 +60,7 @@ export class TaskTools {
         if (prior.length + input.length > this.maxInputItems) throw new Error("Task history item quota exceeded");
         const receipt = await this.bridge.responses({ ...request, input: [...prior, ...input] });
         signal.throwIfAborted();
-        const calls = receipt.response.output.filter(item => item.type === "function_call");
+        const calls = receipt.response.status === "completed" ? receipt.response.output.filter(item => item.type === "function_call") : [];
         if (calls.length > 1) throw new Error("Parallel Task tools unavailable");
         if (calls.length) {
           const { id: _id, ...call } = calls[0]!;
