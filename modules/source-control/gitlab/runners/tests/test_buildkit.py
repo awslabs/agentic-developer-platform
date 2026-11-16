@@ -49,6 +49,35 @@ def test_only_selected_executable_is_written_and_existing_files_are_preserved(tm
     assert installed.read_bytes().startswith(b"\x7fELF")
 
 
+@pytest.mark.parametrize("corruption", [None, "missing", "changed"])
+def test_staged_install_checks_original_pins_without_network(tmp_path, monkeypatch, corruption):
+    raw = archive()
+    digest = hashlib.sha256(raw).hexdigest()
+    binary = b"\x7fELF\x02\x01\x01" + b"\x00" * 11 + b"\x3e\x00" + b"\x00" * 44
+    slirp_digest = hashlib.sha256(binary).hexdigest()
+    monkeypatch.setattr(builder, "PINS", [("https://example.invalid/buildkit", digest, {"bin/buildkitd": "buildkitd"})])
+    monkeypatch.setattr(builder, "SLIRP_SHA256", slirp_digest)
+    fetch = Mock(side_effect=[raw, binary])
+    monkeypatch.setattr(builder, "fetch", fetch)
+    archives = tmp_path / "archives"
+    builder.stage(archives)
+    assert fetch.call_count == 2
+    monkeypatch.setattr(builder, "fetch", Mock(side_effect=AssertionError("private builder used network")))
+    if corruption == "missing":
+        (archives / digest).unlink()
+    elif corruption == "changed":
+        (archives / digest).chmod(0o600)
+        (archives / digest).write_bytes(b"substituted")
+    if corruption:
+        with pytest.raises((ValueError, FileNotFoundError)):
+            builder.download(tmp_path / "bin", archives)
+        assert not list((tmp_path / "bin").iterdir())
+    else:
+        builder.download(tmp_path / "bin", archives)
+        assert (tmp_path / "bin/buildkitd").read_bytes() == binary
+        assert (tmp_path / "bin/slirp4netns").read_bytes() == binary
+
+
 @pytest.mark.parametrize("row", ["other:999999:2", "other:1000000:65536", "other:1065535:1", "adp-buildkit:100000:65536"])
 def test_subordinate_identity_collision_refuses_install(row):
     with pytest.raises(ValueError, match="overlap"):

@@ -46,7 +46,8 @@ docker cp "$task_ci_container:/opt/adp-ci/." /opt/adp-ci/
 docker rm "$task_ci_container" >/dev/null
 chmod 0555 /opt/adp-ci/adp-ci
 chmod 0444 /opt/adp-ci/ca-certificates.crt
-python3 /tmp/adp-buildkit-install.py install
+python3 /tmp/adp-buildkit-install.py install --archives /tmp/adp-buildkit-archives
+rm -rf -- /tmp/adp-buildkit-archives
 rm -f /tmp/adp-buildkit-install.py
 python3 - <<'PY'
 import json, subprocess

@@ -83,6 +83,13 @@ build {
     source      = "${path.root}/buildkit.py"
     destination = "/tmp/adp-buildkit-install.py"
   }
+  provisioner "shell" {
+    inline = ["mkdir -m 0700 /tmp/adp-buildkit-archives"]
+  }
+  provisioner "file" {
+    source      = "${var.output_directory}/buildkit-archives/"
+    destination = "/tmp/adp-buildkit-archives/"
+  }
   provisioner "file" {
     source      = "${path.root}/../templates/job-user-data.sh.tftpl"
     destination = "/tmp/adp-job-host-source"

@@ -143,12 +143,26 @@ def fetch(url):
     return raw
 
 
-def download(destination):
+def stage(destination):
+    """Fetch pinned archives on the operator, before the private builder exists."""
+    destination.mkdir(mode=0o700, parents=True, exist_ok=False)
+    for url, digest in [(url, digest) for url, digest, _ in PINS] + [(SLIRP_URL, SLIRP_SHA256)]:
+        raw = fetch(url)
+        require(sha(raw) == digest, "builder archive checksum mismatch")
+        path = destination / digest
+        path.write_bytes(raw)
+        path.chmod(0o400)
+
+
+def download(destination, archives=None):
     destination.mkdir(mode=0o755, parents=True, exist_ok=True)
     destination.chmod(0o755)
+    def read(url, digest):
+        # Never fall back to the network when staged inputs are missing/changed.
+        return fetch(url) if archives is None else (archives / digest).read_bytes()
     for url, digest, members in PINS:
-        unpack(fetch(url), digest, members, destination)
-    raw = fetch(SLIRP_URL)
+        unpack(read(url, digest), digest, members, destination)
+    raw = read(SLIRP_URL, SLIRP_SHA256)
     require(sha(raw) == SLIRP_SHA256, "network helper checksum mismatch")
     executable(raw, destination / "slirp4netns")
 
@@ -163,8 +177,9 @@ def subid_available(text):
                 "builder subordinate IDs overlap an existing account")
 
 
-def install():
+def install(archives):
     require(os.geteuid() == 0, "only the trusted AMI builder may install")
+    require(archives.is_dir(), "staged builder archives required")
     require('ID="amzn"' in Path("/etc/os-release").read_text()
             and 'VERSION_ID="2023"' in Path("/etc/os-release").read_text(), "requires AL2023")
     require(not SOURCE.exists() and not MANIFEST.exists() and not BIN.exists(), "builder already installed")
@@ -180,7 +195,7 @@ def install():
                     "--add-subgids", f"{SUBID}-{SUBID + SUBIDS - 1}", USER], check=True)
     with tempfile.TemporaryDirectory(prefix="adp-buildkit-install-") as temporary:
         staging = Path(temporary) / "bin"
-        download(staging)
+        download(staging, archives)
         shutil.copytree(staging, BIN)
     HOME.chmod(0o700)
     (HOME / "runtime").mkdir(mode=0o700)
@@ -254,14 +269,19 @@ def ready():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation", choices=("install", "verify", "start", "ready", "download"))
+    parser.add_argument("operation", choices=("install", "verify", "start", "ready", "download", "stage"))
     parser.add_argument("--destination", type=Path)
+    parser.add_argument("--archives", type=Path)
     args = parser.parse_args()
     if args.operation == "download":
         require(args.destination is not None, "download destination required")
         download(args.destination)
+    elif args.operation == "stage":
+        require(args.destination is not None, "archive destination required")
+        stage(args.destination)
     elif args.operation == "install":
-        install()
+        require(args.archives is not None, "staged builder archives required")
+        install(args.archives)
     elif args.operation == "ready":
         ready()
     else:

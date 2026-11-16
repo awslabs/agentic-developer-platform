@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -183,6 +184,15 @@ def main():
     try:
         verify_target(config)
         verify_published_images(config, images)
+        # The private builder can reach SSM/ECR/S3 only. Fetch and verify public
+        # release archives here, then transfer them through Packer's SSM channel.
+        # Installation independently rechecks every original source pin.
+        archives = args.output.resolve() / "buildkit-archives"
+        if args.execute:
+            subprocess.run([sys.executable, str(ROOT / "image/buildkit.py"), "stage",
+                            "--destination", str(archives)], check=True, timeout=600)
+        else:
+            archives.mkdir(mode=0o700)
         template = ROOT / "image/job-host.pkr.hcl"
         for operation in ("init", "validate") + (("build",) if args.execute else ()):
             command = ["packer", operation]
