@@ -12,6 +12,13 @@ or Deploy access. The AWS administrator can open CloudFormation or download the
 same setup package. Verify the connection after applying the setup, then select
 the account for the Product's Dev, Test, Prod or custom environment.
 
+The Environment choice is available before connecting and is retained while
+setting up access. Choose Dev, Test, Integration test, Staging, Prod or a custom
+name before adding the account to Profile. Integration test uses the existing
+Test classification; Prod sets the production flag. This describes how the
+Product uses the account and does not change its AWS permissions. More named
+environments can share the account through Profile's **Add environment** action.
+
 Read-only uses AWS `ReadOnlyAccess`. Deploy uses `PowerUserAccess`; IAM
 administration and PassRole need separately configured permissions. An imported
 role retains its existing permissions. Environment labels describe how a Product

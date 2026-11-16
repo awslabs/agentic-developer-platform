@@ -2,6 +2,7 @@ import JiraContextSources, { type JiraConnectionListState } from './JiraContextS
 import ProductWorkflowPicker from './ProductWorkflowPicker';
 import { Button } from '@/components/ui';
 import ProductConnectionSetup from './ProductConnectionSetup';
+import type { EnvironmentChoice } from './ProductEnvironmentChoice';
 import { isConnectionService } from '@/services/productConnectionSetup';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -10,7 +11,7 @@ import { ProviderIcon } from '@/components/ui/ProviderIcon';
 import { bindProductSource, confirmRepository, getProduct, inspectProductSource, listProductSources, listSourceBindings, previewRepository, productReceipt, repositoryOptions, startOnboarding, verifySourceBinding, type ProductProfile, type ProductSource, type RepositoryPlan, type SourceBinding, type SourceResource } from '@/services/products';
 
 export type SourceIntent = 'github' | 'managed_gitlab' | 'aws';
-type Props = { intent?: SourceIntent; onBusyChange?: (busy: boolean) => void; productId: string; projectId: string; onSaved: () => void; section?: 'basic' | 'advanced'; projectName?: string; children?: ReactNode; profile?: Pick<ProductProfile, 'delivery_home_repository' | 'delivery_home_implied'> };
+type Props = { intent?: SourceIntent; environmentSelection?: EnvironmentChoice | null; onBusyChange?: (busy: boolean) => void; productId: string; projectId: string; onSaved: () => void; section?: 'basic' | 'advanced'; projectName?: string; children?: ReactNode; profile?: Pick<ProductProfile, 'delivery_home_repository' | 'delivery_home_implied'> };
 
 const connectionKey = (source: ProductSource) => `connection:${source.connection_ref.kind}:${source.connection_ref.id}`;
 const resourceKey = (resource: SourceResource) => `resource:${resource.kind}:${resource.namespace}:${resource.native_id}`;
@@ -48,7 +49,7 @@ function providerLabel(provider: string) {
 
 const sourceLabel = (source: ProductSource) => /^\d+$/.test(source.label) ? `${providerLabel(source.provider)} connection` : source.label;
 
-export default function ProductSources({ productId, projectId, onSaved, section, profile, projectName, children, intent, onBusyChange }: Props) {
+export default function ProductSources({ productId, projectId, onSaved, section, profile, projectName, children, intent, onBusyChange, environmentSelection }: Props) {
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedService = intent ? null : searchParams.get('connection_setup');
   const scope = `${productId}:${projectId}`;
@@ -75,6 +76,7 @@ export default function ProductSources({ productId, projectId, onSaved, section,
   const [busy, setBusy] = useState(false);
   const [environmentName, setEnvironmentName] = useState('');
   const [environmentClass, setEnvironmentClass] = useState<'development' | 'test' | 'staging' | 'production' | 'other'>('development');
+  const chosenEnvironment = environmentSelection === undefined ? { name: environmentName, environment_class: environmentClass } : environmentSelection;
   const [repositoryName, setRepositoryName] = useState('');
   const [documentPaths, setDocumentPaths] = useState<Record<string, string>>({});
   const [repositoryVisibility, setRepositoryVisibility] = useState<'private' | 'public' | 'internal'>('private');
@@ -207,7 +209,8 @@ export default function ProductSources({ productId, projectId, onSaved, section,
 
   async function choose(source: ProductSource, resource: SourceResource) {
     if (busy || pending.current || !source.resources?.some((item) => item.kind === resource.kind && item.native_id === resource.native_id
-      && item.namespace === resource.namespace && item.source_revision === resource.source_revision)) return;
+      && item.namespace === resource.namespace && item.source_revision === resource.source_revision)
+      || (resource.kind === 'environment' && !chosenEnvironment?.name.trim())) return;
     const version = loadVersion.current;
     setBusy(true);
     setFeedbackFor(resourceKey(resource));
@@ -215,7 +218,7 @@ export default function ProductSources({ productId, projectId, onSaved, section,
     try {
       const current = await getProduct(productId, projectId);
       if (scopeRef.current !== scope || loadVersion.current !== version || current.project_id !== projectId) return;
-      const write = { resource, source, revision: current.revision, receipt: productReceipt(), environmentName: environmentName.trim(), environmentClass };
+      const write = { resource, source, revision: current.revision, receipt: productReceipt(), environmentName: chosenEnvironment?.name.trim() ?? '', environmentClass: chosenEnvironment?.environment_class ?? 'other' };
       pending.current = write;
       await submit(write);
     } catch {
@@ -450,13 +453,16 @@ export default function ProductSources({ productId, projectId, onSaved, section,
         {visibleResources.map((resource) => <div role="group" aria-label={`${resource.kind}: ${resource.full_name || resource.name}`} className="product-source-resource" key={`${resource.kind}:${resource.namespace}:${resource.native_id}:${resource.source_revision}`}>
           <div className="product-resource-heading"><strong>{resource.full_name || resource.name}</strong>{!intent && <span className="product-muted">{resource.kind === 'ci_job' ? 'Jenkins job' : resource.kind}</span>}</div>
           {!intent && resource.verified_environment && <p>Verified account {resource.verified_environment.account_id} · role {resource.verified_environment.role_ref} · regions {resource.verified_environment.regions.join(', ')}</p>}
-          {resource.kind === 'environment' && <>
+          {resource.kind === 'environment' && environmentSelection === undefined && <>
             <label>Environment name <input value={environmentName} onChange={(event) => setEnvironmentName(event.target.value)} /></label>
             <label>{intent ? 'Environment type' : 'Environment class'} <select value={environmentClass} onChange={(event) => setEnvironmentClass(event.target.value as typeof environmentClass)}>
               {(['development', 'test', 'staging', 'production', 'other'] as const).map((kind) => <option key={kind} value={kind}>{intent ? ({ development: 'Dev', test: 'Test', staging: 'Staging', production: 'Prod', other: 'Other' })[kind] : kind}</option>)}
             </select></label>
           </>}
-          {accepts(resource.kind) && <button type="button" disabled={busy || !!pending.current || isLinked(selected, resource) || (resource.kind === 'environment' && !environmentName.trim())} onClick={() => void choose(selected, resource)}>{isLinked(selected, resource) ? (intent ? 'Added' : 'Linked') : intent ? 'Add to product' : `Link ${resource.kind === 'ci_job' ? 'Jenkins job' : resource.kind} to project`}</button>}
+          {resource.kind === 'environment' && environmentSelection !== undefined && !isLinked(selected, resource) && <p className="product-muted">
+            {chosenEnvironment?.name.trim() ? `Environment: ${chosenEnvironment.name.trim()}` : 'Choose an environment above to add this account to the product.'}
+          </p>}
+          {accepts(resource.kind) && <button type="button" disabled={busy || !!pending.current || isLinked(selected, resource) || (resource.kind === 'environment' && !chosenEnvironment?.name.trim())} onClick={() => void choose(selected, resource)}>{isLinked(selected, resource) ? (intent ? 'Added' : 'Linked') : intent ? 'Add to product' : `Link ${resource.kind === 'ci_job' ? 'Jenkins job' : resource.kind} to project`}</button>}
           {!intent && resource.kind === 'repository' && selected.connection_ref.kind === 'github_installation' &&
             <button type="button" disabled={busy || !!pending.current} onClick={event => { workflowButton.current = event.currentTarget; inspectPipelines(resource); }}>Browse workflows</button>}
           {!intent && section !== 'advanced' && resource.kind === 'repository' && selected.connection_ref.kind === 'github_installation' &&
