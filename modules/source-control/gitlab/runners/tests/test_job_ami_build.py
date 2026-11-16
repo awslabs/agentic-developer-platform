@@ -21,10 +21,11 @@ class AmiBuildTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
-        for path in ("bootstrap", "templates"):
+        for path in ("bootstrap", "templates", "image"):
             (self.root / path).mkdir()
         (self.root / "bootstrap/verify_images.py").write_text("synthetic image verifier")
         (self.root / "templates/job-user-data.sh.tftpl").write_text("synthetic host guard")
+        (self.root / "image/buildkit.py").write_text("synthetic rootless builder")
         self.verifier_hash = hashlib.sha256((self.root / "bootstrap/verify_images.py").read_bytes()).hexdigest()
         (self.root / "versions.lock.json").write_text(json.dumps({"image_verifier_sha256": self.verifier_hash}))
         self.config = {"account_id": "123456789012", "region": "us-east-1", "vpc_id": "vpc-00000000",
@@ -148,13 +149,13 @@ class AmiBuildTests(unittest.TestCase):
     def test_candidate_requires_provider_tags_encryption_owner_and_runtime(self):
         values = builder.source_inputs(self.config, self.images, self.root)
         tags = {"Module": "gitlab-runner-image-builder", "OperationId": self.config["operation_id"], "SourceRevision": "a" * 40}
-        for name in ("bootstrap", "images", "image-verifier"):
+        for name in ("bootstrap", "buildkit", "images", "image-verifier"):
             tags["adp:gitlab-runner:" + name + "-sha256"] = values[name.replace("-", "_") + "_sha256"]
         image = {"ImageId": "ami-00000001", "OwnerId": "123456789012", "State": "available", "Public": False,
                  "Architecture": "x86_64", "Tags": [{"Key": key, "Value": value} for key, value in tags.items()],
                  "BlockDeviceMappings": [{"Ebs": {"Encrypted": True}}]}
         manifest = {"builds": [{"artifact_id": "us-east-1:ami-00000001"}]}
-        runtime = {"image_check_after_docker_restart": True, "docker_engine_version": "25.0.0"}
+        runtime = {"buildkit_installed_verified": True, "image_check_after_docker_restart": True, "docker_engine_version": "25.0.0"}
         candidate = builder.verify_candidate(self.config, values, manifest, runtime, lambda *args: {"Images": [image]})
         self.assertEqual(candidate["image_id"], "ami-00000001")
         for change in ({"OwnerId": "000000000000"}, {"Public": True}, {"Tags": []},

@@ -21,6 +21,7 @@ variable "operation_id" { type = string }
 variable "job_image" { type = string }
 variable "helper_image" { type = string }
 variable "bootstrap_sha256" { type = string }
+variable "buildkit_sha256" { type = string }
 variable "images_sha256" { type = string }
 variable "image_verifier_sha256" { type = string }
 variable "output_directory" { type = string }
@@ -58,6 +59,7 @@ source "amazon-ebs" "job_host" {
   snapshot_tags               = local.ownership
   tags = merge(local.ownership, {
     "adp:gitlab-runner:bootstrap-sha256"      = var.bootstrap_sha256
+    "adp:gitlab-runner:buildkit-sha256"       = var.buildkit_sha256
     "adp:gitlab-runner:images-sha256"         = var.images_sha256
     "adp:gitlab-runner:image-verifier-sha256" = var.image_verifier_sha256
   })
@@ -77,6 +79,10 @@ source "amazon-ebs" "job_host" {
 
 build {
   sources = ["source.amazon-ebs.job_host"]
+  provisioner "file" {
+    source      = "${path.root}/buildkit.py"
+    destination = "/tmp/adp-buildkit-install.py"
+  }
   provisioner "file" {
     source      = "${path.root}/../templates/job-user-data.sh.tftpl"
     destination = "/tmp/adp-job-host-source"
@@ -114,6 +120,7 @@ build {
       "ADP_BUILD_ACCOUNT=${var.account_id}",
       "ADP_BUILD_REGION=${var.region}",
       "ADP_BOOTSTRAP_SHA256=${var.bootstrap_sha256}",
+      "ADP_BUILDKIT_SHA256=${var.buildkit_sha256}",
       "ADP_IMAGE_VERIFIER_SHA256=${var.image_verifier_sha256}",
     ]
   }

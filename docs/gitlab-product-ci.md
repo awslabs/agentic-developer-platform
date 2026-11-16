@@ -132,6 +132,56 @@ the bundle path in the standard Terraform, Debian and Alpine images; adjust it
 for other images. The temporary CA file lives inside the disposable job. Keep
 TLS verification enabled.
 
+## Build and deploy container images
+
+Put a normal Dockerfile and build/deploy jobs in the repository. The runner
+provides `/opt/adp-ci/buildctl` and `BUILDKIT_HOST`; no Docker service is needed
+in `.gitlab-ci.yml`. BuildKit runs as an unprivileged user on that job's EC2 VM.
+Multi-stage Dockerfiles, build arguments and secret mounts work with its standard
+Dockerfile frontend. Linux amd64 builds are supported; cross-platform emulation
+and privileged build steps are outside this default setup.
+
+For a build without AWS access, export an image to a job artifact:
+
+```sh
+/opt/adp-ci/buildctl build --frontend dockerfile.v0 \
+  --local context=. --local dockerfile=. \
+  --output type=oci,dest=image.tar
+```
+
+For ECR, provision the repository using the application's infrastructure, copy
+[build-ecr.sh](../modules/source-control/gitlab/runners/ci/build-ecr.sh) into the
+repository's `ci/` directory, and use the `container-build` job in the example.
+Set `ECR_REPOSITORY` and the authorized Product environment. The script obtains
+registry authentication through the Product role, removes its temporary auth
+file on exit, and publishes `build-metadata.json` with `containerimage.digest`.
+Tags include the commit and job ID, so retries also work with immutable ECR tags.
+Keep the image reference and digest as deployment inputs. The next job can run
+Terraform or AWS CLI through `adp-ci aws` to deploy that digest to the Product's
+chosen ECS, EKS or other container service. The connected role needs
+permissions for the ECR repository and target service, including any required
+service-role delegation. ADP does not choose a deployment platform for the repo.
+
+Use `--opt build-arg:NAME=value` for non-secret build arguments. Pass secrets with
+`--secret id=name,src=/path/to/file` and consume them with Dockerfile
+`RUN --mount=type=secret,id=name`; never put credentials in build arguments,
+Dockerfiles, layers or artifacts. The ECR script forwards extra BuildKit options.
+
+Local builder cache disappears with the job VM. For reuse across pipelines,
+optionally provide BuildKit `--import-cache` and `--export-cache` registry options
+for a separate repository with mutable cache tags that the Product role can
+access. There is no shared host cache between Products. Limit secret-bearing
+inputs and exported cache access using the repository's release policy.
+
+The builder retains process isolation and the host's network restrictions.
+Dockerfile `RUN` steps can reach public package registries and cannot reach
+instance metadata or arbitrary private VPC addresses. Only the builder socket is
+shared into jobs; the host Docker socket and builder filesystem are not mounted.
+The builder has a 1 CPU / 3 GiB memory limit, runs one build step at a time, and
+uses bounded cache garbage collection. It stops and its disk is deleted when the
+single-use job VM is removed. These are shared defaults, not a new per-Product
+configuration form.
+
 ## Shared runner defaults
 
 - One disposable Linux amd64 VM per job, destroyed after use; zero idle job VMs.

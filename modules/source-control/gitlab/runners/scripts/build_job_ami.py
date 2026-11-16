@@ -57,7 +57,8 @@ def source_inputs(config, images, root=ROOT):
     values = {key: config[key] for key in fields if key != "cluster_name"}
     values.update(instance_profile=config["instance_profile"], job_image=images["images"]["job"],
                   helper_image=images["images"]["helper"], image_verifier_sha256=verifier_hash,
-                  bootstrap_sha256=hashlib.sha256((root / "templates/job-user-data.sh.tftpl").read_bytes()).hexdigest())
+                  bootstrap_sha256=hashlib.sha256((root / "templates/job-user-data.sh.tftpl").read_bytes()).hexdigest(),
+                  buildkit_sha256=hashlib.sha256((root / "image/buildkit.py").read_bytes()).hexdigest())
     values["images_sha256"] = hashlib.sha256((values["job_image"] + "\n" + values["helper_image"] + "\n").encode()).hexdigest()
     return values
 
@@ -140,16 +141,17 @@ def verify_candidate(config, values, manifest, runtime, call=aws):
     tags = {entry["Key"]: entry["Value"] for entry in image.get("Tags", [])}
     require(tags.get("Module") == "gitlab-runner-image-builder" and tags.get("OperationId") == config["operation_id"]
             and tags.get("SourceRevision") == config["source_revision"])
-    for name, key in (("bootstrap_sha256", "bootstrap-sha256"), ("images_sha256", "images-sha256"),
+    for name, key in (("bootstrap_sha256", "bootstrap-sha256"), ("buildkit_sha256", "buildkit-sha256"), ("images_sha256", "images-sha256"),
                       ("image_verifier_sha256", "image-verifier-sha256")):
         require(tags.get("adp:gitlab-runner:" + key) == values[name])
-    require(runtime.get("image_check_after_docker_restart") is True
+    require(runtime.get("buildkit_installed_verified") is True
+            and runtime.get("image_check_after_docker_restart") is True
             and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", runtime.get("docker_engine_version", "")) is not None)
     require(all(item.get("Ebs", {}).get("Encrypted") is True for item in image.get("BlockDeviceMappings", [])))
     require(bool(image.get("BlockDeviceMappings")))
     return {"image_id": image_id, "owner_id": config["account_id"], "architecture": "x86_64",
             "docker_engine_version": runtime["docker_engine_version"],
-            **{key: values[key] for key in ("bootstrap_sha256", "images_sha256", "image_verifier_sha256")}}
+            **{key: values[key] for key in ("bootstrap_sha256", "buildkit_sha256", "images_sha256", "image_verifier_sha256")}}
 
 
 def main():

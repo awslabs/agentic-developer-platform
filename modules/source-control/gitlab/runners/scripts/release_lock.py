@@ -50,13 +50,15 @@ def check_executor_policy(root):
     require(runner["clone_url"] == "https://${gitlab_host}/gitlab")
     require(runner["tls-ca-file"] == "/secrets/ca.pem")
     require(runner["executor"] == "docker-autoscaler" and runner["debug_trace_disabled"] is True)
-    require(runner["environment"] == ["HOME=/tmp", "FF_NETWORK_PER_BUILD=1", "ADP_GATEWAY_URL=${gateway_url}"])
+    require(runner["environment"] == ["HOME=/tmp", "FF_NETWORK_PER_BUILD=1", "ADP_GATEWAY_URL=${gateway_url}",
+                                       "BUILDKIT_HOST=unix:///run/adp-buildkit/buildkitd.sock"])
     docker = runner["docker"]
     expected = {
         "image": "${image}", "allowed_images": [],
         "helper_image": "${helper_image}",
         "pull_policy": "if-not-present", "allowed_pull_policies": ["always", "if-not-present"],
-        "disable_entrypoint_overwrite": False, "volumes": ["/builds", "/cache", "/opt/adp-ci:/opt/adp-ci:ro"],
+        "disable_entrypoint_overwrite": False,
+        "volumes": ["/builds", "/cache", "/opt/adp-ci:/opt/adp-ci:ro", "/run/adp-buildkit:/run/adp-buildkit:ro"],
         "extra_hosts": ["${gitlab_host}:${gitlab_ip}", "${cache_host}:${cache_ip}"],
         "dns": ["1.1.1.1"],
         "privileged": False, "services_privileged": False, "services_limit": 3, "allowed_services": [],
@@ -126,6 +128,7 @@ def check(lock, region, host_ami_id, job_image, root=ROOT):
     require(re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", host["docker_engine_version"]) is not None)
     require(re.fullmatch(SHA256, host["bootstrap_sha256"]) is not None)
     require(digest(root / "templates" / "job-user-data.sh.tftpl") == host["bootstrap_sha256"])
+    require(host.get("buildkit_sha256") == digest(root / "image/buildkit.py"))
     images = (lock["job_image"] + "\n" + lock["helper_image"] + "\n").encode()
     require(host["images_sha256"] == hashlib.sha256(images).hexdigest())
     require(host["image_verifier_sha256"] == lock["image_verifier_sha256"])
@@ -149,6 +152,7 @@ def verify_ami(host, region, run=subprocess.run):
     require(image["Architecture"] == host["architecture"] and image["State"] == "available" and image["Public"] is False)
     tags = {tag["Key"]: tag["Value"] for tag in image.get("Tags", [])}
     require(tags.get("adp:gitlab-runner:bootstrap-sha256") == host["bootstrap_sha256"])
+    require(tags.get("adp:gitlab-runner:buildkit-sha256") == host["buildkit_sha256"])
     require(tags.get("adp:gitlab-runner:images-sha256") == host["images_sha256"])
     require(tags.get("adp:gitlab-runner:image-verifier-sha256") == host["image_verifier_sha256"])
 

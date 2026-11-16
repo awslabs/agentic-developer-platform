@@ -153,7 +153,8 @@ class RenderedRunnerTests(unittest.TestCase):
                     registered = tomllib.loads((directory / "config.toml").read_text())
                     self.assertEqual(registered["runners"][0]["environment"],
                                      ["HOME=/tmp", "FF_NETWORK_PER_BUILD=1",
-                                      "ADP_GATEWAY_URL=https://gateway.example.test"])
+                                      "ADP_GATEWAY_URL=https://gateway.example.test",
+                                      "BUILDKIT_HOST=unix:///run/adp-buildkit/buildkitd.sock"])
                     self.assertNotIn(token, result.stdout + result.stderr)
                     self.assertEqual(requests[-1][0], "/gitlab/api/v4/runners/verify")
                     self.assertEqual(requests[-1][1]["token"], token)

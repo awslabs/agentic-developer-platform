@@ -49,3 +49,20 @@ aws-identity:
     - if: '$CI_COMMIT_REF_PROTECTED == "true" && $CI_PIPELINE_SOURCE != "merge_request_event"'
   script:
     - /opt/adp-ci/adp-ci aws -- aws sts get-caller-identity
+
+# Copy build-ecr.sh beside this example into your repository's ci/ directory.
+container-build:
+  image:
+    name: public.ecr.aws/aws-cli/aws-cli:2
+    entrypoint: [""]
+  environment:
+    name: Dev
+    action: prepare
+  variables:
+    ECR_REPOSITORY: example-app  # Provision in the Product's connected account.
+  rules:
+    - if: '$CI_COMMIT_REF_PROTECTED == "true" && $CI_PIPELINE_SOURCE != "merge_request_event"'
+  script:
+    - /opt/adp-ci/adp-ci aws -- sh ci/build-ecr.sh
+  artifacts:
+    paths: [build-metadata.json]

@@ -18,6 +18,7 @@ resource "aws_launch_template" "job" {
   instance_type = var.host_instance_type
   user_data = base64encode(templatefile("${path.module}/templates/job-network-activate.sh.tftpl", {
     host_sha256           = filesha256("${path.module}/templates/job-user-data.sh.tftpl")
+    buildkit_sha256       = filesha256("${path.module}/image/buildkit.py")
     image_verifier_sha256 = filesha256("${path.module}/bootstrap/verify_images.py")
     job_image             = var.job_image_digest
     helper_image          = try(local.release_lock.helper_image, "")

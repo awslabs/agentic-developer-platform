@@ -6,7 +6,7 @@
   limit = 2
   request_concurrency = 1
   debug_trace_disabled = true
-  environment = ["HOME=/tmp", "FF_NETWORK_PER_BUILD=1", "ADP_GATEWAY_URL=${gateway_url}"]
+  environment = ["HOME=/tmp", "FF_NETWORK_PER_BUILD=1", "ADP_GATEWAY_URL=${gateway_url}", "BUILDKIT_HOST=unix:///run/adp-buildkit/buildkitd.sock"]
   [runners.docker]
     image = "${image}"
     # Empty lists allow qualified images too; "*" does not match a slash.
@@ -15,7 +15,7 @@
     pull_policy = "if-not-present"
     allowed_pull_policies = ["always", "if-not-present"]
     disable_entrypoint_overwrite = false
-    volumes = ["/builds", "/cache", "/opt/adp-ci:/opt/adp-ci:ro"]
+    volumes = ["/builds", "/cache", "/opt/adp-ci:/opt/adp-ci:ro", "/run/adp-buildkit:/run/adp-buildkit:ro"]
     extra_hosts = ["${gitlab_host}:${gitlab_ip}", "${cache_host}:${cache_ip}"]
     dns = ["1.1.1.1"]
     privileged = false

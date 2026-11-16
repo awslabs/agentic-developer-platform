@@ -3,6 +3,7 @@ set -euo pipefail
 umask 077
 trap 'rm -f /run/adp-job-ready; systemctl stop sshd.service' ERR
 test "$(sha256sum /usr/local/libexec/adp-job-host | cut -d' ' -f1)" = "${host_sha256}"
+test "$(sha256sum /usr/local/libexec/adp-buildkit-host | cut -d' ' -f1)" = "${buildkit_sha256}"
 /usr/local/libexec/adp-job-host --boot
 # Wait for the initial observer before changing the destination policy, including
 # when systemd already started it during boot. Its startup guard read must not
@@ -22,6 +23,7 @@ systemctl restart docker.service
 systemctl start adp-job-observer.service
 test "$(sha256sum /usr/local/libexec/adp-job-images | cut -d' ' -f1)" = "${image_verifier_sha256}"
 python3 /usr/local/libexec/adp-job-images '${job_image}' '${helper_image}'
+python3 /usr/local/libexec/adp-buildkit-host start
 /usr/local/libexec/adp-job-host --ready
 systemctl restart sshd.service
 /usr/local/libexec/adp-job-host --verify
