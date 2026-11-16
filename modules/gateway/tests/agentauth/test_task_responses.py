@@ -284,10 +284,14 @@ async def test_responses_aws_default_contract_reaches_native_task_settlement(mod
         response = {**result(), "service_tier": tier}
         response["usage"]["input_tokens_details"]["cache_write_tokens"] = 0
         if truncated:
-            response.update(status="incomplete", incomplete_details={"reason": "max_output_tokens"}, output=[
-                {"type": "reasoning", "encrypted_content": "private-discarded-reasoning"},
-                {"type": "function_call", "name": "write_file", "arguments": '{"content":"partial'},
-            ])
+            response.update(
+                status="incomplete",
+                incomplete_details={"reason": "max_output_tokens"},
+                output=[
+                    {"type": "reasoning", "encrypted_content": "private-discarded-reasoning"},
+                    {"type": "function_call", "name": "write_file", "arguments": '{"content":"partial'},
+                ],
+            )
             response["usage"]["output_tokens"] = request()["max_output_tokens"]
         provider_responses.append(response)
         return httpx.Response(200, json=response, headers={"x-amzn-requestid": "aws-response-fixture"})
