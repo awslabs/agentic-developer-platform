@@ -175,6 +175,8 @@ def rehearse_recovery(active, recovery, before, after, activation_count, *, ledg
     elif ledger_uri is not None:
         raise ValueError("Recovery ledger URI requires its observed ledger")
     if type(activation_count) is not int or not 1 <= activation_count < limit:
+        if ledger is None:
+            raise ValueError("Recovery must be the second and final activation")
         raise ValueError("Recovery exceeds the approved activation limit")
     if not isinstance(active, dict) or not isinstance(recovery, dict) or any(
         not isinstance(receipt.get("components"), dict)

@@ -263,7 +263,7 @@ def test_recovery_rehearsal_requires_the_amended_ledger_and_preserved_state(stor
     recovery = deepcopy(active)
     recovery["build_revision"] = "d" * 40
     retained = {key: "sha256:" + "f" * 64 for key in release.RETAINED_STATE}
-    with pytest.raises(ValueError, match="limit"):
+    with pytest.raises(ValueError, match="second and final"):
         release.rehearse_recovery(active, recovery, retained, retained, 2)
     result = release.rehearse_recovery(
         active, recovery, retained, retained, 2, ledger=store["ledger"], ledger_uri=LEDGER
