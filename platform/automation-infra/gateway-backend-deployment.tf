@@ -111,7 +111,7 @@ locals {
     "internal-plane-alb-arn", "internal-plane-alb-dns", "internal-plane-alb-security-group-ids",
   ] : "arn:aws:ssm:${var.aws_region}:${local.gateway_backend_account}:parameter/adp/${var.environment}/gateway/${name}"]
   gateway_backend_cfn_objects = [for name in [
-    "aws_role_v1", "aws_role_v2", "aws_role_deploy_v1",
+    "aws_role_v1", "aws_role_v2", "aws_role_deploy_v1", "aws_role_product_v1",
   ] : "arn:aws:s3:::${local.frontend_bucket}/cfn-templates/${name}.yaml"]
   gateway_backend_queues = [for suffix in [
     "pricing-delivery-failure", "pricing-execution-failure", "pricing-alarm-inbox",
@@ -143,7 +143,7 @@ resource "aws_iam_policy" "gateway_backend_ceiling" {
     # DenyOtherAPIs provides the finite non-KMS action ceiling. Avoid repeating
     # its action list here so the managed boundary stays below IAM's 6144 bytes.
     # KMS is excluded here and still needs the conditioned grants below.
-    # Omit optional allow-statement labels to leave room for retained L5 scope
+    # Omit optional statement labels to leave room for retained L5 scope
     # and Product Context receipts without changing any authorization semantics.
     { Effect = "Allow", NotAction = "kms:*", Resource = "*" },
     { Sid = "DenyOtherAPIs", Effect = "Deny", NotAction = concat(local.gateway_backend_actions, local.gateway_capacity_actions, local.gateway_observer_actions, ["kms:Decrypt", "kms:DescribeKey"]), Resource = "*" },
@@ -169,9 +169,9 @@ resource "aws_iam_policy" "gateway_backend_ceiling" {
     # Both APIs evaluate against the same project, even when polling a build ID.
     # One equivalent statement leaves room for the opt-in L5 object scope.
     { Sid = "DenyOtherBuilds", Effect = "Deny", Action = ["codebuild:StartBuild", "codebuild:BatchGetBuilds"], NotResource = local.gateway_backend_project },
-    { Sid = "DenyOtherClusters", Effect = "Deny", Action = "eks:DescribeCluster", NotResource = local.gateway_backend_cluster },
+    { Effect = "Deny", Action = "eks:DescribeCluster", NotResource = local.gateway_backend_cluster },
     { Sid = "DenyOtherParameterWrites", Effect = "Deny", Action = "ssm:PutParameter", NotResource = local.gateway_backend_ssm_write },
-    { Sid = "DenyOtherSchedules", Effect = "Deny", Action = ["events:DisableRule", "events:EnableRule"], NotResource = local.gateway_backend_pricing_rule },
+    { Effect = "Deny", Action = ["events:DisableRule", "events:EnableRule"], NotResource = local.gateway_backend_pricing_rule },
     { Sid = "DenyOtherUploads", Effect = "Deny", Action = "s3:PutObject", NotResource = concat(
       ["arn:aws:s3:::adp-terraform-state-${local.gateway_backend_account}/codebuild/src/${var.name_prefix}-gateway-build/*"],
       ["arn:aws:s3:::adp-${var.environment}-deployment-evidence-${local.gateway_backend_account}/deployment-evidence/v1/*"],
