@@ -5,6 +5,7 @@ import json
 import re
 from urllib.parse import quote
 
+from l5_services.adapters.well_architected.profile_contract import is_source_only_aggregation
 from l5_services.adapters.well_architected.source_evidence import read_source_files, validate_citations
 
 
@@ -127,7 +128,7 @@ def read_selected_review(product, delegated, selection):
         "scheduled": profile.get("eligibleForScheduledGeneration"), "field_errors": profile.get("fieldErrors"),
     }, sort_keys=True, default=str).encode()).hexdigest()
     if (profile.get("arn") != native_ref["profile_arn"] or contexts
-            or profile.get("aggregationConfiguration") != []
+            or not is_source_only_aggregation(profile.get("aggregationConfiguration"))
             or profile.get("executionRoleArn") != review.get("execution_role_ref", {}).get("record_id")
             or profile.get("eligibleForArchitectureGeneration") is not True
             or profile.get("fieldErrors") or fingerprint != admission["profile_hash"]):

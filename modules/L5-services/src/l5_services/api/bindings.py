@@ -935,7 +935,8 @@ class BindingStore:
     async def _claim_wa_create_retry(self, intent, operation, verified, provider, claim, clock):
         history = recovery_history(operation.readback_ref)
         if (claim is None or not history or history[-1]["consumed_by_work_id"] is not None
-                or history[-1]["attempt"] != operation.attempts or operation.native_candidate_id is not None):
+                or history[-1]["attempt"] != operation.attempts or operation.native_candidate_id is not None
+                or operation.native_resource_ref is not None or operation.creation_receipt is not None):
             return False
         expected = await self._wa_create_binding(intent, verified)
         validate_rejection(history[-1]["receipt"], expected)
@@ -964,6 +965,32 @@ class BindingStore:
         await self.session.refresh(operation)
         return changed.rowcount == 1
 
+    async def _wa_created_reference(self, intent, operation, verified):
+        """A retained successful Create permits only reads of that exact Profile."""
+        if self.service_id != "well_architected":
+            return None
+        reference, receipt = operation.native_resource_ref, operation.creation_receipt
+        if reference is None and receipt is None:
+            return None
+        expected = await self._wa_create_binding(intent, verified)
+        version = await self.session.get(ConfigurationVersion, (
+            self.tenant_id, intent.configuration_id, intent.request["configuration_revision"]))
+        identity = {**expected["provider_identity"], "execution_role_arn":
+                    version.settings["well_architected"]["execution_role_ref"]["record_id"]}
+        if (not isinstance(reference, dict) or operation.attempts < 1 or operation.state == "accepted"
+                or operation.binding_id is not None
+                or receipt != {"intent_hash": intent.intent_hash, "operation_id": intent.operation_id,
+                               "native_resource_ref": reference, "provider_identity": identity}
+                or reference.get("record_type") != "agent_profile"
+                or reference.get("record_id") != expected["profile_arn"]
+                or (reference.get("tenant_id"), reference.get("project_id"), reference.get("source_connection_id"))
+                   != (self.tenant_id, self.project_id, verified["connection_ref"]["source_connection_id"])
+                or not isinstance(reference.get("record_revision"), str)
+                or not re.fullmatch(r"[0-9a-f]{64}", reference["record_revision"])
+                or operation.native_candidate_id not in {None, reference["record_id"]}):
+            raise HTTPException(409, detail={"code": "native_identity_unconfirmed"})
+        return reference
+
     async def finish_create(self, operation_id, verified, provider, *, claim=None, clock=None):
         from botocore.exceptions import BotoCoreError, ClientError
 
@@ -972,6 +999,7 @@ class BindingStore:
         operation = await self.operation(operation_id)
         if intent.request["action"] != "create" or operation.state == "succeeded":
             return operation
+        retained_reference = await self._wa_created_reference(intent, operation, verified)
         if self.service_id == "transform" and verified.get("transform_definition_create_qualified") is not True:
             raise HTTPException(503, detail={"code": "provider_unqualified"})
         if operation.state == "accepted":
@@ -1016,14 +1044,16 @@ class BindingStore:
             operation.state = "outcome_unknown"
             await self.session.commit()
             try:
-                native = await provider.reconcile(intent, verified, operation.native_candidate_id)
+                native = await provider.reconcile(intent, verified,
+                    retained_reference["record_id"] if retained_reference else operation.native_candidate_id)
             except (ConnectionError, TimeoutError, httpx.TransportError):
                 native = None
             except (ProfileIdentityError, BotoCoreError, ClientError):
                 if self.service_id != "well_architected":
                     raise
                 native = None
-            if (native is None and self.service_id == "well_architected" and requested_recovery
+            if (native is None and retained_reference is None
+                    and self.service_id == "well_architected" and requested_recovery
                     and await self._claim_wa_create_retry(intent, operation, verified, provider, claim, clock)):
                 try:
                     native = await provider.create(intent, verified)
@@ -1048,6 +1078,7 @@ class BindingStore:
                 or (reference.get("tenant_id"), reference.get("project_id"),
                     reference.get("source_connection_id")) != (self.tenant_id, self.project_id,
                                                                verified["connection_ref"]["source_connection_id"])
+                or (retained_reference is not None and reference != retained_reference)
                 or (self.service_id == "transform" and reference.get("record_type") != "transform_definition")):
             operation.state = "outcome_unknown"
             operation.revision += 1
@@ -1063,6 +1094,10 @@ class BindingStore:
                 operation.state = "blocked"
                 operation.gaps = native.get("gaps") or ["native_scope_unverified"]
                 operation.revision += 1
+                work = await self.session.scalar(select(SetupWork).where(
+                    SetupWork.tenant_id == self.tenant_id, SetupWork.operation_id == operation_id
+                ).order_by(SetupWork.generation.desc()).limit(1))
+                work.completed_at = datetime.now(UTC)
                 await self.session.commit()
                 return operation
         connection = verified["connection_ref"]
@@ -1122,7 +1157,10 @@ class BindingStore:
             if operation.reconcile_reason != reason:
                 raise HTTPException(409, detail={"code": "idempotency_conflict"})
             return operation
-        if operation.state not in {"running", "outcome_unknown"} or operation.reconcile_checks >= 3:
+        created_reference = await self._wa_created_reference(intent, operation, verified)
+        readable_blocked = operation.state == "blocked" and created_reference is not None
+        if (operation.state not in {"running", "outcome_unknown"} and not readable_blocked
+                or operation.reconcile_checks >= 3):
             raise HTTPException(409, detail={"code": "reconcile_not_available"})
         current_work = await self.session.scalar(select(SetupWork).where(
             SetupWork.tenant_id == self.tenant_id, SetupWork.operation_id == operation_id,

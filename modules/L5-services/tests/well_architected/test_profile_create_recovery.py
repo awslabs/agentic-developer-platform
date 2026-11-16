@@ -208,6 +208,111 @@ async def test_historical_audit_receipt_reopens_the_original_attempt_without_rep
     assert [call.kwargs for call in h.client.create_agent_profile.call_args_list] == [h.request, h.request]
 
 
+async def retain_blocked_profile(h, *, rejected_first=False):
+    if rejected_first:
+        await h.run()
+        await h.reconcile()
+    original_create = h.provider.create
+
+    async def blocked_readback(intent, verified):
+        # The old validator retained successful native creation but rejected
+        # the basic Profile representation. Correcting it must only reread.
+        h.succeed()
+        native = await original_create(intent, verified)
+        return {**native, "state": "blocked", "gaps": ["resource_discovery_enabled"]}
+
+    h.provider.create = blocked_readback
+    await h.run()
+    operation = await h.snapshot()
+    assert operation.state == "blocked" and operation.creation_receipt is not None
+    h.client.list_agent_profiles.return_value = {"items": [{"arn": h.arn, "name": h.request["name"]}]}
+    h.provider.create = original_create
+    return operation
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("rejected_first", [False, True])
+async def test_blocked_created_profile_reconciles_read_only_preserving_receipt_and_history(setup, rejected_first):
+    h = setup
+    before = await retain_blocked_profile(h, rejected_first=rejected_first)
+    async with h.sessions() as session:
+        assert (await h.latest(session)).completed_at is not None
+    assert not await h.run()
+    await h.reconcile("read-existing-profile")
+    await h.reconcile("read-existing-profile")
+    assert await h.run()
+    after = await h.snapshot()
+    assert after.state == "succeeded" and after.gaps == []
+    assert after.attempts == before.attempts == (2 if rejected_first else 1)
+    assert after.reconcile_checks == before.reconcile_checks + 1
+    assert after.creation_receipt == before.creation_receipt
+    assert after.native_resource_ref == before.native_resource_ref
+    assert after.readback_ref == before.readback_ref
+    async with h.sessions() as session:
+        binding = await session.get(Binding, (h.selection.tenant_id, after.binding_id))
+        assert binding.state == "ready" and binding.ownership == "adp_created"
+        assert binding.creation_receipt == before.creation_receipt
+        assert await session.scalar(select(func.count()).select_from(Binding)) == 1
+        works = (await session.scalars(select(SetupWork).order_by(SetupWork.generation))).all()
+        assert len(works) == before.attempts + 1 and all(w.completed_at is not None for w in works)
+    assert h.client.create_agent_profile.call_count == before.attempts
+    assert h.client.update_agent_profile.call_count == h.client.delete_agent_profile.call_count == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["absent", "denied", "drift", "different_profile"])
+async def test_created_profile_failed_readback_never_recreates_or_rewrites_ownership(setup, failure):
+    h = setup
+    before = await retain_blocked_profile(h, rejected_first=True)
+    if failure == "absent":
+        h.client.list_agent_profiles.return_value = {"items": []}
+    elif failure == "denied":
+        h.client.get_agent_profile.side_effect = denial(operation="GetAgentProfile")
+    elif failure == "drift":
+        original_read = h.client.get_agent_profile.side_effect
+        h.client.get_agent_profile.side_effect = lambda **kw: {**original_read(**kw), "aggregationConfiguration": [{}]}
+    else:
+        h.client.list_agent_profiles.return_value = {"items": [{"arn": h.arn + "-other", "name": h.request["name"]}]}
+    await h.reconcile("read-existing-profile")
+    assert await h.run()
+    after = await h.snapshot()
+    assert after.state == "outcome_unknown" and after.gaps == ["native_identity_unconfirmed"]
+    assert after.attempts == before.attempts
+    assert after.native_resource_ref == before.native_resource_ref
+    assert after.creation_receipt == before.creation_receipt and after.readback_ref == before.readback_ref
+    assert h.client.create_agent_profile.call_count == before.attempts
+    async with h.sessions() as session:
+        assert await session.scalar(select(func.count()).select_from(Binding)) == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tamper", ["missing_receipt", "missing_reference", "wrong_intent", "wrong_arn", "wrong_role", "exhausted"])
+async def test_blocked_profile_reconcile_requires_intact_receipt_and_remaining_attempts(setup, tamper):
+    h = setup
+    await retain_blocked_profile(h)
+    async with h.sessions() as session:
+        operation = await session.get(BindingOperation, (h.selection.tenant_id, h.operation_id))
+        if tamper == "missing_receipt":
+            operation.creation_receipt = None
+        elif tamper == "missing_reference":
+            operation.native_resource_ref = None
+        elif tamper == "wrong_intent":
+            operation.creation_receipt = {**operation.creation_receipt, "intent_hash": "f" * 64}
+        elif tamper == "wrong_arn":
+            operation.native_resource_ref = {**operation.native_resource_ref, "record_id": h.arn + "-other"}
+            operation.creation_receipt = {**operation.creation_receipt, "native_resource_ref": operation.native_resource_ref}
+        elif tamper == "wrong_role":
+            operation.creation_receipt = {**operation.creation_receipt, "provider_identity": {}}
+        else:
+            operation.reconcile_checks = 3
+        await session.commit()
+    with pytest.raises(HTTPException):
+        await h.reconcile("read-existing-profile")
+    async with h.sessions() as session:
+        assert await session.scalar(select(func.count()).select_from(SetupWork)) == 1
+    assert h.client.create_agent_profile.call_count == 1
+
+
 @pytest.mark.parametrize("change", [
     {"retries": 1}, {"retries": None}, {"retries": False}, {"request_id": None},
     {"request_id": "unsafe\nrequest"}, {"operation": "GetAgentProfile"}, {"status": 500}, {"code": "ThrottlingException"},

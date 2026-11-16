@@ -347,3 +347,14 @@ async def test_existing_native_profile_keeps_original_reconciliation_path(histor
     await route(h)
     assert "profile_create_rejection" not in h.store.request_reconcile.call_args.args[-1]
     h.audit.lookup_events.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_blocked_created_profile_reconciliation_needs_no_audit_collector(historical):
+    h = historical
+    h.operation.state = "blocked"
+    h.operation.native_resource_ref = {"record_id": EXPECTED["profile_arn"]}
+    await route(h)
+    assert "profile_create_rejection" not in h.store.request_reconcile.call_args.args[-1]
+    h.audit.lookup_events.assert_not_called()
+    h.selected_provider.assert_not_awaited()

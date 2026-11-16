@@ -322,7 +322,8 @@ async def test_refresh_edit_requires_explicit_source_expansion():
         await engine.dispose()
 
 
-def test_source_only_profile_adapter_reads_qualified_owned_and_adopted_profiles():
+@pytest.mark.parametrize("aggregation", ["empty", "omitted", None])
+def test_source_only_profile_adapter_reads_qualified_owned_and_adopted_profiles(aggregation):
     from unittest.mock import Mock
 
     from l5_services.adapters.well_architected.binding import ProfileAdapter, ProfileIdentityError, ProfileSelection
@@ -342,7 +343,11 @@ def test_source_only_profile_adapter_reads_qualified_owned_and_adopted_profiles(
               "tags": [{"key": "adp:scope", "value": fingerprint}], "pillars": ["RESILIENCE", "SECURITY"],
               "executionRoleArn": execution_role, "aggregationConfiguration": [],
               "eligibleForArchitectureGeneration": True, "eligibleForScheduledGeneration": True,
-              "fieldErrors": []}
+              "fieldErrors": [], "deletionProtection": True}
+    if aggregation == "omitted":
+        native.pop("aggregationConfiguration")
+    elif aggregation != "empty":
+        native["aggregationConfiguration"] = aggregation
     client = Mock()
     client.create_agent_profile.return_value = {"arn": profile_arn}
     client.get_agent_profile.return_value = native
@@ -351,6 +356,11 @@ def test_source_only_profile_adapter_reads_qualified_owned_and_adopted_profiles(
     owned = adapter.create(selected, "durable-operation-example")
     assert owned.state == "ready" and owned.gaps == ()
     assert owned.eligibility is True and owned.scheduled_eligibility is True
+    assert owned.deletion_protection is True
+    evidence = {"arn": profile_arn, "aggregation": native.get("aggregationConfiguration"),
+                "role": execution_role, "pillars": native["pillars"], "contexts": [], "eligible": True,
+                "scheduled": True, "field_errors": []}
+    assert owned.snapshot_hash == hashlib.sha256(json.dumps(evidence, sort_keys=True).encode()).hexdigest()
     assert client.create_agent_profile.call_args.kwargs == {
         "name": native["name"], "pillars": ["SECURITY", "RESILIENCE"],
         "executionRoleArn": execution_role, "aggregationConfiguration": [],
@@ -367,6 +377,8 @@ def test_source_only_profile_adapter_reads_qualified_owned_and_adopted_profiles(
     assert client.create_agent_profile.call_count == 1
 
     for changed in ({"executionRoleArn": broker_role}, {"aggregationConfiguration": [{}]},
+                    {"aggregationConfiguration": {}}, {"aggregationConfiguration": False},
+                    {"aggregationConfiguration": ""}, {"aggregationConfiguration": 0},
                     {"pillars": ["SECURITY"]}, {"eligibleForArchitectureGeneration": None},
                     {"fieldErrors": [{"fieldName": "executionRoleArn"}]}):
         client.get_agent_profile.return_value = native | changed

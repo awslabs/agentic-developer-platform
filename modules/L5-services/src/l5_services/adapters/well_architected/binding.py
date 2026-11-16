@@ -5,6 +5,8 @@ import json
 import re
 from dataclasses import dataclass
 
+from l5_services.adapters.well_architected.profile_contract import is_source_only_aggregation
+
 PILLARS = frozenset({"COST_OPTIMIZATION", "SECURITY", "RESILIENCE", "PERFORMANCE", "OPERATIONAL_EXCELLENCE"})
 
 
@@ -129,7 +131,7 @@ class ProfileAdapter:
         else:
             raise ProfileIdentityError("native context listing is incomplete")
         gaps = []
-        if profile.get("aggregationConfiguration") != []:
+        if not is_source_only_aggregation(profile.get("aggregationConfiguration")):
             gaps.append("resource_discovery_enabled")
         if profile.get("executionRoleArn") != selection.execution_role_arn:
             gaps.append("execution_role_mismatch")

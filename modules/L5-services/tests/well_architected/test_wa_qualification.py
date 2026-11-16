@@ -15,7 +15,7 @@ from wa_source_fixture import read_archive, source_fixture
 
 
 @pytest.fixture
-def selected_review():
+def selected_review(request):
     scope = SCOPE
     source = {"tenant_id": scope["tenant_id"], "project_id": scope["project_id"],
               "record_type": "document", "record_id": "architecture-example",
@@ -24,7 +24,12 @@ def selected_review():
                "executionRoleArn": "arn:aws:iam::000000000000:role/reader-example",
                "pillars": ["SECURITY"], "eligibleForArchitectureGeneration": True,
                "eligibleForScheduledGeneration": False, "fieldErrors": []}
-    fingerprint = sha256(json.dumps({"arn": profile["arn"], "aggregation": [],
+    aggregation = getattr(request, "param", "empty")
+    if aggregation == "omitted":
+        profile.pop("aggregationConfiguration")
+    elif aggregation != "empty":
+        profile["aggregationConfiguration"] = aggregation
+    fingerprint = sha256(json.dumps({"arn": profile["arn"], "aggregation": profile.get("aggregationConfiguration"),
                          "role": profile["executionRoleArn"], "pillars": profile["pillars"],
                          "contexts": [], "eligible": True, "scheduled": False, "field_errors": []},
                          sort_keys=True).encode()).hexdigest()
@@ -129,6 +134,7 @@ def selected_review():
     client.close()
 
 
+@pytest.mark.parametrize("selected_review", ["empty", "omitted", None], indirect=True)
 def test_selected_driver_uses_product_api_and_native_reads(selected_review):
     product, delegated, selection, records, native, requests = selected_review
     observation = read_selected_review(product, delegated, selection)
@@ -139,6 +145,14 @@ def test_selected_driver_uses_product_api_and_native_reads(selected_review):
     assert observation["native"]["recommendations"][
         records["results/result-example"]["recommendations"][0]["native_id"]]["generationId"] == "generation-example"
     assert observation["provider_coverage"] == "provider_coverage_unverified"
+
+
+@pytest.mark.parametrize("selected_review", [{}, False, "", 0, [{}]], indirect=True)
+def test_driver_rejects_aggregation_scope_even_when_snapshot_matches(selected_review):
+    product, delegated, selection, records, native, requests = selected_review
+    with pytest.raises(ValueError, match="native Profile no longer matches"):
+        read_selected_review(product, delegated, selection)
+    assert "generation" not in native.calls
 
 
 @pytest.mark.parametrize("change", ["bucket", "key_prefix"])
