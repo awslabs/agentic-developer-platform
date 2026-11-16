@@ -16,7 +16,7 @@
     disable_entrypoint_overwrite = false
     volumes = ["/builds", "/cache", "/opt/adp-ci:/opt/adp-ci:ro"]
     extra_hosts = ["${gitlab_host}:${gitlab_ip}", "${cache_host}:${cache_ip}"]
-    dns = ["169.254.169.253"]
+    dns = ["1.1.1.1"]
     privileged = false
     services_privileged = false
     services_limit = 3

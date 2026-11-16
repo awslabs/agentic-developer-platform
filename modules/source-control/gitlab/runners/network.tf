@@ -161,11 +161,11 @@ resource "aws_vpc_security_group_egress_rule" "job_public_web" {
 resource "aws_vpc_security_group_egress_rule" "job_dns" {
   for_each          = { for pair in setproduct(keys(local.group_bindings), ["tcp", "udp"]) : "${pair[0]}/${pair[1]}" => pair }
   security_group_id = aws_security_group.job[each.value[0]].id
-  cidr_ipv4         = "169.254.169.253/32"
+  cidr_ipv4         = "1.1.1.1/32"
   ip_protocol       = each.value[1]
   from_port         = 53
   to_port           = 53
-  description       = "Amazon VPC DNS resolver"
+  description       = "Public DNS for isolated job hosts and containers"
 }
 
 resource "aws_vpc_security_group_ingress_rule" "manager_connector" {

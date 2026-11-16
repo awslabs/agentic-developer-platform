@@ -167,7 +167,7 @@ class ReleaseLockTests(unittest.TestCase):
             ('debug_trace_disabled = true', 'debug_trace_disabled = false'),
             ('"CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"', '"SYS_ADMIN"'),
             ('/opt/adp-ci:/opt/adp-ci:ro', '/var/run/docker.sock:/var/run/docker.sock'),
-            ('dns = ["169.254.169.253"]', 'dns = ["8.8.8.8"]'),
+            ('dns = ["1.1.1.1"]', 'dns = ["169.254.169.253"]'),
         ) + tuple(('services_limit = 3', 'services_limit = 3\n    ' + override) for override in (
             'network_mode = "host"', 'pid_mode = "host"', 'ipcmode = "host"',
             'devices = ["/dev/kmsg:/dev/kmsg"]', 'environment = ["AWS_ACCESS_KEY_ID=example"]',

@@ -73,3 +73,8 @@ The runner release requires newly built job/helper artifacts and a host AMI
 containing the static helper and current firewall. Source checks alone do not
 establish that a deployment runs this contract. The normal protected release
 must verify native jobs, artifacts and idle cleanup before claiming readiness.
+
+Disposable job hosts use public DNS (Cloudflare `1.1.1.1`) for registries,
+packages and AWS APIs. This avoids VPC private DNS routing Product AWS calls
+into the platform's private endpoints. GitLab and runner cache keep their
+verified private host mappings; other private destinations remain blocked.
