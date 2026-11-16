@@ -1,7 +1,7 @@
 {
   "version": 2,
   "issue": 8453,
-  "updated_at": "2026-11-16T23:28:19.493Z",
+  "updated_at": "2026-11-16T23:29:13.676Z",
   "node_address": "atlassian-adapters-8445-parallel/epic-8445/w09-release/atlassian-site-refresh-10136",
   "flow_id": "902b4409-f0a6-4b16-82ce-bd878cc45ad3",
   "scope_hash": "d3ba57df3553a404a36a4f3831293284112a4a648a198ea3ccf5f7b605183e14",
@@ -21,18 +21,18 @@
     {
       "id": "safety",
       "title": "Keep existing authorization and connection data safe when refresh fails",
-      "status": "in_progress",
+      "status": "done",
       "taskIds": [
         "AC-02-c1",
         "AC-02-t1"
       ],
-      "completed": 0,
+      "completed": 2,
       "total": 2
     },
     {
       "id": "guidance",
       "title": "Explain the supported refresh without promising deployment",
-      "status": "open",
+      "status": "in_progress",
       "taskIds": [
         "AC-03-c1",
         "AC-03-t1"
@@ -64,7 +64,7 @@
         "modules/gateway/src/auth/atlassian_mcp_routes.py",
         "modules/gateway/frontend/src/pages/settings/Connections.tsx"
       ],
-      "note": "Inspected PR head 75bb241; no defect found. Focused gateway and frontend tests passed; no source edit or commit was needed.",
+      "note": "Inspected PR head 75bb241; no defect found. Focused gateway and frontend tests passed; no edit or commit was needed.",
       "planStep": {
         "id": "refresh",
         "title": "Show refreshed site names without asking for consent again"
@@ -73,7 +73,7 @@
       "finished_at": "2026-11-16T23:28:19.493Z",
       "run_id": "orch:aeeb1362-39dc-5263-82d7-e4a85f8505ed",
       "attempt": 1,
-      "checkpoint_note": "Inspected PR head 75bb241; no defect found. Focused gateway and frontend tests passed; no source edit or commit was needed."
+      "checkpoint_note": "Inspected PR head 75bb241; no defect found. Focused gateway and frontend tests passed; no edit or commit was needed."
     },
     {
       "id": "AC-01-c-wire",
@@ -86,7 +86,7 @@
         "modules/gateway/src/internal/tool_adapter_metadata.py",
         "modules/gateway/src/shared/identity/atlassian_readiness.py"
       ],
-      "note": "The signed adapter-observation integration fixture passed within the 86 gateway tests; frontend status rendering passed within 79 tests.",
+      "note": "Signed observation integration passed within 86 gateway tests; frontend rendering passed within 79 tests.",
       "planStep": {
         "id": "refresh",
         "title": "Show refreshed site names without asking for consent again"
@@ -95,7 +95,7 @@
       "finished_at": "2026-11-16T23:28:19.493Z",
       "run_id": "orch:aeeb1362-39dc-5263-82d7-e4a85f8505ed",
       "attempt": 1,
-      "checkpoint_note": "The signed adapter-observation integration fixture passed within the 86 gateway tests; frontend status rendering passed within 79 tests."
+      "checkpoint_note": "Signed observation integration passed within 86 gateway tests; frontend rendering passed within 79 tests."
     },
     {
       "id": "AC-01-t1",
@@ -111,7 +111,7 @@
         "modules/gateway/tests/auth/test_atlassian_metadata_refresh.py",
         "modules/gateway/frontend/src/__tests__/pages/settings/Connections.test.tsx"
       ],
-      "note": "At PR head 75bb241: `env -u AWS_CONFIG_FILE -u PYTHONPATH AWS_EC2_METADATA_DISABLED=true AWS_ACCESS_KEY_ID=testing AWS_SECRET_ACCESS_KEY=[REDACTED] UV_PROJECT_ENVIRONMENT=/tmp/adp-pr10136-gateway-venv uv run --frozen --extra dev pytest -q tests/auth/test_atlassian_metadata_refresh.py tests/auth/test_connections_routes.py` passed 86 tests; `env -u NODE_ENV npm test -- --run src/__tests__/pages/sett",
+      "note": "Exact PR head: 86 focused gateway tests and 79 frontend tests passed in the isolated worktree.",
       "planStep": {
         "id": "refresh",
         "title": "Show refreshed site names without asking for consent again"
@@ -120,73 +120,73 @@
       "finished_at": "2026-11-16T23:28:19.493Z",
       "run_id": "orch:aeeb1362-39dc-5263-82d7-e4a85f8505ed",
       "attempt": 1,
-      "checkpoint_note": "At PR head 75bb241: `env -u AWS_CONFIG_FILE -u PYTHONPATH AWS_EC2_METADATA_DISABLED=true AWS_ACCESS_KEY_ID=testing AWS_SECRET_ACCESS_KEY=[REDACTED] UV_PROJECT_ENVIRONMENT=/tmp/adp-pr10136-gateway-venv uv run --frozen --extra dev pytest -q tests/auth/test_atlassian_metadata_refresh.py tests/auth/test_connections_routes.py` passed 86 tests; `env -u NODE_ENV npm test -- --run src/__tests__/pages/sett"
+      "checkpoint_note": "Exact PR head: 86 focused gateway tests and 79 frontend tests passed in the isolated worktree."
     },
     {
       "id": "AC-02-c1",
       "kind": "code",
       "criterion": "AC-02",
       "title": "Verify refresh preserves grants and labels across failures and races",
-      "status": "in_progress",
+      "status": "done",
       "covers": [],
       "files": [
         "modules/gateway/src/internal/tool_adapter_metadata.py",
         "modules/gateway/src/shared/models/vault.py"
       ],
-      "note": "Next task; review negative-path behavior in detail.",
+      "note": "Inspected before/after provider-call authority checks and separation of display metadata from consent evidence; no repair needed.",
       "planStep": {
         "id": "safety",
         "title": "Keep existing authorization and connection data safe when refresh fails"
       },
       "started_at": "2026-11-16T23:28:19.493Z",
-      "finished_at": null,
+      "finished_at": "2026-11-16T23:29:13.676Z",
       "run_id": "orch:aeeb1362-39dc-5263-82d7-e4a85f8505ed",
       "attempt": 1,
-      "checkpoint_note": "Next task; review negative-path behavior in detail."
+      "checkpoint_note": "Inspected before/after provider-call authority checks and separation of display metadata from consent evidence; no repair needed."
     },
     {
       "id": "AC-02-t1",
       "kind": "test",
       "criterion": "AC-02",
       "title": "Run negative-path gateway fixtures for stale authority and failed provider responses",
-      "status": "open",
+      "status": "done",
       "covers": [
         "AC-02-c1"
       ],
       "files": [
         "modules/gateway/tests/auth/test_atlassian_metadata_refresh.py"
       ],
-      "note": "",
+      "note": "At PR head 75bb241, `env -u AWS_CONFIG_FILE -u PYTHONPATH AWS_EC2_METADATA_DISABLED=true AWS_ACCESS_KEY_ID=testing AWS_SECRET_ACCESS_KEY=[REDACTED] UV_PROJECT_ENVIRONMENT=/tmp/adp-pr10136-gateway-venv uv run --frozen --extra dev pytest -q tests/auth/test_atlassian_metadata_refresh.py -k 'requires_current_owner or failed_or_racing_refresh or adapter_refresh_uses_exact_original_scope_lookup'`: 11 pa",
       "planStep": {
         "id": "safety",
         "title": "Keep existing authorization and connection data safe when refresh fails"
       },
-      "started_at": null,
-      "finished_at": null,
-      "run_id": null,
-      "attempt": 0,
-      "checkpoint_note": ""
+      "started_at": "2026-11-16T23:29:13.676Z",
+      "finished_at": "2026-11-16T23:29:13.676Z",
+      "run_id": "orch:aeeb1362-39dc-5263-82d7-e4a85f8505ed",
+      "attempt": 1,
+      "checkpoint_note": "At PR head 75bb241, `env -u AWS_CONFIG_FILE -u PYTHONPATH AWS_EC2_METADATA_DISABLED=true AWS_ACCESS_KEY_ID=testing AWS_SECRET_ACCESS_KEY=[REDACTED] UV_PROJECT_ENVIRONMENT=/tmp/adp-pr10136-gateway-venv uv run --frozen --extra dev pytest -q tests/auth/test_atlassian_metadata_refresh.py -k 'requires_current_owner or failed_or_racing_refresh or adapter_refresh_uses_exact_original_scope_lookup'`: 11 pa"
     },
     {
       "id": "AC-03-c1",
       "kind": "code",
       "criterion": "AC-03",
       "title": "Verify user guidance distinguishes site-name refresh from protected release",
-      "status": "open",
+      "status": "in_progress",
       "covers": [],
       "files": [
         "docs/tools/atlassian-mcp/connections-experience.md"
       ],
-      "note": "",
+      "note": "Next: compare guidance with the PR and protected workflow.",
       "planStep": {
         "id": "guidance",
         "title": "Explain the supported refresh without promising deployment"
       },
-      "started_at": null,
+      "started_at": "2026-11-16T23:29:13.676Z",
       "finished_at": null,
-      "run_id": null,
-      "attempt": 0,
-      "checkpoint_note": ""
+      "run_id": "orch:aeeb1362-39dc-5263-82d7-e4a85f8505ed",
+      "attempt": 1,
+      "checkpoint_note": "Next: compare guidance with the PR and protected workflow."
     },
     {
       "id": "AC-03-t1",
@@ -245,7 +245,7 @@
       "files": [
         ".github/workflows"
       ],
-      "note": "Remote CI, review and merge remain unverified; no deployed acceptance is claimed.",
+      "note": "Remote CI, review and merge remain unverified.",
       "planStep": {
         "id": "isolation",
         "title": "Keep the read-only refresh separate from connector activation"
@@ -254,7 +254,7 @@
       "finished_at": null,
       "run_id": null,
       "attempt": 0,
-      "checkpoint_note": "Remote CI, review and merge remain unverified; no deployed acceptance is claimed."
+      "checkpoint_note": "Remote CI, review and merge remain unverified."
     }
   ]
 }
