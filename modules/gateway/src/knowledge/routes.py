@@ -108,13 +108,30 @@ def _get_quota_limit(scope: str, asset_type: str) -> int:
 
 
 @_router.post("", response_model=AssetResponse, status_code=201)
-async def register_asset(
+async def register_asset_route(
     body: AssetCreateRequest,
     db: Annotated[AsyncSession, Depends(get_agent_context_db)],
     gateway_db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[Any, Depends(get_current_user)],
 ) -> AssetResponse:
+    return await register_asset(body, db, gateway_db, current_user)
+
+
+async def register_asset(
+    body: AssetCreateRequest,
+    db: Annotated[AsyncSession, Depends(get_agent_context_db)],
+    gateway_db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[Any, Depends(get_current_user)],
+    *,
+    profile_managed: bool = False,
+) -> AssetResponse:
     """Register one asset. Scope from session, soft quota check, dispatch to SQS."""
+    if profile_managed:
+        from src.knowledge.capability_configuration import load
+
+        _, policy = await load(db, current_user.org_id, body.product_id, lock=True)
+        if not policy.profile_sources.enabled or body.source_binding_id in policy.profile_sources.excluded_binding_ids:
+            raise HTTPException(409, "Automatic profile ingestion is disabled for this source")
     # Validate asset_type against registry
     if not is_valid_asset_type(body.asset_type):
         raise HTTPException(
@@ -144,10 +161,14 @@ async def register_asset(
         product_source = await grant_source(gateway_db, current_user.org_id, body.product_id, body.source_binding_id, access.member_id)
         if body.source_ref.casefold() != product_source["source_ref"].casefold():
             raise HTTPException(409, detail="The repository changed. Refresh Product sources before adding it.")
+        if profile_managed:
+            product_source["profile_managed"] = True
         product_source["configuration_revision"] = 1
         product_source["refresh_updated_by"] = access.member_id
         body.source_ref = product_source["source_ref"]
     elif body.asset_type == "repo":
+        if not body.source_ref.startswith(("https://github.com/", "git@github.com:")):
+            raise HTTPException(422, "GitLab ingestion requires an existing Product source binding")
         accessibility = await validate_repo_accessibility(
             body.source_ref,
             current_user.org_id or "",
@@ -165,7 +186,7 @@ async def register_asset(
     tenant_id = current_user.org_id or None
     owner_sub: str | None = None
     scope_key = body.scope
-    installation_id = product_source["installation_id"] if product_source else accessibility.installation_id if accessibility else None
+    installation_id = product_source.get("installation_id") if product_source else accessibility.installation_id if accessibility else None
     if body.scope == "product":
         access = await require_product_access(gateway_db, current_user, body.product_id, write=True, lock=True)
         await _require_product_storage(db)
@@ -254,6 +275,10 @@ async def register_asset(
             previous = getattr(row, "product_source", None)
             if previous:
                 identity_fields = (
+                    "provider",
+                    "connection_revision",
+                    "instance_url",
+                    "authorized_by",
                     "binding_id",
                     "binding_generation",
                     "connection_id",

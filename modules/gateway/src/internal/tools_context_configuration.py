@@ -9,6 +9,7 @@ from pydantic import ValidationError
 from src.knowledge import capability_configuration as configuration
 from src.knowledge.capability_routes import can_configure, describe_current, validate_sources
 from src.knowledge.product_access import require_product_access
+from src.knowledge.profile_source_sync import reconcile_product, validate_policy_actor
 from src.shared.database_agent_context import get_agent_context_db
 from src.shared.identity.product_authority import stored_product_actor
 
@@ -64,9 +65,14 @@ async def execute(operation, arguments, principal, gateway_db):
                     actor.org_id,
                     arguments["product_id"],
                     previous=previous,
+                    actor=actor,
                 )
+                if update.profile_sources.enabled:
+                    await validate_policy_actor(gateway_db, actor.org_id, arguments["product_id"], access.member_id)
                 revision, document = await configuration.save(context_db, actor.org_id, arguments["product_id"], access.member_id, update)
-            view = await describe_current(document, revision, context_db, gateway_db, actor.org_id, arguments["product_id"])
+                if document.profile_sources.enabled or previous.profile_sources.enabled:
+                    await reconcile_product(context_db, gateway_db, actor.org_id, arguments["product_id"], access.member_id)
+            view = await describe_current(document, revision, context_db, gateway_db, actor.org_id, arguments["product_id"], actor=actor)
             result = {"product_id": arguments["product_id"], **view, "can_configure": can_configure(access, actor)}
             return {"content": [{"type": "text", "text": json.dumps(result)}]}
     raise HTTPException(503, "Product configuration unavailable")

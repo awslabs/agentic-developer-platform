@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AssetTypeIcon } from './AssetTypeIcon';
-import { ProviderIcon } from '@/components/ui/ProviderIcon';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Input } from '@/components/ui/Input';
@@ -25,7 +24,7 @@ function failureMessage(error: unknown) {
   return typeof detail === 'string' ? detail : detail?.message || 'Could not load Product Context settings. Please retry.';
 }
 
-export function ProductContextSetup({ productId }: { productId: string }) {
+export function ProductContextSetup({ productId, onChanged }: { productId: string; onChanged?: () => void }) {
   const [view, setView] = useState<ProductContextConfigurationView | null>(null);
   const [draft, setDraft] = useState<ProductContextConfiguration | null>(null);
   const [options, setOptions] = useState<Array<{ source: Source; label: string; type: string; eligible: boolean }>>([]);
@@ -91,6 +90,15 @@ export function ProductContextSetup({ productId }: { productId: string }) {
   }, [load]);
 
   function toggleSource(source: Source, selected: boolean) {
+    if (draft?.profile_sources?.enabled && source.kind === 'binding') {
+      setDraft(previous => previous && ({ ...previous, profile_sources: {
+        enabled: true, excluded_binding_ids: selected
+          ? (previous.profile_sources?.excluded_binding_ids ?? []).filter(id => id !== source.id)
+          : [...new Set([...(previous.profile_sources?.excluded_binding_ids ?? []), source.id])],
+      } }));
+      if (state === 'saved') setState('ready');
+      return;
+    }
     setDraft(previous => previous && ({ ...previous, sources: selected
       ? [...previous.sources, source]
       : previous.sources.filter(choice => !(choice.kind === source.kind && choice.id === source.id)) }));
@@ -110,13 +118,13 @@ export function ProductContextSetup({ productId }: { productId: string }) {
       setView(result);
       setDraft(result.requested);
       setState('saved');
+      onChanged?.();
     } catch (failure) {
       if (controller.signal.aborted || !mounted.current) return;
       const status = (failure as { status?: number })?.status;
       setState(status === 409 ? 'conflict' : status === 403 || status === 503 ? 'unavailable' : 'ready');
       setError(status === 409 ? 'Settings changed elsewhere. Reload before saving your choices.'
-        : status === 403 ? 'Only a Product owner or platform administrator can change settings.'
-          : failureMessage(failure));
+        : failureMessage(failure));
     }
   }
 
@@ -133,7 +141,7 @@ export function ProductContextSetup({ productId }: { productId: string }) {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h3 className="text-base font-semibold text-gray-900 dark:text-white">Product Context Setup</h3>
-          <p className="mt-1 text-sm text-gray-600 dark:text-gray-400">Choose what Context can understand. Saving settings does not index content.</p>
+          <p className="mt-1 text-sm text-gray-600 dark:text-gray-400">Choose what Context can understand. Enable automatic profile ingestion to include supported sources now and as they are added.</p>
         </div>
         <Button type="button" variant="ghost" size="sm" disabled={state === 'loading' || state === 'saving'} onClick={() => void load()}>Reload settings</Button>
       </div>
@@ -144,15 +152,31 @@ export function ProductContextSetup({ productId }: { productId: string }) {
         {!view.can_configure && <p role="status">Only a Product owner or platform administrator can change these settings.</p>}
         {choicesError && <p role="alert">{choicesError}</p>}
         <fieldset disabled={!editable} className="space-y-2">
+          <legend className="font-medium">Profile sources</legend>
+          <label className="flex items-center gap-2">
+            <input type="checkbox" role="switch" checked={draft.profile_sources?.enabled ?? false}
+              onChange={event => {
+                setDraft(previous => previous && ({ ...previous, profile_sources: {
+                  enabled: event.target.checked, excluded_binding_ids: previous.profile_sources?.excluded_binding_ids ?? [],
+                } }));
+                if (state === 'saved') setState('ready');
+              }} />
+            Automatically ingest product profile sources
+          </label>
+          <p className="text-sm text-gray-600 dark:text-gray-400">Off by default. When saved on, supported sources are indexed and refreshed daily using existing connections and access. Uncheck a source below to exclude it. Turning this off stops automatic updates; existing knowledge is retained.</p>
+        </fieldset>
+        <fieldset disabled={!editable} className="space-y-2">
           <legend className="font-medium text-gray-900 dark:text-white">Sources</legend>
           {visible.length === 0 && <p className="text-sm text-gray-600 dark:text-gray-400">No saved sources. Add repositories, documents or URLs using the controls on this page.</p>}
           {visible.map(({ source, label, type, eligible }) => {
-            const checked = selected.some(choice => choice.kind === source.kind && choice.id === source.id);
+            const checked = draft.profile_sources?.enabled && source.kind === 'binding'
+              ? eligible && !draft.profile_sources.excluded_binding_ids.includes(source.id)
+              : selected.some(choice => choice.kind === source.kind && choice.id === source.id);
             const availability = view.source_availability.find(item => item.kind === source.kind && item.id === source.id)?.state;
             return <label key={`${source.kind}:${source.id}`} className="flex items-center gap-2 text-sm text-gray-800 dark:text-gray-200">
               <input type="checkbox" checked={checked} disabled={!editable || (!eligible && !checked) || !!choicesError}
                 onChange={event => toggleSource(source, event.target.checked)} />
-              {source.kind === 'binding' ? <ProviderIcon provider="github" /> : <AssetTypeIcon type={type} />}
+              {source.kind === 'binding' ? <AssetTypeIcon type="repo" /> : <AssetTypeIcon type={type} />}
               <span>{label} ({source.kind === 'binding' ? 'repository binding' : type}){availability && availability !== 'available' ? ` — ${availability === 'connection_unavailable' ? 'connection unavailable' : 'read invalidated'}` : ''}</span>
             </label>;
           })}

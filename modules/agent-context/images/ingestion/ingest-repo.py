@@ -1693,7 +1693,9 @@ def ingest_repo(
         )
 
 
-def _ingest_registered_repo(org_repo: str, clone_path: str, scope: IngestionScope) -> dict[str, Any]:
+def _ingest_registered_repo(
+    org_repo: str, clone_path: str, scope: IngestionScope
+) -> dict[str, Any]:
     """Personal/Product registrations use isolated embeddings and registry stage keys.
 
     No global repository ACL/catalog row, graph, Zoekt shard, or SBOM is created.
@@ -1705,30 +1707,64 @@ def _ingest_registered_repo(org_repo: str, clone_path: str, scope: IngestionScop
     asset_storage_prefix(scope, S3_CONTENT_PREFIX, asset_id)  # Validate provenance before I/O.
     validate_ingestion_attempt(os.environ.get("INGESTION_ATTEMPT_ID"))
     conn = stage_db.get_connection()
-    result: dict[str, Any] = {"repo": org_repo, "registry_asset_id": asset_id, "product_id": scope.product_id}
+    result: dict[str, Any] = {
+        "repo": org_repo,
+        "registry_asset_id": asset_id,
+        "product_id": scope.product_id,
+    }
     stages: dict[str, str] = {}
-    plan = json.loads(os.environ["PRODUCT_CONTEXT_PLAN_JSON"]) if scope.is_product and os.environ.get("PRODUCT_CONTEXT_PLAN_JSON") else None
+    plan = (
+        json.loads(os.environ["PRODUCT_CONTEXT_PLAN_JSON"])
+        if scope.is_product and os.environ.get("PRODUCT_CONTEXT_PLAN_JSON")
+        else None
+    )
     try:
         tracker = StageTracker(conn, asset_id, repo_id=None, commit_sha=None)
         with tracker.stage("clone") as ctx:
-            if not git_clone(f"https://github.com/{org_repo}", clone_path, **({"revision": plan["source_revision"]} if plan else {})):
+            import job_client
+
+            gitlab = job_client.enabled() and job_client.job().get("source_provider") == "gitlab"
+            if gitlab:
+                from gitlab_snapshot import fetch_snapshot
+
+                snapshot_revision = fetch_snapshot(clone_path)
+                cloned = True
+            else:
+                cloned = git_clone(
+                    f"https://github.com/{org_repo}",
+                    clone_path,
+                    **({"revision": plan["source_revision"]} if plan else {}),
+                )
+            if not cloned:
                 ctx.fail("Repository clone failed")
                 stages["clone"] = "failed"
             else:
-                result["source_commit_sha"] = _get_commit_sha(clone_path)
+                result["source_commit_sha"] = (
+                    snapshot_revision if gitlab else _get_commit_sha(clone_path)
+                )
                 if plan and result["source_commit_sha"] != plan["source_revision"]:
                     ctx.fail("Source changed since Product Context admission")
                     stages["clone"] = "failed"
                 else:
                     ctx.set_artifact(clone_path)
-                    verified = ctx.verify(lambda: os.path.exists(os.path.join(clone_path, ".git")))
+                    verified = ctx.verify(
+                        lambda: bool(snapshot_revision)
+                        if gitlab
+                        else os.path.exists(os.path.join(clone_path, ".git"))
+                    )
                     stages["clone"] = "verified" if verified else "failed"
-        if plan and result.get("source_commit_sha") and result["source_commit_sha"] != plan["source_revision"]:
+        if (
+            plan
+            and result.get("source_commit_sha")
+            and result["source_commit_sha"] != plan["source_revision"]
+        ):
             raise ValueError("Source changed since Product Context admission")
         if stages["clone"] == "verified":
             if not plan or plan["configuration"]["capabilities"]["search"]:
                 with tracker.stage("embed_vectors") as ctx:
-                    embedded = _run_embed_vectors(clone_path, org_repo, scope, registry_asset_id=asset_id)
+                    embedded = _run_embed_vectors(
+                        clone_path, org_repo, scope, registry_asset_id=asset_id
+                    )
                     result["embed_vectors"] = embedded.get("status", "failed")
                     if embedded.get("status") == "complete":
                         ctx.set_artifact(f"s3vectors://{embedded['index']}/{asset_id}")
@@ -1736,7 +1772,10 @@ def _ingest_registered_repo(org_repo: str, clone_path: str, scope: IngestionScop
                         ctx.verify(lambda: embedded.get("vectors", 0) > 0)
                         stages["embed_vectors"] = "verified"
                     else:
-                        ctx.fail(embedded.get("error") or f"Embedding unavailable: {embedded.get('status')}")
+                        ctx.fail(
+                            embedded.get("error")
+                            or f"Embedding unavailable: {embedded.get('status')}"
+                        )
                         stages["embed_vectors"] = "failed"
             if plan:
                 from capability_plan import run_selected
@@ -1744,15 +1783,28 @@ def _ingest_registered_repo(org_repo: str, clone_path: str, scope: IngestionScop
                 from guide_adapters import generate_snapshot_guide, publish_guide
                 from product_structure_producer import produce_structure
 
-                run_selected(clone_path, plan, tracker, producers={"structure": produce_structure, "documentation": partial(
-                    publish_guide, source_revision=plan["source_revision"],
-                    binding_generation=plan["binding_generation"],
-                    generate=partial(generate_snapshot_guide, base_url=LLM_BASE_URL, model=LLM_MODEL),
-                    bucket=S3_BUCKET_NAME,
-                )})
+                run_selected(
+                    clone_path,
+                    plan,
+                    tracker,
+                    producers={
+                        "structure": produce_structure,
+                        "documentation": partial(
+                            publish_guide,
+                            source_revision=plan["source_revision"],
+                            binding_generation=plan["binding_generation"],
+                            generate=partial(
+                                generate_snapshot_guide, base_url=LLM_BASE_URL, model=LLM_MODEL
+                            ),
+                            bucket=S3_BUCKET_NAME,
+                        ),
+                    },
+                )
         tracker.finalize()
         result["run_id"] = tracker.run_id
-        result["worker_result"] = summarize({row.stage: row.status for row in tracker.results}, run_id=tracker.run_id)
+        result["worker_result"] = summarize(
+            {row.stage: row.status for row in tracker.results}, run_id=tracker.run_id
+        )
         return result
     finally:
         conn.close()

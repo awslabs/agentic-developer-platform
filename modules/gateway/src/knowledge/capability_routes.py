@@ -21,7 +21,7 @@ def can_configure(access, actor):
     )
 
 
-async def validate_sources(document, context_db, gateway_db, tenant_id, product_id, *, previous=None):
+async def validate_sources(document, context_db, gateway_db, tenant_id, product_id, *, previous=None, actor=None):
     seen = set()
     retained = {(source.kind, source.id) for source in previous.sources} if previous else set()
     for source in document.sources:
@@ -33,7 +33,7 @@ async def validate_sources(document, context_db, gateway_db, tenant_id, product_
             continue
         if source.kind == "binding":
             try:
-                binding = await resolve_source(gateway_db, tenant_id, product_id, source.id)
+                binding = await resolve_source(gateway_db, tenant_id, product_id, source.id, actor=actor)
             except HTTPException as error:
                 if error.status_code in (404, 409):
                     raise HTTPException(422, "Source is not available for this Product") from None
@@ -51,7 +51,7 @@ async def validate_sources(document, context_db, gateway_db, tenant_id, product_
                 raise HTTPException(422, "Source is not available for this Product")
 
 
-async def describe_current(document, revision, context_db, gateway_db, tenant_id, product_id):
+async def describe_current(document, revision, context_db, gateway_db, tenant_id, product_id, actor=None):
     sources = []
     for source in document.sources:
         if source.kind == "asset":
@@ -65,7 +65,7 @@ async def describe_current(document, revision, context_db, gateway_db, tenant_id
             state = "available" if row and row.status != "removed" else "read_invalidated"
         else:
             try:
-                await resolve_source(gateway_db, tenant_id, product_id, source.id)
+                await resolve_source(gateway_db, tenant_id, product_id, source.id, actor=actor)
                 state = "available"
             except HTTPException:
                 state = "connection_unavailable"
@@ -88,7 +88,7 @@ async def get_configuration(
     access = await require_product_access(gateway_db, actor, product_id)
     revision, document = await configuration.load(context_db, actor.org_id, product_id)
     response.headers["Cache-Control"] = "no-store"
-    view = await describe_current(document, revision, context_db, gateway_db, actor.org_id, product_id)
+    view = await describe_current(document, revision, context_db, gateway_db, actor.org_id, product_id, actor=actor)
     return {"product_id": product_id, **view, "can_configure": can_configure(access, actor)}
 
 
@@ -106,8 +106,15 @@ async def put_configuration(
         raise HTTPException(403, "Only a Product owner or platform administrator can configure Product Context")
     previous = await configuration.require_expected_revision(context_db, actor.org_id, product_id, body.expected_revision)
     document = configuration.Configuration.model_validate(body.model_dump(exclude={"expected_revision"}))
-    await validate_sources(document, context_db, gateway_db, actor.org_id, product_id, previous=previous)
+    await validate_sources(document, context_db, gateway_db, actor.org_id, product_id, previous=previous, actor=actor)
+    from src.knowledge.profile_source_sync import reconcile_product, validate_policy_actor
+
+    if document.profile_sources.enabled:
+        await validate_policy_actor(gateway_db, actor.org_id, product_id, access.member_id)
     revision, document = await configuration.save(context_db, actor.org_id, product_id, access.member_id, body)
+
+    if document.profile_sources.enabled or previous.profile_sources.enabled:
+        await reconcile_product(context_db, gateway_db, actor.org_id, product_id, access.member_id)
     response.headers["Cache-Control"] = "no-store"
-    view = await describe_current(document, revision, context_db, gateway_db, actor.org_id, product_id)
+    view = await describe_current(document, revision, context_db, gateway_db, actor.org_id, product_id, actor=actor)
     return {"product_id": product_id, **view, "can_configure": True}

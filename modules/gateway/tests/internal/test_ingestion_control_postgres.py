@@ -266,3 +266,47 @@ async def test_legacy_flattened_filename_collision_confers_no_object_authority(a
     r = await post(client, token, "object.get", {"Bucket": "fixture", "Key": "tenants/tenant-a/code-indexes/a-b-c.json"})
     assert r.status_code == 403
     object_sink.assert_not_called()
+
+
+async def test_gitlab_bootstrap_pins_attempt_and_retains_success_freshness(assets, monkeypatch):
+    from types import SimpleNamespace
+
+    from src.knowledge import gitlab_source
+
+    factory, client, _ = assets
+    asset, token = await seed(factory, source="https://gitlab.example.test/group/coach")
+    async with factory() as db:
+        await db.execute(
+            text("""UPDATE knowledge_assets SET product_id='product-a',refresh_enabled=true,
+            product_source='{"provider":"gitlab"}'::jsonb WHERE id=CAST(:id AS uuid)"""),
+            {"id": asset},
+        )
+        await db.commit()
+    monkeypatch.setattr(gitlab_source, "current", AsyncMock(return_value=SimpleNamespace()))
+    details = {"source_ref": "https://gitlab.example.test/group/coach", "source_revision": "a" * 40}
+    monkeypatch.setattr(gitlab_source, "describe", AsyncMock(return_value=details))
+    envelope = await bootstrap(client, token)
+    assert envelope["source_provider"] == "gitlab" and envelope["source_revision"] == "a" * 40
+    assert envelope["github_token"] is None
+    details["source_revision"] = "b" * 40
+    assert (await bootstrap(client, token))["source_revision"] == "a" * 40
+    archive = AsyncMock(return_value={"source_revision": "a" * 40, "archive": "synthetic"})
+    monkeypatch.setattr(gitlab_source, "archive", archive)
+    assert (await post(client, token, "source.archive")).status_code == 200
+    assert archive.call_args.args[-1] == "a" * 40
+    assert (await post(client, token, "source.archive", {"revision": "b" * 40})).status_code == 403
+    run_response = await post(client, token, "catalog.create_index_run", {"repo": asset, "repo_id": None, "commit_sha": "a" * 40})
+    assert run_response.status_code == 200, run_response.text
+    run = run_response.json()["result"]
+    stage_response = await post(client, token, "catalog.start_stage", {"repo": asset, "run_id": run, "stage": "clone"})
+    assert stage_response.status_code == 200, stage_response.text
+    stage = stage_response.json()["result"]
+    assert (
+        await post(client, token, "catalog.verify_stage", {"stage_id": stage, "artifact_ref": "scratch", "metrics": {"files": 1}})
+    ).status_code == 200
+    completion = await post(client, token, "catalog.complete_index_run", {"run_id": run})
+    assert completion.status_code == 200, completion.text
+    async with factory() as db:
+        row = (await db.execute(text("SELECT last_refreshed_at,metadata FROM knowledge_assets WHERE id=CAST(:id AS uuid)"), {"id": asset})).one()
+        assert row.last_refreshed_at is not None
+        assert row.metadata["last_ingested_revision"] == "a" * 40

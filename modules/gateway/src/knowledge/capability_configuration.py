@@ -2,7 +2,7 @@
 
 import json
 import os
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
@@ -43,9 +43,18 @@ class ResourceLimits(BaseModel):
     concurrency: int = Field(default=1, ge=1, le=4)
 
 
+class ProfileSources(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enabled: bool = False
+    excluded_binding_ids: list[Annotated[str, Field(pattern=r"^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$")]] = Field(
+        default_factory=list, max_length=250
+    )
+
+
 class Configuration(BaseModel):
     model_config = ConfigDict(extra="forbid")
     schema_version: Literal[1] = 1
+    profile_sources: ProfileSources = Field(default_factory=ProfileSources)
     sources: list[SourceChoice] = Field(default_factory=list, max_length=250)
     capabilities: Capabilities = Field(default_factory=Capabilities)
     engines: Engines = Field(default_factory=Engines)

@@ -187,6 +187,12 @@ export async function createAsset(body: AssetCreateRequest): Promise<KnowledgeAs
 }
 
 export interface ProductKnowledgeSource {
+  provider?: string;
+  kind?: string;
+  profile_managed?: boolean;
+  profile_policy?: 'off' | 'excluded' | 'enabled';
+  last_attempt_at?: string | null;
+  ingested_revision?: string | null;
   binding_id: string;
   name?: string;
   source_ref?: string;
@@ -258,6 +264,7 @@ export async function includeProductKnowledgeSource(productId: string, bindingId
 
 export interface ProductContextConfiguration {
   schema_version: 1;
+  profile_sources?: { enabled: boolean; excluded_binding_ids: string[] };
   sources: Array<{ kind: 'binding' | 'asset'; id: string }>;
   capabilities: { search: boolean; structure: boolean; documentation: boolean; impact: boolean };
   engines: { search: 'search-v1'; structure: 'scip-v1'; documentation: 'markdown-v1' };

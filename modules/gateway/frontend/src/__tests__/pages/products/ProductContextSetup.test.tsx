@@ -107,11 +107,28 @@ describe('Product Context Setup (AC-04 / SCN-04)', () => {
     expect(within(setup).queryByText(/Some requested capabilities cannot run yet/)).not.toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Product repositories' })).toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole('button', { name: 'Refresh sources' })).toBeEnabled());
+    const previousReads = vi.mocked(listProductKnowledgeSources).mock.calls.length;
     await user.click(screen.getByRole('button', { name: 'Refresh sources' }));
-    await waitFor(() => expect(listProductKnowledgeSources).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(listProductKnowledgeSources).toHaveBeenCalledTimes(previousReads + 1));
     expect(screen.getByRole('button', { name: 'Open storage' })).toBeEnabled();
     await user.click(screen.getByRole('button', { name: 'Open storage' }));
     expect(await screen.findByText('s3://fixture/products/product-one/')).toBeInTheDocument();
+  });
+
+  it('defaults automatic ingestion off and saves an explicit opt-in with exclusions', async () => {
+    const user = userEvent.setup();
+    renderKnowledge('product-one');
+    const setup = await screen.findByRole('region', { name: 'Product Context Setup' });
+    const toggle = await within(setup).findByRole('switch', { name: 'Automatically ingest product profile sources' });
+    expect(toggle).not.toBeChecked();
+    expect(setProductContextConfiguration).not.toHaveBeenCalled();
+    await user.click(toggle);
+    const repository = await within(setup).findByRole('checkbox', { name: /Delivery repository/ });
+    expect(repository).toBeChecked();
+    await user.click(repository);
+    await user.click(within(setup).getByRole('button', { name: 'Save Context settings' }));
+    await waitFor(() => expect(setProductContextConfiguration).toHaveBeenCalledWith('product-one', 0,
+      expect.objectContaining({ profile_sources: { enabled: true, excluded_binding_ids: ['11111111-1111-1111-1111-111111111111'] } }), expect.any(AbortSignal)));
   });
 
   it('retains requested Impact when its Structure engine is unavailable', async () => {

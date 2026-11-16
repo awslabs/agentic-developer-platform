@@ -39,7 +39,12 @@ class ProductSource:
     project: Project
 
 
-async def resolve_source(db, tenant_id, product_id, binding_id, *, lock=False) -> ProductSource:
+async def resolve_source(db, tenant_id, product_id, binding_id, *, lock=False, actor=None) -> ProductSource:
+    binding = await db.get(ProductSourceBinding, (tenant_id, binding_id))
+    if binding and binding.provider == "gitlab":
+        from src.knowledge.gitlab_source import resolve
+
+        return await resolve(db, tenant_id, product_id, binding_id, actor=actor, lock=lock)
     query = (
         select(ProductSourceBinding, ChannelTenantMap, ProductProjectBinding, Project)
         .join(ChannelTenantMap, ChannelTenantMap.id == ProductSourceBinding.installation_id)
@@ -105,6 +110,10 @@ def source_identity(source: ProductSource) -> dict:
 async def current_grant(db, tenant_id, product_id, grant, *, lock=True):
     if not isinstance(grant, dict):
         raise unavailable()
+    if grant.get("provider") == "gitlab":
+        from src.knowledge.gitlab_source import current
+
+        return await current(db, tenant_id, product_id, grant, lock=lock)
     source = await resolve_source(db, tenant_id, product_id, grant.get("binding_id"), lock=lock)
     if any(grant.get(key) != value for key, value in source_identity(source).items()):
         raise unavailable("The selected Product source changed. Add it again using its current connection.")
@@ -123,6 +132,10 @@ def app_credentials():
 
 async def describe_source(source: ProductSource, *, client=None):
     """Attest immutable account/repository IDs using the selected ADP App."""
+    if getattr(source.binding, "provider", "github") == "gitlab":
+        from src.knowledge.gitlab_source import describe
+
+        return await describe(source)
     app_id, key = app_credentials()
     own_client = client is None
     client = client or GitHubAppClient(app_id, key)
@@ -161,6 +174,11 @@ async def describe_source(source: ProductSource, *, client=None):
 
 
 async def grant_source(db, tenant_id, product_id, binding_id, actor_id):
+    binding = await db.get(ProductSourceBinding, (tenant_id, binding_id))
+    if binding and binding.provider == "gitlab":
+        from src.knowledge.gitlab_source import grant
+
+        return await grant(db, tenant_id, product_id, binding_id, actor_id)
     source = await resolve_source(db, tenant_id, product_id, binding_id, lock=True)
     details = await describe_source(source)
     return {

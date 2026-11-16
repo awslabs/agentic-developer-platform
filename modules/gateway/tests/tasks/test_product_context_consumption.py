@@ -946,6 +946,7 @@ async def test_revoked_source_or_expired_package_denies_worker_and_human(monkeyp
     from src.agentauth import task_runtime_routes
     from src.agentauth.routes import require_agent_transport
     from src.knowledge import product_explain, product_sources
+    from src.products.models import ProductSourceBinding
     from src.shared import database_agent_context
     from src.shared.database import get_db
     from src.tasks import artifacts, authz, http, internal_artifacts, product_artifact_access, routes
@@ -955,7 +956,7 @@ async def test_revoked_source_or_expired_package_denies_worker_and_human(monkeyp
     binding_id = str(uuid.uuid4())
     asset_id = str(uuid.uuid4())
     source = product_sources.ProductSource(
-        binding=SimpleNamespace(id=binding_id, generation=1, native_id="303", namespace="101", desired={}),
+        binding=SimpleNamespace(id=binding_id, provider="github", generation=1, native_id="303", namespace="101", desired={}),
         connection=SimpleNamespace(id="connection-one", installation_id="202", provider_scope_id="101"),
         relationship=SimpleNamespace(id="relationship-one"),
         project=SimpleNamespace(id="project-one"),
@@ -1057,7 +1058,10 @@ async def test_revoked_source_or_expired_package_denies_worker_and_human(monkeyp
     async def scalar(_):
         return operation
 
-    async def get(_, user_id):
+    async def get(model, user_id):
+        if model is ProductSourceBinding:
+            assert user_id == ("tenant-a", binding_id)
+            return source.binding
         return SimpleNamespace(id=user_id, user_kind="human", is_shadow=False, cognito_username=user_id)
 
     gateway_db = SimpleNamespace(execute=execute, scalar=scalar, get=get)

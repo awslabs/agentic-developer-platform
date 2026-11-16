@@ -128,7 +128,7 @@ async def test_agent_configuration_adapter_uses_shared_revision_service(monkeypa
     loader = AsyncMock(return_value=(1, current))
     monkeypatch.setattr(adapter.configuration, "save", saver)
     monkeypatch.setattr(adapter.configuration, "load", loader)
-    monkeypatch.setattr(adapter.configuration, "require_expected_revision", AsyncMock())
+    monkeypatch.setattr(adapter.configuration, "require_expected_revision", AsyncMock(return_value=current))
 
     async def context_sessions():
         yield object()
@@ -371,3 +371,16 @@ async def test_disable_is_not_source_deletion(configuration_api):
     )
     assert revised.status_code == 200, revised.text
     assert revised.json()["revision"] == 3 and revised.json()["coverage"] == "partial"
+
+
+async def test_admin_without_product_membership_cannot_persist_automatic_policy(configuration_api):
+    client, fixture_registry, _ = configuration_api
+    fixture_registry.actor = actor("member", admin=True)
+    path = f"/agent-context/products/{B}/configuration"
+    response = await client.put(path, json={"expected_revision": 0, "profile_sources": {"enabled": True}})
+    assert response.status_code == 403, response.text
+    assert "current Product team member" in response.json()["detail"]
+    assert (await client.get(path)).json()["revision"] == 0
+    # Ordinary administration remains available without granting background authority.
+    response = await client.put(path, json={"expected_revision": 0})
+    assert response.status_code == 200, response.text

@@ -205,6 +205,11 @@ async def plan_periodic_refresh(db, gateway_db, row):
     revision, configuration = await load(db, row["tenant_id"], row["product_id"])
     if revision == 0:
         return False
+    if (row["product_source"] or {}).get("profile_managed"):
+        return not (
+            configuration.profile_sources.enabled
+            and (row["product_source"] or {}).get("binding_id") not in configuration.profile_sources.excluded_binding_ids
+        )
     source = next(
         (
             choice
@@ -271,6 +276,10 @@ async def plan_periodic_refresh(db, gateway_db, row):
 @router.post("/refresh", dependencies=[Depends(verify_refresh_identity)])
 async def refresh_registered(body: RefreshRequest, db: AsyncSession = Depends(get_agent_context_db), gateway_db: AsyncSession = Depends(get_db)):
     # No body-controlled source, identity, installation, role or output prefix.
+    from src.knowledge.profile_source_sync import reconcile_enabled_products
+
+    if body.after is None:
+        await reconcile_enabled_products(db, gateway_db)
     index_queued = await schedule_index_requests(db, gateway_db)
     rows = (
         (

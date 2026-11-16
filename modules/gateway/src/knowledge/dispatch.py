@@ -224,6 +224,18 @@ async def dispatch_ingestion(
     except SourceAdmissionError:
         return False
 
+    if asset_type == "repo" and not source_ref.startswith(("https://github.com/", "git@github.com:")):
+        # Generic URL syntax is not a GitLab grant. Bulk imports, manual URLs
+        # and queue producers cannot bypass native Product source registration.
+        authorized = await db.scalar(
+            text("""SELECT EXISTS (SELECT 1 FROM knowledge_assets
+            WHERE id=CAST(:asset AS uuid) AND tenant_id=:tenant AND product_id=:product
+            AND source_ref=:source AND owner_sub IS NULL AND project_id IS NULL
+            AND product_source->>'provider'='gitlab' AND product_source->>'service_id'='knowledge-ingestion')"""),
+            {"asset": asset_id, "tenant": tenant_id, "product": product_id, "source": source_ref},
+        )
+        if not authorized:
+            return False
     # Build the SQS message
     message: dict[str, Any] = {
         "source": extract_source_identifier(source_ref, asset_type),

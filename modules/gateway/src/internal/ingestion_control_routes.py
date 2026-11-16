@@ -58,11 +58,31 @@ def unseal_receipt(authority, ticket):
         raise deny() from None
 
 
-async def prepare_source(db, authority, gateway_db=None):
+async def prepare_source(db, authority, gateway_db=None, *, source_revision=None):
     await admit_source(authority.asset_type, authority.source_ref, authority.tenant_id, authority.owner_sub, product_id=authority.product_id)
     result = {"github_token": None, "allowed_principals": []}
     if authority.asset_type != "repo":
         return result
+    if authority.product_source and authority.product_source.get("provider") == "gitlab":
+        from src.knowledge.gitlab_source import current, describe
+
+        source = await current(gateway_db, authority.tenant_id, authority.product_id, authority.product_source)
+        details = await describe(source)
+        if details["source_ref"] != authority.source_ref:
+            raise deny()
+        revision = await db.scalar(
+            text("""UPDATE knowledge_assets SET metadata=jsonb_set(
+            COALESCE(metadata,'{}'::jsonb), '{repository_snapshot}',
+            CASE WHEN metadata->'repository_snapshot'->>'attempt_id'=:attempt
+                 THEN metadata->'repository_snapshot' ELSE CAST(:snapshot AS jsonb) END)
+            WHERE id=CAST(:asset AS uuid) RETURNING metadata->'repository_snapshot'->>'revision'"""),
+            {
+                "asset": authority.asset_id,
+                "attempt": authority.attempt_id,
+                "snapshot": json.dumps({"attempt_id": authority.attempt_id, "revision": source_revision or details["source_revision"]}),
+            },
+        )
+        return {**result, "source_provider": "gitlab", "source_ref": authority.source_ref, "source_revision": revision}
     if authority.product_source:
         from src.knowledge.product_sources import source_token
 
@@ -213,7 +233,11 @@ async def ingestion_control(body: IngestionCommand, db: AsyncSession = Depends(g
                 await authorize_ingestion(body.callback_grant, db)
             source = {}
             if not context_plan or not context_plan["completed"]:
-                source = await prepare_source(db, authority, gateway_db) if authority.product_source else await prepare_source(db, authority)
+                source = (
+                    await prepare_source(db, authority, gateway_db, source_revision=context_plan.get("source_revision") if context_plan else None)
+                    if authority.product_source
+                    else await prepare_source(db, authority)
+                )
             result = {
                 **authority.envelope(),
                 **source,
@@ -222,6 +246,18 @@ async def ingestion_control(body: IngestionCommand, db: AsyncSession = Depends(g
             }
             if context_plan:
                 result["context_plan"] = context_plan
+        elif op == "source.archive":
+            if args or not authority.product_source or authority.product_source.get("provider") != "gitlab":
+                raise deny()
+            from src.knowledge.gitlab_source import archive
+
+            revision = await db.scalar(
+                text("""SELECT metadata->'repository_snapshot'->>'revision'
+                FROM knowledge_assets WHERE id=CAST(:asset AS uuid)
+                AND metadata->'repository_snapshot'->>'attempt_id'=:attempt"""),
+                {"asset": authority.asset_id, "attempt": authority.attempt_id},
+            )
+            result = await archive(gateway_db, authority, revision)
         elif op == "ack":
             receipt = unseal_receipt(authority, args.get("receipt_ticket"))
             queue = os.environ.get("INGESTION_QUEUE_URL", "")
@@ -233,7 +269,11 @@ async def ingestion_control(body: IngestionCommand, db: AsyncSession = Depends(g
             result = await catalog_command(db, authority, op.removeprefix("catalog."), args)
             if authority.product_source and op == "catalog.complete_index_run":
                 await db.execute(
-                    text("""UPDATE knowledge_assets SET last_refreshed_at=NOW(),refresh_error=NULL
+                    text("""UPDATE knowledge_assets SET last_refreshed_at=NOW(),refresh_error=NULL,
+                    metadata=COALESCE(metadata,'{}'::jsonb) || jsonb_build_object(
+                        'last_ingested_revision', COALESCE(metadata->'repository_snapshot'->>'revision',
+                        metadata->'context_plan'->>'source_revision',
+                        (SELECT commit_sha FROM index_runs WHERE id=CAST(:run AS uuid))))
                     WHERE id=CAST(:asset AS uuid) AND ingestion_attempt_id=CAST(:attempt AS uuid)
                     AND EXISTS (SELECT 1 FROM index_runs WHERE id=CAST(:run AS uuid) AND status='complete')"""),
                     {"asset": authority.asset_id, "attempt": authority.attempt_id, "run": authority.run_id},
