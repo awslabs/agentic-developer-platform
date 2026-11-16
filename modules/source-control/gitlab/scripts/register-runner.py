@@ -109,8 +109,8 @@ async def enable_project_ci(admin, tenant_id, group_id, product_id, product_grou
     if type(developer_user_id) is not int or developer_user_id <= 0 or developer_user_id == admin.owner_id:
         raise RegistrationError("developer_identity_not_verified")
     before = await verify_product_scope(admin, tenant_id, group_id, product_id, product_group_id, project_id)
-    if (before.get("shared_runners_enabled") is not False
-            or before.get("group_runners_enabled") not in (True, False)
+    if (type(before.get("shared_runners_enabled")) is not bool
+            or type(before.get("group_runners_enabled")) is not bool
             or before.get("builds_access_level") not in ("enabled", "disabled")):
         raise RegistrationError("project_ci_scope_not_verified")
     members = await admin.pages(f"projects/{project_id}/members/all")
@@ -120,9 +120,12 @@ async def enable_project_ci(admin, tenant_id, group_id, product_id, product_grou
             or any(not isinstance(row, dict) or row.get("id") == developer_user_id and row.get("access_level") != 30
                    for row in members)):
         raise RegistrationError("developer_access_not_verified")
-    if before["builds_access_level"] != "enabled" or before["group_runners_enabled"] is not True:
+    # New repositories inherit instance runners as enabled. Converge this
+    # verified Product project to its tenant's group runners before any job.
+    if (before["builds_access_level"] != "enabled" or before["group_runners_enabled"] is not True
+            or before["shared_runners_enabled"] is not False):
         await admin.request("PUT", f"projects/{project_id}", json={
-            "builds_access_level": "enabled", "group_runners_enabled": True,
+            "builds_access_level": "enabled", "group_runners_enabled": True, "shared_runners_enabled": False,
         })
     after = await verify_product_scope(admin, tenant_id, group_id, product_id, product_group_id, project_id)
     if (after.get("builds_access_level") != "enabled"
