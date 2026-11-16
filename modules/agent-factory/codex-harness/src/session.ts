@@ -220,7 +220,8 @@ export async function runAdmittedSession(input: AdmittedSession, host: SessionHo
           || !proxy.takeTokenLimit() || tokenLimitRecoveries++ >= 2) throw error;
         nextPrompt = "The previous model response reached its output-token limit. Its partial output and tool calls were discarded; "
           + "none of those partial calls executed. Continue the same task and existing workspace. Split code changes into smaller tool calls "
-          + "of at most 6000 characters each, and use separate short calls to validate them. Keep all original requirements and limits.";
+          + "of at most 6000 characters each. If the admitted repository.write schema offers old_text, use it for exact fragment replacements "
+          + "instead of rewriting large files. Use separate short calls to validate changes. Keep all original requirements and limits.";
         continue;
       }
       // An SDK report cannot settle an uncertain host operation, even when the
