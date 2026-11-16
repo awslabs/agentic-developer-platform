@@ -151,7 +151,9 @@ class RenderedRunnerTests(unittest.TestCase):
                                             capture_output=True, text=True, timeout=30, check=False)
                     self.assertEqual(result.returncode, 0, "Pinned Runner registration failed")
                     registered = tomllib.loads((directory / "config.toml").read_text())
-                    self.assertEqual(registered["runners"][0]["environment"], ["HOME=/tmp"])
+                    self.assertEqual(registered["runners"][0]["environment"],
+                                     ["HOME=/tmp", "FF_NETWORK_PER_BUILD=1",
+                                      "ADP_GATEWAY_URL=https://gateway.example.test"])
                     self.assertNotIn(token, result.stdout + result.stderr)
                     self.assertEqual(requests[-1][0], "/gitlab/api/v4/runners/verify")
                     self.assertEqual(requests[-1][1]["token"], token)
@@ -242,11 +244,11 @@ class RenderedRunnerTests(unittest.TestCase):
                 finally:
                     source.write_text(original)
 
-    def test_render_rejects_permissive_service_configuration(self):
+    def test_render_rejects_unbounded_service_configuration(self):
         config = self.module / "templates/runner.toml.tftpl"
         original = config.read_text()
-        self.assertIn("services_limit = 0", original)
-        config.write_text(original.replace("services_limit = 0", "services_limit = 1"))
+        self.assertIn("services_limit = 3", original)
+        config.write_text(original.replace("services_limit = 3", "services_limit = -1"))
         returncode, runs = render(self.module)
         self.assertNotEqual(returncode, 0)
         self.assertEqual(runs["render_production_manager"], "pass")
@@ -255,8 +257,8 @@ class RenderedRunnerTests(unittest.TestCase):
     def test_render_rejects_unqualified_cache_hostname(self):
         config = self.module / "templates/runner.toml.tftpl"
         original = config.read_text()
-        self.assertIn('ServerAddress = "s3.${aws_region}.amazonaws.com"', original)
-        config.write_text(original.replace('ServerAddress = "s3.${aws_region}.amazonaws.com"',
+        self.assertIn('ServerAddress = "${cache_host}"', original)
+        config.write_text(original.replace('ServerAddress = "${cache_host}"',
                                            'ServerAddress = "public.example.test"'))
         returncode, runs = render(self.module)
         self.assertNotEqual(returncode, 0)
@@ -335,9 +337,9 @@ class RenderedRunnerTests(unittest.TestCase):
     def test_render_rejects_reintroduced_registry_host_mapping(self):
         config = self.module / "templates/runner.toml.tftpl"
         original = config.read_text()
-        hosts = '"${gitlab_host}:${gitlab_ip}", "s3.${aws_region}.amazonaws.com:${cache_ip}"'
+        hosts = '"${gitlab_host}:${gitlab_ip}", "${cache_host}:${cache_ip}"'
         self.assertIn(hosts, original)
-        config.write_text(original.replace(hosts, '"${gitlab_host}:${gitlab_ip}", "registry.example.test:10.0.0.11", "s3.${aws_region}.amazonaws.com:${cache_ip}"'))
+        config.write_text(original.replace(hosts, '"${gitlab_host}:${gitlab_ip}", "registry.example.test:10.0.0.11", "${cache_host}:${cache_ip}"'))
         returncode, runs = render(self.module)
         self.assertNotEqual(returncode, 0)
         self.assertEqual(runs["verify_rendered_job_admission_path"], "fail")
@@ -366,11 +368,11 @@ class RenderedRunnerTests(unittest.TestCase):
         original = source.read_text()
         alias = '''      hostAliases = [{
         ip        = try(data.aws_network_interface.endpoint["${group_id}/cache"].private_ip, "0.0.0.0")
-        hostnames = ["s3.${var.aws_region}.amazonaws.com"]
+        hostnames = [local.cache_hostname]
       }]
 '''
         self.assertIn(alias, original)
-        for replacement in ('', alias.replace('"s3.${var.aws_region}.amazonaws.com"', '"s3.amazonaws.com"'),
+        for replacement in ('', alias.replace('local.cache_hostname', '"s3.amazonaws.com"'),
                             alias.replace('try(data.aws_network_interface.endpoint["${group_id}/cache"].private_ip, "0.0.0.0")', '"10.0.0.11"')):
             with self.subTest(replacement=replacement):
                 source.write_text(original.replace(alias, replacement, 1))
