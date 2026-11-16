@@ -12,7 +12,7 @@ from src.agentauth.bootstrap import BootstrapRefusedError
 from src.agentauth.chat_authority import tenant_member_principal
 from src.agentauth.gitlab_execution import resolve_product, resolve_project
 from src.agentauth.root_bindings import root_bindings
-from src.gitlab.ci_config import authority_snapshot, candidates
+from src.gitlab.ci_config import authority_snapshot, can_delegate, candidates
 from src.gitlab.ci_identity import job_identity, refused
 from src.gitlab.ci_native import require, verify_job
 from src.gitlab.config import discover_url
@@ -103,7 +103,7 @@ async def authorize(db, claims):
         if environment["name"] != claims.environment:
             continue
         for target, relationship, credential in choices:
-            if (target.id, credential.id, credential.user_id) != (grant["binding_id"], grant["credential_id"], principal.id):
+            if (target.id, credential.id) != (grant["binding_id"], grant["credential_id"]) or not can_delegate(credential, principal.id, product):
                 continue
             if authority_snapshot(target, relationship, credential, environment) == grant["authority"]:
                 matches.append((credential, principal, target))
@@ -169,6 +169,11 @@ async def job_aws(body: EmptyRequest, request: Request, response: Response, db=D
             binding=BindingResult(principal.id, True, False, principal.id, tenant_id=product.tenant_id),
             validate=validate,
             selected_credential=credential,
+            product_context=(
+                {"product_id": product.id, "tenant_id": product.tenant_id, "project_id": binding.adp_project_id, "run_id": claims.run_id}
+                if credential.product_id
+                else None
+            ),
             audit_fields={
                 "product_id": product.id,
                 "project_id": binding.adp_project_id,

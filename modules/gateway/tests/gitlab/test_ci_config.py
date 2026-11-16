@@ -65,3 +65,12 @@ def test_moved_or_changed_authority_invalidates_saved_consent(configured, monkey
 def test_api_accepts_environment_selection_only(payload):
     with pytest.raises(ValidationError):
         CiSettings.model_validate(payload)
+
+
+def test_shared_connections_use_current_product_owner_and_cannot_cross_products():
+    product = SimpleNamespace(id="product", owner_user_id="owner")
+    credential = SimpleNamespace(product_id="product", user_id=None)
+    assert ci_config.can_delegate(credential, "owner", product)
+    assert not ci_config.can_delegate(credential, "member", product)
+    credential.product_id = "other"
+    assert not ci_config.can_delegate(credential, "owner", product)

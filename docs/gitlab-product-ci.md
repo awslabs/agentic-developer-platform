@@ -7,8 +7,9 @@ Select the existing group runner with its tag from GitLab's Runners page.
 
 In **Product → Profile → GitLab CI**, select which existing AWS environments CI
 may use. This authorizes the environment's connected role for protected CI jobs
-across the Product's registered repositories. The connection owner must authorize
-new access. Build and test jobs do not need an AWS environment or this consent.
+across the Product's registered repositories. The Product owner authorizes shared
+connections; personal connections require their owner. Build and test jobs do
+not need an AWS environment or this consent.
 
 ## Product context and AWS access
 

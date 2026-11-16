@@ -63,6 +63,16 @@ async def test_aws_resolves_exact_product_environment_and_rechecks_native_job(au
     ci_routes.resolve_product.assert_awaited_once_with(a.db, a.binding, str(a.job.user_id))
 
 
+async def test_shared_product_connection_and_owner_revocation(authority):
+    a = authority
+    a.product.owner_user_id = "owner"
+    a.credential.user_id, a.credential.product_id = None, "product"
+    assert (await ci_routes.authorize(a.db, a.job))[3] is a.credential
+    a.product.owner_user_id = "new-owner"
+    with pytest.raises(HTTPException):
+        await ci_routes.authorize(a.db, a.job)
+
+
 @pytest.mark.parametrize("change", ["grant", "name", "owner", "connection", "relationship", "member", "stopped"])
 async def test_refresh_refuses_revoked_or_changed_authority(authority, monkeypatch, change):
     a = authority

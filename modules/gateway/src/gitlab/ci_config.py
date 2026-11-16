@@ -36,6 +36,13 @@ def authority_snapshot(binding, relationship, credential, environment):
     )
 
 
+def can_delegate(credential, principal_id, product):
+    """Personal connections belong to their owner; shared ones to this Product."""
+    if getattr(credential, "product_id", None) is None:
+        return credential.user_id == principal_id
+    return credential.product_id == product.id and product.owner_user_id == principal_id
+
+
 async def candidates(db, actor, product, resources, settings):
     """Only current, visible, verified AWS environment connections are selectable."""
     named = environments(settings, resources)
@@ -82,11 +89,12 @@ async def configure(db, actor, product, requested, resources, settings):
         previous = old.get(eid)
         if previous and any(
             previous.get("authority") == authority_snapshot(binding, relationship, credential, environment)
+            and can_delegate(credential, previous.get("authorized_by"), product)
             for binding, relationship, credential in choices
         ):
             grants[eid] = previous
             continue
-        owned = [(binding, relationship, credential) for binding, relationship, credential in choices if credential.user_id == member.id]
+        owned = [(binding, relationship, credential) for binding, relationship, credential in choices if can_delegate(credential, member.id, product)]
         if len({credential.id for _, _, credential in owned}) != 1:
             raise HTTPException(403, detail={"code": "gitlab_ci_connection_owner_required"})
         binding, relationship, credential = owned[0]
@@ -114,10 +122,11 @@ async def view(db, actor, product, resources, settings):
                 "authorized": eid in grants
                 and any(
                     grants[eid].get("authority") == authority_snapshot(binding, relation, credential, environment)
+                    and can_delegate(credential, grants[eid].get("authorized_by"), product)
                     for binding, relation, credential in choices
                 ),
                 "can_authorize": principal is not None
-                and len({credential.id for _, _, credential in choices if credential.user_id == principal.user_id}) == 1,
+                and len({credential.id for _, _, credential in choices if can_delegate(credential, principal.user_id, product)}) == 1,
             }
             for eid, (environment, choices) in available.items()
         ],
