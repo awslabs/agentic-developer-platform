@@ -263,6 +263,7 @@ async def test_read_deduplication_and_unavailable_exports(monkeypatch):
 
     same = await reads.read_comparison(database, actor, "product-one", "contribution-one",
                                        publication_reader=published)
+    assert same["entries"][0]["publication"]["native_citation"] == "devops_result:result-one@1"
     assert same["detail_status"] == "available"
     assert len(same["entries"]) == 1
     assert same["entries"][0]["native_revision"] == "1"

@@ -146,7 +146,18 @@ async def prepare_product(
         )
     claims = [claim for claim in claims if claim["native_revision"] == claim["analyzed_revision"] and not claim.get("conflicting_revisions")]
     product_explain._cite(claims)
-    evidence_fields = ("text", "source_id", "kind", "native_revision", "analyzed_revision", "evidence", "coverage", "citation_id", "corrections")
+    evidence_fields = (
+        "text",
+        "source_id",
+        "kind",
+        "native_revision",
+        "analyzed_revision",
+        "evidence",
+        "coverage",
+        "citation_id",
+        "corrections",
+        "native_citation",
+    )
     claims = [{key: claim[key] for key in evidence_fields if key in claim} for claim in claims]
     package = build_package(
         task_id=task.task_id,

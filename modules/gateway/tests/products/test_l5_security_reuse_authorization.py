@@ -460,6 +460,7 @@ async def test_actual_task_artifact_revalidates_security_through_explain_and_con
         assert excerpt["finding_count"] == len(findings)
         assert excerpt["findings"] == [findings[excerpt["finding_index"] - 1]]
         assert claim["source_id"] == selected.publication.publication_id
+        assert claim["native_citation"] == f"security_result:{selected.publication.result_id}@{selected.publication.result_version}"
     content = json.dumps(package, sort_keys=True, separators=(",", ":")).encode()
     assert len(content) <= 8192
     record = SimpleNamespace(artifact_id="fixture-artifact", content_type="application/json", owner_principal_id="human:" + selected.actor.user_id)

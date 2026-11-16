@@ -717,7 +717,7 @@ async def test_exact_direct_selection_packages_without_paid_search(prepared_rout
         "sections": [{"body": "Known guide section", "citations": [{"version_id": "guide-1"}],
                       "coverage": {"status": "partial"}}],
     }] if "guide" in kinds else []
-    services = [direct_service()] if "service" in kinds else []
+    services = [direct_service(native_citation="security_result:retained-result@publication-1")] if "service" in kinds else []
     guide_reader, service_reader, search = selected_readers(monkeypatch, guides=guides, services=services)
     started = datetime.now(UTC)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=fixture.app), base_url="http://test") as client:
@@ -729,6 +729,11 @@ async def test_exact_direct_selection_packages_without_paid_search(prepared_rout
         package = result.json()
         read = await client.get(f"/agent-context/products/{fixture.product_id}/prepared/{package['package_id']}")
     assert read.status_code == 200, read.text
+    if services:
+        for claim in package["content"]["evidence"]:
+            if claim["kind"] == "service":
+                assert claim["native_citation"] == "security_result:retained-result@publication-1"
+        assert read.json() == package
     assert {claim["kind"] for claim in package["content"]["evidence"]} == set(kinds)
     assert package["digest"] == hashlib.sha256(canonical(package["content"])).hexdigest()
     assert started + timedelta(minutes=15) <= datetime.fromisoformat(package["expires_at"]) <= datetime.now(UTC) + timedelta(minutes=15)
@@ -803,3 +808,21 @@ async def test_direct_selection_preserves_final_authority_and_configuration(prep
     assert result.status_code == (503 if change == "configuration" else 404), result.text
     search.assert_not_awaited()
     assert fixture.gateway_db.operation is None
+
+
+@pytest.mark.asyncio
+async def test_native_citation_change_invalidates_prepared_source(prepared_route, monkeypatch):
+    fixture = prepared_route
+    _, service_reader, search = selected_readers(monkeypatch)
+    service_reader.side_effect = [
+        [direct_service(native_citation="security_result:retained-result@publication-1")],
+        [direct_service(native_citation="security_result:other-result@publication-1")],
+    ]
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=fixture.app), base_url="http://test") as client:
+        result = await client.post(
+            f"/agent-context/products/{fixture.product_id}/prepare",
+            json={"task_id": "task-one", "source_filters": ["selected-service"]},
+        )
+    assert result.status_code == 404, result.text
+    assert fixture.gateway_db.operation is None
+    search.assert_not_awaited()
