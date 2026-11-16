@@ -433,24 +433,48 @@ async def test_recovery_released_claim_resumes_paid_execution_without_new_admiss
     assert await dispatcher.recover_once() == ()
 
 
-async def test_paid_dispatch_lost_before_lease_retries_and_cursor_wraps(dispatch):
+async def test_paid_dispatch_lost_before_lease_retries_and_cursor_wraps(
+    dispatch, monkeypatch
+):
+    import time as time_module
+
+    from app.adapters import operation_dispatch
+
     dispatcher, transport, _, identity, register = dispatch
     await register()
     assert (await dispatcher.drain_once()).delivered == 1
     transport.calls.clear()
     assert await dispatcher.recover_once(limit=1) == (identity["operation_id"],)
     assert await dispatcher.recover_once(limit=1) == ()
+    # A lost dispatch is still retried, but not before the per-operation
+    # recovery cooldown elapses -- otherwise every loop tick republishes a
+    # fresh attempt for the same operation while an earlier one is still
+    # outstanding (the production incident this cooldown fixes).
+    later = time_module.monotonic() + OperationDispatcher.RECOVERY_COOLDOWN_SECONDS
+    monkeypatch.setattr(operation_dispatch.time, "monotonic", lambda: later)
     assert await dispatcher.recover_once(limit=1) == (identity["operation_id"],)
     assert all(call[1]["mode"] == "execution" for call in transport.calls)
 
 
-async def test_recovery_mismatched_receipt_preserves_retryable_durable_lease(dispatch):
+async def test_recovery_mismatched_receipt_preserves_retryable_durable_lease(
+    dispatch, monkeypatch
+):
+    import time as time_module
+
+    from app.adapters import operation_dispatch
+
     dispatcher, transport, _, identity, register = dispatch
     await register()
     await execution_lease(dispatch)
     transport.alter = {"attempt_id": "foreign-attempt"}
     assert await dispatcher.recover_once() == ()
     transport.alter = {}
+    # Past the per-operation recovery cooldown (see
+    # test_paid_dispatch_lost_before_lease_retries_and_cursor_wraps): the first
+    # call already consumed this operation's cooldown window even though its
+    # receipt was mismatched.
+    later = time_module.monotonic() + OperationDispatcher.RECOVERY_COOLDOWN_SECONDS
+    monkeypatch.setattr(operation_dispatch.time, "monotonic", lambda: later)
     assert await dispatcher.recover_once() == (identity["operation_id"],)
 
 

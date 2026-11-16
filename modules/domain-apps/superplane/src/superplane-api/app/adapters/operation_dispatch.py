@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import re
+import time
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from urllib.parse import urlsplit
@@ -105,6 +106,18 @@ class ProducerTransport:
 
 
 class OperationDispatcher:
+    # A dispatched attempt needs real wall-clock time to run its full sequence
+    # (pod schedule, bootstrap, task/acquire, do work) before it can be judged
+    # stuck. Without a floor here, recover_once's 5s loop interval republishes
+    # a fresh attempt for the same operation on every single pass while an
+    # earlier attempt is still outstanding -- observed in production
+    # (2026-11-15/16) as both unbounded SQS queue growth (hundreds of duplicate
+    # messages within an hour) and, once a worker actually reached /bootstrap,
+    # a losing race against its own operation's next republished attempt. This
+    # is a per-process, best-effort throttle: it bounds how often any single
+    # operation is retried, not a durable claim or a correctness guarantee.
+    RECOVERY_COOLDOWN_SECONDS = 90
+
     def __init__(
         self,
         connect,
@@ -128,6 +141,24 @@ class OperationDispatcher:
         self._settlement_task = None
         self._recovery_cursor = ""
         self._dispatch_cursor = ""
+        self._recent_recovery_dispatch: dict[str, float] = {}
+
+    def _recently_dispatched(self, operation_id: str) -> bool:
+        last = self._recent_recovery_dispatch.get(operation_id)
+        if last is None:
+            return False
+        if time.monotonic() - last >= self.RECOVERY_COOLDOWN_SECONDS:
+            del self._recent_recovery_dispatch[operation_id]
+            return False
+        return True
+
+    def _mark_dispatched(self, operation_id: str) -> None:
+        self._recent_recovery_dispatch[operation_id] = time.monotonic()
+        # Bounded: a long-running process must not grow this dict without limit
+        # as distinct operations churn through recovery over days of uptime.
+        if len(self._recent_recovery_dispatch) > 1000:
+            oldest = min(self._recent_recovery_dispatch, key=self._recent_recovery_dispatch.get)
+            del self._recent_recovery_dispatch[oldest]
 
     async def _policy(self, org_id):
         if self.policy_for is not None:
@@ -479,6 +510,8 @@ class OperationDispatcher:
         self._recovery_cursor = rows[-1]["operation_id"] if len(rows) == limit else ""
         delivered = []
         for candidate in rows:
+            if self._recently_dispatched(candidate["operation_id"]):
+                continue
             try:
                 # No DB lock spans the HTTP call. Gateway independently locks and
                 # verifies current lease eligibility before any task is published.
@@ -516,6 +549,7 @@ class OperationDispatcher:
                         )
                     },
                 }
+                self._mark_dispatched(row["operation_id"])
                 if await self._dispatch(request, policy):
                     delivered.append(row["operation_id"])
             except asyncio.CancelledError:

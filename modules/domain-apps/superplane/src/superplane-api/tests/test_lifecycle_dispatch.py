@@ -170,6 +170,41 @@ async def test_runtime_without_approved_phase_never_reaches_dispatch(monkeypatch
     dispatcher.transport.post.assert_not_called()
 
 
+def test_recovery_cooldown_withholds_then_releases_a_recently_dispatched_operation(
+    monkeypatch,
+):
+    """Without this floor, recover_once's 5s loop interval republishes a fresh
+    attempt for the same operation on every single pass while an earlier
+    attempt is still outstanding -- observed in production (2026-11-15/16) as
+    both unbounded SQS queue growth and a losing race against the operation's
+    own next republished attempt once a worker reached /bootstrap."""
+    dispatcher = OperationDispatcher(lambda: None, SimpleNamespace(post=AsyncMock()))
+    clock = [1000.0]
+    monkeypatch.setattr(operation_dispatch.time, "monotonic", lambda: clock[0])
+
+    assert dispatcher._recently_dispatched("op-a") is False
+
+    dispatcher._mark_dispatched("op-a")
+    assert dispatcher._recently_dispatched("op-a") is True
+    # A different operation has its own independent cooldown.
+    assert dispatcher._recently_dispatched("op-b") is False
+
+    clock[0] += OperationDispatcher.RECOVERY_COOLDOWN_SECONDS - 1
+    assert dispatcher._recently_dispatched("op-a") is True
+
+    clock[0] += 1
+    assert dispatcher._recently_dispatched("op-a") is False
+    # Checking again after expiry must not resurrect the stale entry.
+    assert "op-a" not in dispatcher._recent_recovery_dispatch
+
+
+def test_recovery_cooldown_bounds_memory_across_many_distinct_operations():
+    dispatcher = OperationDispatcher(lambda: None, SimpleNamespace(post=AsyncMock()))
+    for index in range(1005):
+        dispatcher._mark_dispatched(f"op-{index}")
+    assert len(dispatcher._recent_recovery_dispatch) <= 1000
+
+
 @pytest.mark.asyncio
 async def test_controller_only_mode_cannot_dispatch_registered_lifecycle(monkeypatch):
     monkeypatch.setattr(settings, "superplane_operation_dispatch_enabled", True)
