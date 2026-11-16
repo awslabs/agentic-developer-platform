@@ -94,12 +94,11 @@ async def retained_plan(actor, run, task_id, *, audit_snapshot=None):
     return await run_in_threadpool(read)
 
 
-async def authorize(backend, run, task_id, request, frozen, *, read_only=False, lock_sources=True):
+async def authorize_owner(backend, run, request, frozen, *, read_only=False):
     from src.admin.membership_revocation import require_not_revoked_context
     from src.agentauth.task_repository_policy import require_current_repository
     from src.agentauth.task_service_policy import TaskServicePolicyStore
     from src.auth.l5_owner_delegation import _owner
-    from src.l5_security_remediation import task_observation
     from src.tasks.http import flag_enabled
 
     await fence(backend.db, read_only=read_only)
@@ -112,11 +111,6 @@ async def authorize(backend, run, task_id, request, frozen, *, read_only=False, 
             raise refused("remediation_publication_paused")
         if version.settings.get("enabled") is not True or "vulnerability_remediation" not in version.settings.get("capabilities", []):
             raise refused("remediation_publication_disabled")
-    # This is the existing strict reader, not the recovered observation wrapper.
-    # It binds current Product/source rights and all original Task inputs.
-    observed = await task_observation(backend.actor, run, task_id, request, db=backend.db, lock_sources=lock_sources)
-    if observed.get("state") != "failed" or observed.get("validated_commit"):
-        raise refused("remediation_publication_task_changed")
     policy = await run_in_threadpool(TaskServicePolicyStore().get, tenant_id=run.tenant_id, canonical_principal_id="human:" + backend.actor.user_id)
     if (
         not policy
@@ -126,6 +120,17 @@ async def authorize(backend, run, task_id, request, frozen, *, read_only=False, 
     ):
         raise refused("remediation_task_not_enrolled")
     require_current_repository(frozen, policy)
+
+
+async def authorize(backend, run, task_id, request, frozen, *, read_only=False, lock_sources=True):
+    from src.l5_security_remediation import task_observation
+
+    await authorize_owner(backend, run, request, frozen, read_only=read_only)
+    # Recovery still requires a failed Task; completed-Task amendments have a
+    # distinct native evidence reader and cannot enter this publication path.
+    observed = await task_observation(backend.actor, run, task_id, request, db=backend.db, lock_sources=lock_sources)
+    if observed.get("state") != "failed" or observed.get("validated_commit"):
+        raise refused("remediation_publication_task_changed")
 
 
 async def decorate(backend, run, receipt, *, lock_sources=True):
@@ -332,7 +337,12 @@ async def advance(backend, continuation, run, receipt):
 async def observation(actor, run, task_id, request, *, db, with_repository=False, lock_sources=True):
     """Original Task evidence first, then a distinct service-verified phase proof."""
     from src.l5_integration import GatewayConfigurationBackend
+    from src.l5_security_publication_amendment import observe_completed
     from src.l5_security_remediation import task_observation
+
+    completed = await observe_completed(GatewayConfigurationBackend(db, actor), run, task_id, request, lock_sources=lock_sources)
+    if completed is not None:
+        return (completed["observed"], completed["frozen"]) if with_repository else completed["observed"]
 
     original, frozen = await task_observation(actor, run, task_id, request, db=db, with_repository=True, lock_sources=lock_sources)
     if original.get("state") != "failed":

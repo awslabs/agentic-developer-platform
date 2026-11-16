@@ -22,6 +22,7 @@ from src.tasks.records import payload_digest
 
 OPERATION = "amendPublishedTaskChange"
 SCHEMA = "remediation-publication-amendment/v1"
+COMPLETED_BASIS = "task-completed-publication-basis/v1"
 
 
 def identifier(tenant, task_id):
@@ -109,13 +110,17 @@ async def read_job(db, actor, run, task_id, request, *, lock=False):
     return job
 
 
-async def original_basis(backend, run, receipt, *, verify_inventory=True):
+async def original_basis(backend, run, receipt, *, verify_inventory=True, lock_sources=True):
     from src import l5_security_publication as phase
     from src.l5_security_publication_ref_recovery import completion as recovered_completion
 
     task_id = receipt["task_id"]
     original = await phase.read_job(backend.db, backend.actor, run, task_id, receipt["task_request"])
-    require(original is not None, "remediation_amendment_original_publication_required")
+    if original is None:
+        from src.l5_security_remediation import completed_publication_basis
+
+        require(not receipt.get("publication_phase"), "remediation_amendment_original_publication_required")
+        return await completed_publication_basis(backend.actor, run, task_id, receipt["task_request"], db=backend.db, lock_sources=lock_sources)
     plan = original.request["plan"]
     saved = original.receipt.get("completion") if original.state == "confirmed" else await recovered_completion(backend.db, original)
     require(saved is not None, "remediation_amendment_original_publication_required")
@@ -124,6 +129,19 @@ async def original_basis(backend, run, receipt, *, verify_inventory=True):
     proof = phase.core.completion_evidence(plan=plan, operation_id=original.id, receipt=saved)
     require((receipt.get("publication_phase") or {}).get("operation_id") == original.id)
     return plan, saved["publication"], proof
+
+
+async def authorize_original(backend, run, receipt, original, *, read_only=False, lock_sources=True):
+    from src import l5_security_publication as phase
+
+    if original.get("schema") == COMPLETED_BASIS:
+        # original_basis has just re-read exact native completion, source and
+        # Task evidence. The provider checks the actual original/amended PR.
+        await phase.authorize_owner(backend, run, receipt["task_request"], original["frozen"], read_only=read_only)
+    else:
+        await phase.authorize(
+            backend, run, receipt["task_id"], receipt["task_request"], original["frozen"], read_only=read_only, lock_sources=lock_sources
+        )
 
 
 def no_merge_effect(receipt):
@@ -147,8 +165,6 @@ async def row_for(backend, run, request, *, lock=True):
 
 
 async def authorize(backend, run, request, *, read_only=False, lock_sources=True, reseal=False):
-    from src import l5_security_publication as phase
-
     row = await row_for(backend, run, request, lock=not read_only)
     receipt = row.receipt
     require(digest(intent(receipt)) == request["intent_sha256"] and expected_exclusions(run, receipt) == request["plan"]["exclusions"])
@@ -156,19 +172,15 @@ async def authorize(backend, run, request, *, read_only=False, lock_sources=True
     # confirmation. Every provider read still checks current owner/source/Task
     # authority and authenticated persisted evidence, without refetching the
     # whole historical validation inventory for each Git tree or blob.
-    original, published, _ = await original_basis(backend, run, receipt, verify_inventory=reseal)
+    original, published, _ = await original_basis(backend, run, receipt, verify_inventory=reseal, lock_sources=lock_sources)
     require(payload_digest(original) == request["plan"]["original_plan_sha256"] and published == request["plan"]["original_publication"])
-    await phase.authorize(
-        backend, run, receipt["task_id"], receipt["task_request"], original["frozen"], read_only=read_only, lock_sources=lock_sources
-    )
+    await authorize_original(backend, run, receipt, original, read_only=read_only, lock_sources=lock_sources)
     if not read_only:
         no_merge_effect(receipt)
     return row, original
 
 
 async def prepare(backend, product_id, project_id, result_id, artifact_id, body, *, attempt_id=None):
-    from src import l5_security_publication as phase
-
     try:
         selected = core.AmendmentSelection.model_validate(body).model_dump()
     except ValueError:
@@ -187,7 +199,10 @@ async def prepare(backend, product_id, project_id, result_id, artifact_id, body,
     original, publication, _ = await original_basis(backend, run, receipt)
 
     async def authority():
-        await phase.authorize(backend, run, receipt["task_id"], receipt["task_request"], original["frozen"])
+        if original.get("schema") == COMPLETED_BASIS:
+            fresh, published, _ = await original_basis(backend, run, receipt, verify_inventory=False)
+            require(fresh == original and published == publication)
+        await authorize_original(backend, run, receipt, original)
 
     await authority()
     async with core.provider(
@@ -243,7 +258,7 @@ async def continue_after_confirmation(backend, run, row, job):
     # No owner/security pause or unrelated failed execution is silently resumed.
     if not (
         controller.state == "blocked"
-        and (controller.receipt or {}).get("stage") == "waiting_merge"
+        and (controller.receipt or {}).get("stage") in {"waiting_merge", "waiting_ci"}
         and (controller.receipt or {}).get("reason_code") in {"required_check_failed", "remediation_amendment_pending"}
     ):
         return
@@ -387,6 +402,27 @@ async def observe(backend, run, task_id, request, original_completion, original_
     from src.agentauth.task_publication_continuation import completion_evidence
 
     original_proof = completion_evidence(plan=original_plan, operation_id=original_completion["operation_id"], receipt=original_completion)
+    return await observe_proof(backend, run, job, original_proof, original_plan, lock_sources=lock_sources)
+
+
+async def observe_completed(backend, run, task_id, request, *, lock_sources=True):
+    """Observe amended normal completion, preserving its original validation."""
+    job = await read_job(backend.db, backend.actor, run, task_id, request)
+    if job is None or job.state != "confirmed":
+        return None
+    row = await row_for(backend, run, job.request, lock=False)
+    if row.receipt.get("publication_phase"):
+        return None
+    original, published, proof = await original_basis(backend, run, row.receipt, lock_sources=lock_sources)
+    require(
+        original.get("schema") == COMPLETED_BASIS
+        and payload_digest(original) == job.request["plan"]["original_plan_sha256"]
+        and published == job.request["plan"]["original_publication"]
+    )
+    return await observe_proof(backend, run, job, proof, original, lock_sources=lock_sources)
+
+
+async def observe_proof(backend, run, job, original_proof, original_plan, *, lock_sources=True):
     result = completion(job)
     merged_commit = await native_merge_commit(backend, run, job, original_plan)
 
