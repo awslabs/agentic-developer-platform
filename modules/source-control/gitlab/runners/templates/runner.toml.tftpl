@@ -9,7 +9,8 @@
   environment = ["HOME=/tmp", "FF_NETWORK_PER_BUILD=1", "ADP_GATEWAY_URL=${gateway_url}"]
   [runners.docker]
     image = "${image}"
-    allowed_images = ["*"]
+    # Empty lists allow qualified images too; "*" does not match a slash.
+    allowed_images = []
     helper_image = "${helper_image}"
     pull_policy = "if-not-present"
     allowed_pull_policies = ["always", "if-not-present"]
@@ -20,7 +21,7 @@
     privileged = false
     services_privileged = false
     services_limit = 3
-    allowed_services = ["*"]
+    allowed_services = []
     cap_drop = ["ALL"]
     services_cap_drop = ["ALL"]
     cap_add = ["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"]

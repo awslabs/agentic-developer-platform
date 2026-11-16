@@ -53,13 +53,13 @@ def check_executor_policy(root):
     require(runner["environment"] == ["HOME=/tmp", "FF_NETWORK_PER_BUILD=1", "ADP_GATEWAY_URL=${gateway_url}"])
     docker = runner["docker"]
     expected = {
-        "image": "${image}", "allowed_images": ["*"],
+        "image": "${image}", "allowed_images": [],
         "helper_image": "${helper_image}",
         "pull_policy": "if-not-present", "allowed_pull_policies": ["always", "if-not-present"],
         "disable_entrypoint_overwrite": False, "volumes": ["/builds", "/cache", "/opt/adp-ci:/opt/adp-ci:ro"],
         "extra_hosts": ["${gitlab_host}:${gitlab_ip}", "${cache_host}:${cache_ip}"],
         "dns": ["1.1.1.1"],
-        "privileged": False, "services_privileged": False, "services_limit": 3, "allowed_services": ["*"],
+        "privileged": False, "services_privileged": False, "services_limit": 3, "allowed_services": [],
         "cap_drop": ["ALL"], "services_cap_drop": ["ALL"],
         "cap_add": ["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"],
         "services_cap_add": ["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"],
