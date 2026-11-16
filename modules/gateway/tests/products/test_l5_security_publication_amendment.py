@@ -24,6 +24,7 @@ from tests.migrations.conftest_postgres import pg_server, pg_url  # noqa: F401
 from tests.products.test_l5_security_continuation import HEAD, KEY, TASK, continuation  # noqa: F401
 
 D = "d" * 40
+ORIGINAL_BASIS = flow.original_basis
 
 
 @pytest.fixture
@@ -602,3 +603,155 @@ async def test_api_only_accepts_server_derived_plan_and_selected_attempt():
         assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
         assert backend.security_remediation_amendment.call_args.kwargs == {"prepare": True, "attempt_id": "selected"}
         assert (await client.post(prefix.replace("/security/", "/transform/") + "/publication-amendment", json={})).status_code == 404
+
+
+@pytest.fixture
+async def completed_amendment(amendment, monkeypatch):
+    h = amendment
+    from src import l5_security_publication as phase
+
+    observed = {
+        "state": "completed",
+        "task_id": TASK,
+        "validated_commit": HEAD,
+        "completion_receipt": "native-completion",
+        "publication": (await h.read())[0].receipt["publication"],
+    }
+    published = h.plan["original_publication"]
+    h.original_plan.update(schema=flow.COMPLETED_BASIS, observed=observed, publication=published)
+    h.plan["original_plan_sha256"] = payload_digest(h.original_plan)
+    h.proof["plan_sha256"] = payload_digest(h.plan)
+    h.provider.prepare.return_value = deepcopy(h.plan)
+    for method in ("append", "reconcile", "verify"):
+        getattr(h.provider, method).return_value = deepcopy(h.proof)
+    basis = AsyncMock(return_value=(h.original_plan, published, {"observed": observed, "frozen": h.original_plan["frozen"]}))
+    monkeypatch.setattr(flow, "original_basis", ORIGINAL_BASIS)
+    monkeypatch.setattr("src.l5_security_remediation.completed_publication_basis", basis)
+    monkeypatch.setattr(phase, "authorize_owner", h.owner_authority)
+    monkeypatch.setattr(phase, "authorize", AsyncMock(side_effect=AssertionError("Failed Task recovery must not authorize completed amendments")))
+    async with h.sessions() as db:
+        row = await db.get(SecurityRemediation, KEY)
+        row.receipt = {
+            key: value
+            for key, value in row.receipt.items()
+            if key not in {"publication_phase", "rescan_plan", "rescan_workflow", "verified_revision"}
+        }
+        row.receipt = {**row.receipt, "task_observation": observed, "auto_rescan": False, "fixed": False, "state": "pr_ready_unverified"}
+        await db.commit()
+    return SimpleNamespace(**h.__dict__, completed_basis=basis, observed=observed)
+
+
+async def test_completed_task_amendment_preserves_native_completion_through_merge_observation(completed_amendment, monkeypatch):
+    h = completed_amendment
+    from src import l5_security_publication as phase
+
+    native_reader = AsyncMock(side_effect=AssertionError("Original PR-head observer cannot certify amended completion"))
+    monkeypatch.setattr("src.l5_security_remediation.task_observation", native_reader)
+    before = deepcopy((await h.read())[0].receipt)
+    await h.prepare()
+    confirmed = await h.apply()
+    await h.apply()
+    assert h.provider.append.await_count == 1
+    assert confirmed["amended_publication"]["head_revision"] == D
+    assert "publication_phase" not in confirmed and "rescan_workflow" not in confirmed
+    assert confirmed["task_observation"] == before["task_observation"]
+    assert confirmed["publication"] == before["publication"]
+    assert confirmed["fixed"] is False
+    async with h.sessions() as db:
+        observed, frozen = await phase.observation(
+            h.Backend(db).actor, h.original, TASK, before["task_request"], db=db, with_repository=True, lock_sources=False
+        )
+        assert observed["state"] == "completed" and observed["completion_receipt"] == "native-completion"
+        assert observed["validated_commit"] == HEAD and observed["amended_publication"]["head_revision"] == D
+        assert frozen == h.original_plan["frozen"]
+    assert h.completed_basis.await_args.kwargs["lock_sources"] is False
+    native_reader.assert_not_awaited()
+    h.provider.verify.assert_awaited()
+    job = await h.read_amendment()
+    merge_receipt = {
+        "state": "merged",
+        "head_revision": D,
+        "merge_commit": "c" * 40,
+    }
+    workflow = {
+        "attempted": True,
+        "plan": {
+            "task_id": TASK,
+            "repository": frozen,
+            "publication": confirmed["amended_publication"],
+            "amendment": flow.merge_basis(job, confirmed),
+        },
+        "evidence": {"head_revision": D, "base_revision": h.plan["base_revision"]},
+    }
+    await h.change_receipt(merge=merge_receipt, merge_verified=True, merge_workflow=workflow)
+    async with h.sessions() as db:
+        observed = await phase.observation(h.Backend(db).actor, h.original, TASK, before["task_request"], db=db)
+    assert observed["amended_publication"]["head_revision"] == D
+    assert h.provider.verify.await_args.kwargs["merged_commit"] == "c" * 40
+    assert h.provider.append.await_count == 1
+
+
+@pytest.mark.parametrize("changed", ["completion", "publication", "scope", "owner", "unproven_merge"])
+async def test_completed_amendment_rejects_changed_native_basis_and_unproven_merge(completed_amendment, changed):
+    h = completed_amendment
+    await h.prepare()
+    if changed == "completion":
+        h.original_plan["observed"]["completion_receipt"] = "other"
+    elif changed == "publication":
+        h.original_plan["publication"]["provider_head"] = "1" * 40
+    elif changed == "scope":
+        h.original_plan["frozen"]["binding"]["path_prefixes"] = ["elsewhere"]
+    elif changed == "owner":
+        h.owner_authority.side_effect = HTTPException(404)
+    else:
+        await h.apply()
+        await h.change_receipt(merge={"state": "merged", "merge_commit": "c" * 40}, merge_verified=True)
+        async with h.sessions() as db:
+            with pytest.raises(HTTPException):
+                await flow.observe_completed(h.Backend(db), h.original, TASK, (await h.read())[0].receipt["task_request"])
+        return
+    with pytest.raises(HTTPException):
+        await h.apply()
+    h.provider.append.assert_not_awaited()
+
+
+@pytest.mark.parametrize("state", ["running", "validating", "failed", "cancelled"])
+async def test_completed_basis_requires_actual_completed_task(monkeypatch, state):
+    from src import l5_security_remediation as bridge
+
+    monkeypatch.setattr(bridge, "_task_evidence", AsyncMock(return_value=({"state": state}, None, None, {})))
+    with pytest.raises(HTTPException) as error:
+        await bridge.completed_publication_basis(None, None, TASK, {}, db=None)
+    assert error.value.detail["code"] == "remediation_amendment_completed_publication_required"
+
+
+@pytest.mark.parametrize("reason", ["required_check_failed", "owner_stop", "remediation_publication_paused"])
+async def test_completed_ci_amendment_continues_only_failed_checks(completed_amendment, reason):
+    h = completed_amendment
+    async with h.sessions() as db:
+        row = await db.get(SecurityRemediation, KEY)
+        pointer = await continuation_flow.enqueue(h.Backend(db), h.original, "result", "patch", row.receipt)
+        controller = await db.get(ProductOperation, ("tenant", pointer["operation_id"]))
+        controller.state, controller.receipt = "blocked", {"stage": "waiting_ci", "reason_code": reason}
+        old = {key: deepcopy(getattr(controller, key)) for key in ("id", "request", "receipt", "state", "expires_at", "updated_at")}
+        row.receipt = {
+            **row.receipt,
+            "continuation": continuation_flow.status(controller),
+            "merge_workflow": {"plan": {"publication": row.receipt["publication"]}},
+            "merge": {"state": "blocked", "head_revision": HEAD, "reason_codes": [reason]},
+        }
+        await db.commit()
+    await h.prepare()
+    result = await h.apply()
+    row, jobs = await h.read()
+    assert result["auto_rescan"] is False and "candidate_run_id" not in result
+    prior = next(job for job in jobs if job.id == old["id"])
+    assert all(getattr(prior, key) == value for key, value in old.items())
+    if reason == "required_check_failed":
+        assert result["continuation"]["operation_id"] != prior.id and len(jobs) == 2
+        following = next(job for job in jobs if job.id != prior.id)
+        assert following.request["publication_amendment_operation_id"] == result["publication_amendment"]["operation_id"]
+        assert "publication_operation_id" not in following.request
+        assert row.receipt["task_id"] == TASK
+    else:
+        assert result["continuation"]["operation_id"] == prior.id and len(jobs) == 1

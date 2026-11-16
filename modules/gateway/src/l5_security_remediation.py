@@ -188,7 +188,8 @@ async def source_repository(db, actor, run, *, github_client=None, lock=True):
             await github_client.aclose()
 
 
-async def task_observation(actor, run, task_id, request, *, db, with_repository=False, lock_sources=True):
+async def _task_evidence(actor, run, task_id, request, *, db, lock_sources=True):
+    """Read immutable native evidence; provider state must be verified separately."""
     if actor.account_type != "human" or actor.user_id != run.admission["scope"].get("owner_id"):
         raise HTTPException(404, detail={"code": "not_found"})
     expected_repository = await source_repository(db, actor, run, lock=lock_sources)
@@ -349,7 +350,33 @@ async def task_observation(actor, run, task_id, request, *, db, with_repository=
         }
         return observed, grant["repository_binding"], published
 
-    observed, frozen, published = await run_in_threadpool(read)
+    return (*await run_in_threadpool(read), expected_repository)
+
+
+async def completed_publication_basis(actor, run, task_id, request, *, db, lock_sources=True):
+    """Bind a completed Task's validation tree without reopening its authority.
+
+    The confirmed native completion and publication already authenticate the
+    local tree and original source. Only these two manifest fields are needed
+    for the amendment provider's independent Git projection checks. This is
+    historical evidence, never proof that the current PR still has that head.
+    """
+    observed, frozen, published, _ = await _task_evidence(actor, run, task_id, request, db=db, lock_sources=lock_sources)
+    if observed.get("state") != "completed" or not observed.get("validated_commit") or not frozen or not published:
+        raise HTTPException(409, detail={"code": "remediation_amendment_completed_publication_required"})
+    plan = {
+        "schema": "task-completed-publication-basis/v1",
+        "source_task_id": task_id,
+        "frozen": frozen,
+        "manifest": {"source_revision": observed["source_revision"], "tree": published["tree"]},
+        "observed": observed,
+        "publication": published,
+    }
+    return plan, published, {"observed": observed, "frozen": frozen}
+
+
+async def task_observation(actor, run, task_id, request, *, db, with_repository=False, lock_sources=True):
+    observed, frozen, published, expected_repository = await _task_evidence(actor, run, task_id, request, db=db, lock_sources=lock_sources)
     if published is not None:
         from src.agentauth.github_operations import OperationRefusedError
         from src.agentauth.github_provider import ProviderUnavailableError

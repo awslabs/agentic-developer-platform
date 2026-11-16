@@ -473,6 +473,23 @@ async def test_task_completion_uses_independent_receipt(monkeypatch, store, chan
         return {**kwargs['receipt'],'provider_head':'c'*40} if changed == 'live_receipt' else kwargs['receipt']
     monkeypatch.setattr(bridge, 'observe_task_change', observer)
     actor = SimpleNamespace(account_type='human',user_id='owner',org_id='tenant')
+    # The completed amendment basis must retain every native ownership,
+    # artifact, receipt, requirement and source-lineage check. Provider state is
+    # intentionally checked by the amendment provider instead of relabeling it.
+    native_invalid = changed and changed not in {"artifact_valid", "scoped_valid", "mapped_valid", "board_valid"} and not changed.startswith('live_')
+    if native_invalid:
+        with pytest.raises(HTTPException):
+            await bridge.completed_publication_basis(actor,store.runs['original'],TASK,request,db=object(),lock_sources=lock_sources)
+    else:
+        basis, published, evidence = await bridge.completed_publication_basis(actor,store.runs['original'],TASK,request,db=object(),lock_sources=lock_sources)
+        assert basis['schema'] == 'task-completed-publication-basis/v1'
+        assert basis['manifest'] == {'source_revision':'a'*40, 'tree':'e'*40}
+        assert published == publication['result']
+        assert evidence['observed']['completion_receipt'] == row['receipt_id']
+        assert evidence['observed']['validated_commit'] == COMMIT
+        assert basis['frozen'] == evidence['frozen'] == {'binding':binding}
+    assert not provider_calls
+    authorization_calls.clear()
     if changed and changed not in {"artifact_valid", "scoped_valid", "mapped_valid", "board_valid"}:
         with pytest.raises(HTTPException) as error:
             await bridge.task_observation(actor,store.runs['original'],TASK,request,db=object(),lock_sources=lock_sources)
