@@ -39,7 +39,9 @@ async def verify_job(binding, identity, *, protected=False):
         base = f"{binding.instance}/api/v4/projects/{binding.project_id}"
 
         async def read(path):
-            return await response_json(client, "GET", base + path, headers={"PRIVATE-TOKEN": credential["token"]})
+            data, _ = await response_json(client, "GET", base + path, headers={"PRIVATE-TOKEN": credential["token"]})
+            require(isinstance(data, dict))
+            return data
 
         project, job, pipeline, member = await asyncio.gather(
             read(""),
