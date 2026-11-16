@@ -89,6 +89,29 @@ unrelated resources and deletions/replacements and retains Terraform failure
 receipts without publishing raw provider logs. This module has separate
 Product-scoped state under `l5-services/{environment}/{region}/well-architected-sources/`.
 
+## Review allowance
+
+Read or set the selected Product project's native review allowance through
+`GET` or `PUT /v1/products/{product_id}/projects/{project_id}/services/well_architected/budget/{period}`,
+where `period` is `daily`, `weekly` or `monthly`. The Product owner or a platform
+administrator can write a positive `budget_amount_usd` and a nonempty `reason`.
+Create with `If-None-Match: *`; update with the ETag from the current read in
+`If-Match`. Save the returned immutable `policy_ref` in the configuration's
+`limits.policy_ref`, with an explicit per-review `limits.max_cost`.
+The same API is available through `adp service budget show` and
+`adp service budget set --input allowance.json`, selecting `--service well_architected`,
+the Product, project and `--period`. Set requires `--if-none-match` for creation
+or `--if-match` with the current ETag for an update.
+
+This allowance covers only Well-Architected reviews for that Product and project.
+It requires no organization-wide budget. All configured calendar-period caps
+apply, including when the request selects another period's policy reference.
+Current-period admitted upper allowances and earlier active or unknown native
+work count against the cap. A verified native terminal observation ends prior
+carryover; completion does not establish AWS billing cost. Actual native cost
+remains unknown. Replaying the original request preserves its reservation, and
+changing or replacing a policy does not erase existing exposure.
+
 ## Product UI
 
 1. Open the Product's Well-Architected service and save selected immutable

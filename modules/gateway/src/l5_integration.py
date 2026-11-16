@@ -1978,6 +1978,10 @@ class GatewayConfigurationBackend:
             from src.budget.transform_budget import require_transform_budget
 
             return require_transform_budget
+        if service_id == "well_architected":
+            from src.budget.well_architected_budget import require_well_architected_budget
+
+            return require_well_architected_budget
         return self._require_devops_budget
 
     async def _require_devops_budget(self, session, limits, scope, now, replay):

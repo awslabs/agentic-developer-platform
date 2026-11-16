@@ -617,6 +617,20 @@ def test_workflow_and_terraform_keep_publication_explicit_and_durable():
     )
     assert queue.count("prevent_destroy = true") == 2
 
+    native = artifact_workflow["jobs"]["qualify-selected"]["steps"]
+    resume = next(index for index, step in enumerate(native) if step.get("id") == "resume")
+    report = next(index for index, step in enumerate(native) if step.get("id") == "reports")
+    credentials, cleanup = native[-2:]
+    assert resume < report < len(native) - 2
+    assert credentials["uses"] == "./.github/actions/trusted-deployment"
+    # A zero exit from a limited native readback is not full qualification.
+    # Missing delivery evidence and failures/cancellation must both restore pause.
+    expected = 'always() && contains(fromJSON(\'["success","failure","cancelled"]\'), steps.resume.outcome) && (failure() || cancelled() || steps.reports.outputs.delivery != \'staged\')'
+    assert credentials["if"] == cleanup["if"] == expected
+    assert "worker-lifecycle.py teardown" in cleanup["run"]
+    assert '--service "${L5_SERVICE//-/_}"' in cleanup["run"]
+    assert "incomplete-paused.json" in cleanup["run"]
+
 
 def test_failed_resume_pauses_both_consumers_and_retains_readback(
     monkeypatch, tmp_path

@@ -810,8 +810,8 @@ def execute(args, client):
     if args.category == "options":
         path += "/configuration/options"
     elif args.category == "budget":
-        if args.service != "transform":
-            raise common.CliError("Native service budgets currently require --service transform.", "usage_error", 2)
+        if args.service not in {"transform", "well_architected"}:
+            raise common.CliError("Native service budgets require --service transform or well_architected.", "usage_error", 2)
         path += "/budget/" + args.period
         if args.verb == "set":
             method, body = "PUT", input_json(args.input)
