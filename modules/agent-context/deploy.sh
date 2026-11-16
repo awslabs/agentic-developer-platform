@@ -363,6 +363,7 @@ elif [ "${INGESTION_REFRESH_ENABLED:-true}" = "true" ]; then
   verify_ingestion_control_ready
   template_file "${SCRIPT_DIR}/manifests/ingestion-serviceaccounts.yaml" | kubectl apply -f -
   template_file "${SCRIPT_DIR}/manifests/ingestion-networkpolicy.yaml" | kubectl apply -f -
+  python3 "${SCRIPT_DIR}/scripts/ingestion-endpoint-policy.py" --cluster "${CLUSTER_NAME}" --region "${AWS_REGION}" --namespace "${NAMESPACE}" | kubectl apply -f -
   template_file "${SCRIPT_DIR}/manifests/repo-refresh-cronjob.yaml" | kubectl apply -f -
   template_file "${SCRIPT_DIR}/manifests/knowledge-maintenance-cronjob.yaml" | kubectl apply -f -
 

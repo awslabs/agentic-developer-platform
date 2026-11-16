@@ -281,3 +281,27 @@ def test_maintenance_prefers_published_index_and_retains_legacy_fallback(tmp_pat
         ]
         == "old"
     )
+
+
+def test_default_control_endpoint_uses_gateway_service_port():
+    import subprocess
+    from urllib.parse import urlsplit
+
+    environment = {
+        "PATH": os.environ["PATH"],
+        "INGESTION_RECEIVER_ROLE_ARN": "arn:aws:iam::111122223333:role/fixture",
+    }
+    output = subprocess.check_output(
+        [
+            "bash",
+            "-c",
+            'source "$1"; resolve_ingestion_authority_config; echo "$INGESTION_CONTROL_URL"',
+            "fixture",
+            str(ROOT / "scripts/_common.sh"),
+        ],
+        env=environment,
+        text=True,
+    )
+    url = urlsplit(output.strip())
+    service = yaml.safe_load((ROOT.parent / "gateway/k8s/service.yaml").read_text())
+    assert (url.port or 80) == service["spec"]["ports"][0]["port"]
