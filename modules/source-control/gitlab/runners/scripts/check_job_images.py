@@ -36,11 +36,15 @@ def check(job, helper, run=subprocess.run):
             created.append(name)
         command([*common, "--mount", f"type=volume,src={volumes[0]},dst=/gitlab-runner-cache-init",
                  helper, "gitlab-runner-helper", "cache-init", "/gitlab-runner-cache-init"], run)
-        probe = """import os,pathlib,ssl,http.client,ipaddress,ctypes
+        probe = """import os,pathlib,ssl,http.client,ipaddress,ctypes,subprocess
 assert os.getuid()==10001
 s=pathlib.Path('/proc/self/status').read_text()
 assert 'CapEff:\\t0000000000000000' in s
 assert 'NoNewPrivs:\\t1' in s
+helper=pathlib.Path('/opt/adp-ci/adp-ci')
+assert helper.is_file() and os.access(helper, os.X_OK)
+result=subprocess.run([str(helper)], capture_output=True)
+assert result.returncode==1 and b'usage: adp-ci' in result.stderr
 for p in [pathlib.Path('/builds/qualification'),pathlib.Path('/cache/qualification')]:
     p.write_text('ok')
     assert p.read_text()=='ok'
@@ -57,5 +61,6 @@ for p in [pathlib.Path('/builds/qualification'),pathlib.Path('/cache/qualificati
                 raise ImageCheckError("local test volume ownership changed; cleanup refused")
             command(["docker", "volume", "rm", name], run)
     return {"actual_helper_cache_init": "pass", "job_volume_writes": "pass",
+            "static_ci_helper": "pass",
             "uid": 10001, "capabilities": "none", "no_new_privileges": True,
             "network": "none", "live_gitlab_transfers_verified": False}

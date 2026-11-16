@@ -12,6 +12,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select
 
+from src.gitlab.ci_schema import CiSettings
 from src.products.models import ProductProjectBinding, ProductSourceBinding, Project
 
 ResourceID = Annotated[str, Field(pattern=r"^[a-f0-9]{32}$")]
@@ -39,6 +40,7 @@ class SharedProfilePatch(BaseModel):
     default_repository: ResourceID | None = None
     environments: dict[EnvironmentID, NamedEnvironment | None] = Field(default_factory=dict, max_length=200)
     not_applicable: list[Section] | None = Field(default=None, max_length=4)
+    gitlab_ci: CiSettings | None = None
 
     @model_validator(mode="after")
     def distinct_sections(self):
@@ -73,6 +75,7 @@ async def product_bindings(db, product):
                 ProductSourceBinding.unlinked_at.is_(None),
             )
             .order_by(ProductSourceBinding.created_at, ProductSourceBinding.id)
+            .execution_options(populate_existing=True)
         )
     ).all()
 
@@ -202,6 +205,10 @@ async def apply_patch(db, actor, product, patch):
         raise HTTPException(422, detail={"code": "profile_environment_names_must_be_unique"})
     if patch.get("not_applicable") is not None:
         settings["not_applicable"] = patch["not_applicable"]
+    if patch.get("gitlab_ci") is not None:
+        from src.gitlab.ci_config import configure
+
+        settings["gitlab_ci"] = await configure(db, actor, product, patch["gitlab_ci"], resources, settings)
     return settings
 
 
@@ -256,6 +263,8 @@ async def shared_profile(db, actor, product, *, service_grant=None, settings=Non
             for binding, _ in await product_bindings(db, product)
         ]
     configured_environments = environments(settings, configured_resources)
+    from src.gitlab.ci_config import view as ci_view
+
     return {
         "product_id": product.id,
         "revision": product.revision,
@@ -265,5 +274,6 @@ async def shared_profile(db, actor, product, *, service_grant=None, settings=Non
         ],
         "environments": [{"id": eid, **value} for eid, value in named.items()],
         "not_applicable": settings.get("not_applicable", []),
+        "gitlab_ci": await ci_view(db, actor, product, resources, settings),
         "completion": completion(product, configured_resources, settings, configured_environments, knowledge_count),
     }

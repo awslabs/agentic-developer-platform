@@ -6,6 +6,7 @@ import { getSharedProductProfile, productReceipt, updateSharedProductProfile, ty
 import ProductSources from './ProductSources';
 import ProductConnectionSetup from './ProductConnectionSetup';
 import ProductGitlabHome from './ProductGitlabHome';
+import ProductGitlabCi from './ProductGitlabCi';
 import ProductAddResource from './ProductAddResource';
 import ProductAwsAccess from './ProductAwsAccess';
 import { workspacePath } from './productWorkspaceNavigation';
@@ -186,6 +187,7 @@ export default function ProductProfileSections({ productId, projectId, revision,
           {env.deployment_target && <p className="break-words">{env.deployment_target}</p>}</div><Button variant="secondary" disabled={disabled} onClick={() => setEnvironment({ ...env })}>Edit</Button></li>)}</ul>
       {!profile?.environments.length && <p className="product-muted">No accessible environments configured yet. Multiple environments can share an account.</p>}{applicability('environments')}
     </section>
+    <ProductGitlabCi configuration={profile?.gitlab_ci} disabled={disabled} onSave={environments => void save({ gitlab_ci: { environments } })} />
     <section id="product-backlog" className="blueprint-card product-card space-y-3" aria-label="Backlog">
       <div className="product-section-heading"><div><h2>Backlog</h2><p className="product-muted">Connect a Jira Space and optional board, or another source where this product’s work is planned.</p></div>
         <div className="flex flex-wrap gap-2">

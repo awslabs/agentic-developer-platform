@@ -50,27 +50,30 @@ def check_executor_policy(root):
     require(runner["clone_url"] == "https://${gitlab_host}/gitlab")
     require(runner["tls-ca-file"] == "/secrets/ca.pem")
     require(runner["executor"] == "docker-autoscaler" and runner["debug_trace_disabled"] is True)
-    require(runner["environment"] == ["HOME=/tmp"])
+    require(runner["environment"] == ["HOME=/tmp", "FF_NETWORK_PER_BUILD=1", "ADP_GATEWAY_URL=${gateway_url}"])
     docker = runner["docker"]
     expected = {
-        "image": "${image}", "allowed_images": ["${image}"],
+        "image": "${image}", "allowed_images": ["*"],
         "helper_image": "${helper_image}",
-        "pull_policy": "never", "allowed_pull_policies": ["never"],
-        "user": "10001:10001", "allowed_users": ["10001:10001"],
-        "disable_entrypoint_overwrite": True, "volumes": ["/builds", "/cache"],
-        "extra_hosts": ["${gitlab_host}:${gitlab_ip}", "s3.${aws_region}.amazonaws.com:${cache_ip}"],
-        "privileged": False, "services_privileged": False, "services_limit": 0,
+        "pull_policy": "if-not-present", "allowed_pull_policies": ["always", "if-not-present"],
+        "disable_entrypoint_overwrite": False, "volumes": ["/builds", "/cache", "/opt/adp-ci:/opt/adp-ci:ro"],
+        "extra_hosts": ["${gitlab_host}:${gitlab_ip}", "${cache_host}:${cache_ip}"],
+        "dns": ["169.254.169.253"],
+        "privileged": False, "services_privileged": False, "services_limit": 3, "allowed_services": ["*"],
         "cap_drop": ["ALL"], "services_cap_drop": ["ALL"],
+        "cap_add": ["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"],
+        "services_cap_add": ["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"],
         "security_opt": ["no-new-privileges:true"],
         "services_security_opt": ["no-new-privileges:true"],
         "memory": "4g", "memory_swap": "4g", "cpus": "1",
+        "service_memory": "1g", "service_memory_swap": "1g", "service_cpus": "0.5", "shm_size": 536870912,
     }
     require(docker == expected and type(docker["services_limit"]) is int and
             type(docker["privileged"]) is bool and type(docker["services_privileged"]) is bool)
     require(runner["cache"] == {
         "Type": "s3", "Path": "group/${group_id}", "Shared": False,
         "s3": {"BucketName": "${cache_bucket}", "BucketLocation": "${aws_region}",
-               "AuthenticationType": "iam", "ServerAddress": "s3.${aws_region}.amazonaws.com",
+               "AuthenticationType": "iam", "ServerAddress": "${cache_host}",
                "PathStyle": True},
     })
     autoscaler = runner["autoscaler"]
