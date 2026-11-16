@@ -109,6 +109,11 @@ def board_plan(request, patches, context, *, checkpoint=None):
         "patch_set_sha256 and review_context_sha256 when reconstructing their canonical collections. Board progress does not certify "
         "vulnerability resolution. Run all shared checks on the combined final change before publication."
     )
+    if payload.get("recovery_note"):
+        request["instructions"] += (
+            " Read continuum_remediation.recovery_note for the owner's diagnosis of the previous attempt. "
+            "It is recovery guidance; the original source scope, owner constraints and acceptance checks remain controlling."
+        )
     if checkpoint is not None:
         request["instructions"] += (
             " The host restores the retained checkpoint tree before you start. Continue that existing repair; do not reapply original proposals "

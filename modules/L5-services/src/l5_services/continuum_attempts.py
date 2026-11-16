@@ -374,6 +374,10 @@ async def retry(
         if not predecessor.receipt.get("scope_amendment_sha256"):
             instructions(request)
     checkpoint = proof.get("retained_checkpoint")
+    # The existing owner-authored reason is already bounded and included in the
+    # idempotency digest. Carry its diagnosis into the newly admitted Task while
+    # preserving every original criterion, source binding and evidence digest.
+    request["inputs"]["continuum_remediation"]["recovery_note"] = body["reason"].strip()
     request, documents, parts, raw, request_hash = board_plan(request, patches, context, checkpoint=checkpoint)
     if not documents or len(encoded(request)) > 30000:
         raise conflict("remediation_delivery_limit_exceeded")

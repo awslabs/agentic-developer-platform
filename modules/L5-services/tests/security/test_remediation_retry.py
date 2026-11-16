@@ -132,6 +132,8 @@ async def test_linked_retry_and_lost_response_recovery_preserve_original_receipt
         first["task_board_enabled"] is True and first["state"] == "awaiting_artifacts"
     )
     assert first["idempotency_key"] != original["idempotency_key"]
+    assert first["task_request"]["inputs"]["continuum_remediation"]["recovery_note"] == BODY["reason"]
+    assert "original source scope, owner constraints and acceptance checks remain controlling" in first["task_request"]["instructions"]
     assert (
         first["task_request"]["acceptance_criteria"]
         == original["task_request"]["acceptance_criteria"]
