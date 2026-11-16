@@ -1,4 +1,7 @@
 locals {
+  # Use the endpoint's bucket hostname only for cache. Overriding the regional
+  # S3 hostname would route ordinary Product AWS calls into the cache-only policy.
+  cache_hostname = replace(sort(aws_vpc_endpoint.cache.dns_entry[*].dns_name)[0], "*.", "bucket.")
   job_subnet_ids = toset(data.terraform_remote_state.platform.outputs.private_subnet_ids)
   endpoint_interfaces = merge([
     for group_id, endpoints in var.job_endpoints : {
@@ -143,6 +146,26 @@ resource "aws_vpc_security_group_egress_rule" "job_https" {
   ip_protocol       = "tcp"
   from_port         = 443
   to_port           = 443
+}
+
+resource "aws_vpc_security_group_egress_rule" "job_public_web" {
+  for_each          = { for pair in setproduct(keys(local.group_bindings), [80, 443]) : "${pair[0]}/${pair[1]}" => pair }
+  security_group_id = aws_security_group.job[each.value[0]].id
+  cidr_ipv4         = "0.0.0.0/0"
+  ip_protocol       = "tcp"
+  from_port         = each.value[1]
+  to_port           = each.value[1]
+  description       = "Public registries, packages and AWS APIs; baked firewall denies private destinations"
+}
+
+resource "aws_vpc_security_group_egress_rule" "job_dns" {
+  for_each          = { for pair in setproduct(keys(local.group_bindings), ["tcp", "udp"]) : "${pair[0]}/${pair[1]}" => pair }
+  security_group_id = aws_security_group.job[each.value[0]].id
+  cidr_ipv4         = "169.254.169.253/32"
+  ip_protocol       = each.value[1]
+  from_port         = 53
+  to_port           = 53
+  description       = "Amazon VPC DNS resolver"
 }
 
 resource "aws_vpc_security_group_ingress_rule" "manager_connector" {

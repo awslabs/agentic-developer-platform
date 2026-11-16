@@ -38,6 +38,12 @@ rm -rf -- "$task_docker_auth"
 trap - EXIT
 systemctl restart docker.service
 python3 /usr/local/libexec/adp-job-images "$ADP_JOB_IMAGE" "$ADP_HELPER_IMAGE"
+task_ci_container=$(docker create "$ADP_JOB_IMAGE")
+install -d -m 0755 /opt/adp-ci
+docker cp "$task_ci_container:/opt/adp-ci/." /opt/adp-ci/
+docker rm "$task_ci_container" >/dev/null
+chmod 0555 /opt/adp-ci/adp-ci
+chmod 0444 /opt/adp-ci/ca-certificates.crt
 python3 - <<'PY'
 import json, subprocess
 from pathlib import Path

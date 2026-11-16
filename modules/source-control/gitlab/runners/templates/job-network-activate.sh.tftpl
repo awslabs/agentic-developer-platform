@@ -9,6 +9,7 @@ test "$(sha256sum /usr/local/libexec/adp-job-host | cut -d' ' -f1)" = "${host_sh
 # race --allow's verified policy replacement.
 systemctl start adp-job-observer.service
 /usr/local/libexec/adp-job-host --allow "${gitlab_ip}" "${cache_ip}"
+/usr/local/libexec/adp-job-host --internet
 printf '%s %s\n' "${gitlab_ip}" "${gitlab_host}" >> /etc/hosts
 printf '%s %s\n' "${cache_ip}" "${cache_host}" >> /etc/hosts
 # Retain the initial deny-only service lifetimes, then exercise a controlled

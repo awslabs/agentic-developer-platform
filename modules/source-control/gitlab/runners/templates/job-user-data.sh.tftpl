@@ -213,6 +213,48 @@ PY
     sha256sum "$policy" > "$policy_hash"
     record_firewall
     ;;
+  --internet)
+    # One job owns this VM. Per-build bridge traffic includes only its helper
+    # and services; no host networking or Docker socket is exposed to jobs.
+    rm -f "$ready"
+    check_firewall
+    systemctl stop sshd.service
+    temporary=$(mktemp "${policy}.XXXXXX")
+    trap 'rm -f "$temporary"' EXIT
+    python3 - "$policy" "$temporary" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+value = path.read_text()
+if 'comment "adp-public-ci"' in value:
+    raise SystemExit("network policy already activated")
+for chain in ('forward', 'output'):
+    start = value.index('  chain ' + chain + ' {')
+    end = value.index('\n  }', start)
+    rules = '''
+    ip daddr 169.254.169.253 udp dport 53 accept
+    ip daddr 169.254.169.253 tcp dport 53 accept
+'''
+    if chain == 'forward':
+        rules += '    iifname "br-*" oifname "br-*" accept\n'
+    else:
+        # Host resolver queries (including Docker's embedded resolver) use the
+        # DHCP-provided VPC DNS address; containers use Amazon's link-local DNS.
+        rules += '    meta skuid 0 ip daddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 } udp dport 53 accept\n'
+        rules += '    meta skuid 0 ip daddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 } tcp dport 53 accept\n'
+    rules += '''    ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4, 240.0.0.0/4 } drop
+    meta nfproto ipv4 tcp dport { 80, 443 } accept comment "adp-public-ci"
+'''
+    value = value[:end] + rules + value[end:]
+Path(sys.argv[2]).write_text(value)
+PY
+    rm -f "$loaded"
+    replace_table "$temporary"
+    mv "$temporary" "$policy"
+    sha256sum "$policy" > "$policy_hash"
+    record_firewall
+    ;;
   --ready)
     [[ -x "$(host_path /opt/aws/bin/eic_run_authorized_keys)" ]] || exit 1
     # Drain sshd's output: grep -q can close the pipe early and make a valid

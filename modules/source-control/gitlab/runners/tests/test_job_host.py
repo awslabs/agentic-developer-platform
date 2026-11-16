@@ -105,6 +105,25 @@ echo "${ADP_TEST_EIC_UID:-997}"
         self.assertLess(calls.index("systemctl daemon-reload"), calls.index("systemctl enable adp-job-firewall.service"))
         self.assertFalse((self.root / "run/adp-job-ready").exists())
 
+    def test_public_ci_keeps_private_network_and_metadata_denied_after_restart(self):
+        self.bake()
+        self.run_host("--enforce")
+        self.run_host("--allow", "10.0.0.10", "10.0.0.11")
+        self.run_host("--internet")
+        policy = (self.root / "etc/adp/job-firewall.nft").read_text()
+        for chain in ("forward", "output"):
+            rules = policy.split("chain " + chain + " {", 1)[1].split("\n  }", 1)[0]
+            self.assertLess(rules.index("ip daddr 169.254.169.254 drop"), rules.index('comment "adp-public-ci"'))
+            self.assertLess(rules.index("10.0.0.0/8, 100.64.0.0/10"), rules.index('comment "adp-public-ci"'))
+            self.assertIn("169.254.169.253 udp dport 53 accept", rules)
+            self.assertIn("ip daddr 10.0.0.10 tcp dport 443 accept", rules)
+            self.assertIn("ip daddr 10.0.0.11 tcp dport 443 accept", rules)
+        self.assertIn('iifname "br-*" oifname "br-*" accept', policy)
+        self.run_host("--enforce")
+        self.assertEqual((self.root / "etc/adp/job-firewall.nft").read_text(), policy)
+        self.run_host("--network-verify")
+        self.assertFalse((self.root / "run/adp-job-ready").exists())
+
     def test_readiness_drains_sshd_output_and_preserves_producer_failure(self):
         self.bake()
         self.run_host("--enforce")

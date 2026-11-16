@@ -384,6 +384,7 @@ export interface ProfileEnvironment {
 export interface SharedProductProfile {
   product_id: string; revision: number; base_project_id: string | null; can_edit: boolean;
   resources: ProfileResource[]; environments: ProfileEnvironment[]; not_applicable: ProfileSection[]; knowledge_count: number | null;
+  gitlab_ci?: { environments: { id: string; name: string; authorized: boolean; can_authorize: boolean }[] };
   completion: { completed: number; applicable: number; percentage: number;
     sections: { id: 'details' | ProfileSection; status: 'complete' | 'missing' | 'not_applicable' | 'unavailable' }[] };
 }
@@ -392,6 +393,7 @@ export interface SharedProfilePatch {
   default_repository?: string | null;
   environments?: Record<string, Omit<ProfileEnvironment, 'id'> | null>;
   not_applicable?: ProfileSection[];
+  gitlab_ci?: { environments: string[] };
 }
 export const getSharedProductProfile = (productId: string) =>
   apiClient.get<SharedProductProfile>(`/v1/products/${encodeURIComponent(productId)}/profile`);

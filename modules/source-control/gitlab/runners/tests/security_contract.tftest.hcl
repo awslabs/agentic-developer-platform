@@ -23,7 +23,7 @@ override_resource {
 override_resource {
   target          = aws_vpc_endpoint.cache
   override_during = plan
-  values          = { id = "vpce-0123456789abcdef0", network_interface_ids = ["eni-0123456789abcdef0"] }
+  values          = { id = "vpce-0123456789abcdef0", network_interface_ids = ["eni-0123456789abcdef0"], dns_entry = [{ dns_name = "*.vpce-0123456789abcdef0.s3.us-east-1.vpce.amazonaws.com", hosted_zone_id = "ZEXAMPLE" }] }
 }
 override_data {
   target = data.aws_network_interface.endpoint["42/cache"]
@@ -415,8 +415,8 @@ run "qualified_network_only" {
       aws_launch_template.job["42"].metadata_options[0].http_tokens == "required" &&
       aws_launch_template.job["42"].metadata_options[0].http_put_response_hop_limit == 1 &&
       aws_launch_template.job["42"].metadata_options[0].http_protocol_ipv6 == "disabled" &&
-      strcontains(yamldecode(helm_release.manager["42"].values[0]).runners.config, "extra_hosts = [\"gitlab.example.test:10.0.0.10\", \"s3.us-east-1.amazonaws.com:10.0.0.14\"]") &&
-      yamldecode(helm_release.manager["42"].values[0]).hostAliases == [{ ip = "10.0.0.14", hostnames = ["s3.us-east-1.amazonaws.com"] }]
+      strcontains(yamldecode(helm_release.manager["42"].values[0]).runners.config, "extra_hosts = [\"gitlab.example.test:10.0.0.10\", \"bucket.vpce-0123456789abcdef0.s3.us-east-1.vpce.amazonaws.com:10.0.0.14\"]") &&
+      yamldecode(helm_release.manager["42"].values[0]).hostAliases == [{ ip = "10.0.0.14", hostnames = ["bucket.vpce-0123456789abcdef0.s3.us-east-1.vpce.amazonaws.com"] }]
     )
     error_message = "Cache DNS must stay client-scoped while private endpoint policy, job routes and host-only IMDSv2 remain restricted."
   }
@@ -716,4 +716,9 @@ run "discover_current_shared_alb_interface_without_stale_input" {
     condition     = local.endpoint_interfaces["42/gitlab"] == "eni-00000000000000042" && aws_vpc_security_group_egress_rule.job_https["42/gitlab"].cidr_ipv4 == "10.0.0.10/32"
     error_message = "Automatic discovery must keep the qualified ALB interface and a single HTTPS /32 destination."
   }
+}
+
+override_data {
+  target = data.aws_ssm_parameter.gateway_url
+  values = { value = "https://gateway.example.test" }
 }

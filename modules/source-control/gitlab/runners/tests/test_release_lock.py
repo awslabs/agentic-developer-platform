@@ -152,38 +152,26 @@ class ReleaseLockTests(unittest.TestCase):
         template = self.root / "templates" / "runner.toml.tftpl"
         original = template.read_text()
         alterations = (
-            ('environment = ["HOME=/tmp"]', 'environment = ["HOME=/"]'),
-            ('environment = ["HOME=/tmp"]', ''),
-            ('ServerAddress = "s3.${aws_region}.amazonaws.com"', 'ServerAddress = "s3.amazonaws.com"'),
+            ('FF_NETWORK_PER_BUILD=1', 'FF_NETWORK_PER_BUILD=0'),
+            ('ServerAddress = "${cache_host}"', 'ServerAddress = "s3.amazonaws.com"'),
             ('PathStyle = true', 'PathStyle = false'),
-            ('s3.${aws_region}.amazonaws.com:${cache_ip}', 's3.amazonaws.com:8.8.8.8'),
-            ('services_limit = 0', 'services_limit = -1'),
-            ('services_limit = 0', 'services_limit = false'),
-            ('user = "10001:10001"', 'user = "0"'),
-            ('allowed_users = ["10001:10001"]', 'allowed_users = ["*"]'),
-            ('allowed_images = ["${image}"]', 'allowed_images = ["*"]'),
+            ('${cache_host}:${cache_ip}', 'metadata:169.254.169.254'),
+            ('services_limit = 3', 'services_limit = -1'),
+            ('services_limit = 3', 'services_limit = false'),
             ('helper_image = "${helper_image}"', 'helper_image = "gitlab/gitlab-runner-helper:latest"'),
             ('privileged = false', 'privileged = true'),
             ('services_privileged = false', 'services_privileged = true'),
             ('cap_drop = ["ALL"]', 'cap_drop = []'),
             ('services_cap_drop = ["ALL"]', 'services_cap_drop = []'),
             ('security_opt = ["no-new-privileges:true"]', 'security_opt = []'),
-            ('disable_entrypoint_overwrite = true', 'disable_entrypoint_overwrite = false'),
             ('debug_trace_disabled = true', 'debug_trace_disabled = false'),
-            ('allowed_pull_policies = ["never"]', 'allowed_pull_policies = ["always"]'),
-            ('volumes = ["/builds", "/cache"]', 'volumes = ["/var/run/docker.sock:/var/run/docker.sock"]'),
-            ('services_limit = 0', 'services_limit = 0\n    allowed_services = ["*"]'),
-            ('services_limit = 0', 'services_limit = 0\n    network_mode = "host"'),
-            ('services_limit = 0', 'services_limit = 0\n    pid_mode = "host"'),
-            ('services_limit = 0', 'services_limit = 0\n    ipcmode = "host"'),
-            ('services_limit = 0', 'services_limit = 0\n    volumes = ["/var/run/docker.sock:/var/run/docker.sock"]'),
-            ('services_limit = 0', 'services_limit = 0\n    devices = ["/dev/kmsg:/dev/kmsg"]'),
-            ('services_limit = 0', 'services_limit = 0\n    extra_hosts = ["metadata:169.254.169.254"]'),
-            ('extra_hosts = ["${gitlab_host}:${gitlab_ip}", "s3.${aws_region}.amazonaws.com:${cache_ip}"]',
-             'extra_hosts = ["${gitlab_host}:${gitlab_ip}", "${registry_host}:${registry_ip}", "s3.${aws_region}.amazonaws.com:${cache_ip}"]'),
-            ('services_limit = 0', 'services_limit = 0\n    cap_add = ["NET_ADMIN"]'),
-            ('services_limit = 0', 'services_limit = 0\n    environment = ["AWS_ACCESS_KEY_ID=example"]'),
-        )
+            ('"CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"', '"SYS_ADMIN"'),
+            ('/opt/adp-ci:/opt/adp-ci:ro', '/var/run/docker.sock:/var/run/docker.sock'),
+            ('dns = ["169.254.169.253"]', 'dns = ["8.8.8.8"]'),
+        ) + tuple(('services_limit = 3', 'services_limit = 3\n    ' + override) for override in (
+            'network_mode = "host"', 'pid_mode = "host"', 'ipcmode = "host"',
+            'devices = ["/dev/kmsg:/dev/kmsg"]', 'environment = ["AWS_ACCESS_KEY_ID=example"]',
+        ))
         for old, new in alterations:
             with self.subTest(override=new):
                 self.assertIn(old, original)
