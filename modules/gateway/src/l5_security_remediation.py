@@ -387,13 +387,36 @@ async def recovery_eligibility(actor, run, task_id, request, *, db, lock_sources
     async def visibility(basis):
         return await stopped_publication_visibility(actor, run, task_id, request, basis, db=db, lock_sources=lock_sources)
 
-    return await inspect_recovery(
-        TaskStore(),
+    repository = TaskStore()
+    result = await inspect_recovery(
+        repository,
         task_id=task_id,
         tenant=actor.org_id,
         principal="human:" + actor.user_id,
         publication_visibility=visibility,
     )
+    if result.get("allowed") is True:
+        import os
+
+        from src.agentauth.task_retained_checkpoint import retained_checkpoint
+        from src.tasks.routes import get_store
+
+        try:
+            checkpoint = await run_in_threadpool(
+                retained_checkpoint,
+                repository,
+                get_store(),
+                task_id=task_id,
+                tenant=actor.org_id,
+                principal="human:" + actor.user_id,
+                validation_table=os.environ.get("ADP_VALIDATION_TABLE", ""),
+                proof=result["proof"],
+            )
+            if checkpoint is not None:
+                result["retained_checkpoint"] = checkpoint
+        except (ValueError, KeyError, TypeError, TaskStoreError):
+            return {"allowed": False, "blocker": {"code": "task_checkpoint_unconfirmed", "message": "Retained repair checkpoint is not confirmed."}}
+    return result
 
 
 async def stopped_publication_visibility(actor, run, task_id, request, basis, *, db, lock_sources=True):

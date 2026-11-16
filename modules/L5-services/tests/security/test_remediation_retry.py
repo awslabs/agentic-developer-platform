@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import NAMESPACE_URL, uuid4, uuid5
 import asyncio
+import json
 
 import httpx
 import pytest
@@ -92,6 +93,28 @@ async def child_ready(store, receipt):
         board_id,
     ]
     return result
+
+
+async def test_retry_transports_retained_checkpoint_and_historical_checks_without_restarting_evidence(store):
+    _, saved = await failed(store)
+    checkpoint = {"schema_version": "1.0", "predecessor_task_id": TASK,
+                  "manifest": {"tree": "b" * 40, "changes": [{"path": "fixed.py"}]},
+                  "board": {"items": [{"id": "previous", "state": "validating"}]},
+                  "validation": [{"check": "regression", "result": {"status": "failed"}}]}
+    store.security_remediation_recovery.return_value["retained_checkpoint"] = checkpoint
+    receipt = await attempts.retry(store, "original", "patch", BODY, KEY)
+    ready = await child_ready(store, receipt)
+    pointer = ready["task_request"]["inputs"]["repository_checkpoint"]
+    assert pointer["tree"] == checkpoint["manifest"]["tree"]
+    assert pointer["artifact_id"] in ready["task_request"]["artifact_ids"]
+    assert pointer["pointer"] == "/retained_checkpoint/manifest"
+    assert "do not reapply original proposals" in ready["task_request"]["instructions"]
+    document = json.loads(ready["patch_upload"]["patch"])
+    assert document["retained_checkpoint"] == checkpoint
+    board = json.loads(ready["board_upload"]["content"])
+    assert all(any(ref["pointer"] == "/retained_checkpoint/validation" for ref in item["input_refs"]) for item in board["items"])
+    row = await store.session.get(remediation.SecurityRemediation, ("tenant", "original", "patch"))
+    assert row.receipt == saved
 
 
 async def test_linked_retry_and_lost_response_recovery_preserve_original_receipt(store):  # noqa: F811

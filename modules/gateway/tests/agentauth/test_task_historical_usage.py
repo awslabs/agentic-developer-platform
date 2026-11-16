@@ -6,10 +6,11 @@ from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import boto3
 import pytest
+from botocore.exceptions import ClientError
 from moto import mock_aws
 from sqlalchemy import delete, func, select
 
@@ -300,6 +301,62 @@ async def test_ambiguous_day_is_not_allocated_to_today(accounting):
     s.operation["completed_at"] = (DAY + timedelta(days=1)).isoformat()
     with pytest.raises(ValueError, match="day is ambiguous"):
         await preview(s)
+    assert await counts(s) == [0, 0, 0, 0]
+
+
+@pytest.mark.asyncio
+async def test_later_model_turn_retains_admission_identity_and_original_model_day(accounting):
+    s = accounting
+    s.task["created_at"] = (DAY - timedelta(days=1)).isoformat()
+    project = await s.db.get(ProjectRun, ("tenant", "run"))
+    project.created_at = DAY - timedelta(hours=10)
+    await s.db.commit()
+    plan = await preview(s)
+    assert plan["event"]["timestamp"] == DAY.isoformat()
+    assert plan["attribution_proof"]["cutoff"] == s.task["created_at"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "listing,absent",
+    [
+        ({"KeyCount": 0, "IsTruncated": False}, True),
+        ({"KeyCount": 0, "Contents": [], "IsTruncated": False}, True),
+        ({"KeyCount": 1, "Contents": [{"Key": "existing"}], "IsTruncated": False}, False),
+        ({"KeyCount": 0, "IsTruncated": True}, False),
+        ({"KeyCount": 0}, False),
+        ({"IsTruncated": False}, False),
+        ({"KeyCount": 0, "Contents": [{"Key": "inconsistent"}], "IsTruncated": False}, False),
+    ],
+)
+async def test_denied_event_read_requires_complete_exact_prefix_absence(accounting, monkeypatch, listing, absent):
+    s = accounting
+    plan = await preview(s)
+    denied = ClientError({"Error": {"Code": "AccessDenied", "Message": "GetObject denied"}}, "GetObject")
+    monkeypatch.setattr(s.s3, "get_object", Mock(side_effect=denied))
+    bounded_list = Mock(return_value=listing)
+    monkeypatch.setattr(s.s3, "list_objects_v2", bounded_list)
+    if absent:
+        assert await preview(s) == plan
+    else:
+        with pytest.raises(ClientError) as caught:
+            await preview(s)
+        assert caught.value is denied
+    bounded_list.assert_called_once_with(Bucket=plan["s3_bucket"], Prefix=plan["s3_key"], MaxKeys=1)
+    assert await counts(s) == [0, 0, 0, 0]
+
+
+@pytest.mark.asyncio
+async def test_denied_exact_prefix_list_remains_denied(accounting, monkeypatch):
+    s = accounting
+    await preview(s)
+    denied_get = ClientError({"Error": {"Code": "AccessDenied"}}, "GetObject")
+    denied_list = ClientError({"Error": {"Code": "AccessDenied"}}, "ListObjectsV2")
+    monkeypatch.setattr(s.s3, "get_object", Mock(side_effect=denied_get))
+    monkeypatch.setattr(s.s3, "list_objects_v2", Mock(side_effect=denied_list))
+    with pytest.raises(ClientError) as caught:
+        await preview(s)
+    assert caught.value is denied_list
     assert await counts(s) == [0, 0, 0, 0]
 
 

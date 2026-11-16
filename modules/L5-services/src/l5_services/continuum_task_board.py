@@ -20,7 +20,7 @@ MAX_ARTIFACT = 262144
 MAX_BOARD = 32768
 
 
-def evidence_parts(patches, context):
+def evidence_parts(patches, context, checkpoint=None):
     """Pack complete JSON documents, reserving the fourth input for the board."""
     issues = {item["issue_id"]: item for item in context["issues"]}
     documents, current = [], []
@@ -38,11 +38,24 @@ def evidence_parts(patches, context):
             current.append(item)
     if current:
         documents.append({"schema_version": "1.0", "items": current, "owner_constraints": context["owner_constraints"]})
-    return documents if len(documents) <= 3 else None
+    if checkpoint is not None:
+        if not documents:
+            return None
+        candidate = {**documents[0], "retained_checkpoint": checkpoint}
+        if len(encoded(candidate)) <= MAX_ARTIFACT:
+            documents[0] = candidate
+        else:
+            documents.append({"schema_version": "1.0", "items": [], "owner_constraints": context["owner_constraints"], "retained_checkpoint": checkpoint})
+    return documents if len(documents) <= 3 and all(len(encoded(doc)) <= MAX_ARTIFACT for doc in documents) else None
 
 
 def board_definition(documents, artifact_ids, acceptance_criteria):
     items, item_files = [], {}
+    checkpoints = [
+        {"artifact_id": identifier, "content_sha256": sha256(encoded(document)).hexdigest(), "pointer": "/retained_checkpoint/" + part}
+        for document, identifier in zip(documents, artifact_ids, strict=True) if "retained_checkpoint" in document
+        for part in ("board", "validation")
+    ]
     for document, artifact_id in zip(documents, artifact_ids, strict=True):
         digest = sha256(encoded(document)).hexdigest()
         for index, entry in enumerate(document["items"]):
@@ -62,6 +75,7 @@ def board_definition(documents, artifact_ids, acceptance_criteria):
                 "input_refs": [
                     {"artifact_id": artifact_id, "content_sha256": digest, "pointer": f"/items/{index}"},
                     {"artifact_id": artifact_id, "content_sha256": digest, "pointer": "/owner_constraints"},
+                    *checkpoints,
                 ],
                 "acceptance_criteria": ["Address the linked finding without weakening the shared acceptance checks.",
                                         "Provide change and validation evidence; report an incompatible proposal as blocked."],
@@ -78,9 +92,9 @@ def board_definition(documents, artifact_ids, acceptance_criteria):
             "acceptance_criteria": acceptance_criteria, "items": items}
 
 
-def board_plan(request, patches, context):
+def board_plan(request, patches, context, *, checkpoint=None):
     """Construct immutable transport from supplied, already sealed evidence."""
-    documents = evidence_parts(patches, context)
+    documents = evidence_parts(patches, context, checkpoint)
     request = deepcopy(request)
     payload = request["inputs"]["continuum_remediation"]
     payload.pop("patch", None)
@@ -95,6 +109,12 @@ def board_plan(request, patches, context):
         "patch_set_sha256 and review_context_sha256 when reconstructing their canonical collections. Board progress does not certify "
         "vulnerability resolution. Run all shared checks on the combined final change before publication."
     )
+    if checkpoint is not None:
+        request["instructions"] += (
+            " The host restores the retained checkpoint tree before you start. Continue that existing repair; do not reapply original proposals "
+            "or restart the work. Read retained_checkpoint for the previous board and validation results, fix the outstanding failures, "
+            "then run every enrolled check on your final tree. Prior checks are historical evidence, not validation of new edits."
+        )
     parts, raw = [], b""
     for document in documents or []:
         content = encoded(document)
@@ -106,7 +126,9 @@ def board_plan(request, patches, context):
 
 
 async def prepare_board(store, run, result_id, artifact_id, body, prior, request, patches, context, constraints, *, preferences_reader, public):
-    request, documents, parts, raw, request_hash = board_plan(request, patches, context)
+    checkpoint = prior.receipt.get("retained_checkpoint") if prior else None
+    request["inputs"].pop("repository_checkpoint", None)
+    request, documents, parts, raw, request_hash = board_plan(request, patches, context, checkpoint=checkpoint)
     if prior and (prior.actor_id != store.actor_id or prior.receipt.get("task_board_request_sha256") != request_hash):
         raise HTTPException(409, detail={"code": "remediation_already_prepared"})
     receipt = deepcopy(prior.receipt) if prior else {
@@ -151,6 +173,12 @@ async def prepare_board(store, run, result_id, artifact_id, body, prior, request
         if "artifact_ids" not in receipt["task_request"]:
             receipt["task_request"]["artifact_ids"] = ids
             receipt["state"] = "awaiting_board"
+        if checkpoint is not None:
+            index = next(index for index, document in enumerate(documents) if "retained_checkpoint" in document)
+            receipt["task_request"]["inputs"]["repository_checkpoint"] = {
+                "schema_version": "1.0", "artifact_id": ids[index], "content_sha256": parts[index]["content_sha256"],
+                "pointer": "/retained_checkpoint/manifest", "tree": checkpoint["manifest"]["tree"],
+            }
         if board_id is not None:
             if not isinstance(board_id, str) or not ARTIFACT_ID.fullmatch(board_id) or board_id in ids:
                 raise HTTPException(422, detail={"code": "remediation_artifacts_invalid"})
