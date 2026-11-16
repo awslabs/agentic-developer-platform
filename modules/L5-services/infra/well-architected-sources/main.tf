@@ -113,6 +113,17 @@ resource "aws_iam_role_policy" "connection" {
         Effect   = "Allow"
         Action   = ["support:DescribeServices"]
         Resource = "*"
+      },
+      {
+        Sid      = "TagOwnedProfileAtCreation"
+        Effect   = "Allow"
+        Action   = ["wellarchitected:TagResource"]
+        Resource = "arn:aws:wellarchitected:${var.selection.region}:${var.selection.account_id}:agent-profile/adp-wa-*"
+        Condition = {
+          StringEquals                = { "aws:RequestedRegion" = var.selection.region }
+          StringLike                  = { "aws:RequestTag/adp:scope" = "?*" }
+          "ForAllValues:StringEquals" = { "aws:TagKeys" = ["adp:scope"] }
+        }
       }
     ]
   })

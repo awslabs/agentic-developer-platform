@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import pytest
 from botocore.exceptions import ClientError
 from fastapi import HTTPException, Request
-from l5_services.adapters.well_architected.binding import ProfileAdapter, ProfileSelection
+from l5_services.adapters.well_architected.binding import ProfileAdapter, ProfileSelection, created_profile_name
 from l5_services.adapters.well_architected.results import normalize_wa_result
 from l5_services.api.configuration import view
 from l5_services.models.base import Base as L5Base
@@ -877,13 +877,17 @@ async def test_scoped_backend_rejects_unqualified_admission(installed_wa, db_ses
     assert not state.queue
 
 
-async def test_scoped_setup_creates_fenced_native_authority(installed_wa, db_session, test_client, app, source_member):
+@pytest.mark.parametrize("action", ["create", "link"])
+async def test_scoped_setup_creates_fenced_native_authority(installed_wa, db_session, test_client, app, source_member, action):
     state = installed_wa
+    body = {"action": action, "configuration_revision": 1}
+    if action == "link":
+        body["native_resource_ref"] = state.binding.native_resource_ref
     await state.backend.start_binding(
         state.product_id,
         state.project_id,
         "well_architected",
-        {"action": "link", "configuration_revision": 1, "native_resource_ref": state.binding.native_resource_ref},
+        body,
         "wa-setup-qualification-0001",
     )
     work = await db_session.scalar(select(SetupWork))
@@ -915,8 +919,38 @@ async def test_scoped_setup_creates_fenced_native_authority(installed_wa, db_ses
     assert denied.value.detail == {"code": "stale_delegation_or_attempt"}
     permit = await get_l5_work_authorizer(db_session)(state.template, request)
     policy = json.loads(permit.session_policy)
+    assert len(permit.session_policy) <= 2048
     assert "wellarchitected:CreateAgentProfile" in json.dumps(policy)
     assert "StartAgentRecommendationGeneration" not in json.dumps(policy)
+    tagging = [row for row in policy["Statement"] if row["Action"] == "wellarchitected:TagResource"]
+    if action == "create":
+        from l5_services.adapters.well_architected.binding import ProfileIdentitySelection
+
+        identity = state.binding.provider_identity
+        role = state.version.settings["well_architected"]["execution_role_ref"]["record_id"]
+        selection = ProfileIdentitySelection(
+            state.scope["tenant_id"],
+            state.product_id,
+            state.project_id,
+            identity["account_id"],
+            identity["region"],
+            identity["role_arn"],
+            role,
+            ("SECURITY",),
+        )
+        fingerprint = selection.scope_fingerprint()
+        assert len(tagging) == 1
+        assert tagging[0]["Resource"] == (
+            f"arn:aws:wellarchitected:{identity['region']}:{identity['account_id']}:agent-profile/"
+            + created_profile_name(fingerprint, work.operation_id)
+        )
+        assert tagging[0]["Condition"]["StringEquals"] == {
+            "aws:RequestedRegion": identity["region"],
+            "aws:RequestTag/adp:scope": fingerprint,
+        }
+        assert tagging[0]["Condition"]["ForAllValues:StringEquals"] == {"aws:TagKeys": ["adp:scope"]}
+    else:
+        assert not tagging
     assert permit.setup_verified["scope"] == state.scope
     assert permit.setup_verified["well_architected_settings"] == state.version.settings
     worker = source_member.model_copy(

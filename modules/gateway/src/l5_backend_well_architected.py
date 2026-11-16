@@ -12,6 +12,7 @@ import httpx
 from botocore.exceptions import ClientError
 from fastapi import HTTPException
 from l5_services import runtime_support
+from l5_services.adapters.well_architected.binding import ProfileIdentitySelection, created_profile_name
 from l5_services.adapters.well_architected.runtime_callbacks import PublicationClient
 from l5_services.models.binding import Binding
 from starlette.concurrency import run_in_threadpool
@@ -32,7 +33,10 @@ def source_bucket(settings):
     return bucket
 
 
-def setup_policy(settings, account, expires_at):
+def setup_policy(settings, intent, verified, expires_at):
+    account = verified["account_id"]
+    if settings["region"] != verified["region"] or intent.scope != verified["scope"]:
+        raise HTTPException(409, detail={"code": "provider_unqualified"})
     role = settings["well_architected"]["execution_role_ref"]["record_id"]
     if not re.fullmatch(rf"arn:aws:iam::{account}:role/[A-Za-z0-9+=,.@_/-]+", role):
         raise HTTPException(409, detail={"code": "provider_unqualified"})
@@ -65,6 +69,31 @@ def setup_policy(settings, account, expires_at):
         {"Effect": "Allow", "Action": "s3:GetBucketLocation", "Resource": f"arn:aws:s3:::{source_bucket(settings)}", "Condition": conditions},
         {"Effect": "Allow", "Action": "support:DescribeServices", "Resource": "*", "Condition": conditions},
     ]
+    if intent.request["action"] == "create":
+        selection = ProfileIdentitySelection(
+            intent.scope["tenant_id"],
+            intent.scope["product_id"],
+            intent.scope["project_id"],
+            account,
+            verified["region"],
+            verified["role_arn"],
+            role,
+            tuple(settings["well_architected"]["pillars"]),
+        )
+        fingerprint = selection.scope_fingerprint()
+        name = created_profile_name(fingerprint, intent.operation_id)
+        statements.append(
+            {
+                "Effect": "Allow",
+                "Action": "wellarchitected:TagResource",
+                "Resource": f"arn:aws:wellarchitected:{settings['region']}:{account}:agent-profile/{name}",
+                "Condition": {
+                    **conditions,
+                    "StringEquals": {"aws:RequestedRegion": settings["region"], "aws:RequestTag/adp:scope": fingerprint},
+                    "ForAllValues:StringEquals": {"aws:TagKeys": ["adp:scope"]},
+                },
+            }
+        )
     return json.dumps({"Version": "2012-10-17", "Statement": statements}, separators=(",", ":"))
 
 

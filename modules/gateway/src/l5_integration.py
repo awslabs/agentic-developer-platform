@@ -856,6 +856,12 @@ class GatewayConfigurationBackend:
             await require_execution_scope(
                 self.db, grant, check_binding=True, binding_id=intent.request.get("binding_id"), binding_generation=intent.binding_generation
             )
+        if service_id == "well_architected":
+            from src.l5_wa_create_recovery import historical_rejection
+
+            rejection = await historical_rejection(self, store, intent, verified)
+            if rejection is not None:
+                verified = {**verified, "profile_create_rejection": rejection}
         operation = await store.request_reconcile(operation_id, reason, key, verified)
         await self.dispatch_binding(operation)
         return operation

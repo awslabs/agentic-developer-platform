@@ -721,7 +721,7 @@ async def verify_l5_setup_work(db: AsyncSession, grant: CredentialServiceDelegat
                 raise denied from None
             policy = cleanup_policy(binding.native_resource_ref, account_id, region, expires_at)
         else:
-            policy = setup_policy(version.settings, account_id, expires_at)
+            policy = setup_policy(version.settings, intent, verified, expires_at)
             verified["well_architected_settings"] = version.settings
     elif service_id == "transform":
         from src.l5_backend_transform import qualified_binding_readback

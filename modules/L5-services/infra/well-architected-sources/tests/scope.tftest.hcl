@@ -36,6 +36,20 @@ run "source_only_permissions" {
     )
     error_message = "Connection must receive only the selected role pass permission and bucket inspection."
   }
+  assert {
+    condition = jsondecode(aws_iam_role_policy.connection.policy).Statement[7] == {
+      Sid      = "TagOwnedProfileAtCreation"
+      Effect   = "Allow"
+      Action   = ["wellarchitected:TagResource"]
+      Resource = "arn:aws:wellarchitected:us-east-1:000000000000:agent-profile/adp-wa-*"
+      Condition = {
+        StringEquals                = { "aws:RequestedRegion" = "us-east-1" }
+        StringLike                  = { "aws:RequestTag/adp:scope" = "?*" }
+        "ForAllValues:StringEquals" = { "aws:TagKeys" = ["adp:scope"] }
+      }
+    }
+    error_message = "Only ADP-created regional profiles may receive the mandatory nonempty ownership tag; unrelated tags and untagging remain unauthorized."
+  }
 }
 
 run "wildcard_connection_rejected" {

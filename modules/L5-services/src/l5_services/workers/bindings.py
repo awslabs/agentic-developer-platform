@@ -174,7 +174,7 @@ async def execute_setup_work(sessions, envelope, authorize, *, now=None, clock=N
                 or work.lease_until.replace(tzinfo=work.lease_until.tzinfo or UTC) <= current):
             return False
         if intent.request["action"] == "create":
-            await store.finish_create(intent.operation_id, verified, provider)
+            await store.finish_create(intent.operation_id, verified, provider, claim=claim, clock=clock)
         elif intent.request["action"] == "link":
             try:
                 result = await store.finish_link(intent.operation_id, verified, provider)
