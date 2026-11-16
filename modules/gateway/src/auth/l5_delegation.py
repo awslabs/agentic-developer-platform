@@ -42,14 +42,20 @@ async def issue_l5_work_delegation(
     previous_id=None,
     *,
     source_occurrence=None,
+    continuum_occurrence=None,
+    continuum_branch_occurrence=None,
 ):
+    from src.auth.l5_devops_report_scope import is_report_recovery
+
     denied = HTTPException(403, detail={"code": "delegation_denied"})
+    if is_report_recovery(template):
+        raise denied
     if template.execution_scope is not None:
         await require_execution_scope(db, template, check_binding=True, binding_id=binding.binding_id, binding_generation=binding.generation)
         if binding.configuration_id != template.execution_scope["configuration_id"]:
             raise denied
     member = await product_member(db, user_id=actor.user_id, org_id=actor.org_id)
-    visible = _visible_credential_filter(actor)
+    visible = _visible_credential_filter(actor, product_id=template.product_id)
     if (
         member is None
         or template.created_by != member.id
@@ -78,10 +84,25 @@ async def issue_l5_work_delegation(
         raise denied
     execution_scope = deepcopy(template.execution_scope)
     source_authority = template
-    if source_occurrence is not None:
-        if not isinstance(execution_scope, dict) or OCCURRENCE in execution_scope:
+    if source_occurrence is not None or continuum_occurrence is not None or continuum_branch_occurrence is not None:
+        from src.auth import l5_continuum_branch_scope as branch
+        from src.auth import l5_continuum_scope as continuum
+
+        if (
+            not isinstance(execution_scope, dict)
+            or OCCURRENCE in execution_scope
+            or continuum.OCCURRENCE in execution_scope
+            or branch.OCCURRENCE in execution_scope
+            or sum(value is not None for value in (source_occurrence, continuum_occurrence, continuum_branch_occurrence)) != 1
+        ):
             raise denied
-        execution_scope[OCCURRENCE] = deepcopy(source_occurrence)
+        if continuum_branch_occurrence is not None:
+            occurrence_key, selected_occurrence = branch.OCCURRENCE, continuum_branch_occurrence
+        elif continuum_occurrence is not None:
+            occurrence_key, selected_occurrence = continuum.OCCURRENCE, continuum_occurrence
+        else:
+            occurrence_key, selected_occurrence = OCCURRENCE, source_occurrence
+        execution_scope[occurrence_key] = deepcopy(selected_occurrence)
         source_authority = SimpleNamespace(
             **{
                 field: getattr(template, field)
@@ -95,15 +116,22 @@ async def issue_l5_work_delegation(
                     "binding_generation",
                     "visibility",
                     "operations",
-                    "capabilities",
                     "installation_id",
                 )
             },
             parent_delegation_id=template.id,
+            capabilities=[capability],
             execution_scope=execution_scope,
             sources=[session_ref, *sources],
         )
-        if not await current_occurrence(db, source_authority) or source_occurrence.get("idempotency_key") != idempotency_key:
+        current_source = (
+            await branch.current(db, source_authority)
+            if continuum_branch_occurrence is not None
+            else await continuum.current(db, source_authority)
+            if continuum_occurrence is not None
+            else await current_occurrence(db, source_authority)
+        )
+        if not current_source or selected_occurrence.get("idempotency_key") != idempotency_key:
             raise denied
     visible = await service_visible_bindings(db, source_authority)
     if any(not any(source_ref_authorized(source_authority, item, source) for item in visible) for source in sources):
@@ -113,7 +141,7 @@ async def issue_l5_work_delegation(
     grant_id = previous_id or str(uuid5(NAMESPACE_URL, ":".join(identity if binding.service_id == "security" else (*identity, template.service_id))))
     existing = await db.get(CredentialServiceDelegation, grant_id, populate_existing=True)
     required_until = datetime.now(UTC) + timedelta(seconds=deadline_seconds)
-    if existing is not None and binding.service_id == "security" and capability == "code_review":
+    if existing is not None and binding.service_id == "security" and capability in {"code_review", "vulnerability_remediation"}:
         preparation = await db.get(
             AdmissionPreparation,
             (

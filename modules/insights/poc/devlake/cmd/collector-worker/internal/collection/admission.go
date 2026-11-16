@@ -65,7 +65,7 @@ func Admit(ctx context.Context, job Job, authority Authority, migration Migratio
 		return err
 	}
 	if authority == nil || migration == nil || len(manifestDigest) != 64 ||
-		len(job.Sources) != 2 || job.PageSize < 1 || job.PageSize > 100 ||
+		!validEvidenceSources(job.Sources) || job.PageSize < 1 || job.PageSize > 100 ||
 		job.PageLimit < 1 || job.PageLimit > 5 || job.Cutoff.IsZero() ||
 		job.Cutoff.After(now) || job.Cutoff.Before(now.Add(-30*24*time.Hour)) {
 		return ErrUnauthorized
@@ -76,7 +76,7 @@ func Admit(ctx context.Context, job Job, authority Authority, migration Migratio
 	tools := make(map[string]bool, len(job.Sources))
 	cell := job.Sources[0].CellID
 	for _, source := range job.Sources {
-		if (source.Tool != "github" && source.Tool != "jira") || tools[source.Tool] ||
+		if !supportedEvidenceTool(source.Tool) || tools[source.Tool] ||
 			source.TenantID == "" || source.ProjectID == "" || source.CellID == "" ||
 			source.CellID != cell || source.TenantID != job.Sources[0].TenantID ||
 			source.ProjectID != job.Sources[0].ProjectID || source.Consumer != job.Sources[0].Consumer ||

@@ -1,5 +1,5 @@
 resource "kubernetes_config_map_v1" "manager_prestart" {
-  for_each = local.group_bindings
+  for_each = local.active_group_bindings
   metadata {
     name      = "manager-prestart"
     namespace = kubernetes_namespace_v1.manager[each.key].metadata[0].name
@@ -8,7 +8,7 @@ resource "kubernetes_config_map_v1" "manager_prestart" {
 }
 
 resource "kubernetes_config_map_v1" "manager_loader" {
-  for_each = local.group_bindings
+  for_each = local.active_group_bindings
   metadata {
     name      = "manager-loader"
     namespace = kubernetes_namespace_v1.manager[each.key].metadata[0].name
@@ -17,7 +17,7 @@ resource "kubernetes_config_map_v1" "manager_loader" {
 }
 
 resource "kubernetes_config_map_v1" "manager_plugin_installer" {
-  for_each = local.group_bindings
+  for_each = local.active_group_bindings
   metadata {
     name      = "manager-plugin-installer"
     namespace = kubernetes_namespace_v1.manager[each.key].metadata[0].name
@@ -32,7 +32,7 @@ locals {
     limits   = { cpu = "250m", memory = "256Mi" }
   }
   manager_values = {
-    for group_id, binding in local.group_bindings :
+    for group_id, binding in local.active_group_bindings :
     group_id => yamlencode({
       image              = { registry = "", repository = "gitlab/gitlab-runner", tag = trimprefix(local.release_lock.manager_image, "gitlab/gitlab-runner:") }
       gitlabUrl          = data.aws_ssm_parameter.runner_url.value
@@ -56,12 +56,13 @@ locals {
       serviceAccount               = { create = false, name = "gitlab-runner" }
       automountServiceAccountToken = true
       extraEnv = {
+        HOME                  = "/home/gitlab-runner"
         CI_SERVER_TLS_CA_FILE = "/secrets/ca.pem"
         PATH                  = "/runner-plugin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
       }
       hostAliases = [{
         ip        = try(data.aws_network_interface.endpoint["${group_id}/cache"].private_ip, "0.0.0.0")
-        hostnames = ["s3.${var.aws_region}.amazonaws.com"]
+        hostnames = [local.cache_hostname]
       }]
       deploymentInitContainers = [{
         name            = "manager-plugin"
@@ -137,6 +138,12 @@ locals {
         imagePullPolicy = "IfNotPresent"
         command         = ["python3", "/opt/manager/prepare_manager.py"]
         args            = ["--environment", var.environment, "--region", var.aws_region, "--group-id", group_id]
+        readinessProbe = {
+          exec             = { command = ["python3", "-c", "from pathlib import Path; import time; p=Path('/runner-guard'); assert (p/'ack').read_text() == (p/'request').read_text(); assert all(0 <= time.time()-(p/n).stat().st_mtime <= 30 for n in ('alive','lease'))"] }
+          periodSeconds    = 5
+          timeoutSeconds   = 2
+          failureThreshold = 3
+        }
         securityContext = {
           allowPrivilegeEscalation = false
           readOnlyRootFilesystem   = true
@@ -162,12 +169,14 @@ locals {
           group_id     = group_id
           aws_region   = var.aws_region
           asg_name     = "adp-${var.environment}-gitlab-job-${group_id}"
-          cache_bucket = "adp-${var.environment}-gitlab-runners-${data.aws_caller_identity.current.account_id}"
+          cache_bucket = aws_s3_bucket.cache.bucket
           image        = var.job_image_digest
           helper_image = try(local.release_lock.helper_image, "")
           gitlab_host  = local.private_gitlab_hostname
           gitlab_ip    = try(data.aws_network_interface.endpoint["${group_id}/gitlab"].private_ip, "0.0.0.0")
           cache_ip     = try(data.aws_network_interface.endpoint["${group_id}/cache"].private_ip, "0.0.0.0")
+          cache_host   = local.cache_hostname
+          gateway_url  = data.aws_ssm_parameter.gateway_url.value
         })
         cache = { disableGlobalCredentialsExport = true }
       }
@@ -177,7 +186,7 @@ locals {
 }
 
 resource "helm_release" "manager" {
-  for_each  = local.group_bindings
+  for_each  = local.active_group_bindings
   name      = "gitlab-runner"
   namespace = kubernetes_namespace_v1.manager[each.key].metadata[0].name
   chart     = local.chart_archive
@@ -197,7 +206,7 @@ resource "helm_release" "manager" {
 }
 
 data "helm_template" "manager" {
-  for_each  = local.group_bindings
+  for_each  = local.active_group_bindings
   name      = "gitlab-runner"
   namespace = each.value.manager_namespace
   chart     = local.chart_archive

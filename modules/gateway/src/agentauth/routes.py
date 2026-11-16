@@ -29,6 +29,7 @@ from src.agentauth.execution import ExecutionStateError, evaluate_execution_stat
 from src.agentauth.grants import (
     AUTHORITY_GATE_DECISION,
     AUTHORITY_GITHUB_EVENT,
+    AUTHORITY_GITLAB_EVENT,
     AUTHORITY_REPLAN_REQUEST,
     AUTHORITY_SERVICE_POLICY,
     LIVE_CONTROL_ACTIONS,
@@ -133,6 +134,14 @@ class AgentRuntime:
             from src.internal.domain_operation_runtime import validate_paid_execution
 
             await validate_paid_execution(record, grant, store=self.store)
+            return None
+        if grant.authority.kind == AUTHORITY_GITLAB_EVENT:
+            from src.agentauth.gitlab_execution import validate_execution
+            from src.shared.database import get_session_factory
+
+            execution = await run_in_threadpool(self.store._read, f"TENANT#{record.tenant_id}", f"EXEC#{record.invocation_id}")
+            async with get_session_factory()() as session:
+                await validate_execution(session, execution or {}, grant)
             return None
         if grant.authority.kind in {AUTHORITY_GITHUB_EVENT, AUTHORITY_SERVICE_POLICY}:
             return None
@@ -252,6 +261,12 @@ class AgentRuntime:
         return self._dispatcher
 
     async def dispatch_request(self, body, credential_token, workload_token, *, context):
+        from src.agentauth.grants import AUTHORITY_GITLAB_EVENT
+
+        if context[3].authority.kind == AUTHORITY_GITLAB_EVENT:
+            from src.agentauth.gitlab_dispatch import dispatch_gitlab
+
+            return await dispatch_gitlab(self, body, credential_token, context)
         if context[3].authority.kind != AUTHORITY_GATE_DECISION:
             cleared = await self.resolve_fan_out(body, context)
             return await run_in_threadpool(partial(self.dispatch, body, credential_token, workload_token, context=context, fan_out_cleared=cleared))

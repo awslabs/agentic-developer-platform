@@ -290,8 +290,13 @@ async def run_provider_session(run, claim, transport, sources, provider_factory,
             scope.get(field) != getattr(run, field) for field in ("tenant_id", "product_id", "project_id")):
         raise AuthorityRevoked("work admission scope changed")
     connection = admission["connection_ref"]
-    request = {"delegation_id": admission["delegation_id"],
-               "delegation_revision": admission["delegation_version"],
+    authority = admission
+    if service_id == "devops":
+        from l5_services.devops.recovery import readback_authority
+
+        authority = readback_authority(run, getattr(claim, "kind", None), datetime.now(UTC))
+    request = {"delegation_id": authority["delegation_id"],
+               "delegation_revision": authority["delegation_version"],
                "operation_id": run.run_id, "attempt_id": claim.work_id,
                "lease_owner": claim.owner, "lease_fence": claim.fence,
                "connection_ref": {**connection, "record_type": "credential"}}
@@ -303,7 +308,7 @@ async def run_provider_session(run, claim, transport, sources, provider_factory,
         result = response.json()
         selected = result.get("provider_identity") or {}
         if (result.get("operation_id") != run.run_id or result.get("attempt_id") != claim.work_id
-                or result.get("delegation_revision") != admission["delegation_version"]
+                or result.get("delegation_revision") != authority["delegation_version"]
                 or any(selected.get(field) != identity.get(field) or not identity.get(field)
                        for field in ("account_id", "role_arn", "region"))):
             raise AuthorityRevoked("broker returned another work or provider identity")
@@ -323,9 +328,16 @@ async def run_provider_session(run, claim, transport, sources, provider_factory,
     loop = asyncio.get_running_loop()
 
     async def verify_current():
-        if has_sources:
+        from l5_services.security_recovery import recovery_deadline
+        from l5_services.well_architected_recovery import recovery_deadline as wa_recovery_deadline
+
+        # Late reads use the sealed manifest; the broker checks current source
+        # rights without rereading source bytes whose capture lease has expired.
+        read_window = wa_recovery_deadline if service_id == "well_architected" else recovery_deadline
+        recovering = read_window(run, getattr(claim, "kind", None), datetime.now(UTC)) is not None
+        if has_sources and not recovering:
             await verify_source_receipts(run, claim, sources, service_id)
-        if service_id == "security" or not has_sources:
+        if service_id == "security" or not has_sources or recovering:
             await verify_broker()
 
     class NativeClient:
@@ -345,6 +357,13 @@ async def run_provider_session(run, claim, transport, sources, provider_factory,
                     verification.result(timeout=35 if service_id == "security" else 12)
                 except Exception as error:
                     verification.cancel()
+                    # An unavailable proof still forbids this provider call.
+                    # Only Continuum polls use the existing bounded read retry;
+                    # submission and other capabilities keep their disposition.
+                    if (service_id == "security" and run.input.get("capability") == "vulnerability_remediation"
+                            and getattr(claim, "kind", None) == "poll"
+                            and isinstance(error, (TimeoutError, ConnectionError, httpx.TransportError))):
+                        raise
                     raise AuthorityRevoked("current Product work unavailable") from error
                 if datetime.now(UTC) >= deadline:
                     raise AuthorityRevoked("broker session expired")
@@ -381,7 +400,7 @@ async def setup_provider_session(intent, claim, transport, sessions, provider_fa
             intent.tenant_id, intent.configuration_id, intent.request["configuration_revision"]))
         if version is None:
             raise AuthorityRevoked("setup configuration unavailable")
-        selected = version.settings.get("devops", {}) if service_id == "devops" else version.settings
+        selected = version.settings.get(service_id, {}) if service_id in {"devops", "transform"} else version.settings
         connection = selected.get("hosting_connection_ref" if service_id == "devops" else "connection_ref") or {}
     request = {"delegation_id": authority["delegation_id"],
                "delegation_revision": authority["delegation_revision"],
@@ -418,6 +437,13 @@ async def setup_provider_session(intent, claim, transport, sessions, provider_fa
         return result, verified, identity, deadline
 
     result, verified, identity, deadline = await verify()
+    # Transform adoption consumes independently retained qualification evidence
+    # from the broker; there is no public transform-custom SDK client. Never
+    # construct an ambient provider client just to consume that scoped evidence.
+    if client_name is None and allowed_clients is None:
+        if service_id != "transform":
+            raise AuthorityRevoked("evidence-only setup is not supported for this service")
+        return verified, identity, None
     try:
         provider = provider_factory(result, identity["region"])
     except (KeyError, TypeError, ValueError) as error:

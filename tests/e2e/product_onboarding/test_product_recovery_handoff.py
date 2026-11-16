@@ -8,7 +8,7 @@ import pytest
 from tests.e2e.cli_uplift import ports
 from tests.e2e.cli_uplift.statestore import StateStoreError
 from tests.e2e.product_onboarding import product_automatic_identity, product_execution, product_recovery_handoff
-from tests.e2e.product_onboarding.product_rollback_artifacts import BASELINE_SOURCE
+from tests.e2e.product_onboarding.product_rollback_artifacts import BASELINE_RUN, BASELINE_SOURCE
 
 pytest_plugins = ("tests.e2e.product_onboarding.test_product_hold_entrypoint",)
 
@@ -20,13 +20,13 @@ def handoff(hold):
         cli_manifest_sha256="f" * 64,
         pod_uids=["owned-pod"],
         product_profile_enabled=True,
-        product_onboarding_enabled=False,
+        product_onboarding_enabled=native["release_artifact"]["product_onboarding_enabled"],
         observed_at="first-observation",
     )
     product_execution.evaluate(cfg, inventory, "product-42-1", object(), store=store)
     baseline = {
         **native["release_artifact"],
-        "run_id": 39537019013,
+        "run_id": BASELINE_RUN,
         "source_revision": BASELINE_SOURCE,
         "image_digest": "sha256:" + "e" * 64,
     }
@@ -85,6 +85,7 @@ def test_signed_held_release_survives_fresh_runtime_observation(handoff):
     )
     assert result["baseline_source_revision"] == BASELINE_SOURCE
     assert result["candidate_image_digest"] != result["baseline_image_digest"]
+    assert result["product_onboarding_enabled"] == str(handoff[2]["release_artifact"]["product_onboarding_enabled"]).lower()
     assert result["account_id"] == handoff[2]["release_artifact"]["account_id"]
     report = next(value["report"] for key, value in handoff[7].values.items() if key.endswith("/recovery.json"))
     assert [entry["stage"] for entry in report["attempts"]] == ["created", "quiesce_started"]

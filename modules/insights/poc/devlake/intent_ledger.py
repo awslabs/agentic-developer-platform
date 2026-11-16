@@ -66,6 +66,7 @@ def connectors(config, image):
         "state_key": f"{environment}/modules/connectors/devlake/terraform.tfstate",
         "owned": {
             "iam_role": name,
+            "iam_role_policy": name + "/profile-discovery-pages",
             "kubernetes_namespace": namespace,
             "kubernetes_service_account": namespace + "/connector-api",
             "kubernetes_network_policy_deny": namespace + "/deny-all",
@@ -94,6 +95,8 @@ def validate(intents, account, region, artifacts):
                   "ca_configmap_name": intent.get("retained", {}).get("ca_configmap")}
         if key == "connectors" and intent.get("module") == "connectors":
             expected = connectors(config, intent.get("image"))
+            if "iam_role_policy" not in intent.get("owned", {}):
+                expected["owned"].pop("iam_role_policy")
         elif key == "collection:" + str(intent.get("cell_id")) and intent.get("module") == "collection":
             variables = {"aws_account_id": account, "aws_region": region,
                          "environment": intent.get("environment"), "cell_id": intent.get("cell_id"),

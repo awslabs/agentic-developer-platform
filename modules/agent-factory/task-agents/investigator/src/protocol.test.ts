@@ -383,6 +383,14 @@ describe('frame envelope discipline', () => {
     );
   });
 
+  for (const stage of ['implementation', 'validation', 'publication'] as const) {
+    test(`developer ${stage} activity survives the shared process contract`, () => {
+      const frame = { protocol_version: 1 as const, type: 'progress' as const, request_id: UUID,
+        task_id: TASK_ID, report_id: REPORT_ID, message: 'An admitted tool is running.', stage };
+      assert.deepEqual(JSON.parse(encodeChildFrame(frame)), frame);
+    });
+  }
+
   test('encoded frames are newline-delimited single lines', () => {
     // The host reads one JSON object per line incrementally. An embedded newline
     // would split one frame into two unparseable halves.

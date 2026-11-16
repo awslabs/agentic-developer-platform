@@ -9,6 +9,7 @@ import re
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.products.evaluation_onboarding_cleanup import CATALOG_CASES, FINANCIAL_CASES, GUIDANCE_CASES, HANDOFF_CASES, SOURCE_CASES
 from src.products.models import Product, ProductChange, ProductOnboardingSession, ProductOperation, ProductProjectBinding, Project
 from src.shared.models.base import new_uuid, utcnow
 from src.shared.models.organization import Organization, Team, User
@@ -43,7 +44,7 @@ def resume_configuration(configuration):
     )
 
 
-async def retire_run_product(db: AsyncSession, manifest: dict) -> dict:
+async def retire_run_product(db: AsyncSession, manifest: dict, *, validate_financial_expiry=False) -> dict:
     """Atomically hide one run-owned default scope; never purge history or shared assets."""
     require(isinstance(manifest, dict), "Protected Product fixture manifest missing")
     tenant_id, actor_id, run_id = (manifest.get(key) for key in ("tenant_id", "actor_id", "run_id"))
@@ -111,6 +112,16 @@ async def retire_run_product(db: AsyncSession, manifest: dict) -> dict:
     )
     require(create is not None and create.product_id and create.project_id, "Original scoped Product create receipt is missing")
     body = create.request
+    onboarding_case = next(
+        (
+            case
+            for case in (*FINANCIAL_CASES, *SOURCE_CASES, *GUIDANCE_CASES, *HANDOFF_CASES, *CATALOG_CASES)
+            if re.fullmatch(r"product-[1-9][0-9]{0,19}-[1-9][0-9]{0,5}", run_id)
+            and isinstance(body, dict)
+            and body.get("name") == f"eval-product-{run_id}-{case}"
+        ),
+        None,
+    )
     resume_fixture = (
         re.fullmatch(r"product-[1-9][0-9]{0,19}-[1-9][0-9]{0,5}", run_id) is not None
         and isinstance(body, dict)
@@ -122,7 +133,7 @@ async def retire_run_product(db: AsyncSession, manifest: dict) -> dict:
             for starting_point in ("idea", "existing_assets", "running_product")
             if re.fullmatch(r"product-[1-9][0-9]{0,19}-[1-9][0-9]{0,5}", run_id)
             and isinstance(body, dict)
-            and body.get("name") == f"eval-product-{run_id}-guidance_{starting_point}"
+            and body.get("name") in (f"eval-product-{run_id}-guidance_{starting_point}", f"eval-product-{run_id}-cli_{starting_point}")
         ),
         None,
     )
@@ -149,6 +160,7 @@ async def retire_run_product(db: AsyncSession, manifest: dict) -> dict:
             or resume_fixture
             or guidance_starting_point
             or workspace_fixture
+            or onboarding_case
             or (manifest.get("scope") is not None and body.get("name") == f"eval-product-{run_id}-scope")
         )
         and (
@@ -195,10 +207,18 @@ async def retire_run_product(db: AsyncSession, manifest: dict) -> dict:
         and project.name == body["name"],
         "Product fixture owner or default Project differs",
     )
+    if validate_financial_expiry:
+        require(onboarding_case == "financial_expired" and manifest.get("scope") is None, "Proposal retirement requires its owned expiry fixture")
     if manifest.get("scope") is not None:
         from src.products.evaluation_scope_cleanup import retire_scope_product
 
         return await retire_scope_product(db, manifest, create, product, project, actor_id, source_revision, require)
+    if onboarding_case:
+        from src.products.evaluation_onboarding_cleanup import retire_onboarding_product
+
+        return await retire_onboarding_product(
+            db, manifest, create, product, project, require, case=onboarding_case, validate_financial_expiry=validate_financial_expiry
+        )
     bindings = (
         await db.scalars(
             select(ProductProjectBinding)

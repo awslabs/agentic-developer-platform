@@ -1,7 +1,24 @@
 name: Webhook Code Deploy
 on:
   workflow_dispatch:
+    inputs:
+      target:
+        description: Committed webhook target to deploy
+        type: choice
+        options: [all, github, gitlab]
+        default: all
+      inspect:
+        description: Read protected configuration diagnostics without deploying code
+        type: boolean
+        default: false
   workflow_call:
+    inputs:
+      target:
+        type: string
+        default: all
+      inspect:
+        type: boolean
+        default: false
 permissions:
   contents: read
   id-token: write
@@ -55,11 +72,17 @@ jobs:
           region: us-east-1
       - name: Deploy exact admitted archives once
         shell: bash
+        env:
+          WEBHOOK_TARGET: ${{ inputs.target || 'all' }}
+          WEBHOOK_INSPECT: ${{ inputs.inspect && 'true' || 'false' }}
         run: |
+          args=()
+          if [ "$WEBHOOK_INSPECT" = true ]; then args+=(--inspect); fi
           python3 "$CLEAN_SOURCE/platform/automation-infra/deploy-webhook-code.py" \
             --manifest "$CLEAN_SOURCE/platform/automation-infra/webhook-code-manifest.json" \
             --artifacts "$CLEAN_SOURCE/modules/agent-factory/webhook-ingress/dist" \
-            --receipt "$RECEIPT"
+            --receipt "$RECEIPT" \
+            --target "$WEBHOOK_TARGET" "${args[@]}"
       - name: Preserve local intent and evidence
         if: always()
         uses: ./.github/actions/upload-ci-evidence-s3
@@ -72,6 +95,7 @@ jobs:
   verify-webhooks:
     name: Verify deployed webhook contracts and fleet
     needs: deploy-code
+    if: ${{ !inputs.inspect }}
     uses: ./.github/workflows/gitlab-integration-tests.yml
     permissions:
       contents: read

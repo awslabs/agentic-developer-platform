@@ -103,7 +103,7 @@ def prepare(config, snapshot, *, previous_plan=None, now=None):
     statements = []
     if stage == "setup":
         statements = [
-            {"Effect": "Allow", "Action": ["aidevops:CreateAgentSpace"], "Resource": prefix + "*", "Condition": {
+            {"Effect": "Allow", "Action": ["aidevops:CreateAgentSpace", "aidevops:TagResource"], "Resource": prefix + "*", "Condition": {
                 **deadline, "StringEquals": {**region, "aws:RequestTag/adp:scope": fingerprint},
                 "ForAllValues:StringEquals": {"aws:TagKeys": ["adp:scope"]}}},
             {"Effect": "Allow", "Action": ["aidevops:GetAgentSpace", "aidevops:ListGoals"], "Resource": prefix + "*", "Condition": {
@@ -140,7 +140,8 @@ def prepare(config, snapshot, *, previous_plan=None, now=None):
             {"Effect": "Allow", "Action": ["iam:GetRole", "iam:ListRolePolicies", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:SimulatePrincipalPolicy"],
              "Resource": fixture["resource_role_arn"], "Condition": deadline},
             {"Effect": "Allow", "Action": ["lambda:GetFunction"], "Resource": fixture["function_arn"], "Condition": regional},
-            {"Effect": "Allow", "Action": ["logs:FilterLogEvents"], "Resource": fixture["telemetry_arn"], "Condition": regional}]
+            {"Effect": "Allow", "Action": ["logs:FilterLogEvents"], "Resource": fixture["telemetry_arn"], "Condition": regional},
+            {"Effect": "Allow", "Action": ["aidevops:GetAssociation"], "Resource": space + "/association/*", "Condition": regional}]
     allowed = sorted({action for statement in statements for action in statement["Action"]})
     # Replacement, not an ineffective Allow beneath the original Deny. This
     # dedicated role has no other policies; unrelated services remain denied.

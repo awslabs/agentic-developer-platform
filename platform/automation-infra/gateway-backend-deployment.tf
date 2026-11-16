@@ -87,7 +87,7 @@ locals {
   gateway_observer_prefix       = "deployment-evidence/v1/"
   gateway_observer_distribution = "arn:aws:cloudfront::${local.gateway_backend_account}:distribution/${local.frontend_cloudfront_id}"
   gateway_observer_actions      = ["execute-api:Invoke", "s3:GetObject", "s3:GetObjectVersion", "s3:ListBucket", "cloudfront:GetDistribution"]
-  gateway_observer_resources    = [local.gateway_observer_api, local.gateway_observer_bucket, "${local.gateway_observer_bucket}/${local.gateway_observer_prefix}*", local.gateway_observer_distribution]
+  gateway_observer_resources    = [local.gateway_observer_api, local.gateway_observer_bucket, "${local.gateway_observer_bucket}/${local.gateway_observer_prefix}*", "${local.gateway_observer_bucket}/product-context/release/*", local.gateway_observer_distribution]
   gateway_backend_ssm_read = [
     "arn:aws:ssm:${var.aws_region}:${local.gateway_backend_account}:parameter/adp/${var.environment}/gateway/*",
     "arn:aws:ssm:${var.aws_region}:${local.gateway_backend_account}:parameter/adp/${var.environment}/agent-context/ingestion-queue-url",
@@ -111,7 +111,7 @@ locals {
     "internal-plane-alb-arn", "internal-plane-alb-dns", "internal-plane-alb-security-group-ids",
   ] : "arn:aws:ssm:${var.aws_region}:${local.gateway_backend_account}:parameter/adp/${var.environment}/gateway/${name}"]
   gateway_backend_cfn_objects = [for name in [
-    "aws_role_v1", "aws_role_v2", "aws_role_deploy_v1",
+    "aws_role_v1", "aws_role_v2", "aws_role_deploy_v1", "aws_role_product_v1",
   ] : "arn:aws:s3:::${local.frontend_bucket}/cfn-templates/${name}.yaml"]
   gateway_backend_queues = [for suffix in [
     "pricing-delivery-failure", "pricing-execution-failure", "pricing-alarm-inbox",
@@ -143,7 +143,9 @@ resource "aws_iam_policy" "gateway_backend_ceiling" {
     # DenyOtherAPIs provides the finite non-KMS action ceiling. Avoid repeating
     # its action list here so the managed boundary stays below IAM's 6144 bytes.
     # KMS is excluded here and still needs the conditioned grants below.
-    { Sid = "AllowDeclaredAPIs", Effect = "Allow", NotAction = "kms:*", Resource = "*" },
+    # Omit optional statement labels to leave room for retained L5 scope
+    # and Product Context receipts without changing any authorization semantics.
+    { Effect = "Allow", NotAction = "kms:*", Resource = "*" },
     { Sid = "DenyOtherAPIs", Effect = "Deny", NotAction = concat(local.gateway_backend_actions, local.gateway_capacity_actions, local.gateway_observer_actions, ["kms:Decrypt", "kms:DescribeKey"]), Resource = "*" },
     { Sid = "DenyOtherObservations", Effect = "Deny", Action = local.gateway_observer_actions, NotResource = concat(local.gateway_observer_resources, local.gateway_l5_release_objects) },
     { Sid       = "DenyOtherEvidencePrefixes", Effect = "Deny", Action = "s3:ListBucket", Resource = local.gateway_observer_bucket,
@@ -159,17 +161,17 @@ resource "aws_iam_policy" "gateway_backend_ceiling" {
     },
     # The AWS-managed Secrets Manager key is shared across the account. Limit
     # decrypt to this key, this service, and the three stable gateway secrets.
-    { Sid = "AllowGatewaySecretDecrypt", Effect = "Allow", Action = "kms:Decrypt", Resource = local.gateway_backend_kms_key, Condition = local.gateway_backend_kms_condition },
-    { Sid = "AllowGatewayParameterDecrypt", Effect = "Allow", Action = "kms:Decrypt", Resource = local.gateway_backend_parameter_key, Condition = local.gateway_backend_parameter_condition },
+    { Effect = "Allow", Action = "kms:Decrypt", Resource = local.gateway_backend_kms_key, Condition = local.gateway_backend_kms_condition },
+    { Effect = "Allow", Action = "kms:Decrypt", Resource = local.gateway_backend_parameter_key, Condition = local.gateway_backend_parameter_condition },
     { Sid = "AllowLambdaKeyDescription", Effect = "Allow", Action = "kms:DescribeKey", Resource = local.gateway_backend_lambda_key },
     { Sid = "DenyOtherSecrets", Effect = "Deny", Action = "secretsmanager:GetSecretValue", NotResource = local.gateway_backend_secret_arns },
     { Sid = "DenyOtherExecutables", Effect = "Deny", Action = ["lambda:UpdateFunctionCode", "lambda:InvokeFunction"], NotResource = local.gateway_backend_lambdas },
     # Both APIs evaluate against the same project, even when polling a build ID.
     # One equivalent statement leaves room for the opt-in L5 object scope.
     { Sid = "DenyOtherBuilds", Effect = "Deny", Action = ["codebuild:StartBuild", "codebuild:BatchGetBuilds"], NotResource = local.gateway_backend_project },
-    { Sid = "DenyOtherClusters", Effect = "Deny", Action = "eks:DescribeCluster", NotResource = local.gateway_backend_cluster },
+    { Effect = "Deny", Action = "eks:DescribeCluster", NotResource = local.gateway_backend_cluster },
     { Sid = "DenyOtherParameterWrites", Effect = "Deny", Action = "ssm:PutParameter", NotResource = local.gateway_backend_ssm_write },
-    { Sid = "DenyOtherSchedules", Effect = "Deny", Action = ["events:DisableRule", "events:EnableRule"], NotResource = local.gateway_backend_pricing_rule },
+    { Effect = "Deny", Action = ["events:DisableRule", "events:EnableRule"], NotResource = local.gateway_backend_pricing_rule },
     { Sid = "DenyOtherUploads", Effect = "Deny", Action = "s3:PutObject", NotResource = concat(
       ["arn:aws:s3:::adp-terraform-state-${local.gateway_backend_account}/codebuild/src/${var.name_prefix}-gateway-build/*"],
       ["arn:aws:s3:::adp-${var.environment}-deployment-evidence-${local.gateway_backend_account}/deployment-evidence/v1/*"],
@@ -214,6 +216,7 @@ resource "aws_iam_role_policy" "gateway_backend" {
     local.gateway_capacity_grant,
     { Effect = "Allow", Action = "execute-api:Invoke", Resource = local.gateway_observer_api },
     { Effect = "Allow", Action = ["s3:GetObject", "s3:GetObjectVersion"], Resource = "${local.gateway_observer_bucket}/${local.gateway_observer_prefix}*" },
+    { Effect = "Allow", Action = "s3:GetObject", Resource = "${local.gateway_observer_bucket}/product-context/release/*" },
     { Effect    = "Allow", Action = "s3:ListBucket", Resource = local.gateway_observer_bucket,
       Condition = { StringLike = { "s3:prefix" = "${local.gateway_observer_prefix}*" } },
     },

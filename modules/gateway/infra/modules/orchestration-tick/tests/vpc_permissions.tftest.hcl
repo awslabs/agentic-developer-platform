@@ -52,6 +52,34 @@ run "product_story_dispatch_defaults_off" {
   }
 }
 
+run "gitlab_flows_default_off" {
+  command = plan
+  assert {
+    condition     = aws_lambda_function.tick.environment[0].variables.ADP_GITLAB_FLOW_ENABLED == "false" && aws_lambda_function.tick.environment[0].variables.FEATURE_GITLAB_ENABLED == "false" && aws_lambda_function.tick.environment[0].variables.ADP_MODEL_ROOT_BINDINGS_PARAMETER == ""
+    error_message = "GitLab dispatch and its registry must be explicitly enabled."
+  }
+}
+
+run "gitlab_flows_require_registry" {
+  command = plan
+  variables {
+    gitlab_flow_enabled = true
+  }
+  expect_failures = [var.model_root_bindings_parameter]
+}
+
+run "gitlab_flows_use_registry_reference" {
+  command = plan
+  variables {
+    gitlab_flow_enabled           = true
+    model_root_bindings_parameter = "/adp/dev/gateway/model-root-bindings"
+  }
+  assert {
+    condition     = aws_lambda_function.tick.environment[0].variables.ADP_GITLAB_FLOW_ENABLED == "true" && aws_lambda_function.tick.environment[0].variables.FEATURE_GITLAB_ENABLED == "true" && aws_lambda_function.tick.environment[0].variables.ADP_MODEL_ROOT_BINDINGS_PARAMETER == var.model_root_bindings_parameter && !contains(keys(aws_lambda_function.tick.environment[0].variables), "ADP_MODEL_ROOT_BINDINGS")
+    error_message = "Lambda must receive only the registry reference, avoiding its 4KB environment limit."
+  }
+}
+
 run "product_story_dispatch_is_an_independent_explicit_rollout" {
   command = plan
   variables {

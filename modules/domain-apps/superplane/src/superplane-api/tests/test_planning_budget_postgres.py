@@ -3,6 +3,7 @@
 
 import json
 import uuid
+from datetime import timedelta
 from types import SimpleNamespace
 from decimal import Decimal
 
@@ -63,7 +64,7 @@ async def interrupted(lifecycle):
     return lifecycle, workspace, original, service
 
 
-async def read_budget(lifecycle, original):
+async def read_budget(lifecycle, original, *, require_fresh=True):
     return await approved_budget(
         lifecycle.connections.connect,
         lifecycle.connections.connect,
@@ -72,6 +73,7 @@ async def read_budget(lifecycle, original):
         workspace_id=original["workspace_id"],
         plan_digest=original["plan_digest"],
         parameters=decode_payload(original["request_payload"]).parameters,
+        require_fresh=require_fresh,
     )
 
 
@@ -374,25 +376,27 @@ async def consume_fixture_recovery(lifecycle, original, fresh):
 
 
 @pytest.mark.parametrize("completion", [False, True])
+@pytest.mark.parametrize("require_fresh", [False, True])
 async def test_expired_budget_needs_fresh_explicit_decision_and_consumed_receipt(
     interrupted,
     completion,
+    require_fresh,
 ):
     lifecycle, workspace, original, _ = interrupted
     recovery, fresh, before = await confirmed_recovery(
         interrupted, completion=completion
     )
     with pytest.raises(LifecycleRefused):
-        await read_budget(lifecycle, original)
+        await read_budget(lifecycle, original, require_fresh=require_fresh)
     with lifecycle.actor("approver", workspace.id):
         await recovery.decide(
             str(workspace.id), fresh["reauthorization_id"], "allowed-once"
         )
     # A decision alone cannot restore worker budget authority.
     with pytest.raises(LifecycleRefused):
-        await read_budget(lifecycle, original)
+        await read_budget(lifecycle, original, require_fresh=require_fresh)
     await consume_fixture_recovery(lifecycle, original, fresh)
-    approved = await read_budget(lifecycle, original)
+    approved = await read_budget(lifecycle, original, require_fresh=require_fresh)
     assert approved["daily_micros"] == 1_000_000_000
     assert (
         approved["planning_budget_confirmation"]["reauthorization_id"]
@@ -420,8 +424,9 @@ async def test_expired_budget_needs_fresh_explicit_decision_and_consumed_receipt
         "version",
     ],
 )
+@pytest.mark.parametrize("require_fresh", [False, True])
 async def test_consumed_confirmation_refuses_withdrawal_or_binding_drift(
-    interrupted, change
+    interrupted, change, require_fresh
 ):
     lifecycle, workspace, original, _ = interrupted
     recovery, fresh, before = await confirmed_recovery(interrupted)
@@ -456,7 +461,128 @@ async def test_consumed_confirmation_refuses_withdrawal_or_binding_drift(
         else:
             await db.execute("UPDATE harness_operations SET version=version-1")
     with pytest.raises(LifecycleRefused):
-        await read_budget(lifecycle, original)
+        await read_budget(lifecycle, original, require_fresh=require_fresh)
+
+
+@pytest.mark.parametrize("completion", [False, True])
+async def test_expired_consumed_confirmation_is_historical_lineage_only(
+    interrupted, completion, monkeypatch
+):
+    from workspace_provisioning import planning_budget
+
+    lifecycle, workspace, original, _ = interrupted
+    recovery, fresh, _ = await confirmed_recovery(interrupted, completion=completion)
+    with lifecycle.actor("approver", workspace.id):
+        await recovery.decide(
+            str(workspace.id), fresh["reauthorization_id"], "allowed-once"
+        )
+    await consume_fixture_recovery(lifecycle, original, fresh)
+    approved = await read_budget(lifecycle, original)
+    artifact = {
+        "source_operation_id": original["operation_id"],
+        "org_id": original["org_id"],
+        "workspace_id": original["workspace_id"],
+        "source_payload_digest": original["plan_digest"],
+        "parameters_json": canonical(
+            dict(decode_payload(original["request_payload"]).parameters)
+        ),
+        "artifact_metadata_json": canonical({"daily_budget_amendment": approved}),
+    }
+    async with lifecycle.connections.connect() as db:
+        confirmation = dict(
+            await db.fetchrow(
+                "SELECT * FROM operation_reauthorizations WHERE reauthorization_id=$1",
+                fresh["reauthorization_id"],
+            )
+        )
+        receipt = dict(await db.fetchrow("SELECT * FROM harness_provider_retries"))
+    assert (
+        confirmation["decided_at"]
+        <= receipt["recorded_at"]
+        < confirmation["expires_at"]
+    )
+
+    class Later:
+        @staticmethod
+        def now(tz):
+            return confirmation["expires_at"] + timedelta(seconds=1)
+
+    monkeypatch.setattr(planning_budget, "datetime", Later)
+    # The expired confirmation never becomes current execution authority.
+    with pytest.raises(LifecycleRefused, match="confirmation"):
+        await planning_budget.verify_budget_artifact(
+            artifact, lifecycle.connections.connect, lifecycle.connections.connect
+        )
+    await planning_budget.verify_budget_artifact(
+        artifact,
+        lifecycle.connections.connect,
+        lifecycle.connections.connect,
+        require_fresh=False,
+    )
+    assert await read_budget(lifecycle, original, require_fresh=False) == approved
+    changed = json.loads(artifact["artifact_metadata_json"])
+    changed["daily_budget_amendment"]["planning_budget_confirmation"][
+        "reauthorization_id"
+    ] = str(uuid.uuid4())
+    artifact["artifact_metadata_json"] = canonical(changed)
+    with pytest.raises(LifecycleRefused, match="unavailable or changed"):
+        await planning_budget.verify_budget_artifact(
+            artifact,
+            lifecycle.connections.connect,
+            lifecycle.connections.connect,
+            require_fresh=False,
+        )
+    async with lifecycle.connections.connect() as db:
+        assert (
+            dict(
+                await db.fetchrow(
+                    "SELECT * FROM operation_reauthorizations WHERE reauthorization_id=$1",
+                    fresh["reauthorization_id"],
+                )
+            )
+            == confirmation
+        )
+        assert (
+            dict(await db.fetchrow("SELECT * FROM harness_provider_retries")) == receipt
+        )
+
+
+@pytest.mark.parametrize("timing", ["before-decision", "at-expiry", "future-receipt"])
+async def test_historical_confirmation_requires_valid_consumption_time(
+    interrupted, timing, monkeypatch
+):
+    from workspace_provisioning import planning_budget
+
+    lifecycle, workspace, original, _ = interrupted
+    recovery, fresh, _ = await confirmed_recovery(interrupted)
+    with lifecycle.actor("approver", workspace.id):
+        await recovery.decide(
+            str(workspace.id), fresh["reauthorization_id"], "allowed-once"
+        )
+    await consume_fixture_recovery(lifecycle, original, fresh)
+    async with lifecycle.connections.connect() as db:
+        recorded = await db.fetchval("SELECT recorded_at FROM harness_provider_retries")
+        # Only disposable decision fixtures change; the consumed receipt remains
+        # immutable. These inconsistent clocks must never validate history.
+        decided = recorded + timedelta(seconds=1 if timing == "before-decision" else -2)
+        expires = recorded if timing == "at-expiry" else recorded + timedelta(hours=1)
+        await db.execute(
+            "UPDATE operation_reauthorizations SET created_at=$2,decided_at=$3,expires_at=$4 "
+            "WHERE reauthorization_id=$1",
+            fresh["reauthorization_id"],
+            recorded - timedelta(seconds=3),
+            decided,
+            expires,
+        )
+
+    class Observed:
+        @staticmethod
+        def now(tz):
+            return recorded + timedelta(seconds=-1 if timing == "future-receipt" else 2)
+
+    monkeypatch.setattr(planning_budget, "datetime", Observed)
+    with pytest.raises(LifecycleRefused, match="confirmation"):
+        await read_budget(lifecycle, original, require_fresh=False)
 
 
 async def test_confirmation_requires_current_admin_authority(interrupted, monkeypatch):

@@ -12,7 +12,9 @@ from uuid import uuid4
 import pytest
 
 from modules.tools.platform.scripts import operational_release as release
-from modules.tools.platform.scripts.native_test_session import AdmissionUnavailable, canonical
+from modules.tools.platform.scripts.native_test_session import (
+    AdmissionUnavailable, MAX_RESPONSE, canonical, request_json,
+)
 
 
 @pytest.fixture
@@ -92,6 +94,11 @@ class Wire:
                     value["result_status"] = "error"
             elif "/operations/" in request.full_url and self.fault == "foreign-operation":
                 value["execution_id"] = str(uuid4())
+        if self.fault in {"large-catalogue", "oversized-catalogue"} and (
+            request.full_url.endswith("/tools") or request.full_url.endswith("/tools?live=true")
+        ):
+            size = 440_000 if self.fault == "large-catalogue" else release.CATALOGUE_RESPONSE_BYTES
+            value.setdefault("tools", [{"name": release.TOOL}])[0]["description"] = "x" * size
         response = io.BytesIO(canonical(value))
         response.status = status
         return response
@@ -147,6 +154,43 @@ def test_success_uses_live_bound_ordinary_routes_and_retains_no_secrets(prepared
     assert sum(url.endswith("/tools?live=true") for url in wire.calls) == 2
     with pytest.raises(AdmissionUnavailable):
         release.run(outputs, targets, env, session_type=lambda *_: pytest.fail("no replay"))
+
+
+def test_ordinary_release_accepts_large_public_catalogue(prepared):
+    env, _, _, outputs, targets, wire, factory = setup(prepared, "large-catalogue")
+    result = release.run(outputs, targets, env, session_type=factory)
+    assert result["behavioral_status"] == "passed" and result["cleanup_status"] == "confirmed"
+    assert sum(url.endswith("/call") for url in wire.calls) == 1
+    assert sum("/close?" in url for url in wire.calls) == 1
+    assert (Path(env["ADP_TOOLS_SMOKE_EVIDENCE_DIR"]) / "operational-smoke.json").stat().st_size < 16384
+
+
+def test_oversized_catalogue_still_refuses_release_before_search(prepared):
+    env, _, _, outputs, targets, wire, factory = setup(prepared, "oversized-catalogue")
+    with pytest.raises(AdmissionUnavailable, match="publication refused"):
+        release.run(outputs, targets, env, session_type=factory)
+    assert not any(url.endswith("/call") for url in wire.calls)
+
+
+@pytest.mark.parametrize("method,path", [
+    ("GET", "/api/auth/me"), ("POST", "/api/agent/tools/call"),
+    ("GET", "/api/agent/tools/executions/example/operations/example?tool=websearch___search"),
+    ("POST", "/api/agent/tools/operations/recover"),
+    ("POST", "/api/agent/tools/executions/example/close?tool=websearch___search"),
+])
+def test_non_catalogue_responses_keep_original_bound(prepared, method, path):
+    _, config, token, *_ = prepared
+
+    class LargeResponse:
+        def open(self, *args, **kwargs):
+            response = io.BytesIO(canonical({"padding": "x" * MAX_RESPONSE}))
+            response.status = 200
+            return response
+
+    with pytest.raises(AdmissionUnavailable):
+        release.Session(config, token, opener=LargeResponse()).request(method, path)
+    with pytest.raises(AdmissionUnavailable):
+        request_json(LargeResponse(), config["gateway_origin"] + "/api/agent/tools", {})
 
 
 @pytest.mark.parametrize("fault", ["wrong-gateway", "wrong-owner", "search-unknown", "search-error", "cleanup", "foreign-operation"])

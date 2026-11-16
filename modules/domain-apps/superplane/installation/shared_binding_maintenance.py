@@ -52,6 +52,15 @@ PRESERVATION = {
         },
     }
 }
+# Terraform merges lifecycle arguments in override files and retains the
+# original preconditions. Recognize only this reviewed quota check; do not copy
+# it into the override (Terraform forbids overriding precondition blocks).
+BOUNDARY_QUOTA_LIFECYCLE = """  lifecycle {
+    precondition {
+      condition     = length(jsonencode(local.agent_authority_boundary_document)) <= 6144
+      error_message = "Worker permissions boundary exceeds IAM's 6144-character quota; preserve exact permissions when reducing optional metadata."
+    }
+  }"""
 
 
 def known(value):
@@ -213,7 +222,7 @@ def maintenance_override(before, worker_digest):
 
 
 def preservation_sources():
-    """Refuse if future source adds lifecycle guards the override would replace."""
+    """Preserve the reviewed quota check; refuse unreviewed lifecycle behavior."""
     result = {}
     for file, kind, name in (
         ("agent-authority-boundary.tf", "aws_iam_policy", "agent_authority_boundary"),
@@ -223,9 +232,12 @@ def preservation_sources():
         match = re.search(
             rf'^resource "{kind}" "{name}" \{{\n(.*?)^\}}', raw, re.M | re.S
         )
+        body = match[1] if match is not None else ""
+        if name == "agent_authority_boundary":
+            body = body.replace(BOUNDARY_QUOTA_LIFECYCLE, "", 1)
         require(
             match is not None
-            and not re.search(r"\b(lifecycle|provisioner|connection)\s*\{", match[1]),
+            and not re.search(r"\b(lifecycle|provisioner|connection)\s*\{", body),
             "Preserved dependency gained lifecycle behavior; review its maintenance contract",
         )
         result[file] = hashlib.sha256(raw.encode()).hexdigest()

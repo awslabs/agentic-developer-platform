@@ -53,14 +53,14 @@ def host(tmp_path):
         entry.size = len(content)
         archive.addfile(entry, io.BytesIO(content))
     archived = archive_stream.getvalue()
-    manifest = json.dumps({"format": 1, "crew_version": "0.8.0", "archive_sha256": hashlib.sha256(archived).hexdigest(),
+    manifest = json.dumps({"format": 1, "crew_version": "0.11.2", "archive_sha256": hashlib.sha256(archived).hexdigest(),
                            "files": {"memory.db": {"sha256": hashlib.sha256(content).hexdigest(), "size": len(content)}}}).encode()
     scope["manifest_sha256"] = hashlib.sha256(manifest).hexdigest()
     objects = {label: {"bucket": "example-bucket", "key": label, "version_id": "version-1",
                        "sha256": hashlib.sha256(data).hexdigest(), "size": len(data),
                        "url": f"https://example-bucket.s3.amazonaws.com/{label}?versionId=version-1"}
                for label, data in (("archive", archived), ("manifest", manifest))}
-    grant = {"id": "checkpoint", "crew_version": "0.8.0", "schema_version": 1,
+    grant = {"id": "checkpoint", "crew_version": "0.11.2", "schema_version": 1,
              "manifest_version": 7, "restore_token": "a" * 32, "objects": objects}
 
     class Responses:
@@ -253,6 +253,75 @@ def _resume_receipts(host, new_run="resumed-run"):
     return scope
 
 
+def _owner_shell_only(host):
+    """Re-pin the scope to a well-formed checkpoint whose only entry is owner-shell state.
+
+    This is the owner's real 2026-11-10 restore pin: one file, ``.codex/owner-shell/config.toml``,
+    which the image re-renders on every boot. The default fixture — a single small ``memory.db`` —
+    is the contrast case: small but real user state, and it must still restore.
+    """
+    root, home, scope, grant, _opener = host
+    content = b'model = "adp-unavailable"\n'
+    name = ".codex/owner-shell/config.toml"
+    stream = io.BytesIO()
+    with tarfile.open(fileobj=stream, mode="w") as archive:
+        entry = tarfile.TarInfo(name)
+        entry.size = len(content)
+        archive.addfile(entry, io.BytesIO(content))
+    archived = stream.getvalue()
+    manifest = json.dumps({"format": 1, "crew_version": "0.11.2", "archive_sha256": hashlib.sha256(archived).hexdigest(),
+                           "files": {name: {"sha256": hashlib.sha256(content).hexdigest(), "size": len(content)}}}).encode()
+    scope = {**scope, "manifest_sha256": hashlib.sha256(manifest).hexdigest()}
+    grant = {**grant, "objects": {label: {**grant["objects"][label], "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}
+                                  for label, data in (("archive", archived), ("manifest", manifest))}}
+    fetched = []
+
+    class Responses:
+        def open(self, request, timeout):
+            label = request.full_url.split("?", 1)[0].split("/")[-1]
+            fetched.append(label)
+            return _Content(archived if label == "archive" else manifest)
+
+    return root, home, scope, grant, Responses(), fetched
+
+
+class _Content:
+    def __init__(self, content):
+        self.content = content
+        self.headers = {"x-amz-version-id": "version-1"}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+    def read(self, length):
+        return self.content[:length]
+
+
+def test_an_owner_shell_only_pin_is_refused_by_name_and_the_empty_home_starts_fresh(host, capsys):
+    root, home, scope, grant, opener, fetched = _owner_shell_only(host)
+    commands = []
+    configured = []
+    RESTORE.restore_host(scope, grant, root=root, home=home, uid=os.getuid(), agent_uid=os.getuid(), agent_gid=os.getgid(),
+                         opener=opener, run=lambda command, *, check: commands.append(command), configure=configured.append,
+                         now=1_700_000_000)
+    # The archive is never fetched, let alone unpacked: the manifest's shape decides first.
+    assert fetched == ["manifest"]
+    assert [entry.name for entry in home.iterdir()] == [RESTORE.MARKER_DIRECTORY]
+    assert "CheckpointWithoutUserState" in capsys.readouterr().err
+    marker = RESTORE.read_marker(home, os.getuid())
+    assert marker["provisioned_from"] == {"checkpoint_id": None, "manifest_sha256": None,
+                                          "refused_checkpoint_id": "checkpoint",
+                                          "refusal": "CheckpointWithoutUserState"}
+    # Provisioning still completes (the home was empty anyway) and the receipts keep naming the
+    # pinned scope, which is what verify_crew_ready compares against.
+    assert configured == [home] and commands[0] == ["systemctl", "start", "adp-crew.service"]
+    assert json.loads((root / "crew-restore.json").read_text()) == {
+        "checkpoint_id": scope["checkpoint_id"], "manifest_sha256": scope["manifest_sha256"]}
+
+
 def test_restore_writes_a_root_only_marker_before_configuring(host):
     root, home, scope, grant, opener = host
     seen = []
@@ -265,7 +334,7 @@ def test_restore_writes_a_root_only_marker_before_configuring(host):
     marker = seen[0]
     assert marker["tenant_id"] == "tenant" and marker["box_id"] == "box" and marker["resume_count"] == 0
     assert marker["provisioned_from"] == {"checkpoint_id": "checkpoint", "manifest_sha256": scope["manifest_sha256"]}
-    assert marker["provisioned_at"] == 1_700_000_000 and marker["crew_version"] == "0.8.0"
+    assert marker["provisioned_at"] == 1_700_000_000 and marker["crew_version"] == "0.11.2"
     assert "example-run" not in json.dumps(marker)  # only a digest of the run id is kept
     directory = home / RESTORE.MARKER_DIRECTORY
     assert directory.stat().st_mode & 0o777 == 0o700 and (directory / "provision.json").stat().st_mode & 0o777 == 0o600
@@ -364,6 +433,30 @@ def test_occupied_home_of_unknown_provenance_is_refused_by_name(host, change, tm
                              opener=opener, run=lambda *_a, **_k: None)
     assert not (root / "crew-ready").exists()
     assert (home / "memory.db").exists()  # nothing of the occupant was touched
+
+
+def test_a_home_provisioned_by_a_supported_previous_release_resumes_and_is_remarked(host):
+    """Upgrade path (dev 2026-11-04): the retained home of a 0.8.0 box must resume under 0.11.2 and
+    carry the current version afterwards; an unsupported version stays unknown provenance."""
+    root, home, scope, grant, opener = host
+    RESTORE.restore_host(scope, grant, root=root, home=home, uid=os.getuid(), agent_uid=os.getuid(), agent_gid=os.getgid(),
+                         opener=opener, run=lambda *_a, **_k: None, now=1_700_000_000)
+    marker_file = home / RESTORE.MARKER_DIRECTORY / "provision.json"
+    marker = json.loads(marker_file.read_text())
+    marker["crew_version"] = RESTORE.SUPPORTED_PREVIOUS_CREW_VERSIONS[0]
+    marker_file.write_text(json.dumps(marker))
+    (home / "sessions").mkdir()
+    (home / "sessions" / "turn.jsonl").write_text("the owner's work")
+    resumed = _resume_receipts(host)
+    assert RESTORE.probe_home(resumed, root=root, home=home, uid=os.getuid()) == "resumable"
+    commands = []
+    remarked = RESTORE.resume_host(resumed, root=root, home=home, uid=os.getuid(), agent_uid=os.getuid(), agent_gid=os.getgid(),
+                                   run=lambda command, *, check: commands.append(command), configure=lambda _home: None,
+                                   now=1_700_009_000)
+    assert remarked["crew_version"] == RESTORE.CREW_VERSION and remarked["resume_count"] == 1
+    assert json.loads(marker_file.read_text())["crew_version"] == RESTORE.CREW_VERSION
+    assert (home / "sessions" / "turn.jsonl").read_text() == "the owner's work"
+    assert commands[0] == ["systemctl", "start", "adp-crew.service"]
 
 
 def test_resume_never_fetches_and_requires_fresh_receipts_for_its_run(host):

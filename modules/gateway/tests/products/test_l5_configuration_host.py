@@ -101,7 +101,7 @@ async def test_mounted_options_map_authorized_product_bindings(test_client, test
     db_session.add(credential)
     await db_session.commit()
 
-    async def connections(session, actor):
+    async def connections(session, actor, *, product_id=None):
         selected_credential = await session.get(UserCredential, credential.id)
         return [
             ({"connection_ref": {"kind": "github_installation", "id": "fixture-repository"}, "provider": "github"}, None),
@@ -204,7 +204,7 @@ async def test_project_verified_aws_reference_reaches_configuration_and_setup(db
     rights = {("selected-aws", "us-east-1")}
     backend.source_rights = AsyncMock(side_effect=lambda *_: rights.copy())
 
-    async def connections(*_):
+    async def connections(*_, product_id=None):
         return [({"provider": "aws", "connection_ref": {"kind": "credential", "id": "selected-aws"}}, credential)]
 
     monkeypatch.setattr(l5_integration, "authorized_connections", connections)
@@ -648,7 +648,7 @@ async def test_revoked_saved_source_hides_configuration(test_client, test_engine
     async def permitted(*args):
         return allowed
 
-    async def connections(*args):
+    async def connections(*args, product_id=None):
         return [({"connection_ref": {"kind": "credential", "id": "fixture-connection"}}, None)]
 
     monkeypatch.setattr(l5_integration, "permitted_source_refs", permitted)
@@ -706,7 +706,7 @@ async def test_transform_gateway_rejects_foreign_and_revoked_sources(test_client
     async def permitted(*args):
         return rights
 
-    async def connections(*args):
+    async def connections(*args, product_id=None):
         return [({"provider": "aws", "connection_ref": {"kind": "credential", "id": "example-connection"}, "record_ref": connection_ref}, None)]
 
     monkeypatch.setattr(l5_integration, "permitted_source_refs", permitted)
@@ -814,7 +814,7 @@ async def test_transform_selected_role_and_revoked_reference_deny_before_effect(
     backend = l5_integration.GatewayConfigurationBackend(db_session, l5_owner)
     backend.source_rights = AsyncMock(return_value={("example-connection", "example/repository"), ("example-connection", "example-connection")})
 
-    async def connections(*args):
+    async def connections(*args, product_id=None):
         return [({"provider": "aws", "connection_ref": {"id": "example-connection"}, "record_ref": connection}, None)]
 
     monkeypatch.setattr(l5_integration, "authorized_connections", connections)
@@ -2489,7 +2489,7 @@ async def test_devops_policy_rechecks_product_after_external_connection_read(
 
 
 @pytest.mark.asyncio
-async def test_devops_policy_changed_reference_denied_but_configuration_repair_remains_available(
+async def test_devops_policy_changed_reference_remains_readable_but_cannot_authorize_new_work(
     db_session,
     l5_owner,
     retained_devops_access_policy,
@@ -2504,14 +2504,20 @@ async def test_devops_policy_changed_reference_denied_but_configuration_repair_r
     receipt = await db_session.get(DevopsSpaceIntent, (l5_owner.org_id, operation_id))
     receipt.resource_observation = {**receipt.resource_observation, "association_id": "different-association"}
     await db_session.commit()
+    retained, saved = await backend.current(scope.product_id, scope.project_id, "devops")
+    assert retained.configuration_id == scope.config_id
+    assert saved.settings["devops"]["access_policy_ref"] == response["policy_ref"]
     with pytest.raises(HTTPException) as denied:
-        await backend.current(scope.product_id, scope.project_id, "devops")
+        await backend.authorize_settings(saved.settings, scope.project_id, "devops")
     assert denied.value.detail["code"] == "access_policy_changed"
     repaired, _ = await backend.current(scope.product_id, scope.project_id, "devops", repair_access_policy=True)
     assert repaired.configuration_id == scope.config_id
     # The repair path still enforces ordinary Product/source authorization.
     await db_session.delete(await db_session.get(UserCredential, scope.credential.id))
     await db_session.commit()
+    with pytest.raises(HTTPException) as read_revoked:
+        await backend.current(scope.product_id, scope.project_id, "devops")
+    assert read_revoked.value.status_code == 404
     with pytest.raises(HTTPException) as revoked:
         await backend.current(scope.product_id, scope.project_id, "devops", repair_access_policy=True)
     assert revoked.value.status_code == 404

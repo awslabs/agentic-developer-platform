@@ -36,7 +36,7 @@ export function securityReadinessAction(code: string) {
   if (code === 'readiness_expired') return 'This readiness check expired. Check Security readiness again before starting an assessment.';
   if (/work_queue|runtime/.test(code)) return 'Ask the platform administrator to restore the Security worker and its runtime configuration, then check readiness again.';
   if (/delegation|consent/.test(code)) return 'The Product owner must review and renew execution consent for this saved configuration and binding in Setup.';
-  if (/profile/.test(code)) return 'Refresh the Product profile in Setup and review its changes before checking readiness again.';
+  if (/profile/.test(code)) return 'Open Product profile and review its changes before checking readiness again.';
   if (/connection/.test(code)) return 'Verify the selected AWS connection and its current revision, then refresh assessment status.';
   if (/source/.test(code)) return 'Review the pinned source revisions and source registration in Setup, then check the existing binding.';
   if (/native|binding/.test(code)) return 'Inspect source registration and the selected threat model in Setup, then check the existing binding and refresh assessment status.';

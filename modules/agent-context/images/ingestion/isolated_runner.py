@@ -409,6 +409,8 @@ class IsolatedParserRunner:
         *,
         allowed_languages: list[str] | None = None,
         resource_limits: ResourceLimits | None = None,
+        asset_id: str | None = None,
+        attempt_id: str | None = None,
     ) -> IsolatedParseResult:
         """Execute the full isolated parse pipeline.
 
@@ -435,8 +437,8 @@ class IsolatedParserRunner:
 
         # Generate invocation identity
         invocation_id = str(uuid.uuid4())
-        attempt_id = str(uuid.uuid4())
-        asset_id = org_repo
+        attempt_id = attempt_id or str(uuid.uuid4())
+        asset_id = asset_id or org_repo
 
         # Resolve server authority BEFORE dependency preparation or parser launch.
         # Request fields are selectors only; ProductionAuthorizer denies until

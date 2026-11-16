@@ -60,6 +60,10 @@ def _assume_role(
     aws_region: str = "us-east-1",
     send_session_tags: bool = True,
     session_policy: str | None = None,
+    product_id: str | None = None,
+    project_id: str | None = None,
+    tenant_id: str | None = None,
+    run_id: str | None = None,
 ) -> AssumeRoleResult:
     """Execute STS AssumeRole with session tagging.
 
@@ -111,6 +115,14 @@ def _assume_role(
         {"Key": "adp:persona", "Value": agent_id},
     ]
 
+    if product_id:
+        if not tenant_id:
+            raise STSAssumeError("Product sessions require a tenant", code="invalid_scope")
+        tags.extend(
+            {"Key": f"adp:{key}", "Value": value}
+            for key, value in (("tenant_id", tenant_id), ("product_id", product_id), ("project_id", project_id), ("run_id", run_id))
+            if value
+        )
     kwargs: dict[str, Any] = {
         "RoleArn": role_arn,
         "RoleSessionName": session_name,

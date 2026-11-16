@@ -80,8 +80,9 @@ def module_file(name, path):
 
 
 def validate_config(config):
-    require(set(config) == {"run_id", "source_revision", "account_id", "expected_role_arn", "region",
-            "gitlab_url", "ca_file", "tenant_id", "group_id", "runner_id", "runner_tag", "ami_id", "targets_file"},
+    required = {"run_id", "source_revision", "account_id", "expected_role_arn", "region",
+                "gitlab_url", "ca_file", "tenant_id", "group_id", "runner_id", "runner_tag", "ami_id", "targets_file"}
+    require(required <= set(config) and set(config) - required in (set(), {"qualification_parent"}),
             "qualification_config_fields_wrong")
     require(str(uuid.UUID(config["run_id"])) == config["run_id"], "run_id_invalid")
     require(re.fullmatch(r"[0-9a-f]{40}", config["source_revision"]), "source_revision_invalid")
@@ -93,6 +94,10 @@ def validate_config(config):
             and type(config["runner_id"]) is int and config["runner_id"] > 0, "group_or_runner_invalid")
     require(config["runner_tag"] == f"adp-group-{config['group_id']}", "group_tag_invalid")
     require(isinstance(config["tenant_id"], str) and config["tenant_id"], "tenant_invalid")
+    if "qualification_parent" in config:
+        registrar = module_file("qualification_registrar", MODULE / "scripts/register-runner.py")
+        registrar.verify_qualification_parent(config["tenant_id"], config["group_id"], config["qualification_parent"])
+        require(config["qualification_parent"]["run_id"] == config["run_id"], "qualification_parent_run_wrong")
     url = urlsplit(config["gitlab_url"])
     require(url.scheme == "https" and url.hostname and url.port in (None, 443)
             and not url.username and not url.password and not url.query and not url.fragment
@@ -156,7 +161,8 @@ class Qualification:
 
     async def verify_group(self):
         registrar = module_file("qualification_registrar", MODULE / "scripts/register-runner.py")
-        await registrar.verify_tenant_group(self.admin, self.config["tenant_id"], self.config["group_id"])
+        await registrar.verify_tenant_group(self.admin, self.config["tenant_id"], self.config["group_id"],
+                                           qualification_parent=self.config.get("qualification_parent"))
         return await self.admin.request("GET", f"groups/{self.config['group_id']}")
 
     async def verify_project(self, project):
@@ -220,6 +226,10 @@ class Qualification:
         require(await self.admin.pages(f"projects/{project}/variables") == [], "project_variable_override_present")
         require(await self.admin.pages(f"groups/{self.config['group_id']}/variables") == [],
                 "group_variable_override_present")
+        if self.config.get("qualification_parent"):
+            parent_id = self.config["qualification_parent"]["group_id"]
+            require(await self.admin.pages(f"groups/{parent_id}/variables") == [],
+                    "parent_variable_override_present")
 
     async def matching_pipelines(self):
         project = self.journal.data["project_id"]
@@ -279,7 +289,7 @@ async def execute(args):
     discovered = session.client("ssm").get_parameter(Name="/adp/dev/gitlab/runner-url")["Parameter"]["Value"]
     require(discovered == config["gitlab_url"], "gitlab_discovery_mismatch")
     release = module_file("qualification_release", MODULE / "runners/scripts/release_lock.py")
-    lock = json.loads((MODULE / "runners/versions.lock.json").read_text())
+    lock = release.load_lock(args.release_lock_file, args.release_lock_sha256)
     host = release.check(lock, config["region"], config["ami_id"], lock["job_image"])
     require(host["owner_id"] == config["account_id"], "ami_owner_mismatch")
     # verify_ami uses the CLI; explicitly preserve the selected SDK identity.
@@ -287,7 +297,8 @@ async def execute(args):
         return subprocess.run(command, env={**os.environ, "AWS_PROFILE": args.aws_profile,
                                             "AWS_REGION": config["region"]}, **kwargs)
     release.verify_ami(host, config["region"], run=selected_run)
-    scope = hashlib.sha256(json.dumps({"config": config, "lock": lock}, sort_keys=True).encode()).hexdigest()
+    scope = hashlib.sha256(json.dumps({"config": config, "lock": lock,
+                                      "release_lock_sha256": args.release_lock_sha256}, sort_keys=True).encode()).hexdigest()
     journal = Journal(args.journal, scope)
     try:
         token = session.client("secretsmanager").get_secret_value(SecretId="adp/dev/gitlab-admin-token")["SecretString"]
@@ -305,6 +316,8 @@ def main():
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--journal", type=Path, required=True)
     parser.add_argument("--aws-profile", required=True)
+    parser.add_argument("--release-lock-file", type=Path, required=True)
+    parser.add_argument("--release-lock-sha256", required=True)
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--prepare", action="store_true")
     action.add_argument("--dispatch", action="store_true")

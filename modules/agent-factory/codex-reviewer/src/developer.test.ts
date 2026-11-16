@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { continuationPrompt, developerOutcomeSchema, developerPrompt, interpretDeveloperOutcome, parseDeveloperOutcome, resumeNote, runDeveloperTurns, validateTask,
+import { continuationPrompt, publicationPrompt, publicationTarget, publishedPullRequest, developerOutcomeSchema, developerPrompt, interpretDeveloperOutcome, parseDeveloperOutcome, resumeNote, runDeveloperTurns, validateTask,
   type DeveloperOutcome, type DeveloperTask } from "./developer.js";
 import { ModelExecutionBudget } from "./model-budget.js";
 import { readTaskBoardFile, writeTaskBoardFile, type Task } from "./task-board.js";
@@ -33,6 +33,23 @@ test("developer receives issue amendments, the task-board contract and must exec
   assert.match(prompt, /commits with the task id/);
 });
 
+test("GitLab repository default is a fallback; explicit caller target remains binding", () => {
+  for (const persona of ["developer", "architect"] as const) {
+    const gitlab: DeveloperTask = { ...task, provider: "gitlab", persona, defaultBranch: "main" };
+    const issue = { body: "Only target qualification/delivery; never target main." };
+    const prompt = developerPrompt(gitlab, issue, "agent/codex-issue-42-test", "");
+    assert.match(prompt, /target branch explicitly requested by the issue/);
+    assert.match(prompt, /or main when no target is requested/);
+    assert.match(prompt, /--target-branch TARGET_BRANCH/);
+    assert.doesNotMatch(prompt, /--target-branch main/);
+    assert.match(publicationPrompt(parseDeveloperOutcome(outcome({ outcome: "complete" })), undefined, publicationTarget(gitlab)),
+      /target branch explicitly requested by the issue/);
+    const bound = developerPrompt({ ...gitlab, baseBranch: "release/approved" }, issue, "agent/codex-issue-42-test", "");
+    assert.match(bound, /--target-branch release\/approved/);
+    assert.doesNotMatch(bound, /target branch explicitly requested by the issue/);
+  }
+});
+
 test("architect retains its role and publishes design artifacts using native workspace tools", () => {
   const prompt = developerPrompt({ ...task, persona: "architect" }, { title: "Complete deployment inventory", comments: [{ body: "Include optional modules" }] }, "agent/issue-42", "Architect rules");
   assert.match(prompt, /native Codex SDK architect/);
@@ -45,6 +62,44 @@ test("architect retains its role and publishes design artifacts using native wor
   assert.match(prompt, /Never merge the PR or force push/);
   assert.doesNotMatch(prompt, /Use your native shell and file tools to implement the issue/);
   assert.doesNotMatch(prompt, /task board/);
+});
+
+test("incomplete continuations and finishing turns preserve draft checkpoints", () => {
+  const pending = parseDeveloperOutcome(outcome({ outcome: "checkpoint", remainingWork: ["AC1-t1"],
+    tasks: [t("AC1-c1", "code", "done"), t("AC1-t1", "test", "open", ["AC1-c1"])] }));
+  const initial = developerPrompt(task, {}, "agent/issue-42", "");
+  assert.match(initial, /progress to the issue without requiring a PR/);
+  assert.doesNotMatch(initial, /Open the PR at the first checkpoint/);
+  assert.match(continuationPrompt(pending), /Keep any existing draft as a draft/);
+  assert.match(publicationPrompt(pending), /do not create a PR or mark it ready while tasks remain/);
+  assert.doesNotMatch(publicationPrompt(pending), /make sure a ready/);
+  assert.match(publicationPrompt(parseDeveloperOutcome(outcome({ outcome: "complete" }))), /make sure a ready \(non-draft\) pull request/);
+});
+
+test("published drafts satisfy checkpoints but never completed delivery", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "developer-publication-"));
+  const oldPath = process.env.PATH;
+  try {
+    await mkdir(join(directory, "bin"));
+    const gh = join(directory, "bin", "gh");
+    process.env.PATH = join(directory, "bin") + ":" + oldPath;
+    const setPullRequests = async (rows: unknown[]) => writeFile(gh,
+      `#!/bin/sh\ncat <<'FIXTURE'\n${JSON.stringify(rows)}\nFIXTURE\n`, { mode: 0o700 });
+    const pr = { url: "https://github.com/fixture/repo/pull/1", headRefOid: "head", changedFiles: 1, isDraft: true };
+    await setPullRequests([pr]);
+    assert.equal((await publishedPullRequest(directory, "fixture/repo", "agent/issue-42", "head", false))?.url, pr.url);
+    assert.equal(await publishedPullRequest(directory, "fixture/repo", "agent/issue-42", "head", true), undefined);
+    assert.equal(await publishedPullRequest(directory, "fixture/repo", "agent/issue-42", "stale", false), undefined);
+    await setPullRequests([]);
+    assert.equal(await publishedPullRequest(directory, "fixture/repo", "agent/issue-42", "head", false), undefined);
+    await setPullRequests([{ ...pr, isDraft: false }]);
+    assert.equal((await publishedPullRequest(directory, "fixture/repo", "agent/issue-42", "head", true))?.url, pr.url);
+    await setPullRequests([{ ...pr, isDraft: false, changedFiles: 0 }]);
+    assert.equal(await publishedPullRequest(directory, "fixture/repo", "agent/issue-42", "head", true), undefined);
+  } finally {
+    if (oldPath === undefined) delete process.env.PATH; else process.env.PATH = oldPath;
+    await rm(directory, { recursive: true, force: true });
+  }
 });
 
 test("developer outcome schema is strict; interpretation corrects dishonest outcomes instead of failing the run", () => {

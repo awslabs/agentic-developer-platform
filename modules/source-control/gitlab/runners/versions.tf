@@ -48,7 +48,8 @@ provider "helm" {
 }
 
 locals {
-  release_lock = jsondecode(file("${path.module}/versions.lock.json"))
+  release_lock_path = var.release_lock_file == "" ? "${path.module}/versions.lock.json" : var.release_lock_file
+  release_lock      = jsondecode(file(local.release_lock_path))
 }
 
 data "external" "release_ready" {
@@ -57,6 +58,8 @@ data "external" "release_ready" {
     region      = var.aws_region
     host_ami_id = var.host_ami_id
     job_image   = var.job_image_digest
+    lock_path   = var.release_lock_file == "" ? "" : abspath(var.release_lock_file)
+    lock_sha256 = var.release_lock_sha256
   }
 }
 

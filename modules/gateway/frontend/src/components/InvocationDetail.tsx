@@ -11,6 +11,7 @@
 import './run-workspace.css';
 import { useEffect, useState } from 'react';
 import { Modal } from '@/components/ui';
+import { useActivityScope } from '@/contexts/ActivityScopeContext';
 import { TranscriptContent } from '@/components/TranscriptViewer';
 import { formatDateTime, formatRelativeTime } from '@/utils/format';
 import { Link } from 'react-router-dom';
@@ -126,6 +127,7 @@ export function InvocationDetail({
   assistantHref,
   onRefreshItem,
 }: InvocationDetailProps) {
+  const activityScope = useActivityScope();
   const [showTranscript, setShowTranscript] = useState(false);
 
   useEffect(() => { setShowTranscript(false); }, [item?.invocation_id]);
@@ -489,7 +491,7 @@ export function InvocationDetail({
             {statusRow}{errorRow}{skipReasonRow}{stopReasonRow}{summaryRow}
             {durationRow}{costRow}{sourceRow}{runLogRow}{transcriptRow}
           </dl>
-          <ControlPanel invocationId={item.invocation_id} isOpen={isOpen} isTerminalRun={isTerminal} onCommandApplied={onRefreshItem} />
+          {!activityScope || item.viewer_is_run_owner ? <ControlPanel invocationId={item.invocation_id} isOpen={isOpen} isTerminalRun={isTerminal} onCommandApplied={onRefreshItem} /> : <p className="text-sm mt-4">Shared read access. The run owner can pause, resume or stop this run.</p>}
           <details open>
             <summary className="font-semibold mt-4 cursor-pointer">Debugging context</summary>
             <dl className="divide-y divide-gray-200 dark:divide-gray-700">{identifierRows}{lineageRow}{timingRows}{channelRow}{topicRow}</dl>

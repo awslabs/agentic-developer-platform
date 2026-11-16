@@ -29,6 +29,7 @@ def test_base_ami_installs_tmux_with_owner_config_and_login_notice():
     assert 'sudo bash /tmp/adp-prepare-shell.sh' in packer
     assert 'dnf install -y tmux' in shell and 'rpm -q tmux' in shell
     assert 'bubblewrap' in shell, 'Codex 0.164 warns on every start without bubblewrap'
+    assert 'bubblewrap jq' in shell and 'command -v curl' in shell, 'adp needs jq and the curl binary; AL2023 provides curl via curl-minimal, so the full package must not be forced'
     assert 'install -m 0600 -o ec2-user -g ec2-user' in shell
     assert 'default-command "env -u TMOUT /bin/bash -l"' in shell
     assert 'not instance stop/start or Replace' in shell
@@ -63,6 +64,47 @@ def test_owner_clients_share_run_bound_tools_without_secrets_in_home():
     assert tomllib.loads(config)['mcp_servers']['adp-tools'] == shim
     assert 'ADP_CREW_TOOLS_TOKEN' not in mcp + config
     assert 'export ADP_CREW_TOOLS_URL="$ANTHROPIC_BASE_URL" ADP_CREW_TOOLS_TOKEN="$ANTHROPIC_API_KEY" ADP_CREW_RUN_ID' in source
+
+
+def test_owner_profile_seeds_both_clients_without_a_human_session(tmp_path):
+    import shutil
+
+    profile = embedded_script((IMAGE / 'prepare_shell.sh').read_text(), 'adp-dev-box-tools.sh')
+    assert 'export PATH="/opt/adp/crew/current/host/adp:' in profile
+    assert 'if [ -x /opt/adp/crew/current/host/adp/adp ]; then' in profile
+    assert 'adp claude setup --skills-only' in profile
+    assert 'adp codex setup --skills-only' in profile
+
+    cli = Path(__file__).resolve().parents[3] / 'gateway/cli'
+    installed = tmp_path / 'cli'
+    installed.mkdir()
+    for name in ('adp', 'adp_skills.py'):
+        shutil.copy2(cli / name, installed / name)
+    skills = installed / 'skills'
+    (skills / 'example').mkdir(parents=True)
+    (skills / 'MANIFEST.json').write_text(json.dumps({
+        'schema_version': 1, 'version': 'fixture',
+        'skills': [{'name': 'example', 'clients': ['claude-code', 'codex'], 'invocation': 'Use example'}],
+    }))
+    (skills / 'example/SKILL.md').write_text('Fixture skill\n')
+    home = tmp_path / 'owner'
+    home.mkdir()
+    env = {**os.environ, 'HOME': str(home), 'ADP_CREW_TOOLS_URL': 'http://127.0.0.1:12345',
+           'ADP_CREW_TOOLS_TOKEN': 'a' * 64, 'ADP_CREW_RUN_ID': '11111111-2222-4333-8444-555555555555'}
+    for key in ('ADP_DEPLOYMENT', 'ADP_DEPLOYMENT_ID', 'ADP_TENANT', 'ADP_TENANT_ID'):
+        env.pop(key, None)
+    for client in ('claude', 'codex'):
+        result = subprocess.run(['bash', str(installed / 'adp'), client, 'setup', '--skills-only'],
+                                env=env, text=True, capture_output=True)
+        assert result.returncode == 0, result.stderr
+        folder = '.claude' if client == 'claude' else '.codex'
+        assert (home / folder / 'skills/example/SKILL.md').read_text() == 'Fixture skill\n'
+    assert not (home / '.bedrock-gateway/tokens.json').exists()
+    assert not (home / '.claude/settings.json').exists()
+    assert not (home / '.codex/config.toml').exists()
+    denied = subprocess.run(['bash', str(installed / 'adp'), 'claude', 'setup'], env=env, text=True, capture_output=True)
+    assert denied.returncode == 2
+    assert not (home / '.bedrock-gateway/tokens.json').exists()
 
 
 def test_owner_claude_uses_private_runtime_configuration_without_login(tmp_path):
@@ -104,6 +146,101 @@ def test_owner_claude_uses_private_runtime_configuration_without_login(tmp_path)
     config.unlink()
     assert 'private runtime configuration missing' in invoke().stderr
     assert not invoke().stdout
+
+
+def test_owner_profile_sets_up_gitlab_once_per_login_using_the_model_binding(tmp_path):
+    """GitLab CLI/HTTPS Git are configured automatically at login (#9913), with no second login."""
+    source = (IMAGE / 'prepare_shell.sh').read_text()
+    assert 'adp gitlab setup' in source
+    assert 'command -v glab >/dev/null 2>&1' in source
+    runtime = tmp_path / 'runtime'
+    runtime.mkdir(mode=0o700)
+    config = runtime / 'model.env'
+    config.write_text('ANTHROPIC_BASE_URL=http://127.0.0.1:12345\n'
+                      'ANTHROPIC_API_KEY=synthetic-boot-key\nANTHROPIC_MODEL=approved-model\nADP_CREW_RUN_ID=11111111-2222-4333-8444-555555555555\n')
+    config.chmod(0o600)
+    bin_dir = tmp_path / 'bin'
+    bin_dir.mkdir()
+    trace = tmp_path / 'adp-calls'
+    (bin_dir / 'id').write_text('#!/bin/sh\necho ec2-user\n')
+    (bin_dir / 'glab').write_text('#!/bin/sh\nexit 0\n')
+    (bin_dir / 'adp').write_text(
+        '#!/bin/sh\n'
+        'if [ "$1" = gitlab ] && [ "$2" = setup ]; then\n'
+        '  printf "%s|%s|%s\\n" "$ADP_CREW_TOOLS_URL" "$ADP_CREW_TOOLS_TOKEN" "$ADP_CREW_RUN_ID" >> "$TRACE_FILE"\n'
+        'fi\n'
+        'exit 0\n'
+    )
+    for name in ('id', 'glab', 'adp'):
+        (bin_dir / name).chmod(0o755)
+    # The install-time guard tests a fixed path, not PATH resolution; point it at the stub so the
+    # block runs here exactly as it would once a real bundle is installed under /opt/adp/crew.
+    profile = tmp_path / 'tools.sh'
+    profile.write_text(embedded_script(source, 'adp-dev-box-tools.sh')
+                       .replace('/run/adp-dev-box-shell', str(runtime))
+                       .replace('/opt/adp/crew/current/host/adp/adp', str(bin_dir / 'adp')))
+
+    def source_profile(**extra_env):
+        env = {**os.environ, 'PATH': f'{bin_dir}:/usr/bin:/bin', 'TRACE_FILE': str(trace), **extra_env}
+        return subprocess.run(['bash', '--noprofile', '--norc', '-c', '. "$1"; echo login-ok', '_', str(profile)],
+                              env=env, text=True, capture_output=True)
+
+    result = source_profile()
+    assert result.returncode == 0 and 'login-ok' in result.stdout
+    assert trace.read_text().strip() == 'http://127.0.0.1:12345|synthetic-boot-key|11111111-2222-4333-8444-555555555555'
+    # The borrowed model credential is confined to the subshell that ran `adp gitlab setup`;
+    # it must not leak into the rest of the interactive login shell.
+    assert 'ADP_CREW_TOOLS_TOKEN' not in result.stdout
+
+
+def test_owner_profile_refuses_gitlab_setup_quietly_when_the_model_binding_is_not_ready(tmp_path):
+    runtime = tmp_path / 'runtime'  # left empty: no model.env yet, as on a box still becoming ready
+    source = (IMAGE / 'prepare_shell.sh').read_text()
+    bin_dir = tmp_path / 'bin'
+    bin_dir.mkdir()
+    trace = tmp_path / 'adp-calls'
+    (bin_dir / 'id').write_text('#!/bin/sh\necho ec2-user\n')
+    (bin_dir / 'glab').write_text('#!/bin/sh\nexit 0\n')
+    (bin_dir / 'adp').write_text(f'#!/bin/sh\necho "$@" >> {trace}\nexit 0\n')
+    for name in ('id', 'glab', 'adp'):
+        (bin_dir / name).chmod(0o755)
+    profile = tmp_path / 'tools.sh'
+    profile.write_text(embedded_script(source, 'adp-dev-box-tools.sh')
+                       .replace('/run/adp-dev-box-shell', str(runtime))
+                       .replace('/opt/adp/crew/current/host/adp/adp', str(bin_dir / 'adp')))
+
+    result = subprocess.run(['bash', '--noprofile', '--norc', '-c', '. "$1"; echo login-ok', '_', str(profile)],
+                            env={**os.environ, 'PATH': f'{bin_dir}:{os.environ["PATH"]}'}, text=True, capture_output=True)
+    # Login still succeeds; the box never silently claims GitLab is ready.
+    assert result.returncode == 0 and 'login-ok' in result.stdout
+    assert 'private runtime configuration missing' in result.stderr
+    assert not trace.exists() or 'gitlab setup' not in trace.read_text()
+
+
+def test_owner_profile_skips_gitlab_setup_without_glab_installed(tmp_path):
+    runtime = tmp_path / 'runtime'
+    runtime.mkdir(mode=0o700)
+    config = runtime / 'model.env'
+    config.write_text('ANTHROPIC_BASE_URL=http://127.0.0.1:12345\n'
+                      'ANTHROPIC_API_KEY=synthetic-boot-key\nANTHROPIC_MODEL=approved-model\nADP_CREW_RUN_ID=11111111-2222-4333-8444-555555555555\n')
+    config.chmod(0o600)
+    source = (IMAGE / 'prepare_shell.sh').read_text()
+    bin_dir = tmp_path / 'bin'
+    bin_dir.mkdir()
+    trace = tmp_path / 'adp-calls'
+    (bin_dir / 'id').write_text('#!/bin/sh\necho ec2-user\n')
+    (bin_dir / 'adp').write_text(f'#!/bin/sh\necho "$@" >> {trace}\nexit 0\n')  # no glab stub: not installed
+    for name in ('id', 'adp'):
+        (bin_dir / name).chmod(0o755)
+    profile = tmp_path / 'tools.sh'
+    profile.write_text(embedded_script(source, 'adp-dev-box-tools.sh')
+                       .replace('/run/adp-dev-box-shell', str(runtime))
+                       .replace('/opt/adp/crew/current/host/adp/adp', str(bin_dir / 'adp')))
+
+    result = subprocess.run(['bash', '--noprofile', '--norc', '-c', '. "$1"; echo login-ok', '_', str(profile)],
+                            env={**os.environ, 'PATH': f'{bin_dir}:/usr/bin:/bin'}, text=True, capture_output=True)
+    assert result.returncode == 0 and 'login-ok' in result.stdout
+    assert not trace.exists() or 'gitlab setup' not in trace.read_text()
 
 
 def test_owner_codex_uses_nonsecret_profile_and_runtime_adapter(tmp_path):

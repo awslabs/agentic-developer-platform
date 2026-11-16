@@ -1,5 +1,8 @@
 """Consume setup envelopes without trusting queue data as provider authority."""
 
+import asyncio
+import logging
+
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
@@ -10,6 +13,9 @@ from sqlalchemy import or_, select, update
 from l5_services.api.bindings import BindingStore
 from l5_services.models.setup import BindingOperation, SetupIntent, SetupWork
 from l5_services.workers.execution import AuthorityRevoked
+
+
+SETUP_LEASE_SECONDS = 300
 
 
 @dataclass(frozen=True)
@@ -34,7 +40,7 @@ async def block_claim(session, claim, reason, now):
     await session.commit()
 
 
-async def execute_setup_work(sessions, envelope, authorize, *, now=None, clock=None, knowledge_execute=None):
+async def execute_setup_work(sessions, envelope, authorize, *, now=None, clock=None, knowledge_execute=None, transform_qualification_execute=None):
     now = now or datetime.now(UTC)
     clock = clock or (lambda: now)
     if (not isinstance(envelope, dict) or set(envelope) != {"schema_version", "work_id", "generation"}
@@ -57,17 +63,46 @@ async def execute_setup_work(sessions, envelope, authorize, *, now=None, clock=N
             SetupWork.completed_at.is_(None), SetupWork.blocked_at.is_(None),
             SetupWork.due_at <= now,
             or_(SetupWork.lease_until.is_(None), SetupWork.lease_until <= now),
-        ).values(lease_owner=owner, lease_until=now + timedelta(minutes=5),
+        ).values(lease_owner=owner, lease_until=now + timedelta(seconds=SETUP_LEASE_SECONDS),
                  fence=SetupWork.fence + 1),
             execution_options={"synchronize_session": False})
         await session.commit()
         if claimed.rowcount != 1:
             return False
         claim = SetupClaim(work.tenant_id, work.operation_id, work.work_id, work.generation,
-                           owner, work.fence + 1, now + timedelta(minutes=5))
+                           owner, work.fence + 1, now + timedelta(seconds=SETUP_LEASE_SECONDS))
         intent = await session.get(SetupIntent, (work.tenant_id, work.operation_id))
         store = BindingStore(session, intent.tenant_id, intent.product_id, intent.project_id, intent.service_id)
         await store.operation(intent.operation_id)
+        if intent.service_id == "transform" and intent.request.get("action") == "qualify_transform":
+            await session.commit()
+            if transform_qualification_execute is None:
+                await block_claim(session, claim, "transform_candidate_worker_unavailable", clock())
+                return False
+            try:
+                from l5_services.adapters.transform.qualification_candidate import remaining_candidate_seconds
+
+                # The candidate polls within this invocation. Cancel at its
+                # original absolute deadline, with settlement time still inside
+                # the unchanged lease, instead of letting Lambda kill the task.
+                async with asyncio.timeout(remaining_candidate_seconds(intent.request, claim.lease_until, clock())):
+                    await transform_qualification_execute(intent, claim)
+            except Exception:
+                await session.rollback()
+                logging.getLogger(__name__).exception("Transform candidate failed; retained original setup %s", claim.operation_id)
+                # This action is one original native case. A failed callback may
+                # have submitted; retain the intent and never enqueue replacement.
+                operation = await session.get(BindingOperation, (claim.tenant_id, claim.operation_id),
+                    with_for_update=True, populate_existing=True)
+                current_work = await session.get(SetupWork, (claim.tenant_id, claim.work_id), populate_existing=True)
+                if (current_work.lease_owner == claim.owner and current_work.fence == claim.fence
+                        and current_work.completed_at is None and current_work.blocked_at is None):
+                    operation.state = "outcome_unknown" if operation.attempts else "blocked"
+                    operation.gaps = ["transform_candidate_requires_reconciliation"]
+                    operation.revision += 1
+                await block_claim(session, claim, "transform_candidate_requires_reconciliation", clock())
+                return False
+            return True
         if intent.service_id == "devops" and intent.request.get("action") == "sync_knowledge":
             if knowledge_execute is not None:
                 # The installed callback owns separate source/native authority;
@@ -139,7 +174,7 @@ async def execute_setup_work(sessions, envelope, authorize, *, now=None, clock=N
                 or work.lease_until.replace(tzinfo=work.lease_until.tzinfo or UTC) <= current):
             return False
         if intent.request["action"] == "create":
-            await store.finish_create(intent.operation_id, verified, provider)
+            await store.finish_create(intent.operation_id, verified, provider, claim=claim, clock=clock)
         elif intent.request["action"] == "link":
             try:
                 result = await store.finish_link(intent.operation_id, verified, provider)

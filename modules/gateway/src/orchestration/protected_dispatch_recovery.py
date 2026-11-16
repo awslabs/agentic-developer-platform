@@ -285,6 +285,8 @@ async def recover_one(session, *, node, dispatch, envelope, config, store):
                 .where(
                     OrchestrationWorkClaim.id == execution.claim_id,
                     OrchestrationWorkClaim.org_id == node.org_id,
+                    OrchestrationWorkClaim.provider == source.get("provider", "github"),
+                    OrchestrationWorkClaim.provider_instance == source.get("instance", "https://github.com"),
                     OrchestrationWorkClaim.provider_repository_id == source.get("provider_repository_id"),
                     OrchestrationWorkClaim.issue_number == source.get("issue"),
                     OrchestrationWorkClaim.owner_kind == "engine_flow",

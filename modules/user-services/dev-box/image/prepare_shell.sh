@@ -4,8 +4,13 @@ set -euo pipefail
 # git from the AL2023 repository (the build instance reaches those, not cli.github.com: the
 # GitHub CLI ships in the Crew bundle as host/gh-cli/gh behind the host/gh wrapper, #8555).
 # bubblewrap: Codex 0.164 warns on every start without it and falls back to a bundled copy.
-dnf install -y tmux git bubblewrap
-rpm -q tmux git bubblewrap >/dev/null
+# Amazon Linux 2023 ships curl-minimal, which provides /usr/bin/curl and
+# conflicts with the full curl package; installing "curl" fails the image build.
+# The adp CLI only needs the binary, so install the rest and verify curl exists.
+dnf install -y tmux git bubblewrap jq
+rpm -q tmux git bubblewrap jq >/dev/null
+command -v curl >/dev/null || dnf install -y --allowerasing curl
+command -v curl >/dev/null
 
 # git on the box authenticates to github.com as the owner through the bundle's credential helper
 # (#8555): system-wide so Kiro Crew, Claude Code, Codex and the owner shell all use it, no token
@@ -95,7 +100,7 @@ cat > /etc/profile.d/adp-dev-box-tools.sh <<'PROFILE'
 if [ "$(id -un)" = ec2-user ]; then
   export AWS_CONFIG_FILE=/run/adp-crew-aws/config AWS_EC2_METADATA_DISABLED=true
   export AWS_SHARED_CREDENTIALS_FILE=/dev/null
-  export PATH="/opt/adp/crew/current/host:/opt/adp/crew/current/clients/node_modules/.bin:/opt/adp/crew/current/venv/bin:$PATH"
+  export PATH="/opt/adp/crew/current/host/adp:/opt/adp/crew/current/host:/opt/adp/crew/current/clients/node_modules/.bin:/opt/adp/crew/current/venv/bin:$PATH"
   adp_dev_box_model() {
     local directory=/run/adp-dev-box-shell
     local settings="$directory/model.env"
@@ -121,6 +126,21 @@ if [ "$(id -un)" = ec2-user ]; then
     export ANTHROPIC_DEFAULT_OPUS_MODEL ANTHROPIC_DEFAULT_SONNET_MODEL ANTHROPIC_DEFAULT_HAIKU_MODEL
     export ADP_CREW_TOOLS_URL="$ANTHROPIC_BASE_URL" ADP_CREW_TOOLS_TOKEN="$ANTHROPIC_API_KEY" ADP_CREW_RUN_ID
   }
+  if [ -x /opt/adp/crew/current/host/adp/adp ]; then
+    adp claude setup --skills-only
+    adp codex setup --skills-only
+    # GitLab CLI and HTTPS Git as the owner, with no separate sign-in or token entry (#9913): the
+    # same owner-session binding adp_dev_box_model validates above drives the already-tested
+    # `adp gitlab setup` (adp_gitlab_auth.py) once per login, the same way a laptop CLI sign-in
+    # triggers it. Runs in a subshell so the model credential it borrows never lingers in the
+    # login shell. Readiness is never claimed silently: `adp gitlab setup`'s own identity check
+    # (it compares the GitLab identity to the ADP identity) and revoke-on-failure (never leaves a
+    # dangling refresh grant) are unchanged, and a refusal prints that command's own reason to
+    # this login's stderr rather than a login failure.
+    if command -v glab >/dev/null 2>&1; then
+      ( adp_dev_box_model >/dev/null && adp gitlab setup ) || true
+    fi
+  fi
   claude() {
     adp_dev_box_model || return
     export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 DISABLE_TELEMETRY=1

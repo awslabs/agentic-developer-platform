@@ -39,5 +39,5 @@ export const policy: AccessPolicyReadback = { policy_ref: reference('policy', 'v
   document: { binding_id: 'binding', binding_generation: 2, binding_revision: 4, scope: configuration.scope, hosting_connection_ref: reference(),
     operation_id: 'verified-policy', native_space_id: 'native-space', configuration_revision: 3,
     resource_observation: { checked_at: '2030-01-01T00:00:00Z', expires_at: '2030-01-01T00:15:00Z', resource_selection: selection } } };
-export const limits = { classification: 'internal', maxCost: '1.25', deadline: 300, polls: 10, budgetPolicy: reference('policy', 'organization-budget') };
+export const limits = { classification: 'internal', maxCost: '1.25', deadline: 300, polls: 10 };
 export const storageKey = 'adp:devops-activation:["tenant","product","project","config","owner"]';

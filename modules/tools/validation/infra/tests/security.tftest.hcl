@@ -143,3 +143,31 @@ run "reject_public_only_cluster" {
   }
   expect_failures = [aws_lambda_function.service]
 }
+
+run "canonical_gateway_owns_only_route_resources" {
+  command = plan
+  variables {
+    enabled                  = true
+    isolation_qualified      = true
+    manage_api_route         = false
+    tools_parent_resource_id = ""
+  }
+  assert {
+    condition     = length(aws_api_gateway_resource.service) == 0 && length(aws_api_gateway_method.service) == 0 && length(aws_api_gateway_integration.service) == 0
+    error_message = "External route ownership must create no competing API resource, method or integration."
+  }
+  assert {
+    condition     = length(aws_lambda_function.service) == 1 && length(aws_lambda_permission.api) == 1 && length(aws_iam_role_policy.worker) == 1 && aws_lambda_permission.api[0].source_arn == "arn:aws:execute-api:us-east-1:123456789012:fixture/test/POST/tools/validation"
+    error_message = "The dedicated runtime and narrowly scoped invoke grants stay with the service owner."
+  }
+}
+
+run "standalone_requires_parent" {
+  command = plan
+  variables {
+    enabled                  = true
+    isolation_qualified      = true
+    tools_parent_resource_id = ""
+  }
+  expect_failures = [aws_lambda_function.service]
+}

@@ -10,6 +10,7 @@ export const taskRuntimeToolSchema = z.strictObject({
     parameters: z.record(z.string(), z.unknown()), strict: z.literal(false) }),
 });
 const harnessSchema = z.strictObject({
+  model_input_transport: z.strictObject({ version: z.literal(1), max_request_bytes: z.literal(1048576), chunk_bytes: z.literal(32768) }).optional(),
   traceparent: z.string().regex(/^00-(?!0{32}-)[a-f0-9]{32}-(?!0{16}-)[a-f0-9]{16}-0[01]$/).optional(),
   tools: z.array(taskRuntimeToolSchema).min(1).max(64).optional(),
   snapshot: z.strictObject({ definition: z.string().max(65536), digest, instructions: z.string().max(262144), skillSources: z.string().max(2097152) }),
@@ -49,7 +50,7 @@ export function taskHarness(start: {
   }).parse(start.repository);
   if (repository && (new Set(repository.capabilities).size !== repository.capabilities.length
     || repository.capabilities.some(capability => !tools.some(tool => tool.capability === capability)))) throw new Error("Task repository capability mismatch");
-  return { snapshot, policy, tools, repository };
+  return { snapshot, policy, tools, repository, modelInputTransport: parsed.model_input_transport };
 }
 
 interface Citation { ref: string; source: string; artifact_id?: string }

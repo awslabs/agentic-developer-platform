@@ -1,5 +1,92 @@
 # Superplane authoritative design
 
+A new workspace can receive its own lifecycle policy through the maintained
+[paused installation extension](installation/WORKSPACE-POLICY-EXTENSION.md). The
+owner reviews one added workspace policy, a new immutable ConfigMap and exactly
+three runtime reference changes. Native locking, source/binding and retained-state
+checks surround each effect; actual serving pods must read the new policy before
+completion. Existing policies, images, admission and worker pause remain unchanged.
+
+Dedicated bootstrap reports substages through its existing generation-fenced
+journal row, in a separate observation column introduced by migration 059.
+Timestamps, elapsed time and completed access-item counts are observations
+only; they never authorize an effect or alter cleanup ownership. The API selects
+the current reservation before reading an attempt, keeps previous attempts visibly
+separate, and never combines their completion markers. Final readiness requires
+registration, a successful operation and a fresh healthy controller heartbeat.
+Missing telemetry remains unavailable; it cannot stop required teardown.
+
+Each complete grant inventory selects its Kubernetes reader from a fresh,
+paginated registrar policy list, then revalidates the exact list and transport
+when all reads have joined. Every grant identity, policy and actor check remains;
+no routing result survives the finite inventory. Scoped SDK SubjectAccessReviews
+avoid command startup; independent controller permission reads use at most four
+workers under the original fence. See [bootstrap progress](docs/bootstrap-progress.md).
+
+Original worker audit qualification reads the complete protected history through
+the current qualification time in disjoint one-day windows, with at most four
+concurrent paginated reads. Inclusive millisecond boundaries have no gaps or
+overlap. The existing namespace/filter, retention, source-age and diagnostic
+checks remain; the event ceiling applies across all windows. Every started read
+joins on failure, and an AWS refusal cannot become partial proof or be hidden by
+cancellation. This owner-side optimization grants no authority and caches no proof
+for a later operation.
+
+Retained reader cleanup follows up to four immutable predecessor receipts within
+the original attempt ceiling. Each settlement and journal must still match its
+recorded bytes. A separately qualified stopped source may have re-observed only
+a nonempty subset of the original five components. Its journal keeps those exact
+partial markers; the oldest complete roster is sealed as `inherited_components`.
+Service-held cleanup independently reads all five original UID/document/creation
+identities before and after revocation, and never invents completed inventory,
+management observation or a system workload baseline. Native unknown closure,
+source/expiry proof and a fresh original-human decision remain separate gates.
+See [closed bootstrap cleanup](docs/closed-bootstrap-cleanup.md).
+
+Closed cleanup verifies each exact Kubernetes roster as a finite read-only batch
+with fresh source, owner, operation, enrollment and expiry checks around all I/O.
+Results exceeding thirty seconds refuse. Both native absence/retained-identity
+passes remain independent, and every deletion retains its ordinary fences and
+immutable preconditions. Batch readers cannot write, expand the sealed roster or
+provide proof for later effects. Runtime deployment and fresh permit gates remain.
+
+An expired bootstrap can be observed while paid dispatch and KEDA remain paused.
+The original requester selects its exact version and fence; Gateway checks both
+under the normal dispatch lock. One installation-owned, ten-minute observer Job
+uses fresh native recovery authority and refuses execution messages before run
+credential issuance. Shared recovery owns observation, accounting and closure;
+native source/cleanup/human-decision gates still govern any paid successor.
+See [paused bootstrap observation](docs/paused-bootstrap-observation.md).
+
+Dedicated bootstrap installation permission checks run as one finite read batch
+under the original registration fence, with complete fresh grant inventories
+before and after it. Up to four independent permission reads overlap; every
+started read joins before the fence is released, including on refusal. Each
+actor transport still checks its current operation and pinned cluster transport.
+The batch grants no access and retains no proof for a later mutation. Component
+mutations continue to validate their full current grant inventory independently.
+
+Dedicated EKS reader verification recognizes the exact managed-EKS diagnostic
+`webhook authorizer does not support user rule resolution` only after a live
+SelfSubjectReview proves the expected native ServiceAccount, its UID, and exactly
+the standard ServiceAccount groups. The target must be a TLS-verified EKS
+endpoint in the region of its native cluster ARN. EKS access policies authorize
+IAM principals; they do not add permissions to a native Kubernetes ServiceAccount
+([AWS access-entry contract](https://docs.aws.amazon.com/eks/latest/userguide/access-entries.html)).
+The complete RBAC rule listing still passes the existing strict reader allowlist.
+Unknown/multiple resolution errors, unsafe rules, IAM identities and other
+providers remain refused. The issuer checks every namespace before projection;
+the manager independently verifies the authenticated reader. Shared membership
+rules and the existing paused rollout/admission gates remain unchanged.
+
+An installed dedicated reader can receive an independently qualified image through
+`installation.dedicated_reader_runtime`. This image-only saved-plan maintenance
+uses the native installation lock while dispatch and workers are paused. It
+preserves API/worker images, credentials, IAM, registration and admission gates;
+success requires the owned reader pods to serve the exact image and become ready.
+The reader seeds its Kubernetes authentication entry before its first request,
+then rereads the projected management token for each authenticated request.
+
 An interrupted original initial Terraform plan with no saved proposal has a distinct
 `interrupted-planning` recovery scope. Qualified read-only source, original pod and
 protected audit, retained cache, unchanged storage and empty versioned backend must
@@ -20,6 +107,15 @@ required. Existing organization-backed policy hashes are unchanged.
 
 ## Recovery after an unknown bootstrap settlement
 
+An independently qualified original management bootstrap may also retain its
+five installed reader components through `bootstrap-management-components-revoked-v1`.
+This distinct proof requires complete failed-path revocation of its 25 grants,
+the original namespace/component ownership, and the durable pre-admission source
+barrier. It preserves the same unknown/retain closure and original-human fresh
+review below. A new grant generation revalidates and reuses the exact objects;
+it never rewrites the old journal or presents installed components as no effects.
+See [the component boundary](docs/bootstrap-start-recovery.md#completed-management-components-before-admission).
+
 A stopped original dedicated bootstrap can be explicitly reauthorized through the
 `settled-bootstrap-v1` boundary after native acquisition cleanup. The new review
 binds the exact unknown operation version, closed recovery claim, original intent,
@@ -37,6 +133,11 @@ no prior retry receipts; failed, cancelled, cleanup-required, foreign or changed
 sources are refused. It uses the existing bootstrap receipt scope with a distinct
 review and proof boundary, and requires a reviewed runtime amendment up to three
 hours. The review clock includes dispatch and setup.
+
+An original three-hour admission uses a distinct settled-only runtime
+reauthorization term to obtain a fresh three-hour window. Its new human decision
+binds the retained closure; it preserves the original envelope and attempt limit.
+The ordinary bootstrap extension contract remains strictly increasing.
 
 Harness schema 17 and domain migration `056_recovery_settlement_claims` preserve
 recovery settlements per claim. A later recovery writes a separate immutable receipt;

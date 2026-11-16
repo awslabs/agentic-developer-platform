@@ -97,7 +97,8 @@ async def read_document_bytes(binding, connection, *, client=None):
             ):
                 raise ValueError("The selected document is not a bounded file")
             content = base64.b64decode(file["content"].replace("\n", ""), validate=True)
-            digest = hashlib.sha1(b"blob " + str(len(content)).encode() + b"\0" + content).hexdigest()
+            # Match Git's object ID; retained document identities use SHA-256.
+            digest = hashlib.sha1(b"blob " + str(len(content)).encode() + b"\0" + content, usedforsecurity=False).hexdigest()
             if len(content) != file["size"] or digest != file["sha"]:
                 raise ValueError("The document content differs from its source revision")
             return content, digest

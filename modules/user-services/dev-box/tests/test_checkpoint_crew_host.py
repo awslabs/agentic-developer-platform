@@ -13,6 +13,7 @@ import importlib.util
 import io
 import json
 import os
+import pathlib
 import sqlite3
 import sys
 from pathlib import Path
@@ -144,11 +145,11 @@ def test_periodic_capture_uploads_the_allowlisted_home_and_records_the_verified_
     assert result["quiesced"] is False and units == []
     manifest = json.loads(world.uploads["manifest"])
     assert set(manifest["files"]) == {"lessons.jsonl", "memory.db", "workspace/memory/preferences.md"}
-    assert manifest["quiesced"] is False and manifest["crew_version"] == "0.8.0"
+    assert manifest["quiesced"] is False and manifest["crew_version"] == "0.11.2"
     assert "config.json" in manifest["excluded"] and ".adp-host" in manifest["excluded"] and ".kiro/agents" in manifest["excluded"]
     assert hashlib.sha256(world.uploads["archive"]).hexdigest() == manifest["archive_sha256"] == world.begin_body["archive_sha256"]
     assert world.begin_body["manifest_sha256"] == hashlib.sha256(world.uploads["manifest"]).hexdigest()
-    assert world.begin_body["idempotency_key"].startswith("host:3:") and world.begin_body["crew_version"] == "0.8.0"
+    assert world.begin_body["idempotency_key"].startswith("host:3:") and world.begin_body["crew_version"] == "0.11.2"
     methods = [(method, url.split("?")[0].rsplit("/", 2)[-2:]) for method, url, _h, _d in world.calls]
     assert [m for m, _ in methods] == ["PUT", "GET", "GET", "POST", "PUT", "PUT", "POST"]
     state = json.loads((home / ".adp-host" / "checkpoint.json").read_text())
@@ -361,3 +362,40 @@ def test_receipts_directory_still_requires_root_even_when_the_home_is_agent_owne
         HELPER.run_checkpoint("periodic", home=home, root=root, uid=os.getuid() + 7, opener=World(),
                               run=lambda command, **kwargs: None, agent_uid=os.getuid() + 5000)
 
+def test_archive_bound_fits_a_real_developer_home():
+    """The bound must exceed a measured owner home, or it silently destroys backups.
+
+    Measured on the owner box 2026-11-13 with the vendored-release exclusion live: the
+    Crew home alone is 465.9 MiB across 17,266 files, ~478 MiB as a tar, and the owner
+    home is added on top. At 512 MiB every capture was refused for five days (33
+    consecutive failures) while reporting success to the stop path. The remaining bulk
+    is genuine owner state -- git object stores hold unpushed commits and stashes -- so
+    it cannot be excluded away. Guard the floor rather than the exact value.
+    """
+    assert HELPER.MAX_ARCHIVE_BYTES >= 1024 * 1024 * 1024
+
+
+def test_manifest_bound_fits_a_real_developer_home_file_count():
+    """The manifest grows with the FILE COUNT, and this bound was the one refusing (#9983).
+
+    Measured on the owner box 2026-11-14 through the module's own capture(): 17,091 files
+    produced a 2,956,582-byte manifest against a 479 MiB archive. So at 1 MiB this refused
+    every capture while the archive sat well inside its 2 GiB, which is why raising only the
+    archive bound (#9869, #9949) did not bring backups back. Guard the floor, not the value.
+    """
+    assert HELPER.MAX_MANIFEST_BYTES >= 8 * 1024 * 1024
+
+
+def test_each_size_bound_names_itself_so_a_refusal_can_be_attributed():
+    """One shared message cost days: the record could not say which limit was hit (#9983)."""
+    source = pathlib.Path(HELPER.__file__).read_text()
+    archive_branch = "len(archive) > MAX_ARCHIVE_BYTES"
+    manifest_branch = "len(manifest_bytes) > MAX_MANIFEST_BYTES"
+    # Two separate branches, not one `or`, so each can carry its own reason.
+    assert source.count(f"if {archive_branch}:") == 1
+    assert source.count(f"if {manifest_branch}:") == 1
+    assert f"{archive_branch} or" not in source
+    archive_at = source.index(f"if {archive_branch}:")
+    manifest_at = source.index(f"if {manifest_branch}:")
+    assert "archive exceeds" in source[archive_at:manifest_at]
+    assert "file index exceeds" in source[manifest_at:manifest_at + 600]

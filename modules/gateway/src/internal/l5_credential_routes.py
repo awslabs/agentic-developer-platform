@@ -16,6 +16,7 @@ from l5_services.adapters.finops.binding import binding_readback
 from l5_services.api.bindings import BindingStore, _digest, _intent_hash, view_binding
 from l5_services.api.configuration import view as view_configuration
 from l5_services.configuration_readiness import assess_readiness
+from l5_services.devops.recovery import recovery_deadline as devops_recovery_deadline
 from l5_services.models.attempt import WorkerAttempt
 from l5_services.models.binding import Binding
 from l5_services.models.configuration import Configuration, ConfigurationVersion
@@ -23,7 +24,10 @@ from l5_services.models.event import EventReceipt
 from l5_services.models.run import Run
 from l5_services.models.setup import BindingOperation, SetupIntent, SetupWork
 from l5_services.models.work import Work
+from l5_services.security_recovery import recovery_deadline as security_recovery_deadline
 from l5_services.security_registration import current_model, current_registration, observed_registration
+from l5_services.well_architected_recovery import matches_original_attempt
+from l5_services.well_architected_recovery import recovery_deadline as wa_recovery_deadline
 from l5_services.work_store import TRANSFORM_SUBMIT_OPERATION
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import or_, select, update
@@ -120,7 +124,14 @@ def _security_space_arn(identity: dict, reference: dict) -> str:
 
 
 def _security_setup_policy(
-    account_id: str, region: str, expires_at: datetime, intent: SetupIntent, operation: BindingOperation, reference: dict | None, owned: bool
+    account_id: str,
+    region: str,
+    expires_at: datetime,
+    intent: SetupIntent,
+    operation: BindingOperation,
+    reference: dict | None,
+    owned: bool,
+    registration: dict | None = None,
 ) -> str:
     condition = {"DateLessThan": {"aws:CurrentTime": expires_at.isoformat()}}
     statements = []
@@ -147,10 +158,38 @@ def _security_setup_policy(
         scoped_condition = condition
         actions = ["securityagent:BatchGetAgentSpaces"]
         if owned and operation.action in {"check", "update", "resume"}:
-            actions.extend(["securityagent:CreateThreatModel", "securityagent:ListThreatModels", "securityagent:BatchGetThreatModels"])
+            actions.extend(
+                [
+                    "securityagent:AddArtifact",
+                    "securityagent:CreateThreatModel",
+                    "securityagent:ListThreatModels",
+                    "securityagent:BatchGetThreatModels",
+                ]
+            )
         if owned and operation.action == "cleanup":
             actions.append("securityagent:DeleteAgentSpace")
     statements.append({"Effect": "Allow", "Action": actions, "Resource": resource, "Condition": scoped_condition})
+    if owned and operation.action in {"check", "update", "resume"}:
+        if registration is not None:
+            if (
+                observed_registration({"iamRoles": [registration.get("service_role")], "s3Buckets": [registration.get("bucket")]}, account_id)
+                != registration
+            ):
+                raise HTTPException(409, detail={"code": "stale_delegation_or_attempt"})
+            source_role = registration["service_role"]
+        else:
+            # Same deterministic identity as infra/security-sources; no wildcard
+            # PassRole when native registration has not yet been persisted.
+            scope = [intent.tenant_id, intent.product_id, intent.project_id, intent.configuration_id]
+            source_role = f"arn:aws:iam::{account_id}:role/adp/security/ADP-Security-{_digest(scope)[:16]}"
+        statements.append(
+            {
+                "Effect": "Allow",
+                "Action": ["iam:PassRole"],
+                "Resource": source_role,
+                "Condition": {**condition, "StringEquals": {"iam:PassedToService": "securityagent.amazonaws.com"}},
+            }
+        )
     if operation.action == "create" and reference is None:
         # CreateAgentSpace's tag-on-create authorization also checks TagResource.
         # The provider ID is not known yet; constrain the tag to this setup intent.
@@ -218,9 +257,34 @@ def _security_session_policy(binding: Binding, registration: dict, expires_at: d
     return json.dumps(policy, separators=(",", ":"))
 
 
-def _threat_model_session_policy(binding: Binding, expires_at: datetime) -> str:
+def _security_observation_policy(binding: Binding, capability: str, expires_at: datetime) -> str:
+    actions = (
+        ["BatchGetCodeReviewJobs", "ListCodeReviewJobTasks", "ListFindings", "BatchGetFindings"]
+        if capability == "code_review"
+        else ["BatchGetThreatModelJobs", "ListThreatModelJobTasks", "BatchGetThreatModelJobTasks", "ListThreats", "BatchGetThreats"]
+    )
+    return json.dumps(
+        {
+            "Version": "2012-10-17",
+            "Statement": [
+                {
+                    "Effect": "Allow",
+                    "Action": [f"securityagent:{action}" for action in actions],
+                    "Resource": _security_space_arn(binding.provider_identity, binding.native_resource_ref),
+                    "Condition": {"DateLessThan": {"aws:CurrentTime": expires_at.isoformat()}},
+                }
+            ],
+        },
+        separators=(",", ":"),
+    )
+
+
+def _threat_model_session_policy(binding: Binding, registration: dict, expires_at: datetime) -> str:
     identity = binding.provider_identity or {}
     resource = _security_space_arn(identity, binding.native_resource_ref)
+    # Reuse the validated exact-role restriction; document updates require a
+    # serviceRole even when the persistent model already records that role.
+    pass_role = json.loads(_security_session_policy(binding, registration, expires_at))["Statement"][-1]
     return json.dumps(
         {
             "Version": "2012-10-17",
@@ -243,14 +307,15 @@ def _threat_model_session_policy(binding: Binding, expires_at: datetime) -> str:
                     ],
                     "Resource": resource,
                     "Condition": {"DateLessThan": {"aws:CurrentTime": expires_at.isoformat()}},
-                }
+                },
+                pass_role,
             ],
         },
         separators=(",", ":"),
     )
 
 
-def _wa_session_policy(binding: Binding, run: Run, expires_at: datetime) -> str:
+def _wa_session_policy(binding: Binding, run: Run, expires_at: datetime, *, read_only=False) -> str:
     reference = binding.native_resource_ref if isinstance(binding.native_resource_ref, dict) else {}
     identity = binding.provider_identity if isinstance(binding.provider_identity, dict) else {}
     connection = binding.connection_ref if isinstance(binding.connection_ref, dict) else {}
@@ -286,7 +351,7 @@ def _wa_session_policy(binding: Binding, run: Run, expires_at: datetime) -> str:
                     "Action": [
                         "wellarchitected:GetAgentProfile",
                         "wellarchitected:ListAgentContexts",
-                        "wellarchitected:StartAgentRecommendationGeneration",
+                        *([] if read_only else ["wellarchitected:StartAgentRecommendationGeneration"]),
                         "wellarchitected:ListAgentRecommendationGenerations",
                         "wellarchitected:GetAgentRecommendationGeneration",
                         "wellarchitected:ListAgentRecommendations",
@@ -392,7 +457,7 @@ async def verify_l5_setup_work(db: AsyncSession, grant: CredentialServiceDelegat
     setup_only = is_devops_setup_scope(grant)
     resource_only = is_devops_resource_scope(grant)
     capabilities = {
-        "security": {"code_review", "threat_model"},
+        "security": {"code_review", "threat_model", "vulnerability_remediation"},
         "devops": {"investigation", "release_readiness", "prevention"},
         "finops": {"cost_inquiry"},
         "well_architected": {"architecture_review"},
@@ -403,7 +468,8 @@ async def verify_l5_setup_work(db: AsyncSession, grant: CredentialServiceDelegat
         or service_id not in {"security", "devops", "finops", "well_architected", "transform"}
         or intent.service_id != service_id
         or grant.revision != body.delegation_revision
-        or (service_id in {"finops", "transform"} and intent.request.get("action") != "link")
+        or (service_id == "finops" and intent.request.get("action") != "link")
+        or (service_id == "transform" and intent.request.get("action") not in {"link", "check", "update", "resume", "suspend", "unlink"})
         or (intent.authorization.get("binding_generation", intent.binding_generation) if intent.service_id == "devops" else intent.binding_generation)
         != grant.binding_generation
         or operation is None
@@ -585,7 +651,21 @@ async def verify_l5_setup_work(db: AsyncSession, grant: CredentialServiceDelegat
             and (not owned or intent.owned_resource_receipt != binding.creation_receipt)
         ):
             raise denied
-        policy = _security_setup_policy(account_id, region, expires_at, intent, operation, reference, bool(owned))
+        registration = (
+            next((item.get("registration") for item in (binding.readiness or []) if item.get("kind") == "code_review_source_registration"), None)
+            if binding
+            else None
+        )
+        policy = _security_setup_policy(account_id, region, expires_at, intent, operation, reference, bool(owned), registration)
+        if "vulnerability_remediation" in version.settings.get("capabilities", []):
+            from src.l5_continuum_policy import integration_policy
+
+            selected = version.settings.get("continuum")
+            if selected is None:
+                raise denied
+            document = json.loads(policy)
+            document["Statement"].append(integration_policy(selected, {"account_id": account_id, "region": region}, expires_at))
+            policy = json.dumps(document, separators=(",", ":"))
     verified = {
         "configuration_id": config.configuration_id,
         "configuration_revision": revision,
@@ -643,10 +723,15 @@ async def verify_l5_setup_work(db: AsyncSession, grant: CredentialServiceDelegat
                 raise denied from None
             policy = cleanup_policy(binding.native_resource_ref, account_id, region, expires_at)
         else:
-            policy = setup_policy(version.settings, account_id, expires_at)
+            policy = setup_policy(version.settings, intent, verified, expires_at)
             verified["well_architected_settings"] = version.settings
     elif service_id == "transform":
-        policy = transform_setup_policy(version.settings, intent, {"account_id": account_id, "region": region, "role_arn": role_arn}, expires_at)
+        from src.l5_backend_transform import qualified_binding_readback
+
+        provider_identity = {"account_id": account_id, "region": region, "role_arn": role_arn}
+        policy = transform_setup_policy(version.settings, intent, provider_identity, expires_at, binding)
+        if operation.action in {"link", "check", "update", "resume"}:
+            verified["transform_binding_readback"] = await qualified_binding_readback(version.settings, intent.scope, provider_identity)
     return L5WorkPermit(
         grant.tenant_id,
         grant.product_id,
@@ -664,6 +749,10 @@ async def verify_l5_setup_work(db: AsyncSession, grant: CredentialServiceDelegat
 
 
 async def verify_l5_work(db: AsyncSession, grant: CredentialServiceDelegation, body: CredentialSessionRequest) -> L5WorkPermit:
+    from l5_services.devops.recovery import readback_authority
+
+    from src.auth.l5_devops_report_scope import is_report_recovery
+
     await db.refresh(grant)
     now = utcnow()
     denied = HTTPException(409, detail={"code": "stale_delegation_or_attempt"})
@@ -694,15 +783,31 @@ async def verify_l5_work(db: AsyncSession, grant: CredentialServiceDelegation, b
     ):
         raise denied
     run = await db.get(Run, (grant.tenant_id, work.run_id), populate_existing=True)
+    recovery_until = (
+        (
+            devops_recovery_deadline
+            if run.service_id == "devops"
+            else wa_recovery_deadline
+            if run.service_id == "well_architected"
+            else security_recovery_deadline
+        )(run, work.kind, now)
+        if run is not None
+        else None
+    )
+    authority = (
+        readback_authority(run, work.kind, now) if run is not None and run.service_id == "devops" else run.admission if run is not None else {}
+    )
     if (
         run is None
         or not isinstance(run.admission, dict)
         or (run.product_id, run.project_id, run.service_id, run.binding_generation)
         != (grant.product_id, grant.project_id, service_for_worker(grant.service_id), grant.binding_generation)
-        or run.state in {"cancelled", "expired", "blocked", "failed", "succeeded"}
-        or _aware(run.deadline_at) <= now
-        or run.admission.get("delegation_id") != grant.id
-        or run.admission.get("delegation_version") != grant.revision
+        or (run.state in {"cancelled", "expired", "blocked", "failed", "succeeded"} and recovery_until is None)
+        or (_aware(run.deadline_at) <= now and recovery_until is None)
+        or (recovery_until is not None and body.connection_ref.record_type != "credential")
+        or authority.get("delegation_id") != grant.id
+        or authority.get("delegation_version") != grant.revision
+        or (is_report_recovery(grant) and recovery_until is None)
         or run.admission.get("binding_generation") != grant.binding_generation
         or run.admission.get("actor_id") != grant.created_by
         or not isinstance(run.admission.get("scope"), dict)
@@ -779,7 +884,19 @@ async def verify_l5_work(db: AsyncSession, grant: CredentialServiceDelegation, b
         or run.input.get("capability") not in (grant.capabilities or [])
     ):
         raise denied
-    if version.state != "ready" or version.gaps:
+    if run.service_id == "transform":
+        # Saved Transform readiness cannot establish executor qualification.
+        # The admitted run retains that proof for its finite deadline; validate
+        # its exact executor, definition and provider before either source reads
+        # or a provider session, under the current consent/binding checks above.
+        if version.state not in {"ready", "needs_input"} or set(version.gaps) - {
+            "test_policy_ref_missing",
+            "executor_binding_ref_missing",
+            "executor_unqualified",
+        }:
+            raise denied
+        transform_run_policy(version.settings, binding, run, min(_aware(grant.expires_at), _aware(run.deadline_at), _aware(work.lease_until)))
+    elif version.state != "ready" or version.gaps:
         try:
             readiness, gaps, _ = assess_readiness(
                 version.settings, config.configuration_id, [view_binding(binding)], delegation_active=True, service_id=run.service_id
@@ -789,6 +906,21 @@ async def verify_l5_work(db: AsyncSession, grant: CredentialServiceDelegation, b
         if readiness != "ready" or gaps:
             raise denied
     selected = body.connection_ref.model_dump()
+    if run.service_id == "well_architected" and recovery_until is not None:
+        from src.products.source_routes import source_ref_authorized
+
+        # The source capture lease can expire after Start. Recovery uses its sealed
+        # manifest, but every original source must still be authorized now.
+        sources = run.input.get("sources")
+        visible = await service_visible_bindings(db, grant)
+        if (
+            not isinstance(sources, list)
+            or not sources
+            or sources != version.settings.get("source_refs")
+            or [snapshot.get("source_ref") for snapshot in run.admission.get("source_snapshots", [])] != sources
+            or any(not any(source_ref_authorized(grant, item, source) for item in visible) for source in sources)
+        ):
+            raise denied
     if run.service_id == "transform":
         from src.auth.l5_transform_branch_scope import occurrence_source
 
@@ -806,19 +938,49 @@ async def verify_l5_work(db: AsyncSession, grant: CredentialServiceDelegation, b
         ):
             raise denied
     if run.service_id == "security":
-        registration = current_registration(binding)
-        model = current_model(binding) if run.input.get("capability") == "threat_model" else None
+        from src.auth import l5_continuum_scope as continuum
+
+        if not continuum.matches_run(grant, run):
+            raise denied
+        # Freshness gates admission. Continuations retain those verified pins
+        # for the run's finite deadline, while the checks above still require
+        # current consent, configuration, binding generation and a live lease.
+        try:
+            admitted_at = datetime.fromisoformat(run.admission["admitted_at"].replace("Z", "+00:00"))
+        except (KeyError, TypeError, ValueError, AttributeError):
+            raise denied from None
+        if admitted_at.tzinfo is None or admitted_at > now:
+            raise denied
+        registration = current_registration(binding, now=admitted_at)
+        model = current_model(binding, now=admitted_at) if run.input.get("capability") == "threat_model" else None
         if (
             registration is None
             or run.admission.get("native_space_ref") != binding.native_resource_ref
             or run.admission.get("provider_identity") != binding.provider_identity
-            or run.input.get("capability") == "code_review"
+            or run.input.get("capability") in {"code_review", "vulnerability_remediation"}
             and run.admission.get("source_registration") != registration
             or run.input.get("capability") == "threat_model"
             and (model is None or run.admission.get("native_model_ref") != model)
-            or run.input.get("capability") not in {"code_review", "threat_model"}
+            or run.input.get("capability") not in {"code_review", "threat_model", "vulnerability_remediation"}
         ):
             raise denied
+        if run.input.get("capability") == "vulnerability_remediation":
+            from l5_services.security_registration import current_continuum
+
+            if run.admission.get("continuum") != current_continuum(binding, version.settings, now=admitted_at):
+                raise denied
+        if recovery_until is not None:
+            from src.products.source_routes import source_ref_authorized
+
+            sources = run.input.get("sources")
+            snapshots = run.admission.get("source_snapshots") or []
+            visible = await service_visible_bindings(db, grant)
+            if (
+                not sources
+                or [snapshot.get("source_ref") for snapshot in snapshots] != sources
+                or any(not any(source_ref_authorized(grant, candidate, source) for candidate in visible) for source in sources)
+            ):
+                raise denied
     if run.service_id == "finops":
         readback = binding_readback(binding)
         if (
@@ -849,6 +1011,14 @@ async def verify_l5_work(db: AsyncSession, grant: CredentialServiceDelegation, b
             or (
                 run.service_id in {"security", "transform"} and (attempt is None or attempt.status not in {"prepared", "accepted", "outcome_unknown"})
             )
+            or (
+                recovery_until is not None
+                and (
+                    not matches_original_attempt(run, attempt)
+                    if run.service_id == "well_architected"
+                    else attempt is None or attempt.status != "accepted" or attempt.native_job_ref != run.native_job_ref
+                )
+            )
             or (run.service_id == "transform" and work.kind not in {"submit", "reconcile", "poll", "collect"})
             or credential is None
             or credential.aws_verified_version_id != selected["record_revision"]
@@ -873,12 +1043,18 @@ async def verify_l5_work(db: AsyncSession, grant: CredentialServiceDelegation, b
             raise denied
     snapshots = run.admission.get("source_snapshots") or []
     admitted_ids = frozenset(snapshot["snapshot_id"] for snapshot in snapshots if snapshot.get("source_ref") == selected)
-    if grant.operation_id is None:
+    if grant.operation_id is None or (is_report_recovery(grant) and grant.attempt_id is None):
+        if not body.lease_owner or body.lease_owner != work.lease_owner or body.lease_fence != work.fence:
+            raise denied
         bound = await db.execute(
             update(CredentialServiceDelegation)
             .where(
                 CredentialServiceDelegation.id == grant.id,
-                CredentialServiceDelegation.operation_id.is_(None),
+                (
+                    CredentialServiceDelegation.operation_id == run.run_id
+                    if is_report_recovery(grant)
+                    else CredentialServiceDelegation.operation_id.is_(None)
+                ),
                 CredentialServiceDelegation.attempt_id.is_(None),
                 CredentialServiceDelegation.lease_fence.is_(None),
                 CredentialServiceDelegation.revoked_at.is_(None),
@@ -944,15 +1120,21 @@ async def verify_l5_work(db: AsyncSession, grant: CredentialServiceDelegation, b
             raise denied
         await db.commit()
         return await verify_l5_work(db, grant, body)
-    expires_at = min(_aware(grant.expires_at), _aware(run.deadline_at), _aware(work.lease_until))
+    expires_at = min(_aware(grant.expires_at), recovery_until or _aware(run.deadline_at), _aware(work.lease_until))
+    from src.l5_continuum_policy import run_policy as continuum_run_policy
+
     policy = (
-        _security_session_policy(binding, registration, expires_at)
+        continuum_run_policy(run, expires_at, work_kind=work.kind)
+        if selected["record_type"] == "credential" and run.service_id == "security" and run.input.get("capability") == "vulnerability_remediation"
+        else _security_observation_policy(binding, run.input["capability"], expires_at)
+        if recovery_until is not None and run.service_id == "security"
+        else _security_session_policy(binding, registration, expires_at)
         if selected["record_type"] == "credential" and run.service_id == "security" and run.input.get("capability") == "code_review"
-        else _threat_model_session_policy(binding, expires_at)
+        else _threat_model_session_policy(binding, registration, expires_at)
         if selected["record_type"] == "credential" and run.service_id == "security" and run.input.get("capability") == "threat_model"
-        else _wa_session_policy(binding, run, expires_at)
+        else _wa_session_policy(binding, run, expires_at, read_only=recovery_until is not None)
         if selected["record_type"] == "credential" and run.service_id == "well_architected"
-        else devops_run_policy(binding, run, expires_at)
+        else devops_run_policy(binding, run, expires_at, work_kind=work.kind)
         if selected["record_type"] == "credential" and run.service_id == "devops"
         else _finops_session_policy(version.settings.get("finops") or {}, binding.provider_identity["account_id"], expires_at)
         if selected["record_type"] == "credential" and run.service_id == "finops"
@@ -990,6 +1172,12 @@ def get_l5_work_authorizer(db: AsyncSession = Depends(get_db)) -> WorkAuthorizer
 
             return await verify_knowledge_source_work(db, grant, body)
         if grant.parent_delegation_id is None and grant.operation_id is None:
+            if grant.service_id == WORKER_IDS["transform"]:
+                intent = await db.get(SetupIntent, (grant.tenant_id, body.operation_id), populate_existing=True)
+                if intent is not None and intent.request.get("action") == "qualify_transform":
+                    from src.internal.l5_transform_qualification_work import verify_candidate_work
+
+                    return await verify_candidate_work(db, grant, body)
             return await verify_l5_setup_work(db, grant, body)
         return await verify_l5_work(db, grant, body)
 
@@ -1078,6 +1266,39 @@ async def credential_session(
     return await issue_credential_session(body, request, response, db, secrets_manager, work_authorizer)
 
 
+@router.post("/transform/qualification-authority", operation_id="getTransformQualificationAuthority")
+async def transform_qualification_authority(body: CredentialSessionRequest, request: Request, response: Response, db: AsyncSession = Depends(get_db)):
+    from src.internal.l5_transform_qualification_work import candidate_authority
+
+    return await candidate_authority(body, request, response, db)
+
+
+@router.post("/transform/qualification-source", operation_id="getTransformQualificationSource")
+async def transform_qualification_source(
+    body: CredentialSessionRequest,
+    request: Request,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+    work_authorizer: WorkAuthorizer = Depends(get_l5_work_authorizer),
+):
+    from src.internal.l5_transform_qualification_work import candidate_source
+
+    return await candidate_source(body, request, response, db, work_authorizer)
+
+
+@router.post("/security/setup-document", operation_id="getSecuritySetupDocument")
+async def security_setup_document(
+    body: CredentialSessionRequest,
+    request: Request,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+    work_authorizer: WorkAuthorizer = Depends(get_l5_work_authorizer),
+):
+    from src.internal.l5_security_setup_source import setup_document
+
+    return await setup_document(body, request, response, db, work_authorizer)
+
+
 async def issue_credential_session(body, request, response, db, secrets_manager, work_authorizer, *, knowledge=False):
     actor = service_actor(request)
     require_service_operation(request, "l5:knowledge-publication" if knowledge else "l5:credential-session")
@@ -1120,6 +1341,7 @@ async def issue_credential_session(body, request, response, db, secrets_manager,
         or credential.org_id != grant.tenant_id
         or credential.service != "aws"
         or credential.credential_type != "aws_role"
+        or (credential.product_id is not None and (credential.product_id != grant.product_id or credential.agent_consent is not True))
         or body.connection_ref.source_connection_id != credential.id
         or body.connection_ref.record_type != "credential"
         or body.connection_ref.record_id != credential.id
@@ -1138,7 +1360,7 @@ async def issue_credential_session(body, request, response, db, secrets_manager,
             "is_admin": False,
         }
     )
-    visible = _visible_credential_filter(owner)
+    visible = _visible_credential_filter(owner, product_id=grant.product_id)
     if not visible or not await db.scalar(select(UserCredential.id).where(UserCredential.id == credential.id, or_(*visible))):
         raise HTTPException(403, detail={"code": "delegation_denied"})
     try:
@@ -1175,11 +1397,13 @@ async def issue_credential_session(body, request, response, db, secrets_manager,
                 select(Product.id).where(Product.id == grant.product_id, owner_scope(current_member, grant.tenant_id))
             ):
                 raise HTTPException(403, detail={"code": "delegation_denied"})
-            visible = _visible_credential_filter(owner)
+            visible = _visible_credential_filter(owner, product_id=grant.product_id)
             if not visible or not await db.scalar(select(UserCredential.id).where(UserCredential.id == selected.id, or_(*visible))):
                 raise HTTPException(403, detail={"code": "delegation_denied"})
             if selected.aws_verified_version_id != selected_version or (selected.scopes or {}).get("role_arn") != selected_role:
                 raise HTTPException(409, detail={"code": "selected_connection_changed"})
+        if selected.product_id is not None and (selected.product_id != grant.product_id or selected.agent_consent is not True):
+            raise HTTPException(403, detail={"code": "delegation_denied"})
         from src.agentauth.broker_identity import verify_selected_user_credential
 
         await verify_selected_user_credential(request, selected, db=db, revalidate=revalidate)
@@ -1200,6 +1424,12 @@ async def issue_credential_session(body, request, response, db, secrets_manager,
         validate=validate,
         session_policy=permit.session_policy,
         audit_fields={"l5_delegation_id": grant.id, "l5_operation_id": body.operation_id, "l5_attempt_id": body.attempt_id},
+        selected_credential=credential,
+        product_context=(
+            {"product_id": grant.product_id, "project_id": grant.project_id, "tenant_id": grant.tenant_id, "run_id": body.operation_id}
+            if credential.product_id
+            else None
+        ),
     )
     identity = await verify_assumed_session(delivered, selected_role, selected_account)
     if permit.provider_identity is not None and any(

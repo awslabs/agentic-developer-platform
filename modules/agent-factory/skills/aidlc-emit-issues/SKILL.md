@@ -334,19 +334,27 @@ is the ONLY permitted difference between the gated draft and the created issue.
 
 #### Step 7d: Emission lint rules
 
-Before committing the drafts, apply these five lint rules to EVERY draft
-(orchestrator and evaluation). Rules 1–4 were derived from gaps exposed in
-the GitLab CE dogfood run (#3299); Rule 5 from the dashboard crash #3675:
+Before committing the drafts, inspect the executor roles in each wave map.
+Apply Rules 1–4 **only** to the drafts for a wave containing a story with an
+explicit `operate` executor; in a mixed plan, do not apply them to code-only
+waves. Record each of Rules 1–4 as `N/A` with reason "no operate executor in
+this wave" for every code-only wave. In particular, do not demand an AWS
+account, credential label, infra workflow or ops hotfix protocol for code-only
+work. Evaluate Rule 5 independently for **every** wave, regardless of executor:
+include its contract check when its frontend/backend trigger is present, or
+record `N/A` with the reason the trigger is absent. Report all five results in
+the gate comment. Rules 1–4 were derived from gaps exposed in the GitLab CE
+dogfood run (#3299); Rule 5 from the dashboard crash #3675:
 
 **Rule 1 — CI apply path must exist:**
-Every story whose `## Deployment` section mentions "terraform apply" or
+In an operate wave, every story whose `## Deployment` section mentions "terraform apply" or
 "infrastructure deploy" MUST reference a dispatchable CI workflow (e.g.
 `gh workflow run <name>.yml`). If no such workflow exists, emit a story to
 CREATE it, sequenced as a dependency before the stories that need it.
 Fail the emission lint if a story requires infra apply but has no workflow ref.
 
 **Rule 2 — Account + credential label must be explicit:**
-Every story's `## Deployment` section and every orchestrator's "Deployment
+In an operate wave, every story's `## Deployment` section and every orchestrator's "Deployment
 target" section MUST specify:
 - The AWS account ID (12-digit number)
 - The `adp-cred` label (e.g. `adp-embark1`)
@@ -354,14 +362,14 @@ Never rely on ambient/IRSA credentials. If the delivery plan does not specify
 these, STOP and ask the user before emitting.
 
 **Rule 3 — Version pins must cite currently-maintained releases:**
-Every version pin in story `## Design` or `## Validation` sections must
+In an operate wave, every version pin in story `## Design` or `## Validation` sections must
 reference a version that is currently maintained by the vendor at emission
 time. If the delivery plan cites an EOL version (detectable from the
 requirements or from the vendor's documented lifecycle), WARN in the emission
 summary and update the pin to the latest LTS/stable.
 
 **Rule 4 — Hotfix-branch protocol:**
-Include in every orchestrator's "Guards" section:
+For an operate wave, include in its orchestrator's "Guards" section:
 ```
 - Hotfix branches: if the ops agent must self-fix a deployment blocker that
   isn't a story-scope defect, use branch `agent/issue-[ORCH]-hotfix-[N]`.
@@ -441,6 +449,7 @@ assignment you already hold.
   "flow_slug": "<kebab-case slug for this delivery loop, e.g. aidlc-delivery-loop-<N>>",
   "title": "<the intent's title>",
   "org_id": "",
+  "product_id": "<Product id from the intent's verified Product reference>",
   "spec_revision": "issue-<N>-r1",
   "intent_ref": "<N>",
   "description": "<the intent issue's plain-terms opening, one or two sentences, <=500 chars>",
@@ -465,16 +474,81 @@ assignment you already hold.
   ],
   "nodes": [
     {"address": "<flow_slug>/epic-<EPIC>/wave-<K>/<node-ref>",
-     "kind": "story", "title": "<story title>", "issue_ref": "<story issue number>"},
+     "kind": "story", "title": "<story title>", "issue_ref": "<story issue number>",
+     "repository_identity": "<owner>/<repository>",
+     "provider_repository_id": 12345,
+     "repository_connection": {"provider": "github", "installation_id": 67890}},
     {"address": "<flow_slug>/epic-<EPIC>/wave-<K>/eval",
      "kind": "eval", "title": "Wave <K> evaluation: <what it proves>"}
   ],
   "edges": [
     {"from_address": "<flow_slug>/epic-<EPIC>/wave-<K>/<node-ref>",
      "to_address": "<flow_slug>/epic-<EPIC>/wave-<K>/eval"}
-  ]
+  ],
+  "proposed_execution_policy": {
+    "schema_version": 1, "org_id": "<resolved tenant id>",
+    "team_ids": [], "repository_ids": ["<owner>/<repository>"],
+    "environment_connection_ids": [],
+    "allowed_actions": ["develop", "review", "repair", "merge"],
+    "human_gates": [],
+    "evaluation_acceptance": {"<flow_slug>/epic-<EPIC>/wave-<K>/eval": "human"},
+    "expires_at": "<UTC timestamp 14 days after emission>",
+    "limits": {"max_spend_usd": "600", "max_wall_clock_seconds": 1209600,
+               "max_attempts_per_node": 3, "max_concurrent_actions": 2}
+  }
 }
 ```
+
+Load the shared template at `modules/agent-factory/skills/_shared/policy.default.json`
+(in a hosted worker, `/app/skills/_shared/policy.default.json` if staged there).
+Copy it into `proposed_execution_policy` and replace placeholders with verified
+facts. Set its `org_id` from the run's resolved `ADP_TENANT_ID` (unlike the
+proposal's blank `org_id`, the worker does not stamp the nested policy). Set
+`repository_ids` to the verified repository identity and calculate `expires_at`
+as the current UTC time plus 14 days. Enumerate **all** eval node addresses in
+`evaluation_acceptance` and set each to `human`; an omitted entry silently
+defaults to human in the engine, but is not a complete authored policy. Stop if
+the tenant or repository is unavailable; do not fabricate either. This policy
+proposes bounds for human review; it does not authorize execution.
+
+Bind the flow to the intent's existing **Product id**, or to the Product
+selected in the interview; a Project reference is not a Product id. For every
+story node, set `repository_identity` to the verified target repository's full
+`owner/name`, `provider_repository_id` to its positive GitHub database id, and
+`repository_connection` to the matching GitHub App installation id. The worker
+exports `TARGET_REPO` from its run envelope and `GH_APP_INSTALLATION_ID` from
+the same envelope for App-backed runs; do not assume `GITHUB_REPOSITORY` is set.
+It also exports `TARGET_REPOS` (issue #9550): a comma-separated list, starting
+with `TARGET_REPO`, of every repository the run's GitHub token can reach. The
+list is wider than `TARGET_REPO` only when the gateway proved the run's
+repository is a source of exactly one Product that binds other repositories in
+the same installation. A story may target any repository in `TARGET_REPOS`; a
+repository outside it is not reachable with this token, so stop and name it in
+the gate comment rather than filing the story elsewhere.
+Read each target repository with `gh api --method GET "repos/<owner>/<name>"`.
+Check the returned `full_name` against the entry in `TARGET_REPOS` before using
+its positive numeric `id` for `provider_repository_id`. Do not substitute `gh repo view --json id`: that
+returns an opaque GraphQL identifier, not the numeric repository id. The skill
+path uses its preflight repository and installation facts instead. A PAT-backed run
+does not export `GH_APP_INSTALLATION_ID`: stop and request a verified installation
+binding rather than silently producing an unbound Product plan. Never infer a
+Product, repository id, or installation id from the issue number or examples.
+The policy's `repository_ids` must contain the bound repository identity.
+
+Before committing, run `python3 modules/agent-factory/skills/_shared/check_proposal.py
+aidlc/spaces/issue-<N>/construction/loop-proposal/proposal.json` (use the staged
+`/app/skills/_shared/` path in a hosted worker). A missing policy or omitted eval
+address is a failure even when the engine's structural validator accepts it.
+
+When preview access is available, POST the authored document to
+`/orchestration/flows/drafts/preview` with its *top-level* `org_id` set in the
+request body to the resolved tenant (leave the committed artifact blank). Save
+the JSON response to `preview.json` and run the same check with
+`--preview preview.json`. If the preview fails, `would_register` is not true,
+`proposed_execution_policy` is absent, or `execution_is_unbounded` is not
+explicitly false, STOP: correct the document and re-preview before committing.
+Do not treat a successful structural validator or a missing preview response
+as evidence that the proposal is bounded.
 
 **Epic description:** For every epic in a new plan, emit one `epic_metadata`
 entry keyed by its stable `epic_ref`. Write the title and description yourself

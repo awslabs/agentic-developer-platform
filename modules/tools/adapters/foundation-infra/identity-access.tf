@@ -64,7 +64,7 @@ resource "aws_iam_role_policy" "atlassian_mcp_identity" {
 }
 
 # A shared Jira identity is distinct from the user-federated OAuth identity.
-# These are AgentCore-managed keys; no external Secrets Manager secret is read.
+# AgentCore-managed keys still require the caller to read the backing secret.
 resource "aws_iam_role_policy" "jira_system_identity" {
   count = var.atlassian_mcp_identity_enabled ? 1 : 0
   name  = "adp-tools-jira-system-identity"
@@ -91,6 +91,17 @@ resource "aws_iam_role_policy" "jira_system_identity" {
           "arn:aws:bedrock-agentcore:${var.aws_region}:${var.aws_account_id}:token-vault/default",
           "arn:aws:bedrock-agentcore:${var.aws_region}:${var.aws_account_id}:token-vault/default/apikeycredentialprovider/adp-tools-${var.environment}-atlassian-mcp-system-*"
         ]
+      },
+      {
+        Sid      = "JiraSystemManagedSecretRead"
+        Effect   = "Allow"
+        Action   = ["secretsmanager:GetSecretValue"]
+        Resource = "arn:aws:secretsmanager:${var.aws_region}:${var.aws_account_id}:secret:bedrock-agentcore-identity!default/apikey/adp-tools-${var.environment}-atlassian-mcp-system-*"
+        Condition = {
+          "ForAnyValue:StringEquals" = {
+            "aws:CalledVia" = "bedrock-agentcore.amazonaws.com"
+          }
+        }
       }
     ]
   })

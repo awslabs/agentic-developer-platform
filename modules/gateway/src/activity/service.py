@@ -39,12 +39,14 @@ from botocore.exceptions import BotoCoreError, ClientError
 
 from src.activity.liveness import OBSERVED_TERMINAL_STATUSES, compute_liveness
 from src.activity.schemas import (
+    TOOL_ORIGINS,
     ChainListResponse,
     ChainSummary,
     InvocationChainItem,
     InvocationChainResponse,
     InvocationItem,
     InvocationListResponse,
+    ToolOrigin,
     TriggerKind,
 )
 
@@ -66,7 +68,7 @@ _CHAIN_DEPTH_CAP = 50
 # "Show all events". This list was previously duplicated at four call sites;
 # it is defined once so the set cannot drift between the flat list, the chain
 # view, and the descendant fetch.
-NON_TRIGGERING_STATUSES = ["no_op", "webhook_received", "blocked", "skipped"]
+NON_TRIGGERING_STATUSES = ["no_op", "webhook_received", "blocked", "skipped", "tool_denied"]
 
 
 def _get_table_name() -> str:
@@ -134,6 +136,7 @@ class ActivityService:
         request_id: str | None = None,
         execution_id: str | None = None,
         consent_source: str | None = None,
+        origin: ToolOrigin | None = None,
     ) -> None:
         item = {
             "event_id": f"tool#{receipt_id}",
@@ -154,6 +157,10 @@ class ActivityService:
         }
         if request_id:
             item["request_id"] = request_id
+        if origin is not None:
+            if origin not in TOOL_ORIGINS:
+                raise ValueError("invalid tool origin")
+            item["origin"] = origin
         if execution_id:
             item["execution_id"] = execution_id
         if run_id:
@@ -168,6 +175,11 @@ class ActivityService:
             # #8387: whether the owner ticked the tool ("explicit") or the tenant posture granted it ("default").
             item["consent_source"] = consent_source
         self._table.put_item(Item=item, ConditionExpression="attribute_not_exists(event_id)")
+
+    def record_tool_denial(self, **identity):
+        from src.activity.tool_calls import record_tool_denial
+
+        record_tool_denial(self._table, **identity)
 
     def record_tool_outcome(
         self,
@@ -723,6 +735,8 @@ class ActivityService:
             invocation_id=item.get("invocation_id") or item.get("pk") or item.get("event_id", ""),
             invoked_at=arrived_at,
             channel=item.get("channel"),
+            product_id=item.get("product_id"),
+            project_id=item.get("project_id"),
             status=status,
             tool_name=item.get("tool_name") if item.get("channel") == "tool" else None,
             receipt_id=item.get("receipt_id") if item.get("channel") == "tool" else None,
@@ -1200,6 +1214,7 @@ class ActivityService:
                             invoked_at=item_arrived_at,
                             channel=item.get("channel"),
                             status=item_status,
+                            stop_reason=item.get("stop_reason"),
                             model_admission_status=item.get("model_admission_status"),
                             model_admission_updated_at=item.get("model_admission_updated_at"),
                             # Issue #4176: derived liveness verdict. Issue #4235:
@@ -1403,6 +1418,7 @@ def _build_chain_tree(items: list[dict]) -> list[InvocationChainItem]:
             invoked_at=arrived_at,
             channel=item.get("channel"),
             status=item.get("status"),
+            stop_reason=item.get("stop_reason"),
             model_admission_status=item.get("model_admission_status"),
             model_admission_updated_at=item.get("model_admission_updated_at"),
             # Issue #4176: derived liveness verdict. `now` is hoisted out of the

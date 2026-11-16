@@ -43,7 +43,7 @@ env:
   ADP_DELIVERY_EVIDENCE_STORE: s3-oidc-v1
 
 concurrency:
-  group: cli-live-eval-dev
+  group: gateway-release-dev
   cancel-in-progress: false
   queue: max
 
@@ -54,6 +54,10 @@ jobs:
     runs-on: arc-runner-org
     timeout-minutes: 180
     environment: adp-gateway-deploy-dev
+    concurrency:
+      group: cli-live-eval-dev
+      cancel-in-progress: false
+      queue: max
     env:
       ADP_WORKFLOW_REVISION: ${{ github.workflow_sha }}
       ENVIRONMENT: dev
@@ -61,6 +65,8 @@ jobs:
       PYTHONPATH: ${{ github.workspace }}/modules/gateway
       PRODUCT_TARGET_REGION: ${{ vars.ADP_DEPLOY_REGION }}
       GITHUB_REPOSITORY_ID: ${{ github.repository_id }}
+      ADP_DEPLOY_ROLE_ARN: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
+      PRODUCT_V10_ROLLBACK_BASELINE: ${{ vars.PRODUCT_V10_ROLLBACK_BASELINE }}
       ADP_CHECKS_ROLE_ARN: ${{ vars.ADP_CHECKS_ROLE_ARN }}
       ADP_CORRELATION: ${{ inputs.adp_correlation }}
       ADP_SOURCE_REVISION: ${{ inputs.adp_source_revision }}
@@ -78,17 +84,23 @@ jobs:
       ADP_GATEWAY_BASE_URL: ${{ vars.ADP_FOUNDATION_GATEWAY_URL }}
       PRODUCT_DELIVERY_ROLE_ARN: ${{ vars.PRODUCT_PROFILE_DELIVERY_ROLE_ARN }}
       PRODUCT_MUTATION_ROLE_ARN: ${{ vars.PRODUCT_PROFILE_MUTATION_ROLE_ARN }}
+      PRODUCT_V08_GITHUB_APP_SECRET_ARN: ${{ vars.PRODUCT_V08_GITHUB_APP_SECRET_ARN }}
+      PRODUCT_V08_GITHUB_APP_ID_SECRET_ARN: ${{ vars.PRODUCT_V08_GITHUB_APP_ID_SECRET_ARN }}
+      PRODUCT_V08_GITHUB_APP_KEY_SECRET_ARN: ${{ vars.PRODUCT_V08_GITHUB_APP_KEY_SECRET_ARN }}
+      PRODUCT_V08_INSTALLATION_ID: ${{ vars.PRODUCT_V08_INSTALLATION_ID }}
+      PRODUCT_V08_CONNECTION_ID: ${{ vars.PRODUCT_V08_CONNECTION_ID }}
+      PRODUCT_V08_TEMPLATE_ID: ${{ vars.PRODUCT_V08_TEMPLATE_ID }}
       PRODUCT_ACCEPTED_CONTRACT_JSON: ${{ vars.PRODUCT_PROFILE_DELIVERY_CONTRACT }}
     steps:
       - name: Require explicit live browser authorization
         id: live-browser-policy
         shell: bash
         env:
-          LIVE_BROWSER_AUTHORIZED: ${{ vars.ADP_LIVE_BROWSER_AUTOMATION_ENABLED }}
+          LIVE_BROWSER_AUTHORIZED: ${{ vars.PRODUCT_PROFILE_LIVE_BROWSER_AUTOMATION_ENABLED }}
         run: |
           if [ "$LIVE_BROWSER_AUTHORIZED" != true ]; then
             echo "::error::live_browser_not_authorized: browser checks were not run. The target owner must explicitly authorize live browser automation in the selected protected GitHub environment."
-            echo 'BLOCKED: live browser automation is not authorized for this target. No browser acceptance evidence was produced. After target-owner authorization, set ADP_LIVE_BROWSER_AUTOMATION_ENABLED=true in the selected protected GitHub environment and rerun. Keep it false when automation is prohibited.' >> "$GITHUB_STEP_SUMMARY"
+            echo 'BLOCKED: live browser automation is not authorized for this target. No browser acceptance evidence was produced. After target-owner authorization, set PRODUCT_PROFILE_LIVE_BROWSER_AUTOMATION_ENABLED=true in the selected protected GitHub environment and rerun. Keep it false when automation is prohibited.' >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
 
@@ -106,6 +118,9 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
+      - uses: azure/setup-kubectl@v4
+        with:
+          version: 'v1.35.8'
       - name: Install live browser and gateway dependencies
         run: |
           set -euo pipefail
@@ -162,6 +177,7 @@ jobs:
           region: ${{ vars.ADP_DEPLOY_REGION }}
           duration_seconds: '10800'
       - name: Bind live fixtures to the selected Product release
+        id: fixture-setup
         run: python3 -m tests.e2e.product_onboarding.product_completion_setup
       - name: Execute all selected Product cases and verify delivery
         run: |
@@ -170,6 +186,9 @@ jobs:
             "$RUNNER_TEMP/product-profile-regression" \
             "$RUNNER_TEMP/product-profile-regression/workflow-context.json" \
             "$RUNNER_TEMP/product-profile-regression/delivery-contract.json" product
+      - name: Restore any interrupted V10 rollback and owned fixtures
+        if: always() && steps.live-browser-policy.outcome == 'success' && steps.fixture-setup.outcome == 'success'
+        run: python3 -m tests.e2e.product_onboarding.product_v10_recover "$RUNNER_TEMP/product-profile-regression"
       - name: Restore deployment identity for signed evidence publication
         uses: ./.github/actions/trusted-deployment
         with:

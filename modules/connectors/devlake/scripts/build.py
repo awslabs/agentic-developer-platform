@@ -77,10 +77,17 @@ def stage(lock, destination, customization, component):
              else ROOT / "cmd/connector-api/main.go")
     target = destination / "backend" / "cmd" / ("adp-collector-worker" if component == "worker" else "adp-connector-api")
     target.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(entry, target / "main.go")
+    for source in entry.parent.glob("*.go"):
+        if not source.name.endswith("_test.go"):
+            shutil.copyfile(source, target / source.name)
+    if component == "api":
+        shutil.copytree(ROOT / "providers", destination / "backend/adp/providers",
+                        ignore=shutil.ignore_patterns("*_test.go", "README.md"), dirs_exist_ok=True)
     if component == "worker":
         shutil.copytree(worker / "cmd/collector-worker/internal", target / "internal", dirs_exist_ok=True)
         shutil.copytree(ROOT / "sourceapi", target / "internal/sourceapi", dirs_exist_ok=True)
+        shutil.copytree(ROOT / "normalization", destination / "backend/adp/normalization",
+                        ignore=shutil.ignore_patterns("*_test.go", "README.md", "testdata"), dirs_exist_ok=True)
     assets = destination / "backend" / "adp"
     assets.mkdir(exist_ok=True)
     schema = worker / "schema-manifest.json"
@@ -106,6 +113,8 @@ def stage(lock, destination, customization, component):
         "notice_sha256": hashlib.sha256((destination / "NOTICE").read_bytes()).hexdigest(),
     }
     (assets / "source-manifest.json").write_text(json.dumps(manifest, sort_keys=True, indent=2) + "\n")
+    if component == "api":
+        shutil.copyfile(assets / "source-manifest.json", target / "source-manifest.json")
     return manifest
 
 

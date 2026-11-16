@@ -106,7 +106,7 @@ for (const terminalFailure of [false, true]) {
     } }, 'task', {}, reporter);
     if (terminalFailure) await assert.rejects(run, /retries exhausted/);
     else assert.equal((await run).usage, usage);
-    assert.equal(starts, terminalFailure ? 2 : 1);
+    assert.equal(starts, 1);
     assert.equal(notifications, starts * 5);
   });
 }
@@ -135,4 +135,69 @@ test('SDK diagnostics remain in technical activity without replacing the human e
   const { reporter, seen } = recorder();
   publishDeveloperEvent({ type: 'item.completed', item: { id: 'warning', type: 'error', message: 'Model metadata unavailable' } }, reporter);
   assert.deepEqual(seen, ['activity:Agent reported: Model metadata unavailable']);
+});
+
+for (const eventType of ['item.updated', 'item.completed'] as const) {
+  test(`structured whitespace loop stops on ${eventType}, closes its iterator and cannot earn completion`, async () => {
+    const { reporter, seen } = recorder();
+    let starts = 0, closed = false, continued = false;
+    const events = async function* (): AsyncGenerator<ThreadEvent> {
+      try {
+        yield { type: eventType, item: { id: 'checkpoint', type: 'agent_message',
+          text: '{"outcome":"checkpoint","summary":"PRIVATE CHECKPOINT","remainingWork":[]' + ' '.repeat(16_385) } };
+        continued = true;
+        yield { type: 'turn.completed', usage };
+      } finally { closed = true; }
+    };
+    await assert.rejects(runDeveloperStream({ id: 'retained-session', runStreamed: async () => {
+      starts++;
+      return { events: events() };
+    } }, 'work', {}, reporter, () => {}, true), /structured checkpoint exceeded/);
+    assert.equal(starts, 1, 'malformed output must not be retried as a connection failure');
+    assert.equal(closed, true, 'close the SDK iterator before handing failure to the controller');
+    assert.equal(continued, false, 'do not wait for another model response or consume a later success');
+    assert.ok(seen.some(text => text.includes('engine recovery')));
+    assert.ok(!seen.join('\n').includes('PRIVATE CHECKPOINT'));
+  });
+}
+
+test('large structured content and normal JSON formatting retain terminal verification', async () => {
+  const { reporter, seen } = recorder();
+  const text = JSON.stringify({ outcome: 'checkpoint', summary: 'x'.repeat(100_000),
+    tasks: [], remainingWork: ['finish implementation'], pullRequestUrl: '' }, null, 2) + '\n';
+  const result = await runDeveloperStream({ id: 'session', runStreamed: async () => ({ events: (async function* (): AsyncGenerator<ThreadEvent> {
+    yield { type: 'item.completed', item: { id: 'checkpoint', type: 'agent_message', text } };
+    yield { type: 'turn.completed', usage };
+  })() }) }, 'work', {}, reporter, () => {}, true);
+  assert.equal(result.finalResponse, text);
+  assert.equal(result.usage, usage);
+  assert.deepEqual(seen, []);
+});
+
+test('whitespace guard closes the pinned SDK child before engine recovery', { timeout: 5_000 }, async () => {
+  const { Codex } = await import('@openai/codex-sdk');
+  const { mkdtemp, writeFile, readFile, rm } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { setTimeout: pause } = await import('node:timers/promises');
+  const directory = await mkdtemp(join(tmpdir(), 'adp-checkpoint-sdk-'));
+  const executable = join(directory, 'fixture.cjs'), stopped = join(directory, 'stopped');
+  try {
+    await writeFile(executable, `#!/usr/bin/env node
+const fs = require('node:fs');
+process.on('SIGTERM', () => { fs.writeFileSync(${JSON.stringify(stopped)}, 'stopped'); process.exit(0); });
+console.log(JSON.stringify({type:'thread.started',thread_id:'fixture-session'}));
+console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',id:'bad',text:'{"outcome":"checkpoint"'+ ' '.repeat(16_385)}}));
+setTimeout(() => process.exit(2), 2_000);
+`, { mode: 0o700 });
+    const thread = new Codex({ codexPathOverride: executable }).startThread();
+    await assert.rejects(runDeveloperStream(thread, 'fixture only', {}, recorder().reporter, () => {}, true),
+      /structured checkpoint exceeded/);
+    let marker = '';
+    for (let attempt = 0; attempt < 100 && !marker; attempt++) {
+      marker = await readFile(stopped, 'utf8').catch(() => '');
+      if (!marker) await pause(10);
+    }
+    assert.equal(marker, 'stopped', 'iterator closure must reach the real SDK child cleanup');
+  } finally { await rm(directory, { recursive: true, force: true }); }
 });

@@ -1,7 +1,7 @@
 """Isolated two-Product execution API scenarios with independent SQL readback."""
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
@@ -193,6 +193,50 @@ def run_path(fixture):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("failure", [None, "provider_attempt", "expired", "pending"])
+async def test_reconcile_pre_submission_block_preserves_run_and_authority(execution_scenario, failure):
+    from l5_services.models.attempt import WorkerAttempt
+
+    scenario = execution_scenario
+    fixture = scenario["products"]["tenant-a"]
+    path = run_path(fixture)
+    original = (await scenario["client"].post(path, json=run_request(fixture),
+                headers={"Idempotency-Key": "pre-submit-blocked-run-01"})).json()
+    run_id = original["run_id"]
+    async with scenario["sessions"]() as session:
+        run = await session.get(Run, (fixture["tenant_id"], run_id))
+        run.state, run.provider_state = "blocked", "unknown"
+        work = await session.scalar(select(Work).where(Work.run_id == run_id))
+        if failure != "pending":
+            work.completed_at = FIXED_TIME
+        if failure == "expired":
+            run.deadline_at = FIXED_TIME - timedelta(seconds=1)
+        if failure == "provider_attempt":
+            session.add(WorkerAttempt(
+                tenant_id=run.tenant_id, attempt_id=str(uuid4()), run_id=run_id,
+                operation="submit", first_work_id=work.work_id, first_fence=1,
+                idempotency_token="a" * 64, input_hash="b" * 64,
+                started_at=FIXED_TIME, status="outcome_unknown",
+            ))
+        await session.commit()
+    body, headers = {"reason": "Recover corrected source authorization"}, {"Idempotency-Key": "recover-before-provider-01"}
+    response = await scenario["client"].post(f"{path}/{run_id}/reconcile", json=body, headers=headers)
+    assert response.status_code == (409 if failure == "pending" else 202), response.text
+    if failure == "pending":
+        return
+    replay = await scenario["client"].post(f"{path}/{run_id}/reconcile", json=body, headers=headers)
+    assert replay.json() == response.json()
+    assert response.json()["input"] == original["input"]
+    assert response.json()["admission"] == original["admission"]
+    async with scenario["sessions"]() as session:
+        assert len((await session.scalars(select(Run))).all()) == 1
+        owed = await session.scalar(select(Work).where(Work.run_id == run_id, Work.completed_at.is_(None)))
+        assert owed.kind == ("execute" if failure is None else "reconcile")
+        assert response.json()["state"] == ("admitted" if failure is None else "blocked")
+        assert scenario["delivered"][-1][0]["work_id"] == owed.work_id
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("selector", [{}, {"service_id": "security"}], ids=["omitted", "explicit-security"])
 async def test_security_selector_contract_compatibility(execution_scenario, selector):
     scenario = execution_scenario
@@ -322,6 +366,49 @@ async def test_invalid_input_has_no_capture_or_storage(execution_scenario, inval
     async with scenario["sessions"]() as independent:
         for model in (Run, RunReceipt, Work, AdmissionPreparation):
             assert (await independent.scalars(select(model))).all() == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("provider_state,kind", [("running", "poll"), ("completed", "collect")])
+@pytest.mark.parametrize("leased", [False, True])
+@pytest.mark.parametrize("expired", [False, True])
+async def test_security_reconcile_recovers_existing_job_without_resubmission(execution_scenario, provider_state, kind, leased, expired):
+    scenario = execution_scenario
+    fixture = scenario["products"]["tenant-a"]
+    client, path = scenario["client"], run_path(fixture)
+    original = (await client.post(path, json=run_request(fixture),
+                                 headers={"Idempotency-Key": "native-recovery-fixture-01"})).json()
+    run_id = original["run_id"]
+    native = {"record_id": "existing-job", "record_revision": "existing-review"}
+    async with scenario["sessions"]() as session:
+        run = await session.get(Run, (fixture["tenant_id"], run_id))
+        run.state = "collecting" if provider_state == "completed" else "running"
+        run.provider_state, run.native_job_ref = provider_state, native
+        if expired:
+            run.state = "expired"
+            run.deadline_at = FIXED_TIME - timedelta(hours=2)
+        await session.execute(update(Work).where(Work.run_id == run_id).values(
+            kind=kind, lease_owner="active-worker" if leased else None,
+            lease_until=FIXED_TIME + timedelta(minutes=1) if leased else None))
+        await session.commit()
+    headers = {"Idempotency-Key": "native-recovery-operation-01"}
+    response = await client.post(f"{path}/{run_id}/reconcile", json={"reason": "recover dropped observation"}, headers=headers)
+    assert response.status_code == (409 if leased else 202)
+    async with scenario["sessions"]() as session:
+        pending = (await session.scalars(select(Work).where(Work.run_id == run_id, Work.completed_at.is_(None)))).all()
+        assert len(pending) == 1 and pending[0].kind == kind
+        assert pending[0].lease_owner == ("active-worker" if leased else None)
+        run = await session.get(Run, (fixture["tenant_id"], run_id))
+        assert run.native_job_ref == native and run.input == original["input"]
+        if expired and not leased:
+            assert run.monitoring["state"] == "recovery_pending"
+            assert run.monitoring["security_recovery"]["native_job_ref"] == native
+            assert run.deadline_at.replace(tzinfo=UTC) == FIXED_TIME - timedelta(hours=2)
+        assert {**run.admission, "configuration_id": run.configuration_id,
+                "configuration_revision": run.configuration_revision} == original["admission"]
+    if not leased:
+        replay = await client.post(f"{path}/{run_id}/reconcile", json={"reason": "recover dropped observation"}, headers=headers)
+        assert replay.json() == response.json()
 
 
 @pytest.mark.asyncio

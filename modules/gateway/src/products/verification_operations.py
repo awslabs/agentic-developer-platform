@@ -112,6 +112,7 @@ async def run_verification(
     await db.commit()
     installation = await connection_access(db, actor, binding)
     aws_authority = None
+    jenkins_authority = None
     if installation is None:
         result = {"coverage": "denied", "status": "revoked", "reason": "source_access_denied"}
     else:
@@ -121,7 +122,17 @@ async def run_verification(
             from src.auth.aws_connection_authority import verified_connection_evidence
 
             aws_authority = verified_connection_evidence(installation)
-        result = await observe(binding, installation if isinstance(installation, ChannelTenantMap) or binding.provider in {"jira", "aws"} else None)
+        if binding.provider in {"jenkins", "sonarqube", "argocd", "gitlab", "pagerduty", "linear", "slack"}:
+            from src.product_onboarding.discovery import connection_fence
+
+            jenkins_authority = connection_fence(installation)
+        result = await observe(
+            binding,
+            installation
+            if isinstance(installation, ChannelTenantMap)
+            or binding.provider in {"jira", "aws", "jenkins", "sonarqube", "argocd", "gitlab", "pagerduty", "linear", "slack"}
+            else None,
+        )
     db.expire_all()
     locked = await db.scalar(
         select(ProductOperation)
@@ -146,6 +157,9 @@ async def run_verification(
     if can_finish and aws_authority is not None:
         connection = await connection_access(db, actor, current, lock=True)
         can_finish = connection is not None and verified_connection_evidence(connection) == aws_authority
+    if can_finish and jenkins_authority is not None:
+        connection = await connection_access(db, actor, current, lock=True)
+        can_finish = connection is not None and connection_fence(connection) == jenkins_authority
     if _aware(locked.expires_at) <= finished_at:
         locked.state = "cancelled"
         locked.receipt = {"coverage": "unavailable", "reason": "operation_expired"}

@@ -1,7 +1,6 @@
 """Owner-bound Identity consent and metadata for the separate Atlassian MCP connection."""
 
 import hashlib
-import os
 import re
 import secrets
 from datetime import UTC, datetime, timedelta
@@ -44,12 +43,11 @@ SCOPES = (
 WRITE_SCOPES = (*SCOPES, "write:jira:agent-interface")
 
 
-def writes_available():
-    return (
-        os.environ.get("ADP_TOOLS_ATLASSIAN_WRITES_ENABLED") == "true"
-        and len(os.environ.get("ADP_TOOLS_ATLASSIAN_WRITES_SHA256", "")) == 64
-        and all(character in "0123456789abcdef" for character in os.environ["ADP_TOOLS_ATLASSIAN_WRITES_SHA256"])
-    )
+def write_consent_available(credential, binding):
+    # Preparing the write adapter requires an observed write grant. Let an
+    # existing owner request that grant before execution is activated; tool
+    # admission and the adapter still enforce the separate runtime write gate.
+    return credential is not None and binding is not None and binding.selected_site_id is not None and credential.agent_consent is True
 
 
 router = APIRouter(prefix="/auth/connections/atlassian-mcp", tags=["connections"])
@@ -140,6 +138,8 @@ async def _assert_snapshot(db, caller, attempt, plan):
         "config_revision": plan["metadata_sha256"],
     }:
         raise HTTPException(409, detail={"error": "connection_changed"})
+    if attempt.requested_scopes == list(WRITE_SCOPES) and not write_consent_available(existing, previous):
+        raise HTTPException(403, detail={"error": "invalid_consent"})
     return existing, previous
 
 
@@ -160,9 +160,7 @@ async def start_connection(
         raise HTTPException(409, detail={"error": "connection_changed"})
     if not existing and body.reconnect_revision is not None:
         raise HTTPException(409, detail={"error": "connection_changed"})
-    if body.capability_set == "jira-writes" and (
-        not writes_available() or existing is None or previous is None or previous.selected_site_id is None or existing.agent_consent is not True
-    ):
+    if body.capability_set == "jira-writes" and not write_consent_available(existing, previous):
         raise HTTPException(503, detail={"error": "write_consent_unavailable"})
     requested_scopes = WRITE_SCOPES if body.capability_set == "jira-writes" else SCOPES
     state = secrets.token_urlsafe(32)
@@ -320,8 +318,6 @@ async def resume_observation(
         or attempt.consumed_at is not None
         or attempt.superseded_at is not None
         or attempt.requested_scopes not in (list(SCOPES), list(WRITE_SCOPES))
-        or attempt.requested_scopes == list(WRITE_SCOPES)
-        and not writes_available()
     ):
         raise HTTPException(403, detail={"error": "invalid_consent"})
     await _assert_snapshot(db, caller, attempt, plan)
@@ -367,8 +363,6 @@ async def complete_connection(
         or attempt.expires_at.replace(tzinfo=UTC) <= datetime.now(UTC)
         or not secrets.compare_digest(attempt.session_uri, body.session_uri)
         or attempt.requested_scopes not in (list(SCOPES), list(WRITE_SCOPES))
-        or attempt.requested_scopes == list(WRITE_SCOPES)
-        and not writes_available()
         or not isinstance(attempt.connection_snapshot, dict)
         or attempt.connection_snapshot.get("config_revision") != plan["metadata_sha256"]
     ):
@@ -486,7 +480,14 @@ async def _finish_observation(attempt, caller, db, setup, plan):
         credential_digest=credential_digest(credential),
         provider_account_id=observation.provider_user_id,
         observed_scopes=list(observation.granted_scopes),
-        observed_resources=[{"site_id": site.site_id, "scopes": list(site.scopes)} for site in observation.sites],
+        observed_resources=[
+            {
+                "site_id": site.site_id,
+                "scopes": list(site.scopes),
+                **{field: getattr(site, field) for field in ("display_name", "display_url") if getattr(site, field, None)},
+            }
+            for site in observation.sites
+        ],
         selected_site_id=observation.sites[0].site_id if len(observation.sites) == 1 else None,
         verified_at=datetime.now(UTC),
     )
@@ -672,8 +673,20 @@ async def atlassian_mcp_status(
                 "revision": binding.revision,
                 "selected_site_id": binding.selected_site_id,
                 "sites": [site["site_id"] for site in binding.observed_resources or []],
+                "site_details": [
+                    {"id": site["site_id"], "name": site.get("display_name"), "url": site.get("display_url")}
+                    for site in binding.observed_resources or []
+                ],
+                # This describes consent, not effective tool policy or runtime health.
+                "jira_write_consent": "write:jira:agent-interface" in (binding.observed_scopes or [])
+                and any(
+                    site.get("site_id") == binding.selected_site_id and "write:jira:agent-interface" in site.get("scopes", [])
+                    for site in binding.observed_resources or []
+                ),
             }
-        if status.get("status") == "consent_required":
+        if status.get("status") == "ready" and write_consent_available(credential, binding):
+            status["capabilities"] = {"jira_writes": True}
+        if status.get("status") in {"ready", "consent_required"}:
             attempt = await db.scalar(
                 select(OAuthConnectionAttempt)
                 .where(
@@ -689,7 +702,11 @@ async def atlassian_mcp_status(
             )
             if (
                 attempt is not None
-                and attempt.requested_scopes == list(SCOPES)
+                and (
+                    attempt.requested_scopes == list(SCOPES)
+                    or attempt.requested_scopes == list(WRITE_SCOPES)
+                    and write_consent_available(credential, binding)
+                )
                 and attempt.connection_snapshot
                 == {
                     "credential_sha256": credential_digest(credential) if credential else None,

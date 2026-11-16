@@ -13,6 +13,7 @@ asgi-lifespan's LifespanManager, proving that `POST /mcp/` works end-to-end
 from __future__ import annotations
 
 import json
+from unittest.mock import AsyncMock
 
 import pytest
 from asgi_lifespan import LifespanManager
@@ -38,6 +39,60 @@ def _parse_sse_json(text: str) -> dict:
         if line.startswith("data: "):
             return json.loads(line[6:])
     raise ValueError(f"No 'data:' line found in SSE response: {text[:200]}")
+
+
+async def test_qualified_impact_mcp_envelope_boundary(live_client, monkeypatch):
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from door import auth, mcp_app
+    from tests.unit.test_door_auth import token
+
+    key = Ed25519PrivateKey.generate()
+    public = key.public_key().public_bytes(serialization.Encoding.PEM,
+                                            serialization.PublicFormat.SubjectPublicKeyInfo).decode()
+    monkeypatch.setattr(auth.config, "door_verification_keys", json.dumps({"test": public}))
+    dispatch = AsyncMock(return_value={"candidate_tests": [], "coverage": {"test_coverage": "incomplete"}})
+    monkeypatch.setattr(mcp_app, "_get_dispatch_tool", lambda: dispatch)
+    packet = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+        "name": "impact", "arguments": {"product_id": "00000000-0000-0000-0000-000000000011",
+        "source_binding_id": "00000000-0000-0000-0000-000000000031", "base_revision": "old",
+        "head_revision": "new", "diff": "diff --git a/a.py b/a.py\n@@ -1 +1 @@\n-old\n+new\n"}}}
+
+    async def post(content):
+        return await live_client.post("/mcp/", content=content, headers={
+            "content-type": "application/json",
+            "x-adp-door-identity": token(key, path="/mcp/", body=content)})
+
+    raw = json.dumps(packet).encode()
+    maximum = raw + b" " * (65535 - len(raw))
+    accepted = await post(maximum)
+    assert accepted.status_code == 200, accepted.text[:300]
+    assert json.loads(_parse_sse_json(accepted.text)["result"]["content"][0]["text"])["candidate_tests"] == []
+    assert len(accepted.content) < 65536
+    assert dispatch.await_count == 1
+    oversized = await post(maximum + b" ")
+    assert oversized.status_code == 422
+    assert oversized.json()["code"] == "invalid_mcp_envelope"
+    assert dispatch.await_count == 1
+    large_id = await post(json.dumps({**packet, "id": "x" * 129}).encode())
+    assert large_id.status_code == 422
+    assert dispatch.await_count == 1
+    dispatch.return_value = {"data": "x" * 20000}
+    normal = await post(raw)
+    assert normal.status_code == 200
+    assert len(normal.content) < 65536
+    assert len(json.loads(_parse_sse_json(normal.text)["result"]["content"][0]["text"])["data"]) == 20000
+    dispatch.return_value = {"data": "x" * 40000}
+    capped = await post(raw)
+    assert capped.status_code == 200
+    assert len(capped.content) < 65536
+    assert json.loads(_parse_sse_json(capped.text)["result"]["content"][0]["text"])["code"] == "invalid_mcp_envelope"
+    dispatch.return_value = {"data": "x" * 70000}
+    capped = await post(raw)
+    assert capped.status_code == 200
+    assert len(capped.content) < 65536
+    assert json.loads(_parse_sse_json(capped.text)["result"]["content"][0]["text"])["code"] == "invalid_mcp_envelope"
 
 
 @pytest.fixture(scope="module")

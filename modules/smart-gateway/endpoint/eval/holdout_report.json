@@ -1,0 +1,61 @@
+{
+  "training_rows": 27,
+  "held_out_rows": 9,
+  "tier_distribution": {
+    "haiku": 3,
+    "opus": 3,
+    "sonnet": 3
+  },
+  "accuracy": {
+    "correct": 8,
+    "total": 9,
+    "rate": 0.8889
+  },
+  "predictions": [
+    {
+      "line": 4,
+      "gold": "haiku",
+      "predicted": "haiku"
+    },
+    {
+      "line": 8,
+      "gold": "sonnet",
+      "predicted": "sonnet"
+    },
+    {
+      "line": 12,
+      "gold": "opus",
+      "predicted": "opus"
+    },
+    {
+      "line": 16,
+      "gold": "haiku",
+      "predicted": "haiku"
+    },
+    {
+      "line": 20,
+      "gold": "sonnet",
+      "predicted": "sonnet"
+    },
+    {
+      "line": 24,
+      "gold": "opus",
+      "predicted": "sonnet"
+    },
+    {
+      "line": 28,
+      "gold": "haiku",
+      "predicted": "haiku"
+    },
+    {
+      "line": 32,
+      "gold": "sonnet",
+      "predicted": "sonnet"
+    },
+    {
+      "line": 36,
+      "gold": "opus",
+      "predicted": "opus"
+    }
+  ]
+}

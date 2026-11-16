@@ -99,15 +99,36 @@ def _verify_security_schedule(receipt, verified):
     selected = receipt.target or {}
     trigger = verified.get("trigger") or {}
     sources = (receipt.run_input or {}).get("sources")
+    target = verified.get("continuum_target")
+    expected_sources = selected.get("source_refs")
+    if target is not None:
+        from l5_services.continuum_target import target_capability
+        from hashlib import sha256
+        import json
+
+        proof = {"target_id": target.get("target_id"),
+                 "target_sha256": sha256(json.dumps(target, sort_keys=True, separators=(",", ":")).encode()).hexdigest()}
+        if (target != selected.get("continuum_target") or (receipt.run_input or {}).get("continuum_target") != proof
+                or target_capability(target) != selected.get("capability")
+                or target.get("idempotency_key") != receipt.idempotency_key
+                or target.get("configuration_id") != receipt.configuration_id
+                or target.get("configuration_revision") != receipt.configuration_revision
+                or target.get("configuration_hash") != verified.get("configuration_hash")
+                or target.get("binding_id") != selected.get("binding_id")
+                or selected.get("source_refs") != [target.get("original_source_ref")]):
+            raise HTTPException(409, detail={"code": "binding_or_delegation_unavailable"})
+        expected_sources = [target.get("source_ref")]
+    elif (receipt.run_input or {}).get("continuum_target") is not None or selected.get("continuum_target") is not None:
+        raise HTTPException(409, detail={"code": "binding_or_delegation_unavailable"})
     if (receipt.event_kind != "schedule" or selected.get("kind") != "schedule"
             or selected.get("enabled") is not True
             or any(trigger.get(field) != selected.get(field) for field in (
                 "trigger_id", "kind", "enabled", "capability", "binding_id", "schedule", "source_refs"))
-            or selected.get("capability") not in {"threat_model", "code_review"}
+            or selected.get("capability") not in {"threat_model", "code_review", "vulnerability_remediation"}
             or selected.get("configuration_revision") != receipt.configuration_revision
             or receipt.event_id != f"schedule:{selected.get('scheduled_at')}"
             or selected.get("binding_generation") != verified.get("binding_generation")
-            or sources != selected.get("source_refs")
+            or sources != expected_sources or sources != verified.get("source_refs")
             or verified.get("causal_origin") != "schedule"
             or verified.get("configuration_enabled") is not True
             or verified.get("binding_state") != "ready"
@@ -115,6 +136,7 @@ def _verify_security_schedule(receipt, verified):
             or verified.get("connection_ref") != verified.get("binding_connection_ref")
             or verified.get("source_registration") is None
             or (selected["capability"] == "threat_model" and not verified.get("native_model_ref"))
+            or (selected["capability"] == "vulnerability_remediation" and not verified.get("continuum"))
             or not isinstance(verified.get("consent_expires_at"), str)):
         raise HTTPException(409, detail={"code": "binding_or_delegation_unavailable"})
 
@@ -143,7 +165,7 @@ async def _timely_security_preparation(session, receipt, scheduled_at, now):
     This relaxes only the occurrence-arrival window, never current authorization,
     configuration checks or the immutable assessment deadline.
     """
-    if receipt.service_id != "security" or (receipt.run_input or {}).get("capability") != "code_review":
+    if receipt.service_id != "security" or (receipt.run_input or {}).get("capability") not in {"code_review", "vulnerability_remediation"}:
         return False
     rows = (await session.scalars(select(AdmissionPreparation).where(
         AdmissionPreparation.tenant_id == receipt.tenant_id,

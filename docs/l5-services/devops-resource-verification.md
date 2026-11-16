@@ -55,7 +55,7 @@ and native prevention disabled. A separately saved SSO policy remains unchanged.
    `resource_refs` and `telemetry_refs`. Select those exact references in the
    account environment and manual trigger. The Product environment remains an
    environment; its account/region reference is not relabeled as a workload.
-6. Explicitly activate the bounded manual configuration, with a hard budget,
+6. Explicitly activate the bounded manual configuration, with no budget setup required,
    and authorize a fresh ordinary execution grant for its new revision.
    Verification consent cannot authorize that run.
 

@@ -47,7 +47,7 @@ def fixture_run(scenario):
         actor = headers["Authorization"].removeprefix("Bearer synthetic-")
         calls.append((path, actor, params))
         status = 200
-        response_headers = {"X-Catalog-View": "historical"}
+        response_headers = {"x-catalog-view": "historical"}
         if path == "/api/auth/me":
             body = {"account_type": "human", "is_admin": False,
                     "org_id": plan["actors"][actor]["tenant_id"],
@@ -62,7 +62,19 @@ def fixture_run(scenario):
                 "valid_from": plan["timeline"]["valid_from"],
                 "product_ref": {"record_id": first["product_id"], "project_id": first["project_id"],
                                 "tenant_id": binding["tenant_id"]}}]
-            body = {"items": rows}
+            if rows and params["decision_at"] == [plan["timeline"]["after_correction"]]:
+                rows[0].update(relationship_revision="2", supersedes_revision="1", valid_to=plan["timeline"]["switch"])
+                if faults.get("wrong_membership_end"):
+                    rows[0]["valid_to"] = plan["timeline"]["clock"]
+                if faults.get("stale_membership"):
+                    rows[0]["relationship_revision"] = "1"
+            if not rows or "/unknown/" in path:
+                status = 404
+                body = {"code": "not_found", "message": "not found"}
+                if faults.get("membership_disclosure") and "/unknown/" not in path:
+                    body["total"] = 0
+            else:
+                body = {"items": rows}
         elif path.startswith("/api/v1/products/"):
             product = next(item for item in plan["products"] if item["project_id"] == path.split("/")[-1])
             body = {"product_id": product["product_id"], "project_id": product["project_id"]}
@@ -70,8 +82,10 @@ def fixture_run(scenario):
             project_id = path.split("/")[-2]
             if actor == "revoked" or (actor == "authorized" and project_id in (second["project_id"], "unknown")):
                 status = 403 if actor == "revoked" else 404
-                body = {"detail": ("Private outcome" if faults.get("leaked_detail") and project_id != "unknown"
-                                   else "Unavailable"), **({"total": 1} if faults.get("leaked_count") else {})}
+                code = "permission_denied" if status == 403 else "not_found"
+                body = {"code": code, "message": ("Private outcome" if faults.get("leaked_detail") and project_id != "unknown"
+                                                   else code.replace("_", " ")),
+                        **({"total": 1} if faults.get("leaked_count") else {})}
             else:
                 receipt = expected["contributions"][project_id]
                 time = "before" if params.get("decision_at") == [plan["timeline"]["before_correction"]] else "after"
@@ -87,6 +101,8 @@ def fixture_run(scenario):
                 body = {"items": rows}
         else:
             raise AssertionError("Unexpected Product/catalog route")
+        if path.endswith(("/memberships", "/contributions")) and faults.get("history_header_path", "not-selected") in path:
+            response_headers = {} if faults.get("missing_history_header") else {"x-catalog-view": "current"}
         return SimpleNamespace(status=status, headers=response_headers, json=lambda: deepcopy(body))
 
     provider = SimpleNamespace(state=state, binding=binding, run_id=binding["run_id"],
@@ -132,7 +148,7 @@ def test_history_live_readback_checks_three_actors_and_independent_as_of_results
 
 @pytest.mark.parametrize("fault", ["wrong_actor", "leaked_count", "leaked_detail", "duplicate", "stale_expectations",
                                   "reused_session", "foreign_work_scope", "wrong_initiative", "missing_native",
-                                  "duplicated_native"])
+                                  "duplicated_native", "wrong_membership_end", "stale_membership", "membership_disclosure"])
 def test_history_live_readback_fails_closed_on_scope_or_revision_errors(scenario, monkeypatch, fault):
     provider, sessions, _, faults = fixture_run(scenario)
     monkeypatch.setattr("tests.e2e.product_onboarding.product_catalog_live_history.check_served_assets",
@@ -149,6 +165,8 @@ def test_history_live_readback_fails_closed_on_scope_or_revision_errors(scenario
         provider.state.document["catalog_history"]["expected"]["contributions"]["project-1"]["before"]["revision"] = "99"
     elif fault == "foreign_work_scope":
         provider.state.document["catalog_history"]["expected"]["contributions"]["project-1"]["before"]["work_ids"] = ["foreign"]
+    elif fault in ("wrong_membership_end", "stale_membership", "membership_disclosure"):
+        faults[fault] = True
     elif fault == "wrong_initiative":
         provider.state.document["catalog_history"]["expected"]["initiative_id"] = "wrong-initiative"
     else:
@@ -178,3 +196,15 @@ def test_history_expectations_are_owned_and_cannot_change_after_recorded_attempt
 @pytest.fixture
 def scenario():
     return scenario_fixture.__wrapped__()
+
+
+@pytest.mark.parametrize("path", ["/memberships", "/contributions"])
+@pytest.mark.parametrize("missing", [False, True])
+def test_history_live_readback_requires_historical_header(scenario, monkeypatch, path, missing):
+    provider, sessions, _, faults = fixture_run(scenario)
+    faults.update(history_header_path=path, missing_history_header=missing)
+    monkeypatch.setattr("tests.e2e.product_onboarding.product_catalog_live_history.check_served_assets",
+                        lambda *args: None)
+    with pytest.raises(AssertionError, match="membership|Contribution"):
+        verify_live_history(provider, sessions, provider.binding["source_revision"],
+                            lambda product, editor: [{"id": product["work_id"], "project_id": product["project_id"]}])

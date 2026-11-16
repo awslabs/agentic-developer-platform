@@ -1,15 +1,45 @@
 name: Insights POC artifact finalizer
+run-name: ADP deployment ${{ inputs.adp_correlation }}
 on:
   schedule:
     - cron: '17 * * * *'
   workflow_dispatch:
     inputs:
+      phase:
+        description: Accepted native closure phase
+        type: choice
+        options: [closure]
+        required: false
+      launch_manifest:
+        description: Private approved pilot manifest path for sealed comparison
+        type: string
+        required: false
+      adp_correlation:
+        description: Engine-selected operation correlation
+        type: string
+        required: false
+      adp_source_revision:
+        description: Engine-selected campaign source revision
+        type: string
+        required: false
+      adp_definition_revision:
+        description: Engine-selected acceptance definition revision
+        type: string
+        required: false
+      adp_contract_digest:
+        description: Engine-selected delivery contract digest
+        type: string
+        required: false
       action:
         description: Probe or explicitly request terminal cleanup or a hold
         type: choice
         required: true
         default: probe
         options: [probe, abort, failure, hold]
+      campaign_id:
+        description: Protected campaign identifier for a closure receipt
+        type: string
+        required: false
       component:
         description: Registered component (only used for hold)
         type: choice
@@ -19,11 +49,20 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: insights-poc-finalize
+  group: insights-poc-finalize-${{ inputs.phase == 'closure' && 'closure' || 'artifact' }}
   cancel-in-progress: false
+env:
+  ADP_DEVLAKE_SOURCE_CREDENTIAL_ADAPTER: github-oidc
+  ADP_DEVLAKE_SOURCE_BASE_ROLE: ${{ vars.ADP_DEVLAKE_CHECKPOINT_ROLE }}
+  ADP_DEVLAKE_SOURCE_ROLES: ${{ secrets.ADP_DEVLAKE_SOURCE_ROLES }}
+  ADP_DEVLAKE_ACCOUNT: ${{ vars.ADP_DEVLAKE_ACCOUNT }}
 jobs:
   probe:
-    if: github.repository == 'aws-e/adp' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    if: inputs.action != 'closure' && inputs.phase != 'closure' && github.repository == 'aws-e/adp' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
     runs-on: arc-runner-org
     environment: adp-devlake-finalizer
     timeout-minutes: 15
@@ -32,8 +71,24 @@ jobs:
         with:
           ref: ${{ vars.ADP_DEVLAKE_FINALIZER_REVISION }}
           persist-credentials: false
+      - if: vars.ADP_DEVLAKE_CAMPAIGN_ID != ''
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.ADP_DEVLAKE_CHECKPOINT_ROLE }}
+          aws-region: ${{ vars.ADP_DEVLAKE_REGION }}
+          allowed-account-ids: ${{ vars.ADP_DEVLAKE_ACCOUNT }}
+          unset-current-credentials: true
+          force-skip-oidc: false
+      - name: Verify selected POC source roles
+        run: python3 modules/insights/poc/devlake/source_credentials.py
+      - if: vars.ADP_DEVLAKE_CAMPAIGN_ID != ''
+        run: python3 -m pip install -r modules/insights/schemas/requirements.txt
       - name: Verify selected finalizer identity and protected artifact ledger
         env:
+          ADP_DEVLAKE_RECORD_EXECUTION: 'true'
           ADP_DEVLAKE_PILOT_ID: ${{ vars.ADP_DEVLAKE_PILOT_ID }}
           ADP_DEVLAKE_LEDGER_TABLE: ${{ vars.ADP_DEVLAKE_LEDGER_TABLE }}
           ADP_DEVLAKE_ACCOUNT: ${{ vars.ADP_DEVLAKE_ACCOUNT }}
@@ -42,19 +97,396 @@ jobs:
           ADP_DEVLAKE_FINALIZER_REVISION: ${{ vars.ADP_DEVLAKE_FINALIZER_REVISION }}
           ADP_DEVLAKE_PUBLISH_ROLE: ${{ vars.ADP_DEVLAKE_PUBLISH_ROLE }}
           ADP_DEVLAKE_CONNECTION_LABEL: ${{ secrets.ADP_DEVLAKE_FINALIZE_CONNECTION_LABEL }}
+          ADP_DEVLAKE_CAMPAIGN_ID: ${{ vars.ADP_DEVLAKE_CAMPAIGN_ID }}
+          ADP_DEVLAKE_CAMPAIGN_REVISION: ${{ vars.ADP_DEVLAKE_CAMPAIGN_REVISION }}
+          ADP_DEVLAKE_STORE_CONFIG: ${{ secrets.ADP_DEVLAKE_STORE_CONFIG }}
+          ADP_DEVLAKE_NORMAL_COMPLETION: ${{ vars.ADP_DEVLAKE_NORMAL_COMPLETION }}
+          ADP_DEVLAKE_BATCH_SOURCE_CONFIG: ${{ secrets.ADP_DEVLAKE_BATCH_SOURCE_CONFIG }}
+          GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
           ACTION: ${{ inputs.action }}
           COMPONENT: ${{ inputs.component }}
         run: |
           set -euo pipefail
           if [ "$EVENT" = schedule ]; then
-            python3 modules/insights/poc/devlake/finalize.py --mode scheduled
+            if [ -n "$ADP_DEVLAKE_CAMPAIGN_ID" ] || [ -n "$ADP_DEVLAKE_CAMPAIGN_REVISION" ] || [ -n "$ADP_DEVLAKE_STORE_CONFIG" ]; then
+              test -n "$ADP_DEVLAKE_CAMPAIGN_ID"
+              test -n "$ADP_DEVLAKE_CAMPAIGN_REVISION"
+              test -n "$ADP_DEVLAKE_STORE_CONFIG"
+              umask 077
+              printf '%s' "$ADP_DEVLAKE_STORE_CONFIG" > "$RUNNER_TEMP/store.json"
+              completion_args=()
+              if [ "${ADP_DEVLAKE_NORMAL_COMPLETION:-}" = true ]; then
+                completion_args=(--plan docs/engineering-insights/devlake-poc/delivery-flow/acceptance-mapping.json)
+              fi
+              if [ -n "${ADP_DEVLAKE_BATCH_SOURCE_CONFIG:-}" ]; then
+                printf '%s' "$ADP_DEVLAKE_BATCH_SOURCE_CONFIG" > "$RUNNER_TEMP/cleanup-source.json"
+                completion_args+=(--source-config "$RUNNER_TEMP/cleanup-source.json")
+              fi
+              python3 modules/insights/poc/devlake/campaign_cleanup.py \
+                --config "$RUNNER_TEMP/store.json" --campaign-id "$ADP_DEVLAKE_CAMPAIGN_ID" \
+                --revision "$ADP_DEVLAKE_CAMPAIGN_REVISION" "${completion_args[@]}"
+            else
+              python3 modules/insights/poc/devlake/finalize.py --mode scheduled
+            fi
           elif [ "$EVENT" = workflow_dispatch ]; then
             if [ "$ACTION" = hold ]; then
               python3 modules/insights/poc/devlake/finalize.py --mode manual --action hold --component "$COMPONENT"
+            elif [ -n "$ADP_DEVLAKE_CAMPAIGN_ID" ] || [ -n "$ADP_DEVLAKE_CAMPAIGN_REVISION" ] || [ -n "$ADP_DEVLAKE_STORE_CONFIG" ]; then
+              test -n "$ADP_DEVLAKE_CAMPAIGN_ID"
+              test -n "$ADP_DEVLAKE_CAMPAIGN_REVISION"
+              test -n "$ADP_DEVLAKE_STORE_CONFIG"
+              umask 077
+              printf '%s' "$ADP_DEVLAKE_STORE_CONFIG" > "$RUNNER_TEMP/store.json"
+              cleanup_args=()
+              if [ -n "${ADP_DEVLAKE_BATCH_SOURCE_CONFIG:-}" ]; then
+                printf '%s' "$ADP_DEVLAKE_BATCH_SOURCE_CONFIG" > "$RUNNER_TEMP/cleanup-source.json"
+                cleanup_args=(--source-config "$RUNNER_TEMP/cleanup-source.json")
+              fi
+              python3 modules/insights/poc/devlake/campaign_cleanup.py \
+                --config "$RUNNER_TEMP/store.json" --campaign-id "$ADP_DEVLAKE_CAMPAIGN_ID" \
+                --revision "$ADP_DEVLAKE_CAMPAIGN_REVISION" --mode manual --action "$ACTION" "${cleanup_args[@]}"
             else
               python3 modules/insights/poc/devlake/finalize.py --mode manual --action "$ACTION"
             fi
           else
             exit 1
           fi
+  billing-reconciliation:
+    if: github.event_name == 'schedule' && github.repository == 'aws-e/adp' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: arc-runner-org
+    environment: adp-devlake-campaign
+    timeout-minutes: 20
+    env:
+      ADP_DEVLAKE_STORE_CONFIG: ${{ secrets.ADP_DEVLAKE_STORE_CONFIG }}
+      ADP_DEVLAKE_BATCH_SOURCE_CONFIG: ${{ secrets.ADP_DEVLAKE_BATCH_SOURCE_CONFIG }}
+    steps:
+      - name: Select an already configured campaign
+        id: selected
+        run: |
+          if [ -z "$ADP_DEVLAKE_STORE_CONFIG" ] && [ -z "$ADP_DEVLAKE_BATCH_SOURCE_CONFIG" ]; then
+            echo 'present=false' >> "$GITHUB_OUTPUT"
+          elif [ -z "$ADP_DEVLAKE_STORE_CONFIG" ] || [ -z "$ADP_DEVLAKE_BATCH_SOURCE_CONFIG" ]; then
+            exit 1
+          else
+            echo 'present=true' >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.selected.outputs.present == 'true'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ vars.ADP_DEVLAKE_CAMPAIGN_REVISION }}
+          persist-credentials: false
+      - if: steps.selected.outputs.present == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - if: steps.selected.outputs.present == 'true'
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.ADP_DEVLAKE_CHECKPOINT_ROLE }}
+          aws-region: ${{ vars.ADP_DEVLAKE_REGION }}
+          allowed-account-ids: ${{ vars.ADP_DEVLAKE_ACCOUNT }}
+          unset-current-credentials: true
+          force-skip-oidc: false
+      - name: Verify selected POC source roles
+        if: steps.selected.outputs.present == 'true'
+        run: python3 modules/insights/poc/devlake/source_credentials.py
+      - if: steps.selected.outputs.present == 'true'
+        run: python3 -m pip install -r modules/insights/schemas/requirements.txt
+      - if: steps.selected.outputs.present == 'true'
+        run: |
+          set -euo pipefail
+          umask 077
+          printf '%s' "$ADP_DEVLAKE_STORE_CONFIG" > "$RUNNER_TEMP/store.json"
+          printf '%s' "$ADP_DEVLAKE_BATCH_SOURCE_CONFIG" > "$RUNNER_TEMP/batch-source.json"
+          read -r campaign_id revision < <(python3 -c 'import json,sys; config=json.load(open(sys.argv[1])); print(config["campaign_id"], config["source_revision"])' "$RUNNER_TEMP/batch-source.json")
+          test "$(git rev-parse HEAD)" = "$revision"
+          mkdir -m 700 "$RUNNER_TEMP/billing" "$RUNNER_TEMP/readback"
+          python3 modules/insights/poc/devlake/operating_batch_source.py \
+            --config "$RUNNER_TEMP/batch-source.json" --store-config "$RUNNER_TEMP/store.json" \
+            --root "$RUNNER_TEMP/billing" --campaign-id "$campaign_id" \
+            --revision "$revision" --reconcile-billing-due > "$RUNNER_TEMP/billing-status.json"
+          status=$(python3 -c 'import json,sys; result=json.load(open(sys.argv[1])); valid=result.get("scope") == "independent-cumulative-billing" and result.get("status") in ("not-ready", "pending", "unavailable"); print(result["status"]) if valid else sys.exit(1)' "$RUNNER_TEMP/billing-status.json")
+          if [ "$status" = unavailable ]; then
+            python3 modules/insights/poc/devlake/operating_batch_source.py \
+              --config "$RUNNER_TEMP/batch-source.json" --store-config "$RUNNER_TEMP/store.json" \
+              --root "$RUNNER_TEMP/readback" --campaign-id "$campaign_id" \
+              --revision "$revision" --reconcile-billing > "$RUNNER_TEMP/billing-readback.json"
+            python3 - "$RUNNER_TEMP/billing-status.json" "$RUNNER_TEMP/billing-readback.json" <<'PY'
+          import json
+          import sys
+          issued, verified = (json.load(open(path)) for path in sys.argv[1:])
+          if (issued.get("status") != "unavailable" or
+                  not isinstance(issued.get("receipt_sha256"), str) or
+                  len(issued["receipt_sha256"]) != 64 or
+                  verified.get("status") != "unavailable" or
+                  verified.get("replayed") is not True or
+                  verified.get("receipt_sha256") != issued["receipt_sha256"]):
+              sys.exit(1)
+          PY
+          fi
+          echo "billing-status=$status" >> "$GITHUB_OUTPUT"
+  closure-authority:
+    if: github.event_name == 'workflow_dispatch' && inputs.phase == 'closure' && github.repository == 'aws-e/adp' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: arc-runner-org
+    environment: adp-devlake-campaign
+    timeout-minutes: 10
+    env:
+      CLOSURE_AUTHORITY_CONFIG: ${{ secrets.ADP_DEVLAKE_CLOSURE_AUTHORITY_CONFIG }}
+      ADP_CORRELATION: ${{ inputs.adp_correlation }}
+      ADP_SOURCE_REVISION: ${{ inputs.adp_source_revision }}
+      ADP_DEFINITION_REVISION: ${{ inputs.adp_definition_revision }}
+      ADP_CONTRACT_DIGEST: ${{ inputs.adp_contract_digest }}
+      GITHUB_WORKFLOW_SHA: ${{ github.workflow_sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Authorize the bound closure job before evaluating its receipt
+        run: |
+          umask 077
+          test -n "$CLOSURE_AUTHORITY_CONFIG"
+          printf '%s' "$CLOSURE_AUTHORITY_CONFIG" > "$RUNNER_TEMP/closure-authority-config.json"
+          python3 modules/insights/poc/devlake/authority_job.py --phase closure \
+            --config "$RUNNER_TEMP/closure-authority-config.json" --output "$RUNNER_TEMP/authority.json" \
+            --public-output "$RUNNER_TEMP/observation.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: devlake-closure-authority-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/observation.json
+          if-no-files-found: error
+          retention-days: 7
+  closure-receipt:
+    needs: closure-authority
+    if: github.event_name == 'workflow_dispatch' && inputs.phase == 'closure' && github.repository == 'aws-e/adp' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    permissions:
+      contents: read
+      actions: read
+      issues: read
+      id-token: write
+    runs-on: arc-runner-org
+    environment: adp-devlake-campaign
+    timeout-minutes: 20
+    outputs:
+      receipt_sha256: ${{ steps.seal.outputs.receipt_sha256 }}
+      outcome: ${{ steps.evaluate.outputs.outcome }}
+    env:
+      CAMPAIGN_ID: ${{ inputs.campaign_id }}
+      CAMPAIGN_REVISION: ${{ vars.ADP_DEVLAKE_CAMPAIGN_REVISION }}
+      LAUNCH_MANIFEST: ${{ inputs.launch_manifest }}
+      adp_correlation: ${{ inputs.adp_correlation }}
+      adp_source_revision: ${{ inputs.adp_source_revision }}
+      adp_definition_revision: ${{ inputs.adp_definition_revision }}
+      adp_contract_digest: ${{ inputs.adp_contract_digest }}
+      ADP_DEVLAKE_WORKFLOW_SHA: ${{ github.workflow_sha }}
+      ADP_DEVLAKE_STORE_CONFIG: ${{ secrets.ADP_DEVLAKE_STORE_CONFIG }}
+      ADP_DEVLAKE_CLOSURE_MANIFEST: ${{ secrets.ADP_DEVLAKE_CLOSURE_MANIFEST }}
+      ADP_DEVLAKE_SOURCE_BINDINGS: ${{ secrets.ADP_DEVLAKE_SOURCE_BINDINGS }}
+      CLOSURE_AUTHORITY_CONFIG: ${{ secrets.ADP_DEVLAKE_CLOSURE_AUTHORITY_CONFIG }}
+      CLOSURE_NATIVE_CONFIG: ${{ secrets.ADP_DEVLAKE_CLOSURE_NATIVE_CONFIG }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.ADP_DEVLAKE_CHECKPOINT_ROLE }}
+          aws-region: ${{ vars.ADP_DEVLAKE_REGION }}
+          allowed-account-ids: ${{ vars.ADP_DEVLAKE_ACCOUNT }}
+          unset-current-credentials: true
+          force-skip-oidc: false
+      - name: Verify selected POC source roles
+        run: python3 modules/insights/poc/devlake/source_credentials.py
+      - run: python3 -m pip install -r modules/insights/schemas/requirements.txt
+      - run: |
+          umask 077
+          printf '%s' "$ADP_DEVLAKE_STORE_CONFIG" > "$RUNNER_TEMP/store.json"
+          printf '%s' "$ADP_DEVLAKE_CLOSURE_MANIFEST" > "$RUNNER_TEMP/closure-manifest.json"
+          mkdir -m 700 "$RUNNER_TEMP/campaign"
+          python3 modules/insights/poc/devlake/checkpoint_store.py restore-final \
+            --config "$RUNNER_TEMP/store.json" --root "$RUNNER_TEMP/campaign" \
+            --campaign-id "$CAMPAIGN_ID" --revision "$CAMPAIGN_REVISION"
+          python3 modules/insights/poc/devlake/checkpoint_store.py verify-final-index \
+            --config "$RUNNER_TEMP/store.json" --root "$RUNNER_TEMP/campaign" \
+            --campaign-id "$CAMPAIGN_ID" --revision "$CAMPAIGN_REVISION"
+          python3 modules/insights/poc/devlake/closure_receipt.py admit \
+            --config "$RUNNER_TEMP/store.json" --root "$RUNNER_TEMP/campaign" \
+            --campaign-id "$CAMPAIGN_ID" --revision "$CAMPAIGN_REVISION" \
+            --launch-manifest "$LAUNCH_MANIFEST" \
+            --closure-manifest "$RUNNER_TEMP/closure-manifest.json"
+      - name: Evaluate pinned closure observations without claiming acceptance
+        id: evaluate
+        run: |
+          umask 077
+          test ! -e "$RUNNER_TEMP/closure-receipt.json"
+          test -n "$CLOSURE_AUTHORITY_CONFIG"
+          printf '%s' "$CLOSURE_AUTHORITY_CONFIG" > "$RUNNER_TEMP/closure-authority-config.json"
+          native_args=()
+          if [ -n "$CLOSURE_NATIVE_CONFIG" ]; then
+            printf '%s' "$CLOSURE_NATIVE_CONFIG" > "$RUNNER_TEMP/closure-native-config.json"
+            native_args=(--native-config "$RUNNER_TEMP/closure-native-config.json")
+          fi
+          if python3 modules/insights/poc/devlake/verify_campaign.py \
+            --phase closure --manifest "$RUNNER_TEMP/closure-manifest.json" \
+            --authority-config "$RUNNER_TEMP/closure-authority-config.json" \
+            "${native_args[@]}" \
+            --plan docs/engineering-insights/devlake-poc/delivery-flow/acceptance-mapping.json \
+            --output "$RUNNER_TEMP/closure-receipt.json"; then
+            outcome=pass
+          else
+            status=$?
+            case "$status" in
+              2) outcome=incomplete ;;
+              3) outcome=fail ;;
+              *) exit "$status" ;;
+            esac
+          fi
+          test -s "$RUNNER_TEMP/closure-receipt.json"
+          echo "outcome=$outcome" >> "$GITHUB_OUTPUT"
+      - name: Seal closure receipt in private storage and verify its digest
+        id: seal
+        env:
+          CLOSURE_OUTCOME: ${{ steps.evaluate.outputs.outcome }}
+        run: |
+          umask 077
+          qualification=()
+          case "$CLOSURE_OUTCOME" in
+            pass) qualification=(--qualified --plan docs/engineering-insights/devlake-poc/delivery-flow/acceptance-mapping.json) ;;
+            incomplete|fail) ;;
+            *) exit 1 ;;
+          esac
+          python3 modules/insights/poc/devlake/closure_receipt.py publish \
+            --config "$RUNNER_TEMP/store.json" --root "$RUNNER_TEMP/campaign" \
+            --campaign-id "$CAMPAIGN_ID" --revision "$CAMPAIGN_REVISION" \
+            --closure-revision "$adp_source_revision" \
+            --receipt "$RUNNER_TEMP/closure-receipt.json" "${qualification[@]}" > "$RUNNER_TEMP/closure-ack.json"
+          python3 modules/insights/poc/devlake/closure_receipt.py verify \
+            --config "$RUNNER_TEMP/store.json" --root "$RUNNER_TEMP/campaign" \
+            --campaign-id "$CAMPAIGN_ID" --revision "$CAMPAIGN_REVISION" \
+            --closure-revision "$adp_source_revision" "${qualification[@]}" > "$RUNNER_TEMP/verified-ack.json"
+          cmp "$RUNNER_TEMP/closure-ack.json" "$RUNNER_TEMP/verified-ack.json"
+          python3 -c 'import json,sys; print("receipt_sha256="+json.load(open(sys.argv[1]))["sha256"])' \
+            "$RUNNER_TEMP/closure-ack.json" >> "$GITHUB_OUTPUT"
+  closure-verify:
+    needs: closure-receipt
+    if: needs.closure-receipt.outputs.outcome == 'incomplete' || needs.closure-receipt.outputs.outcome == 'fail'
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: arc-runner-org
+    environment: adp-devlake-campaign
+    timeout-minutes: 20
+    env:
+      CAMPAIGN_ID: ${{ inputs.campaign_id }}
+      CAMPAIGN_REVISION: ${{ vars.ADP_DEVLAKE_CAMPAIGN_REVISION }}
+      adp_source_revision: ${{ inputs.adp_source_revision }}
+      ADP_DEVLAKE_STORE_CONFIG: ${{ secrets.ADP_DEVLAKE_STORE_CONFIG }}
+      EXPECTED_RECEIPT_SHA256: ${{ needs.closure-receipt.outputs.receipt_sha256 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.ADP_DEVLAKE_CHECKPOINT_ROLE }}
+          aws-region: ${{ vars.ADP_DEVLAKE_REGION }}
+          allowed-account-ids: ${{ vars.ADP_DEVLAKE_ACCOUNT }}
+          unset-current-credentials: true
+          force-skip-oidc: false
+      - name: Verify selected POC source roles
+        run: python3 modules/insights/poc/devlake/source_credentials.py
+      - run: python3 -m pip install -r modules/insights/schemas/requirements.txt
+      - name: Read back the private receipt on a fresh protected runner
+        run: |
+          umask 077
+          printf '%s' "$ADP_DEVLAKE_STORE_CONFIG" > "$RUNNER_TEMP/store.json"
+          mkdir -m 700 "$RUNNER_TEMP/campaign"
+          python3 modules/insights/poc/devlake/checkpoint_store.py restore-final \
+            --config "$RUNNER_TEMP/store.json" --root "$RUNNER_TEMP/campaign" \
+            --campaign-id "$CAMPAIGN_ID" --revision "$CAMPAIGN_REVISION"
+          python3 modules/insights/poc/devlake/checkpoint_store.py verify-final-index \
+            --config "$RUNNER_TEMP/store.json" --root "$RUNNER_TEMP/campaign" \
+            --campaign-id "$CAMPAIGN_ID" --revision "$CAMPAIGN_REVISION"
+          python3 modules/insights/poc/devlake/closure_receipt.py verify \
+            --config "$RUNNER_TEMP/store.json" --root "$RUNNER_TEMP/campaign" \
+            --campaign-id "$CAMPAIGN_ID" --revision "$CAMPAIGN_REVISION" \
+            --closure-revision "$adp_source_revision" > "$RUNNER_TEMP/closure-ack.json"
+          python3 -c 'import json,os,sys; ack=json.load(open(sys.argv[1])); expected=os.environ["EXPECTED_RECEIPT_SHA256"]; sys.exit(0 if expected and ack == {"scope":"incomplete-closure-readback","sha256":expected} else 1)' \
+            "$RUNNER_TEMP/closure-ack.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: devlake-closure-incomplete-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/closure-ack.json
+          if-no-files-found: error
+      - name: Refuse unverified closure
+        run: exit 1
+  finalize:
+    needs: closure-receipt
+    if: needs.closure-receipt.outputs.outcome == 'pass'
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: arc-runner-org
+    environment: adp-devlake-campaign
+    timeout-minutes: 20
+    env:
+      CAMPAIGN_ID: ${{ inputs.campaign_id }}
+      CAMPAIGN_REVISION: ${{ vars.ADP_DEVLAKE_CAMPAIGN_REVISION }}
+      adp_source_revision: ${{ inputs.adp_source_revision }}
+      adp_definition_revision: ${{ inputs.adp_definition_revision }}
+      ADP_DEVLAKE_WORKFLOW_SHA: ${{ github.workflow_sha }}
+      ADP_DEVLAKE_STORE_CONFIG: ${{ secrets.ADP_DEVLAKE_STORE_CONFIG }}
+      EXPECTED_RECEIPT_SHA256: ${{ needs.closure-receipt.outputs.receipt_sha256 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.ADP_DEVLAKE_CHECKPOINT_ROLE }}
+          aws-region: ${{ vars.ADP_DEVLAKE_REGION }}
+          allowed-account-ids: ${{ vars.ADP_DEVLAKE_ACCOUNT }}
+          unset-current-credentials: true
+          force-skip-oidc: false
+      - name: Verify selected POC source roles
+        run: python3 modules/insights/poc/devlake/source_credentials.py
+      - run: python3 -m pip install -r modules/insights/schemas/requirements.txt
+      - name: Independently read and export the qualified native summary
+        run: |
+          umask 077
+          printf '%s' "$ADP_DEVLAKE_STORE_CONFIG" > "$RUNNER_TEMP/store.json"
+          mkdir -m 700 "$RUNNER_TEMP/campaign"
+          python3 modules/insights/poc/devlake/checkpoint_store.py restore-final \
+            --config "$RUNNER_TEMP/store.json" --root "$RUNNER_TEMP/campaign" \
+            --campaign-id "$CAMPAIGN_ID" --revision "$CAMPAIGN_REVISION"
+          python3 modules/insights/poc/devlake/closure_receipt.py verify \
+            --config "$RUNNER_TEMP/store.json" --root "$RUNNER_TEMP/campaign" \
+            --campaign-id "$CAMPAIGN_ID" --revision "$CAMPAIGN_REVISION" \
+            --closure-revision "$adp_source_revision" --qualified \
+            --plan docs/engineering-insights/devlake-poc/delivery-flow/acceptance-mapping.json \
+            --expected-sha256 "$EXPECTED_RECEIPT_SHA256" --output "$RUNNER_TEMP/summary.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: devlake-closure-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/summary.json
+          if-no-files-found: error

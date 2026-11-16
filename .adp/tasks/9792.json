@@ -1,0 +1,493 @@
+{
+  "version": 2,
+  "issue": 9792,
+  "updated_at": "2026-11-11T16:09:35.169Z",
+  "node_address": "adp-8149/epic-8149/w1/s10",
+  "flow_id": "483b74aa-8da8-462e-a73b-395c91eb4558",
+  "plan": [
+    {
+      "id": "normalize",
+      "title": "Make admitted service findings reusable without re-running assessments",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "read",
+      "title": "Read supported service evidence without expanding authority",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "revoke",
+      "title": "Keep revoked or unauthorized findings out of later reads",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "reuse",
+      "title": "Prove a later authorized task can reuse a prior result",
+      "status": "done",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-c-wire",
+        "AC-04-t1",
+        "AC-04-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "repair-ci-dependencies",
+      "title": "Run the L5 integration scenarios under the maintained Context CI setup",
+      "status": "done",
+      "taskIds": [
+        "F1-infra",
+        "F1-test"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "repair-ci-format",
+      "title": "Make the L5 changes pass required Gateway formatting checks",
+      "status": "done",
+      "taskIds": [
+        "CI-format-code",
+        "CI-format-test"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Normalize all five admitted L5 kinds into revisioned understanding evidence",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "libs/python/adp-common/src/adp_platform_common/l5_contributions/projection.py",
+        "libs/python/adp-common/src/adp_platform_common/understanding.py"
+      ],
+      "note": "Prior completion preserved; unchanged by this repair.",
+      "planStep": {
+        "id": "normalize",
+        "title": "Make admitted service findings reusable without re-running assessments"
+      },
+      "started_at": "2026-11-11T16:09:35.169Z",
+      "finished_at": "2026-11-11T16:09:35.169Z",
+      "run_id": "80a61793-6e1c-524d-aa9f-47d26feaa998",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; unchanged by this repair."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect durable contribution admission to normalized Product readback",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/knowledge/understanding_l5.py"
+      ],
+      "note": "Prior completion preserved; unchanged by this repair.",
+      "planStep": {
+        "id": "normalize",
+        "title": "Make admitted service findings reusable without re-running assessments"
+      },
+      "started_at": "2026-11-11T16:09:35.169Z",
+      "finished_at": "2026-11-11T16:09:35.169Z",
+      "run_id": "80a61793-6e1c-524d-aa9f-47d26feaa998",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; unchanged by this repair."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run five-kind integration replay with lost acknowledgement and duplicate revision fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/agent-context/tests/integration/test_product_l5_context.py"
+      ],
+      "note": "Replay selector passed again after formatting; consumer and SQL adapter remain emulated.",
+      "planStep": {
+        "id": "normalize",
+        "title": "Make admitted service findings reusable without re-running assessments"
+      },
+      "started_at": "2026-11-11T16:09:35.169Z",
+      "finished_at": "2026-11-11T16:09:35.169Z",
+      "run_id": "80a61793-6e1c-524d-aa9f-47d26feaa998",
+      "attempt": 1,
+      "checkpoint_note": "Replay selector passed again after formatting; consumer and SQL adapter remain emulated."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Qualify supported service details and mark unsupported exports unavailable",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "libs/python/adp-common/src/adp_platform_common/l5_contributions/projection.py",
+        "docs/product-context/l5-capabilities.md"
+      ],
+      "note": "Prior completion preserved; unchanged by this repair.",
+      "planStep": {
+        "id": "read",
+        "title": "Read supported service evidence without expanding authority"
+      },
+      "started_at": "2026-11-11T16:09:35.169Z",
+      "finished_at": "2026-11-11T16:09:35.169Z",
+      "run_id": "80a61793-6e1c-524d-aa9f-47d26feaa998",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; unchanged by this repair."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Route owning-service details through current caller authority",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/knowledge/understanding_l5_reads.py",
+        "modules/gateway/src/knowledge/understanding_routes.py"
+      ],
+      "note": "Formatting only; parsed syntax trees unchanged and affected tests passed.",
+      "planStep": {
+        "id": "read",
+        "title": "Read supported service evidence without expanding authority"
+      },
+      "started_at": "2026-11-11T16:09:35.169Z",
+      "finished_at": "2026-11-11T16:09:35.169Z",
+      "run_id": "80a61793-6e1c-524d-aa9f-47d26feaa998",
+      "attempt": 1,
+      "checkpoint_note": "Formatting only; parsed syntax trees unchanged and affected tests passed."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run scoped integration comparison of publication and qualified service revisions",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/agent-context/tests/integration/test_product_l5_context.py"
+      ],
+      "note": "Comparison selector passed again; owning-service readers remain mocked.",
+      "planStep": {
+        "id": "read",
+        "title": "Read supported service evidence without expanding authority"
+      },
+      "started_at": "2026-11-11T16:09:35.169Z",
+      "finished_at": "2026-11-11T16:09:35.169Z",
+      "run_id": "80a61793-6e1c-524d-aa9f-47d26feaa998",
+      "attempt": 1,
+      "checkpoint_note": "Comparison selector passed again; owning-service readers remain mocked."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Assert unavailable DevOps topology and opaque exports contain no fabricated evidence",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/agent-context/tests/integration/test_product_l5_context.py"
+      ],
+      "note": "Unavailable-export assertions passed again.",
+      "planStep": {
+        "id": "read",
+        "title": "Read supported service evidence without expanding authority"
+      },
+      "started_at": "2026-11-11T16:09:35.169Z",
+      "finished_at": "2026-11-11T16:09:35.169Z",
+      "run_id": "80a61793-6e1c-524d-aa9f-47d26feaa998",
+      "attempt": 1,
+      "checkpoint_note": "Unavailable-export assertions passed again."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Prevent tombstone replay and recheck Product and task scope before releasing reads",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/knowledge/understanding_l5_reads.py",
+        "modules/gateway/src/knowledge/understanding_routes.py"
+      ],
+      "note": "Formatting only; parsed syntax trees unchanged and affected tests passed.",
+      "planStep": {
+        "id": "revoke",
+        "title": "Keep revoked or unauthorized findings out of later reads"
+      },
+      "started_at": "2026-11-11T16:09:35.169Z",
+      "finished_at": "2026-11-11T16:09:35.169Z",
+      "run_id": "80a61793-6e1c-524d-aa9f-47d26feaa998",
+      "attempt": 1,
+      "checkpoint_note": "Formatting only; parsed syntax trees unchanged and affected tests passed."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run before-and-after-index invalidation replay integration fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/agent-context/tests/integration/test_product_l5_context.py"
+      ],
+      "note": "All five parametrized invalidation cases passed again.",
+      "planStep": {
+        "id": "revoke",
+        "title": "Keep revoked or unauthorized findings out of later reads"
+      },
+      "started_at": "2026-11-11T16:09:35.169Z",
+      "finished_at": "2026-11-11T16:09:35.169Z",
+      "run_id": "80a61793-6e1c-524d-aa9f-47d26feaa998",
+      "attempt": 1,
+      "checkpoint_note": "All five parametrized invalidation cases passed again."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Assert cross-tenant, cross-Product and revoked-task reads fail closed",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/agent-context/tests/integration/test_product_l5_context.py",
+        "modules/gateway/tests/unit/test_understanding_l5.py",
+        "modules/gateway/tests/products/test_l5_consumer_task_authority.py"
+      ],
+      "note": "Context scope/revocation and Gateway route/task-authority tests passed after formatting.",
+      "planStep": {
+        "id": "revoke",
+        "title": "Keep revoked or unauthorized findings out of later reads"
+      },
+      "started_at": "2026-11-11T16:09:35.169Z",
+      "finished_at": "2026-11-11T16:09:35.169Z",
+      "run_id": "80a61793-6e1c-524d-aa9f-47d26feaa998",
+      "attempt": 1,
+      "checkpoint_note": "Context scope/revocation and Gateway route/task-authority tests passed after formatting."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Provide bounded later-consumer access with attributable usage receipts",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/knowledge/understanding_l5_reads.py"
+      ],
+      "note": "Formatting only; parsed syntax tree unchanged and affected tests passed.",
+      "planStep": {
+        "id": "reuse",
+        "title": "Prove a later authorized task can reuse a prior result"
+      },
+      "started_at": "2026-11-11T16:09:35.169Z",
+      "finished_at": "2026-11-11T16:09:35.169Z",
+      "run_id": "80a61793-6e1c-524d-aa9f-47d26feaa998",
+      "attempt": 1,
+      "checkpoint_note": "Formatting only; parsed syntax tree unchanged and affected tests passed."
+    },
+    {
+      "id": "AC-04-c-wire",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Connect Product understanding readback to the authorized later-task adapter",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/knowledge/understanding_routes.py",
+        "docs/product-context/l5-capabilities.md"
+      ],
+      "note": "Route formatting only; parsed syntax tree unchanged. Documentation unchanged.",
+      "planStep": {
+        "id": "reuse",
+        "title": "Prove a later authorized task can reuse a prior result"
+      },
+      "started_at": "2026-11-11T16:09:35.169Z",
+      "finished_at": "2026-11-11T16:09:35.169Z",
+      "run_id": "80a61793-6e1c-524d-aa9f-47d26feaa998",
+      "attempt": 1,
+      "checkpoint_note": "Route formatting only; parsed syntax tree unchanged. Documentation unchanged."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run controlled later-consumer integration with prior-result receipt assertions",
+      "status": "done",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-c-wire"
+      ],
+      "files": [
+        "modules/agent-context/tests/integration/test_product_l5_context.py"
+      ],
+      "note": "Controlled later-consumer selector passed again; not W3 live evidence.",
+      "planStep": {
+        "id": "reuse",
+        "title": "Prove a later authorized task can reuse a prior result"
+      },
+      "started_at": "2026-11-11T16:09:35.169Z",
+      "finished_at": "2026-11-11T16:09:35.169Z",
+      "run_id": "80a61793-6e1c-524d-aa9f-47d26feaa998",
+      "attempt": 1,
+      "checkpoint_note": "Controlled later-consumer selector passed again; not W3 live evidence."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Assert unauthorized later-task access cannot generate a usage receipt",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_l5_consumer_task_authority.py"
+      ],
+      "note": "Task-authority suite passed after formatter-only changes; assertions unchanged.",
+      "planStep": {
+        "id": "reuse",
+        "title": "Prove a later authorized task can reuse a prior result"
+      },
+      "started_at": "2026-11-11T16:09:35.169Z",
+      "finished_at": "2026-11-11T16:09:35.169Z",
+      "run_id": "80a61793-6e1c-524d-aa9f-47d26feaa998",
+      "attempt": 1,
+      "checkpoint_note": "Task-authority suite passed after formatter-only changes; assertions unchanged."
+    },
+    {
+      "id": "F1-infra",
+      "kind": "infra",
+      "criterion": "F1",
+      "title": "Install the cross-module dependencies required by Context integration tests",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/agent-context-ci.yml"
+      ],
+      "note": "Published repair at 47ce154 preserved; workflow unchanged in this batch.",
+      "planStep": {
+        "id": "repair-ci-dependencies",
+        "title": "Run the L5 integration scenarios under the maintained Context CI setup"
+      },
+      "started_at": "2026-11-11T16:09:35.169Z",
+      "finished_at": "2026-11-11T16:09:35.169Z",
+      "run_id": "80a61793-6e1c-524d-aa9f-47d26feaa998",
+      "attempt": 1,
+      "checkpoint_note": "Published repair at 47ce154 preserved; workflow unchanged in this batch."
+    },
+    {
+      "id": "F1-test",
+      "kind": "test",
+      "criterion": "F1",
+      "title": "Verify the L5 scenarios without test-side source-path workarounds",
+      "status": "done",
+      "covers": [
+        "F1-infra"
+      ],
+      "files": [
+        "modules/agent-context/tests/integration/test_product_l5_context.py"
+      ],
+      "note": "Prior repair preserved. All 10 scenarios passed again with Context-only PYTHONPATH.",
+      "planStep": {
+        "id": "repair-ci-dependencies",
+        "title": "Run the L5 integration scenarios under the maintained Context CI setup"
+      },
+      "started_at": "2026-11-11T16:09:35.169Z",
+      "finished_at": "2026-11-11T16:09:35.169Z",
+      "run_id": "80a61793-6e1c-524d-aa9f-47d26feaa998",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair preserved. All 10 scenarios passed again with Context-only PYTHONPATH."
+    },
+    {
+      "id": "CI-format-code",
+      "kind": "code",
+      "criterion": "Required Gateway Lint check",
+      "title": "Apply required formatting to the three failing PR files",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/knowledge/understanding_l5_reads.py",
+        "modules/gateway/src/knowledge/understanding_routes.py",
+        "modules/gateway/tests/products/test_l5_consumer_task_authority.py"
+      ],
+      "note": "Applied Ruff 0.9.6 formatter output only; verified identical parsed syntax trees before and after.",
+      "planStep": {
+        "id": "repair-ci-format",
+        "title": "Make the L5 changes pass required Gateway formatting checks"
+      },
+      "started_at": "2026-11-11T16:09:35.169Z",
+      "finished_at": "2026-11-11T16:09:35.169Z",
+      "run_id": "80a61793-6e1c-524d-aa9f-47d26feaa998",
+      "attempt": 1,
+      "checkpoint_note": "Applied Ruff 0.9.6 formatter output only; verified identical parsed syntax trees before and after."
+    },
+    {
+      "id": "CI-format-test",
+      "kind": "test",
+      "criterion": "Required Gateway Lint check",
+      "title": "Verify full Gateway lint and affected L5 behavior after formatting",
+      "status": "done",
+      "covers": [
+        "CI-format-code"
+      ],
+      "files": [
+        "modules/gateway/tests/unit/test_understanding_l5.py",
+        "modules/gateway/tests/products/test_l5_consumer_task_authority.py",
+        "modules/agent-context/tests/integration/test_product_l5_context.py"
+      ],
+      "note": "Both full Gateway lint commands passed across 3,097 files. Gateway tests: 12 passed. Context integration: 10 passed. No skips; pip check and diff check passed.",
+      "planStep": {
+        "id": "repair-ci-format",
+        "title": "Make the L5 changes pass required Gateway formatting checks"
+      },
+      "started_at": "2026-11-11T16:09:35.169Z",
+      "finished_at": "2026-11-11T16:09:35.169Z",
+      "run_id": "80a61793-6e1c-524d-aa9f-47d26feaa998",
+      "attempt": 1,
+      "checkpoint_note": "Both full Gateway lint commands passed across 3,097 files. Gateway tests: 12 passed. Context integration: 10 passed. No skips; pip check and diff check passed."
+    }
+  ]
+}

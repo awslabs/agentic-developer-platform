@@ -104,9 +104,9 @@ variable "job_image_digest" {
 }
 
 variable "job_endpoints" {
-  description = "Existing shared internal GitLab ALB interface; the private S3 cache endpoint is created in runner state."
+  description = "Shared internal GitLab ALB endpoint. Omit gitlab_eni_id to discover its current interface during planning; an explicit ID pins a reviewed interface."
   type = map(object({
-    gitlab_eni_id = string
+    gitlab_eni_id = optional(string)
   }))
   default = {}
 
@@ -114,8 +114,36 @@ variable "job_endpoints" {
     condition = alltrue([
       for group_id, endpoints in var.job_endpoints :
       contains(keys(var.groups), group_id) &&
-      can(regex("^eni-[0-9a-f]{8,17}$", endpoints.gitlab_eni_id))
+      (endpoints.gitlab_eni_id == null || can(regex("^eni-[0-9a-f]{8,17}$", endpoints.gitlab_eni_id)))
     ])
     error_message = "Only a qualified private GitLab ALB interface may be provided."
   }
+}
+
+variable "release_lock_file" {
+  description = "Private reviewed release-lock JSON, retained only for this apply. Empty uses the bundled source lock."
+  type        = string
+  default     = ""
+}
+
+variable "release_lock_sha256" {
+  description = "Reviewed SHA-256 of the private release lock. Required when release_lock_file is set."
+  type        = string
+  default     = ""
+}
+
+variable "manager_activation_enabled" {
+  description = "Keep false for the reviewed foundation stage; enable only after scoped IAM policies and runner credentials are ready."
+  type        = bool
+  default     = true
+  validation {
+    condition     = !var.manager_activation_enabled || var.runtime_iam_policies_enabled
+    error_message = "Manager activation requires the bound runtime IAM policies."
+  }
+}
+
+variable "runtime_iam_policies_enabled" {
+  description = "Keep false while creating the capacity foundation; enable after its ASG and launch-template identifiers can bind exact policies."
+  type        = bool
+  default     = true
 }

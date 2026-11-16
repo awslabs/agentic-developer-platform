@@ -1,21 +1,10 @@
-/**
- * Tests for Navigation component — Issues #3590, #3773.
- *
- * Verifies: GitLab link is feature-gated behind FEATURE_GITLAB_ENABLED
- * (fail-closed). When enabled, renders as a plain <a> tag (not NavLink),
- * with href="/gitlab-launch" so the fallback resumes ADP authentication.
- */
+/** Navigation visibility and permission gates. */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { Navigation } from '@/components/Navigation';
 import { Permission } from '@/types';
-
-// Mock auth service — getAccessToken returns null by default (no SSO redirect)
-vi.mock('@/services/auth', () => ({
-  getAccessToken: () => null,
-}));
 
 // Mock usePermissions — defaults to a basic authenticated user (no admin roles).
 // Individual tests override the role predicates via mockPermissions.
@@ -73,6 +62,13 @@ describe('Navigation', () => {
     });
   });
 
+  it('shows My Tools to an ordinary member independently of credential management', () => {
+    mockUseFeatures.mockReturnValue({ credentials: false, connections: false });
+    renderNavigation();
+    expect(screen.getByRole('link', { name: 'My Tools' })).toHaveAttribute('href', '/settings/tools');
+    expect(screen.queryByRole('link', { name: 'Tool access' })).not.toBeInTheDocument();
+  });
+
   it('shows tool access only to a principal with the dedicated permission', () => {
     renderNavigation();
     expect(screen.queryByText('Tool access')).not.toBeInTheDocument();
@@ -107,87 +103,17 @@ describe('Navigation', () => {
     });
   });
 
-  describe('GitLab link (feature-gated, Issue #3773)', () => {
-    it('does NOT render when features.gitlab is false (fail-closed default)', () => {
+  describe('Release navigation', () => {
+    it.each([false, true])('hides deferred destinations even with their flags set to %s', (enabled) => {
+      // #9977: GitLab left this list. It is gated on its own flag again, covered above,
+      // so it is deliberately absent here rather than asserted hidden on both settings.
+      mockUseFeatures.mockReturnValue({ chat: enabled, indexing: enabled, superplane: enabled });
+      mockUsePermissions.mockReturnValue(permissions({ isPlatformAdmin: () => true }));
       renderNavigation();
-
-      expect(screen.queryByText('GitLab')).not.toBeInTheDocument();
-    });
-
-    it('renders when features.gitlab is true', () => {
-      mockUseFeatures.mockReturnValue({
-        chat: true,
-        knowledge: true,
-        indexing: true,
-        connections: true,
-        credentials: true,
-        system_dashboard: true,
-        logs: true,
-        gitlab: true,
-      });
-
-      renderNavigation();
-
-      const gitlabLink = screen.getByText('GitLab');
-      expect(gitlabLink).toBeInTheDocument();
-    });
-
-    it('uses a plain <a> tag, not a NavLink (full page navigation)', () => {
-      mockUseFeatures.mockReturnValue({
-        chat: true,
-        knowledge: true,
-        indexing: true,
-        connections: true,
-        credentials: true,
-        system_dashboard: true,
-        logs: true,
-        gitlab: true,
-      });
-
-      renderNavigation();
-
-      const gitlabLink = screen.getByText('GitLab').closest('a');
-      expect(gitlabLink).not.toBeNull();
-      expect(gitlabLink!.tagName).toBe('A');
-      // NavLink renders with data-discover attribute; plain <a> does not
-      expect(gitlabLink!.getAttribute('data-discover')).toBeNull();
-    });
-
-    it('uses the ADP login handoff path', () => {
-      mockUseFeatures.mockReturnValue({
-        chat: true,
-        knowledge: true,
-        indexing: true,
-        connections: true,
-        credentials: true,
-        system_dashboard: true,
-        logs: true,
-        gitlab: true,
-      });
-
-      renderNavigation();
-
-      const gitlabLink = screen.getByText('GitLab').closest('a');
-      expect(gitlabLink).toHaveAttribute('href', '/gitlab-launch');
-    });
-
-    it('displays the fox emoji icon when enabled', () => {
-      mockUseFeatures.mockReturnValue({
-        chat: true,
-        knowledge: true,
-        indexing: true,
-        connections: true,
-        credentials: true,
-        system_dashboard: true,
-        logs: true,
-        gitlab: true,
-      });
-
-      renderNavigation();
-
-      const gitlabLink = screen.getByText('GitLab').closest('a');
-      expect(gitlabLink).not.toBeNull();
-      expect(gitlabLink!.textContent).toContain('🦊');
+      for (const label of ['Agent Chat', 'My conversations', 'Indexing Status', 'Superplane']) {
+        expect(screen.queryByRole('link', { name: label })).not.toBeInTheDocument();
+      }
+      expect(screen.getByRole('link', { name: 'Dashboard' })).toBeInTheDocument();
     });
   });
 
@@ -285,19 +211,18 @@ describe('Navigation', () => {
     });
   });
 
-  describe('CLI Setup link (Issue #4159)', () => {
-    it('is labelled "CLI Setup", not "Claude Code Setup"', () => {
-      // The page covers Codex too; the old label hid that from Codex users.
+  describe('Apps & CLI Setup link', () => {
+    it('names both apps and CLI tools', () => {
       renderNavigation();
 
-      expect(screen.getByText('CLI Setup')).toBeInTheDocument();
+      expect(screen.getByText('Apps & CLI Setup')).toBeInTheDocument();
       expect(screen.queryByText('Claude Code Setup')).not.toBeInTheDocument();
     });
 
     it('still points at /setup (rename must not break the link)', () => {
       renderNavigation();
 
-      expect(screen.getByText('CLI Setup').closest('a')).toHaveAttribute('href', '/setup');
+      expect(screen.getByText('Apps & CLI Setup').closest('a')).toHaveAttribute('href', '/setup');
     });
   });
 });
@@ -308,7 +233,7 @@ describe('optional menu entries', () => {
     mockUsePermissions.mockReturnValue(permissions({ isPlatformAdmin: () => true }));
     mockUseFeatures.mockReturnValue({ tenant_org_links: enabled, knowledge: enabled, indexing: enabled });
     renderNavigation();
-    for (const label of ['Tenant Org Links', 'Knowledge', 'Indexing Status']) {
+    for (const label of ['Tenant Org Links', 'Context']) {
       if (enabled) expect(screen.getByText(label)).toBeInTheDocument();
       else expect(screen.queryByText(label)).not.toBeInTheDocument();
     }
@@ -326,5 +251,40 @@ describe('Dev Box is the single entry (#8864)', () => {
     expect(screen.queryByText('Crew Dashboard')).not.toBeInTheDocument();
     expect(screen.queryByText('Runtime')).not.toBeInTheDocument();
     expect(screen.getByText('Dev Box').closest('a')).toHaveAttribute('href', '/settings/dev-box');
+  });
+});
+
+describe('Smart Endpoint navigation', () => {
+  it('shows the Smart Endpoint admin page only to platform admins', () => {
+    mockUsePermissions.mockReturnValue(permissions({ isPlatformAdmin: () => true }));
+    renderNavigation();
+    expect(screen.getByRole('link', { name: 'Smart Endpoint' })).toHaveAttribute('href', '/admin/smart-endpoint');
+  });
+
+  describe('GitLab link (feature-gated, Issue #3773; restored by #9977)', () => {
+    it('does NOT render when features.gitlab is false (fail-closed default)', () => {
+      renderNavigation();
+      expect(screen.queryByText('GitLab')).not.toBeInTheDocument();
+    });
+
+    it('renders as a plain anchor to the launch page when features.gitlab is true', () => {
+      mockUseFeatures.mockReturnValue({ gitlab: true });
+      renderNavigation();
+      const link = screen.getByRole('link', { name: /GitLab/ });
+      // A plain <a>, not a NavLink: /gitlab/ is a server path reached through an
+      // authenticated handoff, and the href is the launch page so a failed handoff
+      // lands somewhere that can resume ADP authentication rather than a dead end.
+      expect(link).toHaveAttribute('href', '/gitlab-launch');
+    });
+  });
+
+  it.each(['member', 'org admin', 'dept admin'])('hides Smart Endpoint from a %s', role => {
+    mockUsePermissions.mockReturnValue(permissions({
+      isOrgAdmin: () => role === 'org admin',
+      isDeptAdmin: () => role === 'dept admin',
+      hasPermission: () => true,
+    }));
+    renderNavigation();
+    expect(screen.queryByRole('link', { name: 'Smart Endpoint' })).not.toBeInTheDocument();
   });
 });

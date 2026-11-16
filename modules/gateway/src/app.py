@@ -42,6 +42,7 @@ UNIT_MODULES = [
     "src.auth.atlassian_forge_routes",
     "src.products.jira_context",
     "src.auth.vault_authority_routes",  # Workspace delegation and independent validation
+    "src.auth.product_aws_routes",
     "src.auth.aws_connect_routes",  # Issue #562: self-serve AWS account connect
     "src.internal.routes",  # Issue #446: internal service-to-service endpoints
     "src.internal.credential_routes",  # Issue #136: credential delivery paths
@@ -58,6 +59,7 @@ UNIT_MODULES = [
     "src.products.l5_consumer_routes",
     "src.internal.connector_context_routes",
     "src.internal.connector_source_broker",
+    "src.internal.profile_discovery_authority",
     "src.products.collection_jobs",
     "src.l5_integration",
     "src.internal.l5_snapshot_routes",
@@ -85,6 +87,7 @@ UNIT_MODULES = [
     "src.usage.conversations_routes",  # #9026: my conversations, newest first
     "src.crew.host_tools",  # #8380: Dev Box Crew tools under the host's signed model identity.
     "src.crew.host_github",  # #8555: the owner's GitHub token for the Dev Box's gh/git, same host proof.
+    "src.crew.orchestration_read_routes",
     "src.crew.host_aws",  # Owner connections through the same host proof and existing STS broker.
     "src.agentauth.installation_ui",
     "src.agentauth.chat_cancellation",
@@ -160,16 +163,24 @@ UNIT_MODULES = [
     "src.admin.onboarding.handler",  # Issue #538: Self-serve onboarding flow
     "src.pool.routes",
     "src.products.routes",
+    "src.products.shared_profile_routes",
+    # #10058: read-only Product AWS environments, each with a named availability reason.
+    "src.products.aws_environment_routes",
     "src.gitlab.home_routes",
+    "src.gitlab.repository_routes",
+    "src.gitlab.automation_routes",
     "src.products.evaluation_cleanup_routes",
     "src.products.runtime_proof_routes",
     "src.catalog.routes",
     "src.catalog.initiative_routes",
     "src.products.project_routes",
     "src.products.budget_routes",
+    "src.products.transform_budget_routes",
+    "src.products.well_architected_budget_routes",
     "src.products.work_scope_routes",
     "src.insights_results.routes",
     "src.products.source_routes",
+    "src.products.repository_pin",
     "src.products.connector_grants",
     "src.product_onboarding.routes",
     "src.product_onboarding.handoffs",
@@ -246,6 +257,8 @@ UNIT_MODULES = [
     # here is platform-admin-only, asserted against its own source by
     # tests/admin/persona_models/test_posture_authz.py.
     "src.admin.persona_models.posture_routes",
+    "src.admin.smart_endpoint.routes",
+    "src.admin.smart_endpoint.self_routes",
     "src.admin.persona_models.default_routes",
     "src.admin.persona_models.persona_default_routes",
     # Issue #5420 (PMM-03): read-only persona/model catalogue on the same
@@ -259,6 +272,7 @@ UNIT_MODULES = [
     "src.knowledge.github_repos",  # Issue #2045: GitHub repo picker
     "src.features.routes",  # Issue #3566: Feature-flag endpoint
     "src.gitlab.routes",
+    "src.gitlab.ci_routes",
     "src.auth.gitlab_sso",  # Issue #3775: GitLab SSO JWT minting + JWKS
     "src.cli_download.routes",  # Issue #4146: /setup page CLI helper-script download
     # Issue #5621 (CLI-08): own-scope CLI capability discovery. Read-only, and
@@ -321,6 +335,7 @@ class ShutdownAdmissionMiddleware:
 async def lifespan(app: FastAPI):
     logger.info("BedrockGateway starting up", extra={"event": "startup"})
     app.state.shutting_down = False
+    app.state.task_provider_work = {}
     app.state.metered_responses_ready = False
 
     # Issue #2918: Only run create_all when BG_DB_AUTO_CREATE=true (local dev).
@@ -459,6 +474,9 @@ async def lifespan(app: FastAPI):
     from src.shared.database import get_session_factory
 
     source_capture_task = asyncio.create_task(maintain_source_captures(get_session_factory()), name="product_source_capture_recovery")
+    from src.l5_security_continuation import maintain as maintain_continuum_continuations
+
+    continuum_task = asyncio.create_task(maintain_continuum_continuations(get_session_factory()), name="continuum_delivery_recovery")
     from src.admin.request_log_queue import create_request_log_queue
 
     try:
@@ -481,6 +499,9 @@ async def lifespan(app: FastAPI):
     finally:
         app.state.shutting_down = True
         app.state.metered_responses_ready = False
+        from src.agentauth.task_background import drain as drain_task_provider_work
+
+        await drain_task_provider_work(app)
         if app.state.request_log_queue is not None:
             await app.state.request_log_queue.close()
             app.state.request_log_queue = None
@@ -501,6 +522,9 @@ async def lifespan(app: FastAPI):
         source_capture_task.cancel()
         with suppress(asyncio.CancelledError):
             await source_capture_task
+        continuum_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await continuum_task
         pricing_task.cancel()
         with suppress(asyncio.CancelledError):
             await pricing_task

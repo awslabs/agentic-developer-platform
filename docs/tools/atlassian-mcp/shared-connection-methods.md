@@ -22,8 +22,9 @@ evidence. See the [app setup and release guide](../../../modules/tools/atlassian
 
 When both methods are deployed and verified, present **Install ADP app** first.
 Keep **Connect service account** as the alternative for organizations that prefer
-to manage their own machine account. Do not offer a selectable Forge method until
-its deployed backend and configured app are available. The service-account form
+to manage their own machine account. Before the configured app is available,
+show the Forge method disabled with an explanation of the pending platform
+setup. Once configured, select it first in the Product setup dialog. The service-account form
 must not accept a Forge token or imply that it installs an app.
 
 Only admins choose the setup method. Product members see the connection's label,

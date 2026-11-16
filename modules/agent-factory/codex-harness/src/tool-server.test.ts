@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { z } from "zod";
-import { startToolServer, type ToolHost, type ToolServerPolicy } from "./tool-server.js";
+import { startToolServer, ToolOutcomeError, type ToolHost, type ToolServerPolicy } from "./tool-server.js";
 
 const tools = [{ name: "read_change", description: "Read the admitted change.", capability: "repository.read" as const,
   input: z.object({ number: z.number().int().positive() }), readOnly: true }];
@@ -30,6 +30,7 @@ test("bad token, tool and injected arguments never reach privileged execution", 
     assert.match((await post(server, body(1, { number: 1, repository: "other/repo" }))).text, /refused/);
     assert.match((await post(server, body(2, { number: 1 }, "merge_change"))).text, /refused/);
     assert.equal(calls, 0);
+    assert.equal(server.failure, undefined, "Rejected input is not an uncertain host outcome");
     assert.match((await post(server, body(3))).text, /"text":"ok"/);
     assert.equal(calls, 1);
     assert.match((await post(server, body(3))).text, /refused/);
@@ -67,7 +68,14 @@ test("unknown outcomes and oversized results poison the session without replay",
     try {
       const result = await post(server, body(1));
       assert.match(result.text, /refused/); assert.doesNotMatch(result.text, /provider-token/);
+      const failure = server.failure;
+      assert.ok(failure instanceof ToolOutcomeError);
+      assert.equal(failure.code, "tool_outcome_unconfirmed");
+      assert.equal(failure.cause, undefined);
+      assert.doesNotMatch(String(failure) + JSON.stringify(failure), /provider-token|4096/);
       assert.equal((await post(server, body(2))).status, 409);
+      assert.equal(server.failure, failure, "Later requests cannot replace the first diagnosis");
+      assert.throws(() => server.advanceClient(), /cannot advance/);
       assert.equal(calls, 1);
     } finally { await server.close(); }
   }
@@ -79,6 +87,7 @@ test("confirmed tool errors can continue only within the operation limit", async
   } }, { ...policy(), maxCalls: 1 });
   try {
     assert.equal(JSON.parse((await post(server, body(1))).text).result.isError, true);
+    assert.equal(server.failure, undefined, "A confirmed tool error remains usable evidence");
     assert.match((await post(server, body(2))).text, /refused/);
   } finally { await server.close(); }
 });

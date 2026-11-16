@@ -1,4 +1,5 @@
 import { ChatDataClient, ChatDataError } from '../gateway/chat-data-client';
+import { productAnswerSchema } from '../gateway/answer-evidence';
 import { EvidenceCollector, PLATFORM_TOOL_INPUTS, platformTools, toolListingSchema } from './tools';
 
 const stamp = '2026-10-04T12:00:00Z';
@@ -15,6 +16,38 @@ function client(runRequest: jest.Mock) {
 }
 
 describe('first-party platform tools (#8113)', () => {
+  it('keeps a prior Product claim fenced after a later refusal and prevents overwriting it', () => {
+    const answer = productAnswerSchema.parse({ sections: [{ claims: [{
+      text: 'Pinned claim', citation_id: 'a'.repeat(64), source_id: 'repo-a', kind: 'repository',
+      native_revision: 'rev-7', analyzed_revision: 'rev-7', evidence: [{ ref: 'repo-a:7' }],
+    }] }], coverage: { status: 'complete' }, truncation: { truncated: false } });
+    const evidence = new EvidenceCollector();
+    evidence.recordProductAnswer(answer);
+    evidence.failure('knowledge___explain', 'denied', 'revoked');
+    expect(evidence.compose()?.product_answer).toEqual(answer);
+    expect(evidence.compose()?.status).toBe('partial');
+    expect(() => evidence.recordProductAnswer(answer)).toThrow(ChatDataError);
+  });
+
+  it('refuses concurrent explain calls recoverably before a second search is admitted', async () => {
+    const answer = productAnswerSchema.parse({ sections: [{ claims: [] }], coverage: { status: 'complete' },
+      truncation: { truncated: false } });
+    let release!: (value: unknown) => void;
+    const runRequest = jest.fn().mockImplementation(() => new Promise(resolve => { release = resolve; }));
+    const evidence = new EvidenceCollector();
+    const [explain] = platformTools(client(runRequest), toolListingSchema.parse({ ...listing, tools: [{
+      name: 'knowledge___explain', description: 'Explain', inputSchema: { type: 'object' }, kind: 'first_party', read_only: true,
+    }] }), evidence);
+    const first = explain.handler({ question: 'What changed?' });
+    const second = await explain.handler({ question: 'What else changed?' });
+    expect(second.isError).toBe(true);
+    expect(second.content[0].text).toContain('explain_turn_limit');
+    expect(runRequest).toHaveBeenCalledTimes(1);
+    release({ tool: 'knowledge___explain', receipt_id: 'receipt', request_id: 'request', status: 'confirmed', result: answer });
+    expect((await first).isError).toBeUndefined();
+    expect(evidence.compose()?.product_answer).toEqual(answer);
+  });
+
   it('registers known tools with the client-side strict input contracts and calls the data plane with a fresh request id', async () => {
     const runRequest = jest.fn().mockResolvedValue({
       tool: 'platform___my_work_items', receipt_id: 'r1', request_id: 'ignored', status: 'confirmed',

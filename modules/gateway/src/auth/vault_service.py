@@ -31,6 +31,7 @@ from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.shared.models.organization import Team
 from src.shared.models.vault import CredentialValidationEvidence, UserCredential, UserIdentity
 from src.shared.schemas.auth import TokenContext
 from src.shared.services.secrets_manager import SecretOperationConflictError, SecretsManagerHelper
@@ -79,7 +80,7 @@ class DuplicateCredentialError(Exception):
 # ---------------------------------------------------------------------------
 
 
-def _visible_credential_filter(caller: TokenContext, scope_filter: str | None = None):
+def _visible_credential_filter(caller: TokenContext, scope_filter: str | None = None, *, product_id: str | None = None):
     """Build SQLAlchemy OR condition covering credentials visible to *caller*.
 
     Returns a list of conditions to be combined with or_().
@@ -117,6 +118,7 @@ def _visible_credential_filter(caller: TokenContext, scope_filter: str | None = 
                 UserCredential.user_id.is_(None),
                 UserCredential.team_id.is_(None),
                 UserCredential.domain_app_id.is_(None),
+                UserCredential.product_id.is_(None),
             )
         )
 
@@ -128,6 +130,10 @@ def _visible_credential_filter(caller: TokenContext, scope_filter: str | None = 
             )
         )
 
+    if product_id and scope_filter in (None, "product"):
+        from .product_aws_authority import visible_product_credentials
+
+        conditions.append(visible_product_credentials(caller, product_id))
     return conditions
 
 
@@ -236,6 +242,11 @@ async def _get_owned_credential(
     # leaks nothing and tells the caller the truth. domain_app stays 404 below —
     # its visibility is admin-only, so 403 there would newly confirm existence.
     if scope in ("team", "org"):
+        # A platform administrator can explicitly create a connection for a
+        # different team in this tenant and must be able to retire that same
+        # connection. The tenant-scoped fetch above still applies.
+        if scope == "team" and caller.is_admin:
+            return cred
         in_scope = scope == "org" or (cred.team_id == caller.team_id and bool(caller.team_id))
         if in_scope:
             if await _is_org_admin(db, caller):
@@ -280,10 +291,12 @@ async def create_credential(
         user_id = caller.user_id
         sm_kwargs: dict = {"user_sub": caller.user_id}
     elif scope_hint == "team":
-        if not caller.team_id:
+        team_id = data.team_id or caller.team_id
+        if not team_id:
             raise InvalidScopeConfigError("Caller has no team_id; cannot create team-scoped credential")
-        team_id = caller.team_id
-        sm_kwargs = {"team_id": caller.team_id}
+        if data.team_id is not None and await db.scalar(select(Team.id).where(Team.id == team_id, Team.org_id == effective_org_id)) is None:
+            raise InvalidScopeConfigError("Selected team is not available in this organization")
+        sm_kwargs = {"team_id": team_id}
     elif scope_hint == "org":
         sm_kwargs = {"org_id": caller.org_id}
     elif scope_hint == "domain_app":

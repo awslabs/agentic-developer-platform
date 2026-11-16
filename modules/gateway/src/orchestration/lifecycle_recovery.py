@@ -114,11 +114,13 @@ async def protected_assignment(session, *, node, request):
         or raw.get("orchestration_continuation_action") != {"S": "review"}
         or not (
             raw.get("status") == {"S": "completed"}
-            and raw.get("terminal_outcome", {}).get("S") in {"complete", "failed"}
+            and raw.get("terminal_outcome", {}).get("S") in {"complete", "failed", "budget_stopped"}
             or is_retryable_bootstrap_failure(raw)
         )
     ):
         raise RecoveryRefusedError("reviewer_exit_unverified")
+    # Restoring an outer timeout does not release a budget stop. The review
+    # handler still requires budget recovery before admitting another worker.
     try:
         grant = await asyncio.to_thread(
             store.live_grant, invocation_id=request.expected_run_id, tenant_id=node.org_id, attempt=int(raw["current_attempt"]["N"]), now=utcnow()

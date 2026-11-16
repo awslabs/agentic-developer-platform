@@ -1,20 +1,28 @@
 # DevLake POC delivery flow — epic #8887
 
-## Current provider amendment (2026-11-01)
+## Current provider amendments (2026-11-01 and 2026-11-04)
 
-The owner selected SonarQube, Jenkins and Argo CD and approved disposable
-instances. [The scope amendment](../provider-expansion.md) and
+[The approved parallel recovery](parallel-recovery.md) separates #9449 connector
+integration from #9437 campaign repair after the shared served API merges. Both
+remain prerequisites of the existing release. It supersedes the earlier serial
+ordering below; the baseline proposal remains historical.
+
+The owner selected SonarQube, Jenkins and Argo CD with disposable instances,
+then added GitLab, PagerDuty, Linear and Slack. GitLab and SaaS live qualification
+require consented test scopes; synthetic fixtures do not provision these services. [The scope amendment](../provider-expansion.md) and
 [S14 implementation #9449](../stories/s14.md) add a code-only step after #9437 and
 before the existing release/qualify node. Keep the original 15 passed nodes,
 attempts, receipts, budget supplements and exposure holds. The accepted effective
-budget is $2,500 total/$300 per run; older authored limits below are historical.
+budget is $2,500 total/$500 per run; older authored limits below are historical.
 
 The authored proposal below is the original baseline, not a file to replay over
 the live flow. Apply this change to the current accepted plan through a native
-amendment. One coordinated campaign must consume the three-provider supplement
+amendment. One coordinated campaign must consume the seven-provider supplement
 as well as the original 44 criteria; both pilot and closure evaluators must reject
 missing/stale expansion evidence. S14 owns executable manifest/mapping/consumer
 updates before release. It does not reset old passes or imply live acceptance.
+For a blocked execution whose reviewer has exited failed, use the
+[owner settlement procedure](failed-review-settlement.md) before replanning.
 
 
 **Prepare and merge the compatible code, then qualify one coordinated release.**
@@ -60,6 +68,40 @@ flowchart LR
   S07 --> E1["Code evaluation"] --> R["One release and acceptance campaign"]
   R --> E2["Pilot evaluation"] --> S08["S08 Decisions and cleanup"] --> E3["Final evaluation"]
 ```
+
+### Optional post-verdict completion operation
+
+The accepted graph currently ends at its closure machine evaluation. Until an
+approved launch amendment supplies `post_verdict_completion`, the scheduled
+Gateway tick has no authority to close any issue. The optional field must name
+that evaluation, the service operation kind
+`devlake_post_verdict_issue_completion`, and exactly the two accepted pilot
+and release issue addresses with their repository identity, provider repository
+ID, issue number and immutable requirement-body SHA-256 revision. Those target
+values must also appear on the same accepted plan's node rows; omission or a
+changed revision refuses admission. Plans without the field keep their original
+serialized hashes and have no completion operation.
+
+The native Gateway service, not the closure evidence workflow or an additional
+human approver, is the proposed actor. Its production entrypoint is the
+scheduled orchestration tick's independent post-commit pass, after the closure
+machine decision has committed. That pass must key its durable operation to the
+current tenant, flow, node, cycle, decision, accepted plan version/hash and two
+issue revisions, and use independently read back evidence and a scoped writer.
+Native machine evaluations create no worker execution, so issue intents use their
+own bounded, decision-bound outbox rather than a worker action foreign key.
+The pass processes at most two candidate plans per tick and reports when more
+are pending. A subsequent tick resumes the same operation; a lost GitHub acknowledgement
+cannot be inferred from `state=closed` alone and must remain unknown unless
+provider evidence attributes that close to this exact write.
+
+The post-commit entrypoint now checks the optional accepted contract, rereads
+the committed machine decision, the original 44-row artifact and both current
+requirement bodies, then records each issue intent before a scoped write. A
+prior successful action may be read back without another write; an ambiguous
+attempt stays unresolved. This is offline code only: the current accepted plan
+has no opt-in or requirement-body digests, and qualified 41/44 evidence is not
+yet produced or authorized.
 
 The diagram abbreviates transitive and shared-capability edges; the
 [proposal JSON](proposal.authored.json) is the exact graph. Nodes in the build

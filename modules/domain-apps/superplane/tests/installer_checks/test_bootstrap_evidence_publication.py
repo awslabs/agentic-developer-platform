@@ -127,6 +127,7 @@ def publication():
         state=state,
         installer=installer,
         base=base,
+        fresh=fresh,
         original=copy.deepcopy(base_item),
         schema=schema,
     )
@@ -219,4 +220,23 @@ def test_first_publication_keeps_legacy_record_identity(publication):
     result = p.run(check_only=False)
     assert result["record_id"] == p.base["record_id"]
     assert "renewal" not in p.installer.receipt["bootstrap_recovery_evidence"]
+    assert p.state.puts == p.state.collects == 1
+
+
+@pytest.mark.parametrize("fault", [None, "lost-ack"])
+def test_large_first_publication_is_lossless_and_uncertain_write_is_not_replayed(
+    publication, fault
+):
+    p = publication
+    p.state.items.clear()
+    p.state.fault = fault
+    p.fresh["retained_history_example"] = (
+        "original immutable journal; original approval; " * 35000
+    )
+    result = p.run(check_only=False)
+    item = p.state.items[result["record_id"]]
+    assert len(item["document"]["S"].encode()) < p.schema.MAX_STORED_BYTES
+    assert p.schema.decode_item(item, result["record_id"]) == p.fresh
+    assert item["revision"]["S"] == p.schema.digest(p.fresh)
+    assert p.run(check_only=False) == result
     assert p.state.puts == p.state.collects == 1

@@ -1,0 +1,238 @@
+{
+  "tool": {
+    "name": "scip-python",
+    "version": "0.6.6"
+  },
+  "documents": [
+    {
+      "relative_path": "helper.py",
+      "language": "",
+      "source_sha256": "e90074bde6f68906b18cd2dd68cec01eb01d6b35cfa5264896405a14cf650435",
+      "occurrences": [
+        {
+          "range": [
+            0,
+            0,
+            0
+          ],
+          "symbol": "scip-python python structure-fixture 1.0.0 `tests.fixtures.product_structure.python.helper`/__init__:",
+          "symbol_roles": 1
+        },
+        {
+          "range": [
+            0,
+            4,
+            10
+          ],
+          "symbol": "scip-python python structure-fixture 1.0.0 `tests.fixtures.product_structure.python.helper`/target().",
+          "symbol_roles": 1
+        }
+      ]
+    },
+    {
+      "relative_path": "main.py",
+      "language": "",
+      "source_sha256": "74fa54c2baddbc97ea0bc6d5c540001e929e30707bbdac41773118c564984401",
+      "occurrences": [
+        {
+          "range": [
+            0,
+            0,
+            0
+          ],
+          "symbol": "scip-python python structure-fixture 1.0.0 `tests.fixtures.product_structure.python.main`/__init__:",
+          "symbol_roles": 1
+        },
+        {
+          "range": [
+            0,
+            5,
+            11
+          ],
+          "symbol": "scip-python python structure-fixture 1.0.0 helper/__init__:",
+          "symbol_roles": 8
+        },
+        {
+          "range": [
+            0,
+            19,
+            25
+          ],
+          "symbol": "scip-python python structure-fixture 1.0.0 `tests.fixtures.product_structure.python.helper`/target().",
+          "symbol_roles": 8
+        },
+        {
+          "range": [
+            1,
+            7,
+            13
+          ],
+          "symbol": "scip-python python structure-fixture 1.0.0 helper/__init__:",
+          "symbol_roles": 8
+        },
+        {
+          "range": [
+            1,
+            17,
+            22
+          ],
+          "symbol": "local 0",
+          "symbol_roles": 8
+        },
+        {
+          "range": [
+            4,
+            4,
+            9
+          ],
+          "symbol": "scip-python python structure-fixture 1.0.0 `tests.fixtures.product_structure.python.main`/value().",
+          "symbol_roles": 1
+        },
+        {
+          "range": [
+            5,
+            11,
+            17
+          ],
+          "symbol": "scip-python python structure-fixture 1.0.0 `tests.fixtures.product_structure.python.helper`/target().",
+          "symbol_roles": 8
+        },
+        {
+          "range": [
+            8,
+            4,
+            9
+          ],
+          "symbol": "scip-python python structure-fixture 1.0.0 `tests.fixtures.product_structure.python.main`/outer().",
+          "symbol_roles": 1
+        },
+        {
+          "range": [
+            9,
+            8,
+            13
+          ],
+          "symbol": "scip-python python structure-fixture 1.0.0 `tests.fixtures.product_structure.python.main`/outer().inner().",
+          "symbol_roles": 1
+        },
+        {
+          "range": [
+            10,
+            15,
+            21
+          ],
+          "symbol": "scip-python python structure-fixture 1.0.0 `tests.fixtures.product_structure.python.helper`/target().",
+          "symbol_roles": 8
+        },
+        {
+          "range": [
+            11,
+            4,
+            11
+          ],
+          "symbol": "local 1",
+          "symbol_roles": 1
+        },
+        {
+          "range": [
+            11,
+            14,
+            19
+          ],
+          "symbol": "scip-python python structure-fixture 1.0.0 `tests.fixtures.product_structure.python.main`/outer().inner().",
+          "symbol_roles": 8
+        },
+        {
+          "range": [
+            12,
+            11,
+            17
+          ],
+          "symbol": "scip-python python structure-fixture 1.0.0 `tests.fixtures.product_structure.python.helper`/target().",
+          "symbol_roles": 8
+        },
+        {
+          "range": [
+            15,
+            4,
+            16
+          ],
+          "symbol": "scip-python python structure-fixture 1.0.0 `tests.fixtures.product_structure.python.main`/unicode_call().",
+          "symbol_roles": 1
+        },
+        {
+          "range": [
+            16,
+            20,
+            26
+          ],
+          "symbol": "scip-python python structure-fixture 1.0.0 `tests.fixtures.product_structure.python.helper`/target().",
+          "symbol_roles": 8
+        },
+        {
+          "range": [
+            19,
+            4,
+            12
+          ],
+          "symbol": "scip-python python structure-fixture 1.0.0 `tests.fixtures.product_structure.python.main`/indirect().",
+          "symbol_roles": 1
+        },
+        {
+          "range": [
+            20,
+            4,
+            12
+          ],
+          "symbol": "local 2",
+          "symbol_roles": 1
+        },
+        {
+          "range": [
+            20,
+            15,
+            21
+          ],
+          "symbol": "scip-python python structure-fixture 1.0.0 `tests.fixtures.product_structure.python.helper`/target().",
+          "symbol_roles": 8
+        },
+        {
+          "range": [
+            21,
+            11,
+            19
+          ],
+          "symbol": "local 2",
+          "symbol_roles": 8
+        },
+        {
+          "range": [
+            24,
+            4,
+            15
+          ],
+          "symbol": "scip-python python structure-fixture 1.0.0 `tests.fixtures.product_structure.python.main`/method_call().",
+          "symbol_roles": 1
+        },
+        {
+          "range": [
+            25,
+            11,
+            16
+          ],
+          "symbol": "local 0",
+          "symbol_roles": 8
+        },
+        {
+          "range": [
+            25,
+            17,
+            23
+          ],
+          "symbol": "scip-python python structure-fixture 1.0.0 `tests.fixtures.product_structure.python.helper`/target().",
+          "symbol_roles": 8
+        }
+      ]
+    }
+  ]
+}

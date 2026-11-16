@@ -17,6 +17,7 @@ import subprocess
 import sys
 import time
 import tempfile
+from types import SimpleNamespace
 import urllib.request
 import zipfile
 
@@ -201,6 +202,7 @@ class Run:
         self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.directory.chmod(0o700)
         self.states = {}
+        self.superplane_auxiliary_states = {}
         self.prepared = {}
         self.lambda_cleaned = set()
         self.sequence = time.time_ns()
@@ -225,6 +227,24 @@ class Run:
             self.states[phase] = json.loads(target.read_text()) if result is not None else {}
             if target.exists():
                 target.chmod(0o600)
+        inventory = self.superplane_inventory()
+        try:
+            self.superplane_auxiliary_states = inventory.discover(
+                call=aws, account=self.account, bucket=self.bucket, environment=self.environment,
+                directory=self.directory / 'superplane-auxiliary')
+        except (ValueError, KeyError, TypeError) as error:
+            raise TeardownError(str(error)) from error
+        write_json(self.directory / 'superplane-auxiliary-inventory.json', self.superplane_auxiliary_states)
+
+    @staticmethod
+    def superplane_inventory():
+        # The app owns discovery of its independently managed infrastructure;
+        # this shared hook only enforces ordering before deleting dependencies.
+        path = ROOT / 'modules/domain-apps/superplane/scripts/teardown_inventory.py'
+        spec = importlib.util.spec_from_file_location('superplane_teardown_inventory', path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
 
     def bind_checkpoint(self):
         path = self.directory / 'identity.json'
@@ -253,6 +273,14 @@ class Run:
                     raise TeardownError('Backend still contains tracked resources in ' + item['Key'])
 
     def check_selection(self, phases):
+        blockers = self.superplane_inventory().blockers(self.superplane_auxiliary_states, phases)
+        if blockers:
+            raise TeardownError(
+                'Separately managed Superplane resources still require the selected core phases. '
+                'Remove them through their app-owned lifecycle scripts before core teardown; '
+                'do not discard state. Private inventory: '
+                + str(self.directory / 'superplane-auxiliary-inventory.json') + '. State keys: '
+                + ', '.join(blockers))
         for phase in phases:
             for dependent in DEPENDENTS.get(phase, ()):
                 if dependent not in phases and self.active(self.states[dependent]):
@@ -351,6 +379,16 @@ class Run:
 
     def tf(self, phase, *args, capture=True):
         return command(['terraform', *args], cwd=self.root / MODULES[phase][0], capture=capture)
+
+    def provider_authority(self, operation, value):
+        # App-owned resources remain in webhook state; the app owns their cleanup.
+        spec = importlib.util.spec_from_file_location(
+            'superplane_teardown_authority', self.root /
+            'modules/domain-apps/superplane/scripts/teardown_provider_authority.py')
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        shared = SimpleNamespace(aws=aws, instances=instances, write_json=write_json)
+        return getattr(module, operation)(self, value, shared)
 
     def inputs(self, phase, state):
         directory = self.root / MODULES[phase][0]
@@ -501,13 +539,16 @@ class Run:
             config['dynamodb_table'] = 'adp-terraform-locks'
         write_json(backend, config)
         override = directory / 'adp_teardown_target_override.tf.json'
-        data = {'provider': {'aws': {'region': self.region, 'allowed_account_ids': [self.account]}}}
+        target_override = {'provider': {'aws': {'region': self.region, 'allowed_account_ids': [self.account]}}}
+        data = dict(target_override)
+        if phase == 'webhook_ingress':
+            data.update(self.provider_authority('prepare', state))
         if phase == 'tools':
             data['resource'] = {'aws_kms_key': {
                 'gateway': {'lifecycle': {'prevent_destroy': False}},
                 'assertion': {'lifecycle': {'prevent_destroy': False}},
             }}
-        if override.exists() and json.loads(override.read_text()) != data:
+        if override.exists() and json.loads(override.read_text()) not in (data, target_override):
             raise TeardownError(f'Different teardown target override already exists at {override}')
         write_json(override, data)
         self.tf(phase, 'init', '-input=false', '-reconfigure', '-backend-config=' + str(backend))
@@ -560,7 +601,10 @@ class Run:
 
     def apply(self, phase, plan):
         if plan:
-            self.record_deletions(phase, deletions(json.loads(plan.with_suffix('.json').read_text())))
+            rows = deletions(json.loads(plan.with_suffix('.json').read_text()))
+            self.record_deletions(phase, rows)
+            if phase == 'webhook_ingress':
+                self.provider_authority('before_apply', rows)
             self.tf(phase, 'apply', '-input=false', '-lock-timeout=60s', str(plan), capture=False)
 
     def verify(self, phase):

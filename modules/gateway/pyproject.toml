@@ -27,6 +27,9 @@ dependencies = [
     "httpcore==1.0.9",
     "urllib3==2.8.0",
     "redis==5.2.1",
+    # Long-running flow meters contain tens of thousands of fields. Use redis-py's
+    # native RESP parser so repeated admission reads fit the tick's I/O deadline.
+    "hiredis==3.3.0",
     "prometheus-client==0.22.0",
     "passlib[bcrypt]==1.7.4",
     "PyJWT[crypto]==2.14.0",
@@ -57,6 +60,7 @@ dev = [
     "pytest==9.0.3",
     "pytest-asyncio==1.4.0",
     "pytest-cov==7.1.0",
+    "jsonschema==4.25.1",
     "fakeredis==2.26.2",
     # Issue #4287: fakeredis only evaluates Lua via this optional extra. Without
     # it register_script/EVAL raise ResponseError, which is why five
@@ -139,9 +143,9 @@ concurrency = ["thread", "greenlet"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
-# Tests import the canonical harness package directly; they must not depend on
+# Tests import the canonical harness and bootstrap packages directly; they must not depend on
 # another test first calling the production loader and mutating sys.path.
-pythonpath = [".", "../harness/jobs"]
+pythonpath = [".", "../harness/jobs", "../domain-apps/superplane/workspace_bootstrap"]
 markers = [
     "unit: runs against fixtures/mocks (default)",
     "live: hits a deployed environment, requires env vars",
@@ -187,6 +191,7 @@ pricing_policy = ["snapshots/*.json"]
 "tests/cli/test_adp_update.py" = ["N802"]
 "tests/cli/test_adp_install.py" = ["N802"]
 "tests/cli/test_adp_flow.py" = ["N802"]
+"tests/cli/test_host_run_mode.py" = ["N802"]
 "tests/products/test_collection_jobs.py" = ["N802"]
 # E402: pytestmark must appear before project imports for pytest collection;
 # this is a deliberate pattern across all e2e test files.

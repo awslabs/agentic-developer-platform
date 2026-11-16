@@ -143,6 +143,12 @@ async def test_native_import_does_not_reserve_admission_budget(tmp_path, native_
             with pytest.raises(HTTPException) as exhausted:
                 await backend._require_devops_budget(session, {**limits, "max_cost": "2"}, scope, now, replay)
             assert exhausted.value.status_code == 409 and exhausted.value.detail["code"] == "budget_exhausted"
+            # A budget-free manual investigation cannot poison reservations for automated work.
+            admitted.input = {"service_id": "devops", "capability": "investigation"}
+            admitted.admission = {**admission, "causal_origin": "manual", "limits": {"max_cost": "300"}}
+            await session.commit()
+            assert await backend._require_devops_budget(session, {**limits, "max_cost": "2"}, scope, now, replay) is None
+            admitted.input = {"service_id": "devops"}
             for malformed in (None, {}, {**admission, "limits": {}}):
                 admitted.admission = malformed
                 await session.commit()

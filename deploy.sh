@@ -32,6 +32,7 @@ set -euo pipefail
 #   --agent-factory-only   Upgrade factory + webhook stack (requires --update)
 #   --dry-run              Show what would be done without executing
 #   --anthropic-use-case FILE  Organization first-use JSON, used only when needed
+#   --l5-source-config FILE  Explicit Product source installer manifest (operator authority)
 #
 # The script automatically rewrites environments/*.tfvars to match the target
 # region and account. Works with any AWS region (us-east-1, us-west-2, eu-west-1, etc.)
@@ -103,6 +104,10 @@ while [[ $# -gt 0 ]]; do
       [ "$#" -ge 2 ] && [[ "$2" =~ ^(on|off)$ ]] || { echo "--dev-box requires on or off" >&2; exit 2; }
       EXTRA_ARGS+=("$1" "$2"); shift 2 ;;
     --dev-box-only)  EXTRA_ARGS+=("$1"); shift ;;
+    --l5-source-config)
+      [ "$#" -ge 2 ] && [[ "$2" != -* ]] || { echo "--l5-source-config requires a private manifest" >&2; exit 2; }
+      ADP_L5_SOURCE_SETUP_CONFIG="$(python3 -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]).resolve(strict=True))' "$2")" || exit 2
+      export ADP_L5_SOURCE_SETUP_CONFIG; shift 2 ;;
     --dry-run)       DRY_RUN=true; shift ;;
     --anthropic-use-case)
       [ "$#" -ge 2 ] || { echo "--anthropic-use-case requires a JSON file" >&2; exit 2; }
@@ -145,6 +150,15 @@ if [ "$UPDATE_MODE" = true ] || [ -n "$RELEASE" ] || [ "$RESUME" = true ]; then
       export ADP_BEDROCK_USE_CASE_FILE
     fi
     exec python3 "$PLATFORM_SCRIPTS/upgrade-github-release.py" --release "$RELEASE" "${UPDATE_ARGS[@]}"
+  fi
+  if [ "$RESUME" = true ]; then
+    # Published release launches set these internally. Restore only the fixed
+    # build modes from a verified receipt; checkpoints still validate all inputs.
+    RESUME_CONTEXT=$(python3 "$PLATFORM_SCRIPTS/release-resume-context.py" \
+      --root "$ROOT_DIR" --env "$ENVIRONMENT" --region "$AWS_REGION" --update "$UPDATE_MODE") || exit 2
+    if [ "$RESUME_CONTEXT" = github-release ]; then
+      export ADP_RELEASE_BUILD=true ADP_PORTABLE_RELEASE_CONFIG=true
+    fi
   fi
   if [ "$DRY_RUN" = true ]; then
     printf 'Would run:'; printf ' %q' bash "$PLATFORM_SCRIPTS/deploy-all.sh" "${UPDATE_ARGS[@]}"; printf '\n'

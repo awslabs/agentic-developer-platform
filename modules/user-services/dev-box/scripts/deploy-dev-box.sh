@@ -331,6 +331,26 @@ if [ -n "$RUN_TABLE_ARN" ]; then
     || inputs_missing "The run registry table reports an unexpected KMS key ARN: $RUN_TABLE_KMS_KEY_ARN"
   ok "Run registry ${RUN_TABLE_ARN##*:table/}: ${RUN_TABLE_KMS_KEY_ARN:+customer KMS key granted to the controller}${RUN_TABLE_KMS_KEY_ARN:-AWS-owned key}"
 fi
+# Crew host-lease mirror (#9620): the controller pod fences a stopped box by rewriting
+# the owner's lease item in the gateway's chat-context table, which is SSE-KMS with a
+# customer key. Resolve both from the table (named by the gateway as
+# adp-<environment>-chat-context) so the runtime role is granted exactly that table and
+# key; an environment without the table grants nothing.
+CHAT_CONTEXT_TABLE_ARN=""
+CHAT_CONTEXT_KMS_KEY_ARN=""
+CHAT_CONTEXT_TABLE_JSON=$(aws dynamodb describe-table --region "$AWS_REGION" --table-name "adp-${ENVIRONMENT}-chat-context" \
+  --query '[Table.TableArn, Table.SSEDescription.KMSMasterKeyArn]' --output json 2>/dev/null || echo '[]')
+CHAT_CONTEXT_TABLE_ARN=$(python3 -c 'import json,sys; v=json.loads(sys.argv[1]); print(v[0] if len(v) > 0 and v[0] else "")' "$CHAT_CONTEXT_TABLE_JSON")
+CHAT_CONTEXT_KMS_KEY_ARN=$(python3 -c 'import json,sys; v=json.loads(sys.argv[1]); print(v[1] if len(v) > 1 and v[1] else "")' "$CHAT_CONTEXT_TABLE_JSON")
+if [ -n "$CHAT_CONTEXT_TABLE_ARN" ]; then
+  [[ "$CHAT_CONTEXT_TABLE_ARN" =~ ^arn:aws:dynamodb:[a-z]{2}-[a-z]+-[0-9]:[0-9]{12}:table/[A-Za-z0-9_.-]+$ ]] \
+    || inputs_missing "The chat-context table reports an unexpected ARN: $CHAT_CONTEXT_TABLE_ARN"
+  [ -z "$CHAT_CONTEXT_KMS_KEY_ARN" ] || [[ "$CHAT_CONTEXT_KMS_KEY_ARN" =~ ^arn:aws:kms:[a-z]{2}-[a-z]+-[0-9]:[0-9]{12}:key/[0-9a-f-]{36}$ ]] \
+    || inputs_missing "The chat-context table reports an unexpected KMS key ARN: $CHAT_CONTEXT_KMS_KEY_ARN"
+  ok "Chat-context table ${CHAT_CONTEXT_TABLE_ARN##*:table/}: lease-mirror fence granted to the controller runtime (${CHAT_CONTEXT_KMS_KEY_ARN:+customer KMS key}${CHAT_CONTEXT_KMS_KEY_ARN:-AWS-owned key})"
+else
+  warn "No adp-${ENVIRONMENT}-chat-context table visible; the controller runtime gets no lease-mirror grant (fence logs 'host lease mirror not cleared')"
+fi
 # Regional STS may resolve privately; its endpoint must accept this guest group.
 STS_ENDPOINT_GROUPS=$(aws ec2 describe-vpc-endpoints --region "$AWS_REGION" \
   --filters "Name=vpc-id,Values=$(tfvar "$FOUNDATION_TFVARS" vpc_id)" "Name=service-name,Values=com.amazonaws.$AWS_REGION.sts" \
@@ -339,7 +359,8 @@ FOUNDATION_ARGS=(-var-file="$FOUNDATION_TFVARS" -var "account_id=$ACCOUNT_ID" -v
   -var "image_id=${IMAGE_ID:-ami-00000000}" -var "image_revision=$IMAGE_REVISION" -var "source_revision=$RELEASE_SOURCE_REVISION"
   -var "sts_endpoint_security_group_ids=$STS_ENDPOINT_GROUPS" -var "crew_profile_revision=$PROFILE_REVISION" -var "kms_key_arn=$KMS_KEY_ARN" -var "ssm_endpoint_security_group_id=$SSM_ENDPOINT_SG"
   -var "crew_bootstrap=$CREW_BOOTSTRAP" -var "crew_bundle_s3_uri=$CREW_BUNDLE_URI" -var "crew_manifest_s3_uri=$CREW_MANIFEST_URI"
-  -var "crew_bundle_sha256=$CREW_BUNDLE_SHA" -var "crew_source_revision=$CREW_SOURCE_REVISION")
+  -var "crew_bundle_sha256=$CREW_BUNDLE_SHA" -var "crew_source_revision=$CREW_SOURCE_REVISION"
+  -var "chat_context_table_arn=$CHAT_CONTEXT_TABLE_ARN" -var "chat_context_kms_key_arn=$CHAT_CONTEXT_KMS_KEY_ARN")
 # Crew model pin: the flag, else what this environment last applied (SSM crew-model-id,
 # written by the foundation). The foundation only wires gateway_execute_arn (the host role
 # that lets the controller consume enrollments) while the model is pinned, so a re-run
@@ -454,7 +475,7 @@ else
   [ -n "$RUNTIME_ROLE_ARN" ] || inputs_missing "controller_runtime_role_arn is empty: the tfvars supply controller_principal_arn, so run that principal's controller yourself or clear controller_principal_arn"
   kubectl get namespace "$CONTROLLER_NAMESPACE" >/dev/null 2>&1 || inputs_missing "namespace $CONTROLLER_NAMESPACE does not exist"
   kubectl create configmap dev-box-controller-code -n "$CONTROLLER_NAMESPACE" --from-file="$MODULE_ROOT/controller" \
-    --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+    --dry-run=client -o yaml | kubectl apply --server-side --field-manager=adp-dev-box-controller --force-conflicts -f - >/dev/null
   kubectl create configmap dev-box-release -n "$CONTROLLER_NAMESPACE" --from-file=release.json="$MANIFEST_JSON" --from-file=outputs.json="$OUTPUTS_JSON" \
     --dry-run=client -o yaml | kubectl apply -f - >/dev/null
   sed -e "s|__NAMESPACE__|${CONTROLLER_NAMESPACE}|g" \

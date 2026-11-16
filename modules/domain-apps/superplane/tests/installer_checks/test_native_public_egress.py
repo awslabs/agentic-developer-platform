@@ -24,16 +24,31 @@ def configure(native):
     return env, lock
 
 
-def test_exact_public_policy_is_saved_while_worker_stays_paused(native):
+def test_exact_public_policy_is_active_from_render_and_matches_later_activation(
+    native,
+):
+    """Was: the ordinary render saved the reviewed recipe in an annotation only
+    and stayed paused (egress == []) until a separate `lifecycle_worker.activate()`
+    run promoted it. Nothing in any pipeline ever called that second phase (no
+    CI/CD caller anywhere, confirmed by grep; the live cluster's own
+    field-manager history showed `superplane-installer` applying this exact
+    deny-all/annotation-only shape repeatedly over weeks and never once
+    setting egress) -- so every native paid-worker pod lost network access to
+    the gateway a few seconds after starting, for as long as this policy has
+    existed. `native_egress.rules(env)` already runs `native_egress.validate`
+    upstream, so the review the two-phase design wanted before granting
+    packets already happened; render it directly instead of gating it behind
+    a phase nothing reaches. The annotation is kept only for
+    `policy_creator_recovery.py`'s existing recipe-identity checks."""
     env, lock = configure(native)
     paid_worker.validate(env, lock)
     docs = [{"metadata": {"labels": {LABEL: "owned"}}}]
     paid_worker.project(env, lock, docs)
     policy = next(doc for doc in docs[1:] if doc["kind"] == "NetworkPolicy")
-    assert policy["spec"]["egress"] == []
     approved = json.loads(
         policy["metadata"]["annotations"]["adp.aws-e.io/activation-egress"]
     )
+    assert policy["spec"]["egress"] == approved == native_egress.rules(env)
     installer = SimpleNamespace(env=env, lock=lock, docs=docs[1:])
     active = next(
         doc

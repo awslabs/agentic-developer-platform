@@ -1,8 +1,9 @@
 /**
- * Knowledge Management Page — responsive asset list and detail cards.
+ * Context page — responsive asset list and detail cards.
  */
 
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import { Link } from 'react-router-dom';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
@@ -11,7 +12,14 @@ import { useAuth } from '@/hooks/useAuth';
 import { AddAssetDialog } from '@/components/knowledge/AddAssetDialog';
 import { AssetStatusChips } from '@/components/knowledge/AssetStatusChips';
 import { AssetTypeIcon } from '@/components/knowledge/AssetTypeIcon';
+import { ProductSourcesPanel } from '@/components/knowledge/ProductSourcesPanel';
+import { ProductStoragePanel } from '@/components/knowledge/ProductStoragePanel';
+import { ProductContextSetup } from '@/components/knowledge/ProductContextSetup';
+import { ProductGuidesPanel } from '@/components/knowledge/ProductGuidesPanel';
+import { ProductExplore } from '@/components/knowledge/ProductExplore';
+import { contextDocumentDownload } from '@/services/contextStorage';
 import { listAssets, searchKnowledge, getAssetDetail, deleteAsset, reindexAsset } from '@/services/knowledge';
+import { ProductImpactPanel } from '@/components/knowledge/ProductImpactPanel';
 import { useToast } from '@/contexts/ToastContext';
 import type { KnowledgeAsset } from '@/types';
 
@@ -47,12 +55,12 @@ function formatDate(dateStr: string | null): string {
 // Main page component
 // ---------------------------------------------------------------------------
 
-export default function Knowledge({ productId }: { productId?: string }) {
+export default function Knowledge({ productId, projectId }: { productId?: string; projectId?: string }) {
   const { user } = useAuth();
-  return <KnowledgeContent key={`${user?.orgId}:${user?.id}:${productId ?? 'personal'}`} productId={productId} />;
+  return <KnowledgeContent key={`${user?.orgId}:${user?.id}:${productId ?? 'personal'}:${projectId ?? ''}`} productId={productId} projectId={projectId} />;
 }
 
-function KnowledgeContent({ productId }: { productId?: string }) {
+function KnowledgeContent({ productId, projectId }: { productId?: string; projectId?: string }) {
   const scope = productId ? 'product' : 'personal';
   const toast = useToast();
   const toastRef = useRef(toast);
@@ -65,6 +73,7 @@ function KnowledgeContent({ productId }: { productId?: string }) {
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(false);
   const [search, setSearch] = useState('');
+  const [sourceVersion, setSourceVersion] = useState(0);
   const [query, setQuery] = useState('');
   const [excerpts, setExcerpts] = useState<Record<string, { excerpt: string; heading: string }>>({});
   const [listError, setListError] = useState('');
@@ -227,16 +236,25 @@ function KnowledgeContent({ productId }: { productId?: string }) {
       {/* Page header */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0">
-          {productId ? <h2 className="text-xl font-semibold text-gray-900 dark:text-white">Knowledge</h2>
-            : <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Knowledge</h1>}
+          {productId ? <h2 className="text-xl font-semibold text-gray-900 dark:text-white">Product Context</h2>
+            : <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Context</h1>}
           <p className="text-gray-600 dark:text-gray-400">
-            {productId ? 'Shared with the Product team and platform admins.' : 'Your personal information, available only to you.'}
+            {productId ? 'Shared product information, evidence, and insights for your team and agents.' : 'Your personal information, available only to you.'}
           </p>
+          {productId && <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">Shared with the Product team and platform admins.</p>}
         </div>
         <div className="flex shrink-0 flex-wrap gap-2">
+          {productId && projectId && <Link className="product-action-link" to={`/chat?${new URLSearchParams({ product: productId, project: projectId })}`}>Ask about this Product</Link>}
           <Button onClick={() => setShowAddDialog(true)}>Add information</Button>
         </div>
       </div>
+
+      {productId && <ProductContextSetup key={`setup:${productId}`} productId={productId} onChanged={() => { setSourceVersion(value => value + 1); void loadAssets(); }} />}
+      {productId && <ProductGuidesPanel key={`guides:${productId}`} productId={productId} />}
+      {productId && <ProductImpactPanel key={`impact:${productId}`} productId={productId} />}
+      {productId && <ProductExplore key={`explore:${productId}`} productId={productId} />}
+      {productId && <ProductSourcesPanel key={`sources:${productId}:${sourceVersion}`} productId={productId} onChanged={() => void loadAssets()} />}
+      {productId && <ProductStoragePanel key={`storage:${productId}`} productId={productId} onChanged={() => void loadAssets()} />}
 
       <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
         <section aria-label="Information" className={`min-w-0 ${selectedAssetId ? 'hidden xl:block' : ''}`}>
@@ -248,7 +266,7 @@ function KnowledgeContent({ productId }: { productId?: string }) {
               if (nextQuery === query) void loadAssets();
               else setQuery(nextQuery);
             }}>
-              <Input id="knowledge-search" type="search" label="Search knowledge" value={search}
+              <Input id="knowledge-search" type="search" label="Search context" value={search}
                 placeholder="Ask a question or enter a phrase" maxLength={4096}
                 onChange={(event) => {
                   setSearch(event.target.value);
@@ -267,7 +285,7 @@ function KnowledgeContent({ productId }: { productId?: string }) {
             {/* Asset list */}
             <div className="max-h-[32rem] overflow-y-auto">
               {isLoading && (
-                <div role="status" aria-label={query ? 'Searching knowledge' : 'Loading information'} className="flex justify-center py-8">
+                <div role="status" aria-label={query ? 'Searching context' : 'Loading information'} className="flex justify-center py-8">
                   <div className="animate-spin rounded-full h-6 w-6 border-b-2 border-primary-600" />
                 </div>
               )}
@@ -444,6 +462,12 @@ function KnowledgeContent({ productId }: { productId?: string }) {
                 )}
 
                 {/* Actions */}
+                {productId && selectedAsset.canDownload && <Button variant="secondary" size="sm" onClick={async () => {
+                  try {
+                    const url = await contextDocumentDownload(productId, selectedAsset.id);
+                    if (active.current && selectedId.current === selectedAsset.id) window.location.assign(url);
+                  } catch { if (active.current) toastRef.current.error('Could not download the original document'); }
+                }}>Download original</Button>}
                 {selectedAsset.canManage && <div className="flex flex-wrap gap-2 pt-4 border-t border-gray-200 dark:border-gray-700">
                   <Button
                     variant="secondary"

@@ -1,0 +1,538 @@
+{
+  "version": 2,
+  "issue": 9726,
+  "updated_at": "2026-11-10T12:02:05.893Z",
+  "node_address": "devlake-poc-8887/epic-8887/w02-pilot/cell-iam-evidence",
+  "flow_id": "77273271-7f72-4388-a118-366d2c154cc5",
+  "scope_hash": "224f75a516b1ae424aa2aa3d86f77430efe05959c412321ec4d59a823ff88d80",
+  "plan": [
+    {
+      "id": "installation",
+      "title": "Install the optional connector with verified identity and Gateway wiring",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-t1",
+        "AC-01-t3"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "observations",
+      "title": "Carry checked partial S02 observations into acceptance readers",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c3",
+        "AC-01-c-wire",
+        "AC-01-t2",
+        "AC-01-t4"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "refusal",
+      "title": "Keep unsafe or unobserved installation states from passing acceptance",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "AC-02-t4"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "handoff",
+      "title": "Hand reviewers a reproducible code-only installation procedure",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "ci-repair",
+      "title": "Restore required Gateway test coverage without changing deployment behavior",
+      "status": "done",
+      "taskIds": [
+        "CI-product-flags"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire optional installer, Gateway callbacks and credential preflight through existing deployment entry points",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; rollout is locally rendered, not deployed.",
+      "planStep": {
+        "id": "installation",
+        "title": "Install the optional connector with verified identity and Gateway wiring"
+      },
+      "commits": [
+        "b5a3c1b",
+        "7f28e8f"
+      ],
+      "started_at": "2026-11-10T09:03:23.647Z",
+      "finished_at": "2026-11-10T09:09:56.140Z",
+      "run_id": "orch:bf348f32-6f86-5d60-812d-a3a1d2224e01",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; rollout is locally rendered, not deployed."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Register and independently read back selected tenant/project/cell and IAM database identities",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; live registration requires private selections and authority.",
+      "planStep": {
+        "id": "installation",
+        "title": "Install the optional connector with verified identity and Gateway wiring"
+      },
+      "commits": [
+        "d662502"
+      ],
+      "started_at": "2026-11-10T09:09:56.140Z",
+      "finished_at": "2026-11-10T09:16:50.077Z",
+      "run_id": "orch:bf348f32-6f86-5d60-812d-a3a1d2224e01",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; live registration requires private selections and authority."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run controlled S02 installer and Gateway unit/Terraform tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Prior completion retained. The previous repair passed 19 deployment-render tests; these suites were not rerun for this formatting-only correction.",
+      "planStep": {
+        "id": "installation",
+        "title": "Install the optional connector with verified identity and Gateway wiring"
+      },
+      "started_at": "2026-11-10T09:09:56.140Z",
+      "finished_at": "2026-11-10T09:09:56.140Z",
+      "run_id": "orch:bf348f32-6f86-5d60-812d-a3a1d2224e01",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. The previous repair passed 19 deployment-render tests; these suites were not rerun for this formatting-only correction."
+    },
+    {
+      "id": "AC-01-c3",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Collect installed mode, isolation, restart, renewal and TLS observations using existing readers",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior bounded completion retained. Attributed deployed restart and all-client renewal remain unproved.",
+      "planStep": {
+        "id": "observations",
+        "title": "Carry checked partial S02 observations into acceptance readers"
+      },
+      "commits": [
+        "3b671ed",
+        "e9d10ea",
+        "17139b4",
+        "07123f9",
+        "22979c5",
+        "cca5135",
+        "f392575",
+        "cd0ef35"
+      ],
+      "started_at": "2026-11-10T09:16:50.077Z",
+      "finished_at": "2026-11-10T09:46:08.300Z",
+      "run_id": "orch:bf348f32-6f86-5d60-812d-a3a1d2224e01",
+      "attempt": 1,
+      "checkpoint_note": "Prior bounded completion retained. Attributed deployed restart and all-client renewal remain unproved."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Carry source and requirement revisions and persisted receipts into pilot and closure consumers",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; incomplete evidence remains not-run.",
+      "planStep": {
+        "id": "observations",
+        "title": "Carry checked partial S02 observations into acceptance readers"
+      },
+      "commits": [
+        "33ba657",
+        "cf98fae",
+        "c801584"
+      ],
+      "started_at": "2026-11-10T09:46:08.300Z",
+      "finished_at": "2026-11-10T10:06:25.406Z",
+      "run_id": "orch:bf348f32-6f86-5d60-812d-a3a1d2224e01",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; incomplete evidence remains not-run."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run controlled partial S02 readback and pilot/closure refusal tests for the five original IDs",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Prior completion retained; not rerun in this formatting repair.",
+      "planStep": {
+        "id": "observations",
+        "title": "Carry checked partial S02 observations into acceptance readers"
+      },
+      "commits": [
+        "ee85532",
+        "f07da88",
+        "2615012",
+        "e260f7e"
+      ],
+      "started_at": "2026-11-10T10:06:25.406Z",
+      "finished_at": "2026-11-10T10:06:25.406Z",
+      "run_id": "orch:bf348f32-6f86-5d60-812d-a3a1d2224e01",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; not rerun in this formatting repair."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Refuse incorrect authority and unsupported credentials while bounding selected Project/realm setup",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; no credential or registration behavior changed.",
+      "planStep": {
+        "id": "refusal",
+        "title": "Keep unsafe or unobserved installation states from passing acceptance"
+      },
+      "commits": [
+        "64166d0",
+        "00c274b",
+        "58ccb59",
+        "17b194c",
+        "c414fca",
+        "aa5696b",
+        "685b9e4",
+        "b366dde",
+        "1e0ebd1",
+        "ee4f9ea",
+        "43a0f31",
+        "e630bce",
+        "f3e2b54",
+        "0eef66d",
+        "b55e150",
+        "f52d8b0",
+        "1b05598"
+      ],
+      "started_at": "2026-11-10T10:06:25.406Z",
+      "finished_at": "2026-11-10T10:45:02.501Z",
+      "run_id": "orch:bf348f32-6f86-5d60-812d-a3a1d2224e01",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; no credential or registration behavior changed."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run controlled wrong-cell, wrong-service-identity and extra-access negative tests",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Prior completion retained; not rerun in this formatting repair.",
+      "planStep": {
+        "id": "refusal",
+        "title": "Keep unsafe or unobserved installation states from passing acceptance"
+      },
+      "commits": [
+        "00c274b",
+        "c414fca",
+        "aa5696b",
+        "685b9e4",
+        "1e0ebd1",
+        "ee4f9ea",
+        "43a0f31",
+        "e630bce",
+        "f3e2b54",
+        "0eef66d",
+        "b55e150",
+        "f52d8b0",
+        "1b05598"
+      ],
+      "started_at": "2026-11-10T10:45:02.501Z",
+      "finished_at": "2026-11-10T10:45:02.501Z",
+      "run_id": "orch:bf348f32-6f86-5d60-812d-a3a1d2224e01",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; not rerun in this formatting repair."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run bounded delayed, stale, foreign and missing selected-setup tests",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Prior completion retained; not rerun in this formatting repair.",
+      "planStep": {
+        "id": "refusal",
+        "title": "Keep unsafe or unobserved installation states from passing acceptance"
+      },
+      "commits": [
+        "00c274b",
+        "c414fca",
+        "aa5696b",
+        "685b9e4",
+        "1e0ebd1",
+        "ee4f9ea",
+        "43a0f31",
+        "e630bce",
+        "f3e2b54",
+        "0eef66d",
+        "b55e150",
+        "f52d8b0",
+        "1b05598"
+      ],
+      "started_at": "2026-11-10T10:45:02.501Z",
+      "finished_at": "2026-11-10T10:45:02.501Z",
+      "run_id": "orch:bf348f32-6f86-5d60-812d-a3a1d2224e01",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; not rerun in this formatting repair."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run IAM-only, password-fallback and invalid-TLS controlled database tests",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Prior controlled-test completion retained; no live IAM/TLS verification performed.",
+      "planStep": {
+        "id": "refusal",
+        "title": "Keep unsafe or unobserved installation states from passing acceptance"
+      },
+      "commits": [
+        "00c274b",
+        "c414fca",
+        "aa5696b",
+        "685b9e4",
+        "1e0ebd1",
+        "ee4f9ea",
+        "43a0f31",
+        "e630bce",
+        "f3e2b54",
+        "0eef66d",
+        "b55e150",
+        "f52d8b0",
+        "1b05598"
+      ],
+      "started_at": "2026-11-10T10:45:02.501Z",
+      "finished_at": "2026-11-10T10:45:02.501Z",
+      "run_id": "orch:bf348f32-6f86-5d60-812d-a3a1d2224e01",
+      "attempt": 1,
+      "checkpoint_note": "Prior controlled-test completion retained; no live IAM/TLS verification performed."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run missing restart and renewal proof negative tests",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Prior completion retained; missing live proof remains not-run.",
+      "planStep": {
+        "id": "refusal",
+        "title": "Keep unsafe or unobserved installation states from passing acceptance"
+      },
+      "commits": [
+        "00c274b",
+        "c414fca",
+        "aa5696b",
+        "685b9e4",
+        "1e0ebd1",
+        "ee4f9ea",
+        "43a0f31",
+        "e630bce",
+        "f3e2b54",
+        "0eef66d",
+        "b55e150",
+        "f52d8b0",
+        "1b05598"
+      ],
+      "started_at": "2026-11-10T10:45:02.501Z",
+      "finished_at": "2026-11-10T10:45:02.501Z",
+      "run_id": "orch:bf348f32-6f86-5d60-812d-a3a1d2224e01",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; missing live proof remains not-run."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Reconcile original S02 criteria and describe bounded existing-installation handoff without discarded services",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; documentation was not changed.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Hand reviewers a reproducible code-only installation procedure"
+      },
+      "commits": [
+        "23103e4",
+        "00c274b",
+        "c414fca",
+        "aa5696b",
+        "685b9e4",
+        "1e0ebd1",
+        "ee4f9ea",
+        "43a0f31",
+        "e630bce",
+        "f3e2b54",
+        "0eef66d",
+        "b55e150",
+        "f52d8b0",
+        "1b05598"
+      ],
+      "started_at": "2026-11-10T10:45:02.501Z",
+      "finished_at": "2026-11-10T10:45:02.501Z",
+      "run_id": "orch:bf348f32-6f86-5d60-812d-a3a1d2224e01",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; documentation was not changed."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run affected DevLake scenario/source/consumer suites and required Terraform/provider/Gateway checks",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Prior focused-test completion and the disclosed unsuccessful broad run remain recorded. Current-head required CI remains pending.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Hand reviewers a reproducible code-only installation procedure"
+      },
+      "commits": [
+        "00c274b",
+        "c414fca",
+        "aa5696b",
+        "685b9e4",
+        "1e0ebd1",
+        "ee4f9ea",
+        "43a0f31",
+        "e630bce",
+        "f3e2b54",
+        "0eef66d",
+        "b55e150",
+        "f52d8b0",
+        "1b05598"
+      ],
+      "started_at": "2026-11-10T10:45:02.501Z",
+      "finished_at": "2026-11-10T10:45:02.501Z",
+      "run_id": "orch:bf348f32-6f86-5d60-812d-a3a1d2224e01",
+      "attempt": 1,
+      "checkpoint_note": "Prior focused-test completion and the disclosed unsuccessful broad run remain recorded. Current-head required CI remains pending."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run controlled cell/identity registry and readback tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [],
+      "note": "Prior completion retained; registry and PostgreSQL tests were not rerun.",
+      "planStep": {
+        "id": "installation",
+        "title": "Install the optional connector with verified identity and Gateway wiring"
+      },
+      "started_at": "2026-11-10T09:16:50.077Z",
+      "finished_at": "2026-11-10T09:16:50.077Z",
+      "run_id": "orch:bf348f32-6f86-5d60-812d-a3a1d2224e01",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; registry and PostgreSQL tests were not rerun."
+    },
+    {
+      "id": "AC-01-t4",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run controlled S02 infrastructure-source observation tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c3"
+      ],
+      "files": [],
+      "note": "Prior completion retained; not rerun in this formatting repair.",
+      "planStep": {
+        "id": "observations",
+        "title": "Carry checked partial S02 observations into acceptance readers"
+      },
+      "started_at": "2026-11-10T09:46:08.300Z",
+      "finished_at": "2026-11-10T09:46:08.300Z",
+      "run_id": "orch:bf348f32-6f86-5d60-812d-a3a1d2224e01",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; not rerun in this formatting repair."
+    },
+    {
+      "id": "CI-product-flags",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Repair and verify Product flag deployment coverage for the shared settings helper",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-03-t1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_product_deployment_wiring.py"
+      ],
+      "note": "Corrected the formatting regression from the previous repair. Both complete Gateway CI Ruff 0.9.6 commands now pass, including formatting across 3,068 files. All 37 focused tests pass; Python syntax trees confirm unchanged behavior. Previous render, deployment-scope and efficiency results are retained, not rerun. Full CI remains controller-owned.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore required Gateway test coverage without changing deployment behavior"
+      },
+      "started_at": "2026-11-10T11:57:03.054Z",
+      "finished_at": "2026-11-10T11:57:03.054Z",
+      "run_id": "26e852d3-c2ce-58f1-8bc8-309f02fd6990",
+      "attempt": 1,
+      "checkpoint_note": "Corrected the formatting regression from the previous repair. Both complete Gateway CI Ruff 0.9.6 commands now pass, including formatting across 3,068 files. All 37 focused tests pass; Python syntax trees confirm unchanged behavior. Previous render, deployment-scope and efficiency results are retained, not rerun. Full CI remains controller-owned."
+    }
+  ]
+}

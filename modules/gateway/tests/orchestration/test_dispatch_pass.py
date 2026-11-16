@@ -2557,6 +2557,10 @@ async def test_accepted_stories_dispatch_to_distinct_repositories_without_global
                 "repository_identity": name,
                 "provider_repository_id": repository_id,
                 "repository_connection": node.repository_connection,
+                "criteria": [f"{node.node_ref}/C1: Verify only this accepted node."],
+                "delivery_mode": "code_only",
+                "evidence_expectations": ["verified-merge"],
+                "executor": {"kind": "agent", "role": "develop", "persona": "developer"},
             }
         )
     session.add(
@@ -2599,6 +2603,19 @@ async def test_accepted_stories_dispatch_to_distinct_repositories_without_global
             "issue": int(node.issue_ref),
         }
         assert envelope["orchestration"]["flow_id"] == flow.id
+        assert envelope["orchestration"]["developer_node_context"] == {
+            "schema_version": 1,
+            "flow_id": flow.id,
+            "node_id": node.id,
+            "graph_address": f"{flow.slug}/{node.epic_ref}/{node.wave_ref}/{node.node_ref}",
+            "plan_version": 1,
+            "repository": name,
+            "issue_number": int(node.issue_ref),
+            "title": node.title,
+            "criteria": [f"{node.node_ref}/C1: Verify only this accepted node."],
+            "delivery_mode": "code_only",
+            "evidence_expectations": ["verified-merge"],
+        }
         decision = await session.scalar(
             select(OrchestrationDecision).where(
                 OrchestrationDecision.node_id == node.id,

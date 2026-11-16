@@ -1,0 +1,63 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Shared AWS access for one ADP product
+Parameters:
+  Nickname:
+    Type: String
+    AllowedPattern: '[A-Za-z0-9+=,.@_-]{1,54}'
+  ExternalId:
+    Type: String
+    NoEcho: true
+  GatewayRolePrincipal:
+    Type: String
+  GatewayAccountId:
+    Type: String
+  ProductId:
+    Type: String
+  TenantId:
+    Type: String
+  AccessLevel:
+    Type: String
+    Default: read-only
+    AllowedValues: [read-only, deploy]
+Conditions:
+  DeployAccess: !Equals [!Ref AccessLevel, deploy]
+Resources:
+  ProductRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub 'ADP-Agent-${Nickname}'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS: !Sub 'arn:${AWS::Partition}:iam::${GatewayAccountId}:root'
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:PrincipalArn: !Ref GatewayRolePrincipal
+                sts:ExternalId: !Ref ExternalId
+                aws:RequestTag/adp:tenant_id: !Ref TenantId
+                aws:RequestTag/adp:product_id: !Ref ProductId
+          - Effect: Allow
+            Principal:
+              AWS: !Sub 'arn:${AWS::Partition}:iam::${GatewayAccountId}:root'
+            Action: sts:TagSession
+            Condition:
+              StringEquals:
+                aws:PrincipalArn: !Ref GatewayRolePrincipal
+                aws:RequestTag/adp:tenant_id: !Ref TenantId
+                aws:RequestTag/adp:product_id: !Ref ProductId
+      ManagedPolicyArns:
+        - !If
+          - DeployAccess
+          - !Sub 'arn:${AWS::Partition}:iam::aws:policy/PowerUserAccess'
+          - !Sub 'arn:${AWS::Partition}:iam::aws:policy/ReadOnlyAccess'
+      Tags:
+        - Key: adp:product_id
+          Value: !Ref ProductId
+        - Key: adp:tenant_id
+          Value: !Ref TenantId
+Outputs:
+  RoleArn:
+    Value: !GetAtt ProductRole.Arn

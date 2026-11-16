@@ -12,7 +12,9 @@ export function withStoryActivity(node: GraphNode, history: StoryExecution | nul
       !activity || activity.status !== 'in_progress' || activity.liveness !== 'live' ||
       !wait || !['budget_wait', 'budget_reservations_pending', 'budget_unavailable'].includes(wait.blocker) ||
       !Number.isFinite(age) || age < 0 || age > 120_000 || !progress || progress.blocker || progress.automation !== 'engine') return result;
-  return { ...result, delivery_progress: {
+  // #9691: the overlay turns a healthy node into a blocked one; its options must follow the
+  // progress the reader sees, so the graph ships them precomputed per wait code.
+  return { ...result, unblock_options: node.unblock_options_when_waiting?.[wait.blocker] ?? node.unblock_options, delivery_progress: {
     ...progress, ...wait, blockers: [wait.blocker], automation: 'blocked',
     actor: activity.persona.includes('reviewer') ? 'reviewer' : 'developer',
   } };

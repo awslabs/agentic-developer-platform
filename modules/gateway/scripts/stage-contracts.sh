@@ -126,3 +126,14 @@ echo "Staged ${staged} contract file(s) into ${TARGET}"
 
 # Exact stopped bootstrap qualification remains owned by the Superplane app.
 cp -f "${REPO_ROOT}/modules/domain-apps/superplane/installation/evidence/bootstrap-worker-61fcfc.json" "${TARGET}/superplane-bootstrap-qualification.json"
+cp -f "${REPO_ROOT}/modules/domain-apps/superplane/installation/evidence/bootstrap-management-worker-0025522e.json" "${TARGET}/superplane-bootstrap-management-qualification.json"
+cp -f "${REPO_ROOT}/modules/domain-apps/superplane/installation/evidence/bootstrap-reader-worker-1eb49977.json" "${TARGET}/superplane-bootstrap-reader-qualification.json"
+cp -f "${REPO_ROOT}/modules/domain-apps/superplane/installation/evidence/bootstrap-reader-worker-c8f44a0b.json" "${TARGET}/superplane-bootstrap-partial-reader-qualification.json"
+cp -f "${REPO_ROOT}/modules/domain-apps/superplane/installation/evidence/bootstrap-reader-worker-b00619e2.json" "${TARGET}/superplane-bootstrap-first-reader-qualification.json"
+cp -f "${REPO_ROOT}/modules/domain-apps/superplane/installation/evidence/bootstrap-reader-worker-35a86b61.json" "${TARGET}/superplane-bootstrap-complete-reader-qualification.json"
+
+# Closed bootstrap cleanup runs maintained native code inside the Gateway.
+# Stage only packages, never installer scripts, inputs, tests or credentials.
+mkdir -p "${TARGET}/superplane-bootstrap/superplane_bootstrap" "${TARGET}/superplane-contracts/superplane_contracts"
+find "${REPO_ROOT}/modules/domain-apps/superplane/workspace_bootstrap/superplane_bootstrap" -maxdepth 1 -name '*.py' -type f -exec cp -f {} "${TARGET}/superplane-bootstrap/superplane_bootstrap/" \;
+find "${REPO_ROOT}/modules/domain-apps/superplane/contracts/superplane_contracts" -maxdepth 1 -name '*.py' -type f -exec cp -f {} "${TARGET}/superplane-contracts/superplane_contracts/" \;

@@ -9,7 +9,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
+import time
+import traceback
 import uuid
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -21,6 +24,7 @@ from src.agentauth.bootstrap import BootstrapRefusedError
 from src.agentauth.engine import get_engine_authority_writer, validate_engine_authority
 from src.agentauth.grants import AgentAction, DelegatedGrant, TargetRelationship
 from src.agentauth.launch_configuration import resolve_launch_configuration
+from src.orchestration.repository_connection import provider_options
 from src.shared.identity.resolver import resolve_root_user_entity_id, resolve_user_entity_id
 
 from .dispatch import graph_address
@@ -33,6 +37,7 @@ from .genesis import resolve_engine_genesis
 from .models import OrchestrationAction, OrchestrationDecision, OrchestrationFlow, OrchestrationNode, OrchestrationWorkClaim
 from .policy_admission import SpendObservation, authorize_node_dispatch, load_in_force_policy, resolve_authorization_context
 from .pr_bindings import active_binding_for_node, binding_scope_matches, continuation_binding_hold
+from .repository_connection import artifact_scope
 from .review_cycle import DISPATCH_KIND, CycleBlockedError, CycleObservation, block
 from .run_store import EngineRunStore
 from .stage_attempts import stage_attempts
@@ -272,7 +277,15 @@ class ReviewCycleServices:
         if (
             not raw
             or raw.get("repo") != {"S": binding.repo}
-            or raw.get("installation_id") != {"N": str(binding.installation_id)}
+            or (artifact_scope(binding)[0] == "github" and raw.get("installation_id") != {"N": str(binding.installation_id)})
+            or (
+                artifact_scope(binding)[0] == "gitlab"
+                and (
+                    raw.get("provider") != {"S": "gitlab"}
+                    or raw.get("provider_instance") != {"S": binding.provider_instance}
+                    or raw.get("installation_id") is not None
+                )
+            )
             or raw.get("provider_repository_id") != {"N": str(binding.provider_repository_id)}
         ):
             raise CycleBlockedError("protected_execution_missing", BlockCode.AUTHORITY_UNVERIFIABLE)
@@ -391,7 +404,11 @@ class ReviewCycleServices:
 
         try:
             pr = await resolve_pr_identity(
-                org_id=binding.org_id, installation_id=binding.installation_id, repo=binding.repo, pr_number=binding.pr_number
+                org_id=binding.org_id,
+                installation_id=binding.installation_id,
+                repo=binding.repo,
+                pr_number=binding.pr_number,
+                **provider_options(binding),
             )
         except PrIdentityError:
             raise CycleBlockedError("pr_head_unavailable", BlockCode.PROVIDER_UNAVAILABLE) from None
@@ -594,12 +611,16 @@ class ReviewCycleServices:
         return CycleObservation(ObservationKind.READY, operation_key=action.operation_key, snapshot={"replay": dict(action.detail)})
 
     async def dispatch(self, context, effect):
+        started = time.monotonic()
+        stage = "prepare"
         try:
             finite_receipt = None
             envelope, grant, metadata = await self.prepare(context, effect)
+            stage = "provision"
             await asyncio.to_thread(self.provision, envelope, grant, metadata)
             # Recheck SQL assignment and current grant after provisioning, before
             # publication. An old durable intent cannot outlive revoked authority.
+            stage = "recheck"
             async with self.factory() as session:
                 node = await session.get(OrchestrationNode, context.identity.node_id)
                 raw = await self.protected(context.identity.org_id, envelope["message_id"])
@@ -678,8 +699,25 @@ class ReviewCycleServices:
                     MessageDeduplicationId=envelope["message_id"],
                 )
 
+            stage = "publish"
             await asyncio.to_thread(publish)
             return EffectResult(EffectOutcome.SUCCEEDED, receipt_ref=f"dispatch:{envelope['message_id']}")
+        except asyncio.CancelledError as error:
+            # The runner's deadline cancels this coroutine. Preserve the wait site
+            # before unwinding; the durable action remains uncertain for replay.
+            # Log code locations only, never locals, exception text or credentials.
+            path = " > ".join(
+                f"{os.path.basename(frame.filename)}:{frame.name}:{frame.lineno}" for frame in traceback.extract_tb(error.__traceback__)
+            )
+            logging.getLogger(__name__).warning(
+                "Review dispatch cancelled node=%s execution=%s stage=%s elapsed_seconds=%.3f wait_path=%s",
+                context.identity.node_id,
+                context.execution.id,
+                stage,
+                time.monotonic() - started,
+                path,
+            )
+            raise
         except CycleBlockedError as error:
             # A replay can refuse on every tick without observe seeing the refusal.
             # Persist the budget hold while retaining this same recoverable intent.
@@ -847,7 +885,14 @@ class ReviewCycleServices:
                 released_review_retry = (
                     recovery_kind == RELEASED_REVIEWER_KIND
                     and detail.get("released_review_retry_of") == raw.get("invocation_id", {}).get("S")
-                    and failed_review(raw)
+                    and (
+                        failed_review(raw)
+                        or (
+                            detail.get("completed_replacement") is True
+                            and raw.get("status") == {"S": "completed"}
+                            and raw.get("terminal_outcome") == {"S": "complete"}
+                        )
+                    )
                 )
             if (
                 not bootstrap_retry
@@ -928,6 +973,31 @@ class ReviewCycleServices:
                     "provider_repository_id": binding.provider_repository_id,
                     "provider_pr_node_id": binding.provider_pr_node_id,
                 }
+            gitlab_context = None
+            if artifact_scope(binding)[0] == "gitlab":
+                from .accepted_node import accepted_node_contract
+                from .gitlab_flow import prepare_context
+
+                envelope["source_ref"] = {
+                    "provider": "gitlab",
+                    "instance": binding.provider_instance,
+                    "project_id": binding.provider_repository_id,
+                    "provider_repository_id": binding.provider_repository_id,
+                    "repo": binding.repo,
+                    "issue": int(str(node.issue_ref).lstrip("#")),
+                    "pr": binding.pr_number,
+                }
+                envelope["payload"] = {"provider": "gitlab"}
+                gitlab_context = await prepare_context(
+                    session,
+                    node=node,
+                    contract=await accepted_node_contract(session, node),
+                    user_id=principal,
+                    authority_human_id=parent.authority.human_id,
+                    envelope=envelope,
+                )
+                if allow_review_evidence:
+                    envelope["review_expect"].update(provider="gitlab", provider_instance=binding.provider_instance)
             metadata = {
                 "issue_number": {"N": str(envelope["source_ref"]["issue"])},
                 "installation_id": {"N": str(binding.installation_id)},
@@ -940,6 +1010,13 @@ class ReviewCycleServices:
                 "parent_grant_id": {"S": delegation_parent.grant_id},
                 "parent_grant_epoch": {"N": str(delegation_parent.revocation_epoch)},
             }
+            if gitlab_context is not None:
+                metadata.pop("installation_id", None)
+                metadata.update(
+                    provider={"S": "gitlab"},
+                    provider_instance={"S": binding.provider_instance},
+                    gitlab_binding={"S": json.dumps(gitlab_context, sort_keys=True)},
+                )
             if effect.action is Action.REVIEW and allow_story_repairs:
                 # The credential broker reads trusted execution metadata, never
                 # the worker's envelope, when granting branch-write access.

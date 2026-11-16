@@ -8,6 +8,12 @@ The bootstrap (crew-host-bootstrap.ts) asks for ``ensure`` on stdin and acts on 
 * ``needs_grant`` — the home is empty and the scope pins a checkpoint: call again with the grant;
 * ``restored``    — the empty home was initialised fresh (#8171) or from the pinned checkpoint.
 
+A pinned checkpoint whose every entry is owner-shell state is refused by name
+(``CheckpointWithoutUserState``) before its objects are unpacked, and the empty home is
+initialised fresh instead: the home is empty either way, and presenting such a checkpoint as the
+owner's restored home is the hazard. The refusal is named on stderr and recorded in the
+provisioning marker (``provisioned_from.refusal``).
+
 An occupied home without a trusted marker is refused by name (``CrewHomeUnknownProvenance``);
 receipts for another run are refused rather than replaced. The older per-mode entries stay
 callable for one release (``probe``/``restore``/``resume``) and are what ``ensure`` composes:
@@ -45,7 +51,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
-from crew_checkpoint import InvalidCheckpoint, restore_empty_mount
+from crew_checkpoint import CheckpointWithoutUserState, InvalidCheckpoint, owner_shell_only, restore_empty_mount
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -57,7 +63,14 @@ class CrewHomeUnknownProvenance(InvalidCheckpoint):
     """The mounted home holds data this box did not provision: refuse rather than adopt it."""
 
 
-CREW_VERSION = "0.8.0"
+CREW_VERSION = "0.11.2"
+# Homes provisioned by these earlier releases resume under the current one: the marker proves
+# tenant/user/box ownership, not a Crew version, and Kiro Crew migrates its own home data. The
+# first upgrade (0.8.0 -> 0.11.2, dev 2026-11-04) refused every retained owner home as
+# CrewHomeUnknownProvenance because the marker was compared against the exact version; a Replace
+# onto the retained disk then never activated the host run. A resume rewrites the marker with the
+# current version, so the list only has to name releases a box can still be running.
+SUPPORTED_PREVIOUS_CREW_VERSIONS = ("0.8.0",)
 MARKER_DIRECTORY = ".adp-host"   # excluded from checkpoints (crew_checkpoint.EXCLUDED_ROOTS)
 MARKER_FILE = "provision.json"
 MARKER_BOUND_FIELDS = ("tenant_id", "user_id", "box_id")
@@ -158,6 +171,21 @@ def _fetch_versioned(objects: dict, bucket: str, key: str, version: str, *, open
     return content
 
 
+def _manifest_inventory(objects: dict, fetch) -> dict:
+    """The pinned manifest's ``files`` inventory, from the exact recorded S3 version.
+
+    ``fetch`` has already verified size, version and SHA-256 against the grant, and the grant's
+    manifest digest was compared with the scope's pin, so this is the selected inventory and
+    nothing else. Only the entry NAMES are used here; the member checksums stay the restorer's job.
+    """
+    item = objects["manifest"]
+    manifest = json.loads(fetch(item.get("bucket"), item.get("key"), item.get("version_id")))
+    files = manifest.get("files") if isinstance(manifest, dict) else None
+    if not isinstance(files, dict) or not files:
+        raise InvalidCheckpoint("empty checkpoint inventory")
+    return files
+
+
 def _validate_scope(scope: dict, grant, *, allow_grantless: bool = False) -> bool:
     """Return whether the scope is fresh; raise when it is neither fresh nor a pinned restore."""
     fields = SCOPE_FIELDS
@@ -230,11 +258,19 @@ def read_marker(home: Path, uid: int):
 
 
 def _marker_matches(marker: dict, scope: dict) -> bool:
-    return (marker.get("crew_version") == CREW_VERSION
+    return (marker.get("crew_version") in (CREW_VERSION, *SUPPORTED_PREVIOUS_CREW_VERSIONS)
             and all(marker.get(field) == scope[field] for field in MARKER_BOUND_FIELDS))
 
 
-def write_marker(home: Path, scope: dict, uid: int, *, previous=None, now=None) -> dict:
+def _provisioned_from(scope: dict, refusal) -> dict:
+    """What the home was actually built from: a refused pin is named, never claimed as restored."""
+    if refusal is None:
+        return {"checkpoint_id": scope["checkpoint_id"], "manifest_sha256": scope["manifest_sha256"]}
+    return {"checkpoint_id": None, "manifest_sha256": None,
+            "refused_checkpoint_id": scope["checkpoint_id"], "refusal": refusal}
+
+
+def write_marker(home: Path, scope: dict, uid: int, *, previous=None, now=None, refusal=None) -> dict:
     """Record (root-only, atomically) that this box provisioned the home; replaces a previous marker."""
     now = int(time.time()) if now is None else now
     directory = home / MARKER_DIRECTORY
@@ -249,8 +285,7 @@ def write_marker(home: Path, scope: dict, uid: int, *, previous=None, now=None) 
         "tenant_id": scope["tenant_id"], "user_id": scope["user_id"], "box_id": scope["box_id"],
         "lease_generation": scope["lease_generation"], "instance_ref": scope["instance_ref"],
         "profile_revision": scope["profile_revision"],
-        "provisioned_from": {"checkpoint_id": scope["checkpoint_id"], "manifest_sha256": scope["manifest_sha256"]}
-        if previous is None else previous.get("provisioned_from"),
+        "provisioned_from": _provisioned_from(scope, refusal) if previous is None else previous.get("provisioned_from"),
         "provisioned_at": now if previous is None else previous.get("provisioned_at", now),
         "resumed_at": None if previous is None else now,
         "resume_count": 0 if previous is None else int(previous.get("resume_count", 0)) + 1,
@@ -363,9 +398,29 @@ def restore_host(scope: dict, grant: dict, *, home: Path = Path("/mnt/crew"), ro
     if opener is None:
         opener = build_opener(NoRedirect, ProxyHandler({}))
 
+    refusal = None
     if not fresh:
-        restore_empty_mount(home, objects, lambda bucket, key, version: _fetch_versioned(
-            objects, bucket, key, version, opener=opener))
+        fetched = {}
+
+        def fetch(bucket, key, version):
+            token = (bucket, key, version)
+            if token not in fetched:
+                fetched[token] = _fetch_versioned(objects, bucket, key, version, opener=opener)
+            return fetched[token]
+
+        # Shape, not bytes, decides whether this checkpoint may be a restore source at all. The
+        # manifest is read (and checksum-verified) before any archive member is unpacked: a
+        # capture whose every entry is owner-shell state holds nothing of the Crew home, so
+        # restoring it would present an empty home as the owner's own. The owner's pinned scope
+        # was exactly that on 2026-11-10 (one file, .codex/owner-shell/config.toml). The home is
+        # empty here, so the honest outcome is a fresh home, named — not a blocked provisioning.
+        manifest = _manifest_inventory(objects, fetch)
+        if owner_shell_only(manifest):
+            refusal = CheckpointWithoutUserState.__name__
+            report_refusal(CheckpointWithoutUserState("pinned checkpoint holds no Crew home state"))
+            fresh = True
+        else:
+            restore_empty_mount(home, objects, fetch)
     for directory, folders, files in os.walk(home, followlinks=False):
         for name in folders + files:
             entry = Path(directory) / name
@@ -376,7 +431,7 @@ def restore_host(scope: dict, grant: dict, *, home: Path = Path("/mnt/crew"), ro
         os.chown(directory, agent_uid, agent_gid)
     # The marker precedes configuration on purpose: a failed configure leaves a home the
     # next attempt resumes (and re-renders) instead of one it can neither restore nor adopt.
-    write_marker(home, scope, uid, now=now)
+    write_marker(home, scope, uid, now=now, refusal=refusal)
     if configure is not None:
         configure(home)
     _activate(scope, root, uid, agent_gid, run)

@@ -1,6 +1,7 @@
 """Regression tests for execution authorization and isolation proof failures."""
 
 from datetime import UTC, datetime
+import errno
 import json
 
 import pytest
@@ -100,6 +101,43 @@ def test_imds_timeout_is_network_isolation(monkeypatch):
         lambda *a, **kw: _Http(failure=TimeoutError()),
     )
     assert imds_probe.reachable("169.254.169.254") is False
+
+
+@pytest.mark.parametrize("host", ["169.254.169.254", "fd00:ec2::254"])
+def test_imds_literal_address_survives_both_http_requests(monkeypatch, host):
+    requests = []
+
+    def request(connection, method, path, headers):
+        requests.append((connection.host, connection.port, method))
+
+    # Keep the real constructor: replacing it hid the IPv6 host/port parsing bug.
+    monkeypatch.setattr(imds_probe.http.client.HTTPConnection, "request", request)
+    monkeypatch.setattr(
+        imds_probe.http.client.HTTPConnection, "getresponse", lambda self: _Http()
+    )
+    assert imds_probe.reachable(host) is True
+    assert requests == [(host, 80, "PUT"), (host, 80, "GET")]
+
+
+@pytest.mark.parametrize("code", [errno.ENETUNREACH, errno.EHOSTUNREACH])
+def test_imds_no_route_is_network_isolation(monkeypatch, code):
+    monkeypatch.setattr(
+        imds_probe.http.client,
+        "HTTPConnection",
+        lambda *a, **kw: _Http(failure=OSError(code, "unreachable")),
+    )
+    assert imds_probe.reachable("fd00:ec2::254") is False
+
+
+def test_imds_other_socket_errors_remain_unverified(monkeypatch):
+    monkeypatch.setattr(
+        imds_probe.http.client,
+        "HTTPConnection",
+        lambda *a, **kw: _Http(failure=OSError(errno.EACCES, "denied")),
+    )
+    with pytest.raises(OSError) as failure:
+        imds_probe.reachable("fd00:ec2::254")
+    assert failure.value.errno == errno.EACCES
 
 
 @pytest.mark.parametrize("token", [b"", b"x" * 2049, b"invalid token", b"\xff"])

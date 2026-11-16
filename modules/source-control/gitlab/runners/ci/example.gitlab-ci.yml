@@ -1,0 +1,68 @@
+# Copy the jobs that match your repository. ADP does not require a fixed stack.
+default:
+  # Use the existing group runner's tag shown in GitLab's Runners page.
+  tags: [adp-group-42]
+  id_tokens:
+    ADP_CI_ID_TOKEN:
+      aud: adp-gitlab-ci
+
+python-tests:
+  image: python:3.13-slim
+  script:
+    - pip install -r requirements.txt
+    - /opt/adp-ci/adp-ci run -- python -m pytest
+
+node-tests:
+  image: node:24-bookworm
+  script:
+    - npm ci
+    - /opt/adp-ci/adp-ci run -- npm test
+
+# Match the Playwright image version to @playwright/test in package-lock.json.
+browser-tests:
+  image: mcr.microsoft.com/playwright:v1.64.1-noble
+  script:
+    - npm ci
+    - /opt/adp-ci/adp-ci run -- npx playwright test --workers=1
+
+terraform-plan:
+  image:
+    name: hashicorp/terraform:1.14
+    entrypoint: [""]
+  environment:
+    name: Dev  # Exact name of the environment authorized in the Product profile.
+    action: verify
+  rules:
+    - if: '$CI_COMMIT_REF_PROTECTED == "true" && $CI_PIPELINE_SOURCE != "merge_request_event"'
+  script:
+    - /opt/adp-ci/adp-ci aws -- terraform init -input=false
+    - /opt/adp-ci/adp-ci aws -- terraform plan -input=false
+
+aws-identity:
+  image:
+    name: public.ecr.aws/aws-cli/aws-cli:2.40.4@sha256:eaf444b45380050f920ab07492754aa76223dd90234e51c1f92c2e9391b5ee6b
+    entrypoint: [""]
+  environment:
+    name: Dev
+    action: verify
+  rules:
+    - if: '$CI_COMMIT_REF_PROTECTED == "true" && $CI_PIPELINE_SOURCE != "merge_request_event"'
+  script:
+    - /opt/adp-ci/adp-ci aws -- aws sts get-caller-identity
+
+# Copy build-ecr.sh beside this example into your repository's ci/ directory.
+container-build:
+  image:
+    name: public.ecr.aws/aws-cli/aws-cli:2.40.4@sha256:eaf444b45380050f920ab07492754aa76223dd90234e51c1f92c2e9391b5ee6b
+    entrypoint: [""]
+  environment:
+    name: Dev
+    action: prepare
+  variables:
+    ECR_REPOSITORY: example-app  # Provision in the Product's connected account.
+  rules:
+    - if: '$CI_COMMIT_REF_PROTECTED == "true" && $CI_PIPELINE_SOURCE != "merge_request_event"'
+  script:
+    - /opt/adp-ci/adp-ci aws -- sh ci/build-ecr.sh
+  artifacts:
+    paths: [build-metadata.json]

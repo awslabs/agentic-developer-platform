@@ -116,9 +116,9 @@ RUN pip install --no-cache-dir \
     "httpx>=0.27.0" \
     "python-ulid>=2.0.0" \
     python-hcl2 \
-    tree-sitter \
-    tree-sitter-python \
-    tree-sitter-typescript \
+    tree-sitter==0.25.2 \
+    tree-sitter-python==0.25.0 \
+    tree-sitter-typescript==0.23.2 \
     tree-sitter-go \
     requests \
     "certifi>=2026.10.19" \
@@ -169,8 +169,8 @@ RUN crawl4ai-setup && python -m playwright install chromium
 # ownership guards imported by ingest-url.py and ingest-doc.py (#5658). Without
 # them those scripts die at import, which is the correct failure mode but a
 # needless one — they are listed here and asserted by the smoke check below.
-COPY config.py telemetry.py tracing.py metrics.py s3_store.py wiki_store.py code_embedder.py sbom_parser.py db.py stage_tracker.py github_auth.py scope.py status_callback.py ingestion_result.py registry_reader.py lang_go.py url_denylist.py url_fetch.py browser_fetch.py s3_source_guard.py source_admission.py repo_acl.py job_client.py receive-job.py queue-refresh.py stored_code_index.py /app/
-COPY scip_ingester.py scip_indexer.py scip_neptune_csv.py scip_neptune_loader.py /app/
+COPY config.py telemetry.py tracing.py metrics.py s3_store.py wiki_store.py guide_adapters.py code_embedder.py sbom_parser.py db.py stage_tracker.py capability_plan.py github_auth.py scope.py status_callback.py ingestion_result.py registry_reader.py lang_go.py url_denylist.py url_fetch.py browser_fetch.py s3_source_guard.py source_admission.py repo_acl.py job_client.py gitlab_snapshot.py receive-job.py queue-refresh.py stored_code_index.py /app/
+COPY scip_ingester.py scip_indexer.py scip_neptune_csv.py scip_neptune_loader.py product_structure.py product_structure_producer.py /app/
 COPY iac_terraform_parser.py iac_neptune_csv.py /app/
 COPY source_snapshot.py isolated_runner.py isolated_parser.py dep_preparation.py \
      parser_capability.py parser_manifest.py parser_publisher.py /app/
@@ -187,7 +187,8 @@ COPY ingest-repo.py ingest-url.py ingest-doc.py refresh-repos.py \
 # Only pure-import modules (no env/DB needed at import time) are listed here.
 RUN cd /app && python -c "import registry_reader, scope, status_callback, lang_go" \
     && python -c "import url_denylist, url_fetch, browser_fetch, s3_source_guard, source_admission, repo_acl" \
-    && python -c "import source_snapshot, isolated_runner, isolated_parser"
+    && python -c "import source_snapshot, isolated_runner, isolated_parser" \
+    && python -c "import tempfile; from capability_plan import run_selected; run_selected(tempfile.mkdtemp(), {'configuration': {'capabilities': {'structure': False, 'documentation': False, 'impact': False}, 'limits': {'compute_seconds': 1}}}, None, checkpoint_for=lambda **kwargs: None)"
 
 # Vulnerability scanner pipeline package (used by scan-vulns.py, #2536)
 COPY pipeline/ /app/pipeline/

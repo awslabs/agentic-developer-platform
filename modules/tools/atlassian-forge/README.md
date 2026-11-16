@@ -19,16 +19,32 @@ them through a secure credential mechanism; do not commit them, include them in
 a command argument, or paste them into an issue or chat. The application never
 uses the app owner's personal credential for Jira context reads.
 
-For a new app, put only `adp_base_url` in a private JSON configuration and run
+For a new app, the existing **Deploy Atlassian Forge app** workflow supports
+one-time registration. Set the owner credentials in the protected
+`adp-tools-deploy-<environment>` GitHub environment, then dispatch from `main`
+with `register_app=true`, the owner's `developer_space_id`, and an `app_name`.
+This registers the app for that owner and accepts Forge's registration terms.
+It refuses a configured app ID and refuses a rerun of a registration attempt.
+The registration artifact preserves the new app ID in private S3 evidence for
+90 days even if publication later fails. Retrieve it from the location in the
+workflow summary using authorized AWS access. Save that ID as
+`ADP_ATLASSIAN_FORGE_APP_ID`; all subsequent releases use
+`register_app=false`. If registration has an uncertain result, inspect the
+artifact and Developer Console before any new registration. Never assume that a
+failed workflow means no app was created.
+
+For a local registration instead, put only `adp_base_url` in a private JSON configuration and run
 `prepare.py --for-registration --configuration FILE --output PRIVATE_DIRECTORY`.
 This creates a copy of the manifest and UI with no app identity; it cannot
 overwrite an existing app registration. In that private directory, run `npm ci
 --ignore-scripts`, then `npm run forge -- register NAME --developer-space-id SPACE_ID`.
 Use the actual developer space selected by the app owner. Follow Atlassian's
 registration/terms prompts; registration is a one-time prerequisite. Retrieve
-the registered app ID and environment UUID with the developer console and
-`npm run forge -- environments list --json`. Enable installation-link sharing
-for the intended audience in the developer console and retain that link.
+the registered app ID with the developer console. Publish the app to Forge's
+**production** environment before enabling installation-link sharing in the
+developer console. This is required even when the remote backend is ADP dev:
+Forge production identifies a distributable app, not an ADP production rollout.
+Use a separate app/remote configuration for each ADP deployment.
 
 ## Build and release
 
@@ -44,7 +60,7 @@ cd /private/adp-forge-build
 npm ci --ignore-scripts
 npm run build
 npm test
-npm run forge -- deploy --non-interactive --environment development
+npm run forge -- deploy --non-interactive --environment production
 ```
 
 For routine releases, use **Deploy Atlassian Forge app** in GitHub Actions. It
@@ -55,11 +71,39 @@ The protected ADP tools deployment environment supplies:
 | --- | --- | --- |
 | `FORGE_EMAIL`, `FORGE_API_TOKEN` | GitHub environment secrets | Authenticate the app owner for publication only. |
 | `ADP_ATLASSIAN_FORGE_APP_ID` | GitHub environment variable | Registered app identity. |
-| `ADP_ATLASSIAN_FORGE_ENVIRONMENT_NAME` | GitHub environment variable | Exact Forge environment to publish. |
+| `ADP_ATLASSIAN_FORGE_ENVIRONMENT_NAME` | GitHub environment variable | Must be `production`; defaults to it. Development/staging cannot produce the user installation link. |
+| `ADP_ATLASSIAN_FORGE_INSTALL_URL` | Optional GitHub environment variable | Installation link after the app owner enables sharing. The first publication can complete before this exists. |
 | `ADP_TOOLS_EVAL_GATEWAY_URL` | Existing GitHub environment variable | ADP HTTPS origin receiving Forge requests. |
 
-The workflow removes generated configuration at the end. It does not install the
-app or grant Product access. Publishing an app is not live acceptance.
+The workflow validates the registered production environment using the pinned
+Forge CLI, keeps Forge's deployment checks enabled, and retains a release
+artifact with the app ID, discovered environment UUID, reviewed source commit
+and manifest hash. When an installation link is configured, the artifact also
+contains the matching gateway configuration. No publishing credential is in the
+artifacts. The release artifact uses the existing private S3 evidence transport
+with seven-day retention; its location is in the workflow summary. Generated
+working files are removed at the end. Publication does not
+install the app, grant Product access, or prove live acceptance.
+
+After the first publication, open the app in the
+[Developer Console](https://developer.atlassian.com/console/myapps/), enable the
+intended sharing audience under **Distribution**, and copy its installation
+link. [Atlassian's distribution instructions](https://developer.atlassian.com/platform/forge/distribute-your-apps/)
+describe the site-admin permissions and sharing choices. Use the release
+artifact to prepare the ADP configuration without transcribing its environment
+UUID:
+
+```bash
+python3 modules/tools/atlassian-forge/release.py \
+  --activation-from /private/adp-forge-release.json \
+  --install-url 'https://developer.atlassian.com/console/install/your-installation-link' \
+  --output /private/adp-forge-gateway-config.json
+```
+
+The resulting file contains only the `atlassian_forge` object described below.
+Review it against the successful publication and intended ADP origin before
+deploying it. The helper prepares configuration; it does not apply Terraform or
+mark an installation ready.
 
 ## ADP environment configuration
 
@@ -87,8 +131,12 @@ source upgrades retain the same object in private Terraform inputs.
 
 ## Connect a site and verify it
 
-1. An ADP admin selects **Install ADP app**, chooses Products and generates a
-   connection code in the existing Atlassian card.
+1. An ADP admin opens **Product → Profile setup → Connections & people → Add
+   connection → Jira**. A configured app is selected by default, with **Connect
+   service account** available as the alternative. Until platform setup is
+   complete, the app option is disabled and explains what is pending.
+   Generate a connection code and copy it with **Copy connection code**. The
+   current Product is preselected; broader administration remains in Connections.
 2. A Jira admin follows the installation link, approves the app's scopes, opens
    its Configure page and enters that code. This may be the same person.
 3. ADP verifies the signed invocation, app, environment, site and app account,

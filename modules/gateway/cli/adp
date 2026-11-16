@@ -32,7 +32,7 @@
 # Usage:
 #   adp login | status | logout | token | refresh | import | serve
 #   adp codex [args…] | claude [args…]
-#   adp codex setup | claude setup
+#   adp codex setup | claude setup [--skills-only]
 #   adp daemon install | uninstall
 #   adp update [--rollback] | version | help
 
@@ -52,7 +52,7 @@ TOKEN_FILE="${CONFIG_DIR}/tokens.json"
 CORE_SCRIPT_NAME="bg-cognito-auth.sh"
 PROXY_SCRIPT_NAME="bg-gateway-proxy.py"
 DEPLOYMENTS_SCRIPT_NAME="adp_deployments.py"
-CLI_FILES="adp bg-cognito-auth.sh bg-gateway-proxy.py adp_common.py adp_deployments.py adp-admin.py adp-bedrock.py adp-aws.py adp-github.py adp-github-admin.py adp-superplane.py adp-superplane-onboarding.py adp-models.py adp-flow.py adp-doctor.py command-manifest.json adp-tenant.py adp-vault.py adp-access.py adp-usage.py adp-agent.py adp-task.py adp_task_client.py adp-hierarchy.py adp-budget.py adp-ratelimit.py adp-model-policy.py adp-machine.py adp-knowledge.py adp-product.py adp-onboard.py adp-insights.py adp-service.py adp-gitlab.py adp_gitlab_auth.py adp-superplane-research.py adp-platform.py adp-superplane-lifecycle.py adp-chat.py adp-mcp.py adp_mcp_config.py adp_native_test.py adp-devbox.py adp-native-credentials.py adp_private_credentials.py native-host-requirements.txt adp-native-credential-host.py adp_native_credential_handoff.py"
+CLI_FILES="adp bg-cognito-auth.sh bg-gateway-proxy.py adp_common.py adp_deployments.py adp-admin.py adp-bedrock.py adp-aws.py adp-github.py adp-github-admin.py adp-superplane.py adp-superplane-onboarding.py adp-models.py adp-smart-endpoint.py adp-flow.py adp-doctor.py command-manifest.json adp-tenant.py adp-vault.py adp-access.py adp-usage.py adp-agent.py adp-task.py adp_task_client.py adp-hierarchy.py adp-budget.py adp-ratelimit.py adp-model-policy.py adp-machine.py adp-knowledge.py adp_context_storage.py adp-product.py adp-onboard.py adp-insights.py adp-service.py adp-gitlab.py adp_gitlab_auth.py adp-superplane-research.py adp-platform.py adp-superplane-lifecycle.py adp-chat.py adp-mcp.py adp_mcp_config.py adp_skills.py adp_native_test.py adp-devbox.py adp-native-credentials.py adp_private_credentials.py native-host-requirements.txt adp-native-credential-host.py adp_native_credential_handoff.py"
 
 CODEX_CONFIG_FILE="${HOME}/.codex/config.toml"
 CLAUDE_SETTINGS_FILE="${HOME}/.claude/settings.json"
@@ -339,10 +339,28 @@ token_username() {
 }
 
 require_session() {
+    if [ "${ADP_CREW_TOOLS_URL+x}" ]; then
+        require_identity
+        return
+    fi
     if [ ! -f "${CONFIG_FILE}" ] || [ ! -f "${TOKEN_FILE}" ]; then
         print_error "Not signed in — run 'adp login' first."
         exit 1
     fi
+}
+
+require_identity() {
+    if [ "${ADP_CREW_TOOLS_URL+x}" ]; then
+        if [[ ! "${ADP_CREW_TOOLS_URL}" =~ ^http://127\.0\.0\.1:[0-9]{1,5}$ ]] ||
+           [[ ! "${ADP_CREW_TOOLS_TOKEN:-}" =~ ^[a-f0-9]{64}$ ]] ||
+           [[ ! "${ADP_CREW_RUN_ID:-}" =~ ^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$ ]] ||
+           [ -n "${ADP_DEPLOYMENT:-}${ADP_DEPLOYMENT_ID:-}${ADP_TENANT:-}${ADP_TENANT_ID:-}" ]; then
+            print_error "Crew tools binding unavailable or mixed with a laptop selection."
+            return 2
+        fi
+        return 0
+    fi
+    require_session
 }
 
 # --- launcher helpers (Issue #4863) -----------------------------------------
@@ -1062,6 +1080,18 @@ clear_gitlab_session() {
 # Read-only day-1 confirmation and day-N "am I still good?". Exits non-zero
 # when there is no session, so it is usable in a script.
 cmd_status() {
+    if [ "${ADP_CREW_TOOLS_URL+x}" ]; then
+        require_identity || return $?
+        if [ "${1:-}" = "--json" ] && [ $# -eq 1 ]; then
+            printf '{"mode":"host-run","run_id":"%s"}\n' "${ADP_CREW_RUN_ID}"
+        elif [ $# -eq 0 ]; then
+            printf 'Host run: %s (Dev Box)\n' "${ADP_CREW_RUN_ID}"
+        else
+            print_error "Usage: adp status [--json]"
+            return 1
+        fi
+        return 0
+    fi
     if [ "${1:-}" = "--json" ] && [ $# -eq 1 ]; then
         deployments status --json
         return $?
@@ -1167,6 +1197,7 @@ cmd_tools_logout() {
         core logout
     fi
     cmd_mcp_unregister
+    python3 "$(adp_dir)/adp_skills.py" --remove --home "${HOME}"
     print_success "Removed adp-tools and logged out."
 }
 
@@ -1217,6 +1248,26 @@ cmd_mcp_configure() {
     print_success "Registered adp-tools for $2."
 }
 
+cmd_skills_sync() {
+    if [ "$#" -ne 2 ] || [ "$1" != "--client" ]; then
+        print_error "Usage: cmd_skills_sync --client claude-code|codex"
+        return 1
+    fi
+    local source="${ADP_HOME:-${HOME}/.adp}/skills"
+    local directory
+    directory="$(adp_dir)"
+    if [ -f "${directory}/skills/MANIFEST.json" ]; then
+        source="${directory}/skills"
+    elif [ -f "${directory%/bin}/skills/MANIFEST.json" ]; then
+        source="${directory%/bin}/skills"
+    fi
+    if [ ! -f "${source}/MANIFEST.json" ]; then
+        print_warning "Skills archive not served by this deployment; setup continues without bundled skills."
+        return 0
+    fi
+    python3 "${directory}/adp_skills.py" --client "$2" --source "${source}" --home "${HOME}"
+}
+
 cmd_codex_setup() {
     require_session
 
@@ -1235,6 +1286,7 @@ cmd_codex_setup() {
     fi
     cmd_mcp_configure --client codex --provider-port "${setup_proxy_port}"
     print_success "Wired Codex to the ADP gateway (${CODEX_CONFIG_FILE})."
+    cmd_skills_sync --client codex
     echo ""
     echo "Run it — one command, one terminal:"
     echo ""
@@ -1490,6 +1542,7 @@ cmd_claude_setup() {
     chmod 600 "${tmp}"
     mv -f "${tmp}" "${CLAUDE_SETTINGS_FILE}"
     print_success "Wired Claude Code to the ADP gateway (${CLAUDE_SETTINGS_FILE})."
+    cmd_skills_sync --client claude-code
     echo ""
     echo "Run it:"
     echo ""
@@ -1862,6 +1915,18 @@ cmd_update() {
             exit 1
         fi
         chmod +x "${dir}/adp" "${dir}/${CORE_SCRIPT_NAME}" 2>/dev/null || true
+        local skills_root
+        if [ "${dir##*/}" = "bin" ]; then skills_root="${dir%/bin}/skills"; else skills_root="${dir}/skills"; fi
+        if [ -d "${skills_root}.prev" ]; then
+            rm -rf "${skills_root}"
+            mv -f "${skills_root}.prev" "${skills_root}"
+        elif [ -f "${skills_root}.prev.absent" ]; then
+            rm -rf "${skills_root}"
+            rm -f "${skills_root}.prev.absent"
+        fi
+        if [ -f "${dir}/.adp-manifest.json.prev" ]; then
+            mv -f "${dir}/.adp-manifest.json.prev" "${dir}/.adp-manifest.json"
+        fi
         print_success "Rolled back to CLI version $(declared_version "${dir}/adp")."
         return 0
     fi
@@ -1942,11 +2007,14 @@ Connect your own AWS account:
     aws connect           Connect an AWS account (create the role, or reuse one)
     aws list              Show your AWS connections
     aws verify            Check a connection still works
+    aws session           Supply temporary product credentials to AWS CLI
     aws disconnect        Remove an ADP connection (leaves the AWS role)
 
 Wire up a tool (config only — sign in once, then set up as many as you like):
     codex setup           Point Codex at the local auth proxy
     claude setup          Set Claude Code's apiKeyHelper (merges settings.json)
+    codex|claude setup --skills-only
+                          Sync bundled skills only; no sign-in or model settings changes
     claude-desktop setup [--check] [--json]
                           Install a deployment-pinned Desktop credential helper
     hermes setup          Configure Hermes for the selected ADP auth proxy
@@ -2018,6 +2086,7 @@ Configure agent persona models:
     models mappings list|set|reset
     models explain --persona KEY
     models service-principals list
+    smart-endpoint enable|disable|status  Your own Claude Code Smart Endpoint choice
 
 Follow autonomous delivery (AI-DLC flows):
     flow start --repo O/R   Plan a new flow conversationally, then approve it
@@ -2137,10 +2206,13 @@ Check what works here, and why something failed:
     chat status|start|resume|list|show|watch|export
     service config show|update|refresh --project ID --product ID [--json]
     service options|check|binding ...   Configure scoped L5 services (--service security|devops|finops|transform|well_architected)
+    service remediation context|start|status|resume|wait|prepare|verify
+                          Repair with saved Product checks and follow PR/rescan progress; start accepts --include-patch ID
     service prevention status|configure   Inspect or control selected DevOps prevention
     insights context show --project ID --product ID --as-of RFC3339 [--portfolio ID] [--json]
                           Read dated, authorized business context without changing native costs
-    product list|create|show|update
+    product list|create|show|update|budget show|budget set
+    product sources|source-bind|source-bindings|source-verify|source-session|source-discover|source-operation|source-apply
     product lifecycle    Archive or restore with --action and --revision
                           Hosted chat readiness and owned retained history
     tenant list           List visible ADP tenant memberships
@@ -2287,6 +2359,46 @@ main() {
 
     local command="${1:-}"
     shift || true
+
+    if { [ "${command}" = "codex" ] || [ "${command}" = "claude" ]; } &&
+       [ "$#" -eq 2 ] && [ "$1" = "setup" ] && [ "$2" = "--skills-only" ]; then
+        if [ "${command}" = "codex" ]; then
+            cmd_skills_sync --client codex
+        else
+            cmd_skills_sync --client claude-code
+        fi
+        return
+    fi
+
+    if [ "${ADP_CREW_TOOLS_URL+x}" ]; then
+        require_identity || return $?
+        if [ -n "${requested_deployment}${requested_tenant}" ]; then
+            print_error "Crew host-run binding cannot use a laptop deployment or tenant selector."
+            return 2
+        fi
+        # #9640: the box acts with the owner's session, so every product/flow/github command is the
+        # laptop's; only human login, full client setup and MCP registration stay laptop-only.
+        case "${command}:${1:-}" in
+            login:*)
+                print_error "Human login is unavailable on a Dev Box. Sign in with the laptop adp CLI or ADP dashboard; no token is stored here."
+                return 2 ;;
+            codex:setup|claude:setup)
+                print_error "A Dev Box only supports 'adp ${command} setup --skills-only'; full setup requires a laptop."
+                return 2 ;;
+            mcp:configure)
+                print_error "MCP registration is not available on a Dev Box; the Crew home is configured by the host."
+                return 2 ;;
+        esac
+        case "${command}" in
+            product) exec_python_helper "adp-product.py" "$@"; return $? ;;
+            flow) exec_python_helper "adp-flow.py" "$@"; return $? ;;
+            github) exec_python_helper "adp-github.py" "$@"; return $? ;;
+            # A box has no deployment registry and host run never selects one, so
+            # the general path's resolve_deployment() only printed "No ADP
+            # deployment is configured" to stderr ahead of the real answer.
+            status) cmd_status "$@"; return $? ;;
+        esac
+    fi
 
     if [ "${command}" = "mcp" ] && [ "$#" -eq 0 ] && {
         { [ -n "${SIGV4_PROXY_TARGET:-}" ] && [ -n "${SIGV4_PROXY_PORT:-}" ]; } || [ -n "${ADP_CREW_TOOLS_URL:-}" ];
@@ -2448,6 +2560,7 @@ main() {
         # than as a separate `superplane` CLI on the user's PATH.
         superplane) exec_python_helper "adp-superplane.py" "$@" ;;
         models) exec_python_helper "adp-models.py" "$@" ;;
+        smart-endpoint) exec_python_helper "adp-smart-endpoint.py" "$@" ;;
         platform) exec_python_helper "adp-platform.py" "$@" ;;
         # AI-DLC delivery flows (Issue #5331). Same helper path as the areas
         # above, so it inherits the one credential path: the session `adp login`

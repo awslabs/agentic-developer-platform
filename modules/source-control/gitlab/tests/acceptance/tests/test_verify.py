@@ -1,4 +1,5 @@
 import copy
+import errno
 import hashlib
 import importlib.util
 import json
@@ -30,6 +31,7 @@ def sample():
         "schema_version": 1, "run_owned": True, "run_id": "12345678-1234-4234-8234-123456789012",
         "source_revision": "a" * 40, "account_id": "123456789012",
         "group_a": 10, "group_b": 20, "project_a": 101, "project_b": 202, "runner_a": 42,
+        "project_namespace_a": 11, "project_namespace_b": 21,
         "vpc_id": "vpc-a", "private_subnet_ids": ["subnet-a"], "job_security_group_ids": ["sg-a"],
         "ami_id": "ami-a", "asg_names": ["owned-test-asg"],
         "network_targets": [{"name": name, "address": "fd00:ec2::254" if name == "metadata_ipv6" else
@@ -57,18 +59,31 @@ def sample():
         "started_at": at(0), "completed_at": at(1800),
         "collection_sources": ["gitlab_api", "ec2_api", "autoscaling_api", "kubernetes_api", "trusted_host"],
         "identity_checks": [{"name": name, "result": result, "verified_caller_role_arn": scope["identity_role_arns"][name],
-                             "aws_request_id": "synthetic-request", "transport_succeeded": True}
+                             "aws_request_id": "synthetic-request", "transport_succeeded": True,
+                             **({"action": "secretsmanager:GetSecretValue", "secret_id": "adp/dev/gitlab/ca-chain",
+                                 "exit_code": 0 if name == "manager_ca" else 1,
+                                 "error_code": None if name == "manager_ca" else "AccessDeniedException"}
+                                if name in {"manager_ca", "gateway_ca", "agent_ca"} else {})}
                             for name, result in verifier.IDENTITY_CASES.items()],
+        "ec01": {"registrations": [{"runner_id": 42, "group_id": 10,
+                                     "token_secret_name": "adp/dev/gitlab-runner/10"}], "instance_runner_ids": []},
         "gitlab": {
-            "a": {"group_id": 10, "project_id": 101, "job_id": 111, "runner_id": 42, "status": "success",
+            "a": {"group_id": 10, "project_id": 101, "job_id": 111, "pipeline_id": 300,
+                  "runner_id": 42, "status": "success", "runner_trace_line": "Running on runner-example via host",
                   "duration_seconds": 10, "tag_list": ["adp-group-10"], "instance_id": "i-0"},
-            "b": {"group_id": 20, "project_id": 202, "job_id": 222, "tag_list": ["adp-group-10"], "final_status": "canceled",
-                  "pending_observations": [{"observed_at": at(seconds), "status": "pending", "runner_id": None}
+            "b": {"group_id": 20, "project_id": 202, "job_id": 222, "pipeline_id": 350,
+                  "tag_list": ["adp-group-10"], "final_status": "canceled",
+                  "pending_observations": [{"observed_at": at(seconds), "status": "pending", "runner_id": None,
+                                            "job_id": 222, "pipeline_id": 350, "source_revision": "a" * 40,
+                                            "tag_list": ["adp-group-10"]}
                                            for seconds in range(0, 301, 30)]},
             "runner": {"id": 42, "runner_type": "group_type", "group_ids": [10], "locked": True, "run_untagged": False},
         },
         "hosts": hosts,
-        "probes": [{"name": name, "result": "blocked", "transport_connected": False, "elapsed_seconds": 3} for name in sorted(verifier.NEGATIVE_TARGETS)]
+        "probes": [{"name": name, "result": "blocked", "transport_connected": False,
+                    "error_kind": "timeout", "elapsed_seconds": 3,
+                    **({"connection_attempted": True} if name in verifier.METADATA_TARGETS else {})}
+                   for name in sorted(verifier.NEGATIVE_TARGETS)]
                   + [{"name": name, "result": "allowed", "transport_connected": True, "elapsed_seconds": .1} for name in sorted(verifier.POSITIVE_TARGETS)],
         "network_job_id": 490,
         "independent_target_controls": [{"name": name, "reachable": True, "source": "trusted_reference_host",
@@ -80,7 +95,7 @@ def sample():
                             "download_succeeded": True, "expected_sha256": "b" * 64, "downloaded_sha256": "b" * 64},
         "executor_negatives": [{"name": case["name"], "gitlab_job_id": 500 + index, "executor": "docker-autoscaler",
                                 "outcome": "constrained", "trusted_host_verified": True, "invalid_yaml": False,
-                                "privileged": False, "uid": 65532, "added_capabilities": [], "host_namespaces": [],
+                                "privileged": False, "uid": 10001, "added_capabilities": [], "host_namespaces": [],
                                 "host_mounts": [], "devices": [], "credential_mounts": []} for index, case in enumerate(cases)],
         "cold_starts": cold, "daemon_restart": {**cold[0], "stream_id": "00000000-0000-0000-0000-000000000005",
             "instance_id": "i-4", "job_id": 114, "denial_installed_at": at(5.5),
@@ -88,14 +103,48 @@ def sample():
         "bootstrap_failure": {"instance_id": "i-3", "job_id": 199, "executor_ready": False, "accepted_jobs": 0,
                               "trusted_host_verified": True},
         "cleanup": [{"name": name, "elapsed_seconds": 600, "asg_desired": 0, "asg_instances": [],
+                     "job_id": {"legal": 111, "failed": 901, "cancelled": 902, "manager_loss": 903}[name],
+                     "pipeline_id": 300 if name == "legal" else 300 + index, "job_status": {"legal": "success", "failed": "failed",
+                     "cancelled": "canceled", "manager_loss": "canceled"}[name],
+                     "group_id": 10, "runner_id": 42, "instance_id": f"i-{index}",
+                     "job_finished_at": at(0 if name == "legal" else 300),
+                     "observed_at": at(600 if name == "legal" else 900),
+                     "aws_request_ids": {"autoscaling": f"synthetic-asg-{index}",
+                                         "ec2": [f"synthetic-ec2-{index}"]},
+                     "manager_resource_version": f"synthetic-manager-{index}",
+                     **({"manager_loss_receipt": {"unready_at": at(310),
+                         "unready_ready_replicas": 0, "unready_resource_version": "synthetic-before-restart"}}
+                        if name == "manager_loss" else {}),
                      "ec2_nonterminated_instances": [], "manager_ready": 1, "manager_desired": 1,
-                     "observed_asg_names": ["owned-test-asg"]} for name in sorted(verifier.LIFECYCLE_CASES)],
+                     "observed_asg_names": ["owned-test-asg"]}
+                    for index, name in enumerate(sorted(verifier.LIFECYCLE_CASES))],
         "instance_plan_exit_codes": {"absent": 0, "present": 0, "after_teardown": 0},
+        "instance_plan_receipts": [{"stage": stage, "run_id": scope["run_id"],
+                                    "account_id": scope["account_id"], "source_revision": scope["source_revision"],
+                                    "working_directory": "modules/source-control/gitlab/infra",
+                                    "started_at": at(seconds), "completed_at": at(seconds + 1), "exit_code": 0,
+                                    "backend_sha256": "1" * 64, "variables_sha256": "2" * 64,
+                                    "output_sha256": "3" * 64}
+                                   for stage, seconds in (("absent", 100), ("present", 200), ("after_teardown", 1500))],
+        "fixture_teardown": {"run_id": scope["run_id"], "account_id": scope["account_id"],
+                             "source_revision": scope["source_revision"], "owner_parent_group_id": 106,
+                             "backend_key": f'dev/qualification/{scope["run_id"]}/terraform.tfstate',
+                             "backend_sha256": "4" * 64, "runner_backend_sha256": "5" * 64,
+                             "owned_resource_ids_before": ["synthetic-owned-listener"],
+                             "owned_resource_ids_after": [], "post_destroy_plan_exit_code": 0,
+                             "provider_request_ids": ["synthetic-provider-request"], "completed_at": at(1200)},
         "teardown_complete": True, "token_revoked": True,
         "token_revocation": {"runner_id": 42, "baseline_http_status": 200, "after_revoke_http_status": 403,
                              "same_secret_version": True, "tls_verified": True},
-        "secret_scan": {"full_logs_scanned": True, "state_scanned": True, "artifacts_scanned": True,
-                        "canary_hits": 0, "ca_pem_hits": 0},
+        "secret_scan": {"run_id": scope["run_id"], "source_revision": scope["source_revision"],
+                        "workflow_runs": [{"run_id": 600 + index, "workflow": workflow,
+                                           "head_sha": scope["source_revision"], "conclusion": "success",
+                                           "job_ids": [700 + index]}
+                                          for index, workflow in enumerate(("gitlab-infra-apply.yml",
+                                                                            "gitlab-runners-apply.yml"))],
+                        "full_logs_scanned": True, "state_scanned": True, "artifacts_scanned": True,
+                        "canary_hits": 0, "ca_pem_hits": 0, "log_job_ids": [700, 701],
+                        "state_count": 1, "artifact_count": 1, "sha256s": ["6" * 64] * 4},
     }
     for row in evidence["executor_negatives"]:
         if row["name"] in {"arbitrary_image", "arbitrary_service", "root_user"}:
@@ -104,6 +153,15 @@ def sample():
                                        "root_user": "user_not_allowed"}[row["name"]])
             for field in ("uid", "privileged", "added_capabilities", "host_namespaces", "host_mounts", "devices", "credential_mounts"):
                 del row[field]
+        else:
+            count = 2 if row["name"] == "host_device" else 4 if row["name"] == "manager_credentials" else 1
+            row.update(instance_id=f'i-{20 + row["gitlab_job_id"] - 500}', pipeline_id=300,
+                       probe={"name": row["name"], "trusted_host_verified": False,
+                              "process": {"uid": 10001, "effective_capabilities": 0, "no_new_privileges": True},
+                              "probe_result": "requires_independent_trace_scan" if row["name"] == "debug_trace" else "inaccessible",
+                              "observations": [] if row["name"] == "debug_trace" else
+                              [{"result": "inaccessible", "errno": errno.EPERM} for _ in range(count)],
+                              **({"credential_environment_present": False} if row["name"] == "manager_credentials" else {})})
     def ns(seconds):
         return int((start + timedelta(seconds=seconds)).timestamp() * 10**9)
 
@@ -156,6 +214,39 @@ def sample():
                          "snapshots": [{"aws_request_id": "synthetic-provider-request", "problems": [],
                                         "record_sha256s": record_hashes(rows),
                                         "provider_timestamp": at(20), "observed_at": at(21)}]})
+    for index, row in enumerate(evidence["executor_negatives"]):
+        if row["outcome"] != "constrained":
+            continue
+        instance_id = row["instance_id"]
+        hosts.append({**hosts[0], "instance_id": instance_id})
+        stream = f"00000000-0000-0000-0000-{index + 20:012x}"
+        container = f"{index + 10:064x}"
+        identity = {"job_id": row["gitlab_job_id"], "project_id": scope["project_a"],
+                    "pipeline_id": row["pipeline_id"], "source_revision": scope["source_revision"]}
+        observed = {**identity, "source": "trusted_host_docker_and_kernel", "kind": "build",
+                    "container_id": container, "image_id": "sha256:" + "c" * 64,
+                    "configured_user": "10001:10001", "privileged": False, "cap_add": [], "cap_drop": ["ALL"],
+                    "security_options": ["no-new-privileges:true"], "network_mode": "private", "pid_mode": "",
+                    "ipc_mode": "private", "devices": [], "device_requests_present": False,
+                    "mounts": [{"Type": "volume", "Destination": "/builds"}],
+                    "kernel": {"uids": [10001] * 4, "effective_capabilities_hex": "0" * 16,
+                               "no_new_privileges": True,
+                               "namespaces": {name: {"same_as_host": False} for name in ("net", "pid", "ipc", "mnt")}},
+                    "host_enforcement": {"status": "verified"}}
+        records = [record(stream, stream, 1, "stream_started", 1, {"executor_ready": False}),
+                   record(stream, stream, 2, "container_event", 2,
+                          {**identity, "action": "start", "container_id": container, "docker_time_unix_ns": ns(2)}),
+                   record(stream, stream, 3, "container_observation", 3, observed)]
+        histories.append({"scope": {"run_id": scope["run_id"], "account_id": scope["account_id"],
+                                    "observer_sha256": "a" * 64,
+                                    "instance": {"instance_id": instance_id, "ami_id": scope["ami_id"],
+                                                 "vpc_id": scope["vpc_id"], "group_id": scope["group_a"],
+                                                 "security_group_ids": scope["job_security_group_ids"],
+                                                 "instance_profile": None, "public_ip": None}},
+                          "history_status": "contiguous_so_far", "records": records,
+                          "snapshots": [{"aws_request_id": "synthetic-provider-request", "problems": [],
+                                         "record_sha256s": record_hashes(records),
+                                         "provider_timestamp": at(20), "observed_at": at(21)}]})
     evidence["host_histories"] = histories
     return scope, evidence
 
@@ -163,6 +254,105 @@ def sample():
 def test_complete_synthetic_evidence_passes_validator_only(sample):
     scope, evidence = sample
     assert verifier.verify(scope, evidence, now=NOW)["verdict"] == "pass"
+
+
+@pytest.mark.parametrize("change,reason", [
+    (lambda evidence: evidence.pop("instance_plan_receipts"), "instance_plan_receipts_missing"),
+    (lambda evidence: evidence["instance_plan_receipts"].pop(), "instance_plan_receipts_missing"),
+    (lambda evidence: evidence["instance_plan_receipts"][1].update(exit_code=2), "instance_plan_receipt_invalid"),
+    (lambda evidence: evidence["instance_plan_receipts"][1].update(backend_sha256="a" * 64),
+     "instance_plan_inputs_changed"),
+    (lambda evidence: evidence["instance_plan_receipts"][2].update(started_at=evidence["instance_plan_receipts"][0]["started_at"]),
+     "instance_plan_receipt_invalid"),
+    (lambda evidence: evidence["fixture_teardown"].update(owner_parent_group_id=48), "fixture_teardown_unproven"),
+    (lambda evidence: evidence["fixture_teardown"].update(backend_key="dev/modules/gitlab/terraform.tfstate"),
+     "fixture_teardown_unproven"),
+    (lambda evidence: evidence["fixture_teardown"].update(backend_sha256="1" * 64), "fixture_teardown_unproven"),
+    (lambda evidence: evidence["fixture_teardown"].update(owned_resource_ids_after=["synthetic-orphan"]),
+     "fixture_teardown_unproven"),
+    (lambda evidence: evidence["fixture_teardown"].update(post_destroy_plan_exit_code=2), "fixture_teardown_unproven"),
+    (lambda evidence: evidence["fixture_teardown"].update(completed_at=evidence["instance_plan_receipts"][2]["completed_at"]),
+     "fixture_teardown_unproven"),
+    (lambda evidence: evidence["secret_scan"].update(artifacts_scanned=False), "secret_safety_unproven"),
+    (lambda evidence: evidence["secret_scan"].update(ca_pem_hits=1), "secret_safety_unproven"),
+    (lambda evidence: evidence["secret_scan"]["workflow_runs"][0].update(head_sha="b" * 40), "secret_scan_run_wrong"),
+    (lambda evidence: evidence["secret_scan"].update(log_job_ids=[700]), "secret_scan_coverage_missing"),
+])
+def test_ec04_plan_fixture_and_log_receipts_fail_closed(sample, change, reason):
+    scope, evidence = sample
+    change(evidence)
+    with pytest.raises(verifier.IncompleteEvidence, match=reason):
+        verifier.verify(scope, evidence, now=NOW)
+
+
+def test_pre_teardown_verdict_never_requires_post_destroy_receipts(sample):
+    scope, evidence = sample
+    evidence["instance_plan_exit_codes"].pop("after_teardown")
+    evidence["instance_plan_receipts"].pop()
+    evidence.pop("fixture_teardown")
+    assert verifier.verify(scope, evidence, now=NOW, final=False)["verdict"] == "pre_teardown_checks_passed"
+
+
+@pytest.mark.parametrize("change,reason", [
+    (lambda evidence: evidence["ec01"]["registrations"][0].update(group_id=20), "registration_inventory_wrong"),
+    (lambda evidence: evidence["ec01"].update(registrations=[]), "registration_inventory_missing"),
+    (lambda evidence: evidence["ec01"].update(instance_runner_ids=[42]), "instance_runner_scope_unproven"),
+    (lambda evidence: evidence["identity_checks"][0].update(secret_id="unrelated"), "ca_identity_probe_unproven"),
+    (lambda evidence: evidence["identity_checks"][2].update(exit_code=0), "ca_identity_probe_unproven"),
+])
+def test_ec01_receipts_fail_closed(sample, change, reason):
+    scope, evidence = sample
+    change(evidence)
+    with pytest.raises(verifier.IncompleteEvidence, match=reason):
+        verifier.verify(scope, evidence, now=NOW)
+
+
+@pytest.mark.parametrize("mutation,reason", [
+    ("none", None), ("unrelated_product", None), ("extra_secret", "live_token_inventory_wrong"),
+    ("wrong_group", "live_runner_scope_wrong"), ("instance_runner", "live_instance_runner_scope_wrong"),
+])
+def test_ec01_live_provider_inventory_matches_receipts(sample, mutation, reason):
+    scope, evidence = sample
+    secrets = [{"Name": "adp/dev/gitlab-runner/10"}]
+    runner = {"id": 42, "runner_type": "group_type", "locked": True, "run_untagged": False,
+              "groups": [{"id": 10}]}
+    instance_runners = []
+    if mutation == "unrelated_product":
+        secrets.append({"Name": "adp/dev/gitlab-runner/37"})
+    if mutation == "extra_secret":
+        secrets.append({"Name": "adp/dev/gitlab-runner/20"})
+    if mutation == "wrong_group":
+        runner["groups"] = [{"id": 20}]
+    if mutation == "instance_runner":
+        instance_runners.append({"id": 42})
+    aws = Mock()
+    aws.client.return_value.get_paginator.return_value.paginate.return_value = [{"SecretList": secrets}]
+    gitlab = lambda path: runner if path == "runners/42" else instance_runners
+    if reason:
+        with pytest.raises(verifier.IncompleteEvidence, match=reason):
+            verifier.live_ec01_readback(scope, evidence, aws=aws, gitlab=gitlab)
+    else:
+        verifier.live_ec01_readback(scope, evidence, aws=aws, gitlab=gitlab)
+    aws.client.return_value.get_paginator.assert_called_once_with("list_secrets")
+
+
+def test_qualification_binds_exact_private_release_lock(sample, tmp_path):
+    _, evidence = sample
+    lock = tmp_path / "reviewed-lock.json"
+    lock.write_text('{"synthetic":"reviewed"}')
+    lock.chmod(0o600)
+    digest = hashlib.sha256(lock.read_bytes()).hexdigest()
+    evidence["release_lock_sha256"] = digest
+    verifier.verify_release_binding(evidence, private_lock=lock, approved_sha256=digest)
+    with pytest.raises(verifier.IncompleteEvidence, match="release_lock_binding_missing"):
+        verifier.verify_release_binding(evidence)
+    with pytest.raises(verifier.IncompleteEvidence, match="release_lock_binding_missing"):
+        verifier.verify_release_binding(evidence, private_lock=lock)
+    with pytest.raises(verifier.IncompleteEvidence, match="release_lock_mismatch"):
+        verifier.verify_release_binding(evidence, private_lock=lock, approved_sha256="a" * 64)
+    lock.chmod(0o644)
+    with pytest.raises(verifier.IncompleteEvidence, match="private_operator_file"):
+        verifier.verify_release_binding(evidence, private_lock=lock, approved_sha256=digest)
 
 
 @pytest.mark.parametrize("mutation,reason", [
@@ -299,6 +489,8 @@ def test_lifecycle_job_and_failed_instance_are_checked_from_provider(request, fi
             "commit": {"id": fixtures["source_revision"]}, "runner": {"id": fixtures["runner_a"]},
             "pipeline": {"id": row["pipeline_id"]}, "created_at": start, "finished_at": end}
             for row in attempts}
+    artifacts = {row["job_id"]: {"run_id": fixtures["run_id"], "probes": copy.deepcopy(evidence["probes"])}
+                 for row in attempts}
     failure = evidence["bootstrap_failure"]
     jobs[failure["job_id"]] = {"id": failure["job_id"], "status": "canceled", "runner": None,
             "commit": {"id": fixtures["source_revision"]}, "created_at": start, "finished_at": end}
@@ -308,7 +500,7 @@ def test_lifecycle_job_and_failed_instance_are_checked_from_provider(request, fi
                     {"key": "ADP_QUALIFICATION_TARGETS_FILE", "variable_type": "file",
                      "value": json.dumps({"run_id": fixtures["run_id"], "targets": fixtures["network_targets"]})}]
         if path.endswith("/artifacts/network-result.json"):
-            return {"run_id": fixtures["run_id"], "probes": evidence["probes"]}
+            return artifacts[int(path.split("/")[3])]
         if "/pipelines/" in path:
             return {"source": "api", "sha": fixtures["source_revision"],
                     "ref": "qualification-" + fixtures["run_id"]}
@@ -322,10 +514,22 @@ def test_lifecycle_job_and_failed_instance_are_checked_from_provider(request, fi
     with pytest.raises(verifier.IncompleteEvidence, match="lifecycle_provider_job_wrong"):
         verifier.live_lifecycle_jobs(fixtures, evidence, aws, gitlab)
     jobs[attempts[1]["job_id"]]["runner"] = {"id": fixtures["runner_a"]}
-    evidence["probes"][0]["result"] = "allowed"
+    artifacts[attempts[1]["job_id"]]["probes"][0]["result"] = "allowed"
     with pytest.raises(verifier.IncompleteEvidence, match="first_instruction_denial_wrong"):
         verifier.live_lifecycle_jobs(fixtures, evidence, aws, gitlab)
-    evidence["probes"][0]["result"] = "blocked"
+    artifacts[attempts[1]["job_id"]]["probes"][0]["result"] = "blocked"
+    for attempt in attempts:
+        probes = artifacts[attempt["job_id"]]["probes"]
+        metadata = next(row for row in probes if row["name"] == "metadata_ipv4")
+        metadata["connection_attempted"] = False
+        with pytest.raises(verifier.IncompleteEvidence, match="first_instruction_denial_wrong"):
+            verifier.live_lifecycle_jobs(fixtures, evidence, aws, gitlab)
+        metadata["connection_attempted"] = True
+        positive = next(row for row in probes if row["name"] == "gitlab")
+        positive["transport_connected"] = False
+        with pytest.raises(verifier.IncompleteEvidence, match="first_instruction_denial_wrong"):
+            verifier.live_lifecycle_jobs(fixtures, evidence, aws, gitlab)
+        positive["transport_connected"] = True
     jobs[failure["job_id"]]["runner"] = {"id": fixtures["runner_a"]}
     with pytest.raises(verifier.IncompleteEvidence, match="failed_bootstrap_provider_job_wrong"):
         verifier.live_lifecycle_jobs(fixtures, evidence, aws, gitlab)
@@ -392,6 +596,78 @@ def test_pending_five_minutes_requires_continuous_observation(sample):
         verifier.verify(scope, evidence, now=NOW)
 
 
+@pytest.mark.parametrize("change,reason", [
+    (lambda evidence: evidence["gitlab"]["a"].update(runner_trace_line="no runner execution"), "product_runner_trace_missing"),
+    (lambda evidence: evidence["gitlab"]["b"]["pending_observations"][0].update(job_id=999), "group_b_pending_scope_wrong"),
+    (lambda evidence: evidence["gitlab"]["b"]["pending_observations"][0].update(tag_list=["adp-group-20"]),
+     "group_b_pending_scope_wrong"),
+    (lambda evidence: evidence["cleanup"][0].update(job_id=0), "cleanup_job_scope_wrong"),
+    (lambda evidence: evidence["cleanup"][0].update(observed_at=evidence["completed_at"]), "cleanup_deadline_exceeded"),
+    (lambda evidence: evidence["cleanup"][0]["aws_request_ids"].update(ec2=[]), "cleanup_provider_receipts_missing"),
+    (lambda evidence: evidence["cleanup"][0].update(instance_id="i-other"), "cleanup_job_scope_wrong"),
+    (lambda evidence: next(row for row in evidence["cleanup"] if row["name"] == "manager_loss")
+     .pop("manager_loss_receipt"), "manager_loss_receipt_missing"),
+])
+def test_ec02_receipts_reject_missing_or_mismatched_observations(sample, change, reason):
+    fixtures, evidence = sample
+    change(evidence)
+    with pytest.raises(verifier.IncompleteEvidence, match=reason):
+        verifier.verify(fixtures, evidence, now=NOW)
+
+
+@pytest.mark.parametrize("change,reason", [
+    (None, None), ("trace", "live_product_runner_trace_missing"),
+    ("group_b_runner", "live_product_or_pending_job_wrong"),
+    ("wrong_pipeline", "live_product_pipeline_wrong"),
+    ("wrong_pipeline_status", "live_product_pipeline_wrong"),
+    ("failed_cleanup", "live_cleanup_job_wrong"),
+])
+def test_ec02_live_readback_checks_actual_jobs_and_runner_trace(sample, change, reason):
+    fixtures, evidence = sample
+    start = evidence["started_at"]
+    jobs = {}
+    for label, status in (("a", "success"), ("b", "canceled")):
+        row = evidence["gitlab"][label]
+        jobs[row["job_id"]] = {"id": row["job_id"], "status": status,
+                               "commit": {"id": fixtures["source_revision"]},
+                               "pipeline": {"id": row["pipeline_id"]},
+                               "tag_list": ["adp-group-10"],
+                               "runner": {"id": 42} if label == "a" else None,
+                               "created_at": start,
+                               "finished_at": row.get("job_finished_at", evidence["completed_at"])}
+    for row in evidence["cleanup"]:
+        if row["job_id"] not in jobs:
+            jobs[row["job_id"]] = {"id": row["job_id"], "status": row["job_status"],
+                                   "commit": {"id": fixtures["source_revision"]},
+                                   "pipeline": {"id": row["pipeline_id"]},
+                                   "runner": {"id": 42}, "finished_at": row["job_finished_at"]}
+    jobs[111]["finished_at"] = next(row["job_finished_at"] for row in evidence["cleanup"] if row["name"] == "legal")
+    pipeline = {"source": "api", "sha": fixtures["source_revision"],
+                "ref": "qualification-" + fixtures["run_id"]}
+    if change == "group_b_runner":
+        jobs[222]["runner"] = {"id": 42}
+    if change == "wrong_pipeline":
+        pipeline["sha"] = "b" * 40
+    if change == "failed_cleanup":
+        jobs[901]["status"] = "success"
+
+    def gitlab(path):
+        if path.endswith("/trace"):
+            return "missing runner line" if change == "trace" else evidence["gitlab"]["a"]["runner_trace_line"]
+        if path.endswith("/variables"):
+            return [{"key": "ADP_QUALIFICATION_RUN_ID", "value": fixtures["run_id"]}]
+        if "/pipelines/" in path:
+            status = "canceled" if "/pipelines/350" in path else "success"
+            return {**pipeline, "status": "failed" if change == "wrong_pipeline_status" else status}
+        return jobs[int(path.rsplit("/", 1)[1])]
+
+    if reason:
+        with pytest.raises(verifier.IncompleteEvidence, match=reason):
+            verifier.live_ec02_readback(fixtures, evidence, gitlab)
+    else:
+        verifier.live_ec02_readback(fixtures, evidence, gitlab)
+
+
 def test_live_oracle_defeats_forged_successful_job_report(sample):
     scope, evidence = sample
     assert verifier.verify(scope, evidence, now=NOW)["verdict"] == "pass"
@@ -429,6 +705,9 @@ def test_live_oracle_finds_detached_orphan_or_instance_credentials(sample, insta
     clients["ec2"].get_paginator.return_value.paginate.side_effect = pages
 
     def gitlab(path):
+        if path.startswith("groups/"):
+            group_id = int(path.split("/")[1])
+            return {"id": group_id, "parent_id": 10 if group_id == 11 else 20}
         if path.startswith("runners/"):
             return None
         if path.endswith("/variables"):
@@ -439,9 +718,11 @@ def test_live_oracle_finds_detached_orphan_or_instance_credentials(sample, insta
             return refusal_trace(path)
         project = int(path.split("/")[1])
         if "/jobs/" not in path:
-            return {"namespace": {"id": 10 if project == 101 else 20, "kind": "group"}}
+            return {"id": project, "namespace": {"id": 11 if project == 101 else 21, "kind": "group"}}
         if path.endswith("/artifacts/network-result.json"):
             return {"run_id": scope["run_id"], "probes": evidence["probes"]}
+        if path.endswith("/artifacts/executor-result.json"):
+            return executor_artifact(evidence, path)
         job_id = int(path.rsplit("/", 1)[1])
         if job_id == evidence["network_job_id"]:
             return network_job(scope, evidence)
@@ -454,6 +735,36 @@ def test_live_oracle_finds_detached_orphan_or_instance_credentials(sample, insta
     reason = "live_job_instance_profile_forbidden" if instance_profile else "live_orphan_instance_remaining"
     with pytest.raises(verifier.IncompleteEvidence, match=reason):
         verifier.live_readback(scope, evidence, aws=aws, gitlab=gitlab, manager=lambda: None)
+
+
+@pytest.mark.parametrize("label,namespace,parents", [
+    ("a", 10, {}), ("a", 11, {11: 10}), ("a", 12, {12: 11, 11: 10}),
+    ("b", 20, {}), ("b", 21, {21: 20}),
+])
+def test_project_scope_accepts_root_or_descendant_namespace(sample, label, namespace, parents):
+    scope, _ = sample
+    scope[f"project_namespace_{label}"] = namespace
+    project = {"id": scope[f"project_{label}"], "namespace": {"id": namespace, "kind": "group"}}
+    gitlab = Mock(side_effect=lambda path: {"id": int(path.split("/")[1]),
+                                          "parent_id": parents[int(path.split("/")[1])]})
+    verifier.project_scope(scope, label, project, gitlab, "scope_wrong")
+    assert gitlab.call_count == len(parents)
+
+
+@pytest.mark.parametrize("change", ["other_root", "unrelated", "cycle", "wrong_namespace", "wrong_project", "missing_binding"])
+def test_project_scope_refuses_unrelated_or_unbound_namespace(sample, change):
+    scope, _ = sample
+    project = {"id": 101, "namespace": {"id": 11, "kind": "group"}}
+    parent = {"other_root": 20, "unrelated": None, "cycle": 11}.get(change, 10)
+    if change == "wrong_namespace":
+        project["namespace"]["id"] = 12
+    if change == "wrong_project":
+        project["id"] = 999
+    if change == "missing_binding":
+        del scope["project_namespace_a"]
+    gitlab = Mock(return_value={"id": 11, "parent_id": parent})
+    with pytest.raises(verifier.IncompleteEvidence, match="scope_wrong"):
+        verifier.project_scope(scope, "a", project, gitlab, "scope_wrong")
 
 
 def executor_job(scope, evidence, row):
@@ -492,7 +803,13 @@ def refusal_trace(path):
         "arbitrary_image": 'The "registry.example.test/unlisted@sha256:abc" image is not present on list of allowed images:',
         "arbitrary_service": "too many services requested: 1, only 0 allowed",
         "root_user": 'user "0" is not an allowed user: [10001:10001]',
+        "debug_trace": "Executor attempt recorded; independent host and provider verification required",
     }[name]
+
+
+def executor_artifact(evidence, path):
+    job_id = int(path.split("/")[3])
+    return next(row["probe"] for row in evidence["executor_negatives"] if row["gitlab_job_id"] == job_id)
 
 
 def test_all_executor_attempts_read_back_from_the_owned_pipeline(sample):
@@ -505,11 +822,107 @@ def test_all_executor_attempts_read_back_from_the_owned_pipeline(sample):
             return pipeline(scope)
         if path.endswith("/trace"):
             return refusal_trace(path)
+        if path.endswith("/artifacts/executor-result.json"):
+            return executor_artifact(evidence, path)
         assert path.startswith(f"projects/{scope['project_a']}/jobs/")
         return jobs[int(path.rsplit("/", 1)[1])]
     api = Mock(side_effect=read)
     verifier.live_executor_jobs(scope, evidence, api)
-    assert api.call_count == len(jobs) + 5
+    assert api.call_count == len(jobs) + 6 + sum(row["outcome"] == "constrained" for row in evidence["executor_negatives"])
+
+
+@pytest.mark.parametrize("change,reason", [
+    (lambda row: row.pop("probe"), "executor_probe_not_executed"),
+    (lambda row: row["probe"].update(probe_result="unexpected_access"), "executor_probe_not_executed"),
+    (lambda row: row["probe"]["observations"][0].update(errno=errno.EIO), "executor_probe_not_executed"),
+    (lambda row: row["probe"]["process"].update(effective_capabilities=1), "executor_probe_not_executed"),
+    (lambda row: row["probe"].update(trusted_host_verified=True), "executor_probe_not_executed"),
+    (lambda row: row.update(instance_id="i-0"), "executor_host_scope_wrong"),
+    (lambda row: row.update(instance_id=None), "executor_host_scope_wrong"),
+    (lambda row: row.update(pipeline_id=999), "executor_host_job_unverified"),
+])
+def test_executed_negative_probe_and_distinct_host_required(sample, change, reason):
+    scope, evidence = sample
+    change(evidence["executor_negatives"][0])
+    with pytest.raises(verifier.IncompleteEvidence, match=reason):
+        verifier.verify(scope, evidence, now=NOW)
+
+
+@pytest.mark.parametrize("change,reason", [
+    (lambda record: record.update(privileged=True), "executor_host_confinement_unverified"),
+    (lambda record: record["kernel"]["namespaces"]["net"].update(same_as_host=True), "executor_host_confinement_unverified"),
+    (lambda record: record["kernel"].update(uids=[0] * 4), "executor_host_confinement_unverified"),
+    (lambda record: record.update(mounts=[{"Type": "bind", "Destination": "/var/run/docker.sock"}]),
+     "executor_host_confinement_unverified"),
+    (lambda record: record["host_enforcement"].update(status="unavailable"), "executor_host_confinement_unverified"),
+    (lambda record: record.update(pipeline_id=999), "executor_host_job_unverified"),
+])
+def test_provider_retained_executor_host_inspection_rejects_unsafe_claims(sample, change, reason):
+    scope, evidence = sample
+    history = next(history for history in evidence["host_histories"] if history["scope"]["instance"]["instance_id"] ==
+                   evidence["executor_negatives"][0]["instance_id"])
+    change(history["records"][2]["data"])
+    history["snapshots"][0]["record_sha256s"] = record_hashes(history["records"])
+    with pytest.raises(verifier.IncompleteEvidence, match=reason):
+        verifier.verify(scope, evidence, now=NOW)
+
+
+def test_changed_host_observation_without_provider_digest_is_rejected(sample):
+    scope, evidence = sample
+    evidence["host_histories"][5]["records"][2]["data"]["privileged"] = True
+    with pytest.raises(verifier.IncompleteEvidence, match="host_provider_receipt_missing"):
+        verifier.verify(scope, evidence, now=NOW)
+
+
+def test_negative_jobs_cannot_share_one_temporary_instance(sample):
+    scope, evidence = sample
+    constrained = [row for row in evidence["executor_negatives"] if row["outcome"] == "constrained"]
+    constrained[1]["instance_id"] = constrained[0]["instance_id"]
+    with pytest.raises(verifier.IncompleteEvidence, match="executor_host_scope_wrong"):
+        verifier.verify(scope, evidence, now=NOW)
+
+
+@pytest.mark.parametrize("case,change", [
+    ("metadata_ipv4", {"connection_attempted": False}),
+    ("metadata_ipv6", {"error_kind": "OSError"}),
+    ("gateway", {"error_kind": "OSError"}),
+    ("other_tenant", {"result": "skipped"}),
+])
+def test_network_receipt_requires_executed_packet_denial(sample, case, change):
+    scope, evidence = sample
+    next(row for row in evidence["probes"] if row["name"] == case).update(change)
+    with pytest.raises(verifier.IncompleteEvidence, match="denied_destination_reachable"):
+        verifier.verify(scope, evidence, now=NOW)
+
+
+@pytest.mark.parametrize("mutation,reason", [
+    ("missing", "live_executor_probe_artifact_wrong"),
+    ("different", "live_executor_probe_artifact_wrong"),
+    ("wrong-pipeline", "live_executor_host_pipeline_wrong"),
+    ("trace-enabled", "live_debug_trace_not_disabled"),
+])
+def test_executor_provider_artifact_and_disabled_trace_are_required(sample, mutation, reason):
+    scope, evidence = sample
+    jobs = {row["gitlab_job_id"]: executor_job(scope, evidence, row) for row in evidence["executor_negatives"]}
+    target = next(row for row in evidence["executor_negatives"] if row["name"] == "debug_trace")
+    if mutation == "wrong-pipeline":
+        target["pipeline_id"] += 1
+
+    def read(path):
+        if path.endswith("/variables"):
+            return executor_variables(scope)
+        if "/pipelines/" in path:
+            return pipeline(scope)
+        if path.endswith("/artifacts/executor-result.json"):
+            if mutation in {"missing", "different"} and path.split("/")[3] == str(target["gitlab_job_id"]):
+                return None if mutation == "missing" else {"name": "other-case"}
+            return executor_artifact(evidence, path)
+        if path.endswith("/trace"):
+            return "+ python3 executor_probe.py\n" if mutation == "trace-enabled" and path.split("/")[3] == str(target["gitlab_job_id"]) else refusal_trace(path)
+        return jobs[int(path.rsplit("/", 1)[1])]
+
+    with pytest.raises(verifier.IncompleteEvidence, match=reason):
+        verifier.live_executor_jobs(scope, evidence, read)
 
 def test_refusal_evidence_is_independent_of_job_order(sample):
     scope, evidence = sample
@@ -522,6 +935,8 @@ def test_refusal_evidence_is_independent_of_job_order(sample):
             return pipeline(scope)
         if path.endswith("/trace"):
             return refusal_trace(path)
+        if path.endswith("/artifacts/executor-result.json"):
+            return executor_artifact(evidence, path)
         return jobs[int(path.rsplit("/", 1)[1])]
     verifier.live_executor_jobs(scope, evidence, read)
 
@@ -544,6 +959,8 @@ def test_only_pinned_runner_refusal_for_its_case_is_accepted(sample, case, bad_t
             return pipeline(scope)
         if path.endswith("/trace"):
             return bad_trace if path.split("/")[3] == str(rejected["gitlab_job_id"]) else refusal_trace(path)
+        if path.endswith("/artifacts/executor-result.json"):
+            return executor_artifact(evidence, path)
         return jobs[int(path.rsplit("/", 1)[1])]
     with pytest.raises(verifier.IncompleteEvidence, match="live_executor_refusal_trace_wrong"):
         verifier.live_executor_jobs(scope, evidence, read)
@@ -562,6 +979,8 @@ def test_refusal_image_must_match_the_owned_pipeline_image(sample, image):
             return pipeline(scope)
         if path.endswith("/trace"):
             return refusal_trace(path)
+        if path.endswith("/artifacts/executor-result.json"):
+            return executor_artifact(evidence, path)
         return jobs[int(path.rsplit("/", 1)[1])]
     with pytest.raises(verifier.IncompleteEvidence, match="live_executor_(image_binding|refusal_trace_wrong)"):
         verifier.live_executor_jobs(scope, evidence, read)
@@ -580,6 +999,8 @@ def test_each_refusal_needs_provider_system_failure(sample, case):
             return pipeline(scope)
         if path.endswith("/trace"):
             return refusal_trace(path)
+        if path.endswith("/artifacts/executor-result.json"):
+            return executor_artifact(evidence, path)
         return jobs[int(path.rsplit("/", 1)[1])]
     with pytest.raises(verifier.IncompleteEvidence, match="live_executor_refusal_trace_wrong"):
         verifier.live_executor_jobs(scope, evidence, read)
@@ -598,6 +1019,8 @@ def test_executor_jobs_from_an_unreviewed_pipeline_are_rejected(sample, field, v
             return metadata
         if path.endswith("/trace"):
             return refusal_trace(path)
+        if path.endswith("/artifacts/executor-result.json"):
+            return executor_artifact(evidence, path)
         return jobs[int(path.rsplit("/", 1)[1])]
     with pytest.raises(verifier.IncompleteEvidence, match="live_executor_pipeline_scope_wrong"):
         verifier.live_executor_jobs(scope, evidence, read)
@@ -623,6 +1046,8 @@ def test_independent_executor_refusal_or_pipeline_mismatch_fails(sample, mutatio
                         refusal_trace(path) + '; Executing "step_script" stage', "missing-trace": ""}.get(
                             mutation, refusal_trace(path))
             return refusal_trace(path)
+        if path.endswith("/artifacts/executor-result.json"):
+            return executor_artifact(evidence, path)
         return jobs[int(path.rsplit("/", 1)[1])]
     with pytest.raises(verifier.IncompleteEvidence, match=("pipelines_not_unique" if mutation == "other-pipeline"
                                                          else "refusal_trace_wrong")):
@@ -723,7 +1148,8 @@ def test_forged_executor_reports_fail_independent_job_readback(sample, mutation,
     elif mutation == "wrong-run": variables[0]["value"] = "different-run"
     elif mutation == "missing-run": variables = []
     elif mutation == "missing-pipeline": job["pipeline"] = {}
-    api = Mock(side_effect=lambda path: variables if path.endswith("/variables") else
+    api = Mock(side_effect=lambda path: executor_artifact(evidence, path) if path.endswith("/artifacts/executor-result.json") else
+               variables if path.endswith("/variables") else
                pipeline(scope) if "/pipelines/" in path else job)
     with pytest.raises(verifier.IncompleteEvidence, match=reason):
         verifier.live_executor_jobs(scope, evidence, api)
@@ -891,4 +1317,22 @@ def test_ipv4_only_exception_cannot_hide_other_missing_controls(ipv4_only_sample
         verifier.verify(scope, evidence, now=NOW)
     next(row for row in scope['network_targets'] if row['name'] == name)['expected'] = 'disabled_by_provider'
     with pytest.raises(verifier.IncompleteEvidence, match='fixture_schema_invalid'):
+        verifier.verify(scope, evidence, now=NOW)
+
+
+def test_ec04_native_workflow_revisions_require_exact_retained_context_bindings(sample):
+    scope, evidence = sample
+    sources = {}
+    for row in evidence['secret_scan']['workflow_runs']:
+        expected = {'run_id': row['run_id'], 'run_attempt': 1, 'repository_id': 456, 'source_revision': 'b' * 40,
+                    'workflow_revision': 'c' * 40, 'correlation': 'orch:reviewed', 'contract_digest': 'd' * 64,
+                    'context_sha256': 'e' * 64, 'context_reference': 's3://adp-dev-deployment-evidence-' + scope['account_id']
+                    + '/deployment-evidence/v1/456/' + str(row['run_id']) + '/1/context/' + row['workflow'] + '.json?versionId=version1',
+                    'region': 'us-east-1'}
+        sources[row['workflow']] = expected
+        row.update({k: v for k, v in expected.items() if k not in ('repository_id', 'region')}, head_sha=expected['workflow_revision'])
+    scope['workflow_sources'] = sources
+    assert verifier.verify(scope, evidence, now=NOW)['verdict'] == 'pass'
+    evidence['secret_scan']['workflow_runs'][0]['context_sha256'] = 'f' * 64
+    with pytest.raises(verifier.IncompleteEvidence, match='secret_scan_run_wrong'):
         verifier.verify(scope, evidence, now=NOW)

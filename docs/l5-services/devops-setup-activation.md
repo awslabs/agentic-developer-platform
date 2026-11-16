@@ -49,11 +49,11 @@ refresh its observations while retaining the original link identity.
 Activation also needs a native goal readback from the last 15 minutes confirming that
 every observed goal is disabled. Missing, empty, stale or mismatched goal evidence
 fails closed. It also requires a current selected environment, the exact verified
-hosting connection, a finite USD reservation under a hard organization budget,
+hosting connection, a finite USD planning estimate,
 one provider attempt, concurrency one, a deadline from 60 to 3,600 seconds and
 1–60 polls. Saving the configuration makes no native call and queues no run.
-Run admission separately checks remaining budget and current execution consent.
-The ADP reservation is not a provider billing cap.
+Manual investigations require no budget setup or budget reservation. Run admission
+still checks current execution consent. The cost estimate is not a provider billing cap.
 
 The initial activation transition does not enable integrations, incident
 automation, prevention, release gates or native browser access. Existing separate

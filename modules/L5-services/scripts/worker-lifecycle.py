@@ -133,6 +133,7 @@ def state(environment, worker, repair, uuid):
         ),
         "mapping": aws("lambda", "get-event-source-mapping", "--uuid", uuid)["State"],
         "rule": aws("events", "describe-rule", "--name", repair)["State"],
+        "recursive_loop": aws("lambda", "get-function-recursion-config", "--function-name", worker)["RecursiveLoop"],
     }
 
 
@@ -252,7 +253,7 @@ def scope_readback(environment, account, worker, repair, observed, service="secu
         for consumer in (["context"] if service == "security" else ["context", "insights"])
         for method, suffix in (("POST", ""), ("POST", "/*/invalidate"), ("GET", "/*"))
     ]
-    if service in {"well_architected", "transform", "security"}:
+    if service in {"well_architected", "transform", "security", "finops"}:
         repair_contributions.append(f"{gateway_api}/*/POST/internal/v1/l5/{service.replace('_', '-')}/schedule-admissions")
     archive_arn = f"arn:aws:s3:::{bucket}/l5/{service}/work/*"
     network_actions = [
@@ -435,6 +436,16 @@ def resume(repair, uuid, auxiliary=()):
         raise
 
 
+def allow_bounded_continuations(worker):
+    """Keep intentional, SQL-bounded poll chains alive beyond Lambda's cutoff."""
+    current = aws("lambda", "get-function-recursion-config", "--function-name", worker)
+    if current.get("RecursiveLoop") != "Allow":
+        aws("lambda", "put-function-recursion-config", "--function-name", worker,
+            "--recursive-loop", "Allow")
+    if aws("lambda", "get-function-recursion-config", "--function-name", worker).get("RecursiveLoop") != "Allow":
+        raise RuntimeError("Bounded queue continuation policy did not take effect; consumers remain paused")
+
+
 def rollout(worker, repair, uuid, bucket, key, version, digest, auxiliary=()):
     pause(repair, uuid, auxiliary)
     for name in (worker, repair, *auxiliary):
@@ -475,6 +486,7 @@ def receipt_state(observed):
         "repair_sha256": observed["repair"].get("CodeSha256"),
         "mapping_state": observed["mapping"],
         "repair_state": observed["rule"],
+        "recursive_loop": observed["recursive_loop"],
         "finops_admissions": {
             name: observed[name].get("Environment", {}).get("Variables", {}).get(
                 "L5_FINOPS_ADMISSION_ENABLED"
@@ -485,16 +497,24 @@ def receipt_state(observed):
 
 def verify_runtime(worker, repair, service, auxiliary=()):
     """Load every installed entrypoint without admitting work or provider effects."""
+    repair_configuration = aws("lambda", "get-function-configuration", "--function-name", repair)
+    repair_environment = repair_configuration.get("Environment", {}).get("Variables", {})
     with tempfile.TemporaryDirectory() as temporary:
         for function in (worker, repair, *auxiliary):
+            expected = {"service_id": service}
+            if function == repair and repair_environment.get("L5_CONSUMER_QUALIFICATION_CASES"):
+                # Only recovery advertises this versioned capability. Keep this
+                # deployment script dependency-free; real-handler tests pin parity.
+                expected["consumer_fixture_protocol"] = "l5-consumer-fixture-v1"
             response = Path(temporary) / "probe.json"
+            response.unlink(missing_ok=True)
             invoked = aws("lambda", "invoke", "--function-name", function,
                           "--cli-binary-format", "raw-in-base64-out",
                           "--payload", '{"l5_runtime_probe":1}', str(response))
             if invoked.get("StatusCode") != 200 or invoked.get("FunctionError"):
                 raise ValueError("Installed service factory could not load")
-            if json.loads(response.read_text()) != {"service_id": service}:
-                raise ValueError("Installed factory does not own the selected service")
+            if json.loads(response.read_text()) != expected:
+                raise ValueError("Installed runtime probe differs from the selected service and capabilities")
 
 
 DATABASE_ACTIONS = {
@@ -644,6 +664,8 @@ def main(argv=None):
             verify_runtime(worker, repair, args.service, auxiliary)
             stage = "worker_database_readiness"
             receipt["database_readiness"] = verify_database_runtime(worker, repair, args.service, auxiliary)
+            stage = "bounded_queue_continuations"
+            allow_bounded_continuations(worker)
             stage = "resume"
             resume(repair, uuid, auxiliary)
         elif args.action == "teardown":

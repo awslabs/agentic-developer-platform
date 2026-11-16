@@ -5,7 +5,9 @@ from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import FastAPI, HTTPException, Request
+from l5_services.api.configuration import view
 from l5_services.models.base import Base
+from l5_services.models.binding import Binding
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from src import l5_integration
@@ -104,9 +106,20 @@ async def test_transform_host_gates_dispatch_and_scopes_result_reader(monkeypatc
         "service_id": "transform",
         "enabled": True,
         "capabilities": ["refactor"],
+        "triggers": [
+            {
+                "trigger_id": "manual-a",
+                "kind": "manual",
+                "enabled": True,
+                "capability": "refactor",
+                "binding_id": "binding-a",
+                "source_refs": [source],
+            }
+        ],
         "transform": {
             "connection_ref": connection,
             "executor_binding_ref": executor,
+            "definition_ref": {**connection, "record_id": "definition-a", "record_type": "transform_definition"},
             "test_policy_ref": {**connection, "record_id": "policy-a", "record_type": "test_policy"},
             "region": "example-region",
             "read_paths": ["src"],
@@ -133,8 +146,23 @@ async def test_transform_host_gates_dispatch_and_scopes_result_reader(monkeypatc
             }
         ],
     }
-    binding = SimpleNamespace(
-        state="ready", gaps=[], scope=scope, connection_ref=connection, binding_id="binding-a", generation=4, provider_identity=dict(identity)
+    binding = Binding(
+        tenant_id="tenant-a",
+        product_id="product-a",
+        project_id="project-a",
+        service_id="transform",
+        revision=1,
+        ownership="customer_linked",
+        connection_key="a" * 64,
+        readiness=[],
+        native_resource_ref=choices["transform"]["definition_ref"],
+        state="ready",
+        gaps=[],
+        scope=scope,
+        connection_ref=connection,
+        binding_id="binding-a",
+        generation=4,
+        provider_identity=dict(identity),
     )
 
     async def current(self, product_id, project_id, service_id):
@@ -160,6 +188,7 @@ async def test_transform_host_gates_dispatch_and_scopes_result_reader(monkeypatc
         return []
 
     monkeypatch.setattr(l5_integration.GatewayConfigurationBackend, "current", current)
+    monkeypatch.setattr(l5_integration.GatewayConfigurationBackend, "profile", AsyncMock(return_value=profile))
     monkeypatch.setattr(l5_integration.GatewayConfigurationBackend, "binding_authority", binding_authority)
     monkeypatch.setattr(l5_integration.GatewayConfigurationBackend, "list_runs", list_runs)
     monkeypatch.setattr(l5_integration, "permitted_source_refs", permitted_sources)
@@ -178,6 +207,10 @@ async def test_transform_host_gates_dispatch_and_scopes_result_reader(monkeypatc
             config.handoff_state = "linked"
             await session.commit()
             binding.configuration_id = config.configuration_id
+            scope.update(view(config, version)["scope"])
+            binding.scope = dict(scope)
+            session.add(binding)
+            await session.commit()
             assert version.state == "needs_input" and version.gaps == ["executor_unqualified"]
             assert not gateway.transform_submission_ready and not gateway.transform_result_reader_ready
             with pytest.raises(HTTPException) as error:
@@ -237,6 +270,18 @@ async def test_transform_host_gates_dispatch_and_scopes_result_reader(monkeypatc
                 with pytest.raises(HTTPException) as error:
                     await gateway.admission_authority("product-a", "project-a", "transform", run_input)
                 assert error.value.status_code == 409 and len(reader_calls) == 1
+            for status in (409, 503, 403, 404):
+
+                async def unavailable(*args, _status=status):
+                    raise HTTPException(_status, detail={"code": "test_qualification_unavailable"})
+
+                gateway.transform_qualification_reader = unavailable
+                if status in {409, 503}:
+                    assert not (await gateway.check("product-a", "project-a", "transform"))["ready"]
+                else:
+                    with pytest.raises(HTTPException) as error:
+                        await gateway.check("product-a", "project-a", "transform")
+                    assert error.value.status_code == status
             gateway.transform_qualification_reader = qualification
             config, version = await gateway.store.edit(config, version, profile, available, {"enabled": False}, f'"{version.hash}"')
             config.handoff_state = "linked"

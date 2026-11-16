@@ -13,7 +13,7 @@ RUNBOOK = GITLAB / "docs/runners.md"
 
 
 def command_blocks():
-    return re.findall(r"```bash\n(.*?)\n```", RUNBOOK.read_text(), re.DOTALL)
+    return re.findall(r"```bash\n(.*?)\n\s*```", RUNBOOK.read_text(), re.DOTALL)
 
 
 def required_arguments(script):
@@ -31,11 +31,11 @@ def required_arguments(script):
 def test_operator_examples_supply_every_required_private_collection_argument():
     blocks = command_blocks()
     for script, count in (("dispatch.py", 2), ("poll_pending.py", 1),
-                          ("collect_host.py", 1), ("verify.py", 1)):
+                          ("poll_cleanup.py", 1), ("collect_host.py", 1), ("verify.py", 1)):
         examples = [block for block in blocks if f"tests/acceptance/{script}" in block]
         assert len(examples) == count
         for example in examples:
-            flags = set(re.findall(r"--[a-z][a-z-]+", example))
+            flags = set(re.findall(r"--[a-z][a-z0-9-]+", example))
             assert required_arguments(script) <= flags
     dispatch = [block for block in blocks if "tests/acceptance/dispatch.py" in block]
     assert "--prepare" in dispatch[0] and "--dispatch" in dispatch[1]

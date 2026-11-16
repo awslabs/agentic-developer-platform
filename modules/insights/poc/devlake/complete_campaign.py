@@ -1,11 +1,15 @@
 """Consume a protected final verdict through the scoped orchestration issue host."""
 
 import hashlib
+import json
 import re
+from copy import deepcopy
+
+from provider_evidence import verify
 
 
 REQUIRED_CHECKS = frozenset(("AC-01", "AC-02", "AC-03", "AC-04",
-                             "SCN-01", "SCN-02", "SCN-03", "SCN-04"))
+                             "AC-05", "SCN-01", "SCN-02", "SCN-03", "SCN-04", "SCN-05"))
 REVISION = re.compile(r"[a-f0-9]{64}\Z")
 REPOSITORY = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z")
 RUN_ID = re.compile(r"[A-Za-z0-9_-]{1,80}\Z")
@@ -39,15 +43,16 @@ def consume(run_id, host):
     """Close only admitted, revision-matched issues after authenticated machine acceptance.
 
     The protected host reads the native verdict and accepted bindings. Its
-    close_issue_if_current operation must atomically compare the current
-    requirement revision and store closure_key with the close. A CLI-supplied
-    verdict, ordinary workflow summary or unconditional GitHub PATCH is not a
+    close_issue_if_current operation requires a platform-owned requirement and
+    provider revision fence, write receipt and independent
+    readback. The host reads current provider revisions before each close;
+    a CLI-supplied verdict or unconditional GitHub PATCH is not a
     valid host implementation.
     """
     if not isinstance(run_id, str) or not RUN_ID.fullmatch(run_id):
         raise ValueError("bounded protected run ID required")
-    verdict = host.read_final_verdict(run_id)
-    bindings = host.read_accepted_issues(run_id)
+    verdict = deepcopy(host.read_final_verdict(run_id))
+    bindings = deepcopy(host.read_accepted_issues(run_id))
     if (not isinstance(verdict, dict) or verdict.get("run_id") != run_id or
             verdict.get("phase") != "closure" or verdict.get("status") != "accepted" or
             type(verdict.get("run_attempt")) is not int or verdict["run_attempt"] < 1 or
@@ -57,6 +62,14 @@ def consume(run_id, host):
             not verdict["acceptance"] or
             any(value != "pass" for value in verdict["acceptance"].values())):
         raise ValueError("protected final machine verdict is not eligible")
+    def current_provider_proof():
+        selection = host.read_current_provider_revisions(run_id)
+        digest = verify(verdict.get("provider_evidence"), selection, selection.get("source_revision")
+                        if isinstance(selection, dict) else None, run_id, verdict["run_attempt"])
+        if digest != verdict.get("provider_revisions_digest"):
+            raise ValueError("protected provider revision digest differs from current selection")
+
+    current_provider_proof()
     if not isinstance(bindings, list) or not bindings or len(bindings) > 100:
         raise ValueError("accepted issue bindings are unavailable")
     pinned = [_binding(binding) for binding in bindings]
@@ -76,17 +89,32 @@ def consume(run_id, host):
         ).hexdigest()
         targets.append((repository, number, revision, closure_key))
     for repository, number, revision, closure_key in targets:
+        current_provider_proof()
         _issue(host, repository, number, revision, closure_key)
+
+    expected = json.dumps({"verdict": verdict, "bindings": bindings}, sort_keys=True, allow_nan=False)
+
+    def require_unchanged():
+        actual = json.dumps({"verdict": host.read_final_verdict(run_id),
+                             "bindings": host.read_accepted_issues(run_id)}, sort_keys=True, allow_nan=False)
+        if actual != expected:
+            raise ValueError("protected verdict or accepted requirements changed during completion")
+
+    require_unchanged()
+
     closed = []
     replayed = []
     for repository, number, revision, closure_key in targets:
+        current_provider_proof()
         current = _issue(host, repository, number, revision, closure_key)
         target = {"repository": repository, "issue_number": number}
         if current["state"] == "closed":
             replayed.append(target)
             continue
+        require_unchanged()
         try:
-            host.close_issue_if_current(repository, number, revision, closure_key)
+            host.close_issue_if_current(repository, number, revision, closure_key,
+                                        verdict["provider_revisions_digest"])
         except Exception:
             observed = _issue(host, repository, number, revision, closure_key)
             if observed["state"] != "closed":
@@ -95,5 +123,6 @@ def consume(run_id, host):
         if confirmed["state"] != "closed":
             raise ValueError("issue closure lacks a matching protected receipt")
         closed.append(target)
+    require_unchanged()
     return {"scope": "protected-post-verdict", "run_id": run_id,
             "run_attempt": verdict["run_attempt"], "closed": closed, "replayed": replayed}

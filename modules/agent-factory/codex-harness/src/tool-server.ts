@@ -39,6 +39,16 @@ const callSchema = z.strictObject({ name: z.string(), arguments: z.record(z.stri
   _meta: z.record(z.string(), z.unknown()).optional() });
 const receiptSchema = z.strictObject({ status: z.literal("confirmed"), content: z.string(), isError: z.boolean().optional() });
 
+/** Host-only diagnosis. Never retain the provider exception or turn an
+ * uncertain effect into a confirmed error receipt for the SDK. */
+export class ToolOutcomeError extends Error {
+  readonly code = "tool_outcome_unconfirmed";
+  constructor() {
+    super("ADP tool outcome is unconfirmed; host reconciliation is required before retrying.");
+    this.name = "ToolOutcomeError";
+  }
+}
+
 /** Run-local MCP transport. No repository/model/AWS credentials live here.
  * This restricts the advertised catalogue and bounds SDK traffic. Privileged
  * execution and durable reconciliation remain the host/gateway's responsibility. */
@@ -73,6 +83,7 @@ export async function startToolServer(tools: readonly HostTool[], host: ToolHost
   const expected = Buffer.from(`Bearer ${token}`);
   const lifetime = new AbortController();
   let busy = false, failed = false, calls = 0, clientGeneration = 0;
+  let failure: ToolOutcomeError | undefined;
   const seen = new Set<string>();
   const server = http.createServer(async (req, res) => {
     const auth = Buffer.from(req.headers.authorization ?? "");
@@ -142,7 +153,10 @@ export async function startToolServer(tools: readonly HostTool[], host: ToolHost
       res.writeHead(200, { "content-type": "application/json" }).end(output);
     } catch {
       // Never replay an unknown outcome or leak host exception/credential text.
-      if (handedOff) failed = true;
+      if (handedOff) {
+        failed = true;
+        failure ??= new ToolOutcomeError();
+      }
       if (!res.destroyed) res.writeHead(id === undefined ? 400 : 200, { "content-type": "application/json" }).end(JSON.stringify({
         jsonrpc: "2.0", id: id ?? null, error: { code: -32000, message: "ADP tool request refused" },
       }));
@@ -157,6 +171,7 @@ export async function startToolServer(tools: readonly HostTool[], host: ToolHost
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("MCP loopback unavailable");
   return { url: `http://127.0.0.1:${address.port}/mcp`, token,
+    get failure() { return failure; },
     // Host-only boundary after the previous SDK process has exited. SDK resume
     // starts a new MCP client whose JSON-RPC IDs restart at zero. Clear only
     // transport correlation; effect counts, receipt history and poison persist.

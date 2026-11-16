@@ -1,0 +1,611 @@
+{
+  "s1": [
+    {
+      "group": "Contracts",
+      "purpose": "Shared normalized records and admission validation",
+      "create": [
+        "libs/python/adp-common/src/adp_platform_common/product_understanding/__init__.py",
+        "libs/python/adp-common/src/adp_platform_common/product_understanding/contract.py",
+        "libs/python/adp-common/src/adp_platform_common/product_understanding/validation.py"
+      ],
+      "modify": []
+    },
+    {
+      "group": "Context storage",
+      "purpose": "Versioned records, receipts and corrections",
+      "create": [
+        "modules/agent-context/door/understanding/__init__.py",
+        "modules/agent-context/door/understanding/store.py",
+        "modules/agent-context/alembic/versions/019_product_understanding.py"
+      ],
+      "modify": []
+    },
+    {
+      "group": "Authority integration",
+      "purpose": "Reuse attempt-scoped publication operations",
+      "modify": [
+        "modules/gateway/src/knowledge/ingestion_authority.py",
+        "modules/gateway/src/internal/ingestion_control_routes.py",
+        "modules/gateway/src/knowledge/ingestion_storage.py",
+        "modules/gateway/src/knowledge/routes.py"
+      ],
+      "create": [
+        "modules/gateway/src/knowledge/correction_routes.py"
+      ]
+    },
+    {
+      "group": "Validation",
+      "purpose": "Admission, migration and denial cases",
+      "create": [
+        "libs/python/adp-common/tests/test_product_understanding_contract.py",
+        "modules/agent-context/tests/integration/test_product_understanding_store.py"
+      ],
+      "modify": [
+        "modules/agent-context/tests/test_migrations.py",
+        "modules/gateway/tests/internal/test_ingestion_control_postgres.py"
+      ]
+    },
+    {
+      "group": "Gateway metadata mutation",
+      "purpose": "Reuse Context DB dependency and transaction boundary",
+      "create": [
+        "modules/gateway/src/knowledge/understanding_store.py"
+      ],
+      "modify": []
+    }
+  ],
+  "s11": [
+    {
+      "group": "Harness",
+      "purpose": "Qualified runner, independent reports and target binding",
+      "create": [
+        "modules/agent-context/eval/product_context/engines.py"
+      ],
+      "modify": [
+        "modules/agent-context/eval/product_context/runner.py",
+        "modules/agent-context/eval/product_context/report.schema.json",
+        "modules/agent-context/eval/product_context/cases.json",
+        "modules/agent-context/eval/product_context/targets.py"
+      ]
+    },
+    {
+      "group": "Evaluation CI",
+      "purpose": "Pinned, isolated evaluation execution",
+      "create": [
+        ".github/workflows/product-context-evaluation-dispatch.yml"
+      ],
+      "modify": [
+        "tests/e2e/tools/runner.py",
+        ".github/workflows/product-context-evaluation.yml",
+        "modules/agent-context/scripts/product-context-ci.py"
+      ]
+    },
+    {
+      "group": "Controls and methodology",
+      "purpose": "Prove bad outputs cannot pass; record comparison decisions",
+      "create": [
+        "modules/agent-context/tests/eval/test_product_context_evaluator.py",
+        "docs/product-context/engine-decisions.md"
+      ],
+      "modify": [
+        "docs/product-context/evaluation-method.md"
+      ]
+    }
+  ],
+  "s14": [
+    {
+      "group": "Configuration API and storage",
+      "purpose": "One revisioned configuration contract",
+      "create": [
+        "modules/gateway/src/knowledge/capability_configuration.py",
+        "modules/gateway/src/knowledge/capability_routes.py",
+        "modules/agent-context/alembic/versions/020_product_context_configuration.py",
+        "modules/gateway/src/internal/tools_context_configuration.py"
+      ],
+      "modify": [
+        "modules/gateway/src/knowledge/routes.py",
+        "modules/gateway/src/internal/tools_knowledge.py",
+        "modules/gateway/src/agentauth/product_knowledge.py"
+      ]
+    },
+    {
+      "group": "Setup UI",
+      "purpose": "Product capability selection using shared components",
+      "create": [
+        "modules/gateway/frontend/src/components/knowledge/ProductContextSetup.tsx"
+      ],
+      "modify": [
+        "modules/gateway/frontend/src/pages/Knowledge.tsx"
+      ]
+    },
+    {
+      "group": "CLI",
+      "purpose": "Configuration read/update parity",
+      "modify": [
+        "modules/gateway/cli/adp-knowledge.py",
+        "modules/gateway/cli/command-manifest.json"
+      ],
+      "create": []
+    },
+    {
+      "group": "Validation",
+      "purpose": "Config revisions, dependencies and client parity",
+      "create": [
+        "modules/gateway/tests/knowledge/test_capability_configuration.py",
+        "modules/gateway/frontend/src/__tests__/components/knowledge/ProductContextSetup.test.tsx"
+      ],
+      "modify": [
+        "modules/gateway/tests/cli/test_adp_knowledge.py"
+      ]
+    }
+  ],
+  "s9": [
+    {
+      "group": "Gateway scheduling",
+      "purpose": "Plan selected stages under current authority",
+      "modify": [
+        "modules/gateway/src/knowledge/dispatch.py",
+        "modules/gateway/src/knowledge/product_sources.py",
+        "modules/gateway/src/internal/ingestion_control_routes.py",
+        "modules/gateway/src/internal/ingestion_refresh_routes.py",
+        "modules/gateway/src/knowledge/ingestion_storage.py"
+      ],
+      "create": []
+    },
+    {
+      "group": "Worker stages and recovery",
+      "purpose": "Shared snapshots, revisioned checkpoints and partial progress",
+      "create": [
+        "modules/agent-context/images/ingestion/capability_plan.py",
+        "modules/agent-context/images/ingestion/refresh_state.py"
+      ],
+      "modify": [
+        "modules/agent-context/images/ingestion/ingest-repo.py",
+        "modules/agent-context/images/ingestion/sqs-worker.py",
+        "modules/agent-context/images/ingestion/queue-refresh.py",
+        "modules/agent-context/images/ingestion/stage_tracker.py"
+      ]
+    },
+    {
+      "group": "Validation",
+      "purpose": "Production scheduler/worker recovery cases",
+      "create": [
+        "modules/agent-context/tests/integration/test_product_context_refresh.py"
+      ],
+      "modify": [
+        "modules/agent-context/tests/unit/test_product_ingestion.py",
+        "modules/gateway/tests/knowledge/test_product_sources_postgres.py"
+      ]
+    },
+    {
+      "group": "Receiver and shared-contract packaging",
+      "purpose": "Frozen Profile receiver/status and ingestion import closure",
+      "create": [
+        "modules/gateway/src/knowledge/index_request_routes.py"
+      ],
+      "modify": [
+        "modules/agent-context/images/ingestion/Dockerfile",
+        "modules/agent-context/scripts/select-build-images.py"
+      ]
+    }
+  ],
+  "s2": [
+    {
+      "group": "Structural producer",
+      "purpose": "Qualified isolated extraction and normalization",
+      "create": [
+        "modules/agent-context/images/ingestion/structural_adapters.py"
+      ],
+      "modify": [
+        "modules/agent-context/images/ingestion/scip_ingester.py"
+      ],
+      "modify_after": [
+        {
+          "path": "modules/agent-context/images/ingestion/capability_plan.py",
+          "created_by": "s9"
+        }
+      ]
+    },
+    {
+      "group": "Product structural reads",
+      "purpose": "Version-pinned graph-disabled retrieval",
+      "create": [
+        "modules/agent-context/door/product_structural.py"
+      ],
+      "modify": [
+        "modules/agent-context/door/server.py",
+        "modules/gateway/src/agentauth/product_knowledge.py"
+      ]
+    },
+    {
+      "group": "Validation",
+      "purpose": "Known relationships, scope and fallback denial",
+      "create": [
+        "modules/agent-context/tests/integration/test_product_structure.py"
+      ],
+      "modify": [
+        "modules/agent-context/tests/unit/test_structural_security_boundary.py",
+        "modules/agent-context/tests/unit/test_product_knowledge_retrieval.py",
+        "modules/gateway/tests/agentauth/test_product_knowledge.py"
+      ]
+    }
+  ],
+  "s6": [
+    {
+      "group": "Guide producer",
+      "purpose": "Selected adapter, Product publication and checkpoints",
+      "create": [
+        "modules/agent-context/images/ingestion/guide_adapters.py"
+      ],
+      "modify": [
+        "modules/agent-context/images/ingestion/wiki_store.py"
+      ],
+      "modify_after": [
+        {
+          "path": "modules/agent-context/images/ingestion/capability_plan.py",
+          "created_by": "s9"
+        }
+      ]
+    },
+    {
+      "group": "Guide reads and clients",
+      "purpose": "Versioned guide sections and onboarding views",
+      "create": [
+        "modules/gateway/src/knowledge/guide_routes.py",
+        "modules/gateway/frontend/src/components/knowledge/ProductGuidesPanel.tsx"
+      ],
+      "modify": [
+        "modules/gateway/frontend/src/pages/Knowledge.tsx",
+        "modules/gateway/cli/adp-knowledge.py"
+      ]
+    },
+    {
+      "group": "Validation",
+      "purpose": "Scoped generation, restart, refresh and readable partial state",
+      "create": [
+        "modules/agent-context/tests/integration/test_product_guides.py",
+        "modules/gateway/frontend/src/__tests__/components/knowledge/ProductGuidesPanel.test.tsx"
+      ],
+      "modify": [
+        "modules/agent-context/tests/unit/test_wiki_store.py"
+      ]
+    }
+  ],
+  "s10": [
+    {
+      "group": "Context service adapters",
+      "purpose": "Normalize admitted results and qualified live reads",
+      "create": [
+        "modules/agent-context/door/understanding/l5_adapters.py",
+        "modules/agent-context/door/service_context.py"
+      ],
+      "modify": [
+        "modules/agent-context/door/l5_contributions.py"
+      ]
+    },
+    {
+      "group": "Authority mediation",
+      "purpose": "Current scoped service/task access",
+      "modify": [
+        "modules/gateway/src/internal/l5_consumer_routes.py",
+        "modules/gateway/src/l5_consumer_authority.py"
+      ],
+      "create": []
+    },
+    {
+      "group": "Capability documentation",
+      "purpose": "Supported reads/exports and explicit unavailable context",
+      "create": [
+        "docs/product-context/l5-capabilities.md"
+      ],
+      "modify": []
+    },
+    {
+      "group": "Validation",
+      "purpose": "Five-kind replay, revocation and observed reuse",
+      "create": [
+        "modules/agent-context/tests/integration/test_product_l5_context.py"
+      ],
+      "modify": [
+        "libs/python/adp-common/tests/test_l5_durable_consumers.py",
+        "modules/gateway/tests/products/test_l5_consumer_task_authority.py"
+      ]
+    }
+  ],
+  "s3": [
+    {
+      "group": "Retrieval and explanation",
+      "purpose": "One normalized evidence pipeline",
+      "create": [
+        "modules/agent-context/door/retrieval.py",
+        "modules/agent-context/door/explain_backend.py"
+      ],
+      "modify": [
+        "modules/agent-context/door/server.py"
+      ]
+    },
+    {
+      "group": "API and tool mediation",
+      "purpose": "Explain contract and current Product authority",
+      "create": [
+        "modules/gateway/src/knowledge/understanding_routes.py"
+      ],
+      "modify": [
+        "modules/gateway/src/knowledge/routes.py"
+      ]
+    },
+    {
+      "group": "Validation",
+      "purpose": "Cross-source answers and actual transport/denial coverage",
+      "create": [
+        "modules/agent-context/tests/integration/test_product_explain.py"
+      ],
+      "modify": [
+        "modules/gateway/tests/knowledge/test_content_search.py",
+        "modules/gateway/tests/internal/test_tools_knowledge.py"
+      ]
+    }
+  ],
+  "s4": [
+    {
+      "group": "Trace read model",
+      "purpose": "Bounded evidence-backed feature paths",
+      "create": [
+        "modules/agent-context/door/trace_backend.py"
+      ],
+      "modify": [
+        "modules/agent-context/door/server.py"
+      ]
+    },
+    {
+      "group": "Clients and authority",
+      "purpose": "Trace API/MCP/CLI parity",
+      "modify": [
+        "modules/gateway/src/agentauth/product_knowledge.py",
+        "modules/gateway/cli/adp-knowledge.py",
+        "modules/gateway/src/internal/tools_knowledge.py"
+      ],
+      "modify_after": [
+        {
+          "path": "modules/gateway/src/knowledge/understanding_routes.py",
+          "created_by": "s3"
+        }
+      ],
+      "create": []
+    },
+    {
+      "group": "Validation",
+      "purpose": "Known routes, ambiguity, inference and bounds",
+      "create": [
+        "modules/agent-context/tests/integration/test_product_trace.py"
+      ],
+      "modify": [
+        "modules/agent-context/tests/unit/test_structural_security_boundary.py"
+      ]
+    }
+  ],
+  "s5": [
+    {
+      "group": "Map read model",
+      "purpose": "Shared structured Product/repository/component view",
+      "create": [
+        "modules/agent-context/door/product_map.py"
+      ],
+      "modify": [
+        "modules/agent-context/door/server.py",
+        "modules/gateway/cli/adp-knowledge.py"
+      ],
+      "modify_after": [
+        {
+          "path": "modules/gateway/src/knowledge/understanding_routes.py",
+          "created_by": "s3"
+        }
+      ]
+    },
+    {
+      "group": "Explore UI",
+      "purpose": "Accessible map, list and evidence navigation",
+      "create": [
+        "modules/gateway/frontend/src/components/knowledge/ProductExplore.tsx"
+      ],
+      "modify": [
+        "modules/gateway/frontend/src/pages/Knowledge.tsx",
+        "modules/gateway/frontend/src/pages/products/productWorkspaceNavigation.ts"
+      ],
+      "modify_after": [
+        {
+          "path": "modules/gateway/frontend/src/services/productUnderstanding.ts",
+          "created_by": "s15"
+        }
+      ]
+    },
+    {
+      "group": "Validation",
+      "purpose": "Shared map identities and accessible scope switching",
+      "create": [
+        "modules/agent-context/tests/integration/test_product_map.py",
+        "modules/gateway/frontend/src/__tests__/components/knowledge/ProductExplore.test.tsx"
+      ],
+      "modify": [
+        "modules/gateway/frontend/src/__tests__/pages/products/ProductKnowledge.test.tsx"
+      ]
+    }
+  ],
+  "s7": [
+    {
+      "group": "Diff analysis",
+      "purpose": "Qualified change resolution and test recommendations",
+      "create": [
+        "modules/agent-context/door/diff_impact.py"
+      ],
+      "modify": [
+        "modules/agent-context/door/server.py"
+      ]
+    },
+    {
+      "group": "API and CLI",
+      "purpose": "Compatible target/diff request forms",
+      "modify": [
+        "modules/gateway/src/agentauth/product_knowledge.py",
+        "modules/gateway/cli/adp-knowledge.py",
+        "modules/gateway/frontend/src/pages/Knowledge.tsx"
+      ],
+      "modify_after": [
+        {
+          "path": "modules/gateway/src/knowledge/understanding_routes.py",
+          "created_by": "s3"
+        }
+      ],
+      "create": [
+        "modules/gateway/frontend/src/components/knowledge/ProductImpactPanel.tsx"
+      ]
+    },
+    {
+      "group": "Validation",
+      "purpose": "Independent changed-entity and test-relevance fixtures",
+      "create": [
+        "modules/agent-context/tests/integration/test_product_diff_impact.py"
+      ],
+      "modify": [
+        "modules/agent-context/tests/unit/test_cross_repo_impact.py",
+        "modules/agent-context/tests/unit/test_structural_backend.py"
+      ]
+    }
+  ],
+  "s8": [
+    {
+      "group": "Task context assembly",
+      "purpose": "Bounded source-backed prepare result",
+      "create": [
+        "modules/agent-context/door/prepare_backend.py"
+      ],
+      "modify": [
+        "modules/agent-context/door/server.py",
+        "modules/gateway/src/agentauth/product_knowledge.py",
+        "modules/gateway/src/internal/tools_knowledge.py",
+        "modules/gateway/cli/adp-knowledge.py"
+      ],
+      "modify_after": [
+        {
+          "path": "modules/gateway/src/knowledge/understanding_routes.py",
+          "created_by": "s3"
+        }
+      ]
+    },
+    {
+      "group": "Validation",
+      "purpose": "Bounds, task isolation and optional enrichment",
+      "create": [
+        "modules/agent-context/tests/integration/test_product_prepare.py"
+      ],
+      "modify": []
+    }
+  ],
+  "s12": [
+    {
+      "group": "Promotion and build control",
+      "purpose": "Early batch hold, dependency coverage and exact candidates",
+      "modify": [
+        ".github/workflows/agent-context-images-build.yml",
+        ".github/workflows/agent-context-deploy.yml",
+        "modules/agent-context/scripts/select-auto-deployment.py",
+        "codebuild/bs-agent-context-image.yml",
+        ".github/workflows/agent-context-ci.yml",
+        "modules/agent-context/deployment-policy.json",
+        "modules/agent-context/scripts/select-build-images.py"
+      ],
+      "create": [
+        "modules/agent-context/scripts/product-context-release.py"
+      ]
+    },
+    {
+      "group": "Rollout and recovery",
+      "purpose": "Compatible migrations/readers/workers with pinned artifacts",
+      "modify": [
+        "modules/agent-context/deploy.sh",
+        "modules/agent-context/manifests/migration-job.yaml",
+        "docs/product-context/deployment-and-recovery.md"
+      ],
+      "create": []
+    },
+    {
+      "group": "Qualification",
+      "purpose": "Promotion controls and full installed behavior",
+      "modify": [
+        "modules/agent-context/tests/unit/test_auto_deployment_selection.py",
+        "modules/agent-context/tests/unit/test_personal_context_build_matrix.py"
+      ],
+      "create": [
+        "modules/agent-context/tests/test_product_context_release.py"
+      ],
+      "modify_after": [
+        {
+          "path": ".github/workflows/product-context-evaluation.yml",
+          "created_by": "s11"
+        },
+        {
+          "path": "modules/agent-context/eval/product_context/cases.json",
+          "created_by": "s11"
+        }
+      ]
+    }
+  ],
+  "s15": [
+    {
+      "group": "Ask and citations",
+      "purpose": "Existing Product Chat plus source drill-down",
+      "create": [
+        "modules/gateway/frontend/src/services/productUnderstanding.ts"
+      ],
+      "modify": [
+        "modules/gateway/frontend/src/pages/Knowledge.tsx",
+        "modules/gateway/frontend/src/pages/AgentChat.tsx",
+        "modules/gateway/frontend/src/components/chat/ChatMessageRenderer.tsx",
+        "modules/gateway/frontend/src/types/chat.ts"
+      ]
+    },
+    {
+      "group": "Client mediation",
+      "purpose": "Actual explain discovery/call and Chat generation",
+      "modify": [
+        "modules/gateway/src/agentauth/product_knowledge.py",
+        "modules/gateway/src/internal/tools_knowledge.py",
+        "modules/gateway/src/agentauth/chat_answer_evidence.py",
+        "modules/gateway/cli/adp-knowledge.py",
+        "modules/gateway/src/agentauth/chat_tools.py",
+        "modules/gateway/src/agentauth/chat_platform_tools.py",
+        "modules/gateway/frontend/src/__tests__/pages/Knowledge.test.tsx",
+        "modules/tools/facade/tools_facade/server.py",
+        "modules/agent-context/door/server.py"
+      ],
+      "create": [
+        "modules/gateway/tests/knowledge/test_product_answer_clients.py"
+      ],
+      "modify_after": [
+        {
+          "path": "modules/gateway/src/knowledge/understanding_routes.py",
+          "created_by": "s3"
+        }
+      ]
+    }
+  ],
+  "s16": [
+    {
+      "group": "Existing task artifact integration",
+      "purpose": "Bind before freezing; source revalidation at consumption and human read",
+      "create": [
+        "modules/agent-factory/agent-worker-image/lib/task_context.py",
+        "modules/gateway/tests/tasks/test_product_context_consumption.py"
+      ],
+      "modify": [
+        "modules/gateway/src/tasks/artifacts.py",
+        "modules/gateway/src/tasks/internal_artifacts.py",
+        "modules/gateway/src/tasks/dynamo_read_store.py",
+        "modules/agent-factory/agent-worker-image/lib/task_host.py",
+        "modules/agent-factory/codex-harness/src/task-adapter.ts",
+        "modules/agent-factory/agent-worker-image/tests/test_task_host.py",
+        "modules/agent-factory/codex-harness/src/task-adapter.test.ts"
+      ]
+    }
+  ]
+}

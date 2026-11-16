@@ -1,0 +1,11 @@
+{
+  "local_proposal": "passed",
+  "gateway_preview": {
+    "would_register": true,
+    "execution_is_unbounded": false,
+    "violations": []
+  },
+  "binding_controls_passed": 21,
+  "future_feature_acceptance": false,
+  "baseline_ci": "https://github.com/aws-e/adp/actions/runs/42852313290"
+}

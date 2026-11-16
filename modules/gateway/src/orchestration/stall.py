@@ -213,22 +213,33 @@ async def _read_unacknowledged_exec(store, candidate, run_id):
     return raw, expected
 
 
-async def _fence_lapsed_lease_assignment(session, candidate, *, now, store=None):
+async def _fence_lapsed_lease_assignment(session, candidate, *, now, store=None, workloads=None):
     """Release the claim of a stalled, acknowledged worker whose lease lapsed a full period ago.
 
     A worker that hangs after acknowledging its start keeps a `held` claim forever:
     it never heartbeats again, never writes a terminal record, and (as #7742 showed)
     may ignore SIGTERM, so no `abandoned` release is ever written. Lease expiry alone
-    never authorises a takeover — lost contact is not exit — so this fence requires
-    three independent facts before it releases anything: the stall detector has
-    already judged the attempt dead on the engine's clock; the claim's lease has been
-    expired for at least one further full lease period with no heartbeat; and the
-    worker's own protected execution record shows no terminal outcome and no status
-    change since the lease lapsed. Together these are the positive evidence the
-    design asks for: nothing has spoken for this run in two lease periods and the run
-    itself recorded no exit. The execution is concluded against the run and the claim
-    released `abandoned`, so the next admission starts a fresh attempt instead of
-    re-entering the dead execution.
+    never authorises a takeover — lost contact is not exit (`work_claims.py`'s own
+    invariant) — so this fence requires four independent facts before it releases
+    anything: the stall detector has already judged the attempt dead on the engine's
+    clock; the claim's lease has been expired for at least one further full lease
+    period with no heartbeat; the worker's own protected execution record shows no
+    terminal outcome and no status change since the lease lapsed; and Kubernetes
+    positively confirms the bound pod's worker container terminated (#9930 B2 — the
+    first three facts are several forms of lost contact, not exit; a partitioned
+    worker can still be pushing commits). Only the fourth fact is actual exit
+    evidence. The execution is concluded against the run and the claim released
+    `abandoned`, so the next admission starts a fresh attempt instead of re-entering
+    the dead execution.
+
+    If the pod cannot be confirmed terminated — because it is still running, its
+    identity was never bound, or it has already vanished from the API and so cannot
+    be positively checked — this returns `None` and the claim stays `held`. That is
+    the intentional, already-reviewed tradeoff (design for #9930): a worker that is
+    merely hung (#7742, still open — no reachable control path exists yet to stop
+    it; see `controls.abort_run`) keeps its lane rather than risk a false takeover
+    and a second worker mutating the same branch. Closing #7742 belongs to that
+    worker-abort path, not to loosening this fence's exit evidence.
     """
     from .dispatch_pass import attempt_run_id
     from .execution_state import ExecutionIdentity, ExecutionPhase, ExecutionStatus, OutcomeKind, PhaseAdvance
@@ -298,6 +309,20 @@ async def _fence_lapsed_lease_assignment(session, candidate, *, now, store=None)
             return None
         if (moment if moment.tzinfo else moment.replace(tzinfo=UTC)) > expiry:
             return None
+    name, uid = raw.get("pod_name", {}).get("S"), raw.get("workload_binding", {}).get("S")
+    if not name or not uid:
+        # No bound pod identity to check against. Lost contact without a worker
+        # identity to verify is not exit; leave the claim held rather than guess.
+        return None
+    if workloads is None:
+        from src.agentauth.routes import get_agent_runtime
+
+        workloads = get_agent_runtime().workloads
+    if not await asyncio.to_thread(workloads.has_exited, name=name, uid=uid):
+        # Kubernetes has not confirmed this exact pod/container terminated — still
+        # running, a transport error, or the pod already vanished (404 alone is not
+        # exit evidence either; see #9930 B1). Refuse the release.
+        return None
     ended = await advance_execution(
         session,
         identity=ExecutionIdentity(
@@ -1204,7 +1229,9 @@ async def _continuation_clock(session, candidate, *, now=None):
                         OrchestrationWorkClaim.released_at.is_not(None),
                         OrchestrationWorkClaim.active_run_id.is_(None),
                         OrchestrationExecution.phase == "merge_ready",
-                        OrchestrationExecution.status == "runnable",
+                        # The runner owns both merge observation and its evidence
+                        # waits after a completed reviewer releases the claim.
+                        OrchestrationExecution.status.in_({"runnable", "blocked"}),
                         OrchestrationExecution.pending_action_key.is_(None),
                     ),
                 ),
@@ -1306,6 +1333,12 @@ async def _continuation_clock(session, candidate, *, now=None):
         )
         if dispatch is None or continuation_run_id(dispatch.operation_key) != claim.active_run_id:
             return False, None
+        if now is not None and await _protected_review_finished(claim, candidate, dispatch):
+            # As with SQL terminal receipts below, the runner owns this handoff.
+            # The action may have waited hours for budget before the worker
+            # started. Falling back to that clock after its exit fails the outer
+            # node before the runner can apply the existing bounded review retry.
+            return True, None
         since = dispatch.created_at
         return await _assigned_worker_clock(claim, candidate, since, now=now)
     if (row.org_id, row.flow_id, row.node_id, row.attempt) != (candidate.org_id, candidate.flow_id, candidate.node_id, candidate.attempts):
@@ -1327,6 +1360,46 @@ async def _continuation_clock(session, candidate, *, now=None):
     if since.tzinfo is None:
         since = since.replace(tzinfo=UTC)
     return await _assigned_worker_clock(claim, candidate, since, now=now, report=row)
+
+
+async def _protected_review_finished(claim, candidate, dispatch):
+    """Recognize only the terminal reviewer bound to this committed continuation.
+
+    This proves an exit, not success or retry admission. The runner still checks
+    review evidence, authority, cancellation, attempts and budget before acting.
+    An exited worker need not keep renewing a lease to reach that runner.
+    """
+    if (
+        os.environ.get("AGENT_AUTHORITY_ENABLED", "false").lower() != "true"
+        or not claim.active_run_id
+        or claim.claim_event_id != claim.active_run_id
+        or dispatch.detail.get("action") not in {"review", "repair"}
+    ):
+        return False
+    from src.agentauth.engine import get_engine_authority_writer
+
+    from .review_cycle_dispatch import receipt_id
+
+    store = get_engine_authority_writer().store
+    raw = await asyncio.to_thread(store._read, f"TENANT#{candidate.org_id}", f"EXEC#{claim.active_run_id}")
+    expected = {
+        "tenant_id": {"S": candidate.org_id},
+        "invocation_id": {"S": claim.active_run_id},
+        "flow_id": {"S": candidate.flow_id},
+        "orchestration_node_id": {"S": candidate.node_id},
+        "orchestration_node_attempt": {"N": str(candidate.attempts)},
+        "persona": {"S": "agent-codex-reviewer"},
+        "orchestration_continuation_action": {"S": dispatch.detail["action"]},
+        "orchestration_continuation_receipt": {"S": receipt_id(dispatch.operation_key)},
+        "status": {"S": "completed"},
+    }
+    return bool(
+        raw
+        and all(raw.get(key) == value for key, value in expected.items())
+        and raw.get("workload_binding", {}).get("S")
+        and raw.get("terminal_outcome", {}).get("S") in {"complete", "failed", "budget_stopped"}
+        and not any(key in raw for key in ("work_claim_cancellation", "bootstrap_failure_reason"))
+    )
 
 
 async def detect_stalls(

@@ -206,6 +206,13 @@ history if appropriate. Do not claim to have received every event.
 
 ## 6. Provide follow-up input
 
+Developer Tasks (`agent-task-claude-developer`, `agent-task-codex-developer`, and
+`agent-task-gpt-developer`) reject new follow-up messages with `409 state_conflict`.
+GPT developer completion is bound to the original criteria and trusted acceptance
+checks; amended requirements cannot be certified without a supported renewal
+route. Submit changed requirements in a new Task. Progress reads, event streaming,
+and cancellation remain available and do not require sending messages.
+
 When `status` is `waiting_for_input`, answer the current request. This example
 uses the snapshot saved in section 4:
 

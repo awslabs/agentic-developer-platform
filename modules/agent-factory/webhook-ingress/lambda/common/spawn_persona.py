@@ -358,9 +358,28 @@ def spawn_persona(
     )
 
     # --- Step 9: Publish to SQS ---
-    from common.sqs_publisher import publish_envelope
+    from common.sqs_publisher import WorkOwnedByActiveRunError, publish_envelope
 
-    message_id = publish_envelope(envelope)
+    try:
+        message_id = publish_envelope(envelope)
+    except WorkOwnedByActiveRunError:
+        # #9541: the previous run on this issue still owns the work after the
+        # bounded wait. This is not a transport failure: tell the user on the
+        # issue and report a guard block (200) so GitHub does not see a 500.
+        from common.work_owned_notice import post_work_owned_notice
+
+        logger.warning(
+            "spawn_persona: work owned by an active run persona=%s repo=%s",
+            persona,
+            repo,
+        )
+        post_work_owned_notice(
+            installation_id=installation_id,
+            repo_full_name=repo,
+            repository_id=payload.get("repository", {}).get("id"),
+            issue_number=payload.get("issue", {}).get("number"),
+        )
+        return SpawnResult(success=False, block_reason="work_owned_by_active_run")
     if not message_id:
         logger.error("spawn_persona: SQS publish failed for persona=%s", persona)
         return SpawnResult(success=False, block_reason="sqs_publish_failed")

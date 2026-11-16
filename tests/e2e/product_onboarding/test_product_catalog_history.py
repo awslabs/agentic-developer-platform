@@ -54,7 +54,9 @@ def test_history_selectors_pin_exact_local_api_and_access_cases(scenario):
     assert plan["scenario_id"] == "SCN-02" and plan["status"] == "not_run"
     assert plan["selectors"] == HISTORY_SELECTORS
     for selector in HISTORY_SELECTORS.values():
-        result = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", selector],
+        result = subprocess.run([sys.executable, "-m", "pytest", "-p",
+                                 "tests.e2e.product_onboarding.catalog_gateway_fixtures",
+                                 "--collect-only", "-q", selector],
                                 cwd=ROOT, capture_output=True, text=True, timeout=30)
         assert result.returncode == 0, result.stdout + result.stderr
         assert result.stdout.splitlines().count(selector) == 1

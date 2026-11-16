@@ -559,3 +559,32 @@ def test_personal_markdown_uses_owner_index_and_omits_product_metadata(monkeypat
         assert row["metadata"]["asset_id"] == "asset-a"
         assert row["metadata"]["ingestion_attempt_id"] == "attempt-a"
         assert "product_id" not in row["metadata"]
+
+
+@pytest.mark.parametrize("kind", ["repo", "doc"])
+def test_registered_search_preserves_facts_beyond_first_excerpt(tmp_path, monkeypatch, kind):
+    from config import settings
+
+    monkeypatch.setattr(settings, "s3_vectors_bucket", "vectors")
+    text = ("Background learning material.\n" * 80) + "The demonstration review window is 7 days.\n"
+    writer = Vectors()
+    embedding = Mock(embed=Mock(return_value=[0.1] * 1024))
+    if kind == "repo":
+        (tmp_path / "teaching.md").write_text(text)
+        result = embed_code_repo(
+            str(tmp_path), "fixture/coach", bucket_name="vectors", embedding_client=embedding,
+            vector_writer=writer, visibility="product", tenant_id="tenant-a", product_id="product-a",
+            registry_asset_id="asset-a", ingestion_attempt_id="attempt-a",
+        )
+    else:
+        result = embed_registered_documents(
+            [{"source": "https://example.org/teaching.pdf", "source_type": "doc", "text": text, "s3_key": "owned/teaching.md"}],
+            product(), "asset-a", ingestion_attempt_id="attempt-a", vector_writer=writer, embedding_client=embedding,
+        )
+    assert result["status"] == "complete"
+    embedded = [call.args[0] for call in embedding.embed.call_args_list]
+    excerpts = [row["metadata"]["chunk_text"] for row in writer.rows.values()]
+    assert excerpts == embedded
+    assert "".join(excerpts) == text
+    assert any("review window is 7 days" in excerpt for excerpt in excerpts)
+    assert all(len(excerpt) <= 500 for excerpt in excerpts)

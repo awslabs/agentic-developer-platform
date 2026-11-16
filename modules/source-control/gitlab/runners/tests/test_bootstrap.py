@@ -55,6 +55,7 @@ class VerifiedConnection:
     def __init__(self, ca, system_id_file, *, code=200, runner_id=101, token="glrt-synthetic-canary"):
         self.runner_id = runner_id
         self.token = token
+        self.request_token = token
         self.system_id_file = system_id_file
         self.ca = ca
         self.code = code
@@ -67,7 +68,7 @@ class VerifiedConnection:
     def request(self, method, path, *, body, headers):
         fields = parse_qs(body)
         if ((method, path) != ("POST", "/gitlab/api/v4/runners/verify")
-                or fields.get("token") != ["glrt-synthetic-canary"]
+                or fields.get("token") != [self.request_token]
                 or fields.get("system_id") != [self.system_id_file.read_text().strip()]):
             raise AssertionError("invalid verification request")
         if headers != {"Content-Type": "application/x-www-form-urlencoded"}:
@@ -160,6 +161,42 @@ class BootstrapTests(unittest.TestCase):
         self.assertEqual(list(self.output.iterdir()), [])
         self.assertEqual(list(self.certs.iterdir()), [])
         self.assertEqual(list(self.identity.iterdir()), [])
+
+    def test_routable_runner_token_loads_only_after_private_verification(self):
+        token = "glrt-c3ludGhldGljX3J1bm5lcl9jYW5hcnk.01.0v0abcd12"
+        self.token["token"] = token
+        self.secrets = FakeSecrets(self.token, self.ca)
+        self.client = VerifiedConnection(self.ca, self.identity / ".runner_system_id", token=token)
+        result, output, errors = self.invoke_cli()
+        self.assertEqual((result, output, errors), (0, "", ""))
+        self.assertEqual((self.output / "runner-token").read_text(), token)
+        self.assertEqual(self.client.options[:2], ("gitlab.example.test", 10))
+        self.assertNotIn(token, (self.identity / ".adp-verified-runner.json").read_text())
+
+    def test_routable_runner_token_keeps_exact_private_runner_identity(self):
+        token = "glrt-c3ludGhldGljX3J1bm5lcl9jYW5hcnk.01.0v0abcd12"
+        self.token["token"] = token
+        self.secrets = FakeSecrets(self.token, self.ca)
+        self.client = VerifiedConnection(self.ca, self.identity / ".runner_system_id", token=token, runner_id=102)
+        result, output, errors = self.invoke_cli()
+        self.assertEqual((result, output, errors), (1, "", "private_runner_not_verified\n"))
+        self.assertEqual(list(self.output.iterdir()), [])
+        self.assertEqual(list(self.certs.iterdir()), [])
+        self.assertEqual(list(self.identity.iterdir()), [])
+
+    def test_malformed_routable_tokens_are_rejected_without_leaking(self):
+        for token in (
+            "glrt-payload.01.short", "glrt-payload.02.0v0abcd12",
+            "glrt-payload.01.0V0abcd12", "glrt-payload.01.0v0abcd12.extra",
+            "glrt-payload=.01.0v0abcd12", "glrt-.01.0v0abcd12",
+            "glrt-payload.01.0v0abcd12\n", "glrt-payload.01.0v0abcd12\x00",
+        ):
+            with self.subTest(token=token):
+                self.token["token"] = token
+                self.secrets = FakeSecrets(self.token, self.ca)
+                result, output, errors = self.invoke_cli()
+                self.assertEqual((result, output, errors), (1, "", "runner_secret_not_verified\n"))
+                self.assertEqual(list(self.output.iterdir()), [])
 
     def test_verified_secret_is_written_only_after_tls_check(self):
         self.run_loader()

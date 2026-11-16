@@ -38,12 +38,14 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from .service_tier_contracts import documented_default_tier_contract
+
 # ---------------------------------------------------------------------------
 # Versions
 # ---------------------------------------------------------------------------
 
 #: The snapshot new code bootstraps from and the migration seed is frozen against.
-CURRENT_SNAPSHOT_VERSION = "2026-09-28.1"
+CURRENT_SNAPSHOT_VERSION = "2026-11-11.2"
 
 #: The snapshot used to price a legacy OpenAI settlement event that carries no
 #: durable pricing decision. Pinned SEPARATELY from CURRENT_SNAPSHOT_VERSION and
@@ -803,11 +805,13 @@ class RoutingEvidence:
         """The confirmed served tier, or None when unconfirmed.
 
         ``default``/``auto`` are explicitly NOT equated with ``standard``: no
-        captured generic contract says they are. Kimi K3 is an explicit exception:
-        its AWS model card defines returned `default` as Standard pricing.
+        captured generic contract says they are. Kimi K3 and documented GPT-6
+        Sol Bedrock runtime routes have explicit model-card contracts.
         """
         raw = (self.served_service_tier_raw or "").strip().lower()
         if raw == "default" and normalize_billing_model_id(self.billing_model_id) == "moonshotai.kimi-k3":
+            return ServiceTier.STANDARD
+        if documented_default_tier_contract(self):
             return ServiceTier.STANDARD
         return raw if raw in ServiceTier.ALL else None
 
@@ -823,6 +827,7 @@ class RoutingEvidence:
             "requested_service_tier": self.requested_service_tier,
             "served_service_tier_raw": self.served_service_tier_raw,
             "served_service_tier": self.served_service_tier,
+            **({"served_service_tier_contract": contract} if (contract := documented_default_tier_contract(self)) else {}),
         }
 
 
@@ -1297,6 +1302,15 @@ def _verify_decision_binding(payload: dict[str, Any], *, input_rate: Decimal, re
         # tier contract was captured; never reinterpret their embedded rates.
         if routing["served_service_tier"] is not None:
             served = ServiceTier.STANDARD
+    contract = documented_default_tier_contract(RoutingEvidence(**{name: routing.get(name) for name in RoutingEvidence.__dataclass_fields__}))
+    if contract and routing["served_service_tier"] is not None:
+        # Old estimates retain their null tier, reasons, rates and amount. New
+        # resolutions must carry the exact reviewed model/transport contract.
+        if routing.get("served_service_tier_contract") != contract:
+            raise InvalidPricingDecisionError("decision service-tier contract is missing or unsupported")
+        served = ServiceTier.STANDARD
+    elif routing.get("served_service_tier_contract") is not None:
+        raise InvalidPricingDecisionError("decision service-tier contract disagrees with route evidence")
     if routing["served_service_tier"] != served:
         raise InvalidPricingDecisionError("decision served tier disagrees with upstream evidence")
     if served is None and EstimateReason.UNCONFIRMED_SERVICE_TIER not in reasons:

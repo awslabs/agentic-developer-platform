@@ -39,9 +39,15 @@ def model(runtime, monkeypatch):
             org_id="pilot", entity_type="run", entity_id="task", period_type="lifetime", period_start="now", headroom_usd=Decimal("1")
         ),
         _initialize=AsyncMock(),
+        reserve_model_target=AsyncMock(),
+        settle_model=AsyncMock(),
         verify_settlement=AsyncMock(),
     )
-    enforcement = SimpleNamespace(check_budget_hierarchy=AsyncMock(return_value=SimpleNamespace(allowed=True)), reconcile_reservation=AsyncMock())
+    enforcement = SimpleNamespace(
+        prepare_enforcement_context=AsyncMock(return_value=None),
+        check_budget_hierarchy=AsyncMock(return_value=SimpleNamespace(allowed=True)),
+        reconcile_reservation=AsyncMock(),
+    )
     provider = AsyncMock(
         return_value={
             "content": [{"type": "text", "text": "Done"}],
@@ -51,7 +57,7 @@ def model(runtime, monkeypatch):
             "provider_request_id": "provider-actual",
         }
     )
-    context = SimpleNamespace()
+    context = SimpleNamespace(_budget_enforcement_enabled=True)
     readiness = AsyncMock(
         return_value=(grant["model_binding"], SimpleNamespace(context=context), SimpleNamespace(region="us-east-1", account_id="123456789012"))
     )

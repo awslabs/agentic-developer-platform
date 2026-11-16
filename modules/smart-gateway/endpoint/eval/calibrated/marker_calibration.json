@@ -1,0 +1,54 @@
+{
+  "model_type": "option_marker",
+  "base_model": "wfzyx/von-1.1",
+  "model_id": "von-1.2.0",
+  "independent_options": true,
+  "best_val_accuracy": 0.9472,
+  "temperature": 2.2,
+  "timestamp": 1790207664.1941526,
+  "noul_zero_shot_prior": {
+    "a": -0.5,
+    "b": 0.3
+  },
+  "noul_zero_shot_prior_fitted_on": "benchmarks/data/noul_zeroshot_dev.jsonl (150 boolq validation + 25 handwritten, never jabr/JevBench)",
+  "training": {
+    "recipe": "full retrain from von-1.1 weights, independent_options=True, 1 epoch, lr 3e-5, batch 8 x accum 2 x 4 GPU",
+    "corpus": "290k universal + 40k long-context + 40k synthetic two-hop/numeric, overlap_target 0.32",
+    "order_invariance": "each option's logit is a function of (state, that option) only: cross-option attention blocked, per-option position ids reset to prefix length, sliding window computed from those ids; 0/111 flips on JevBench hard x 4 orderings"
+  },
+  "calibration_map": {
+    "bias": 1.1016,
+    "entropy": 0.0,
+    "log_tokens": 0.0,
+    "n_options": 0.0,
+    "lo": 0.3,
+    "hi": 12.0
+  },
+  "calibration_map_features": "T = bias + entropy*H_norm + log_tokens*log10(state_tokens)/4 + n_options*(K/8), clamped to [lo,hi]",
+  "calibration_fitted_on": "von calibrate: 27 labelled rows from model_routing_train.jsonl; objective NLL; 3-fold CV chose scalar",
+  "calibration_report": {
+    "n": 27,
+    "folds": 3,
+    "cv_nll": {
+      "scalar": 0.5594,
+      "map": 0.8386
+    },
+    "in_sample_nll": {
+      "raw_T1": 0.5401,
+      "scalar": 0.5377,
+      "map": 0.4666,
+      "shipped": 0.7313
+    },
+    "ece": {
+      "raw_T1": 0.1544,
+      "scalar": 0.1768,
+      "map": 0.1189,
+      "shipped": 0.1592
+    },
+    "scalar_temperature": 1.1016,
+    "winner": "scalar"
+  },
+  "calibration_timestamp": 1794177402.7192428,
+  "calibrated_with_engine": "von-sdk 1.3.7",
+  "weights_id": "von-1.2.0"
+}

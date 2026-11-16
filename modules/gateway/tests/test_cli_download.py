@@ -48,7 +48,9 @@ SERVEABLE = [
     (HELPER_SCRIPT, "text/x-shellscript"),
     (PROXY_SCRIPT, "text/x-python"),
     ("adp_mcp_config.py", "text/x-python"),
+    ("adp_skills.py", "text/x-python"),
     ("adp-flow.py", "text/x-python"),
+    ("adp-smart-endpoint.py", "text/x-python"),
     ("adp_native_test.py", "text/x-python"),
     (COMMAND_MANIFEST, "application/json"),
     ("adp-product.py", "text/x-python"),
@@ -120,6 +122,9 @@ class TestCliScriptDownload:
             PROXY_SCRIPT,
             "adp-mcp.py",
             "adp_mcp_config.py",
+            "adp_skills.py",
+            "adp-skills.tar.gz",
+            "adp-skills.tar.gz.sha256",
             "adp_native_test.py",
             "adp_common.py",
             "adp-native-credentials.py",
@@ -143,6 +148,7 @@ class TestCliScriptDownload:
             # point of the story, so publishing it exposes nothing.
             "adp-superplane.py",
             "adp-models.py",
+            "adp-smart-endpoint.py",
             # Issue #8000: `adp devbox ssh` / `ssh-config`. Carries no secret — it
             # exchanges the existing `adp login` session for a short-lived,
             # single-instance grant at call time.
@@ -173,6 +179,7 @@ class TestCliScriptDownload:
             "adp-usage.py",
             "adp-agent.py",
             "adp-knowledge.py",
+            "adp_context_storage.py",
             "adp-product.py",
             "adp-onboard.py",
             "adp-insights.py",

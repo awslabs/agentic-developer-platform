@@ -1,0 +1,12 @@
+{
+  "schema": "node-engine-upgrade/v1",
+  "repository": "aws-e/adp",
+  "source_revision": "3e82fe1feb447247c43c1a53443964aeee29ab8e",
+  "package_path": "demos/domain-mri/package.json",
+  "baseline_package_sha256": "07b8d0010ed7ecc83a4a31a3eb325dcbc4f887b298444625fa96cbeb4a848813",
+  "baseline_engine": ">=22",
+  "target_engine": ">=24",
+  "runtime_version": "24.22.2",
+  "runtime_image": "docker.io/library/node@sha256:c0a93797ee78814ae6d32fcca2561fdbbe423149c3f5389aad32d86e9fd85bd4",
+  "runtime_binary_sha256": "904a6d3484241d466989f9df9ba3aab822b1496191bdb28230eb491a55c32a52"
+}

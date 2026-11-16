@@ -104,8 +104,10 @@ node selector. It writes, fsyncs and removes one random probe file. This trigger
 checks a Bound PVC, the exact PV claim UID/namespace/name, retention and live
 object identities. Prepared/executable verification repeats those checks. The
 policy and state are retained outside workload-cleanup inventory; normal cleanup
-cannot delete them. A changed policy needs a separately reviewed replacement
-procedure rather than silently rewriting the fixed immutable ConfigMap.
+cannot delete them. For one additional workspace, use the separately reviewed
+[paused policy extension](WORKSPACE-POLICY-EXTENSION.md). It creates a new immutable
+ConfigMap and preserves all existing policies and state; arbitrary policy replacement
+is not supported.
 
 For an app-owned retained StorageClass and bounded installer storage reads, use
 the optional [installer storage setup](../infra/installer-access/README.md#optional-native-lifecycle-storage).

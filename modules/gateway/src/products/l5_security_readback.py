@@ -21,10 +21,11 @@ from l5_services.models.run import Run, view_run
 from l5_services.models.setup import SetupIntent
 from l5_services.models.work import Work
 from l5_services.publication.contributions import validate_receipt
-from l5_services.security_registration import current_model, current_registration
+from l5_services.security_registration import current_continuum, current_model, current_registration
 from sqlalchemy import select
 
 from src.auth.aws_connection_authority import connection_material, require_assumed_identity, verified_connection_evidence
+from src.auth.product_aws_authority import credential_owner_access, product_session_tags
 from src.internal.l5_credential_routes import _security_space_arn
 from src.internal.sts_assume_service import STSAssumeError, assume_role
 from src.l5_service_identity import worker_id
@@ -109,13 +110,24 @@ async def read_native(backend, product_id, project_id, run_id, action, *, owned_
         connection = authority["connection_ref"]
         credential = await backend.db.get(UserCredential, connection["record_id"], populate_existing=True)
         capability = run.input.get("capability")
-        registration = current_registration(binding)
-        model = current_model(binding) if capability == "threat_model" else None
+        # Setup freshness gates a new assessment. Reading its existing job
+        # retains the admission pins; current consent and generation are still
+        # required below, including on the post-read authority check.
+        try:
+            admitted_at = datetime.fromisoformat(run.admission["admitted_at"].replace("Z", "+00:00"))
+        except (KeyError, TypeError, ValueError, AttributeError):
+            raise denied() from None
+        if admitted_at.tzinfo is None or admitted_at > datetime.now(UTC):
+            raise denied()
+        registration = current_registration(binding, now=admitted_at)
+        model = current_model(binding, now=admitted_at) if capability == "threat_model" else None
         if (
             run.tenant_id != backend.actor.org_id
             or run.state not in {"running", "collecting", "succeeded", "partial", "failed", "expired", "outcome_unknown"}
             or not isinstance(run.native_job_ref, dict)
-            or capability not in {"code_review", "threat_model"}
+            or capability not in {"code_review", "threat_model", "vulnerability_remediation"}
+            or capability == "vulnerability_remediation"
+            and action == "spaces"
             or not isinstance(binding.provider_identity, dict)
             or run.admission.get("native_space_ref") != binding.native_resource_ref
             or run.admission.get("provider_identity") != binding.provider_identity
@@ -134,6 +146,8 @@ async def read_native(backend, product_id, project_id, run_id, action, *, owned_
             and run.admission.get("source_registration") != registration
             or capability == "threat_model"
             and (model is None or run.admission.get("native_model_ref") != model)
+            or capability == "vulnerability_remediation"
+            and current_continuum(binding, {"continuum": run.admission.get("continuum")}, now=admitted_at) is None
             or capability == "threat_model"
             and (
                 run.native_job_ref.get("agent_space_id") != binding.native_resource_ref.get("record_id")
@@ -147,7 +161,7 @@ async def read_native(backend, product_id, project_id, run_id, action, *, owned_
             or grant.revoked_at is not None
             or aware(grant.expires_at) <= datetime.now(UTC)
             or credential is None
-            or credential.user_id != backend.actor.user_id
+            or not await credential_owner_access(backend.db, credential, backend.actor.user_id, run.project_id)
             or credential.aws_verified_version_id != connection["record_revision"]
             or any(binding.provider_identity.get(field) != (credential.scopes or {}).get(field) for field in ("account_id", "role_arn"))
         ):
@@ -235,6 +249,11 @@ async def read_native(backend, product_id, project_id, run_id, action, *, owned_
         },
         separators=(",", ":"),
     )
+    is_continuum = run.input["capability"] == "vulnerability_remediation"
+    if is_continuum:
+        from src.l5_continuum_policy import run_policy
+
+        policy = run_policy(run, expiry, work_kind="collect")
     store = SecretsManagerHelper()
     try:
         async with asyncio.timeout(90):
@@ -257,6 +276,7 @@ async def read_native(backend, product_id, project_id, run_id, action, *, owned_
                 user_id=backend.actor.user_id,
                 agent_id=worker_id("security"),
                 task_id=run_id,
+                **product_session_tags(credential, project_id, run_id),
                 label=credential.label,
                 session_policy=policy,
             )
@@ -266,15 +286,28 @@ async def read_native(backend, product_id, project_id, run_id, action, *, owned_
                 aws_secret_access_key=assumed.secret_access_key,
                 aws_session_token=assumed.session_token,
                 region_name=identity["region"],
-            ).client("securityagent")
+            ).client("continuum" if is_continuum else "securityagent")
             from l5_services.models.run import view_run
 
             selected = view_run(run)
-            result = (
-                await asyncio.to_thread(native_spaces, client, owned.native_resource_ref, binding.native_resource_ref, receipt, run_id, owned.state)
-                if action == "spaces"
-                else await asyncio.to_thread(native_job if action == "job" else native_jobs, client, selected)
-            )
+            if is_continuum:
+                from l5_services.adapters.security.continuum import ContinuumAdapter, json_value
+
+                provider = SimpleNamespace(
+                    **{key: identity[key] for key in ("account_id", "role_arn", "region")}, client=lambda name, **kwargs: client
+                )
+                observed = await ContinuumAdapter(None).observe(run, run.native_job_ref, None, provider)
+                if observed.classification == "unknown":
+                    raise ValueError("Continuum scan status unavailable")
+                result = {"run_id": run_id, "native_job_ref": run.native_job_ref, "observation": json_value(observed.observation)}
+            else:
+                result = (
+                    await asyncio.to_thread(
+                        native_spaces, client, owned.native_resource_ref, binding.native_resource_ref, receipt, run_id, owned.state
+                    )
+                    if action == "spaces"
+                    else await asyncio.to_thread(native_job if action == "job" else native_jobs, client, selected)
+                )
             if await asyncio.to_thread(store.current_version_id, credential.secret_arn) != version:
                 raise ValueError("selected AWS connection changed")
             current, current_binding, current_grant, _, current_owned, _ = await selection()

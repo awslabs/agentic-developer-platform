@@ -777,9 +777,12 @@ def test_node_lineage_reaches_child_environment_and_resets_for_webhooks(run_work
     monkeypatch.setattr("lib.agent_process.run_agent", agent)
     monkeypatch.setenv("ADP_BOARD_FLOW_ID", "stale-flow")
     monkeypatch.setenv("ADP_BOARD_NODE_ADDRESS", "stale/node")
+    monkeypatch.setenv("ADP_DEVELOPER_NODE_CONTEXT", "stale context")
     envelope = json.loads(json.dumps(NODE_DISPATCH_ENVELOPE))
     envelope["persona"] = persona
     envelope["intent"]["persona"] = persona
+    context = {"schema_version": 1, "criteria": ["baseline/C1: Validate only this node."]}
+    envelope["orchestration"]["developer_node_context"] = context
 
     run_worker(envelope)
 
@@ -789,6 +792,7 @@ def test_node_lineage_reaches_child_environment_and_resets_for_webhooks(run_work
     assert child_env["ADP_BOARD_FLOW_ID"] == envelope["orchestration"]["flow_id"]
     assert child_env["ADP_BOARD_NODE_ADDRESS"] == envelope["orchestration"]["graph_address"]
     assert child_env["ADP_MESSAGE_ID"] == envelope["message_id"]
+    assert json.loads(child_env["ADP_DEVELOPER_NODE_CONTEXT"]) == context
 
     agent.reset_mock()
     webhook = json.loads(json.dumps(WEBHOOK_ENVELOPE))
@@ -803,3 +807,4 @@ def test_node_lineage_reaches_child_environment_and_resets_for_webhooks(run_work
     assert child_env["ADP_BOARD_FLOW_ID"] == ""
     assert child_env["ADP_BOARD_NODE_ADDRESS"] == ""
     assert child_env["ADP_MESSAGE_ID"] == webhook["message_id"]
+    assert child_env["ADP_DEVELOPER_NODE_CONTEXT"] == ""

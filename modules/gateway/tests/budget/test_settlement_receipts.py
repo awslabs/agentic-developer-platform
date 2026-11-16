@@ -46,6 +46,55 @@ async def test_concurrent_replay_is_one_atomic_debit(ledger):
 
 
 @pytest.mark.asyncio
+async def test_full_hierarchy_settles_in_one_counter_write_per_request(ledger):
+    from datetime import UTC, date
+
+    from sqlalchemy import event
+
+    entities = [(kind, kind + "-id") for kind in ("user", "org", "team", "department", "agent", "root_user", "project")]
+    writes = []
+    engine = ledger.kw["bind"].sync_engine
+
+    def observe(_conn, _cursor, statement, _parameters, _context, _executemany):
+        if statement.startswith("INSERT INTO budget_usage "):
+            writes.append(statement)
+
+    event.listen(engine, "before_cursor_execute", observe)
+    try:
+
+        async def settle(request):
+            async with ledger() as db, db.begin():
+                return await settle_usage(
+                    db,
+                    org_id="tenant",
+                    request_id=request,
+                    user_id="owner",
+                    cost=Decimal("0.123456"),
+                    total_tokens=12,
+                    entities=list(reversed(entities)) + entities + [("team", "")],
+                    timestamp=datetime(2026, 11, 15, tzinfo=UTC),
+                )
+
+        results = await asyncio.gather(*(settle(request) for request in ["a", "b", "a", "b"]))
+        assert results.count(True) == 2
+        # A growing hierarchy must not consume the finalization deadline with
+        # one network round trip per period. Replays perform no counter write.
+        assert len(writes) == 2
+        async with ledger() as db:
+            rows = (await db.scalars(select(BudgetUsage))).all()
+            expected = {
+                (kind, identity, period, start)
+                for kind, identity in entities
+                for period, start in {"daily": date(2026, 11, 15), "weekly": date(2026, 11, 9), "monthly": date(2026, 11, 1)}.items()
+            }
+            expected.add(("project", "project-id", "run", date(1970, 1, 1)))
+            assert {(row.entity_type, row.entity_id, row.period_type, row.period_start) for row in rows} == expected
+            assert all(row.request_count == 2 and row.total_tokens == 24 and row.total_cost_usd == Decimal("0.246912") for row in rows)
+    finally:
+        event.remove(engine, "before_cursor_execute", observe)
+
+
+@pytest.mark.asyncio
 async def test_rollback_allows_redelivery_and_tenants_do_not_alias(ledger):
     with pytest.raises(RuntimeError):
         await debit(ledger, fail=True)

@@ -118,6 +118,25 @@ class HostJournalTests(unittest.TestCase):
         with self.assertRaisesRegex(host.ObservationError, "not_available"):
             collector.parse_console("ordinary console boot output")
 
+    def test_provider_timestamps_inside_console_chunks_preserve_exact_records(self):
+        self.journal.emit("stream_started", {"executor_ready": False})
+        self.journal.emit("heartbeat", {})
+        plain = self.console.getvalue().decode()
+        timestamp = "[2026-01-02T03:04:05.123456]"
+        # Exercise framing before prefixes and in the middle of base64 payloads.
+        for width in (17, 127, 1024):
+            with self.subTest(width=width):
+                chunked = timestamp + timestamp.join(plain[i:i + width] for i in range(0, len(plain), width))
+                self.assertEqual(collector.parse_console(chunked), collector.parse_console(plain))
+
+    def test_unknown_or_invalid_console_interleaving_is_not_repaired(self):
+        self.journal.emit("stream_started", {})
+        plain = self.console.getvalue().decode().strip()
+        split = len(journal.PREFIX) + 15
+        for injected in ("[truncated]", "[2026-99-02T03:04:05.123456]", "[2026-01-02T03:04:"):
+            with self.subTest(injected=injected), self.assertRaises(Exception):
+                collector.parse_console(plain[:split] + injected + plain[split:])
+
     def test_console_and_record_byte_limits_are_preserved(self):
         for text in ("x" * (1024 * 1024 + 1), "\u00e9" * (512 * 1024 + 1)):
             with self.subTest(length=len(text)), self.assertRaisesRegex(host.ObservationError, "console_output_too_large"):

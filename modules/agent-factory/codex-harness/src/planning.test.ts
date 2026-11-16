@@ -55,6 +55,7 @@ for (const provider of ['github', 'gitlab'] as const) {
         if (path.includes('/10/')) return [issue(1)];
         if (path.includes('/1/')) return [issue(2, !blocked)];
         if (path.endsWith('/2')) return issue(2, !blocked);
+        if (path.endsWith('/1')) return issue(1);
         throw new Error(path);
       },
       async write() { throw new Error('unexpected mutation'); },
@@ -139,4 +140,49 @@ test('direct contracts omit narrative ceilings for every planning persona', () =
     assert.equal(schema.properties.artifact.properties.requirements.maxItems, undefined);
     assert.match(planningContract(persona).instruction, /24000/);
   }
+});
+
+
+test('GitLab Free publication preserves dependencies across interrupted links and idempotent retries', async () => {
+  const receipts = new Map(), issues = new Map<number, any>(), links = new Map<number, any[]>();
+  let next = 1, stop = true, dispatched = 0;
+  const host: PlanningTransport = {
+    async read(path) {
+      const id = Number(path.match(/issues\/(\d+)/)?.[1]);
+      if (path.includes('/related_merge_requests?')) return [];
+      if (path.includes('/links?')) return (links.get(id) ?? []).map(link => ({...issues.get(link.iid), ...link}));
+      return issues.get(id);
+    },
+    async write(path, body) {
+      if (path.endsWith('/issues')) {
+        const issue = {id: next + 100, iid: next++, title: body.title, description: body.description, state: 'opened'};
+        issues.set(issue.iid, issue); return issue;
+      }
+      assert.equal(body.link_type, 'relates_to');
+      const id = Number(path.match(/issues\/(\d+)/)?.[1]);
+      if (id !== 10 && stop) throw new Error('link interrupted');
+      links.set(id, [...(links.get(id) ?? []), {iid: body.target_issue_iid, link_type: body.link_type}]);
+      return {id: 1000};
+    },
+    async effect(key, request, execute) {
+      if (!receipts.has(key)) receipts.set(key, {request, result: await execute()});
+      assert.deepEqual(receipts.get(key).request, request); return receipts.get(key).result;
+    },
+    async dispatch() { dispatched++; return {invocation: 'child'}; },
+  };
+  const planner = new PlanningProvider('gitlab', 'owner/repo', 10, host);
+  const story = {title: 'Task', description: 'Task', acceptance_criteria: ['Done'], source_refs: ['instructions']};
+  const artifact = {...base, design: 'Plan', publish_stories: true, stories: [
+    {...story, key: 'second', blocked_by: ['first']}, {...story, key: 'first', blocked_by: []},
+  ]};
+  await assert.rejects(planner.publishStories(artifact), /interrupted/);
+  assert.equal(issues.size, 2);
+  assert.match(issues.get(2).description, /<!-- adp-blocked-by:1 -->/);
+  await assert.rejects(planner.schedule([{issue: 2, persona: 'codex-developer'}]), /link unavailable/);
+  stop = false; await planner.publishStories(artifact); await planner.publishStories(artifact);
+  assert.equal(issues.size, 2);
+  assert.equal((await planner.schedule([{issue: 2, persona: 'codex-developer'}]))[0]!.status, 'blocked_or_ineligible');
+  issues.get(1).state = 'closed';
+  assert.equal((await planner.schedule([{issue: 2, persona: 'codex-developer'}]))[0]!.status, 'dispatched');
+  assert.equal(dispatched, 1);
 });

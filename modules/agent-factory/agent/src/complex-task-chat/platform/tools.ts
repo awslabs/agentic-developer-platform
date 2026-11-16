@@ -14,7 +14,7 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { AgentTool, AgentToolResult } from '../context/types';
-import { AnswerEvidence, EvidenceCoverage, EvidenceSource, evidenceCoverage } from '../gateway/answer-evidence';
+import { AnswerEvidence, EvidenceCoverage, EvidenceSource, ProductAnswer, evidenceCoverage, productAnswerSchema } from '../gateway/answer-evidence';
 import { ChatDataClient, ChatDataError } from '../gateway/chat-data-client';
 
 const instant = z.string().max(64).regex(/^\d{4}-\d{2}-\d{2}T[0-9:.]+(?:Z|[+-]\d{2}:\d{2})$/);
@@ -48,6 +48,13 @@ const callResultSchema = z.object({
 
 /** Client-side input contracts for the first-party tools this build knows (mirrors tools_platform.py). */
 export const PLATFORM_TOOL_INPUTS: Record<string, z.ZodRawShape> = {
+  knowledge___explain: {
+    question: z.string().trim().min(1).max(4096).describe('Question to answer from current Product evidence.'),
+    source_filters: z.array(z.string().min(1).max(128)).max(50).optional(),
+    max_items: z.number().int().min(1).max(50).optional(),
+    max_tokens: z.number().int().min(1).max(16000).optional(),
+    freshness_policy: z.enum(['current', 'include_stale']).optional(),
+  },
   platform___my_flows: {
     limit: z.number().int().min(1).max(20).optional().describe('Flows to return, most recently updated first (default 10).'),
     status: z.enum(['attention_needed', 'awaiting_you', 'running', 'queued', 'complete']).optional().describe('Only flows in this derived status.'),
@@ -112,8 +119,16 @@ export class EvidenceCollector {
   #to?: string;
   #observedAt?: string;
   #hasMore = false;
+  #productAnswer?: ProductAnswer;
+  #productAnswerRequested = false;
 
   get used(): boolean { return this.#coverage.length > 0; }
+
+  beginProductAnswer(): boolean {
+    if (this.#productAnswerRequested) return false;
+    this.#productAnswerRequested = true;
+    return true;
+  }
 
   record(tool: string, result: Record<string, unknown>): void {
     for (const entry of (result.coverage as Array<{ source: string; status: EvidenceCoverage['status']; reason?: string | null }>) ?? []) {
@@ -129,6 +144,14 @@ export class EvidenceCollector {
     if (observed && (!this.#observedAt || observed > this.#observedAt)) this.#observedAt = observed;
     if (result.has_more === true) this.#hasMore = true;
     this.#sources.push(...links(tool, result));
+  }
+
+  recordProductAnswer(answer: ProductAnswer): void {
+    if (this.#productAnswer) throw new ChatDataError('invalid_response');
+    const incomplete = answer.coverage.status === 'partial' || answer.truncation.truncated || answer.mixed_revisions.length > 0;
+    this.#coverage.push({ source: 'knowledge___explain:product_context',
+      status: incomplete ? 'partial' : answer.sections[0].claims.length ? 'available' : 'empty' });
+    this.#productAnswer = answer;
   }
 
   failure(tool: string, status: 'denied' | 'unavailable', reason: string): void {
@@ -148,6 +171,7 @@ export class EvidenceCollector {
     const sources = this.#sources.filter(source => !seen.has(source.url) && seen.add(source.url)).slice(0, 32);
     return {
       status, coverage, sources, has_more: this.#hasMore,
+      ...(this.#productAnswer ? { product_answer: this.#productAnswer } : {}),
       ...(this.#from && this.#to ? { from: this.#from, to: this.#to, timezone: 'UTC' } : {}),
       ...(this.#observedAt ? { observed_at: this.#observedAt } : {}),
     };
@@ -170,6 +194,11 @@ export function platformTools(client: ChatDataClient, listing: ToolListing, evid
       description: offered.description.slice(0, 4000),
       inputSchema,
       handler: async (input): Promise<AgentToolResult> => {
+        if (offered.name === 'knowledge___explain' && !evidence.beginProductAnswer()) {
+          evidence.failure(offered.name, 'unavailable', 'explain_turn_limit');
+          return { isError: true, content: [{ type: 'text', text:
+            'explain_turn_limit: Only one Product explain request is allowed per turn. Use the evidence already returned and report any coverage gap; ask for a follow-up turn for another search.' }] };
+        }
         let raw: unknown;
         try {
           raw = await client.runRequest('tools/call', { tool: offered.name, arguments: input, request_id: randomUUID() });
@@ -178,6 +207,18 @@ export function platformTools(client: ChatDataClient, listing: ToolListing, evid
           const status = error.code === 'denied' ? 'denied' : 'unavailable';
           evidence.failure(offered.name, status, error.detail ?? error.code);
           return { isError: true, content: [{ type: 'text', text: `${offered.name} ${status === 'denied' ? 'was refused' : 'is unavailable'} (${error.detail ?? error.code}). Report this gap to the owner instead of guessing.` }] };
+        }
+        if (offered.name === 'knowledge___explain') {
+          const envelope = callResultSchema.omit({ result: true }).extend({ result: z.unknown() }).safeParse(raw);
+          const encoded = envelope.success ? JSON.stringify(envelope.data.result) : undefined;
+          if (!envelope.success || envelope.data.tool !== offered.name ||
+            encoded === undefined || Buffer.byteLength(encoded) > RESULT_BUDGET) {
+            throw new ChatDataError('invalid_response');
+          }
+          const answer = productAnswerSchema.safeParse(envelope.data.result);
+          if (!answer.success) throw new ChatDataError('invalid_response');
+          evidence.recordProductAnswer(answer.data);
+          return { content: [{ type: 'text', text: JSON.stringify(answer.data) }] };
         }
         const parsed = callResultSchema.safeParse(raw);
         if (!parsed.success || parsed.data.tool !== offered.name) throw new ChatDataError('invalid_response');

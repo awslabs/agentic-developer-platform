@@ -24,6 +24,201 @@ spec.loader.exec_module(k)
 ASSET_ID = "11111111-1111-4111-8111-111111111111"
 
 
+def test_product_diff_impact_is_read_only_and_preserves_advice(client, tmp_path):
+    diff = tmp_path / "change.diff"
+    diff.write_text("diff --git a/app.py b/app.py\n", encoding="utf-8")
+    answer = {
+        "source_binding_id": ASSET_ID,
+        "base_revision": "base",
+        "head_revision": "head",
+        "candidate_tests": [{"file": "test_app.py", "reason": "direct_call", "advisory": True}],
+        "coverage": {"test_coverage": "incomplete"},
+    }
+    client.request.return_value = answer
+    result = run(
+        client,
+        "knowledge",
+        "impact",
+        "--product",
+        ASSET_ID,
+        "--source",
+        ASSET_ID,
+        "--base",
+        "base",
+        "--head",
+        "head",
+        "--diff-file",
+        str(diff),
+        "--json",
+    )
+    assert result == k.common.envelope("ok", "knowledge impact", answer)
+    client.request.assert_called_once_with(
+        "POST",
+        f"/agent-context/products/{ASSET_ID}/impact",
+        {
+            "source_binding_id": ASSET_ID,
+            "base_revision": "base",
+            "head_revision": "head",
+            "diff": diff.read_text(),
+            "max_depth": 3,
+            "max_nodes": 200,
+        },
+    )
+    diff.write_text("x" * 32769)
+    client.request.reset_mock()
+    with pytest.raises(k.common.CliError):
+        run(client, "knowledge", "impact", "--product", ASSET_ID, "--source", ASSET_ID, "--base", "base", "--head", "head", "--diff-file", str(diff))
+    client.request.assert_not_called()
+
+
+def test_product_map_cli_uses_shared_view(client):
+    architecture = {
+        "schema_version": 1,
+        "product_id": ASSET_ID,
+        "groups": [{"id": "repository:source"}],
+        "components": [],
+        "edges": [],
+        "coverage": {"status": "partial", "omissions": ["unavailable_sources"]},
+    }
+    client.request.return_value = architecture
+    result = run(client, "knowledge", "map", "--product", ASSET_ID, "--max-nodes", "10", "--json")
+    assert result == k.common.envelope("ok", "knowledge map", architecture)
+    client.request.assert_called_once_with("GET", f"/agent-context/products/{ASSET_ID}/map?max_nodes=10")
+
+
+def test_product_explain_preserves_citations_revisions_and_coverage(client):
+    answer = {
+        "sections": [
+            {
+                "title": "Evidence",
+                "claims": [
+                    {
+                        "text": "Pinned answer",
+                        "citation_id": "citation-a",
+                        "source_id": "repo-a",
+                        "kind": "repository",
+                        "native_revision": "rev-a",
+                        "analyzed_revision": "rev-b",
+                        "evidence": [{"ref": "app.py:7"}],
+                    }
+                ],
+            }
+        ],
+        "coverage": {"status": "partial", "missing_sources": ["guide"]},
+        "mixed_revisions": [{"source_id": "repo-a", "revisions": ["rev-a", "rev-b"]}],
+        "corrections": [{"source_id": "repo-a", "entries": ["Corrected"]}],
+        "truncation": {"truncated": False},
+    }
+    client.request.return_value = answer
+    result = run(
+        client,
+        "knowledge",
+        "explain",
+        "What changed?",
+        "--product",
+        ASSET_ID,
+        "--source-filter",
+        "repo-a",
+        "--max-items",
+        "2",
+        "--max-tokens",
+        "8000",
+        "--freshness",
+        "include_stale",
+        "--json",
+    )
+    assert result == k.common.envelope("ok", "knowledge explain", answer)
+    client.request.assert_called_once_with(
+        "POST",
+        f"/agent-context/products/{ASSET_ID}/explain",
+        {
+            "question": "What changed?",
+            "source_filters": ["repo-a"],
+            "max_items": 2,
+            "max_tokens": 8000,
+            "freshness_policy": "include_stale",
+        },
+    )
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        [" ", "--product", ASSET_ID],
+        ["A" * 4097, "--product", ASSET_ID],
+        ["question", "--product", ASSET_ID, "--max-items", "51"],
+        ["question", "--product", ASSET_ID, "--max-tokens", "16001"],
+        ["question", "--product", ASSET_ID, "--source-filter", "A" * 129],
+        ["question", "--product", "not-a-product"],
+    ],
+)
+def test_product_explain_rejects_invalid_input_before_transport(client, options):
+    with pytest.raises(k.common.CliError) as refusal:
+        run(client, "knowledge", "explain", *options)
+    assert refusal.value.exit_code == 1
+    client.request.assert_not_called()
+
+
+def test_product_explain_exits_nonzero_on_denial_and_invalid_response(client, monkeypatch, capsys):
+    monkeypatch.setattr(k.common, "Api", lambda: client)
+    client.request.side_effect = k.common.CliError("Product not found", "access_denied", 3)
+    assert k.main(["knowledge", "explain", "question", "--product", ASSET_ID, "--json"]) == 3
+    assert json.loads(capsys.readouterr().out)["error"]["code"] == "access_denied"
+    client.request.side_effect = None
+    client.request.return_value = {"sections": [{"claims": [{"text": "uncited"}]}], "coverage": {}}
+    assert k.main(["knowledge", "explain", "question", "--product", ASSET_ID, "--json"]) != 0
+    assert json.loads(capsys.readouterr().out)["error"]["code"] == "invalid_response"
+
+
+def test_product_guides_list_and_read_share_source_revision(client):
+    guide_id = "11111111-1111-4111-8111-111111111112"
+    guide = {
+        "guide_id": guide_id,
+        "source_id": ASSET_ID,
+        "analyzed_revision": "revision-a",
+        "producer_version": "markdown-v1",
+        "coverage": {"status": "partial"},
+        "sections": [
+            {
+                "guide_id": guide_id,
+                "title": "Usage",
+                "body": "See \x1b[31msource",
+                "order": 1,
+                "source_revision": "revision-a",
+                "source_paths": ["app.py"],
+                "citations": [{"version_id": "v1", "sha256": "a" * 64, "start": 0, "end": 12}],
+            }
+        ],
+    }
+    client.request.side_effect = [{"guides": [guide]}, guide]
+    listing = run(
+        client, "knowledge", "guides", "list", "--product", ASSET_ID, "--source", ASSET_ID, "--role", "developer", "--objective", "understand"
+    )
+    detail = run(client, "knowledge", "guides", "read", "--product", ASSET_ID, guide_id)
+    assert listing["detail"]["guides"] == [detail["detail"]]
+    assert detail["detail"]["sections"][0]["body"] == "See [31msource"
+    assert detail["detail"]["sections"][0]["citations"][0]["path"] == "app.py"
+    assert client.request.call_args_list[0].args == (
+        "GET",
+        f"/agent-context/products/{ASSET_ID}/guides?source={ASSET_ID}&role=developer&objective=understand",
+    )
+    assert client.request.call_args_list[1].args == ("GET", f"/agent-context/products/{ASSET_ID}/guides/{guide_id}")
+
+
+def test_product_guides_refuse_malformed_detail(client):
+    client.request.return_value = {"guides": [{"guide_id": ASSET_ID}]}
+    with pytest.raises(k.common.CliError):
+        run(client, "knowledge", "guides", "list", "--product", ASSET_ID)
+    with pytest.raises(k.common.CliError):
+        run(client, "knowledge", "guides", "read", "--product", ASSET_ID, "not-a-uuid")
+
+
+def test_product_guides_list_reports_partial_coverage_without_sections(client):
+    client.request.return_value = {"guides": [], "coverage": {"status": "partial", "unavailable_stages": ["documentation"]}}
+    result = run(client, "knowledge", "guides", "list", "--product", ASSET_ID)
+    assert result["detail"] == {"guides": [], "coverage": {"status": "partial", "unavailable_stages": ["documentation"]}}
+
+
 def asset_payload(**changes):
     return {
         "id": ASSET_ID,
@@ -115,6 +310,70 @@ def test_unknown_bulk_response_is_not_retried(client, tmp_path):
 def test_credential_sources_refused(url):
     with pytest.raises(k.common.CliError):
         k.source_item({"asset_type": "url", "source_ref": url})
+
+
+@pytest.mark.parametrize("structure_available", [True, False])
+def test_configuration_show_and_set_use_same_revisioned_api(client, tmp_path, structure_available):
+    product = ASSET_ID
+    document = {
+        "schema_version": 1,
+        "sources": [{"kind": "asset", "id": ASSET_ID}],
+        "capabilities": {"search": True, "structure": False, "documentation": True, "impact": True},
+        "engines": {"search": "search-v1", "structure": "scip-v1", "documentation": "markdown-v1"},
+        "refresh": {"enabled": False, "interval_minutes": 1440},
+        "limits": {"compute_seconds": 300, "model_tokens": 8192, "concurrency": 1},
+    }
+    effective = {**document, "capabilities": {**document["capabilities"], "structure": structure_available, "impact": structure_available}}
+    reasons = {"structure": "required_by_impact"} if structure_available else {"structure": "engine_unavailable", "impact": "requires_structure"}
+    response = {
+        "product_id": product,
+        "revision": 2,
+        "requested": document,
+        "effective": effective,
+        "reasons": reasons,
+        "availability": {"search": True, "structure": structure_available, "documentation": True, "impact": structure_available},
+        "source_availability": [{"kind": "asset", "id": ASSET_ID, "state": "available"}],
+        "coverage": "complete",
+    }
+    client.request.return_value = response
+    shown = run(client, "knowledge", "configuration", "show", "--product", product, "--json")
+    assert shown["detail"]["requested"] == document
+    assert shown["detail"]["effective"] == effective
+    assert shown["detail"]["reasons"] == reasons
+    path = tmp_path / "configuration.json"
+    update = {**document, "expected_revision": 1}
+    path.write_text(json.dumps(update))
+    preview = run(client, "knowledge", "configuration", "set", "--product", product, "--file", str(path))
+    assert preview["status"] == "preview"
+    assert client.request.call_count == 1
+    result = run(client, "knowledge", "configuration", "set", "--product", product, "--file", str(path), "--yes", "--json")
+    assert result["detail"]["revision"] == 2
+    assert result["detail"] == shown["detail"]
+    client.request.assert_called_with("PUT", f"/agent-context/products/{product}/configuration", update)
+    k.common.ensure_can_mutate.assert_called_once_with("knowledge.configuration.write")
+    client.request.side_effect = k.common.CliError("Revision changed", "conflict", 3)
+    with pytest.raises(k.common.CliError):
+        run(client, "knowledge", "configuration", "set", "--product", product, "--file", str(path), "--yes")
+
+
+def test_configuration_rejects_unexpected_response_or_request(client, tmp_path):
+    path = tmp_path / "configuration.json"
+    path.write_text(json.dumps({"expected_revision": 0, "password": "no"}))
+    with pytest.raises(k.common.CliError, match="complete configuration"):
+        run(client, "knowledge", "configuration", "set", "--product", ASSET_ID, "--file", str(path), "--yes")
+    client.request.assert_not_called()
+    client.request.return_value = {
+        "product_id": ASSET_ID,
+        "revision": 1,
+        "requested": {"password": "not-output"},
+        "effective": {},
+        "availability": {},
+        "reasons": {},
+        "source_availability": [],
+        "coverage": "complete",
+    }
+    with pytest.raises(k.common.CliError, match="Malformed knowledge response"):
+        run(client, "knowledge", "configuration", "show", "--product", ASSET_ID)
 
 
 def test_status_requires_real_successful_stages():

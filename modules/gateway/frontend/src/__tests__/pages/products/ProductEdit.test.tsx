@@ -3,15 +3,17 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import ProductOverview from '@/pages/products/ProductOverview';
-import { getProductPeople, getProduct, updateProduct, type ProductProfile } from '@/services/products';
+import { getSharedProductProfile, getProductPeople, getProduct, listProductScopes, listProductSources, listSourceBindings, updateProduct, type ProductProfile } from '@/services/products';
 
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 'actor-a', orgId: 'tenant-a' } }) }));
 vi.mock('@/pages/products/ProductGitlabHome', () => ({ default: () => null }));
+vi.mock('@/pages/products/ProductAwsAccess', () => ({ default: () => null }));
+vi.mock('@/pages/products/JiraContextSources', () => ({ default: () => null }));
 
 vi.mock('@/services/products', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/services/products')>(),
-  getProductPeople: vi.fn(),
-  getProduct: vi.fn(), updateProduct: vi.fn(),
+  getSharedProductProfile: vi.fn(), getProductPeople: vi.fn(),
+  getProduct: vi.fn(), listProductScopes: vi.fn(), updateProduct: vi.fn(), listProductSources: vi.fn(), listSourceBindings: vi.fn(),
 }));
 
 const first: ProductProfile = { product_id: 'one', project_id: 'two', revision: 1, product: {
@@ -21,11 +23,11 @@ const latest: ProductProfile = { ...first, revision: 2, product: { ...first.prod
 
 async function renderOverview() {
   const view = render(<MemoryRouter initialEntries={['/products/one/projects/two']}><Routes>
-    <Route path="/products/:productId/projects/:projectId" element={<ProductOverview />} />
+    <Route path="/products/:productId/projects/:projectId/*" element={<ProductOverview />} />
     <Route path="/products/:productId/projects/:projectId/services" element={<ProductOverview />} />
     <Route path="/products/:productId/projects/:projectId/services/security" element={<ProductOverview />} />
   </Routes></MemoryRouter>);
-  await userEvent.click(await screen.findByRole('button', { name: 'Profile setup' }));
+  await userEvent.click(await screen.findByRole('button', { name: 'Edit information' }));
   return view;
 }
 
@@ -37,7 +39,11 @@ async function refresh() {
 describe('revision-aware information editing', () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    vi.mocked(listProductScopes).mockResolvedValue(['two']);
+    vi.mocked(listProductSources).mockResolvedValue({ items: [], next_cursor: null });
+    vi.mocked(listSourceBindings).mockResolvedValue({ items: [] });
     vi.mocked(getProductPeople).mockResolvedValue({ product_id: 'product-1', revision: 1, owner: { id: 'actor-a', name: 'Owner', github_username: null }, team: null, members: [], next_offset: null, is_owner: true, permissions: { manage_team: false, manage_people: false, enroll_github: false } });
+    vi.mocked(getSharedProductProfile).mockResolvedValue({ product_id: 'one', revision: 1, base_project_id: 'two', can_edit: true, resources: [], environments: [], not_applicable: [], knowledge_count: 0, completion: { completed: 1, applicable: 5, percentage: 20, sections: [] } });
     sessionStorage.clear();
     vi.mocked(getProduct).mockResolvedValueOnce(first).mockResolvedValue(latest);
   });
@@ -55,10 +61,10 @@ describe('revision-aware information editing', () => {
     expect(within(section).getByText('Service profile sharing: unavailable')).toBeInTheDocument();
     expect(within(section).getByText(availability.context.message)).toBeInTheDocument();
     expect(within(section).getByText(availability.l5.message)).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Services' }));
-    expect(await screen.findByRole('navigation', { name: 'Choose a Product service' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Agents' }));
+    expect(await screen.findByRole('region', { name: 'Product agents' })).toBeInTheDocument();
     expect(within(section).getByText(availability.l5.message)).not.toBeVisible();
-    await userEvent.click(screen.getByRole('button', { name: 'Profile setup' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Profile' }));
     expect(screen.getByRole('button', { name: 'Save changes' })).toBeInTheDocument();
   });
 
@@ -133,6 +139,32 @@ describe('revision-aware information editing', () => {
     expect(updateProduct).toHaveBeenCalledWith('one', 'two', 3, {
       name: 'Planner', purpose: 'My edit', intended_users: ['Maintainers'],
     }, expect.stringMatching(/^[a-f0-9]{32}$/));
+  });
+
+  it('renders the fetched delivery home and caveat once, then reflects a newer profile', async () => {
+    const planning = { provider: 'github' as const, repository: 'example/planning', repository_id: 101 };
+    const roadmap = { provider: 'github' as const, repository: 'example/roadmap', repository_id: 102 };
+    vi.mocked(getProduct).mockReset()
+      .mockResolvedValueOnce({ ...first, delivery_home_repository: planning, delivery_home_implied: false })
+      .mockResolvedValue({ ...latest, delivery_home_repository: roadmap, delivery_home_implied: false });
+    vi.mocked(listProductSources).mockResolvedValue({ items: [], next_cursor: null });
+    vi.mocked(listSourceBindings).mockResolvedValue({ items: [
+      { id: 'binding-one', project_id: 'two', status: 'healthy', selection: { kind: 'repository', provider: 'github', namespace: '27', native_id: '101' } },
+      { id: 'binding-two', project_id: 'two', status: 'healthy', selection: { kind: 'repository', provider: 'github', namespace: '27', native_id: '102' } },
+    ] });
+
+    await renderOverview();
+    await userEvent.click(screen.getByRole('button', { name: 'Manage connections' }));
+    await screen.findByText('repository: 102 · healthy');
+    const home = screen.getByLabelText('Delivery home');
+    expect(screen.getAllByLabelText('Delivery home')).toHaveLength(1);
+    expect(within(home).getByText('Delivery home repository:').parentElement).toHaveTextContent('example/planning');
+    expect(within(home).getByText('Changing the home moves future epics, not existing ones.')).toBeInTheDocument();
+
+    await refresh();
+    await waitFor(() => expect(home).toHaveTextContent('example/roadmap'));
+    expect(home).not.toHaveTextContent('example/planning');
+    expect(screen.getAllByLabelText('Delivery home')).toHaveLength(1);
   });
 
 });

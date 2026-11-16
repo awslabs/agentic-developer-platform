@@ -3,12 +3,12 @@ import { Link } from 'react-router-dom';
 import { addGitHubOrgMember, addTeamMember, getOrgTeams, getOrgUsers } from '@/services/admin';
 import { getProductPeople, productReceipt, updateProductPeople, type ProductPeople as People, type ProductPerson } from '@/services/products';
 
-type Props = { productId: string; projectId: string; orgId: string; userId: string; revision: number; onSaved: () => void; onPeople: (people: People | null) => void };
+type Props = { productId: string; projectId: string; orgId: string; userId: string; revision: number; onSaved: () => void; onPeople: (people: People | null) => void; embedded?: boolean };
 type PersonOption = Awaited<ReturnType<typeof getOrgUsers>>['items'][number];
 type Pending = { revision: number; receipt: string; patch: { team_id?: string | null; owner_user_id?: string } };
 const label = (person: ProductPerson) => person.github_username ? `${person.name} (@${person.github_username})` : person.name;
 
-export default function ProductPeople({ productId, projectId, orgId, userId, revision, onSaved, onPeople }: Props) {
+export default function ProductPeople({ productId, projectId, orgId, userId, revision, onSaved, onPeople, embedded = false }: Props) {
   const storageKey = `product-people:${orgId}:${userId}:${productId}:${projectId}`;
   const [people, setPeople] = useState<People | null>(null);
   const [editing, setEditing] = useState(false);
@@ -116,8 +116,8 @@ export default function ProductPeople({ productId, projectId, orgId, userId, rev
   }
 
   const canManage = people?.permissions.manage_team || people?.permissions.manage_people;
-  return <section aria-label="People and access" className="blueprint-card product-card space-y-4">
-    <div className="flex flex-wrap items-center justify-between gap-3"><h2>People &amp; access</h2>
+  return <section aria-label="People and access" className={embedded ? 'product-profile-people space-y-4' : 'blueprint-card product-card space-y-4'}>
+    <div className="flex flex-wrap items-center justify-between gap-3">{embedded ? <h3>People &amp; access</h3> : <h2>People &amp; access</h2>}
       {canManage && <button type="button" className="product-text-button" disabled={busy || !!pending} onClick={() => {
         setTeamId(people?.team?.id ?? ''); setOwnerId(people?.owner.id ?? ''); setError(''); setEditing(!editing);
       }}>{editing ? 'Close people editor' : 'Manage people'}</button>}

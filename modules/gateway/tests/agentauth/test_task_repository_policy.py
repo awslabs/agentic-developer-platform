@@ -1,10 +1,22 @@
 from copy import deepcopy
+from decimal import Decimal
 
 import pytest
 
 from src.agentauth.task_repository_policy import freeze_repository, require_current_repository
 
 BINDING = {"provider": "github", "connection_id": "installation:123", "repository_id": "456", "repository": "org/repo", "base_branch": "main"}
+
+
+@pytest.mark.parametrize("field", ["timeout_seconds", "memory_mb", "cpus", "max_output_bytes"])
+@pytest.mark.parametrize(
+    "value",
+    [True, "1", 1.0, Decimal("1.5"), Decimal("NaN"), Decimal("sNaN"), Decimal("Infinity"), Decimal("-Infinity"), Decimal("0"), Decimal("100000")],
+)
+def test_stored_validation_limits_preserve_strict_integer_type_and_bounds(field, value):
+    check = {"name": "unit", "image": "sha256:" + "a" * 64, "argv": ["true"], field: value}
+    with pytest.raises(ValueError):
+        freeze_repository({"repository_binding": "application"}, {"repositories": {"application": {**BINDING, "validation_checks": [check]}}})
 
 
 def test_selection_is_explicit_and_snapshot_is_independent_of_policy():
@@ -119,3 +131,60 @@ def test_mutable_or_credential_bearing_check_images_are_refused(image):
                 "repositories": {"application": {**BINDING, "validation_checks": [check]}},
             },
         )
+
+
+def remediation_binding():
+    import hashlib
+
+    criteria = ["Existing compatibility regressions pass.", "Vulnerability regression checks pass."]
+    return {
+        **BINDING,
+        "validation_checks": [{"name": "regression", "image": "sha256:" + "a" * 64, "argv": ["/opt/adp-checks/regression"]}],
+        "acceptance_checks": {hashlib.sha256(f"{index}\0{text}".encode()).hexdigest(): "regression" for index, text in enumerate(criteria)},
+        "remediation_defaults": {"acceptance_criteria": criteria, "review_constraints": ["Keep the existing protocol."]},
+    }
+
+
+def test_remediation_defaults_preserve_exact_existing_acceptance_mapping():
+    from src.agentauth.task_completion_service import required_acceptance
+
+    binding = remediation_binding()
+    frozen = freeze_repository({"repository_binding": "app"}, {"repositories": {"app": binding}})["binding"]
+    assert frozen["remediation_defaults"] == binding["remediation_defaults"]
+    assert required_acceptance(frozen, frozen["remediation_defaults"]["acceptance_criteria"]) == binding["acceptance_checks"]
+    assert "remediation_defaults" not in freeze_repository({"repository_binding": "app"}, {"repositories": {"app": BINDING}})["binding"]
+
+
+@pytest.mark.parametrize("change", ["criterion", "order", "mapping", "entrypoint", "blank", "extra", "oversized"])
+def test_remediation_defaults_cannot_invent_or_weaken_approved_checks(change):
+    binding = remediation_binding()
+    defaults = binding["remediation_defaults"]
+    if change == "criterion":
+        defaults["acceptance_criteria"][0] = "A different claim."
+    elif change == "order":
+        defaults["acceptance_criteria"].reverse()
+    elif change == "mapping":
+        binding["acceptance_checks"] = {}
+    elif change == "entrypoint":
+        binding["validation_checks"][0]["argv"] = ["python", "repo_check.py"]
+    elif change == "blank":
+        defaults["review_constraints"] = ["   "]
+    elif change == "extra":
+        defaults["approval"] = True
+    elif change == "oversized":
+        defaults["review_constraints"] = ["x" * 2001]
+    with pytest.raises(ValueError):
+        freeze_repository({"repository_binding": "app"}, {"repositories": {"app": binding}})
+
+
+def test_remediation_merge_is_explicit_standing_authority_and_preserves_old_grant_digests():
+    old = freeze_repository({"repository_binding": "app"}, {"repositories": {"app": BINDING}})
+    assert "remediation_auto_merge" not in old["binding"]
+    assert freeze_repository({"repository_binding": "app"}, {"repositories": {"app": {**BINDING, "remediation_auto_merge": False}}}) == old
+    policy = {"repositories": {"app": {**BINDING, "remediation_auto_merge": True}}}
+    enrolled = freeze_repository({"repository_binding": "app"}, policy)
+    assert enrolled["binding"]["remediation_auto_merge"] is True
+    with pytest.raises(ValueError):
+        require_current_repository(old, policy)
+    with pytest.raises(ValueError):
+        freeze_repository({"repository_binding": "app"}, {"repositories": {"app": {**BINDING, "remediation_auto_merge": "true"}}})

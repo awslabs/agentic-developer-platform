@@ -95,6 +95,26 @@ class KubernetesDiscoveryAuthenticationTests(unittest.TestCase):
                 self.assertEqual(len({header for _, header in observed}), 1)
                 self.assertGreaterEqual(runner.verify.call_count, len(observed))
                 runner.checked.assert_not_called()
+                runner.verify.reset_mock()
+                with patch.object(RESTClientObject, "GET", get):
+                    cached = dynamic.resources.get(api_version="v1", kind="Namespace")
+                    self.assertIs(cached, namespace)
+                    runner.verify.assert_not_called()
+                    requests_before_revocation = len(observed)
+                    runner.verify.side_effect = RuntimeError("authority revoked")
+                    with self.assertRaisesRegex(RuntimeError, "authority revoked"):
+                        cached.get(name="synthetic")
+                    self.assertEqual(len(observed), requests_before_revocation)
+                    with patch.object(RESTClientObject, "POST") as post:
+                        with self.assertRaisesRegex(RuntimeError, "authority revoked"):
+                            cached.create(
+                                body={
+                                    "apiVersion": "v1",
+                                    "kind": "Namespace",
+                                    "metadata": {"name": "synthetic"},
+                                }
+                            )
+                        post.assert_not_called()
                 runner.verify.side_effect = RuntimeError("authority revoked")
                 with self.assertRaisesRegex(RuntimeError, "authority revoked"):
                     dynamic.client.configuration.get_api_key_with_prefix(
@@ -210,6 +230,60 @@ class KubernetesPermissionReviewTests(unittest.TestCase):
                 self.assertEqual(observed[0][0], observed[1][0])
                 self.assertGreater(observed[1][1], observed[0][1])
                 self.assertIsNone(dynamic._dynamic)
+                runner.checked.assert_not_called()
+            finally:
+                dynamic.client.close()
+
+    def test_subject_review_preserves_exact_subject_scope_and_checks_current_authority(
+        self,
+    ):
+        body = {
+            "apiVersion": "authorization.k8s.io/v1",
+            "kind": "SubjectAccessReview",
+            "spec": {
+                "user": "system:serviceaccount:synthetic:controller",
+                "groups": ["system:serviceaccounts:synthetic"],
+                "resourceAttributes": {
+                    "verb": "get",
+                    "resource": "namespaces",
+                    "name": "synthetic",
+                },
+            },
+        }
+        with TemporaryDirectory() as directory:
+            runner = process(directory)
+            dynamic = kubernetes_client(runner, OUTPUTS, name="workspace")
+
+            def post(rest, url, headers=None, **kwargs):
+                self.assertEqual(
+                    url,
+                    OUTPUTS["cluster_endpoint"]
+                    + "/apis/authorization.k8s.io/v1/subjectaccessreviews",
+                )
+                self.assertEqual(kwargs["body"], body)
+                self.assertTrue(
+                    headers["authorization"].startswith("Bearer k8s-aws-v1.")
+                )
+                self.assertEqual(kwargs["_request_timeout"], (5, 30))
+                return HTTPResponse(
+                    body=b'{"status":{"allowed":true}}',
+                    status=201,
+                    headers={"content-type": "application/json"},
+                )
+
+            try:
+                with (
+                    patch.object(
+                        RESTClientObject, "GET", side_effect=AssertionError("discovery")
+                    ),
+                    patch.object(RESTClientObject, "POST", post),
+                ):
+                    result = dynamic.subject_access_review(body, target=self.target())
+                    self.assertTrue(result["status"]["allowed"])
+                    self.assertGreaterEqual(runner.verify.call_count, 2)
+                    runner.verify.side_effect = RuntimeError("revoked")
+                    with self.assertRaisesRegex(RuntimeError, "revoked"):
+                        dynamic.subject_access_review(body, target=self.target())
                 runner.checked.assert_not_called()
             finally:
                 dynamic.client.close()

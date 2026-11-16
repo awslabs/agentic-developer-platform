@@ -42,6 +42,23 @@ from tests.internal.test_tools_jira import dispatch
 
 HUMAN = "00000000-0000-4000-8000-000000000001"
 BODY = {"schema_version": "1.0", "tool": "websearch___search", "arguments": {"query": "example"}}
+
+
+@pytest.mark.parametrize("ceiling,allowed", [("0.009", False), ("0.01", True), ("0.20", True)])
+def test_web_answer_requires_and_reserves_its_provider_cost(decision_api, monkeypatch, ceiling, allowed):
+    client, _, _, policy, budget, _ = decision_api
+    policy["allowed_tools"].append("websearch.answer")
+    policy["consented_tools"].append("websearch.answer")
+    policy["tool_max_cost_usd"]["websearch.answer"] = ceiling
+    monkeypatch.setattr(routes, "gateway_catalogue", lambda: {"tools": [{"name": "websearch.answer"}]})
+    reply = client.post("/internal/v1/tools/authorize", json={**BODY, "tool": "websearch___answer"}, headers=HEADERS)
+    assert reply.status_code == (200 if allowed else 403)
+    if allowed:
+        assert client.app.state.tool_activity_recorder.call_args.kwargs["estimated_cost_usd"] == Decimal("0.01")
+    else:
+        budget.assert_not_awaited()
+
+
 HEADERS = {"x-adp-run-credential": "credential-one", "x-adp-workload-token": "pod-one"}
 
 
@@ -114,7 +131,9 @@ def decision_api(monkeypatch):
     app.dependency_overrides[routes.require_agent_transport] = verified_transport
     app.dependency_overrides[routes.get_agent_runtime] = lambda: runtime
     app.dependency_overrides[get_db] = lambda: db
-    return TestClient(app), runtime, read, policy, budget, db
+    # Keep pooled async resources on one loop across this test's requests.
+    with TestClient(app) as client:
+        yield client, runtime, read, policy, budget, db
 
 
 def owned_connector(provider="slack", scopes=None, **changes):
@@ -754,6 +773,7 @@ def test_verified_run_receives_only_server_resolved_principal(decision_api):
     policy_read.assert_called_once_with(tenant_id="tenant-one", owner_id=HUMAN)
     assert budget.await_count == 1 and db.scalar.await_count == 1
     client.app.state.tool_activity_recorder.assert_called_once_with(
+        origin="adp_agent",
         receipt_id=reply.json()["receipt_id"],
         user_id=HUMAN,
         tenant_id="tenant-one",
@@ -1646,7 +1666,8 @@ def test_credential_schema_replaces_stale_catalogue_only_when_granted_and_consen
 
 
 @pytest.mark.parametrize("operation", ["assume_role", "materialize"])
-def test_credential_private_operations_not_discovered_until_private_channel_exists(decision_api, monkeypatch, operation):
+@pytest.mark.parametrize("native_enabled", [False, True])
+def test_credential_private_operations_never_execute_through_generic_authorization(decision_api, monkeypatch, operation, native_enabled):
     client, _, _, policy, budget, _ = decision_api
     bearer_identity(monkeypatch)
     permission = f"credentials.{operation}"
@@ -1654,6 +1675,16 @@ def test_credential_private_operations_not_discovered_until_private_channel_exis
     policy["consented_tools"].append(permission)
     policy["tool_max_cost_usd"][permission] = "0.01"
     fresh = {"name": permission, "connector": "credentials", "description": "Private delivery", "inputSchema": {"type": "object"}}
+    if native_enabled:
+        from src.auth.native_credential_authority import NativeConfig
+        from src.internal import tools_catalogue
+
+        monkeypatch.setenv("ADP_NATIVE_CREDENTIALS_ENABLED", "true")
+        monkeypatch.delenv("ADP_TOOLS_GATEWAY_ROLE_ARN", raising=False)
+        monkeypatch.setattr(NativeConfig, "configured", lambda: object())
+        catalogue = tools_catalogue.tool_catalogue()
+        fresh = next(tool for tool in catalogue["tools"] if tool["name"] == permission)
+        assert fresh["native_private_delivery"] is True
     monkeypatch.setattr(routes, "gateway_catalogue", lambda: {"tools": [fresh], "connectors": []})
     headers = {"x-adp-user-authorization": "Bearer signed-login"}
     listed = client.post("/internal/v1/tools/authorize", json={"schema_version": "1.0", "action": "list"}, headers=headers)

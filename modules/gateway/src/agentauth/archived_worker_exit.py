@@ -37,11 +37,18 @@ class ArchivedWorkerExit:
 
 
 class ArchivedWorkerExitReader:
-    def __init__(self, *, client, log_group: str, namespace: str, service_account: str, image_digests: frozenset[str]):
+    def __init__(self, *, client, log_group: str, namespace: str, service_account: str, image_digests: frozenset[str], container_name="agent-worker"):
         if not re.fullmatch(r"/aws/eks/[A-Za-z0-9][A-Za-z0-9_-]{0,99}/cluster", log_group) or not image_digests:
             raise ExitRecoveryUnavailableError("worker audit source unavailable")
         self.client, self.log_group = client, log_group
         self.namespace, self.service_account, self.image_digests = namespace, service_account, image_digests
+        self.container_name = container_name
+
+    def _image_allowed(self, image):
+        return image in self.image_digests
+
+    def _pod_allowed(self, pod):
+        return True
 
     def observe(self, *, audit_id: str, audit_at: str, name: str, uid: str, arrived_at: str) -> ArchivedWorkerExit:
         if not re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", audit_id):
@@ -81,8 +88,8 @@ class ArchivedWorkerExitReader:
             audit, event, message = next(iter(found.values()))
             pod = audit["responseObject"]
             metadata, spec, status = pod["metadata"], pod["spec"], pod["status"]
-            workers = [entry for entry in status["containerStatuses"] if entry.get("name") == "agent-worker"]
-            containers = [entry for entry in spec["containers"] if entry.get("name") == "agent-worker"]
+            workers = [entry for entry in status["containerStatuses"] if entry.get("name") == self.container_name]
+            containers = [entry for entry in spec["containers"] if entry.get("name") == self.container_name]
             if len(workers) != 1 or len(containers) != 1:
                 raise ValueError()
             worker = workers[0]
@@ -109,8 +116,9 @@ class ArchivedWorkerExitReader:
                 and spec.get("restartPolicy") == "Never"
                 and status.get("phase") in {"Succeeded", "Failed"}
                 and type(terminal.get("exitCode")) is int
-                and image in self.image_digests
+                and self._image_allowed(image)
                 and containers[0].get("image", "").endswith("@" + image)
+                and self._pod_allowed(pod)
                 and arrived <= started <= finished <= observed
                 and abs((observed - hint).total_seconds()) <= 60
                 and isinstance(event.get("eventId"), str)

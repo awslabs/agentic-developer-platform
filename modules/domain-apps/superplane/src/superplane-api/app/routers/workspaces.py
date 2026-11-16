@@ -563,7 +563,7 @@ async def get_workspace(
 
         try:
             response.provisioning_progress = ProvisioningProgress.model_validate(
-                await read_progress(composition, workspace)
+                await read_progress(composition, workspace, cluster=cluster)
             )
         except Exception:
             logger.exception("Workspace provisioning progress unavailable for %s", workspace.id)

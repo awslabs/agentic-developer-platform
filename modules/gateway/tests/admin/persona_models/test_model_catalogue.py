@@ -138,7 +138,13 @@ class TestModelCatalogueRead:
             account_id="111111111111",
             region="us-east-1",
         )
-        assert {model.canonical_model_id for model in models} == {"openai.gpt-6-astra", "openai.gpt-6-sol", "openai.gpt-6-luna"}
+        assert {model.canonical_model_id for model in models} == {
+            "openai.gpt-6-astra",
+            "openai.gpt-6-sol",
+            "openai.gpt-6-luna",
+            "openai.gpt-6.1-sol",
+            "openai.gpt-6.1-terra",
+        }
         assert all(model.compatibility_class == "codex-sdk" for model in models)
         assert all(not model.selectable for model in models)
 
@@ -195,3 +201,56 @@ async def test_opus55_basic_selection_and_claude_catalogue(session):
     rows = await build_model_catalogue(session, persona_key="developer", require_evidence=False)
     assert result.canonical_model_id in {row.canonical_model_id for row in rows}
     assert all(row.compatibility_class == "claude-agent-sdk" for row in rows)
+
+
+@pytest.mark.asyncio
+async def test_haiku55_basic_selection_and_claude_catalogue(session):
+    """haiku55 resolves and joins the Claude catalogue as a Claude-5 generation Haiku."""
+    from src.admin.persona_models.catalogue_schemas import SelectionResult
+    from src.admin.persona_models.catalogue_service import validate_selection
+
+    result = await validate_selection(
+        session,
+        org_id="org-5911",
+        principal_kind="human",
+        canonical_principal_id="user-5911",
+        persona_key="developer",
+        model="haiku55",
+        require_evidence=False,
+    )
+    assert isinstance(result, SelectionResult)
+    assert result.canonical_model_id == "global.anthropic.claude-haiku-5-5"
+    rows = await build_model_catalogue(session, persona_key="developer", require_evidence=False)
+    row = next(r for r in rows if r.canonical_model_id == result.canonical_model_id)
+    assert row.model_family == "Haiku"
+    assert row.canonical_version == "5.5"
+    assert "haiku55" in row.aliases
+
+
+@pytest.mark.asyncio
+async def test_sonnet55_basic_selection_and_claude_catalogue(session):
+    """sonnet55 resolves, is selectable under basic mapping and joins the Claude catalogue.
+
+    Registration asserts catalogue membership only: require_evidence stays False
+    because no harness-shaped invocation receipt exists for this model (#5911).
+    """
+    from src.admin.persona_models.catalogue_schemas import SelectionResult
+    from src.admin.persona_models.catalogue_service import validate_selection
+
+    result = await validate_selection(
+        session,
+        org_id="org-5911",
+        principal_kind="human",
+        canonical_principal_id="user-5911",
+        persona_key="developer",
+        model="sonnet55",
+        require_evidence=False,
+    )
+    assert isinstance(result, SelectionResult)
+    assert result.canonical_model_id == "global.anthropic.claude-sonnet-5-5"
+    rows = await build_model_catalogue(session, persona_key="developer", require_evidence=False)
+    catalogue_row = next(row for row in rows if row.canonical_model_id == result.canonical_model_id)
+    assert catalogue_row.model_family == "Sonnet"
+    assert catalogue_row.canonical_version == "5.5"
+    assert catalogue_row.compatibility_class == "claude-agent-sdk"
+    assert "sonnet55" in catalogue_row.aliases

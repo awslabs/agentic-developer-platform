@@ -257,8 +257,15 @@ class Composition:
         self.dispatcher = None
 
     def start_dispatcher(self) -> None:
+        from app.adapters.operation_dispatch import OperationDispatcher
         from app.operation_activation import dispatch_enabled
 
+        if (
+            isinstance(self.dispatcher, OperationDispatcher)
+            and self._connections is not None
+            and self._connections.opened
+        ):
+            self.dispatcher.start_settlement_delivery()
         if (
             self.dispatch_enabled
             and dispatch_enabled()

@@ -1,0 +1,10 @@
+{
+  "Sid": "TaskValidationInventoryRead",
+  "Effect": "Allow",
+  "Action": ["dynamodb:GetItem", "dynamodb:Query", "dynamodb:ConditionCheckItem"],
+  "Resource": "${validation_table_arn}",
+  "Condition": {
+    "ForAllValues:StringLike": {"dynamodb:LeadingKeys": ["TASK#*"]},
+    "Null": {"dynamodb:LeadingKeys": "false"}
+  }
+}

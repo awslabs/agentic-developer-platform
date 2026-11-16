@@ -17,10 +17,12 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi import HTTPException, Request
 from sqlalchemy import select
+from sqlalchemy.exc import MultipleResultsFound
 
 from src.internal.tool_entitlements import effective_entitlement
 from src.internal.tools_policy import ToolsPolicyStore
 from src.shared.config import get_settings
+from src.shared.identity.workspaces import memberships_for_login
 from src.shared.models.onboarding import TenantMembership
 from src.shared.models.organization import TeamMembership, User
 from src.shared.models.vault import UserCredential
@@ -97,6 +99,7 @@ class NativeActor:
     session_id: str
     expires_at: int
     token: str = field(repr=False)
+    username: str = ""
 
     def fresh(self):
         require(time.time() < self.expires_at, "native_session_expired", 401)
@@ -202,6 +205,7 @@ async def authenticated(request: Request, config: NativeConfig, providers: Nativ
             digest(dict(issuer=claims.iss, client_id=claims.client_id, sub=claims.sub, jti=claims.jti)),
             claims.exp,
             token,
+            username=claims.username,
         )
         actor.fresh()
         await asyncio.to_thread(providers.current_session, actor)
@@ -214,13 +218,29 @@ async def authenticated(request: Request, config: NativeConfig, providers: Nativ
 
 async def canonical_human(db, actor):
     actor.fresh()
+    # Workspace placements keep the unique Cognito subject on the login row.
+    # Require that real login first: the shared resolver's legacy user-id alias is
+    # not sufficient authority for native credential delivery.
+    login = await db.scalar(
+        select(User)
+        .where(User.cognito_sub == actor.sub, User.user_kind == "human", User.is_shadow.is_(False))
+        .execution_options(populate_existing=True)
+    )
+    require(login is not None, "native_current_membership_required")
+    try:
+        resolved_login, memberships = await memberships_for_login(db, actor.sub, username=actor.username, refresh=True)
+    except (ValueError, MultipleResultsFound):
+        raise refused("native_current_membership_required") from None
+    require(resolved_login is not None and resolved_login.id == login.id, "native_current_membership_required")
+    placement = memberships.get(actor.tenant_id)
+    require(placement is not None, "native_current_membership_required")
     row = await db.scalar(
         select(User)
         .join(TenantMembership, TenantMembership.user_id == User.id)
         .join(TeamMembership, TeamMembership.user_id == User.id)
         .where(
             User.org_id == actor.tenant_id,
-            User.cognito_sub == actor.sub,
+            User.id == placement[0].id,
             User.user_kind == "human",
             User.is_shadow.is_(False),
             TenantMembership.tenant_id == actor.tenant_id,
@@ -288,6 +308,7 @@ async def current_authority(db, *, actor, providers, credential_id, operation, s
             UserCredential.user_id == user.id,
             UserCredential.team_id.is_(None),
             UserCredential.domain_app_id.is_(None),
+            UserCredential.product_id.is_(None),
             UserCredential.service == service,
             UserCredential.label == label,
         )

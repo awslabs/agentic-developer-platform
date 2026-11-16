@@ -76,16 +76,19 @@ def verify_selective_date_import(
 
 
 def verify_financial_denial(before, response, after, *, case, source_markers):
-    """Reject a mutation only when every authoritative effect ledger is unchanged."""
+    """Check proposed values, real execution accounting and the connected source."""
+    from tests.e2e.product_onboarding.product_execution_budget_observer import (
+        assert_unfunded_execution_budget,
+    )
+
     if case not in DENIAL_STATUSES:
         raise ValueError("Unknown financial denial case")
     if set(before) != {
         "profile",
         "session",
         "operations",
-        "funding",
-        "actuals",
-        "fx",
+        "execution_budget",
+        "source_document",
     } or set(after) != set(before):
         raise AssertionError(
             "Financial denial needs independent profile, session and effect readbacks"
@@ -95,20 +98,64 @@ def verify_financial_denial(before, response, after, *, case, source_markers):
     assert response["body"]["detail"]["code"]
     assert all(marker not in json.dumps(response["body"]) for marker in source_markers)
 
-    allocations = before["profile"]["configuration"]["financials"]["allocations"]
+    financials = before["profile"]["configuration"]["financials"]
+    assert set(financials) <= {
+        "business_cases",
+        "initiatives",
+        "allocations",
+        "release_target_date",
+        "budget_policy_ref",
+    }
+    allocations = financials["allocations"]
     assert allocations and all(
         allocation["amount"] == {"amount": "75.00", "currency": "USD"}
         and allocation["approval_status"] == "proposed"
+        and allocation["period_start"] == "2026-10-01"
+        and allocation["period_end"] == "2026-12-31"
+        and not allocation.get("enforcement_policy_ref")
+        and set(allocation)
+        <= {
+            "id",
+            "name",
+            "target_ref",
+            "amount",
+            "category",
+            "period_start",
+            "period_end",
+            "approval_status",
+            "owner_ref",
+            "parent_allocation_ref",
+            "enforcement_policy_ref",
+        }
         for allocation in allocations
     )
-    assert before["funding"] == {"approvals": [], "limits": []}
-    assert before["actuals"] == [] and before["fx"] == []
+    assert not before["profile"]["configuration"]["financials"].get("budget_policy_ref")
+    assert not (before["profile"]["configuration"].get("governance") or {}).get(
+        "execution_policy_ref"
+    )
+    assert_unfunded_execution_budget(before["execution_budget"])
+    assert_unfunded_execution_budget(after["execution_budget"])
+    assert isinstance(before["operations"], list) and before["operations"]
+    assert all(
+        operation["state"] == "succeeded"
+        and operation["has_provider_operation"] is False
+        and operation["callback_sequence"] == 0
+        for operation in before["operations"]
+    )
+    assert isinstance(before["source_document"], dict) and before[
+        "source_document"
+    ].get("sha256")
     for name in before:
         assert after[name] == before[name], f"Denied financial request changed {name}"
 
 
 def verify_financial_progress(
-    later_session, later_profile, excluded_session, excluded_profile
+    later_session,
+    later_profile,
+    excluded_session,
+    excluded_profile,
+    *,
+    document_connected=False,
 ):
     """Derive completion from independent check states rather than the reported totals."""
     for choice, session, profile in (
@@ -120,11 +167,18 @@ def verify_financial_progress(
         assert progress["rule_version"] == "profile-1"
         checks = {check["id"]: check for check in progress["checks"]}
         assert len(checks) == len(progress["checks"])
-        assert set(checks) == {"information", "project_scope", "financials"}
+        assert set(checks) == {"information", "project_scope", "financials"} | (
+            {"documents"} if document_connected else set()
+        )
         assert all(
             checks[name]["status"] == "complete" and checks[name]["required"] is True
             for name in ("information", "project_scope")
         )
+        if document_connected:
+            assert (
+                checks["documents"]["status"] == "complete"
+                and checks["documents"]["required"] is False
+            )
         assert (
             checks["financials"]["status"]
             == session["steps"]["financials"]["status"]
@@ -157,6 +211,15 @@ def verify_financial_progress(
                 "allocations", []
             )
         )
+    assert [
+        check
+        for check in later_session["progress"]["checks"]
+        if check["id"] != "financials"
+    ] == [
+        check
+        for check in excluded_session["progress"]["checks"]
+        if check["id"] != "financials"
+    ]
 
 
 def verify_financial_resume(

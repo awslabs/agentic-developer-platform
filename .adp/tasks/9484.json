@@ -1,0 +1,757 @@
+{
+  "version": 2,
+  "issue": 9484,
+  "updated_at": "2026-11-03T00:43:20.325Z",
+  "node_address": "intent-to-flow-9481-r2/epic-9481/foundations/skills-distribution",
+  "flow_id": "bc691b51-5dd5-4250-b10a-69d66ab21da8",
+  "plan": [
+    {
+      "id": "p1",
+      "title": "Deliver a verifiable skills archive with the CLI",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t1",
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-06-c1",
+        "AC-06-c-wire",
+        "AC-06-t1",
+        "F1",
+        "repair-publisher-source-compatibility"
+      ],
+      "completed": 10,
+      "total": 10
+    },
+    {
+      "id": "p2",
+      "title": "Manage client skills without touching personal work",
+      "status": "in_progress",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-t2",
+        "F3"
+      ],
+      "completed": 7,
+      "total": 7
+    },
+    {
+      "id": "p3",
+      "title": "Keep installed skills aligned with the CLI version",
+      "status": "in_progress",
+      "taskIds": [
+        "AC-05-c1",
+        "AC-05-t1",
+        "AC-05-t2",
+        "F2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "p4",
+      "title": "Prove the entire download and client lifecycle",
+      "status": "in_progress",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "repair-installer-fixture",
+        "repair-publisher-source-tests",
+        "repair-l5-smoke-fixture",
+        "repair-shard2-credentials",
+        "required-checks-failed",
+        "repair-frontend-loading-race"
+      ],
+      "completed": 11,
+      "total": 12
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Install and record a verified skills archive beside CLI files",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; unchanged.",
+      "planStep": {
+        "id": "p1",
+        "title": "Deliver a verifiable skills archive with the CLI"
+      },
+      "started_at": "2026-11-03T00:43:20.325Z",
+      "finished_at": "2026-11-03T00:43:20.325Z",
+      "run_id": "78398d7f-9d33-5efc-aeac-e112e4ad359b",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; unchanged."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify populated prefix and manifest with local-server installer integration fixture",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Prior result retained; not rerun.",
+      "planStep": {
+        "id": "p1",
+        "title": "Deliver a verifiable skills archive with the CLI"
+      },
+      "started_at": "2026-11-03T00:43:20.325Z",
+      "finished_at": "2026-11-03T00:43:20.325Z",
+      "run_id": "78398d7f-9d33-5efc-aeac-e112e4ad359b",
+      "attempt": 1,
+      "checkpoint_note": "Prior result retained; not rerun."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Reject archive checksum mismatches before unpacking",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; unchanged.",
+      "planStep": {
+        "id": "p1",
+        "title": "Deliver a verifiable skills archive with the CLI"
+      },
+      "started_at": "2026-11-03T00:43:20.325Z",
+      "finished_at": "2026-11-03T00:43:20.325Z",
+      "run_id": "78398d7f-9d33-5efc-aeac-e112e4ad359b",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; unchanged."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify checksum acceptance with local-server installer fixture",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Prior result retained; not rerun.",
+      "planStep": {
+        "id": "p1",
+        "title": "Deliver a verifiable skills archive with the CLI"
+      },
+      "started_at": "2026-11-03T00:43:20.325Z",
+      "finished_at": "2026-11-03T00:43:20.325Z",
+      "run_id": "78398d7f-9d33-5efc-aeac-e112e4ad359b",
+      "attempt": 1,
+      "checkpoint_note": "Prior result retained; not rerun."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify corrupted archive fails without unpacking in installer integration fixture",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Prior result retained; not rerun.",
+      "planStep": {
+        "id": "p1",
+        "title": "Deliver a verifiable skills archive with the CLI"
+      },
+      "started_at": "2026-11-03T00:43:20.325Z",
+      "finished_at": "2026-11-03T00:43:20.325Z",
+      "run_id": "78398d7f-9d33-5efc-aeac-e112e4ad359b",
+      "attempt": 1,
+      "checkpoint_note": "Prior result retained; not rerun."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Sync client-specific skills with provenance and refuse unmarked targets",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; unchanged.",
+      "planStep": {
+        "id": "p2",
+        "title": "Manage client skills without touching personal work"
+      },
+      "started_at": "2026-11-03T00:43:20.325Z",
+      "finished_at": "2026-11-03T00:43:20.325Z",
+      "run_id": "78398d7f-9d33-5efc-aeac-e112e4ad359b",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; unchanged."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify client setup and rerun using isolated HOME dispatcher fixture",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Prior result retained; not rerun.",
+      "planStep": {
+        "id": "p2",
+        "title": "Manage client skills without touching personal work"
+      },
+      "started_at": "2026-11-03T00:43:20.325Z",
+      "finished_at": "2026-11-03T00:43:20.325Z",
+      "run_id": "78398d7f-9d33-5efc-aeac-e112e4ad359b",
+      "attempt": 1,
+      "checkpoint_note": "Prior result retained; not rerun."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify setup leaves unmarked skill directory unchanged using isolated HOME fixture",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Prior result retained; not rerun.",
+      "planStep": {
+        "id": "p2",
+        "title": "Manage client skills without touching personal work"
+      },
+      "started_at": "2026-11-03T00:43:20.325Z",
+      "finished_at": "2026-11-03T00:43:20.325Z",
+      "run_id": "78398d7f-9d33-5efc-aeac-e112e4ad359b",
+      "attempt": 1,
+      "checkpoint_note": "Prior result retained; not rerun."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Remove only provenance-marked client skills during tools logout",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; unchanged.",
+      "planStep": {
+        "id": "p2",
+        "title": "Manage client skills without touching personal work"
+      },
+      "started_at": "2026-11-03T00:43:20.325Z",
+      "finished_at": "2026-11-03T00:43:20.325Z",
+      "run_id": "78398d7f-9d33-5efc-aeac-e112e4ad359b",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; unchanged."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Verify marked skills are removed with isolated HOME dispatcher fixture",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Prior result retained; not rerun.",
+      "planStep": {
+        "id": "p2",
+        "title": "Manage client skills without touching personal work"
+      },
+      "started_at": "2026-11-03T00:43:20.325Z",
+      "finished_at": "2026-11-03T00:43:20.325Z",
+      "run_id": "78398d7f-9d33-5efc-aeac-e112e4ad359b",
+      "attempt": 1,
+      "checkpoint_note": "Prior result retained; not rerun."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Verify logout preserves unmarked skills with isolated HOME dispatcher fixture",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Prior result retained; not rerun.",
+      "planStep": {
+        "id": "p2",
+        "title": "Manage client skills without touching personal work"
+      },
+      "started_at": "2026-11-03T00:43:20.325Z",
+      "finished_at": "2026-11-03T00:43:20.325Z",
+      "run_id": "78398d7f-9d33-5efc-aeac-e112e4ad359b",
+      "attempt": 1,
+      "checkpoint_note": "Prior result retained; not rerun."
+    },
+    {
+      "id": "AC-05-c1",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Refresh skills on CLI update and report archive-version drift in doctor",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; unchanged.",
+      "planStep": {
+        "id": "p3",
+        "title": "Keep installed skills aligned with the CLI version"
+      },
+      "started_at": "2026-11-03T00:43:20.325Z",
+      "finished_at": "2026-11-03T00:43:20.325Z",
+      "run_id": "78398d7f-9d33-5efc-aeac-e112e4ad359b",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; unchanged."
+    },
+    {
+      "id": "AC-05-t1",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Verify matching archive and CLI versions with isolated doctor fixture",
+      "status": "done",
+      "covers": [
+        "AC-05-c1"
+      ],
+      "files": [],
+      "note": "Prior result retained; not rerun.",
+      "planStep": {
+        "id": "p3",
+        "title": "Keep installed skills aligned with the CLI version"
+      },
+      "started_at": "2026-11-03T00:43:20.325Z",
+      "finished_at": "2026-11-03T00:43:20.325Z",
+      "run_id": "78398d7f-9d33-5efc-aeac-e112e4ad359b",
+      "attempt": 1,
+      "checkpoint_note": "Prior result retained; not rerun."
+    },
+    {
+      "id": "AC-05-t2",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Verify doctor reports mismatched skills version with isolated HOME fixture",
+      "status": "done",
+      "covers": [
+        "AC-05-c1"
+      ],
+      "files": [],
+      "note": "Prior result retained; not rerun.",
+      "planStep": {
+        "id": "p3",
+        "title": "Keep installed skills aligned with the CLI version"
+      },
+      "started_at": "2026-11-03T00:43:20.325Z",
+      "finished_at": "2026-11-03T00:43:20.325Z",
+      "run_id": "78398d7f-9d33-5efc-aeac-e112e4ad359b",
+      "attempt": 1,
+      "checkpoint_note": "Prior result retained; not rerun."
+    },
+    {
+      "id": "AC-06-c1",
+      "kind": "code",
+      "criterion": "AC-06",
+      "title": "Build bounded skills archive and checksum from a validated manifest",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; unchanged.",
+      "planStep": {
+        "id": "p1",
+        "title": "Deliver a verifiable skills archive with the CLI"
+      },
+      "started_at": "2026-11-03T00:43:20.325Z",
+      "finished_at": "2026-11-03T00:43:20.325Z",
+      "run_id": "78398d7f-9d33-5efc-aeac-e112e4ad359b",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; unchanged."
+    },
+    {
+      "id": "AC-06-c-wire",
+      "kind": "code",
+      "criterion": "AC-06",
+      "title": "Expose the built archive and checksum through gateway CLI download routes",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; unchanged.",
+      "planStep": {
+        "id": "p1",
+        "title": "Deliver a verifiable skills archive with the CLI"
+      },
+      "started_at": "2026-11-03T00:43:20.325Z",
+      "finished_at": "2026-11-03T00:43:20.325Z",
+      "run_id": "78398d7f-9d33-5efc-aeac-e112e4ad359b",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; unchanged."
+    },
+    {
+      "id": "AC-06-t1",
+      "kind": "test",
+      "criterion": "AC-06",
+      "title": "Verify both gateway GET routes return matching digest with app test client",
+      "status": "done",
+      "covers": [
+        "AC-06-c1",
+        "AC-06-c-wire"
+      ],
+      "files": [],
+      "note": "Prior result retained; not rerun.",
+      "planStep": {
+        "id": "p1",
+        "title": "Deliver a verifiable skills archive with the CLI"
+      },
+      "started_at": "2026-11-03T00:43:20.325Z",
+      "finished_at": "2026-11-03T00:43:20.325Z",
+      "run_id": "78398d7f-9d33-5efc-aeac-e112e4ad359b",
+      "attempt": 1,
+      "checkpoint_note": "Prior result retained; not rerun."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Connect real local-file-server install and corrupt-download paths",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; unchanged.",
+      "planStep": {
+        "id": "p4",
+        "title": "Prove the entire download and client lifecycle"
+      },
+      "started_at": "2026-11-03T00:43:20.325Z",
+      "finished_at": "2026-11-03T00:43:20.325Z",
+      "run_id": "78398d7f-9d33-5efc-aeac-e112e4ad359b",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; unchanged."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run complete install and checksum-refusal scenarios with temporary local file server",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Prior result retained; not rerun.",
+      "planStep": {
+        "id": "p4",
+        "title": "Prove the entire download and client lifecycle"
+      },
+      "started_at": "2026-11-03T00:43:20.325Z",
+      "finished_at": "2026-11-03T00:43:20.325Z",
+      "run_id": "78398d7f-9d33-5efc-aeac-e112e4ad359b",
+      "attempt": 1,
+      "checkpoint_note": "Prior result retained; not rerun."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Connect setup, logout and doctor to one isolated client lifecycle fixture",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; unchanged.",
+      "planStep": {
+        "id": "p4",
+        "title": "Prove the entire download and client lifecycle"
+      },
+      "started_at": "2026-11-03T00:43:20.325Z",
+      "finished_at": "2026-11-03T00:43:20.325Z",
+      "run_id": "78398d7f-9d33-5efc-aeac-e112e4ad359b",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; unchanged."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run setup, preservation, logout and drift scenarios with temporary HOME",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Prior result retained; not rerun.",
+      "planStep": {
+        "id": "p4",
+        "title": "Prove the entire download and client lifecycle"
+      },
+      "started_at": "2026-11-03T00:43:20.325Z",
+      "finished_at": "2026-11-03T00:43:20.325Z",
+      "run_id": "78398d7f-9d33-5efc-aeac-e112e4ad359b",
+      "attempt": 1,
+      "checkpoint_note": "Prior result retained; not rerun."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Connect built archive fixture to gateway test client",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; unchanged.",
+      "planStep": {
+        "id": "p4",
+        "title": "Prove the entire download and client lifecycle"
+      },
+      "started_at": "2026-11-03T00:43:20.325Z",
+      "finished_at": "2026-11-03T00:43:20.325Z",
+      "run_id": "78398d7f-9d33-5efc-aeac-e112e4ad359b",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; unchanged."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run archive and checksum HTTP scenario against gateway test client",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "Prior result retained; not rerun.",
+      "planStep": {
+        "id": "p4",
+        "title": "Prove the entire download and client lifecycle"
+      },
+      "started_at": "2026-11-03T00:43:20.325Z",
+      "finished_at": "2026-11-03T00:43:20.325Z",
+      "run_id": "78398d7f-9d33-5efc-aeac-e112e4ad359b",
+      "attempt": 1,
+      "checkpoint_note": "Prior result retained; not rerun."
+    },
+    {
+      "id": "F1",
+      "kind": "infra",
+      "criterion": "AC-06",
+      "title": "Stage skills before the PR container smoke build",
+      "status": "done",
+      "covers": [
+        "AC-06-c1",
+        "AC-06-c-wire"
+      ],
+      "files": [],
+      "note": "Prior completion retained. Supplied exact-head CI reports Container smoke build success; aggregate Build Container fails on test prerequisites.",
+      "planStep": {
+        "id": "p1",
+        "title": "Deliver a verifiable skills archive with the CLI"
+      },
+      "started_at": "2026-11-03T00:43:20.325Z",
+      "finished_at": "2026-11-03T00:43:20.325Z",
+      "run_id": "78398d7f-9d33-5efc-aeac-e112e4ad359b",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. Supplied exact-head CI reports Container smoke build success; aggregate Build Container fails on test prerequisites."
+    },
+    {
+      "id": "F2",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Restore the exact outgoing skills state on rollback",
+      "status": "done",
+      "covers": [
+        "AC-05-c1",
+        "SCN-01-t1"
+      ],
+      "files": [],
+      "note": "Prior completion retained; dedicated rollback regressions not rerun.",
+      "planStep": {
+        "id": "p3",
+        "title": "Keep installed skills aligned with the CLI version"
+      },
+      "started_at": "2026-11-03T00:43:20.325Z",
+      "finished_at": "2026-11-03T00:43:20.325Z",
+      "run_id": "78398d7f-9d33-5efc-aeac-e112e4ad359b",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; dedicated rollback regressions not rerun."
+    },
+    {
+      "id": "F3",
+      "kind": "code",
+      "criterion": "AC-03, AC-04",
+      "title": "Preserve symlink-modified skills during refresh and logout",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Prior completion retained; dedicated symlink regressions not rerun.",
+      "planStep": {
+        "id": "p2",
+        "title": "Manage client skills without touching personal work"
+      },
+      "started_at": "2026-11-03T00:43:20.325Z",
+      "finished_at": "2026-11-03T00:43:20.325Z",
+      "run_id": "78398d7f-9d33-5efc-aeac-e112e4ad359b",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; dedicated symlink regressions not rerun."
+    },
+    {
+      "id": "repair-installer-fixture",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Model archive-less gateways correctly in existing installer tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/cli/test_adp_install.py"
+      ],
+      "note": "Previous turn's passing installer tests within shard 1 retained; not rerun.",
+      "planStep": {
+        "id": "p4",
+        "title": "Prove the entire download and client lifecycle"
+      },
+      "started_at": "2026-11-03T00:43:20.325Z",
+      "finished_at": "2026-11-03T00:43:20.325Z",
+      "run_id": "78398d7f-9d33-5efc-aeac-e112e4ad359b",
+      "attempt": 1,
+      "checkpoint_note": "Previous turn's passing installer tests within shard 1 retained; not rerun."
+    },
+    {
+      "id": "repair-publisher-source-compatibility",
+      "kind": "code",
+      "criterion": "Required CI: Agent gateway build context",
+      "title": "Stage skills only when the selected source revision requires them",
+      "status": "done",
+      "covers": [
+        "AC-06-c1"
+      ],
+      "files": [],
+      "note": "Prior completion retained; unchanged.",
+      "planStep": {
+        "id": "p1",
+        "title": "Deliver a verifiable skills archive with the CLI"
+      },
+      "started_at": "2026-11-03T00:43:20.325Z",
+      "finished_at": "2026-11-03T00:43:20.325Z",
+      "run_id": "78398d7f-9d33-5efc-aeac-e112e4ad359b",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; unchanged."
+    },
+    {
+      "id": "repair-publisher-source-tests",
+      "kind": "test",
+      "criterion": "Required CI: Agent gateway build context",
+      "title": "Verify source-isolated skills staging and legacy build compatibility",
+      "status": "done",
+      "covers": [
+        "repair-publisher-source-compatibility"
+      ],
+      "files": [],
+      "note": "Prior result retained. Supplied exact-head CI reports Agent gateway build context success.",
+      "planStep": {
+        "id": "p4",
+        "title": "Prove the entire download and client lifecycle"
+      },
+      "started_at": "2026-11-03T00:43:20.325Z",
+      "finished_at": "2026-11-03T00:43:20.325Z",
+      "run_id": "78398d7f-9d33-5efc-aeac-e112e4ad359b",
+      "attempt": 1,
+      "checkpoint_note": "Prior result retained. Supplied exact-head CI reports Agent gateway build context success."
+    },
+    {
+      "id": "repair-l5-smoke-fixture",
+      "kind": "test",
+      "criterion": "Required CI: L5 contract and module tests",
+      "title": "Include required skills inputs in the offline gateway smoke archive",
+      "status": "done",
+      "covers": [
+        "F1",
+        "AC-06-c1"
+      ],
+      "files": [],
+      "note": "Prior local result retained; supplied L5 CI status remains pending.",
+      "planStep": {
+        "id": "p4",
+        "title": "Prove the entire download and client lifecycle"
+      },
+      "started_at": "2026-11-03T00:43:20.325Z",
+      "finished_at": "2026-11-03T00:43:20.325Z",
+      "run_id": "78398d7f-9d33-5efc-aeac-e112e4ad359b",
+      "attempt": 1,
+      "checkpoint_note": "Prior local result retained; supplied L5 CI status remains pending."
+    },
+    {
+      "id": "repair-shard2-credentials",
+      "kind": "test",
+      "criterion": "Required CI: Test shard 2",
+      "title": "Make the adapter observation test independent of runner credentials",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained. Supplied exact-head CI now reports Test shard 2 success.",
+      "planStep": {
+        "id": "p4",
+        "title": "Prove the entire download and client lifecycle"
+      },
+      "started_at": "2026-11-03T00:43:20.325Z",
+      "finished_at": "2026-11-03T00:43:20.325Z",
+      "run_id": "78398d7f-9d33-5efc-aeac-e112e4ad359b",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. Supplied exact-head CI now reports Test shard 2 success."
+    },
+    {
+      "id": "required-checks-failed",
+      "kind": "test",
+      "criterion": "Required CI: Test shard 1",
+      "title": "Diagnose and repair the reported shard-1 failure",
+      "status": "in_progress",
+      "covers": [],
+      "files": [],
+      "note": "Diagnosis complete: supplied current-head CI failed during environment preparation with HTTP 429, before tests ran. This is separate from the prior local missing-interpreter failure. No source repair warranted; controller retry and successful required check remain pending.",
+      "planStep": {
+        "id": "p4",
+        "title": "Prove the entire download and client lifecycle"
+      },
+      "started_at": "2026-11-03T00:43:20.325Z",
+      "finished_at": null,
+      "run_id": "78398d7f-9d33-5efc-aeac-e112e4ad359b",
+      "attempt": 1,
+      "checkpoint_note": "Diagnosis complete: supplied current-head CI failed during environment preparation with HTTP 429, before tests ran. This is separate from the prior local missing-interpreter failure. No source repair warranted; controller retry and successful required check remain pending."
+    },
+    {
+      "id": "repair-frontend-loading-race",
+      "kind": "test",
+      "criterion": "Required CI: Frontend Unit Tests",
+      "title": "Wait for loaded connection data before asserting disabled agent access",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/settings/Connections.test.tsx"
+      ],
+      "note": "Mechanical test repair. A controlled delayed credential response reproduced the original assertion failure; waiting for loaded Slack content fixes it without weakening consent assertions. All 75 Connections tests pass under Node 22.23.4; file-scoped ESLint, application typecheck, and diff checks pass. Patch is uncommitted and unpublished.",
+      "planStep": {
+        "id": "p4",
+        "title": "Prove the entire download and client lifecycle"
+      },
+      "started_at": "2026-11-03T00:43:20.325Z",
+      "finished_at": "2026-11-03T00:43:20.325Z",
+      "run_id": "78398d7f-9d33-5efc-aeac-e112e4ad359b",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical test repair. A controlled delayed credential response reproduced the original assertion failure; waiting for loaded Slack content fixes it without weakening consent assertions. All 75 Connections tests pass under Node 22.23.4; file-scoped ESLint, application typecheck, and diff checks pass. Patch is uncommitted and unpublished."
+    }
+  ]
+}

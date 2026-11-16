@@ -82,11 +82,11 @@ def make_stage(root: Path) -> Path:
     (stage / "venv/pyvenv.cfg").write_text(f"home = {stage}/python/bin\ninclude-system-site-packages = false\n"
                                             f"version = 3.12.15\nexecutable = {stage}/python/bin/python3.12\n"
                                             f"command = {stage}/python/bin/python3.12 -m venv {stage}/venv\n")
-    dist_info = stage / "venv/lib/python3.12/site-packages/kirocrew-0.8.0.dist-info"
+    dist_info = stage / "venv/lib/python3.12/site-packages/kirocrew-0.11.2.dist-info"
     dist_info.mkdir(parents=True)
     (dist_info / "direct_url.json").write_text(json.dumps({"url": f"file://{root}/downloads/kirocrew.whl"}))
-    (dist_info / "RECORD").write_text("kirocrew-0.8.0.dist-info/direct_url.json,sha256=abc,42\n"
-                                      "kirocrew-0.8.0.dist-info/METADATA,sha256=def,100\n")
+    (dist_info / "RECORD").write_text("kirocrew-0.11.2.dist-info/direct_url.json,sha256=abc,42\n"
+                                      "kirocrew-0.11.2.dist-info/METADATA,sha256=def,100\n")
     cache = stage / "venv/lib/python3.12/site-packages/kiro_crew/__pycache__"
     cache.mkdir(parents=True)
     (cache / "cli.cpython-312.pyc").write_bytes(b"pyc")
@@ -114,12 +114,12 @@ def test_required_members_are_read_from_the_installer():
 
 def test_pack_writes_an_installable_bundle_and_exact_manifest(stage, tmp_path):
     BUNDLE.normalize_venv(stage / "venv", stage, INSTALL_PREFIX)
-    summary = BUNDLE.pack(stage, tmp_path / "out", revision="crew-r1", source_revision=SOURCE, crew_version="0.8.0",
+    summary = BUNDLE.pack(stage, tmp_path / "out", revision="crew-r1", source_revision=SOURCE, crew_version="0.11.2",
                           source_date_epoch=1700000000)
     bundle, manifest_path = tmp_path / "out/crew.tar.gz", tmp_path / "out/profile.json"
     manifest = json.loads(manifest_path.read_text())
     assert set(manifest) == {"schema_version", "revision", "source_revision", "crew_version", "bundle_sha256"}
-    assert manifest["schema_version"] == 1 and manifest["crew_version"] == "0.8.0"
+    assert manifest["schema_version"] == 1 and manifest["crew_version"] == "0.11.2"
     assert manifest["revision"] == "crew-r1" and manifest["source_revision"] == SOURCE
     assert manifest["bundle_sha256"] == BUNDLE._digest(bundle) == summary["bundle_sha256"]
     assert manifest_path.read_text() == json.dumps(manifest, sort_keys=True) + "\n"
@@ -135,7 +135,7 @@ def test_pack_writes_an_installable_bundle_and_exact_manifest(stage, tmp_path):
     assert members["venv/bin/python"].linkname == "../../python/bin/python3.12"
     assert all(member.uid == 0 and member.gid == 0 and member.mtime == 1700000000 for member in members.values())
     assert members["venv/bin/kirocrew"].mode == 0o755 and members["host/crew-host-model.js"].mode == 0o644
-    assert "venv/lib/python3.12/site-packages/kirocrew-0.8.0.dist-info/direct_url.json" not in members
+    assert "venv/lib/python3.12/site-packages/kirocrew-0.11.2.dist-info/direct_url.json" not in members
     assert not any("__pycache__" in name for name in members)
     # The installer itself accepts the artifact (AC-01).
     calls = []
@@ -151,11 +151,11 @@ def test_pack_writes_an_installable_bundle_and_exact_manifest(stage, tmp_path):
 
 def test_pack_is_byte_deterministic(stage, tmp_path):
     BUNDLE.normalize_venv(stage / "venv", stage, INSTALL_PREFIX)
-    BUNDLE.pack(stage, tmp_path / "one", revision="crew-r1", source_revision=SOURCE, crew_version="0.8.0", source_date_epoch=5)
+    BUNDLE.pack(stage, tmp_path / "one", revision="crew-r1", source_revision=SOURCE, crew_version="0.11.2", source_date_epoch=5)
     copied = tmp_path / "copy/stage"
     shutil.copytree(stage, copied, symlinks=True)
     os.utime(copied / "host/node", (1, 1))  # a different build time must not leak into the archive
-    BUNDLE.pack(copied, tmp_path / "two", revision="crew-r1", source_revision=SOURCE, crew_version="0.8.0", source_date_epoch=5)
+    BUNDLE.pack(copied, tmp_path / "two", revision="crew-r1", source_revision=SOURCE, crew_version="0.11.2", source_date_epoch=5)
     assert (tmp_path / "one/crew.tar.gz").read_bytes() == (tmp_path / "two/crew.tar.gz").read_bytes()
     assert (tmp_path / "one/profile.json").read_text() == (tmp_path / "two/profile.json").read_text()
 
@@ -166,21 +166,21 @@ def test_pack_rejects_an_incomplete_stage(stage, tmp_path, missing):
     # Removing host/node also strands the .bin/node link, so the message may name both; the removed
     # member must be named either way.
     with pytest.raises(ValueError, match=rf"incomplete: missing .*{re.escape(missing)}"):
-        BUNDLE.pack(stage, tmp_path / "out", revision="crew-r1", source_revision=SOURCE, crew_version="0.8.0")
+        BUNDLE.pack(stage, tmp_path / "out", revision="crew-r1", source_revision=SOURCE, crew_version="0.11.2")
     assert not (tmp_path / "out/crew.tar.gz").exists()
 
 
 def test_pack_rejects_links_the_installer_would_refuse(stage, tmp_path):
     with pytest.raises(ValueError, match="venv/bin/python has an absolute target"):
-        BUNDLE.pack(stage, tmp_path / "out", revision="crew-r1", source_revision=SOURCE, crew_version="0.8.0")
+        BUNDLE.pack(stage, tmp_path / "out", revision="crew-r1", source_revision=SOURCE, crew_version="0.11.2")
     BUNDLE.normalize_venv(stage / "venv", stage, INSTALL_PREFIX)
     (stage / "host/escape").symlink_to("../../outside")
     with pytest.raises(ValueError, match="escapes the bundle"):
-        BUNDLE.pack(stage, tmp_path / "out", revision="crew-r1", source_revision=SOURCE, crew_version="0.8.0")
+        BUNDLE.pack(stage, tmp_path / "out", revision="crew-r1", source_revision=SOURCE, crew_version="0.11.2")
     (stage / "host/escape").unlink()
     (stage / "host/absolute").symlink_to("/usr/bin/node")
     with pytest.raises(ValueError, match="absolute target"):
-        BUNDLE.pack(stage, tmp_path / "out", revision="crew-r1", source_revision=SOURCE, crew_version="0.8.0")
+        BUNDLE.pack(stage, tmp_path / "out", revision="crew-r1", source_revision=SOURCE, crew_version="0.11.2")
 
 
 @pytest.mark.parametrize("revision,source,message", [
@@ -189,12 +189,12 @@ def test_pack_rejects_links_the_installer_would_refuse(stage, tmp_path):
 ])
 def test_pack_rejects_unpinned_identity(stage, tmp_path, revision, source, message):
     with pytest.raises(ValueError, match=message):
-        BUNDLE.pack(stage, tmp_path / "out", revision=revision, source_revision=source, crew_version="0.8.0")
+        BUNDLE.pack(stage, tmp_path / "out", revision=revision, source_revision=source, crew_version="0.11.2")
 
 
 def test_validate_rejects_tampering(stage, tmp_path):
     BUNDLE.normalize_venv(stage / "venv", stage, INSTALL_PREFIX)
-    BUNDLE.pack(stage, tmp_path / "out", revision="crew-r1", source_revision=SOURCE, crew_version="0.8.0")
+    BUNDLE.pack(stage, tmp_path / "out", revision="crew-r1", source_revision=SOURCE, crew_version="0.11.2")
     bundle, manifest = tmp_path / "out/crew.tar.gz", tmp_path / "out/profile.json"
     assert BUNDLE.validate(bundle, manifest, expected_revision="crew-r1")["revision"] == "crew-r1"
     with pytest.raises(ValueError, match="requested profile revision"):
@@ -212,12 +212,12 @@ def test_validate_rejects_tampering(stage, tmp_path):
 def test_pins_are_shared_with_the_sandbox_image_and_the_installer():
     pins = BUNDLE.read_pins()
     assert BUNDLE.diff_pins(DOCKERFILE, pins) == [], "Dockerfile.sandbox and crew-bundle.pins must pin the same artifacts"
-    assert pins["CREW_VERSION"] == "0.8.0" and f'manifest["crew_version"] != "{pins["CREW_VERSION"]}"' in (MODULE_ROOT / "image/install_crew.py").read_text()
-    for key in ("KIROCREW_WHEEL_SHA256", "EMBEDDING_MODEL_SHA256", "NODE_TARBALL_SHA256", "PYTHON_TARBALL_SHA256", "GH_TARBALL_SHA256"):
+    assert pins["CREW_VERSION"] == "0.11.2" and f'manifest["crew_version"] != "{pins["CREW_VERSION"]}"' in (MODULE_ROOT / "image/install_crew.py").read_text()
+    for key in ("KIROCREW_WHEEL_SHA256", "EMBEDDING_MODEL_SHA256", "NODE_TARBALL_SHA256", "PYTHON_TARBALL_SHA256", "GH_TARBALL_SHA256", "GLAB_TARBALL_SHA256"):
         assert len(pins[key]) == 64 and int(pins[key], 16) >= 0, key
     assert pins["NODE_TARBALL_URL"] == f"https://nodejs.org/dist/v{pins['NODE_VERSION']}/node-v{pins['NODE_VERSION']}-linux-x64.tar.xz"
     assert pins["NODE_VERSION"].startswith("22."), "host/node tracks the Node 22 LTS line the sandbox image uses"
-    assert pins["PYTHON_VERSION"].startswith("3.12."), "kirocrew 0.8.0 requires Python >= 3.12"
+    assert pins["PYTHON_VERSION"].startswith("3.12."), "kirocrew 0.11.2 requires Python >= 3.12"
     assert "x86_64-unknown-linux-gnu-install_only_stripped" in pins["PYTHON_TARBALL_URL"]
     assert pins["EMBEDDING_MODEL_FILE"] == "qwen3-embedding-0.6b-q8_0.gguf"
     assert (REPO_ROOT / pins["CLIENTS_DIR"] / "package-lock.json").is_file()
@@ -255,8 +255,8 @@ def test_the_shell_script_packs_an_offline_stage_identically(stage, tmp_path):
     env = dict(line.split("=", 1) for line in (out / "bundle.env").read_text().splitlines())
     assert env == {"CREW_BUNDLE": str(out / "crew.tar.gz"), "CREW_MANIFEST": str(out / "profile.json"),
                    "CREW_PROFILE_REVISION": "crew-r1", "CREW_BUNDLE_SHA256": manifest["bundle_sha256"],
-                   "CREW_SOURCE_REVISION": SOURCE, "CREW_VERSION": "0.8.0"}
-    BUNDLE.pack(stage, tmp_path / "again", revision="crew-r1", source_revision=SOURCE, crew_version="0.8.0", source_date_epoch=7)
+                   "CREW_SOURCE_REVISION": SOURCE, "CREW_VERSION": "0.11.2"}
+    BUNDLE.pack(stage, tmp_path / "again", revision="crew-r1", source_revision=SOURCE, crew_version="0.11.2", source_date_epoch=7)
     assert (tmp_path / "again/crew.tar.gz").read_bytes() == (out / "crew.tar.gz").read_bytes()
 
 
@@ -318,7 +318,7 @@ if args[:2] == ["codebuild", "start-build"]:
 if args[:2] == ["codebuild", "batch-get-builds"]:
     print(json.dumps({"s": "SUCCEEDED", "p": "COMPLETED"})); sys.exit(0)
 if args[:2] == ["s3", "cp"] and any(a.startswith("s3://") and a.endswith("/profile.json") for a in args):
-    manifest = {"schema_version": 1, "revision": revision, "source_revision": source, "crew_version": "0.8.0", "bundle_sha256": digest}
+    manifest = {"schema_version": 1, "revision": revision, "source_revision": source, "crew_version": "0.11.2", "bundle_sha256": digest}
     open(args[-1], "w").write(json.dumps(manifest, sort_keys=True) + "\n"); sys.exit(0)
 sys.exit(0)
 '''
@@ -395,7 +395,7 @@ def test_pack_and_validate_stream_a_large_member_within_a_small_memory_budget(st
         model.truncate(300 * 1024 * 1024)  # sparse: 300 MiB to read and hash, no disk cost
     before = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
     result = subprocess.run([sys.executable, "-I", str(SCRIPTS / "crew_bundle.py"), "pack", "--stage", str(stage), "--output-dir",
-                             str(tmp_path / "out"), "--revision", "crew-r1", "--source-revision", SOURCE, "--crew-version", "0.8.0"],
+                             str(tmp_path / "out"), "--revision", "crew-r1", "--source-revision", SOURCE, "--crew-version", "0.11.2"],
                             capture_output=True, text=True, check=False)
     assert result.returncode == 0, result.stderr
     peak_kb = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
@@ -407,6 +407,102 @@ def test_pack_and_validate_stream_a_large_member_within_a_small_memory_budget(st
     assert BUNDLE.validate(tmp_path / "out/crew.tar.gz", tmp_path / "out/profile.json", expected_revision="crew-r1")["members"] == summary["members"]
 
 
+@pytest.mark.parametrize('client', ['claude', 'codex'])
+def test_packed_host_cli_and_skills_match_owner_shell_seeding(stage, tmp_path, client):
+    fixture_repo = tmp_path / 'repo'
+    source = fixture_repo / 'modules/agent-factory/skills'
+    (source / 'example').mkdir(parents=True)
+    (source / 'MANIFEST.json').write_text(json.dumps({
+        'schema_version': 1,
+        'skills': [{'name': 'example', 'clients': ['claude-code', 'codex'], 'invocation': 'Use example'}],
+    }))
+    (source / 'example/SKILL.md').write_text('Fixture skill\n')
+    (source / 'example/agents').mkdir()
+    (source / 'example/agents/openai.yaml').write_text('interface:\n  display_name: Example\n')
+    (source / '_shared').mkdir()
+    (source / '_shared/reference.md').write_text('Shared fixture reference\n')
+    cli = REPO_ROOT / 'modules/gateway/cli'
+    (fixture_repo / 'modules/gateway').symlink_to(cli.parent, target_is_directory=True)
+    staging = re.search(r'(mkdir -p "\$STAGE/host/adp"\n.*?)\n# #8555:', BUILD_SCRIPT.read_text(), re.S)
+    assert staging
+    subprocess.run(['bash', '-euc', staging.group(1)], check=True, env={
+        'PATH': os.environ['PATH'], 'REPO_ROOT': str(fixture_repo),
+        'WORK_DIR': str(tmp_path / 'work'), 'STAGE': str(stage),
+    })
+    installed = stage / 'host/adp'
+    home = tmp_path / 'home'
+    home.mkdir()
+    result = subprocess.run([str(installed / 'adp'), client, 'setup', '--skills-only'],
+                            capture_output=True, text=True, check=False,
+                            env={'PATH': os.environ['PATH'], 'HOME': str(home)})
+    assert result.returncode == 0, result.stderr
+    seeded = home / f'.{client}/skills/example'
+    assert (seeded / 'SKILL.md').read_bytes() == (source / 'example/SKILL.md').read_bytes()
+    assert (seeded / 'agents/openai.yaml').read_bytes() == (source / 'example/agents/openai.yaml').read_bytes()
+    assert not (home / '.bedrock-gateway/tokens.json').exists()
+    assert not (installed / 'skills/skills').exists()
+
+    BUNDLE.normalize_venv(stage / 'venv', stage, INSTALL_PREFIX)
+    BUNDLE.pack(stage, tmp_path / 'packed', revision='crew-r1', source_revision=SOURCE,
+                crew_version='0.11.2', source_date_epoch=7)
+    with tarfile.open(tmp_path / 'packed/crew.tar.gz', 'r:gz') as bundle:
+        members = {member.name: member for member in bundle.getmembers()}
+        assert members['host/adp/adp'].mode & 0o111
+        assert bundle.extractfile('host/adp/adp').read() == (cli / 'adp').read_bytes()
+        assert bundle.extractfile('host/adp/adp-skills.tar.gz').read() == (installed / 'adp-skills.tar.gz').read_bytes()
+        assert bundle.extractfile('host/adp/skills/example/SKILL.md').read() == b'Fixture skill\n'
+        assert json.load(bundle.extractfile('host/adp/skills/MANIFEST.json'))['skills'][0]['name'] == 'example'
+        assert bundle.extractfile('host/adp/skills/_shared/reference.md').read() == b'Shared fixture reference\n'
+
+    script = (MODULE_ROOT / 'image/prepare_shell.sh').read_text()
+    profile = re.search(r"cat > /etc/profile.d/adp-dev-box-tools.sh <<'PROFILE'\n(.*?)\nPROFILE", script, re.S)
+    assert profile
+    body = profile.group(1)
+    assert 'export PATH="/opt/adp/crew/current/host/adp:' in body
+    assert 'if [ -x /opt/adp/crew/current/host/adp/adp ]; then' in body
+    assert 'adp claude setup --skills-only' in body
+    assert 'adp codex setup --skills-only' in body
+    assert 'adp login' not in body
+
+
 def test_bundle_installs_executable_aws_provider_from_canonical_source():
     script = BUILD_SCRIPT.read_text()
     assert 'install -m 0755 "$REPO_ROOT/modules/agent-factory/agent-worker-image/adp_cred/devbox.py" "$STAGE/host/adp-cred"' in script
+
+
+def test_bundle_fetches_the_pinned_glab_release_with_checksum_verification():
+    script = BUILD_SCRIPT.read_text()
+    pins = BUNDLE.read_pins()
+    assert pins["GLAB_VERSION"] == "1.125.0", "adp_gitlab_auth.MIN_GLAB requires glab >= 1.125.0"
+    assert len(pins["GLAB_TARBALL_SHA256"]) == 64 and int(pins["GLAB_TARBALL_SHA256"], 16) >= 0
+    assert 'fetch "$GLAB_TARBALL_URL" "$GLAB_TARBALL_SHA256"' in script
+    assert '"$STAGE/host" --strip-components=1 bin/glab' in script
+    assert 'host/glab' in set(BUNDLE.required_members())
+
+
+def test_bundle_build_stages_the_host_cli_and_reproducible_shared_skills(tmp_path):
+    script = BUILD_SCRIPT.read_text()
+    for name in ('adp-flow.py', 'adp-product.py', 'adp-github.py', 'adp-gitlab.py', 'adp_gitlab_auth.py', 'adp_skills.py', 'adp_deployments.py'):
+        assert name in script
+    assert 'install -m 0755 "$REPO_ROOT/modules/gateway/cli/adp" "$STAGE/host/adp/adp"' in script
+    assert '"$STAGE/host/adp/adp-skills.tar.gz"' in script
+    assert '"$STAGE/host/adp/skills"' in script
+    assert {'host/adp/adp', 'host/adp/adp-skills.tar.gz', 'host/adp/skills/MANIFEST.json'} <= set(BUNDLE.required_members())
+
+    source = tmp_path / 'skills'
+    (source / 'example').mkdir(parents=True)
+    (source / 'MANIFEST.json').write_text(json.dumps({
+        'schema_version': 1, 'skills': [{'name': 'example', 'clients': ['codex'], 'invocation': 'Use example'}],
+    }))
+    (source / 'example/SKILL.md').write_text('Fixture skill\n')
+    output = tmp_path / 'output'
+    producer = REPO_ROOT / 'modules/gateway/scripts/build-skills-archive.sh'
+    cli = REPO_ROOT / 'modules/gateway/cli/adp'
+    subprocess.run(['bash', str(producer), '--build', str(source), str(output), str(cli)], check=True)
+    archive = output / 'adp-skills.tar.gz'
+    first = archive.read_bytes()
+    assert first[4:8] == bytes(4)
+    with tarfile.open(archive, 'r:gz') as contents:
+        assert 'skills/example/SKILL.md' in contents.getnames()
+    subprocess.run(['bash', str(producer), '--build', str(source), str(output), str(cli)], check=True)
+    assert archive.read_bytes() == first

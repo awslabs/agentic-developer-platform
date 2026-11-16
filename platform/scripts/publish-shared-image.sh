@@ -73,6 +73,9 @@ fi
 case "$SHARED_REPO" in
   adp-gateway)
     bash modules/gateway/scripts/stage-contracts.sh
+    if grep -Fq 'COPY skills-source/' modules/gateway/Dockerfile; then
+      bash modules/gateway/scripts/build-skills-archive.sh --stage
+    fi
     if grep -Fq 'COPY l5-wheel/' modules/gateway/Dockerfile; then
       bash modules/L5-services/scripts/stage-gateway.sh
     elif grep -Fq 'COPY .l5-release/' modules/gateway/Dockerfile; then

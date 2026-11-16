@@ -22,6 +22,7 @@ import re
 import time
 from urllib.parse import quote, urlencode
 
+from tests.e2e.cli_uplift.operation_keys import project_operation_key
 from tests.e2e.product_onboarding.product_v06_live import api_call, api_json, project_path
 
 DOCUMENT_PATH = "docs/product-onboarding/examples/financial-plan.json"
@@ -59,7 +60,9 @@ def installed_cli_release():
     return os.environ["PRODUCT_RESUME_CLI_PATH"], json.loads(os.environ["PRODUCT_RESUME_CLI_HASHES"])
 
 
-def guidance_key(run_id, suffix):
+def guidance_key(run_id, suffix, *, project_id=None):
+    if project_id is not None:
+        return project_operation_key(run_id, project_id, "guidance_" + suffix)
     key = "guidance_" + suffix + "_" + run_id.replace("-", "_")
     if not re.fullmatch(r"[A-Za-z0-9_-]{16,128}", key):
         raise ValueError("The deployed guidance producer built an unusable idempotency key")
@@ -146,7 +149,7 @@ def discovered_model_id(provider, fixture, base_url, session, *, pause=time.slee
         session_url(base_url, fixture, session["id"], "/guidance"),
         body={"mode": "model", "message": "What is missing?"},
         headers={
-            "Idempotency-Key": guidance_key(fixture["run_id"], "discover"),
+            "Idempotency-Key": guidance_key(fixture["run_id"], "discover", project_id=fixture["project_id"]),
             "If-Profile-Revision": str(session["revision"]),
         },
         expected=(200, 403),
@@ -183,7 +186,7 @@ def repository_resource(provider, fixture, base_url, connection_id, repository_i
     return None
 
 
-def document_binding(provider, fixture, base_url):
+def document_binding(provider, fixture, base_url, *, idempotency_key=None):
     """Select the committed financial document of the pinned regression repository."""
     repository_id = os.environ["GITHUB_REPOSITORY_ID"]
     listing = api_json(provider.request, fixture["owner"], "get", scope_url(base_url, fixture, "/sources?limit=50"))
@@ -205,7 +208,7 @@ def document_binding(provider, fixture, base_url):
                 "native_id": native_id,
             },
             headers={
-                "Idempotency-Key": guidance_key(fixture["run_id"], "document"),
+                "Idempotency-Key": idempotency_key or guidance_key(fixture["run_id"], "document", project_id=fixture["project_id"]),
                 "If-Profile-Revision": str(profile_revision(provider, fixture, base_url)),
             },
             expected=(200, 201),
@@ -273,7 +276,7 @@ def run_guidance_effects(provider, fixture, base_url, record, directory):
         binary, checksums, fixture["owner"], base_url,
         cli_arguments(fixture, "start", extra=(
             "--revision", str(profile_revision(provider, fixture, base_url)),
-            "--idempotency-key", guidance_key(fixture["run_id"], "start"),
+            "--idempotency-key", guidance_key(fixture["run_id"], "start", project_id=fixture["project_id"]),
         )),
         record=record,
     )
@@ -333,7 +336,7 @@ def run_guidance_resume(provider, page, fixture, base_url, record):
         binary, checksums, fixture["owner"], base_url,
         cli_arguments(fixture, "guide", session_id, extra=(
             "--revision", str(profile_revision(provider, fixture, base_url)),
-            "--idempotency-key", guidance_key(fixture["run_id"], "financial"),
+            "--idempotency-key", guidance_key(fixture["run_id"], "financial", project_id=fixture["project_id"]),
             "--mode", "financial", "--input", "-",
         )),
         input_body={"message": "Import the connected financial document"}, record=record,
@@ -368,7 +371,7 @@ def run_guidance_resume(provider, page, fixture, base_url, record):
         provider.request, fixture["owner"], "delete",
         scope_url(base_url, fixture, "/bindings/" + quote(binding["id"], safe="")),
         headers={
-            "Idempotency-Key": guidance_key(fixture["run_id"], "revoke"),
+            "Idempotency-Key": guidance_key(fixture["run_id"], "revoke", project_id=fixture["project_id"]),
             "If-Profile-Revision": str(profile_revision(provider, fixture, base_url)),
         },
         expected=(200,),

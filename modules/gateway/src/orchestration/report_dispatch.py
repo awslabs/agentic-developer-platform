@@ -7,6 +7,7 @@ import os
 
 from sqlalchemy import JSON, or_, select
 
+from src.orchestration.repository_connection import artifact_scope, provider_options
 from src.shared.models.base import utcnow
 
 from .flow_execution import flow_is_paused
@@ -186,6 +187,7 @@ async def _recover_continuation(session, row, node, config):
         or binding.repo != row.repo
         or binding.provider_repository_id != row.provider_repository_id
         or binding.installation_id != row.installation_id
+        or artifact_scope(binding) != artifact_scope(row)
         or cycle.get("repo") != binding.repo
         or binding.pr_number != cycle.get("pr_number")
     ):
@@ -195,7 +197,9 @@ async def _recover_continuation(session, row, node, config):
         raise RunReportError(hold)
     await validate_report_start(session, row)
     try:
-        remote = await resolve_pr_identity(org_id=row.org_id, installation_id=row.installation_id, repo=row.repo, pr_number=binding.pr_number)
+        remote = await resolve_pr_identity(
+            org_id=row.org_id, installation_id=row.installation_id, repo=row.repo, pr_number=binding.pr_number, **provider_options(binding)
+        )
     except PrIdentityError:
         raise RunReportError("pr_head_unavailable", retryable=True) from None
     if (

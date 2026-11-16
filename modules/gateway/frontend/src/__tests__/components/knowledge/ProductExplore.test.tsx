@@ -1,0 +1,96 @@
+import { beforeEach, expect, it, vi } from 'vitest';
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { ProductExplore } from '@/components/knowledge/ProductExplore';
+import { getProductMap, type ProductMap } from '@/services/knowledge';
+
+vi.mock('@/services/knowledge', () => ({ getProductMap: vi.fn() }));
+
+const architecture: ProductMap = {
+  schema_version: 1, product_id: 'product-a',
+  groups: [{ id: 'repository:source-a', source_id: 'source-a', name: 'repo-a',
+    analyzed_revision: 'rev-a', publication_id: 'published-a' }],
+  components: [
+    { id: 'source-a:a', group_id: 'repository:source-a', source_id: 'source-a', record_id: 'a',
+      type: 'symbol', name: 'start', file: 'src/service.py', line: 2, responsibility: 'Defines start in src/service.py',
+      analyzed_revision: 'rev-a', origin: 'extracted', coverage: {},
+      evidence_refs: [{ object_key: 'file', version_id: 'v1', start: 0, end: 3 }] },
+    { id: 'source-a:b', group_id: 'repository:source-a', source_id: 'source-a', record_id: 'b',
+      type: 'symbol', name: 'finish', file: 'src/service.py', responsibility: 'Defines finish in src/service.py',
+      analyzed_revision: 'rev-a', origin: 'extracted', coverage: {}, evidence_refs: [] },
+  ],
+  edges: [{ id: 'source-a:call', from_id: 'source-a:a', to_id: 'source-a:b',
+    relation_type: 'calls', source_id: 'source-a' }],
+  coverage: { status: 'partial', omissions: ['mixed_revisions', 'unavailable_sources'],
+    analyzed_revisions: ['rev-a', 'rev-b'], source_count: 1, max_nodes: 200, truncated: false },
+};
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  vi.mocked(getProductMap).mockResolvedValue(architecture);
+});
+
+it('uses keyboard-accessible component buttons, follows supported calls and shows qualified evidence', async () => {
+  render(<ProductExplore productId="product-a" />);
+  const first = await screen.findByRole('button', { name: 'start symbol' });
+  first.focus();
+  await userEvent.keyboard('{Enter}');
+  expect(screen.getByRole('article', { name: 'Component evidence' })).toHaveTextContent('Defines start in src/service.py');
+  expect(screen.getByRole('article', { name: 'Component evidence' })).toHaveTextContent('version v1, bytes 0–3');
+  await userEvent.click(screen.getByRole('button', { name: 'Follow call to finish' }));
+  expect(screen.getByRole('article', { name: 'Component evidence' })).toHaveTextContent('Defines finish');
+  expect(screen.getByText(/No supported trace is available/)).toBeInTheDocument();
+});
+
+it('retains inspectable components while describing incomplete coverage', async () => {
+  render(<ProductExplore productId="product-a" />);
+  expect(await screen.findByRole('alert')).toHaveTextContent('mixed revisions, unavailable sources');
+  expect(screen.getByText(/Analyzed revisions: rev-a, rev-b; sources: 1; limit: 200/)).toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: 'start symbol' }));
+  expect(screen.getByRole('article', { name: 'Component evidence' })).toHaveTextContent('Source source-a');
+});
+
+it('shows truncation and partial source coverage without losing evidence drill-down', async () => {
+  vi.mocked(getProductMap).mockResolvedValueOnce({ ...architecture, coverage: {
+    ...architecture.coverage, omissions: ['source_partial', 'truncated'], truncated: true,
+  } });
+  render(<ProductExplore productId="product-a" />);
+  expect(await screen.findByRole('alert')).toHaveTextContent('source partial, truncated. Map truncated; Showing available components only');
+  await userEvent.click(screen.getByRole('button', { name: 'start symbol' }));
+  expect(screen.getByRole('article', { name: 'Component evidence' })).toHaveTextContent('version v1');
+});
+
+it('discards an old Product response and clears its selection on switch', async () => {
+  let complete!: (value: ProductMap) => void;
+  vi.mocked(getProductMap).mockImplementationOnce(() => new Promise(resolve => { complete = resolve; }))
+    .mockResolvedValueOnce({ ...architecture, product_id: 'product-b', groups: [], components: [], edges: [] });
+  const view = render(<ProductExplore productId="product-a" />);
+  view.rerender(<ProductExplore productId="product-b" />);
+  complete(architecture);
+  await waitFor(() => expect(getProductMap).toHaveBeenCalledWith('product-b', expect.any(AbortSignal)));
+  expect(await screen.findByText(/No current architecture has been verified/)).toBeInTheDocument();
+  expect(screen.queryByText('repo-a')).not.toBeInTheDocument();
+});
+
+it('clears an inspected component when switching Products during a delayed refresh', async () => {
+  let complete!: (value: ProductMap) => void;
+  vi.mocked(getProductMap).mockResolvedValueOnce(architecture)
+    .mockImplementationOnce(() => new Promise(resolve => { complete = resolve; }))
+    .mockResolvedValueOnce({ ...architecture, product_id: 'product-b', groups: [], components: [], edges: [] });
+  const view = render(<ProductExplore productId="product-a" />);
+  await userEvent.click(await screen.findByRole('button', { name: 'start symbol' }));
+  expect(screen.getByRole('article', { name: 'Component evidence' })).toHaveTextContent('Defines start');
+  await userEvent.click(screen.getByRole('button', { name: 'Refresh map' }));
+  await waitFor(() => expect(getProductMap).toHaveBeenCalledTimes(2));
+  view.rerender(<ProductExplore productId="product-b" />);
+  complete(architecture);
+  expect(await screen.findByText(/No current architecture has been verified/)).toBeInTheDocument();
+  expect(screen.queryByRole('article', { name: 'Component evidence' })).not.toBeInTheDocument();
+  expect(screen.queryByText('repo-a')).not.toBeInTheDocument();
+});
+
+it('does not call a failed or empty map a verified empty architecture', async () => {
+  vi.mocked(getProductMap).mockRejectedValueOnce(new Error('unavailable'));
+  render(<ProductExplore productId="product-a" />);
+  expect(await screen.findByRole('alert')).toHaveTextContent('not an empty architecture');
+});

@@ -1,6 +1,7 @@
 """Base Project defaults, authorization, shared allowances and durable accounting."""
 
 import asyncio
+import base64
 from dataclasses import replace
 from decimal import Decimal
 
@@ -23,6 +24,7 @@ from src.products.work_scope import (
     resolve_project,
     resolve_run_project,
 )
+from src.shared.models.audit import AuditLog
 from src.shared.models.budget import BudgetUsage
 from src.shared.models.organization import TeamMembership, User
 from tests.products.test_i05 import REQUEST, headers
@@ -42,6 +44,49 @@ async def product(test_client, source_member):
     created = await test_client.post("/v1/products", json=REQUEST, headers={"Idempotency-Key": "project_budget_fixture"})
     assert created.status_code == 201, created.text
     return created.json()
+
+
+async def test_budget_write_records_cli_reason_without_changing_dashboard_calls(test_client, db_session, source_member, product, meter):
+    url = f"/v1/projects/{product['project_id']}/budget"
+    changed = await test_client.put(url, json={"budget_usd": "250.00"}, headers={"X-ADP-Budget-Reason": "  Approved limit  "})
+    assert changed.status_code == 200, changed.text
+    audit = await db_session.scalar(select(AuditLog).where(AuditLog.event_type == "project_budget_changed"))
+    assert audit.details["reason"] == "Approved limit"
+    assert audit.details["budget_usd"] == "250.00"
+
+    dashboard = await test_client.put(url, json={"budget_usd": "200.00"})
+    assert dashboard.status_code == 200, dashboard.text
+    audits = (await db_session.scalars(select(AuditLog).where(AuditLog.event_type == "project_budget_changed"))).all()
+    assert len(audits) == 2
+    assert "reason" not in audits[-1].details
+
+
+async def test_budget_write_refuses_blank_reason(test_client, db_session, source_member, product, meter):
+    response = await test_client.put(
+        f"/v1/projects/{product['project_id']}/budget",
+        json={"budget_usd": "250.00"},
+        headers={"X-ADP-Budget-Reason": "   "},
+    )
+    assert response.status_code == 422
+    assert not (await db_session.scalars(select(AuditLog).where(AuditLog.event_type == "project_budget_changed"))).all()
+
+
+@pytest.mark.parametrize(
+    "reason_headers",
+    [
+        {"X-ADP-Budget-Reason-Base64": "not base64!"},
+        {"X-ADP-Budget-Reason-Base64": base64.b64encode(b"\xff").decode("ascii")},
+        {"X-ADP-Budget-Reason-Base64": base64.b64encode(b" ").decode("ascii")},
+        {"X-ADP-Budget-Reason-Base64": base64.b64encode(b"x" * 501).decode("ascii")},
+        {"X-ADP-Budget-Reason-Base64": "eA==", "X-ADP-Budget-Reason": "another reason"},
+    ],
+)
+async def test_invalid_encoded_reason_cannot_change_budget(test_client, db_session, source_member, product, meter, reason_headers):
+    url = f"/v1/projects/{product['project_id']}/budget"
+    response = await test_client.put(url, json={"budget_usd": "250.00"}, headers=reason_headers)
+    assert response.status_code == 422, response.text
+    assert (await test_client.get(url)).json()["budget_usd"] is None
+    assert await db_session.scalar(select(AuditLog).where(AuditLog.event_type == "project_budget_changed")) is None
 
 
 async def test_base_default_and_explicit_project_are_tenant_scoped(test_client, db_session, source_member, product):
@@ -102,6 +147,10 @@ async def test_owned_chat_defaults_to_base_and_revoked_member_cannot_continue(db
         "owned-session", work_scope_routes.SessionProject(product_id=product["product_id"]), db_session, source_member, None
     )
     assert result == {"product_id": product["product_id"], "project_id": product["project_id"]}
+    assert await work_scope_routes.read_session_project("owned-session", db_session, source_member, None) == result
+    with pytest.raises(HTTPException) as missing:
+        await work_scope_routes.read_session_project("unbound-session", db_session, source_member, None)
+    assert missing.value.status_code == 404
     child = await attach_session_run(db_session, tenant_id=source_member.org_id, user_id=owner.id, session_id="owned-session", run_id="paid-run")
     assert child.project_id == product["project_id"] and child.run_id == "paid-run"
     owned.return_value = {"messages": [{"role": "user", "content": "started"}]}
@@ -114,6 +163,9 @@ async def test_owned_chat_defaults_to_base_and_revoked_member_cannot_continue(db
     for membership in memberships:
         await db_session.delete(membership)
     await db_session.commit()
+    with pytest.raises(HTTPException) as denied:
+        await work_scope_routes.read_session_project("owned-session", db_session, source_member, None)
+    assert denied.value.status_code == 404
     with pytest.raises(ProjectScopeError):
         await attach_session_run(db_session, tenant_id=source_member.org_id, user_id=owner.id, session_id="owned-session", run_id="paid-run")
 
@@ -244,6 +296,14 @@ async def test_disabled_enforcement_observation_is_not_forgotten(db_session, pro
     target = await prepare_project_budget(db_session, meter, scope, enforce=False)
     await db_session.commit()
     assert await meter.observe("off-mode", [target])
+    # A second call may be observed while the first has no usage receipt.
+    # Turning enforcement off must not accidentally gate this preparation.
+    previous = await meter._client.hgetall(target.key())
+    next_target = await prepare_project_budget(db_session, meter, scope, enforce=False)
+    assert await meter._client.hgetall(target.key()) == previous
+    assert await meter.observe("off-mode-next", [next_target])
+    with pytest.raises(ValueError, match="Project spend cannot be confirmed"):
+        await prepare_project_budget(db_session, meter, scope)
     assert not (await meter.reserve("after-enable", Decimal(".1"), [target])).admitted
     await settle_usage(
         db_session,
@@ -257,7 +317,22 @@ async def test_disabled_enforcement_observation_is_not_forgotten(db_session, pro
     )
     await db_session.commit()
     await reconcile_project_budget(db_session, meter, target)
-    assert (await meter.snapshot(target)).total_usd == Decimal(".25")
+    assert await meter.snapshot(target) is None
+    with pytest.raises(ValueError, match="Project spend cannot be confirmed"):
+        await prepare_project_budget(db_session, meter, scope)
+    await settle_usage(
+        db_session,
+        org_id=source_member.org_id,
+        request_id="off-mode-next",
+        user_id=source_member.user_id,
+        cost=Decimal(".10"),
+        total_tokens=2,
+        entities=[("project", scope.project_id)],
+        reservation_scope_keys=[target.key()],
+    )
+    await db_session.commit()
+    target = await prepare_project_budget(db_session, meter, scope)
+    assert (await meter.snapshot(target)).total_usd == Decimal(".35")
     assert (await meter.reserve("after-receipt", Decimal(".1"), [target])).admitted
 
 

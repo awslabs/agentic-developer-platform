@@ -19,6 +19,21 @@ run's board remains available; tasks last reported in progress are not described
 as currently running. Task counts are agent reports, never proof of review,
 deployment or story acceptance. Removed tasks are not counted as completed.
 
+Engine-dispatched Codex development receives the accepted node's criteria and
+delivery requirements with its protected launch context. A linked issue may
+cover several stages or an entire epic; it supplies background without expanding
+the current assignment. The controller identifies each board by its flow, node
+and a digest of the accepted work. Retrying unchanged work resumes that board.
+A whole-issue board, another node's board, or changed requirements start a new
+board while preserving the previous file byte-for-byte under
+`.adp/tasks/archive/`. Archived tasks remain historical work, never implied passes.
+
+Roll out the dispatcher and worker together for scoped development. Older
+dispatches without node context retain their existing issue-based behavior.
+A running worker keeps its loaded board until it exits; updating the image does
+not rewrite an active assignment. Preserve its work and reconcile its exit before
+using normal recovery with the scoped runtime.
+
 Failure diagnosis is separate from the engine's current scheduling decision.
 Cards show the recorded failure category, responsible role, recommended next
 step and a link to that exact run. Known operations runtime diagnostics such as

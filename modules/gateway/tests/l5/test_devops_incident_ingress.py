@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from hashlib import sha256
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -460,7 +461,8 @@ async def test_gateway_submits_only_with_scoped_binding_and_delegation(tmp_path,
                     "enabled": True,
                     "visibility": "only_me",
                     "classification": "internal",
-                    "profile_ref": {**source, "record_type": "product"},
+                    "capabilities": ["investigation"],
+                    "profile_ref": {**source, "record_type": "product", "record_revision": "1"},
                     "limits": limits,
                     "devops": {"hosting_connection_ref": connection, "region": "us-east-1", "trigger_policies": [trigger]},
                 },
@@ -552,6 +554,12 @@ async def test_gateway_submits_only_with_scoped_binding_and_delegation(tmp_path,
             return configuration, version
 
         backend.current = current
+        backend.profile = AsyncMock(
+            return_value={
+                "revision": 1,
+                "configuration": {"selected_capabilities": [{"capability": "devops", "ownership_mode": "managed"}]},
+            }
+        )
         app = FastAPI()
         app.include_router(router)
         from src.l5_integration import backend as backend_dependency
@@ -585,7 +593,7 @@ async def test_gateway_submits_only_with_scoped_binding_and_delegation(tmp_path,
             budget.budget_amount_usd = Decimal("1.00")
             await session.commit()
             exhausted = await client.post(endpoint, json=request, headers={"Idempotency-Key": "manual-exhausted-00001"})
-            assert exhausted.status_code == 409 and exhausted.json()["detail"]["code"] == "budget_exhausted"
+            assert exhausted.status_code == 202, exhausted.text
             budget.budget_amount_usd = Decimal("5.00")
             session.add(
                 BudgetUsage(
@@ -601,16 +609,20 @@ async def test_gateway_submits_only_with_scoped_binding_and_delegation(tmp_path,
             )
             await session.commit()
             spent = await client.post(endpoint, json=request, headers={"Idempotency-Key": "manual-spent-00001"})
-            assert spent.status_code == 409 and spent.json()["detail"]["code"] == "budget_exhausted"
+            assert spent.status_code == 202, spent.text
             prior = await client.post(endpoint, json=request, headers=headers)
             assert prior.status_code == 202 and prior.json() == submitted.json()
         async with sessions() as independent:
-            run = (await independent.scalars(select(Run))).one()
-            receipt = (await independent.scalars(select(RunReceipt))).one()
-            work = (await independent.scalars(select(Work))).one()
-            assert (run.run_id, receipt.run_id, work.run_id) == (submitted.json()["run_id"],) * 3
-            assert run.admission["scope"] == scope and run.admission["delegation_id"] == "manual-work-grant"
-            assert run.input == request and queue == [({"schema_version": "1.0", "work_id": work.work_id, "generation": 1}, 0)]
+            runs = (await independent.scalars(select(Run))).all()
+            receipts = (await independent.scalars(select(RunReceipt))).all()
+            work = (await independent.scalars(select(Work))).all()
+            expected = {response.json()["run_id"] for response in (submitted, exhausted, spent)}
+            assert len(runs) == len(receipts) == len(work) == len(queue) == 3
+            assert {run.run_id for run in runs} == {receipt.run_id for receipt in receipts} == {item.run_id for item in work} == expected
+            assert all(
+                run.admission["scope"] == scope and run.admission["delegation_id"] == "manual-work-grant" and run.input == request for run in runs
+            )
+            assert {message[0]["work_id"] for message in queue} == {item.work_id for item in work}
         await session.rollback()
 
     async with sessions() as reset:
@@ -643,6 +655,7 @@ async def test_gateway_submits_only_with_scoped_binding_and_delegation(tmp_path,
                 return configuration, version
 
             service.current = current
+            service.profile = backend.profile
             try:
                 result = await service.submit("product-manual", "project-manual", "devops", request, key)
                 return result.run_id
@@ -650,13 +663,13 @@ async def test_gateway_submits_only_with_scoped_binding_and_delegation(tmp_path,
                 return error.detail["code"]
 
     contenders = await asyncio.gather(competing_request("concurrent-first-00001"), competing_request("concurrent-second-00001"))
-    assert arrivals == 2 and contenders.count("budget_exhausted") == 1
+    assert arrivals == 0 and "budget_exhausted" not in contenders
     async with sessions() as independent:
         runs = (await independent.scalars(select(Run).order_by(Run.run_id))).all()
         receipts = (await independent.scalars(select(RunReceipt))).all()
         queued = (await independent.scalars(select(Work))).all()
-        assert len(runs) == len(receipts) == len(queued) == len(queue) == 2
+        assert len(runs) == len(receipts) == len(queued) == len(queue) == 5
         assert {item.run_id for item in runs} == {item.run_id for item in receipts} == {item.run_id for item in queued}
-        assert next(item for item in contenders if item != "budget_exhausted") in {item.run_id for item in runs}
-        assert sum(Decimal(item.admission["limits"]["max_cost"]) for item in runs) == Decimal("2.00")
+        assert len(set(contenders)) == 2 and set(contenders) <= {item.run_id for item in runs}
+        assert all(item.admission["limits"]["max_cost"] == "1.00" for item in runs)
     await engine.dispose()

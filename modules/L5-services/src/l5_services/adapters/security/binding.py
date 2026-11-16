@@ -10,11 +10,13 @@ from l5_services.security_registration import observed_registration
 
 
 class SecurityBindingAdapter:
-    def __init__(self, client, provider_identity):
+    def __init__(self, client, provider_identity, *, scope_document=None, continuum_readback=None):
         if not {"account_id", "role_arn", "region", "verified_at"} <= provider_identity.keys():
             raise ValueError("verified provider identity is required")
         self.client = client
         self.provider_identity = provider_identity
+        self.scope_document = scope_document
+        self.continuum_readback = continuum_readback
 
     @staticmethod
     def _name(intent):
@@ -129,9 +131,14 @@ class SecurityBindingAdapter:
                         and receipt.get("operation_id") and receipt.get("intent_hash")
                         and native.get("name") == f'adp-{receipt["operation_id"]}'
                         and native.get("description") == f'ADP setup {receipt["intent_hash"]}'):
-                    model = await read_model(self.client, reference, registration, binding, selected_model)
+                    model = await read_model(self.client, reference, registration, binding, selected_model,
+                                             scope_document=self.scope_document)
                     if model:
                         readiness.append(model)
+            if self.continuum_readback is not None:
+                continuum = await self.continuum_readback()
+                if continuum:
+                    readiness.append(continuum)
             return {"native_resource_ref": reference, "provider_identity": self.provider_identity,
                     "state": "ready", "readiness": readiness, "gaps": []}
         previous_model = ([item for item in binding.readiness or []

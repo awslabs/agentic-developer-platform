@@ -149,8 +149,8 @@ async def test_source_less_finops_session_rechecks_broker_before_effect(monkeypa
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("capability", ("investigation", "release_verification"))
-async def test_devops_source_free_session_rechecks_scoped_broker_before_native_read(monkeypatch, capability):
+@pytest.mark.parametrize("capability,recovering", (("investigation", False), ("release_verification", False), ("investigation", True)))
+async def test_devops_source_free_session_rechecks_scoped_broker_before_native_read(monkeypatch, capability, recovering):
     monkeypatch.setenv("L5_SERVICE_ID", "devops")
     identity = {"account_id": "123456789012", "role_arn": "arn:aws:iam::123456789012:role/Selected",
                 "region": "us-east-1"}
@@ -164,6 +164,15 @@ async def test_devops_source_free_session_rechecks_scoped_broker_before_native_r
     run = SimpleNamespace(service_id="devops", **scope, run_id="run-one",
                           input={"capability": capability, "sources": []}, admission=admission)
     claim = SimpleNamespace(work_id="work-one", owner="leased-worker", fence=3)
+    if recovering:
+        from l5_services.devops.recovery import request_recovery
+
+        run.state, run.origin = "expired", "adp_submitted"
+        run.deadline_at = datetime.now(UTC) - timedelta(hours=1)
+        run.native_job_ref, run.monitoring = {"record_id": "existing-task"}, None
+        run.monitoring = request_recovery(run, datetime.now(UTC))
+        run.monitoring["devops_recovery"]["authorization"] = {"delegation_id": "read-only-grant", "delegation_version": 2}
+        claim.kind = "poll"
     issued = {"operation_id": "run-one", "attempt_id": "work-one", "delegation_revision": 2,
               "provider_identity": identity, "expires_at": (datetime.now(UTC) + timedelta(minutes=5)).isoformat()}
     gateway = AsyncMock()
@@ -187,6 +196,8 @@ async def test_devops_source_free_session_rechecks_scoped_broker_before_native_r
     assert await asyncio.to_thread(scoped.client("devops-agent").get_agent_space) == {"agentSpaceId": "fictional-space"}
     assert gateway.post.await_count == 2 and provider.reads == 1
     assert gateway.post.await_args.kwargs["json"]["lease_fence"] == 3
+    assert gateway.post.await_args.kwargs["json"]["delegation_id"] == ("read-only-grant" if recovering else "grant-one")
+    assert run.admission["delegation_id"] == "grant-one"
     gateway.post.side_effect = RuntimeError("revoked grant or stale lease")
     with pytest.raises(AuthorityRevoked, match="current Product work unavailable"):
         await asyncio.to_thread(scoped.client("devops-agent").get_agent_space)
@@ -357,3 +368,55 @@ def test_security_factory_mounts_only_qualified_context_contract(monkeypatch):
     monkeypatch.setenv("L5_CONSUMER_CONTRACTS", json.dumps({"security": {"product-context": contract}}))
     with pytest.raises(ValueError, match="qualified exact peer contract"):
         runtime.factory()
+
+
+async def test_security_recovery_rechecks_broker_without_rereading_expired_source(monkeypatch):
+    monkeypatch.setenv("L5_SERVICE_ID", "security")
+    identity = {"account_id": "123456789012", "role_arn": "arn:aws:iam::123456789012:role/Selected",
+                "region": "us-east-1"}
+    admission = {"scope": {"tenant_id": "tenant-one", "product_id": "product-one",
+                           "project_id": "project-one", "configuration_id": "config-one"},
+                 "connection_ref": {"tenant_id": "tenant-one", "project_id": "project-one",
+                                    "source_connection_id": "selected-one", "record_type": "connection",
+                                    "record_id": "selected-one", "record_revision": "revision-one"},
+                 "delegation_id": "grant-one", "delegation_version": 2, "provider_identity": identity}
+    run = SimpleNamespace(service_id="security", tenant_id="tenant-one", product_id="product-one",
+                          project_id="project-one", run_id="run-one", input={"capability": "code_review"},
+                          admission=admission, state="expired", native_job_ref={"record_id": "original-job"},
+                          monitoring=None, deadline_at=datetime.now(UTC) - timedelta(hours=2))
+    from l5_services.security_recovery import request_recovery
+    run.monitoring = request_recovery(run, datetime.now(UTC))
+    run.input["sources"] = [{"record_id": "original-source"}]
+    claim = SimpleNamespace(work_id="attempt-one", owner="worker-one", fence=3, kind="poll")
+    issued = {"operation_id": run.run_id, "attempt_id": claim.work_id, "delegation_revision": 2,
+              "provider_identity": identity,
+              "expires_at": (datetime.now(UTC) + timedelta(minutes=5)).isoformat()}
+    gateway = AsyncMock()
+    gateway.post.return_value = SimpleNamespace(json=lambda: issued, raise_for_status=lambda: None)
+
+    class Provider:
+        effects = 0
+
+        def client(self, service, region_name):
+            assert (service, region_name) == ("securityagent", "us-east-1")
+            return self
+
+        def batch_get_code_review_jobs(self):
+            self.effects += 1
+            return {"status": "observed"}
+
+    provider = Provider()
+    sources = AsyncMock()
+    scoped = await runtime_support.run_provider_session(
+        run, claim, gateway, sources, lambda *_: provider,
+        service_id="security", allowed_clients={"securityagent"})
+    with pytest.raises(AuthorityRevoked, match="outside service scope"):
+        scoped.client("s3")
+    assert await asyncio.to_thread(scoped.client("securityagent").batch_get_code_review_jobs) == {"status": "observed"}
+    assert gateway.post.await_count == 2 and provider.effects == 1
+    assert gateway.post.await_args.kwargs["json"]["lease_fence"] == 3
+    gateway.post.side_effect = RuntimeError("revoked or stale lease")
+    with pytest.raises(AuthorityRevoked, match="current Product work unavailable"):
+        await asyncio.to_thread(scoped.client("securityagent").batch_get_code_review_jobs)
+    assert provider.effects == 1
+    sources.read_source.assert_not_awaited()

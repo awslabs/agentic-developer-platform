@@ -10,8 +10,10 @@ stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-315532800}"
 
-cp "$module_dir/pyproject.toml" "$stage/"
+cp "$module_dir/pyproject.toml" "$module_dir/setup.py" "$stage/"
 cp -a "$module_dir/src" "$stage/"
+python3 "$repo_dir/libs/python/adp-provider-metadata/stage.py" \
+    "$stage/src/l5_services/_provider_metadata"
 mkdir -p "$stage/src/l5_services/contracts/v1"
 test -f "$repo_dir/docs/l5-services/contracts/v1/schemas.json"
 test -f "$repo_dir/docs/l5-services/contracts/v1/openapi.json"

@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { matchesSecurityScope, mutateSecurityRun, submitSecurityRun, type SecurityConfiguration, type SecurityRun, type SecurityRunInput, type Versioned } from '@/services/l5Services';
+import { matchesSecurityScope, mutateSecurityRun, prepareSecurityContinuumTarget, submitSecurityRun, type SecurityConfiguration, type SecurityRun, type SecurityRunInput, type Versioned } from '@/services/l5Services';
+import type { RecordReference } from '@/services/products';
 
 export type PendingSecurityAdmission = { receipt: string } & (
-  { kind: 'submit'; input: SecurityRunInput } | { kind: 'retry'; runId: string; reason: string; capability?: SecurityRunInput['capability'] }
+  { kind: 'submit'; input: SecurityRunInput }
+  | { kind: 'continuum_branch'; configuration_revision: number; binding_id: string; selector: RecordReference; capability?: 'code_review' | 'vulnerability_remediation' }
+  | { kind: 'retry'; runId: string; reason: string; capability?: SecurityRunInput['capability'] }
 );
 interface Props {
   productId: string; projectId: string; configuration: Versioned<SecurityConfiguration> | null; selection: string;
@@ -25,6 +28,10 @@ const captureActions: Record<string, string> = {
   source_capture_deadline_or_attempt_limit: 'Repository preparation reached its original deadline or retry limit. Review source connectivity and the saved authorization before starting another run.',
 };
 const windowMs = 10 * 60_000;
+const referenceKey = (ref: RecordReference) => JSON.stringify([ref.tenant_id, ref.project_id, ref.source_connection_id, ref.record_type, ref.record_id, ref.record_revision]);
+const scopedReference = (ref: RecordReference | undefined, tenant: string | undefined, project: string, type: string) => Boolean(ref
+  && ref.tenant_id === tenant && ref.project_id === project && ref.record_type === type
+  && [ref.source_connection_id, ref.record_id, ref.record_revision].every(part => typeof part === 'string' && part.length > 0));
 
 function restore(key: string | null, tenant: string | undefined, project: string): { pending: PendingSecurityAdmission | null; error: string } {
   try {
@@ -35,13 +42,21 @@ function restore(key: string | null, tenant: string | undefined, project: string
     if (value.kind === 'submit') {
       const input = value.input;
       if (!input || !Number.isInteger(input.configuration_revision) || input.configuration_revision < 1 || typeof input.binding_id !== 'string' || !input.binding_id
-        || !['code_review', 'threat_model'].includes(input.capability) || !Array.isArray(input.sources) || !input.sources.length
+        || !['code_review', 'threat_model', 'vulnerability_remediation'].includes(input.capability) || !Array.isArray(input.sources) || !input.sources.length
         || input.sources.some(source => source.tenant_id !== tenant || source.project_id !== project
           || [source.source_connection_id, source.record_id, source.record_revision].some(part => typeof part !== 'string' || !part)
-          || source.record_type !== (input.capability === 'code_review' ? 'repository_commit' : 'document'))
-        || (input.pr_base !== undefined && typeof input.pr_base !== 'string') || (input.pr_head !== undefined && typeof input.pr_head !== 'string')) throw new Error();
+          || source.record_type !== (input.capability === 'threat_model' ? 'document' : 'repository_commit'))
+        || (input.pr_base !== undefined && typeof input.pr_base !== 'string') || (input.pr_head !== undefined && typeof input.pr_head !== 'string')
+        || (input.continuum_target !== undefined && (!['code_review', 'vulnerability_remediation'].includes(input.capability)
+          || typeof input.continuum_target.target_id !== 'string' || !input.continuum_target.target_id
+          || !/^[a-f0-9]{64}$/.test(input.continuum_target.target_sha256)))) throw new Error();
+    } else if (value.kind === 'continuum_branch') {
+      if (!Number.isInteger(value.configuration_revision) || value.configuration_revision < 1
+        || typeof value.binding_id !== 'string' || !value.binding_id
+        || !scopedReference(value.selector, tenant, project, 'repository_branch')
+        || (value.capability !== undefined && !['code_review', 'vulnerability_remediation'].includes(value.capability))) throw new Error();
     } else if (value.kind !== 'retry' || typeof value.runId !== 'string' || !value.runId || typeof value.reason !== 'string' || !value.reason.trim()
-      || (value.capability !== undefined && !['code_review', 'threat_model'].includes(value.capability))) throw new Error();
+      || (value.capability !== undefined && !['code_review', 'threat_model', 'vulnerability_remediation'].includes(value.capability))) throw new Error();
     return { pending: value, error: '' };
   } catch { return { pending: null, error: 'The saved assessment receipt could not be read. Do not start another assessment; refresh assessment status and ask the platform administrator to recover the original request.' }; }
 }
@@ -88,6 +103,35 @@ export function useSecurityAdmission({ productId, projectId, configuration, sele
     try {
       while (current() && !controller.signal.aborted) {
         try {
+          if (request.kind === 'continuum_branch') {
+            const capability = request.capability ?? 'vulnerability_remediation';
+            setPreparation({ stage: 'Resolving the selected branch to a scan commit.', paused: false });
+            const prepared = await prepareSecurityContinuumTarget(productId, projectId, {
+              configuration_revision: request.configuration_revision, binding_id: request.binding_id,
+              ...(request.capability ? { capability: request.capability } : {}),
+            }, request.receipt, controller.signal);
+            if (!current()) return;
+            if (timedOut) { pause(); return; }
+            const { input, target } = prepared;
+            if (!target || !input || !scopedReference(target.selector, config?.scope.tenant_id, projectId, 'repository_branch')
+              || referenceKey(target.selector) !== referenceKey(request.selector)
+              || !scopedReference(target.source_ref, config?.scope.tenant_id, projectId, 'repository_commit')
+              || target.source_ref.source_connection_id !== request.selector.source_connection_id
+              || target.source_ref.record_id !== request.selector.record_id || !/^[a-f0-9]{40}$/.test(target.source_ref.record_revision)
+              || target.configuration_revision !== request.configuration_revision || target.binding_id !== request.binding_id
+              || input.configuration_revision !== request.configuration_revision || input.binding_id !== request.binding_id
+              || (target.capability ?? 'vulnerability_remediation') !== capability
+              || input.capability !== capability || input.sources?.length !== 1
+              || referenceKey(input.sources[0]) !== referenceKey(target.source_ref) || input.pr_base !== undefined || input.pr_head !== undefined
+              || !input.continuum_target?.target_id || input.continuum_target.target_id !== target.target_id
+              || !/^[a-f0-9]{64}$/.test(input.continuum_target.target_sha256)) throw new Error('Prepared scan target differs');
+            const pinned: PendingSecurityAdmission = { kind: 'submit', input, receipt: request.receipt };
+            // Save the pinned input before run admission; every retry uses these
+            // bytes even if the branch advances or Product defaults later change.
+            if (storageKey) sessionStorage.setItem(storageKey, JSON.stringify(pinned));
+            request = pinned; pendingRef.current = pinned; setPending(pinned);
+            setPreparation(null);
+          }
           const accepted = request.kind === 'submit'
             ? await submitSecurityRun(productId, projectId, request.input, request.receipt, controller.signal)
             : await mutateSecurityRun(productId, projectId, request.runId, 'retry', request.reason, request.receipt, controller.signal);
@@ -118,7 +162,9 @@ export function useSecurityAdmission({ productId, projectId, configuration, sele
           }
           const label = typeof response.detail.stage === 'string' ? stages[response.detail.stage] : undefined;
           const stage = typeof label === 'string' ? label : '';
-          const codeReview = request.kind === 'submit' ? request.input.capability === 'code_review' : request.capability === 'code_review';
+          const capability = request.kind === 'submit' ? request.input.capability
+            : request.kind === 'continuum_branch' ? request.capability ?? 'vulnerability_remediation' : request.capability;
+          const codeReview = capability === 'code_review' || capability === 'vulnerability_remediation';
           setPreparation({ stage, paused: !codeReview, ...(!codeReview ? { explanation: 'Refresh assessment status or retry the original receipt to check this request.' } : {}) });
           if (!codeReview) return;
           if (Date.now() >= deadline) { pause(); return; }

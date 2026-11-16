@@ -2,6 +2,7 @@
 
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+from hashlib import sha256
 
 import pytest
 from sqlalchemy import select
@@ -15,6 +16,12 @@ from test_security_binding import uncertain_setup_scenario
 
 NOW = datetime.now(UTC)
 ROLE = "arn:aws:iam::123456789012:role/SourceReader"
+
+
+async def scope_document():
+    content = b"# Architecture\nA client calls the authenticated API."
+    return {"content": content, "snapshot": {"snapshot_id": "snapshot-one",
+            "content": {"media_type": "text/markdown", "sha256": sha256(content).hexdigest()}}}
 
 
 class Native:
@@ -35,12 +42,19 @@ class Native:
             {"title": model["title"], "threatModelId": model_id}
             for model_id, model in self.models.items()]}
 
-    def create_threat_model(self, *, title, description, agentSpaceId, serviceRole):
-        self.creates.append((title, description, agentSpaceId, serviceRole))
+    def add_artifact(self, *, agentSpaceId, artifactContent, artifactType, fileName):
+        assert artifactContent.startswith(b"# Architecture") and artifactType == "MD"
+        assert agentSpaceId == self.space["agentSpaceId"] and fileName.endswith(".md")
+        return {"artifactId": "artifact-one"}
+
+    def create_threat_model(self, *, title, description, agentSpaceId, scopeDocs, serviceRole):
+        assert scopeDocs == [{"artifactId": "artifact-one"}]
+        assert serviceRole == ROLE
+        self.creates.append((title, description, agentSpaceId, scopeDocs))
         model_id = f"model-{len(self.creates)}"
         self.models[model_id] = {"threatModelId": model_id, "title": title,
                                  "description": description, "agentSpaceId": agentSpaceId,
-                                 "serviceRole": serviceRole, "createdAt": NOW}
+                                 "scopeDocs": scopeDocs, "serviceRole": serviceRole, "createdAt": NOW}
         if self.lost_response:
             raise TimeoutError("response lost after commit")
         return {"threatModelId": model_id}
@@ -68,11 +82,11 @@ def setup():
 @pytest.mark.asyncio
 async def test_owned_model_is_created_and_reconciled_without_repeating_create():
     native, identity, reference, binding = setup()
-    adapter = SecurityBindingAdapter(native, identity)
+    adapter = SecurityBindingAdapter(native, identity, scope_document=scope_document)
     first = await adapter.read(reference, identity, binding=binding)
     assert first["state"] == "ready"
     assert native.creates == [("adp-operation-one-threat-model", "ADP setup " + "a" * 64,
-                               "space-one", ROLE)]
+                               "space-one", [{"artifactId": "artifact-one"}])]
     binding.readiness = first["readiness"]
     assert current_registration(binding) == {"service_role": ROLE, "bucket": "example-source-staging"}
     assert current_model(binding)["record_id"] == "model-1"
@@ -87,9 +101,10 @@ async def test_owned_model_is_created_and_reconciled_without_repeating_create():
 async def test_lost_create_response_is_recorded_and_only_reconciled():
     native, identity, reference, binding = setup()
     native.lost_response = True
-    adapter = SecurityBindingAdapter(native, identity)
+    adapter = SecurityBindingAdapter(native, identity, scope_document=scope_document)
     unknown = await adapter.read(reference, identity, binding=binding)
-    assert unknown["readiness"][1] == {"kind": "threat_model_outcome_unknown"}
+    assert unknown["readiness"][1]["kind"] == "threat_model_outcome_unknown"
+    assert unknown["readiness"][1]["source_snapshot"]["snapshot_id"] == "snapshot-one"
     binding.readiness = unknown["readiness"]
     assert current_model(binding) is None
     native.lost_response = False
@@ -156,6 +171,7 @@ async def test_product_check_persists_model_readiness_in_durable_binding(uncerta
     native.space = scenario["native"].spaces["adp-" + started.json()["operation_id"]]
     native.space["awsResources"] = {"iamRoles": [ROLE], "s3Buckets": ["example-source-staging"]}
     scenario["adapter"].client = native
+    scenario["adapter"].scope_document = scope_document
 
     for generation in range(2):
         binding_response = await scenario["client"].get(scenario["path"] + "/bindings/" + binding_id)
@@ -201,3 +217,54 @@ async def test_explicit_selection_requires_exact_scoped_native_revision():
     observed = await adapter.read(reference, identity, binding=binding, selected_model=selected)
     assert observed["readiness"][1]["native_model_ref"] == selected
     assert not native.creates
+
+
+@pytest.mark.asyncio
+async def test_existing_expired_model_and_continuum_refresh_use_only_readback():
+    from l5_services.security_registration import current_continuum
+    native, identity, reference, binding = setup()
+    selected = {**reference, "record_type":"threat_model", "record_id":"existing-model"}
+    native.models["existing-model"] = {"threatModelId":"existing-model", "agentSpaceId":"space-one",
+        "title":"adp-operation-one-threat-model", "description":"ADP setup " + "a" * 64,
+        "serviceRole":ROLE, "createdAt":NOW}
+    native.models["other-model"] = {**native.models["existing-model"], "threatModelId":"other-model"}
+    expired = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
+    selection = {"integration":"selected"}
+    binding.readiness = [
+        {"kind":"code_review_source_registration", "observed_at":expired,
+         "registration":{"service_role":ROLE,"bucket":"example-source-staging"}},
+        {"kind":"threat_model", "native_model_ref":selected, "observed_at":expired},
+        {"kind":"continuum_integration", "selection":selection, "observed_at":expired}]
+    assert current_model(binding) is None and current_continuum(binding, {"continuum":selection}) is None
+    async def continuum():
+        return {"kind":"continuum_integration","selection":selection,"observed_at":datetime.now(UTC).isoformat()}
+    def forbidden(**_):
+        pytest.fail("Refreshing existing remediation readiness cannot create a native model or artifact")
+    native.create_threat_model = forbidden
+    native.add_artifact = forbidden
+    observed = await SecurityBindingAdapter(native, identity, continuum_readback=continuum).read(
+        reference, identity, binding=binding, selected_model=selected)
+    binding.readiness = observed["readiness"]
+    assert current_registration(binding) == {"service_role":ROLE,"bucket":"example-source-staging"}
+    assert current_model(binding) == selected
+    assert current_continuum(binding, {"continuum":selection}) == selection
+    assert not native.creates
+
+
+@pytest.mark.asyncio
+async def test_model_creation_requires_real_document_and_preserves_definitive_error():
+    from botocore.exceptions import ClientError
+
+    native, identity, reference, binding = setup()
+    adapter = SecurityBindingAdapter(native, identity)
+    with pytest.raises(ValueError, match="security_architecture_document_required"):
+        await adapter.read(reference, identity, binding=binding)
+    assert not native.creates
+
+    def rejected(**_):
+        raise ClientError({"Error": {"Code": "ValidationException", "Message": "private provider text"}}, "CreateThreatModel")
+
+    native.create_threat_model = rejected
+    adapter.scope_document = scope_document
+    with pytest.raises(ValueError, match="security_threat_model_create_rejected"):
+        await adapter.read(reference, identity, binding=binding)

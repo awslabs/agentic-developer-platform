@@ -48,7 +48,9 @@ def test_setup_replaces_deny_only_with_tagged_short_lived_creation_and_reads(sel
     assert read["Condition"]["StringEquals"]["aws:ResourceTag/adp:scope"] == plan["scope_fingerprint"]
     assert create["Resource"] == read["Resource"] == "arn:aws:aidevops:us-east-1:000000000000:agentspace/*"
     assert discover["Resource"] == "*" and discover["Action"] == ["aidevops:ListAgentSpaces"]
-    assert deny["NotAction"] == sorted(["aidevops:CreateAgentSpace", "aidevops:GetAgentSpace", "aidevops:ListAgentSpaces", "aidevops:ListGoals"])
+    assert create["Action"] == ["aidevops:CreateAgentSpace", "aidevops:TagResource"]
+    assert create["Condition"]["ForAllValues:StringEquals"] == {"aws:TagKeys": ["adp:scope"]}
+    assert deny["NotAction"] == sorted(["aidevops:CreateAgentSpace", "aidevops:TagResource", "aidevops:GetAgentSpace", "aidevops:ListAgentSpaces", "aidevops:ListGoals"])
     for statement in (create, read, discover):
         assert statement["Condition"]["DateLessThan"]["aws:CurrentTime"] == selected.config["expires_at"]
 
@@ -119,6 +121,9 @@ def test_resource_stage_discards_create_and_pins_association_passrole_and_resour
     associate = next(item for item in statements if item.get("Action") == ["aidevops:AssociateService"])
     assert associate["Resource"] == "arn:aws:aidevops:us-east-1:000000000000:agentspace/actual-space"
     assert associate["Condition"]["StringEquals"]["aidevops:ServiceType"] == "aws"
+    read = next(item for item in statements if item.get("Action") == ["aidevops:GetAssociation"])
+    assert read["Resource"] == associate["Resource"] + "/association/*"
+    assert read["Condition"] == statements[0]["Condition"]
     passing = next(item for item in statements if item.get("Action") == ["iam:PassRole"])
     assert passing["Resource"] == resources.config["fixture"]["resource_role_arn"]
     assert passing["Condition"]["StringEquals"] == {"iam:PassedToService": "aidevops.amazonaws.com"}

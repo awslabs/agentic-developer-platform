@@ -25,6 +25,8 @@ if name=="docker" and args[0]=="build":
  row["marker"]=(context/"source-marker").read_text()
  wheel_marker=context/"l5-wheel/source-marker"
  row["l5_marker"]=wheel_marker.read_text() if wheel_marker.is_file() else None
+ skills_marker=context/"skills-source/adp-flow/SKILL.md"
+ row["skills_marker"]=skills_marker.read_text() if skills_marker.is_file() else None
 if name=="kubectl" and args[0]=="apply":
  row["manifest"]=Path(args[-1]).read_text()
 with open(os.environ["CALLS"],"a") as f:f.write(json.dumps(row)+"\n")
@@ -220,6 +222,75 @@ class LocalPublicationTests(unittest.TestCase):
         )
         stage = self.root / "modules/L5-services/scripts/stage-gateway.sh"
         stage.parent.mkdir(parents=True)
+        for failure in ("missing", "failed"):
+            with self.subTest(failure=failure):
+                self.calls.unlink(missing_ok=True)
+                if failure == "failed":
+                    stage.write_text("#!/bin/bash\nexit 23\n")
+                revision = self.commit_source()
+                stage.write_text("#!/bin/bash\nexit 0\n")
+
+                result, calls = self.publish("adp-gateway", SOURCE_SHA=revision)
+
+                self.assertEqual(result.returncode, 127 if failure == "missing" else 23)
+                self.assertFalse(any(
+                    call["tool"] == "docker" and call["args"][0] in {"build", "push"}
+                    for call in calls
+                ))
+
+    def test_gateway_stages_skills_from_selected_archive_not_checkout(self):
+        (self.root / "modules/gateway/Dockerfile").write_text(
+            "FROM scratch\nCOPY skills-source/ /app/skills-source/\n"
+        )
+        stage = self.root / "modules/gateway/scripts/build-skills-archive.sh"
+        shutil.copyfile(ROOT / "modules/gateway/scripts/build-skills-archive.sh", stage)
+        source = self.root / "modules/agent-factory/skills"
+        (source / "adp-flow").mkdir(parents=True)
+        (source / "MANIFEST.json").write_text(json.dumps({
+            "schema_version": 1,
+            "skills": [{"name": "adp-flow", "clients": ["codex"], "invocation": "adp flow"}],
+        }))
+        marker = source / "adp-flow/SKILL.md"
+        marker.write_text("committed skills input")
+        revision = self.commit_source()
+        marker.write_text("uncommitted skills input")
+        stage.write_text("#!/bin/bash\nexit 99\n")
+        (self.root / "modules/gateway/Dockerfile").write_text("FROM scratch\n")
+
+        result, calls = self.publish("adp-gateway", SOURCE_SHA=revision)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        builds = [call for call in calls
+                  if call["tool"] == "docker" and call["args"][0] == "build"]
+        self.assertEqual(len(builds), 1)
+        self.assertEqual(builds[0]["skills_marker"], "committed skills input")
+        self.assertNotIn(str(self.root), builds[0]["context"])
+        self.assertEqual(
+            [call["args"] for call in calls
+             if call["tool"] == "docker" and call["args"][0] == "push"],
+            [["push", f"{REGISTRY}/adp-gateway:{revision}"]],
+        )
+
+    def test_legacy_gateway_ignores_checkout_skills_inputs(self):
+        (self.root / "modules/gateway/Dockerfile").write_text(
+            "FROM scratch\nCOPY skills-source/ /app/skills-source/\n"
+        )
+        stage = self.root / "modules/gateway/scripts/build-skills-archive.sh"
+        stage.write_text("#!/bin/bash\nexit 99\n")
+
+        result, calls = self.publish("adp-gateway", SOURCE_SHA=self.sha)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        builds = [call for call in calls
+                  if call["tool"] == "docker" and call["args"][0] == "build"]
+        self.assertEqual(len(builds), 1)
+        self.assertIsNone(builds[0]["skills_marker"])
+
+    def test_required_gateway_skills_staging_failure_prevents_build_and_push(self):
+        (self.root / "modules/gateway/Dockerfile").write_text(
+            "FROM scratch\nCOPY skills-source/ /app/skills-source/\n"
+        )
+        stage = self.root / "modules/gateway/scripts/build-skills-archive.sh"
         for failure in ("missing", "failed"):
             with self.subTest(failure=failure):
                 self.calls.unlink(missing_ok=True)

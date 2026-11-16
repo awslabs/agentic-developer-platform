@@ -16,7 +16,7 @@ SOURCE_TYPES = frozenset({"document", "repository", "repository_commit"})
 CHOICE_FIELDS = frozenset({
     "source_refs", "connection_ref", "region", "capabilities", "enabled",
     "visibility", "exclusions", "overrides", "triggers", "limits",
-    "purpose", "classification", "monitoring", "service_id", "devops", "finops", "well_architected", "transform",
+    "purpose", "classification", "monitoring", "continuum", "continuum_auto_rescan", "continuum_delivery_mode", "continuum_branch_selector", "code_review_branch_selector", "service_id", "devops", "finops", "well_architected", "transform",
 })
 
 
@@ -91,7 +91,7 @@ def configuration_options(profile: dict, available_sources: dict, service_id: st
     if complete:
         for item in available_sources.get("items", []):
             for reference in item.get("resources", []):
-                if service_id == "well_architected":
+                if service_id in {"security", "well_architected"}:
                     reference = canonical_source(reference)
                 if (_scoped_ref(reference, tenant_id, project_id)
                     and reference["record_type"] in source_types and reference not in sources):
@@ -111,8 +111,8 @@ def configuration_options(profile: dict, available_sources: dict, service_id: st
                         if any(isinstance(selection, dict) and selection.get("capability") == capability
                                and selection.get("ownership_mode") != "not_applicable" for selection in selections)]
     else:
-        capabilities = [capability for capability in ("threat_model", "code_review")
-                        if any(isinstance(selection, dict) and selection.get("capability") == capability
+        capabilities = [capability for capability in ("threat_model", "code_review", "vulnerability_remediation")
+                        if any(isinstance(selection, dict) and selection.get("capability") == ("code_review" if capability == "vulnerability_remediation" else capability)
                                for selection in selections)]
     reasons = []
     if service_id == "well_architected":
@@ -146,7 +146,7 @@ def populate_settings(
     *, refreshing: bool = False,
 ) -> tuple[dict, list[str]]:
     """Inherit only currently authorized Profile references; never guess a connection."""
-    if service_id == "well_architected":
+    if service_id in {"security", "well_architected"}:
         choices = canonical_choices(choices)
     source_types = ({"environment"} if service_id == "devops" else
                     {"repository", "repository_commit"} if service_id == "transform" else SOURCE_TYPES)
@@ -171,6 +171,14 @@ def populate_settings(
         raise ValueError("profile_ref must identify the authorized Profile revision")
     if set(choices) - CHOICE_FIELDS:
         raise ValueError("unsupported configuration choice")
+    if "continuum_auto_rescan" in choices and (
+        service_id != "security" or type(choices["continuum_auto_rescan"]) is not bool
+    ):
+        raise ValueError("continuum_auto_rescan must be a Security boolean preference")
+    if "continuum_delivery_mode" in choices and (
+        service_id != "security" or choices["continuum_delivery_mode"] not in ("pull_request", "auto_merge")
+    ):
+        raise ValueError("continuum_delivery_mode must select pull_request or auto_merge for Security")
     if service_id == "finops":
         if choices.get("service_id") != "finops" or not isinstance(choices.get("finops"), dict):
             raise ValueError("FinOps settings and service_id are required")
@@ -246,7 +254,7 @@ def populate_settings(
     authorized = set()
     for item in available_sources.get("items", []):
         for reference in item.get("resources", []):
-            if service_id == "well_architected":
+            if service_id in {"security", "well_architected"}:
                 reference = canonical_source(reference)
             if _scoped_ref(reference, tenant_id, project_id) and reference["record_type"] in source_types:
                 authorized.add(_ref_key(reference))
@@ -256,7 +264,7 @@ def populate_settings(
     inherited_sources = []
     for field in (("environments",) if service_id == "devops" else () if service_id == "finops" else ("repositories", "documents")):
         for reference in section.get(field) or []:
-            if service_id == "well_architected":
+            if service_id in {"security", "well_architected"}:
                 reference = canonical_source(reference)
             if _scoped_ref(reference, tenant_id, project_id) and _ref_key(reference) in authorized and reference not in inherited_sources:
                 inherited_sources.append(deepcopy(reference))
@@ -344,9 +352,21 @@ def populate_settings(
                 inherited_fields.append(field)
         elif field != "source_refs":
             settings[field] = deepcopy(choices[field])
-    for field in ("connection_ref", "region", "limits", "monitoring"):
+    if "continuum" in choices:
+        from l5_services.run_input import ContinuumSettings
+        selected = ContinuumSettings.model_validate(choices["continuum"])
+        reference = selected.integration_ref.model_dump()
+        if service_id != "security" or not _scoped_ref(reference, tenant_id, project_id) or reference["source_connection_id"] != (connection or {}).get("source_connection_id"):
+            raise ValueError("Continuum integration must use the selected Product connection")
+        settings["continuum"] = selected.model_dump()
+    for field in ("connection_ref", "region", "limits", "monitoring", "continuum_auto_rescan", "continuum_delivery_mode"):
         if field in choices:
             settings[field] = deepcopy(choices[field])
+    from l5_services.continuum_target import BRANCH_SELECTORS, branch_selection
+    for capability, field in BRANCH_SELECTORS.items():
+        if field in choices:
+            settings[field] = deepcopy(choices[field])
+            branch_selection({**settings, "service_id": service_id}, tenant_id, project_id, capability)
     if service_id == "devops":
         settings["service_id"] = "devops"
         settings["devops"] = deepcopy(choices["devops"])

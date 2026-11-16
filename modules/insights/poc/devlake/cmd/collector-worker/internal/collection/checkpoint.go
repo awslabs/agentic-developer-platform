@@ -11,7 +11,7 @@ func ReadSourceCheckpoint(ctx context.Context, db *sql.DB, source Source) (*stri
 	}
 	if db == nil || source.CellID == "" || source.TenantID == "" || source.ProjectID == "" ||
 		source.ConnectionID == "" || source.Scope == "" ||
-		(source.Tool != "github" && source.Tool != "jira") {
+		!supportedEvidenceTool(source.Tool) {
 		return nil, ErrIncomplete
 	}
 	var cursor string

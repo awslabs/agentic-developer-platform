@@ -24,6 +24,32 @@ state = load('release_state', 'upgrade-state.py')
 
 
 class ConfigTests(unittest.TestCase):
+    def test_validation_wiring_survives_source_and_portable_upgrades(self):
+        for portable in ('true', 'false'):
+            for module, saved in (
+                ('gateway', {'enable_codex_validation_route': True,
+                             'codex_validation_lambda_invoke_arn': 'arn:aws:apigateway:us-east-1:lambda:path/2015-03-31/functions/arn:aws:lambda:us-east-1:123456789012:function:validation/invocations'}),
+                ('webhook-ingress', {'codex_validation_service_endpoint': 'https://fixture.execute-api.us-east-1.amazonaws.com/test/tools/validation',
+                                     'task_persona_tools': {'agent-task-gpt-developer': ['repository.read', 'validation.run'],
+                                                            'agent-task-cyber': ['cyber.static']},
+                                     'task_tool_invoke_resources': ['arn:aws:execute-api:us-east-1:123456789012:fixture/test/POST/tools/validation',
+                                                                    'arn:aws:execute-api:us-east-1:123456789012:fixture/test/POST/tools/cyber']}),
+            ):
+                with self.subTest(portable=portable, module=module), patch.dict(os.environ, ADP_PORTABLE_RELEASE_CONFIG=portable):
+                    fixture = {'resources': [], 'outputs': {'release_configuration': {'value': saved}}}
+                    self.assertEqual(state.release_settings(fixture, module), saved)
+
+    def test_gitlab_automation_survives_source_and_portable_upgrades(self):
+        for portable in ('true', 'false'):
+            for module, saved in (
+                ('gateway', {'gitlab_automation_table': 'fixture-gitlab-registry'}),
+                ('webhook-ingress', {'gitlab_automation_table': 'fixture-gitlab-registry',
+                                    'gitlab_automation_instance': 'https://gitlab.example.test'}),
+            ):
+                with self.subTest(portable=portable, module=module), patch.dict(os.environ, ADP_PORTABLE_RELEASE_CONFIG=portable):
+                    fixture = {'resources': [], 'outputs': {'release_configuration': {'value': saved}}}
+                    self.assertEqual(state.release_settings(fixture, module), saved)
+
     def test_real_bundled_dev_settings_are_replaced_and_pass_foreign_account_gate(self):
         for account, environment, region in (('925091290508', 'dev', 'us-east-1'),
                                               ('111122223333', 'staging', 'eu-west-1')):
@@ -157,6 +183,68 @@ class ConfigTests(unittest.TestCase):
             # A transient hold is a recovery marker, not a retained operator input.
             declared = set(re.findall(r'= var\.([a-z0-9_]+)', output)) - {'orchestration_tick_upgrade_hold'}
             self.assertEqual(declared, set(contract[module]))
+
+    @patch.dict(os.environ, ADP_PORTABLE_RELEASE_CONFIG='true')
+    def test_portable_upgrade_retains_chat_inputs_omitted_by_older_outputs(self):
+        bindings = [{'source': 'chat', 'producer_role': 'arn:aws:iam::111122223333:role/ingest',
+                     'chat_supervisor_role': 'arn:aws:iam::111122223333:role/supervisor',
+                     'tenant_id': 'customer-org', 'personas': ['chief-of-staff']}]
+        expected = {'feature_chat_enabled': True, 'feature_assistant_ui_enabled': False,
+                    'model_root_bindings': bindings}
+        fixture = {'resources': [
+            {'mode': 'managed', 'type': 'aws_ssm_parameter', 'name': name,
+             'instances': [{'attributes': {'value': value}}]}
+            for name, value in [('feature_chat', 'true'), ('feature_assistant_ui', 'false'),
+                                ('model_root_bindings', json.dumps(bindings))]
+        ]}
+        for outputs in ({}, {'release_configuration': {'value': {}}},
+                        {'release_configuration': {'value': {'enable_api_gateway': True}}}):
+            with self.subTest(outputs=outputs):
+                fixture['outputs'] = outputs
+                before = json.dumps(fixture, sort_keys=True)
+                self.assertEqual(state.release_settings(fixture, 'gateway'),
+                                 {**expected, **outputs.get('release_configuration', {}).get('value', {})})
+                self.assertEqual(json.dumps(fixture, sort_keys=True), before)
+
+    @patch.dict(os.environ, ADP_PORTABLE_RELEASE_CONFIG='true')
+    def test_explicit_retained_chat_settings_win_including_disable_and_empty_bindings(self):
+        saved = {'feature_chat_enabled': False, 'feature_assistant_ui_enabled': True,
+                 'model_root_bindings': []}
+        fixture = {'outputs': {'release_configuration': {'value': saved}}, 'resources': [
+            {'mode': 'managed', 'type': 'aws_ssm_parameter', 'name': name,
+             'instances': [{'attributes': {'value': 'old-value-must-not-override-output'}}]}
+            for name in ('feature_chat', 'feature_assistant_ui', 'model_root_bindings')
+        ]}
+        self.assertEqual(state.release_settings(fixture, 'gateway'), saved)
+
+    @patch.dict(os.environ, ADP_PORTABLE_RELEASE_CONFIG='true')
+    def test_invalid_or_ambiguous_chat_state_refuses_portable_upgrade(self):
+        for name, value in [('feature_chat', 'yes'), ('feature_assistant_ui', True),
+                            ('model_root_bindings', 'not-json'), ('model_root_bindings', '{}'),
+                            ('model_root_bindings', '[1]'), ('model_root_bindings', None)]:
+            fixture = {'outputs': {'release_configuration': {'value': {}}}, 'resources': [
+                {'mode': 'managed', 'type': 'aws_ssm_parameter', 'name': name,
+                 'instances': [{'attributes': {'value': value}}]}
+            ]}
+            with self.subTest(name=name, value=value), self.assertRaises(ValueError):
+                state.release_settings(fixture, 'gateway')
+        fixture['resources'][0]['instances'] = [{'attributes': {'value': '[]'}}] * 2
+        with self.assertRaisesRegex(ValueError, 'Ambiguous retained chat input'):
+            state.release_settings(fixture, 'gateway')
+
+    @patch.dict(os.environ, ADP_PORTABLE_RELEASE_CONFIG='true')
+    def test_chat_recovery_does_not_import_child_module_or_data_parameters(self):
+        base = {'mode': 'managed', 'type': 'aws_ssm_parameter', 'name': 'feature_chat',
+                'instances': [{'attributes': {'value': 'true'}}]}
+        fixture = {'resources': [{**base, 'module': 'module.unrelated'}, {**base, 'mode': 'data'}]}
+        self.assertEqual(state.release_settings(fixture, 'gateway'), {})
+
+    @patch.dict(os.environ, ADP_PORTABLE_RELEASE_CONFIG='false')
+    def test_source_upgrade_keeps_operator_chat_overlay_authoritative(self):
+        fixture = {'outputs': {'release_configuration': {'value': {'feature_chat_enabled': False}}},
+                   'resources': [{'mode': 'managed', 'type': 'aws_ssm_parameter', 'name': 'feature_chat',
+                                  'instances': [{'attributes': {'value': 'false'}}]}]}
+        self.assertEqual(state.release_settings(fixture, 'gateway'), {})
 
     def test_portable_defaults_disable_test_users_and_reject_unsafe_templates_before_writes(self):
         for environment in ('dev', 'staging', 'prod'):

@@ -1,3 +1,5 @@
+import { meteredModelConfig } from './model-config.js';
+import { GitlabReviewClient } from "./gitlab-review.js";
 import { DEVELOPMENT_TIMEOUT_MS } from "./timeouts.js";
 import { parseReviewClosure, reconcileReviewedTasks, reviewClosureReport, reviewClosureSchema, type ReviewClosure } from './closure-report.js';
 import { reviewEvents, reviewSignal, reviewOperation } from "./review-observer.js";
@@ -153,7 +155,7 @@ export async function observePublishedRepair(
 export function createReviewServices(runtime: ReviewRuntime & { repository: string }): EngineReviewServices {
   const instructions = loadSharedInstructions("reviewer", readFileSync(new URL("../prompts/reviewer.md", import.meta.url), "utf8"));
   const codex = new Codex({ baseUrl: runtime.proxyBaseUrl,
-    apiKey: "sigv4-proxy-placeholder", config: { developer_instructions: instructions.text }, env: { ...childEnvironment(), ...(runtime.observer?.control ? { ADP_CODEX_CONTROL_SOCKET: runtime.observer.control.socket } : {}) } });
+    apiKey: "sigv4-proxy-placeholder", config: meteredModelConfig(instructions.text, runtime.proxyBaseUrl), env: { ...childEnvironment(), ...(runtime.observer?.control ? { ADP_CODEX_CONTROL_SOCKET: runtime.observer.control.socket } : {}) } });
   // Retained turns share one execution allowance; CI polling does not consume it.
   const budget = new ModelExecutionBudget(Number(process.env.CODEX_REVIEWER_TURN_TIMEOUT_MS ?? DEVELOPMENT_TIMEOUT_MS));
   const thread = () => codex.startThread({ workingDirectory: runtime.workspace,
@@ -164,7 +166,7 @@ export function createReviewServices(runtime: ReviewRuntime & { repository: stri
   // conversations separate. A retry resumes its own thread and working tree.
   const inspection = thread();
   const repair = thread();
-  const github = new GitHubClient(runtime.repository ?? "", runtime.getGitHubToken ?? (async () => {
+  const github = runtime.provider === "gitlab" ? new GitlabReviewClient(runtime.repository, runtime.mergeRequest) : new GitHubClient(runtime.repository ?? "", runtime.getGitHubToken ?? (async () => {
       // The shared worker rotates this file; long reviews must not retain an expired token.
       try { return (await readFile(process.env.ADP_TOKEN_FILE ?? "/tmp/.adp-gh-token", "utf8")).trim() || runtime.githubToken; }
       catch { return runtime.githubToken; }
@@ -172,7 +174,9 @@ export function createReviewServices(runtime: ReviewRuntime & { repository: stri
   return {
     github,
     checks: observeReviewerChecks,
-    deliver: (result, envelope) => deliverEngineReview(github, result, envelope),
+    deliver: (result, envelope) => {
+      return deliverEngineReview(github, result, envelope);
+    },
     review: async prompt => {
       runtime.observer?.explanation('Reviewing correctness and security, and running the relevant tests.');
       return budget.run(async signal => parseEngineVerdict((await runResumableTurn(inspection, prompt,
@@ -218,9 +222,13 @@ async function runEngineReviewPass(
   runtime: ReviewRuntime,
   supplied?: EngineReviewServices,
   ciEvidence?: ReviewerChecks,
+  carriedScopeNotes: string[] = [],
 ) {
   const { cycle } = envelope;
-  if (!runtime.workspace || !runtime.githubToken || !runtime.proxyBaseUrl) {
+  // #9702: controller-generated out-of-scope observations survive later passes
+  // (another repair, base revalidation) so the final verdict still carries them.
+  const scopeNotes = [...carriedScopeNotes];
+  if (!runtime.workspace || (runtime.provider !== "gitlab" && !runtime.githubToken) || !runtime.proxyBaseUrl) {
     throw new Error("Engine Codex review requires the shared worker runtime");
   }
   const controller = supplied ?? createReviewServices({ ...runtime, repository: envelope.repository });
@@ -245,8 +253,23 @@ async function runEngineReviewPass(
   const availableBase = await localRun("git", ["cat-file", "-e", `${baseSha}^{commit}`],
     { cwd: runtime.workspace, env: localEnv, allowFailure: true });
   if (availableBase.exitCode !== 0) {
-    await authenticatedGit(runtime, ["fetch", "--no-tags", repositoryUrl(envelope.repository), baseSha]);
+    await authenticatedGit(runtime, ["fetch", "--no-tags", repositoryUrl(envelope.repository, runtime.provider), baseSha]);
   }
+  // #9702: a head that does not contain the current base is behind it. GitHub
+  // reports such a PR as mergeable when nothing conflicts, so the canonical
+  // observer cannot see it; local ancestry can. A repair batch on a stale head
+  // integrates the base first, so failures that newer base commits explain
+  // (a newer migration, fixture or generated file) are never "fixed" by editing
+  // tests or unrelated modules.
+  const staleBase = (await localRun("git", ["merge-base", "--is-ancestor", baseSha, "HEAD"],
+    { cwd: runtime.workspace, env: localEnv, allowFailure: true })).exitCode !== 0;
+  // The story's own files: everything the assigned head changed against its
+  // merge base with the current base. Pre-existing files outside this set that
+  // a repair edits are reported as out-of-scope changes (#9702).
+  const storyMergeBase = await git(["merge-base", expected, baseSha]);
+  const storyFiles = new Set((await git(["diff", "--no-ext-diff", "--no-textconv", "--name-only", "-z", storyMergeBase, expected]))
+    .split("\0").filter(Boolean));
+  const trackedAtHead = new Set((await git(["ls-tree", "-r", "--name-only", "-z", expected])).split("\0").filter(Boolean));
   const branch = await git(["symbolic-ref", "--short", "HEAD"]);
   const config = await readFile(join(runtime.workspace, ".git", "config"), "utf8");
   const trackedDiff = () => git(["diff", "--no-ext-diff", "--no-textconv", "--binary", "HEAD"]);
@@ -330,23 +353,29 @@ async function runEngineReviewPass(
     if (initialPr.head.repo?.full_name?.toLowerCase() !== envelope.repository.toLowerCase()) {
       throw new Error("Engine story repairs require the bound repository branch");
     }
-    if (conflict) {
+    const integrateBase = conflict || staleBase;
+    let mergedFiles = new Set<string>();
+    if (integrateBase) {
       // The controller prepares the exact base merge. The model only resolves
       // files; HEAD/branch/config and the publication lease remain fenced.
-      await authenticatedGit(runtime, ["fetch", "--no-tags", repositoryUrl(envelope.repository), baseSha]);
+      await authenticatedGit(runtime, ["fetch", "--no-tags", repositoryUrl(envelope.repository, runtime.provider), baseSha]);
       const merge = await localRun("git", ["-c", "core.hooksPath=/dev/null", "merge", "--no-commit", "--no-ff", baseSha],
         { cwd: runtime.workspace, env: localEnv, allowFailure: true });
       if (merge.exitCode && !await git(["ls-files", "--unmerged"])) throw new Error("Could not prepare the assigned base merge");
       const pendingMerge = await localRun("git", ["rev-parse", "--verify", "MERGE_HEAD"],
         { cwd: runtime.workspace, env: localEnv, allowFailure: true });
       if (pendingMerge.exitCode === 0) mergeBase = baseSha;
+      // Files the base merge itself brings in are the base's work, not the repair's.
+      mergedFiles = new Set((await git(["diff", "--no-ext-diff", "--no-textconv", "--name-only", "-z", expected, baseSha]))
+        .split("\0").filter(Boolean));
+      if (!conflict) runtime.observer?.explanation(`The branch was behind base ${baseSha.slice(0, 10)}; merged the current base before repairing so stale-branch failures are not patched around.`);
     }
     // One repair batch, then independent verification. A checkpoint label or an
     // unfinished checklist cannot schedule another repair without a real finding.
     {
       const taskHint = board ? ` Existing task board (reporting context only; preserve unfinished entries honestly):\n${renderTaskBoard(board)}` : "";
       const findings = verdict ? verdict.findings.filter(finding => finding.blocking) : repairFindings(cycle.findings);
-      const prompt = `${context}\n\nFix the assigned concrete defects in one bounded batch and run the relevant tests.${taskHint} Do not work the board's first open task or collect missing evidence merely because it is listed. Resolve the assigned defects using the current PR's accepted scope. ${conflict ? `The controller prepared a merge of base ${baseSha}; resolve every conflict while preserving the story and current base behavior.` : ""} You own the repair; do not hand it to a developer or ask for another scope approval. Return complete when the batch is finished, awaiting_ci when it needs publication and CI, or checkpoint/blocked with the specific unresolved defect. The next inspection verifies the fixes and affected behavior; your outcome, board and remainingWork do not determine approval. Do not commit, push, merge, alter Git configuration, call GitHub or write review reports.\n\n<findings-data>${JSON.stringify(findings).replaceAll("<", "\\u003c").replaceAll(">", "\\u003e")}</findings-data>`;
+      const prompt = `${context}\n\nFix the assigned concrete defects in one bounded batch. Re-evaluate applicable CI from the target branch, complete changed-file set and provider configuration. Run its locally executable lint, format, type, build and test commands with pinned tools on the final repaired tree; fix failures and report CI-only checks honestly.${taskHint} Do not work the board's first open task or collect missing evidence merely because it is listed. Resolve the assigned defects using the current PR's accepted scope. ${conflict ? `The controller prepared a merge of base ${baseSha}; resolve every conflict while preserving the story and current base behavior.` : staleBase ? `The branch was behind its base, so the controller prepared a merge of current base ${baseSha} into the working tree. Failures that newer base commits explain (a newer migration, fixture, lock file or generated file) are resolved by that merge: re-run the failing checks against the merged tree before changing anything, and never patch tests, other modules or workflows to make a stale branch pass.` : ""} Change only files inside the story's accepted scope or files the assigned findings name; editing unrelated modules, shared verification scripts or workflows to make a check pass is out of scope and will be reported. You own the repair; do not hand it to a developer or ask for another scope approval. Return complete when the batch is finished, awaiting_ci when it needs publication and CI, or checkpoint/blocked with the specific unresolved defect. The next inspection verifies the fixes and affected behavior; your outcome, board and remainingWork do not determine approval. Do not commit, push, merge, alter Git configuration, call the repository provider or write review reports.\n\n<findings-data>${JSON.stringify(findings).replaceAll("<", "\\u003c").replaceAll(">", "\\u003e")}</findings-data>`;
       milestone = await controller.fix(prompt, board);
       await verifyGit(expected);
       if (milestone) {
@@ -383,6 +412,30 @@ async function runEngineReviewPass(
       const batchFiles = [...new Set([...(await git(["diff", "--no-ext-diff", "--no-textconv", "--name-only", "-z", "HEAD"]))
         .split("\0").filter(Boolean), ...(await untracked()).filter(file => !baseline.has(file))])];
       verdict = await inspect(expected, true, batchFiles);
+      // #9702: pre-existing files outside the story and the assigned findings
+      // that this batch edited. New files are the story's own additions; files
+      // the base merge brought in are the base's. Reported, never silently merged.
+      const named = new Set<string>();
+      for (const finding of findings) {
+        if (finding && typeof finding === "object") {
+          for (const key of ["file", "path"]) {
+            const value = (finding as Record<string, unknown>)[key];
+            if (typeof value === "string") named.add(value.replace(/^\.\//, "").split(":")[0] ?? value);
+          }
+        }
+      }
+      // Legacy textual findings: any token that is an actual tracked path counts, extension or not.
+      for (const token of JSON.stringify(findings).match(/[\w./-]+/g) ?? []) {
+        const candidate = token.replace(/^\.\//, "");
+        if (trackedAtHead.has(candidate)) named.add(candidate);
+      }
+      const outOfScope = batchFiles.filter(file => trackedAtHead.has(file) && !storyFiles.has(file) && !mergedFiles.has(file)
+        && !named.has(file) && !file.startsWith(".adp/"));
+      if (outOfScope.length) {
+        const note = `Repair changed files outside the story's scope: ${outOfScope.slice(0, 20).join(", ")}${outOfScope.length > 20 ? ` (+${outOfScope.length - 20} more)` : ""}. The story's files and the assigned findings did not name them.`;
+        runtime.observer?.activity(note);
+        if (!scopeNotes.includes(note)) scopeNotes.push(note);
+      }
       if (milestone) {
         verdict = { ...verdict, validationGaps: [...verdict.validationGaps,
           ...milestone.remainingWork.map(item => `Repair report (unverified): ${item}`)] };
@@ -434,7 +487,7 @@ async function runEngineReviewPass(
         throw new Error("Committed repair differs from the inspected tree; nothing pushed");
       }
       await authenticatedGit(runtime, ["push", `--force-with-lease=refs/heads/${initialPr.head.ref}:${expected}`,
-        repositoryUrl(envelope.repository), `HEAD:refs/heads/${initialPr.head.ref}`]);
+        repositoryUrl(envelope.repository, runtime.provider), `HEAD:refs/heads/${initialPr.head.ref}`]);
     } else {
       // An unpublished repaired tree is not evidence about the remote commit.
       if (files.length || mergeBase) {
@@ -445,7 +498,7 @@ async function runEngineReviewPass(
   }
   if (head !== expected) {
     await observePublishedRepair(controller.github, cycle.pr_number, expected, head, initialPr.head.ref);
-    runtime.observer?.explanation(`Published inspected repair: https://github.com/${envelope.repository}/commit/${head}. ${milestone?.summary ?? 'The repairs are now on the PR branch.'} Checking required CI and merge eligibility.`);
+    runtime.observer?.explanation(`Published inspected repair: ${runtime.provider === "gitlab" ? `${process.env.ADP_GITLAB_INSTANCE}/${envelope.repository}/-/commit/${head}` : `https://github.com/${envelope.repository}/commit/${head}`}. ${milestone?.summary ?? 'The repairs are now on the PR branch.'} Checking required CI and merge eligibility.`);
     if (board && controller.github.updatePullRequestBody) {
       // Keep the PR description's board current so the next process (or a
       // human) reads real state, not the developer's first draft.
@@ -463,9 +516,13 @@ async function runEngineReviewPass(
     if (current.head.sha !== head) throw new Error("PR head changed before review delivery");
   }
   if (!verdict) throw new Error("Engine review produced no inspection");
+  if (scopeNotes.length) {
+    verdict = { ...verdict, validationGaps: [...verdict.validationGaps, ...scopeNotes.filter(note => !verdict!.validationGaps.includes(note))] };
+  }
   // CI evidence remains bound to its observed base if main moved during this
   // inspection. The delivery loop must repair/revalidate that change next.
   return { status: "engine_reviewed", sha: head, merged, reviewed_base_sha: ciEvidence?.base_sha ?? baseSha,
+    ...(scopeNotes.length ? { scope_notes: scopeNotes } : {}),
     repair_base_sha: head !== expected ? expected : null,
     checkpoint_remaining: [] as string[], // Compatibility field; board metadata never schedules repairs.
     ...(milestone?.outcome === "awaiting_ci" ? { awaiting_ci: true } : {}),
@@ -532,7 +589,7 @@ async function runEngineReviewLoop(
       const previous = result;
       result = await runEngineReviewPass({ ...envelope, cycle: { ...envelope.cycle,
         head_sha: result.sha, action: "repair", findings: repairFindings(result.report.findings),
-      } }, runtime, controller);
+      } }, runtime, controller, undefined, result.scope_notes);
       if (result.sha === previous.sha) break;
     }
     return finish();
@@ -625,7 +682,7 @@ async function runEngineReviewLoop(
       const previous = result;
       result = await runEngineReviewPass({ ...envelope, cycle: { ...envelope.cycle,
         head_sha: result.sha, action: "review", findings: result.report.findings,
-      } }, runtime, controller, checks);
+      } }, runtime, controller, checks, result.scope_notes);
       deadline += Math.max(0, now() - validationStarted);
       result = { ...result, repair_base_sha: previous.repair_base_sha };
       continue; // Reobserve head/base and CI after the model call, before merge.
@@ -658,7 +715,7 @@ async function runEngineReviewLoop(
       const repairStarted = now();
       result = await runEngineReviewPass({ ...envelope, cycle: { ...envelope.cycle,
         head_sha: result.sha, action: needsRepair ? "repair" : "review", findings,
-      } }, runtime, controller);
+      } }, runtime, controller, undefined, result.scope_notes);
       // Repair work has its own shared model deadline. Preserve time already
       // spent waiting for CI without charging implementation against it too.
       deadline += Math.max(0, now() - repairStarted);

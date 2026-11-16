@@ -3,7 +3,10 @@
 # ruff: noqa: F811
 import hashlib
 import json
+import time
+from contextlib import asynccontextmanager
 from copy import deepcopy
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -19,7 +22,8 @@ from src.tasks.dynamo_read_store import DynamoTaskReadStore
 from src.tasks.store import TaskStoreError
 from tests.agentauth.test_task_repository_policy import BINDING
 from tests.agentauth.test_task_repository_publication import LOCAL, MANIFEST, REMOTE, SOURCE, TREE
-from tests.tasks.test_store import NOW, _bind_attempt, _request, client, store  # noqa: F401
+from tests.tasks.test_store import NOW, _bind_attempt, _request, client  # noqa: F401
+from tests.tasks.test_store import concurrent_store as store  # noqa: F401
 
 
 @pytest.fixture
@@ -77,7 +81,7 @@ def publication(store, monkeypatch):
         store,
         artifacts=artifacts,
         staging=SimpleNamespace(read=lambda _: {"commit": SOURCE}),
-        validations=SimpleNamespace(read=validations),
+        validations=SimpleNamespace(read_latest=validations),
         authorize=authorize,
         publisher=publisher,
     )
@@ -130,7 +134,7 @@ async def test_invalid_validation_never_claims_or_publishes(publication, fault):
         def mismatch(**kw):
             raise TaskStoreError("Validation tree differs from publication")
 
-        s.service.validations.read = mismatch
+        s.service.validations.read_latest = mismatch
     with pytest.raises(TaskStoreError):
         await s.service.execute(s.identity, **s.arguments)
     s.publisher.assert_not_awaited()
@@ -206,12 +210,21 @@ async def test_different_intent_cannot_replace_confirmed_publication(publication
     s.publisher.assert_awaited_once()
 
 
-def test_http_route_authenticates_attempt_and_publishes_with_durable_receipt(publication, monkeypatch):
+@pytest.mark.parametrize("protocol", ["legacy", "async-v1", "capacity", "draining", "unknown"])
+def test_http_route_authenticates_attempt_and_polls_durable_publication(publication, monkeypatch, protocol):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
-    from src.agentauth import task_repository_publication, task_source_staging, task_tool_routes, task_validation_evidence
+    from src.agentauth import (
+        task_background,
+        task_publication_service,
+        task_repository_publication,
+        task_source_staging,
+        task_tool_routes,
+        task_validation_evidence,
+    )
     from src.agentauth.routes import require_agent_transport
+    from src.shared import database
     from src.shared.database import get_db
     from src.tasks import routes
 
@@ -223,10 +236,37 @@ def test_http_route_authenticates_attempt_and_publishes_with_durable_receipt(pub
     monkeypatch.setattr(task_source_staging, "TaskSourceStaging", lambda *a, **kw: s.service.staging)
     monkeypatch.setattr(task_validation_evidence, "TaskValidationEvidence", lambda *a, **kw: s.service.validations)
     monkeypatch.setattr(task_repository_publication, "publish_task_change", s.publisher)
+    owner = AsyncMock()
+    monkeypatch.setattr(task_tool_routes, "require_current_owner", owner)
+    proof = SimpleNamespace(deadline_at=NOW + timedelta(minutes=10), reauthorize=AsyncMock())
+    monkeypatch.setattr(task_background.RequestProof, "capture", lambda *args: proof)
+    service_type = task_publication_service.TaskPublicationService
+    monkeypatch.setattr(task_publication_service, "TaskPublicationService", lambda *args, **kw: service_type(*args, **kw, clock=lambda: NOW))
+    sessions = []
+
+    @asynccontextmanager
+    async def session():
+        sessions.append("opened")
+        try:
+            yield SimpleNamespace(expire_all=lambda: None)
+        finally:
+            sessions.append("closed")
+
+    monkeypatch.setattr(database, "get_session_factory", lambda: session)
+
+    async def publish(**kwargs):
+        await kwargs["reauthorize"]()
+        return s.result
+
+    s.publisher.side_effect = publish
     app = FastAPI()
     app.dependency_overrides[require_agent_transport] = lambda: None
     app.dependency_overrides[get_db] = lambda: None
     app.include_router(task_tool_routes.router)
+    if protocol == "capacity":
+        app.state.task_provider_work = {str(index): None for index in range(task_background.MAX_BACKGROUND_OPERATIONS)}
+    elif protocol == "draining":
+        app.state.shutting_down = True
     body = {
         "schema_version": "1.0",
         "attempt": {
@@ -235,12 +275,31 @@ def test_http_route_authenticates_attempt_and_publishes_with_durable_receipt(pub
         },
         **s.arguments,
     }
-    with TestClient(app) as http:
+    header_value = "unsupported" if protocol == "unknown" else task_background.PROVIDER_PROTOCOL
+    headers = {} if protocol == "legacy" else {task_background.PROVIDER_PROTOCOL_HEADER: header_value}
+    with TestClient(app, headers=headers) as http:
         response = http.post("/internal/v1/agent/task/repository-publication", json=body)
+        if protocol in {"capacity", "draining", "unknown"}:
+            assert response.status_code == (400 if protocol == "unknown" else 409), response.text
+            s.publisher.assert_not_awaited()
+            assert s.service.read(s.identity) is None and sessions == []
+            return
+        if protocol == "async-v1":
+            assert response.status_code == 202, response.text
+            pending = response.json()
+            assert pending["attempt"] == body["attempt"] and pending["operation"] == "repository-publication"
+            for _ in range(100):
+                response = http.post("/internal/v1/agent/task/repository-publication", json=body)
+                if response.status_code != 202:
+                    break
+                assert response.json() == pending
+                time.sleep(0.01)
         assert response.status_code == 200, response.text
         assert response.json()["provider_head"] == REMOTE
         duplicate = http.post("/internal/v1/agent/task/repository-publication", json=body)
         assert duplicate.json() == response.json()
         s.publisher.assert_awaited_once()
+        proof.reauthorize.assert_awaited()
+        assert owner.await_count >= 2 and sessions == ["opened", "closed"]
         body["attempt"]["runtime_attempt_id"] = "00000000-0000-4000-8000-000000000000"
         assert http.post("/internal/v1/agent/task/repository-publication", json=body).status_code == 404

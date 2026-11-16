@@ -105,6 +105,59 @@ echo "${ADP_TEST_EIC_UID:-997}"
         self.assertLess(calls.index("systemctl daemon-reload"), calls.index("systemctl enable adp-job-firewall.service"))
         self.assertFalse((self.root / "run/adp-job-ready").exists())
 
+    def test_public_ci_keeps_private_network_and_metadata_denied_after_restart(self):
+        self.bake()
+        self.run_host("--enforce")
+        self.run_host("--allow", "10.0.0.10", "10.0.0.11")
+        dhcp_dns = self.root / "etc/dhcp-resolv.conf"
+        dhcp_dns.write_text("nameserver 10.0.0.2\n")
+        (self.root / "etc/resolv.conf").symlink_to(dhcp_dns)
+        self.run_host("--internet")
+        policy = (self.root / "etc/adp/job-firewall.nft").read_text()
+        for chain in ("forward", "output"):
+            rules = policy.split("chain " + chain + " {", 1)[1].split("\n  }", 1)[0]
+            self.assertLess(rules.index("ip daddr 169.254.169.254 drop"), rules.index('comment "adp-public-ci"'))
+            self.assertLess(rules.index("10.0.0.0/8, 100.64.0.0/10"), rules.index('comment "adp-public-ci"'))
+            self.assertIn("1.1.1.1 udp dport 53 accept", rules)
+            self.assertIn("ip daddr 10.0.0.10 tcp dport 443 accept", rules)
+            self.assertIn("ip daddr 10.0.0.11 tcp dport 443 accept", rules)
+        self.assertIn('iifname "br-*" oifname "br-*" accept', policy)
+        self.assertEqual((self.root / "etc/resolv.conf").read_text(), "nameserver 1.1.1.1\noptions timeout:2 attempts:3\n")
+        self.assertFalse((self.root / "etc/resolv.conf").is_symlink())
+        self.assertEqual(dhcp_dns.read_text(), "nameserver 10.0.0.2\n")
+        self.assertNotIn("169.254.169.253", policy)
+        self.run_host("--enforce")
+        self.assertEqual((self.root / "etc/adp/job-firewall.nft").read_text(), policy)
+        self.run_host("--network-verify")
+        self.assertFalse((self.root / "run/adp-job-ready").exists())
+
+    def test_readiness_drains_sshd_output_and_preserves_producer_failure(self):
+        self.bake()
+        self.run_host("--enforce")
+        self.run_host("--allow", "10.0.0.10", "10.0.0.11")
+        eic = self.root / "opt/aws/bin/eic_run_authorized_keys"
+        eic.parent.mkdir(parents=True)
+        eic.write_text("#!/bin/sh\nexit 0\n")
+        eic.chmod(0o500)
+        (self.root / "bin/sshd").write_text("""#!/usr/bin/env python3
+import os, signal, sys
+signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+os.write(1, b'authorizedkeyscommand /opt/aws/bin/eic_run_authorized_keys %u %f\\n')
+os.write(1, b'authorizedkeyscommanduser ec2-instance-connect\\n')
+# Exceed any normal pipe buffer after the matching lines. An early-exiting
+# consumer deterministically breaks sshd even though its config is correct.
+for _ in range(256):
+    os.write(1, b'unrelated-option value\\n' * 1024)
+sys.exit(int(os.environ.get('ADP_TEST_SSHD_EXIT', '0')))
+""")
+        self.run_host("--ready")
+        ready = self.root / "run/adp-job-ready"
+        self.assertTrue(ready.exists())
+        ready.unlink()
+        self.environment["ADP_TEST_SSHD_EXIT"] = "17"
+        self.run_host("--ready", success=False)
+        self.assertFalse(ready.exists())
+
     def test_missing_bake_or_initial_firewall_never_opens_docker(self):
         self.run_host("--boot", success=False)
         self.bake()

@@ -13,6 +13,7 @@ from .kube_grants import KubeGrants
 from .permissions import verify_install_permissions
 from .state import NamespaceRecord, load_state, record
 from .target import _binding_identity
+from .progress import timed
 
 
 @dataclass(frozen=True)
@@ -36,7 +37,9 @@ class BootstrapClients:
     installer_access: object
     supervisor_access: object
     identity_snapshot: object = None
+    iam: object = None
 
+    @timed("actor_cluster")
     def verify(self, *, recovery=False):
         from superplane_contracts.provisioning import OperationBinding
 
@@ -241,44 +244,44 @@ class BootstrapGrantBackend:
             if groups.intersection(entry.get("kubernetesGroups", [])):
                 raise BootstrapRefused("cleanup group has an active EKS mapping")
 
-    def _adapter(self, spec):
-        if (
-            not spec["kind"].startswith("eks-")
-            and not self.registrar_removed
-            and self.journal is not None
-        ):
-            # Recovery may start after the registrar policy was removed but before
-            # the final journal write. Discover that state through EKS, not an
-            # in-process flag whose value was lost with the old process.
-            from .eks_grants import _absent
+    def _binding_reader(self):
+        """Select a read transport from a fresh, complete registrar policy list."""
+        from .eks_grants import _absent
+        from .grant_plan import ADMIN_POLICY
 
-            try:
-                policies = _pages(
-                    self.clients.eks,
-                    "list_associated_access_policies",
-                    "associatedAccessPolicies",
-                    clusterName=self.clients.target.cluster_name,
-                    principalArn=self.clients.principals["registrar"],
-                )
-            except Exception as exc:
-                if not _absent(exc):
-                    raise
-                policies = []
-            from .grant_plan import ADMIN_POLICY
-
-            if not any(p.get("policyArn") == ADMIN_POLICY for p in policies):
-                # Monotonic even when independent grant reads overlap.
-                self.registrar_removed = True
+        try:
+            policies = _pages(
+                self.clients.eks,
+                "list_associated_access_policies",
+                "associatedAccessPolicies",
+                clusterName=self.clients.target.cluster_name,
+                principalArn=self.clients.principals["registrar"],
+            )
+        except Exception as exc:
+            if not _absent(exc):
+                raise
+            policies = []
+        if not any(p.get("policyArn") == ADMIN_POLICY for p in policies):
+            # A late read must never restore a registrar already observed removed.
+            self.registrar_removed = True
         return (
-            self.eks
-            if spec["kind"].startswith("eks-")
-            else (self.supervisor if self.registrar_removed else self.registrar)
+            self.supervisor if self.registrar_removed else self.registrar,
+            sorted(policies, key=lambda policy: policy.get("policyArn", "")),
         )
 
-    def observe(self, spec):
+    def _adapter(self, spec):
+        if spec["kind"].startswith("eks-"):
+            return self.eks
+        if self.registrar_removed:
+            return self.supervisor
+        if self.journal is None:
+            return self.registrar
+        return self._binding_reader()[0]
+
+    def observe(self, spec, *, adapter=None):
         if spec["key"] == "workspace-namespace":
             self._verify_controller_handover()
-        return self._adapter(spec).observe(spec)
+        return (adapter if adapter is not None else self._adapter(spec)).observe(spec)
 
     def _verify_controller_handover(self):
         from .components import CONTROLLER_IMAGE_MARKER
@@ -383,10 +386,10 @@ class BootstrapGrantBackend:
                 "existing workspace controller requires completed handover before namespace creation"
             )
 
-    def verify(self, spec, identity):
+    def verify(self, spec, identity, *, adapter=None):
         if identity is None:
             raise BootstrapRefused("owned bootstrap grant is missing")
-        self._adapter(spec).verify(spec, identity)
+        (adapter if adapter is not None else self._adapter(spec)).verify(spec, identity)
         if spec["key"] == "workspace-namespace":
             self._namespace_labels(spec, identity)
             state = load_state(
@@ -432,21 +435,28 @@ class BootstrapGrantBackend:
         if spec["key"] == "registrar-entry":
             self.registrar_removed = True
 
+    @timed("grant_inventory")
     def verify_worker_binding(self):
         from concurrent.futures import ThreadPoolExecutor
+        from contextvars import copy_context
 
         self.clients.verify()
         # SQL and the reservation fence stay on the bootstrap thread. Only
         # independent provider reads use the bounded pool, never journal writes.
         plan, progress = self.journal.read_locked()
+        # Only this finite read inventory shares the routing decision. Every
+        # grant still gets its own current observation, identity and policy check;
+        # mutations and later inventories never reuse this transport decision.
+        reader, routing = self._binding_reader()
 
         def check(spec):
-            observed = self.observe(spec)
+            adapter = self.eks if spec["kind"].startswith("eks-") else reader
+            observed = self.observe(spec, adapter=adapter)
             if observed != progress.get(spec["key"], {}).get("identity"):
                 raise BootstrapRefused(
                     "bootstrap grant identity or permissions changed"
                 )
-            self.verify(spec, observed)
+            self.verify(spec, observed, adapter=adapter)
             if spec["kind"] == "eks-entry":
                 policies = _pages(
                     self.clients.eks,
@@ -468,7 +478,7 @@ class BootstrapGrantBackend:
 
         with ThreadPoolExecutor(max_workers=4) as executor:
             reads = [
-                executor.submit(check, spec)
+                executor.submit(copy_context().run, check, spec)
                 for spec in plan["grants"]
                 if spec.get("lifetime") != "resource"
             ]
@@ -476,6 +486,11 @@ class BootstrapGrantBackend:
                 read.result()
         # All reads have joined, including on failure. No check result survives
         # this call, and the original operation must still authorize the caller.
+        current_reader, current_routing = self._binding_reader()
+        if current_reader is not reader or current_routing != routing:
+            raise BootstrapRefused(
+                "bootstrap registrar authority changed during inventory"
+            )
         self.clients.verify()
 
     def verify_worker_permissions(self):
@@ -702,6 +717,16 @@ class BootstrapGrantBackend:
                     read.result()
 
     def _aws_inventory(self, service, action, *args):
+        if service == "iam":
+            from .tenant_authorization import EKS_SERVICE_ROLE
+
+            if (
+                action != "get-role"
+                or args != ("--role-name", EKS_SERVICE_ROLE)
+                or self.clients.iam is None
+            ):
+                raise BootstrapRefused("unexpected bootstrap IAM inventory operation")
+            return self.clients.iam.get_role(RoleName=EKS_SERVICE_ROLE)
         if service != "eks":
             raise BootstrapRefused("unexpected bootstrap inventory provider")
         values = dict(zip(args[::2], args[1::2], strict=True))
@@ -752,6 +777,7 @@ class BootstrapGrantBackend:
             self.clients.target.cluster_name,
             self.clients.principals["registrar"] if temporary else "",
             registrar_authority=self._registrar_exemption if temporary else None,
+            cluster_arn=self.clients.target.cluster_arn,
         )
 
     def workspace_prerequisite(self):

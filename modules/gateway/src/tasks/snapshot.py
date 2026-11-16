@@ -28,7 +28,7 @@ from src.tasks.read_store import TaskRecord
 NONTERMINAL_STATUSES = frozenset({"accepted", "queued", "running", "waiting_for_input", "cancel_requested"})
 
 
-def render(record: TaskRecord, *, request_id: str) -> dict:
+def render(record: TaskRecord, *, request_id: str, validation_results: dict | None = None, publication_status: dict | None = None) -> dict:
     """Build the snapshot body for ``GET /v1/tasks/{task_id}``.
 
     ``request_id`` is threaded in from the route rather than generated here: the
@@ -86,5 +86,21 @@ def render(record: TaskRecord, *, request_id: str) -> dict:
 
     if record.product_id and record.project_id:
         body.update(product_id=record.product_id, project_id=record.project_id)
+
+    if record.task_board is not None:
+        body["task_board"] = record.task_board
+
+    if record.input_artifact_refs:
+        body["input_artifact_refs"] = [dict(ref) for ref in record.input_artifact_refs]
+        if not nonterminal and isinstance(record.result, dict):
+            evidence = (record.result.get("report") or {}).get("evidence_refs", [])
+            consumed = {ref.get("artifact_id") for ref in evidence if isinstance(ref, dict) and ref.get("source") == "artifact"}
+            body["consumed_artifact_refs"] = [dict(ref) for ref in record.input_artifact_refs if ref.get("artifact_id") in consumed]
+
+    if validation_results is not None:
+        body["validation_results"] = validation_results
+
+    if publication_status is not None:
+        body["publication_status"] = publication_status
 
     return body

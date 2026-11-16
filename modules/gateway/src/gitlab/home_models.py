@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from sqlalchemy import JSON, BigInteger, DateTime, ForeignKeyConstraint, Index, String
+from sqlalchemy import JSON, BigInteger, Boolean, DateTime, ForeignKeyConstraint, Index, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.shared.models.base import Base, utcnow
@@ -27,3 +27,23 @@ class ProductGitlabHome(Base):
     members: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class ProductGitlabAutomation(Base):
+    """Product intent and safe progress only; provider credentials never enter SQL."""
+
+    __tablename__ = "product_gitlab_automation"
+    __table_args__ = (ForeignKeyConstraint(["tenant_id", "product_id"], ["products.tenant_id", "products.id"]),)
+
+    tenant_id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    product_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    default_project_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    personas: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    revision: Mapped[int] = mapped_column(BigInteger, nullable=False, default=1)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="preparing")
+    error_code: Mapped[str | None] = mapped_column(String(64))
+    repositories: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    updated_by: Mapped[str] = mapped_column(String(255), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

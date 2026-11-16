@@ -133,12 +133,19 @@ def signed_baseline(monkeypatch):
         def close(self):
             super().close()
 
-    values = {"raw": raw, "reference": reference, "read": True}
+    values = {
+        "raw": raw,
+        "reference": reference,
+        "read": True,
+        "key": key,
+        "run_id": artifacts.BASELINE_RUN,
+        "run_attempt": artifacts.BASELINE_ATTEMPT,
+    }
 
     def get_object(**kwargs):
         assert kwargs == {
             "Bucket": bucket,
-            "Key": key,
+            "Key": values["key"],
             "ExpectedBucketOwner": "000000000000",
         }
         return {
@@ -150,8 +157,8 @@ def signed_baseline(monkeypatch):
 
     def read(**kwargs):
         assert kwargs["workflow_revision"] == "d" * 40
-        assert kwargs["run_id"] == artifacts.BASELINE_RUN
-        assert kwargs["attempt"] == artifacts.BASELINE_ATTEMPT
+        assert kwargs["run_id"] == values["run_id"]
+        assert kwargs["attempt"] == values["run_attempt"]
         assert kwargs["repository"] == "example/repo"
         return (
             (json.dumps(baseline).encode(), "digest", values["reference"])
@@ -175,6 +182,76 @@ def test_installed_baseline_requires_signed_same_version_receipt(signed_baseline
     )
     assert result == baseline
     assert reference.endswith("?versionId=one")
+
+
+def test_configured_baseline_resolves_its_exact_signed_workflow_attempt(
+    signed_baseline,
+):
+    baseline, values = signed_baseline
+    selected = {"source_revision": "e" * 40, "run_id": 123, "run_attempt": 2}
+    baseline.update(selected)
+    values.update(
+        run_id=123,
+        run_attempt=2,
+        key="deployment-evidence/v1/17/123/2/release/gateway-backend.json",
+        reference="s3://adp-dev-deployment-evidence-000000000000/deployment-evidence/v1/17/123/2/release/gateway-backend.json?versionId=one",
+    )
+    result, reference = artifacts.read_baseline(
+        SimpleNamespace(client=lambda _: object()),
+        account="000000000000",
+        region="us-east-1",
+        repository="example/repo",
+        repository_id=17,
+        selection=selected,
+    )
+    assert result == baseline and reference == values["reference"]
+
+
+@pytest.mark.parametrize(
+    "selected",
+    [
+        {},
+        {"source_revision": "e" * 40, "run_id": True, "run_attempt": 1},
+        {"source_revision": "e" * 40, "run_id": 123, "run_attempt": 0},
+        {"source_revision": "main", "run_id": 123, "run_attempt": 1},
+        {"source_revision": "e" * 40, "run_id": "123", "run_attempt": 1},
+        {
+            "source_revision": "e" * 40,
+            "run_id": 123,
+            "run_attempt": 1,
+            "url": "https://example.invalid",
+        },
+    ],
+)
+def test_invalid_override_fails_before_reading_any_evidence(selected):
+    def forbidden(_name):
+        pytest.fail("Invalid selection must not read the historical baseline")
+
+    with pytest.raises(ValueError, match="exact workflow"):
+        artifacts.read_baseline(
+            SimpleNamespace(client=forbidden),
+            account="000000000000",
+            region="us-east-1",
+            repository="example/repo",
+            repository_id=17,
+            selection=selected,
+        )
+
+
+def test_configured_baseline_cannot_accept_another_signed_source(signed_baseline):
+    with pytest.raises(ValueError, match="reviewed installed release"):
+        artifacts.read_baseline(
+            SimpleNamespace(client=lambda _: object()),
+            account="000000000000",
+            region="us-east-1",
+            repository="example/repo",
+            repository_id=17,
+            selection={
+                "source_revision": "e" * 40,
+                "run_id": artifacts.BASELINE_RUN,
+                "run_attempt": artifacts.BASELINE_ATTEMPT,
+            },
+        )
 
 
 @pytest.mark.parametrize(
@@ -249,8 +326,21 @@ def pair(monkeypatch):
     return config, native, baseline
 
 
-def test_qualify_requires_actual_schema_reviewed_ancestry_and_both_immutable_tags(pair):
+@pytest.mark.parametrize("configured", [False, True])
+def test_qualify_requires_actual_schema_reviewed_ancestry_and_both_immutable_tags(
+    pair, configured
+):
     config, native, baseline = pair
+    selected = None
+    if configured:
+        selected = {"source_revision": "e" * 40, "run_id": 123, "run_attempt": 2}
+        baseline.update(selected)
+        config["product_rollback_baseline"] = selected
+
+    def reader(*_args, **kwargs):
+        assert kwargs["selection"] == selected
+        return baseline, "s3://private/baseline?versionId=one"
+
     expected = {
         native["release_artifact"]["image_digest"]: "f" * 40,
         baseline["image_digest"]: baseline["source_revision"],
@@ -259,10 +349,7 @@ def test_qualify_requires_actual_schema_reviewed_ancestry_and_both_immutable_tag
         config,
         native,
         object(),
-        baseline_reader=lambda *_args, **_kwargs: (
-            baseline,
-            "s3://private/baseline?versionId=one",
-        ),
+        baseline_reader=reader,
         ancestor=lambda *_: True,
         immutable_source=lambda _aws, _selected, digest: {
             "source_sha": expected[digest]

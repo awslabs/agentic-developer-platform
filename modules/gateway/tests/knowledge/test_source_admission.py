@@ -84,3 +84,42 @@ async def test_unregistered_validator_denies_even_matching_pattern(monkeypatch):
     monkeypatch.setitem(ASSET_TYPE_REGISTRY, "new_type", {})
     with pytest.raises(SourceAdmissionError):
         await admit_source("new_type", "https://docs.example.com/page", "team-a", None)
+
+
+async def test_gitlab_url_cannot_dispatch_without_native_registry_grant(monkeypatch):
+    sqs = Mock()
+    monkeypatch.setattr(dispatch, "get_sqs_client", sqs)
+    db = AsyncMock()
+    db.scalar.return_value = False
+    assert not await dispatch.dispatch_ingestion(
+        "11111111-1111-1111-1111-111111111111",
+        "repo",
+        "https://gitlab.example.test/group/nested/repo",
+        "team-a",
+        None,
+        None,
+        db,
+        product_id="22222222-2222-2222-2222-222222222222",
+    )
+    db.scalar.assert_awaited_once()
+    sqs.assert_not_called()
+    db.commit.assert_not_called()
+
+
+async def test_gitlab_manual_url_requires_existing_product_binding():
+    db = AsyncMock()
+    caller = SimpleNamespace(org_id="team-a", user_id="alice", is_admin=True)
+    with pytest.raises(HTTPException) as error:
+        await routes.register_asset(
+            AssetCreateRequest(
+                asset_type="repo",
+                source_ref="https://gitlab.example.test/group/repo",
+                scope="product",
+                product_id="22222222-2222-2222-2222-222222222222",
+            ),
+            db,
+            db,
+            caller,
+        )
+    assert error.value.status_code == 422
+    db.commit.assert_not_called()

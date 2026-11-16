@@ -3,14 +3,16 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import WellArchitectedServiceTab from '@/pages/products/services/WellArchitectedServiceTab';
 import { getWellArchitectedConfiguration, getWellArchitectedOptions, saveWellArchitectedConfiguration, listWellArchitectedBindings,
-  listWellArchitectedRuns, listWellArchitectedResults, startWellArchitectedBinding, submitWellArchitectedRun,
+  listWellArchitectedRuns, listWellArchitectedResults, submitWellArchitectedRun,
   type SecurityBinding, type SecuritySettings, type Versioned, type WellArchitectedConfiguration } from '@/services/l5Services';
+import { setupWellArchitectedBinding } from '@/services/wellArchitectedBindings';
 
 vi.mock('@/pages/products/services/L5OwnerConsent', () => ({ default: () => null }));
+vi.mock('@/services/wellArchitectedBindings', () => ({ selectWellArchitectedProfile: vi.fn(), setupWellArchitectedBinding: vi.fn() }));
 vi.mock('@/services/l5Services', async original => ({ ...await original<typeof import('@/services/l5Services')>(),
   getWellArchitectedConfiguration: vi.fn(), getWellArchitectedOptions: vi.fn(), saveWellArchitectedConfiguration: vi.fn(),
   listWellArchitectedBindings: vi.fn(), listWellArchitectedRuns: vi.fn(), listWellArchitectedResults: vi.fn(),
-  startWellArchitectedBinding: vi.fn(), submitWellArchitectedRun: vi.fn() }));
+  submitWellArchitectedRun: vi.fn() }));
 
 const props = { tenantId: 'tenant-one', productId: 'product-one', projectId: 'project-one' };
 const connection = { tenant_id: props.tenantId, project_id: props.projectId, source_connection_id: 'connection-one', record_type: 'connection', record_id: 'connection-one', record_revision: '7' };
@@ -19,7 +21,7 @@ const sources = [{ ...connection, record_type: 'document', record_id: 'design-on
 const manual = { trigger_id: 'manual-one', kind: 'manual', enabled: true, capability: 'architecture_review', binding_id: 'binding-one', source_refs: sources, debounce_seconds: 0 };
 const daily = { ...manual, trigger_id: 'daily-one', kind: 'schedule', schedule: '0 3 * * *', binding_generation: 1, retained_metadata: 'keep-me' };
 const config: Versioned<WellArchitectedConfiguration> = { etag: '"hash-one"', value: {
-  scope: { tenant_id: props.tenantId, product_id: props.productId, project_id: props.projectId, relationship_revision: '5' },
+  scope: { tenant_id: props.tenantId, product_id: props.productId, project_id: props.projectId, relationship_revision: '5', owner_id: 'owner-one' },
   configuration_id: 'config-one', revision: 1, state: 'needs_input', gaps: ['provider_unqualified'], inherited_fields: ['purpose'], handoff_state: 'linked', hash: 'hash-one',
   settings: { service_id: 'well_architected', capabilities: ['architecture_review'], profile_ref: { ...connection, record_type: 'product', record_id: props.productId },
     connection_ref: connection, region: 'eu-west-1', source_refs: sources, purpose: 'Documented decisions', enabled: true, visibility: 'product_team', exclusions: ['private/**'],
@@ -57,7 +59,7 @@ async function openDraft() {
 
 describe('Well-Architected saved schedules', () => {
   beforeEach(() => {
-    vi.resetAllMocks();
+    vi.resetAllMocks(); sessionStorage.clear();
     vi.mocked(getWellArchitectedOptions).mockResolvedValue(options);
     vi.mocked(getWellArchitectedConfiguration).mockResolvedValue(config);
     vi.mocked(listWellArchitectedBindings).mockResolvedValue({ items: [binding] });
@@ -96,7 +98,7 @@ describe('Well-Architected saved schedules', () => {
     expect(screen.getByLabelText('Provider region')).toHaveValue('unsaved-region');
     await navigate('Capabilities');
     expect(screen.getByLabelText('RESILIENCE')).toBeChecked();
-    expect(startWellArchitectedBinding).not.toHaveBeenCalled(); expect(submitWellArchitectedRun).not.toHaveBeenCalled();
+    expect(setupWellArchitectedBinding).not.toHaveBeenCalled(); expect(submitWellArchitectedRun).not.toHaveBeenCalled();
   });
 
   it('requires a UTC time, ready binding and explicit source review; enabling also needs the saved configuration enabled', async () => {

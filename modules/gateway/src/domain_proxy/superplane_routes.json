@@ -485,6 +485,10 @@
   ],
   [
     "POST",
+    "/workspaces/{workspace_id}/bootstrap-recovery/observe"
+  ],
+  [
+    "POST",
     "/workspaces/{workspace_id}/settled-bootstrap-recovery/review"
   ],
   [
@@ -494,5 +498,13 @@
   [
     "POST",
     "/workspaces/{workspace_id}/settled-bootstrap-recovery/resume"
+  ],
+  [
+    "POST",
+    "/workspaces/{workspace_id}/lifecycle-recovery/{operation_id}/observe"
+  ],
+  [
+    "POST",
+    "/workspaces/{workspace_id}/lifecycle-recovery/{operation_id}/cancel-unstarted-preparation"
   ]
 ]

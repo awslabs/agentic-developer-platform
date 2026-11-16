@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -36,7 +37,7 @@ func instant(value json.RawMessage) (*time.Time, error) {
 	if json.Unmarshal(value, &text) != nil {
 		return nil, ErrSource
 	}
-	for _, layout := range []string{time.RFC3339Nano, "2006-01-02T15:04:05.000-0700"} {
+	for _, layout := range []string{time.RFC3339Nano, "2006-01-02T15:04:05-0700"} {
 		if parsed, err := time.Parse(layout, text); err == nil {
 			utc := parsed.UTC()
 			return &utc, nil
@@ -45,9 +46,44 @@ func instant(value json.RawMessage) (*time.Time, error) {
 	return nil, ErrSource
 }
 
+func SelectedBoardID(scope string) string {
+	project, board, ok := strings.Cut(scope, ":")
+	if !ok {
+		return ""
+	}
+	for _, value := range []string{project, board} {
+		parsed, err := strconv.ParseUint(value, 10, 63)
+		if err != nil || parsed == 0 || strconv.FormatUint(parsed, 10) != value {
+			return ""
+		}
+	}
+	return board
+}
+
 func DecodePage(tool, kind, scope string, payload []byte, limit int, private bool) ([]Record, error) {
 	if len(payload) == 0 || len(payload) > 8*1024*1024 || limit < 1 || limit > 100 {
 		return nil, ErrSource
+	}
+	if tool == "linear" {
+		return decodeLinearPage(kind, scope, payload, limit, private)
+	}
+	if tool == "slack" {
+		return decodeSlackPage(kind, scope, payload, limit, private)
+	}
+	if tool == "jenkins" {
+		return decodeJenkinsPage(kind, scope, payload, limit, private)
+	}
+	if tool == "argocd" {
+		return decodeArgoPage(kind, scope, payload, limit, private)
+	}
+	if tool == "sonarqube" {
+		return decodeSonarPage(kind, scope, payload, limit, private)
+	}
+	if tool == "pagerduty" {
+		return decodePagerDutyPage(kind, scope, payload, limit, private)
+	}
+	if tool == "gitlab" && kind == "pipeline_detail" {
+		return decodeGitLabDetails(scope, payload, limit, private)
 	}
 	var items []json.RawMessage
 	if kind == "repository" && tool == "github" || kind == "board" && tool == "jira" {
@@ -89,7 +125,11 @@ func DecodePage(tool, kind, scope string, payload []byte, limit int, private boo
 			return nil, ErrSource
 		}
 		seen[record.ID] = true
-		if (kind == "repository" || kind == "board") && record.ID != scope {
+		expectedScope := scope
+		if tool == "jira" && kind == "board" && strings.Contains(scope, ":") {
+			expectedScope = SelectedBoardID(scope)
+		}
+		if (kind == "repository" || kind == "board") && record.ID != expectedScope {
 			return nil, ErrSource
 		}
 		data := fields

@@ -31,6 +31,20 @@ def validate_source(
     if not isinstance(source, str) or not source:
         raise SourceAdmissionError("source is required")
     if asset_type == "repo":
+        if scope.is_product and source.startswith("https://") and not source.startswith("https://github.com/"):
+            parsed = urlsplit(source)
+            parts = parsed.path.strip("/").removesuffix(".git").split("/")
+            if (
+                not parsed.hostname
+                or parsed.username
+                or parsed.password
+                or parsed.query
+                or parsed.fragment
+                or len(parts) < 2
+                or any(not re.fullmatch(r"[A-Za-z0-9_.-]+", p) or p in {".", ".."} for p in parts)
+            ):
+                raise SourceAdmissionError("invalid Product repository URL")
+            return  # Fetch requires a server-owned, currently authorized provider binding.
         candidate = source.removeprefix("https://github.com/").removeprefix("git@github.com:")
         candidate = candidate.rstrip("/").removesuffix(".git")
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9_.-]+", candidate):

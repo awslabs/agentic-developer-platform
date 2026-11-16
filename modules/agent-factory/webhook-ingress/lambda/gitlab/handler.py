@@ -15,6 +15,7 @@ import hmac
 import json
 import logging
 import os
+import time
 import uuid
 from datetime import UTC, datetime
 from typing import Any
@@ -30,6 +31,7 @@ PLACEHOLDER_WEBHOOK_SECRET = "PLACEHOLDER_REPLACE_WITH_ACTUAL_SECRET"
 
 # Cached webhook secret
 _webhook_secret: str | None = None
+_webhook_secret_expires_at = 0.0
 
 # Lazy imports for fast cold start
 _secrets_mod = None
@@ -59,12 +61,13 @@ def _resolve_webhook_secret() -> str:
 
     Falls back to GITLAB_WEBHOOK_SECRET env var for local dev/testing.
     """
-    global _webhook_secret
-    if _webhook_secret is not None:
+    global _webhook_secret, _webhook_secret_expires_at
+    if _webhook_secret is not None and (not _webhook_secret_expires_at or time.monotonic() < _webhook_secret_expires_at):
         return _webhook_secret
 
     if GITLAB_WEBHOOK_SECRET_ARN:
-        _webhook_secret = _get_secrets().get_secret(GITLAB_WEBHOOK_SECRET_ARN)
+        _webhook_secret = _get_secrets().get_secret(GITLAB_WEBHOOK_SECRET_ARN, refresh=True)
+        _webhook_secret_expires_at = time.monotonic() + 60
     else:
         _webhook_secret = os.environ.get("GITLAB_WEBHOOK_SECRET", "")
 
@@ -169,7 +172,7 @@ def _mixed_registry() -> tuple[str, list[dict]] | None:
     return document["legacy_token"], rows
 
 
-def _build_sqs_message(parsed_event) -> dict[str, Any]:
+def _build_sqs_message(parsed_event, *, instance="", payload=None) -> dict[str, Any]:
     """Build the SQS message envelope compatible with the agent-worker consumer.
 
     Uses the same WebhookEnvelope-compatible schema so the downstream
@@ -178,6 +181,16 @@ def _build_sqs_message(parsed_event) -> dict[str, Any]:
     """
     now = datetime.now(UTC).isoformat()
     webhook_id = str(uuid.uuid4())
+    if instance and payload is not None:
+        attrs = payload.get("object_attributes") or {}
+        event_id = attrs.get("id")
+        if type(event_id) is not int or event_id < 1 or not attrs.get("created_at"):
+            raise ValueError("GitLab event identity and creation time required")
+        created = datetime.fromisoformat(attrs["created_at"].replace(" UTC", "+00:00").replace("Z", "+00:00"))
+        if created.tzinfo is None:
+            raise ValueError("GitLab event timestamp needs a timezone")
+        now = created.astimezone(UTC).isoformat()
+        webhook_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{instance}#{parsed_event.project_id}:{payload['object_kind']}:{event_id}"))
 
     return {
         "version": "1.0",
@@ -195,7 +208,7 @@ def _build_sqs_message(parsed_event) -> dict[str, Any]:
             "installation_id": 0,
             "repo": parsed_event.project_path,
             "issue": parsed_event.issue_iid,
-            "pr": None,
+            "pr": parsed_event.merge_request_iid,
             "sha": None,
         },
         "intent": {
@@ -255,7 +268,19 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     except (ValueError, TypeError, AttributeError):
         return _response(401, {"error": "Invalid webhook authentication configuration"})
     registrations = mixed[1] if mixed is not None else []
-    registration = (
+    automatic = None
+    if os.environ.get("ADP_GITLAB_AUTOMATION_TABLE"):
+        from automation import authenticate
+
+        if not isinstance(headers.get("x-gitlab-token", ""), str):
+            return _response(401, {"error": "Invalid or missing token"})
+        try:
+            automatic = authenticate(headers)
+        except Exception:
+            return _response(503, {"error": "GitLab registration temporarily unavailable"})
+        if headers.get("x-gitlab-token", "").startswith("adp1.") and automatic is None:
+            return _response(401, {"error": "Invalid or missing token"})
+    registration = automatic or (
         _registered_project(headers, registrations)
         if mixed is not None
         else _registered_project(headers)
@@ -288,6 +313,14 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     project = payload.get("project", {})
     if not isinstance(project, dict):
         return _response(400, {"error": "Invalid webhook project"})
+    if automatic is None and os.environ.get("ADP_GITLAB_AUTOMATION_TABLE"):
+        from automation import project as automatic_project
+
+        try:
+            if automatic_project(project.get("id")) is not None:
+                return _response(403, {"error": "Project requires its registered webhook token"})
+        except Exception:
+            return _response(503, {"error": "GitLab registration temporarily unavailable"})
     if (mixed is not None or protected) and (
         type(project.get("id")) is not int or project["id"] < 1
     ):
@@ -321,7 +354,10 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
         )
 
     # Build and publish SQS message
-    envelope = _build_sqs_message(parsed)
+    try:
+        envelope = _build_sqs_message(parsed, instance=registration.get("instance", ""), payload=payload)
+    except (ValueError, TypeError):
+        return _response(400, {"error": "Invalid event identity"})
     sqs_publisher = _get_sqs_publisher()
     if protected:
         user_id = payload.get("user", {}).get("id")
@@ -330,8 +366,12 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
         from common.personas import MENTION_TO_PERSONA
 
         requested = envelope["persona"]
+        if parsed.merge_request_iid and requested != "codex-reviewer":
+            return _response(200, {"status": "ignored", "reason": "MR mentions require Codex Reviewer"})
+        if requested != "agent" and f"@agent-{requested}" not in MENTION_TO_PERSONA:
+            return _response(200, {"status": "ignored", "reason": "unknown catalogue mention"})
         envelope["persona"] = (
-            "developer"
+            "agent-codex-developer"
             if requested == "agent"
             else MENTION_TO_PERSONA.get(f"@agent-{requested}", requested)
         )

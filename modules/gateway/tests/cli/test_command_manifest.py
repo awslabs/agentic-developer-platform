@@ -164,6 +164,7 @@ def test_python_manifest_is_one_row_per_real_parser_leaf(shipped) -> None:
         ("adp-superplane.py", ["adp", "superplane"]),
         ("adp-superplane-research.py", ["adp", "superplane", "research"]),
         ("adp-models.py", ["adp", "models"]),
+        ("adp-smart-endpoint.py", ["adp", "smart-endpoint"]),
         ("adp-model-policy.py", ["adp", "admin", "models"]),
         ("adp-flow.py", ["adp", "flow"]),
         ("adp-task.py", ["adp", "task"]),
@@ -300,6 +301,7 @@ def test_new_and_reclassified_commands_publish_their_real_wire_contract(
             {
                 "/auth/credentials?scope=user",
                 "/auth/credentials/aws/verify",
+                "/auth/credentials/aws/product/*/connections",
                 "/me/cli-capabilities",
             },
         ),
@@ -484,6 +486,9 @@ def test_http_mutations_have_capabilities_and_setup_declares_provider_variants(c
     for row in commands:
         if row["mutates"] and row["request"]["kind"] == "http":
             if row["command"] in {"adp mcp", "adp tools logout"}:
+                assert not row["required_capabilities"]
+            elif row.get("authentication") == "project-budget-owner":
+                assert row["command"] == "adp product budget set"
                 assert not row["required_capabilities"]
             elif row.get("capability_source") == "/activity/invocations/{invocation_id}/agent/state":
                 assert row["command"] in {"adp agent " + action for action in ("pause", "resume", "steer", "abort")}

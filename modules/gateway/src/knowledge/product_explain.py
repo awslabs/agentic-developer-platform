@@ -1,0 +1,473 @@
+"""Evidence-backed, scoped Product question read model."""
+
+import hashlib
+import json
+from collections import deque
+from collections.abc import Awaitable, Callable
+from copy import deepcopy
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from typing import Annotated, Literal
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from src.auth.dependencies import get_current_user
+from src.knowledge import capability_configuration, understanding_corrections
+from src.knowledge.guide_routes import read_guides
+from src.knowledge.product_access import require_product_access
+from src.knowledge.product_sources import current_grant
+from src.knowledge.search import KnowledgeSearchRequest, search_knowledge
+from src.shared.database import get_db
+from src.shared.database_agent_context import get_agent_context_db
+from src.shared.schemas.auth import TokenContext
+
+router = APIRouter(prefix="/agent-context/products/{product_id}", tags=["product-context"])
+
+
+class ExplainRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
+
+    question: str = Field(min_length=1, max_length=4096)
+    source_filters: list[Annotated[str, Field(min_length=1, max_length=128)]] = Field(default_factory=list, max_length=50)
+    max_items: int = Field(default=20, ge=1, le=50)
+    max_tokens: int = Field(default=4000, ge=1, le=16000)
+    freshness_policy: Literal["current", "include_stale"] = "current"
+
+
+def _claim(content, *, source_id, kind, native_revision, analyzed_revision, evidence, coverage):
+    if not isinstance(content, str) or not content.strip() or not evidence:
+        return None
+    return {
+        "text": content.strip(),
+        "source_id": source_id,
+        "kind": kind,
+        "native_revision": native_revision,
+        "analyzed_revision": analyzed_revision,
+        "evidence": evidence,
+        "coverage": coverage,
+    }
+
+
+def format_claims(admitted):
+    """The extractive formatter keeps the evidence immutable across answer assembly."""
+    return [{"text": claim["text"], "citation_ids": [claim["citation_id"]]} for claim in admitted]
+
+
+def validate_claims(formatted, admitted):
+    indexed = {(claim["citation_id"], claim["text"]): claim for claim in admitted}
+    output = []
+    if not isinstance(formatted, list):
+        raise HTTPException(503, "Unsupported answer citation")
+    for item in formatted:
+        if not isinstance(item, dict) or not isinstance(item.get("citation_ids"), list) or len(item["citation_ids"]) != 1:
+            raise HTTPException(503, "Unsupported answer citation")
+        citation_id = item["citation_ids"][0]
+        if not isinstance(citation_id, str) or not isinstance(item.get("text"), str) or (citation_id, item["text"]) not in indexed:
+            raise HTTPException(503, "Unsupported answer citation")
+        output.append(indexed[citation_id, item["text"]])
+    return output
+
+
+def _cite(claims):
+    for claim in claims:
+        citation = {field: claim[field] for field in ("source_id", "kind", "native_revision", "analyzed_revision", "evidence")}
+        claim["citation_id"] = hashlib.sha256(json.dumps(citation, sort_keys=True).encode()).hexdigest()
+    return claims
+
+
+async def _source_records(context_db, gateway_db, actor, product_id, asset_ids, *, lock=False):
+    if not asset_ids:
+        return []
+    rows = await context_db.execute(
+        text(
+            """SELECT p.asset_id::text AS asset_id, p.source_revision,
+            r.record_id, r.kind, r.native_ref, r.payload, r.evidence_refs, r.coverage,
+            asset.product_source, p.binding_generation
+            FROM understanding_publications p
+            JOIN understanding_records r ON r.publication_id=p.id AND r.kind IN ('item','entity')
+            JOIN knowledge_assets asset ON asset.id=p.asset_id AND asset.tenant_id=p.tenant_id
+                AND asset.product_id=p.product_id AND asset.ingestion_attempt_id=p.attempt_id
+                AND asset.status IN ('complete','partial')
+                AND asset.metadata->'context_plan'->>'source_revision'=p.source_revision
+            WHERE p.tenant_id=:tenant AND p.product_id=:product AND p.state='current'
+                AND p.producer!='documentation' AND p.asset_id=ANY(CAST(:assets AS uuid[]))
+            ORDER BY p.asset_id, r.record_id LIMIT 1001"""
+            + (" FOR SHARE OF p, asset" if lock else "")
+        ),
+        {"tenant": actor.org_id, "product": product_id, "assets": asset_ids},
+    )
+    claims = []
+    checked_bindings = {}
+    for row in rows.mappings():
+        binding = row["product_source"]
+        if binding:
+            asset_id = row["asset_id"]
+            if asset_id not in checked_bindings:
+                try:
+                    grant = await current_grant(gateway_db, actor.org_id, product_id, binding, lock=True)
+                    checked_bindings[asset_id] = grant.binding.generation
+                except HTTPException:
+                    checked_bindings[asset_id] = None
+            if checked_bindings[asset_id] != row["binding_generation"]:
+                continue
+        payload = row["payload"]
+        if not isinstance(payload, dict):
+            continue
+        source_id = binding["binding_id"] if binding else row["asset_id"]
+        content = payload.get("summary") or payload.get("body") or payload.get("description")
+        if row["kind"] == "entity" and payload.get("type") == "symbol":
+            content = f"{payload['kind']} {payload['name']} is defined in {payload['file']}"
+        elif row["kind"] == "entity" and payload.get("type") == "file":
+            content = f"Source file {payload['file']}"
+        claim = _claim(
+            content,
+            source_id=source_id,
+            kind="repository",
+            native_revision=row["native_ref"].get("native_revision"),
+            analyzed_revision=row["source_revision"],
+            evidence=row["evidence_refs"],
+            coverage=row["coverage"],
+        )
+        if claim:
+            claims.append(claim)
+    return claims
+
+
+class _AuthorityReadFence:
+    """Lock the existing authority reader's dependencies in the request transaction."""
+
+    def __init__(self, db):
+        self.db = db
+        self.expiries = set()
+
+    def __getattr__(self, name):
+        return getattr(self.db, name)
+
+    def remember_expiry(self, row):
+        expiry = getattr(row, "expires_at", None)
+        if isinstance(expiry, datetime):
+            expiry = expiry.replace(tzinfo=expiry.tzinfo or UTC)
+            if expiry > datetime.now(UTC):
+                self.expiries.add(expiry)
+
+    async def get(self, entity, identifier, **kwargs):
+        row = await self.db.get(entity, identifier, **{**kwargs, "populate_existing": True, "with_for_update": {"read": True}})
+        self.remember_expiry(row)
+        return row
+
+    async def execute(self, statement, *args, **kwargs):
+        result = await self.db.execute(statement.with_for_update(read=True).execution_options(populate_existing=True), *args, **kwargs)
+        frozen = result.freeze()
+        for row in frozen():
+            for value in row:
+                self.remember_expiry(value)
+        return frozen()
+
+    async def scalar(self, statement, *args, **kwargs):
+        return (await self.execute(statement, *args, **kwargs)).scalar()
+
+    async def scalars(self, statement, *args, **kwargs):
+        return (await self.execute(statement, *args, **kwargs)).scalars()
+
+
+async def _fence_service_authority(gateway_db, actor, product_id, claims):
+    from src.l5_consumer_authority import current
+
+    fence = _AuthorityReadFence(gateway_db)
+    for contribution_id in sorted({claim["source_id"] for claim in claims}):
+        run, _ = await current(fence, actor, tenant_id=actor.org_id, contribution_id=contribution_id, destination="product-context", action="read")
+        if run.product_id != product_id:
+            raise HTTPException(404, "Product evidence is no longer available")
+    if any(expiry <= datetime.now(UTC) for expiry in fence.expiries):
+        raise HTTPException(404, "Product evidence is no longer available")
+
+
+def _service_summaries(kind, summary):
+    """Keep individual Security findings selectable under the package byte cap.
+
+    Every excerpt retains the full publication citation and validation metadata.
+    Index/count make it explicit that a selected finding is part of a larger
+    result; neither the source envelope nor the package limit is changed.
+    """
+    if kind != "security_result" or not isinstance(summary, dict) or not isinstance(summary.get("findings"), list) or not summary["findings"]:
+        return [summary]
+    return [
+        {**summary, "findings": [finding], "finding_index": index, "finding_count": len(summary["findings"])}
+        for index, finding in enumerate(summary["findings"], start=1)
+    ]
+
+
+async def _service_claims(gateway_db, actor, product_id, *, lock=False, optional_missing=None):
+    from src.internal.l5_consumer_routes import human_consumer_request
+    from src.knowledge.understanding_l5_reads import read_comparison
+
+    rows = await gateway_db.execute(
+        text(
+            """SELECT publication_id FROM l5_service_publications
+            WHERE tenant_id=:tenant AND destination='product-context' AND state='published'
+                AND payload->'scope'->>'product_id'=:product
+            ORDER BY publication_id LIMIT 51"""
+            + (" FOR SHARE" if lock else "")
+        ),
+        {"tenant": actor.org_id, "product": product_id},
+    )
+    claims = []
+    for row in rows:
+        try:
+            result = await read_comparison(gateway_db, actor, product_id, row.publication_id, publication_reader=human_consumer_request)
+        except HTTPException as error:
+            if error.status_code in (404, 503):
+                if error.status_code == 503 and optional_missing is not None:
+                    optional_missing.append("findings")
+                continue
+            raise
+        for entry in result["entries"]:
+            publication = entry.get("publication")
+            if not publication:
+                continue
+            for summary in _service_summaries(result.get("service_kind"), publication["summary"]):
+                claim = _claim(
+                    summary if isinstance(summary, str) else json.dumps(summary, sort_keys=True),
+                    source_id=result["contribution_id"],
+                    kind="service",
+                    native_revision=entry["native_revision"],
+                    analyzed_revision=entry["native_revision"],
+                    evidence=publication["evidence_refs"],
+                    coverage=publication["coverage"],
+                )
+                if claim:
+                    if publication.get("native_citation"):
+                        claim["native_citation"] = publication["native_citation"]
+                    if result.get("detail_status") == "unavailable":
+                        claim["service_status"] = "unavailable"
+                    other_revisions = [
+                        other["native_revision"] for other in result["entries"] if other["native_revision"] != entry["native_revision"]
+                    ]
+                    if other_revisions:
+                        claim["conflicting_revisions"] = other_revisions
+                    claims.append(claim)
+    if lock:
+        await _fence_service_authority(gateway_db, actor, product_id, claims)
+    return claims
+
+
+async def _collect_claims(body, context_db, gateway_db, actor, product_id, result, *, lock=False, optional_missing=None):
+    claims = list(await _source_records(context_db, gateway_db, actor, product_id, [item.asset.id for item in result.items], lock=lock))
+    if body.source_filters:
+        claims = [claim for claim in claims if claim["source_id"] in body.source_filters]
+    try:
+        guides = await read_guides(context_db, gateway_db, actor, product_id, lock=lock)
+    except HTTPException as error:
+        if optional_missing is None or error.status_code != 503:
+            raise
+        optional_missing.append("guides")
+        guides = []
+    source_coverage = []
+    guide_count = 0
+    for guide in guides:
+        if body.source_filters and guide["source_id"] not in body.source_filters:
+            continue
+        source_coverage.append({"source_id": guide["source_id"], "kind": "guide", "coverage": guide.get("coverage", {})})
+        for section in guide["sections"]:
+            claim = _claim(
+                section.get("body"),
+                source_id=guide["source_id"],
+                kind="guide",
+                native_revision=guide["analyzed_revision"],
+                analyzed_revision=guide["analyzed_revision"],
+                evidence=section["citations"],
+                coverage=section["coverage"],
+            )
+            if claim:
+                if guide_count < 50 and section.get("record_id"):
+                    annotation = await understanding_corrections.read(context_db, actor.org_id, product_id, section["record_id"])
+                    if annotation["corrections"]:
+                        claim["corrections"] = [
+                            {
+                                "revision": annotation["revision"],
+                                "effective": annotation["effective"],
+                                "conflicting_inference": annotation["conflicting_inference"],
+                            }
+                        ]
+                claims.append(claim)
+                guide_count += 1
+    try:
+        service_options = {"lock": lock}
+        if optional_missing is not None:
+            service_options["optional_missing"] = optional_missing
+        services = await _service_claims(gateway_db, actor, product_id, **service_options)
+    except HTTPException as error:
+        if optional_missing is None or error.status_code != 503:
+            raise
+        optional_missing.append("findings")
+        services = []
+    claims.extend(claim for claim in services if not body.source_filters or claim["source_id"] in body.source_filters)
+    source_coverage.extend({"source_id": claim["source_id"], "kind": claim["kind"], "coverage": claim["coverage"]} for claim in claims)
+    return claims, source_coverage
+
+
+def _partial_coverage(coverage):
+    if isinstance(coverage, str):
+        return coverage in {"partial", "unknown", "unavailable", "incomplete"}
+    if not isinstance(coverage, dict):
+        return False
+    omissions = coverage.get("omitted_at_least", 0)
+    if isinstance(omissions, dict):
+        omissions = any(omissions.values())
+    return bool(
+        coverage.get("status", "complete") != "complete"
+        or coverage.get("truncated")
+        or coverage.get("omitted_items")
+        or omissions
+        or any(_partial_coverage(value) for value in coverage.values() if isinstance(value, dict | str))
+    )
+
+
+def _rank_claims(claims):
+    groups = {}
+    for claim in claims:
+        groups.setdefault(claim["source_id"], deque()).append(claim)
+    ranked = []
+    while groups:
+        for source_id in sorted(groups):
+            ranked.append(groups[source_id].popleft())
+            if not groups[source_id]:
+                del groups[source_id]
+    return ranked
+
+
+def _bound_claims(claims, body, model_token_limit):
+    maximum = min(body.max_tokens, model_token_limit)
+    selected = []
+    used_bytes = 0
+    omissions = {"items": 0, "tokens": 0}
+    for claim in _rank_claims(claims):
+        size = len(json.dumps(claim, ensure_ascii=False, sort_keys=True).encode("utf-8"))
+        if len(selected) >= body.max_items:
+            omissions["items"] += 1
+        elif used_bytes + size > maximum:
+            omissions["tokens"] += 1
+        else:
+            selected.append(claim)
+            used_bytes += size
+    return selected, {
+        "truncated": bool(sum(omissions.values())),
+        "omitted_at_least": omissions,
+        "effective_max_tokens": maximum,
+        "accounting": "claim_json_utf8_bytes_upper_bound",
+    }
+
+
+async def verify_answer_current(answer, context_db, gateway_db, actor, product_id, *, allow_optional_unavailable=False):
+    """Fence the exact cited claims, without a second search or a second budget admission."""
+    await require_product_access(gateway_db, actor, product_id, lock=True)
+    rows = await context_db.execute(
+        text("""SELECT id FROM knowledge_assets WHERE tenant_id=:tenant_id AND product_id=:product_id
+            AND status IN ('complete','partial') ORDER BY id LIMIT 1001 FOR SHARE"""),
+        {"tenant_id": actor.org_id, "product_id": product_id},
+    )
+    asset_ids = rows.scalars().all()
+    if len(asset_ids) > 1000:
+        raise HTTPException(503, "Product source fence exceeds bound")
+    claims, _ = await _collect_claims(
+        SimpleNamespace(source_filters=[]),
+        context_db,
+        gateway_db,
+        actor,
+        product_id,
+        SimpleNamespace(items=[SimpleNamespace(asset=SimpleNamespace(id=asset_id)) for asset_id in asset_ids]),
+        lock=True,
+        optional_missing=[] if allow_optional_unavailable else None,
+    )
+    current = _cite(claims)
+    for section in answer.sections:
+        for cited in section.claims:
+            expected = cited if isinstance(cited, dict) else cited.model_dump(exclude_unset=True)
+            if not any(
+                all(claim.get(field, [] if field == "corrections" else None) == value for field, value in expected.items()) for claim in current
+            ):
+                raise HTTPException(404, "Product evidence is no longer available")
+
+
+async def assemble_answer(body, context_db, gateway_db, actor, product_id, request, *, before_release: Callable[[], Awaitable[None]] | None = None):
+    await require_product_access(gateway_db, actor, product_id, lock=True)
+    _, configuration = await capability_configuration.load(context_db, actor.org_id, product_id)
+    if not configuration.capabilities.search:
+        raise HTTPException(503, "Product search is unavailable")
+    result = await search_knowledge(
+        KnowledgeSearchRequest(query=body.question, scope="product", product_id=product_id, limit=20),
+        context_db,
+        gateway_db,
+        actor,
+        request,
+    )
+    all_claims, source_coverage = await _collect_claims(body, context_db, gateway_db, actor, product_id, result)
+    current_claims = [
+        claim
+        for claim in all_claims
+        if body.freshness_policy == "include_stale"
+        or (claim["native_revision"] == claim["analyzed_revision"] and not claim.get("conflicting_revisions"))
+    ]
+    claims, truncation = _bound_claims(_cite(deepcopy(current_claims)), body, configuration.limits.model_tokens)
+    formatted = format_claims(deepcopy(claims))
+    if before_release is not None:
+        await before_release()
+    await require_product_access(gateway_db, actor, product_id, lock=True)
+    if (all_claims, source_coverage) != await _collect_claims(body, context_db, gateway_db, actor, product_id, result, lock=True):
+        raise HTTPException(404, "Product evidence is no longer available")
+    mixed = []
+    revisions = {}
+    for claim in all_claims:
+        versions = revisions.setdefault(claim["source_id"], set())
+        versions.add(str(claim["native_revision"]))
+        versions.update(str(revision) for revision in claim.get("conflicting_revisions", []))
+        if claim["native_revision"] != claim["analyzed_revision"]:
+            versions.add(str(claim["analyzed_revision"]))
+    for source_id, versions in revisions.items():
+        if len(versions) > 1:
+            mixed.append({"source_id": source_id, "revisions": sorted(versions)})
+    unavailable = sorted({claim["source_id"] for claim in all_claims if claim.get("service_status") == "unavailable"})
+    claims = validate_claims(formatted, claims)
+    present = {claim["kind"] for claim in claims}
+    missing = [kind for kind in ("repository", "guide", "service") if kind not in present]
+    partial_sources = []
+    for source in source_coverage:
+        if _partial_coverage(source["coverage"]) and source not in partial_sources:
+            partial_sources.append(source)
+    return {
+        "sections": [{"title": "Evidence", "claims": claims}],
+        "mixed_revisions": mixed,
+        "corrections": [{"source_id": claim["source_id"], "entries": claim["corrections"]} for claim in claims if claim.get("corrections")],
+        "coverage": {
+            "status": "partial" if missing or mixed or unavailable or truncation["truncated"] or partial_sources else "complete",
+            "missing_sources": missing,
+            "unavailable_services": unavailable,
+            **({"partial_sources": partial_sources} if partial_sources else {}),
+        },
+        "truncation": truncation,
+    }
+
+
+@router.post("/explain")
+async def explain_product(
+    product_id: str,
+    body: ExplainRequest,
+    request: Request,
+    response: Response,
+    context_db: AsyncSession = Depends(get_agent_context_db),
+    gateway_db: AsyncSession = Depends(get_db),
+    actor: TokenContext = Depends(get_current_user),
+):
+    try:
+        if str(UUID(product_id)) != product_id:
+            raise ValueError
+    except ValueError:
+        raise HTTPException(404, "Product not found") from None
+    if actor.account_type != "human":
+        raise HTTPException(404, "Product not found")
+    response.headers["Cache-Control"] = "no-store"
+    return await assemble_answer(body, context_db, gateway_db, actor, product_id, request)

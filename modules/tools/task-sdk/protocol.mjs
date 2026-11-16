@@ -1,5 +1,5 @@
 /** Credential-free bounded Task IPC. Model/tool outcomes stay host-owned. */
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
 export const MAX_FRAME_BYTES = 65536;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -11,6 +11,17 @@ export class ModelRefusal extends ProtocolError {
     super('model request rejected');
     this.code = code;
   }
+}
+
+function requireConfirmedModel(response) {
+  if (response.operation_status === 'rejected' && response.usage == null
+      && response.content == null && response.stop_reason == null
+      && response.responses_response == null
+      && ['budget_exceeded', 'model_access_denied'].includes(response.pre_provider_refusal)
+      && response.error_code === response.pre_provider_refusal) {
+    throw new ModelRefusal(response.pre_provider_refusal);
+  }
+  if (response.operation_status !== 'confirmed') throw new ProtocolError(response.operation_status === 'unknown' ? 'model_outcome_unknown' : 'model request rejected');
 }
 
 export function frame(type, task_id, fields = {}) {
@@ -93,14 +104,49 @@ export class HostBridge {
       return response.verified === true;
     });
   }
-  takeSteering() { return this.steering.splice(0); }
+  takeSteering() { return this.steering.splice(0).map(({ turn_id, text }) => ({ turn_id, text })); }
   model(sdk_request, max_tokens) { return this.exclusive(() => this._model(sdk_request, max_tokens)); }
   responses(responses_request) {
     return this.exclusive(async () => {
+      // An SDK session may make several model/tool calls before its outer
+      // Task loop consumes steering. Bind the admitted text as well as the
+      // turn ID at this serialized boundary, retaining it on continuations.
+      // Copy the input array: the SDK owns its history and tool provenance.
+      if (this.steering.length) {
+        const input = typeof responses_request.input === 'string'
+          ? [{ role: 'user', content: responses_request.input }] : [...responses_request.input];
+        for (const amendment of this.steering) input.push({ role: 'user', content: amendment.messages.map(message => ({
+          type: 'input_text', text: JSON.stringify({
+            amendment: { turn_id: amendment.turn_id, text: message.text },
+            evidence_refs: [{ ref: 'follow_up_input.' + message.command_id, source: 'follow_up_input' }],
+          }),
+        })) });
+        if (input.length > (this.start.harness?.model_input_transport ? 256 : 64))
+          throw new ProtocolError('model input history plus follow-up exceeds item bound');
+        responses_request = { ...responses_request, input };
+      }
       const turn_id = this.nextTurn || randomUUID();
       this.nextTurn = null;
-      const response = await this.request('model.request', turn_id, { turn_id, responses_request });
-      if (response.operation_status !== 'confirmed') throw new ProtocolError(response.operation_status === 'unknown' ? 'model_outcome_unknown' : 'model request rejected');
+      const transport = this.start.harness?.model_input_transport;
+      const bytes = Buffer.from(JSON.stringify(responses_request));
+      let fields = { turn_id, responses_request };
+      if (transport !== undefined) {
+        if (transport.version !== 1 || transport.max_request_bytes !== 1048576 || transport.chunk_bytes !== 32768)
+          throw new ProtocolError('invalid admitted model input transport');
+        if (bytes.length > transport.max_request_bytes) throw new ProtocolError('model logical input quota exceeded');
+        // Every v4 request uses the same digest-bound transfer, including small
+        // ones. Staging is not a model call and never consumes a turn receipt.
+        const content_sha256 = createHash('sha256').update(bytes).digest('hex');
+        for (let offset = 0, sequence = 1; offset < bytes.length; offset += transport.chunk_bytes, sequence++) {
+          if (this.controller.signal.aborted) throw new Cancelled();
+          const chunk = bytes.subarray(offset, offset + transport.chunk_bytes);
+          this.send('model.input.chunk', { turn_id, sequence, total_bytes: bytes.length, content_sha256,
+            data_base64: chunk.toString('base64'), last: offset + chunk.length === bytes.length });
+        }
+        fields = { turn_id, responses_transfer: { content_sha256, total_bytes: bytes.length } };
+      }
+      const response = await this.request('model.request', turn_id, fields);
+      requireConfirmedModel(response);
       if (!response.responses_response || typeof response.responses_response !== 'object') throw new ProtocolError('missing confirmed Responses content');
       return { operationStatus: 'confirmed', turnId: turn_id, response: response.responses_response };
     });
@@ -110,13 +156,7 @@ export class HostBridge {
     const turn_id = this.nextTurn || randomUUID();
     this.nextTurn = null;
     const response = await this.request('model.request', turn_id, { turn_id, max_tokens, sdk_request });
-    if (response.operation_status === 'rejected' && response.usage == null
-        && response.content == null && response.stop_reason == null
-        && ['budget_exceeded', 'model_access_denied'].includes(response.pre_provider_refusal)
-        && response.error_code === response.pre_provider_refusal) {
-      throw new ModelRefusal(response.pre_provider_refusal);
-    }
-    if (response.operation_status !== 'confirmed') throw new ProtocolError(response.operation_status === 'unknown' ? 'model_outcome_unknown' : 'model request rejected');
+    requireConfirmedModel(response);
     if (!Array.isArray(response.content) || typeof response.stop_reason !== 'string') throw new ProtocolError('missing confirmed model content');
     return { ...response, turn_id };
   }
@@ -184,7 +224,8 @@ export class HostBridge {
       for (const citation of citations) this.evidence.set(citation.ref, citation);
       if (this.input) {
         const input = this.input; this.input = null; input.resolve(text);
-      } else this.steering.push({ turn_id: value.turn_id, text });
+      } else this.steering.push({ turn_id: value.turn_id, text,
+        messages: value.messages.map(({ command_id, text }) => ({ command_id, text })) });
     } else if (value.type === 'completion.result') {
       const pending = this.pending.get(value.request_id);
       if (!pending || pending.kind !== 'completion.request' || typeof value.verified !== 'boolean') throw new ProtocolError('uncorrelated completion receipt');

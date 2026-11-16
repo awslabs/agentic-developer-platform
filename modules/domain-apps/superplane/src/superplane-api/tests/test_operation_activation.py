@@ -1,5 +1,6 @@
 """A staged process cannot admit or dispatch even through direct service calls."""
 
+import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -107,6 +108,44 @@ def test_composition_does_not_start_a_substituted_dispatcher(monkeypatch):
     )
     composition.start_dispatcher()
     dispatcher.start.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_paused_composition_starts_and_closes_only_settlement_delivery(
+    monkeypatch,
+):
+    monkeypatch.setattr(settings, "superplane_operation_dispatch_enabled", False)
+    delivered = asyncio.Event()
+
+    async def settle():
+        delivered.set()
+        return ()
+
+    connect = Mock(side_effect=AssertionError("paid dispatcher touched the DB"))
+    transport = SimpleNamespace(post=AsyncMock(), aclose=AsyncMock())
+    sender = SimpleNamespace(drain_once=AsyncMock(side_effect=settle))
+    dispatcher = OperationDispatcher(
+        connect, transport, enabled=False, settlement_delivery=sender
+    )
+    composition = Composition(
+        dispatcher=dispatcher,
+        dispatch_enabled=False,
+        _connections=SimpleNamespace(opened=True),
+    )
+    try:
+        composition.start_dispatcher()
+        task = dispatcher._settlement_task
+        composition.start_dispatcher()
+        assert dispatcher._settlement_task is task
+        await asyncio.wait_for(delivered.wait(), timeout=1)
+        assert dispatcher._task is None
+        connect.assert_not_called()
+        transport.post.assert_not_called()
+    finally:
+        await dispatcher.aclose()
+    assert task.done()
+    assert dispatcher._settlement_task is None
+    transport.aclose.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -319,7 +358,9 @@ async def test_native_lifecycle_rechecks_exact_installed_binding_before_shared_a
             503, json={"detail": "paid worker installation differs from binding"}
         )
     )
-    async with httpx.AsyncClient(transport=httpx.MockTransport(refused_binding)) as client:
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(refused_binding)
+    ) as client:
         dispatcher.transport = ProducerTransport(
             "https://gateway.example", "us-east-1", session=Mock(), client=client
         )

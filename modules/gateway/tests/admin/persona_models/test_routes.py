@@ -83,6 +83,8 @@ class TestModelCatalogueEndpoint:
                 "openai.gpt-6-astra",
                 "openai.gpt-6-sol",
                 "openai.gpt-6-luna",
+                "openai.gpt-6.1-sol",
+                "openai.gpt-6.1-terra",
             }
             assert all(model["compatibility_class"] == "codex-sdk" for model in body["models"])
 

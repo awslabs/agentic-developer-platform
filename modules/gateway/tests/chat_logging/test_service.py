@@ -715,7 +715,13 @@ class TestComprehendFailureIsLoudAndStillRedacts:
         from src.chat_logging.scrubber import ScrubPipeline
 
         writer = MagicMock()
-        writer.write_log = AsyncMock(return_value=True)
+        written = asyncio.Event()
+
+        async def record_write(**kwargs):
+            written.set()
+            return True
+
+        writer.write_log = AsyncMock(side_effect=record_write)
         comprehend_client = MagicMock()
         comprehend_client.detect_pii_entities.side_effect = ClientError(
             {"Error": {"Code": "AccessDeniedException", "Message": "denied"}},
@@ -747,7 +753,7 @@ class TestComprehendFailureIsLoudAndStillRedacts:
             request_body={"messages": [{"role": "user", "content": "Alice Example"}]},
             response_body={"content": [{"type": "text", "text": "123 Example Street"}]},
         )
-        await asyncio.sleep(0.1)
+        await asyncio.wait_for(written.wait(), timeout=5)
 
         assert comprehend_client.detect_pii_entities.call_count >= 2
         log_data = writer.write_log.call_args.kwargs["log_data"]
@@ -809,3 +815,56 @@ class TestComprehendFailureIsLoudAndStillRedacts:
         assert "[PII:NAME]" in stored
         assert "[PII:ADDRESS]" in stored
         assert log_data["scrubbing"]["pii_detection_failed"] is False
+
+
+class TestComprehendCostAttribution:
+    """Comprehend spend is attributable per org and the org scopes the daily budget."""
+
+    @pytest.mark.asyncio
+    async def test_billed_chars_logged_and_org_scoped(self, sample_timestamp, caplog):
+        import logging
+
+        from src.chat_logging.comprehend_client import scan_org_id
+        from src.chat_logging.scrubber import ScrubPipeline
+
+        seen_orgs: list[str | None] = []
+
+        async def fake_detect(data):
+            seen_orgs.append(scan_org_id.get())
+            return data, PiiDetectionResult(content="", billed_chars=300)
+
+        writer = MagicMock()
+        writer.write_log = AsyncMock(return_value=True)
+        detector = MagicMock()
+        detector.detect_and_redact_dict = AsyncMock(side_effect=fake_detect)
+        service = ChatLoggingService(
+            s3_writer=writer,
+            scrub_pipeline=ScrubPipeline(),
+            comprehend_detector=detector,
+            scrub_level=ScrubLevel.STANDARD,
+            exclude_models=[],
+            enabled=True,
+        )
+        service._bucket_name = "test-bucket"
+
+        with caplog.at_level(logging.INFO, logger="src.chat_logging.service"):
+            service.log_chat_async(
+                request_id="req-cost",
+                timestamp=sample_timestamp,
+                org_id="org-42",
+                user_id="user-7",
+                team_id=None,
+                account_type="human",
+                model="claude-3-sonnet",
+                api_format="anthropic",
+                latency_ms=10.0,
+                request_body={"messages": [{"role": "user", "content": "hello"}]},
+                response_body={"content": []},
+            )
+            await asyncio.sleep(0.1)
+
+        assert seen_orgs == ["org-42", "org-42"]
+        record = next(r for r in caplog.records if r.getMessage() == "Comprehend PII scan billed")
+        assert record.org_id == "org-42"
+        assert record.user_id == "user-7"
+        assert record.comprehend_billed_chars == 600

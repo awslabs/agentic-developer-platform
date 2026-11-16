@@ -192,13 +192,20 @@ def test_privileged_jobs_have_protected_context_and_early_oidc(kind):
             elif kind == "deployment" and name == "superplane-k8s-deploy.yml":
                 assert job["environment"].startswith("adp-skypilot-deploy-"), name
             elif kind == "deployment" and name == "agent-context-deploy.yml":
-                assert job["environment"].startswith("adp-context-deploy-"), name
+                expected = "adp-gateway-deploy-" if job_name in {"activate-gateway-engines", "verify-ingestion-gateway"} else "adp-context-deploy-"
+                assert job["environment"].startswith(expected), name
+            elif kind == "deployment" and name in {"gitlab-infra-apply.yml", "gitlab-runners-apply.yml", "gitlab-runners-qualify.yml"}:
+                assert job["environment"].startswith("adp-gitlab-deploy-"), name
+            elif kind == "deployment" and name == "gitlab-flow-configuration.yml":
+                assert job["environment"].startswith("adp-gitlab-flow-deploy-"), name
             elif kind == "deployment" and name == "cyber-windows-image-build.yml":
                 assert job["environment"] == "adp-windows-build-dev", name
             elif kind == "deployment" and name == "agent-worker-image.yml":
                 assert job["environment"].startswith("adp-worker-deploy-"), name
             elif kind == "deployment" and name == "chat-agent-deploy.yml":
                 assert job["environment"] == "adp-chat-deploy-dev", name
+            elif kind == "deployment" and name == "smart-endpoint.yml":
+                assert job["environment"].startswith("adp-smart-endpoint-deploy-"), name
             elif kind == "deployment" and name in {"gateway-deploy.yml", "run-gateway-migrations.yml", "pricing-finalize.yml"}:
                 assert job["environment"].startswith("adp-gateway-deploy-"), name
             elif kind == "deployment" and name == "dev-box-controller-deploy.yml":
@@ -217,6 +224,19 @@ def test_privileged_jobs_have_protected_context_and_early_oidc(kind):
             if name == "gateway-infra-apply.yml":
                 assert kind == "deployment"
                 assert_gateway_reviewed_source(workflow, job, matching[0])
+            elif name == "gitlab-infra-apply.yml":
+                before_auth = steps[:matching[0]]
+                checkout = [s for s in before_auth if s.get("uses", "").startswith("actions/checkout@")]
+                assert len(checkout) == 1
+                assert checkout[0]["with"] == {
+                    "ref": "${{ inputs.adp_source_revision }}", "fetch-depth": 0, "persist-credentials": False,
+                }
+                guard = next(s for s in before_auth if s.get("name") == "Verify source belongs to reviewed main history")
+                assert guard["env"]["ACCEPTED_REVISION"] == "${{ inputs.adp_source_revision }}"
+                assert 'test "$(git rev-parse HEAD)" = "$ACCEPTED_REVISION"' in guard["run"]
+                assert 'git merge-base --is-ancestor "$ACCEPTED_REVISION" refs/remotes/origin/main' in guard["run"]
+                assert 'test "$WORKFLOW_REVISION" = "$ACCEPTED_DEFINITION"' in guard["run"]
+                assert 'test "$ACCEPTED_DIGEST" = "$PROTECTED_DIGEST"' in guard["run"]
             elif name == "tools-interceptor-deploy.yml":
                 assert any(s.get("name") == "Verify reviewed immutable source" and
                            'git merge-base --is-ancestor "$ADP_SOURCE" "refs/remotes/origin/$DEFAULT_BRANCH"' in s.get("run", "") and
@@ -726,6 +746,27 @@ def test_tools_smoke_build_preserves_nonpublishing_gateway_pr_boundary():
         'service_role_arn': 'arn:aws:iam::${{ steps.identity.outputs.id }}:role/adp-dev-codebuild-gateway-pr',
         'buildspec': 'codebuild/bs-tools-facade-smoke.yml',
     }
+
+
+def test_task_board_acceptance_preserves_nonpublishing_gateway_pr_boundary():
+    workflow = yaml.safe_load((ROOT / '.github/workflows/codex-harness-tests.yml').read_text())
+    job = workflow['jobs']['board-acceptance']
+    assert job.get('permissions', workflow['permissions']) == {'contents': 'read'}
+    assert 'environment' not in job
+    build = next(step for step in job['steps'] if step.get('uses') == './.github/actions/codebuild-run')
+    assert build['with'] == {
+        'project_name': 'adp-dev-gateway-build',
+        'region': 'us-east-1',
+        'state_bucket': 'adp-terraform-state-${{ steps.identity.outputs.id }}',
+        'source_namespace': 'adp-dev-gateway-build-pr',
+        'service_role_arn': 'arn:aws:iam::${{ steps.identity.outputs.id }}:role/adp-dev-codebuild-gateway-pr',
+        'buildspec': 'codebuild/bs-task-board-acceptance.yml',
+    }
+    spec = yaml.safe_load((ROOT / build['with']['buildspec']).read_text())
+    command = spec['phases']['build']['commands'][0]
+    assert 'test/run-isolated.py -- env ADP_CODEX_DETACHED_IMAGE=' in command
+    assert 'test_real_gateway_worker_sdk_completion[tools_developer_board]' in command
+    assert 'docker push' not in command and 'continue-on-error' not in job
 
 
 def test_generated_workflow_job_uses_org_pool():

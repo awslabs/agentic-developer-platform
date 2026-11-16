@@ -61,7 +61,8 @@ class WorkspaceTools:
             "repository.commit": {"message"},
             "repository.state": set(),
         }
-        if set(payload) != fields[permission]:
+        optional = {"old_text"} if permission == "repository.write" else set()
+        if not fields[permission] <= set(payload) or set(payload) - fields[permission] - optional:
             raise TaskRunClientError("Workspace tool arguments differ from admitted shape")
         try:
             if permission == "repository.read":

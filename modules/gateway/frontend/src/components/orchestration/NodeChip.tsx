@@ -25,6 +25,7 @@ import { CostFigureDisplay } from './CostFigureDisplay';
 import { StoryJourney } from './StoryJourney';
 import { StoryTaskBoard } from './StoryTaskBoard';
 import { DeliveryChecks } from './DeliveryChecks';
+import { UnblockOptions } from './UnblockOptions';
 import { NodeFilePlan } from './NodeFilePlan';
 import type { GraphNode } from '@/types/orchestration';
 import { Link } from 'react-router-dom';
@@ -175,13 +176,14 @@ export function NodeChip({ node, blockedBy = [], dependencies, dependencyWaveTit
           {node.kind === 'story' && node.repository_status && (
             <details open={node.repository_status !== 'verified' || Boolean(node.readiness_hold)} className="mt-1 text-xs" data-testid={`node-repository-${node.node_ref}`}>
               <summary className="cursor-pointer py-1">Repository and publication details</summary>
-              <p>Story target: {node.repository_identity ?? 'unbound'} · provider ID {node.provider_repository_id ?? 'unbound'} · connection {node.repository_connection?.installation_id ?? 'unbound'}</p>
+              <p>Story target: {node.repository_identity ?? 'unbound'} · provider ID {node.provider_repository_id ?? 'unbound'} · connection {node.repository_connection?.provider === 'gitlab' ? node.repository_connection.instance : node.repository_connection?.installation_id ?? 'unbound'}</p>
               <p>Repository binding: {{ verified: 'verified binding', unbound: 'unbound', denied: 'denied by admission', stale: 'stale; review required' }[node.repository_status]}</p>
               {node.issue_publication_status && <p>Issue publication: {{ issue_pending: 'not yet confirmed', issue_created: 'issue created; no planning epic', issue_created_link_pending: 'issue created; native epic link pending', linked: 'native epic link confirmed', unconfirmed: 'publication cannot be confirmed' }[node.issue_publication_status]}</p>}
               {node.readiness_hold && <p>Execution hold: {{ amendment_issue_link_unconfirmed: 'native epic link unconfirmed', repository_verification_pending: 'repository verification pending', repository_execution_withheld: 'compatible execution readers not enabled' }[node.readiness_hold] ?? node.readiness_hold}</p>}
             </details>
           )}
           {node.kind !== 'story' && !!node.delivery_progress?.validations?.length && <DeliveryChecks checks={node.delivery_progress.validations} />}
+          {node.kind !== 'story' && <UnblockOptions node={node} />}
           {node.kind === 'story' && <StoryJourney node={node} execution={execution} />}
           {node.kind === 'story' && node.run_insight && <StoryTaskBoard key={node.run_insight.run_id} insight={node.run_insight} accepted={node.state === 'passed'} />}
           {node.kind === 'story' && <NodeFilePlan groups={node.file_groups} />}

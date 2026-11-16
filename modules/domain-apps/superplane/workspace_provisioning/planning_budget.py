@@ -17,6 +17,7 @@ async def approved_budget(
     workspace_id,
     plan_digest,
     parameters,
+    require_fresh=True,
 ):
     async with domain_connect() as connection:
         rows = await connection.fetch(
@@ -63,7 +64,7 @@ async def approved_budget(
             operation_id,
         )
     confirmation = await _consumed_confirmation(
-        domain_connect, row, terms, original, receipt
+        domain_connect, row, terms, original, receipt, require_fresh=require_fresh
     )
     now = datetime.now(UTC)
     if (
@@ -111,7 +112,9 @@ async def approved_budget(
     }
 
 
-async def _consumed_confirmation(domain_connect, budget, terms, original, receipt):
+async def _consumed_confirmation(
+    domain_connect, budget, terms, original, receipt, *, require_fresh=True
+):
     # Pending/reviewed decisions cannot confer worker authority. Only the latest
     # immutable provider-retry receipt identifies the recovery actually consumed.
     if receipt is None or receipt["recovery_scope"] not in {
@@ -134,15 +137,19 @@ async def _consumed_confirmation(domain_connect, budget, terms, original, receip
     }
     reviewed = json.loads(confirmation["amendment_json"])
     now = datetime.now(UTC)
+    # Recovery reads historical lineage, not permission to execute again. The
+    # immutable retry receipt proves when this exact confirmation was consumed.
+    checked_at = now if require_fresh else receipt["recorded_at"]
     if (
         original is None
         or confirmation["scope"] != receipt["recovery_scope"]
         or confirmation["revoked"]
         or confirmation["result"] != "allowed-once"
         or confirmation["decided_at"] is None
+        or checked_at > now
         or not confirmation["created_at"]
         <= confirmation["decided_at"]
-        <= now
+        <= checked_at
         < confirmation["expires_at"]
         or reviewed != expected
         or type(reviewed.get("version")) is not int
@@ -207,7 +214,9 @@ def amended_review(parameters, amendment, request, authorization):
     }
 
 
-async def verify_budget_artifact(row, operation_connect, domain_connect):
+async def verify_budget_artifact(
+    row, operation_connect, domain_connect, *, require_fresh=True
+):
     metadata = json.loads(row["artifact_metadata_json"])
     amendment = metadata.get("daily_budget_amendment")
     if amendment is None:
@@ -220,6 +229,7 @@ async def verify_budget_artifact(row, operation_connect, domain_connect):
         workspace_id=row["workspace_id"],
         plan_digest=row["source_payload_digest"],
         parameters=json.loads(row["parameters_json"]),
+        require_fresh=require_fresh,
     )
     if approved is None or any(amendment.get(k) != v for k, v in approved.items()):
         raise LifecycleRefused("recorded budget amendment is unavailable or changed")

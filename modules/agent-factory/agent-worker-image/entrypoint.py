@@ -485,7 +485,33 @@ def _broker_installation_token(
             raise ValueError("missing token or app ID")
     except (ValueError, TypeError, AttributeError):
         raise RuntimeError("GitHub broker returned an unusable token or expiry") from None
+    _remember_broker_token_repositories(result.get("repositories"), f"{repo_owner}/{repo_name}")
     return result["token"], str(result["app_id"]), expires_at
+
+
+# Issue #9550: the repositories the gateway minted the run's token for. The run's
+# own repository is always present; more entries only when the gateway proved the
+# run's repository is a source of exactly one Product that binds others in the same
+# installation. Exported to the agent as ``TARGET_REPOS`` so the hosted AIDLC emit
+# step can file stories in their own repositories.
+_BROKER_TOKEN_REPOSITORIES: list[str] = []
+_REPOSITORY_FULL_NAME = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
+
+
+def _remember_broker_token_repositories(listed: object, primary: str) -> None:
+    repositories = [primary]
+    if isinstance(listed, list):
+        for item in listed:
+            if isinstance(item, str) and _REPOSITORY_FULL_NAME.fullmatch(item) and item not in repositories:
+                repositories.append(item)
+    _BROKER_TOKEN_REPOSITORIES[:] = repositories
+
+
+def broker_token_repositories(primary: str) -> list[str]:
+    """Repositories the current GitHub token reaches; ``[primary]`` when not brokered."""
+    if _BROKER_TOKEN_REPOSITORIES and _BROKER_TOKEN_REPOSITORIES[0] == primary:
+        return list(_BROKER_TOKEN_REPOSITORIES)
+    return [primary]
 
 
 class PatResolutionResult:
@@ -630,6 +656,18 @@ def _resolve_execution_token(
     return PatResolutionResult(token_mode="pat", token=pat_token, github_login=github_login)
 
 
+def envelope_provider(envelope: dict) -> str:
+    """Resolve qualified flow sources and legacy webhook provider markers."""
+    source_provider = envelope["source_ref"].get("provider")
+    payload_provider = (envelope.get("payload") or {}).get("provider")
+    if source_provider and payload_provider and source_provider != payload_provider:
+        raise ValueError("Envelope provider markers disagree")
+    provider = source_provider or payload_provider or "github"
+    if provider not in {"github", "gitlab"}:
+        raise ValueError("Unsupported envelope provider")
+    return provider
+
+
 def parse_envelope(raw: str) -> dict:
     """Step 1: Parse SQS envelope and extract required fields."""
     env = json.loads(raw)
@@ -638,9 +676,24 @@ def parse_envelope(raw: str) -> dict:
         if key not in env:
             raise ValueError(f"Envelope missing required field: {key}")
     src = env["source_ref"]
-    for key in ("installation_id", "repo", "issue"):
+    if not isinstance(src, dict):
+        raise ValueError("source_ref must be an object")
+    provider = envelope_provider(env)
+    required_source = ("repo", "issue") if provider == "gitlab" else ("installation_id", "repo", "issue")
+    for key in required_source:
         if key not in src:
             raise ValueError(f"source_ref missing required field: {key}")
+    if provider == "gitlab" and env.get("channel") == "orchestration":
+        # Engine assignments carry the accepted immutable project identity.
+        # Native legacy mentions still use their deployment-bound session path.
+        if src.get("provider") != "gitlab":
+            raise ValueError("GitLab flow requires a qualified source_ref provider")
+        for key in ("instance", "repo"):
+            if not isinstance(src.get(key), str) or not src[key].strip():
+                raise ValueError(f"GitLab source_ref requires {key}")
+        for key in ("provider_repository_id", "issue"):
+            if type(src.get(key)) is not int or src[key] < 1:
+                raise ValueError(f"GitLab source_ref requires a positive {key}")
     return env
 
 
@@ -1086,6 +1139,146 @@ def _upload_transcript_to_s3(
 # source issue, creates a branch, and deletes the SQS message. Full agent
 # execution on GitLab repos (clone, code, MR) is deferred to Phase 1 (#3329).
 # ---------------------------------------------------------------------------
+
+
+def _run_gitlab_developer(envelope, queue_url, region, receipt_handle, task_heartbeat=None):
+    """Native SDK execution, using the same authority/control/activity as GitHub."""
+    import tempfile
+    from lib.run_identity import bootstrap_run_identity
+    from lib.status_gateway_client import post_self
+    from lib.gitlab_checkout import prepare
+    from lib.gitlab_result import published_result
+    from lib.agent_process import run_agent
+    from adp_trigger.transport_identity import preserve_worker_identity
+
+    persona = envelope.get("persona")
+    if not _protected_worker() or persona not in {"agent-codex-developer", "agent-codex-architect", "agent-codex-product", "agent-codex-intent-refinement", "agent-codex-reviewer", "agent-codex-pm", "agent-codex-operations"}:
+        raise RuntimeError("GitLab development requires protected Codex developer dispatch")
+    message_id, arrived_at = envelope["message_id"], envelope["arrived_at"]
+    tenant = envelope["tenant_id"]
+    identity = bootstrap_run_identity(envelope)
+    if identity is None:
+        raise RuntimeError("GitLab run authority unavailable")
+    os.environ.update(ADP_MESSAGE_ID=message_id, ADP_TENANT_ID=tenant, TENANT_ID=tenant,
+                      ADP_CORRELATION_ID=envelope["correlation"].get("correlation_id", message_id), ADP_ROOT_HUMAN_ID=envelope["correlation"]["root_human_id"],
+                      ADP_IS_HUMAN_ROOTED="true", ADP_CHAIN_DEPTH=str(envelope["correlation"].get("chain_depth", 0)))
+    from lib import gitlab_flow_delivery
+    flow_delivery = None
+    proxy, registered = None, False
+    defer_delivery, replayed = False, False
+    host_environment = {}
+    heartbeat = task_heartbeat or VisibilityHeartbeat(queue_url, region, receipt_handle)
+    if task_heartbeat is None:
+        heartbeat.start()
+    status, summary, rc = "failed", "GitLab developer did not complete", 1
+    try:
+        flow_delivery = gitlab_flow_delivery.prepare(envelope)
+        if flow_delivery is not None and run_report.enabled() and resume_pr_handoff():
+            receipt = run_report.request().get("terminal_receipt") or {}
+            if receipt.get("outcome") not in {"complete", "failed"}:
+                raise run_report.RunReportError("terminal_report_unacknowledged")
+            if not update_invocation_status(message_id, arrived_at, receipt["outcome"], summary="Engine delivery report recovered"):
+                raise run_report.RunReportError("activity_report_unacknowledged")
+            _delete_message(queue_url, region, receipt_handle)
+            replayed = True
+            return 0
+        with tempfile.TemporaryDirectory(prefix="adp-gitlab-") as directory:
+            session = post_self("/gitlab/session", {})
+            env = prepare(session, envelope, WORK_DIR, directory)
+            session.pop("token", None)
+            if flow_delivery is not None:
+                for name in ("ADP_REPOSITORY_PROVIDER", "ADP_GITLAB_INSTANCE", "ADP_GITLAB_PROJECT_ID", "ADP_GITLAB_TOKEN_FILE", "TARGET_REPO", "ISSUE_NUMBER"):
+                    host_environment[name] = os.environ.get(name)
+                    os.environ[name] = env[name]
+                run_report.begin_delivery()
+            preserve_worker_identity(env)
+            # The run has no AWS deployment assignment. Retain only the dedicated
+            # transport identity used by proxy/status, not AWS shell credentials.
+            for key in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_ROLE_ARN",
+                        "AWS_WEB_IDENTITY_TOKEN_FILE", "AWS_PROFILE", "AWS_CONFIG_FILE", "AWS_SHARED_CREDENTIALS_FILE"):
+                env.pop(key, None)
+            _stage_personas_and_skills()
+            if not update_invocation_status(message_id, arrived_at, "in_progress", run_id=os.environ.get("JOB_NAME", os.environ.get("HOSTNAME", ""))):
+                raise RuntimeError("GitLab Activity start was not recorded")
+            registered = _setup_agent_control(env, message_id, arrived_at)
+            proxy = _start_sigv4_proxy(env, tenant)
+            if proxy is None:
+                raise RuntimeError("Model gateway proxy unavailable")
+            env["ADP_REQUIRE_IMPLEMENTATION_PROGRESS"] = "true" if persona == "agent-codex-developer" else "false"
+            # Root authority is two hours; reserve time for publication and cleanup.
+            env["CODEX_DEVELOPER_TURN_TIMEOUT_MS"] = str(100 * 60 * 1000)
+            review_input = json.dumps({**envelope, **({"gitlab_review": session["review"]} if "review" in session else {})}).encode() if persona == "agent-codex-reviewer" else None
+            from lib.task_board_reporter import TaskBoardReporter
+            board_file = Path(directory) / "task-board.json"
+            env["ADP_TASK_BOARD_SNAPSHOT_FILE"] = str(board_file)
+            env["ADP_STORY_CHECKPOINT_FILE"] = str(board_file) + ".checkpoint"
+            with TaskBoardReporter(board_file, message_id):
+                result = run_agent(worker_command(persona, operations_story=persona == "agent-codex-operations"), cwd=WORK_DIR, env=env, timeout=110 * 60, input=review_input,
+                                   capture_output=persona == "agent-codex-reviewer")
+            _record_session_id(message_id, arrived_at)
+            meta = _read_result_metadata() or {}
+            _, transcript = _read_run_reports()
+            key = _upload_transcript_to_s3(_with_worker_exit_observation(transcript, result.returncode),
+                                          envelope["source_ref"]["repo"], envelope["source_ref"]["issue"],
+                                          message_id, arrived_at, envelope["persona"])
+            if key:
+                update_invocation_status(message_id, arrived_at, "in_progress", transcript_key=key)
+            link = published_result(persona, meta, envelope, session["instance"])
+            if result.returncode == 0 and flow_delivery is not None:
+                output = result.stdout.decode() if isinstance(result.stdout, bytes) else result.stdout or ""
+                summary = gitlab_flow_delivery.finish(envelope, flow_delivery, output=output, link=link, run=run_cmd, cwd=WORK_DIR)
+                status, rc = "complete", 0
+            elif result.returncode == 0 and link:
+                status, summary, rc = "complete", f"{persona} completed. Result: {link}", 0
+            else:
+                summary = "GitLab persona stopped before a verified result; see transcript and issue update."
+                if flow_delivery is not None and run_report.enabled():
+                    from lib.codex_failure import failure_details
+                    failure = failure_details(result, aborted=_resolve_abort_outcome(message_id, registered) is not None)
+                    run_report.spool_undelivered_failure(failure=failure)
+                    run_report.terminal("failed", failure=failure)
+    except run_report.SupersededDelivery:
+        _delete_message(queue_url, region, receipt_handle)
+        replayed = True
+        return 0
+    except run_report.RunReportError as error:
+        run_report.report_block(error.code)
+        defer_delivery = True
+    except Exception as error:
+        # Keep HTTP/provider bodies and credential values out of worker logs.
+        from lib.run_identity import RunIdentityError
+        from lib.status_gateway_client import StatusGatewayError
+        detail = str(error) if isinstance(error, (RuntimeError, RunIdentityError, StatusGatewayError)) else type(error).__name__
+        logger.error("GitLab developer failed: %s", detail)
+        summary = f"GitLab developer failed: {detail}"
+        if flow_delivery is not None and run_report.enabled():
+            # An unknown publication or binding outcome must be reconciled from
+            # its durable report, without launching another model on redelivery.
+            run_report.report_block("gitlab_delivery_reconciliation_required")
+            defer_delivery = True
+    finally:
+        if proxy is not None:
+            _stop_sigv4_proxy(proxy)
+        _teardown_agent_control(message_id, arrived_at, registered)
+        heartbeat.stop()
+        if replayed:
+            identity.close()
+        for name, previous in host_environment.items():
+            if previous is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = previous
+    if defer_delivery:
+        identity.close()
+        return AGENT_EXIT_RETRYABLE
+    aborted = _resolve_abort_outcome(message_id, registered)
+    if aborted is not None:
+        status, summary, rc = "aborted", "GitLab developer aborted by its operator", 0
+    recorded = update_invocation_status(message_id, arrived_at, status, summary=summary)
+    if recorded:
+        _delete_message(queue_url, region, receipt_handle)
+    identity.close()
+    return rc if recorded else 1
 
 
 def _handle_gitlab_mention(
@@ -1652,8 +1845,10 @@ def _main(*, task_heartbeat: VisibilityHeartbeat | None = None) -> int:
         raise
     tenant_id = envelope["tenant_id"]
     persona = envelope["persona"]
+    orchestration = envelope.get("orchestration")
+    orchestration = orchestration if isinstance(orchestration, dict) else {}
     operations_story = engine_operations_story(envelope)
-    if (envelope.get("orchestration") or {}).get("executor_role") == "operate" and not operations_story:
+    if orchestration.get("executor_role") == "operate" and not operations_story:
         raise RuntimeError("Operations executor is unavailable")
     if operations_story and not _protected_worker():
         raise RuntimeError("Operations story requires protected worker identity")
@@ -1664,21 +1859,19 @@ def _main(*, task_heartbeat: VisibilityHeartbeat | None = None) -> int:
         (envelope.get("payload") or {}).get("pull_request"), dict
     )
     source = envelope["source_ref"]
-    installation_id = source["installation_id"]
     repo = source["repo"]
     issue = source["issue"]
     message_id = envelope.get("message_id", "")
     arrived_at = envelope.get("arrived_at", "")
     actor = envelope.get("actor", {})
 
-    # Issue #3436: Provider detection — route GitLab messages to the lightweight
-    # acknowledge path before the poison guard fires. GitLab envelopes always
-    # have installation_id=0 (no GitHub App) so the guard would delete them.
-    provider = (envelope.get("payload") or {}).get("provider", "")
+    # GitLab flow assignments have an immutable project identity, not a
+    # GitHub installation. Route them before reading GitHub-only fields.
+    provider = envelope_provider(envelope)
     if provider == "gitlab":
         logger.info(
             "GitLab provider detected (message_id=%s, repo=%s, issue=%s). "
-            "Routing to GitLab acknowledge path.",
+            "Routing to GitLab worker path.",
             message_id,
             repo,
             issue,
@@ -1687,7 +1880,11 @@ def _main(*, task_heartbeat: VisibilityHeartbeat | None = None) -> int:
             1, "parse_envelope", tenant_id=tenant_id, persona=persona, repo=repo, issue=issue
         )
         bootstrap_log.close()
+        if envelope.get("product_id"):
+            return _run_gitlab_developer(envelope, queue_url, region, receipt_handle, task_heartbeat)
         return _handle_gitlab_mention(envelope, queue_url, region, receipt_handle)
+
+    installation_id = source["installation_id"]
 
     # Issue #2336: Defense-in-depth — if installation_id is 0/None/"0", the
     # token-mint will 404 deterministically. Delete the poison message to
@@ -2275,6 +2472,8 @@ def _main(*, task_heartbeat: VisibilityHeartbeat | None = None) -> int:
         "REPO_OWNER": repo_owner,
         "REPO_NAME": repo_name,
         "TARGET_REPO": repo,
+        # #9550: comma-separated ``owner/name`` list the token reaches; TARGET_REPO first.
+        "TARGET_REPOS": ",".join(broker_token_repositories(repo)),
         "WORK_DIR": str(WORK_DIR),
         "TENANT_ID": tenant_id,
         "CLAUDE_CODE_USE_BEDROCK": "1",
@@ -2385,7 +2584,7 @@ def _main(*, task_heartbeat: VisibilityHeartbeat | None = None) -> int:
 
     # Recovery is advisory context from the sealed launch envelope, not authority.
     # Clear inherited context for ordinary invocations in a reused worker.
-    recovery = (envelope.get("orchestration") or {}).get("developer_recovery")
+    recovery = orchestration.get("developer_recovery")
     env_vars["ADP_DEVELOPER_RECOVERY_CONTEXT"] = (
         json.dumps(recovery) if isinstance(recovery, dict) else ""
     )
@@ -2412,9 +2611,12 @@ def _main(*, task_heartbeat: VisibilityHeartbeat | None = None) -> int:
     if isinstance(orchestration, dict) and orchestration.get("node_id"):
         env_vars["ADP_BOARD_FLOW_ID"] = str(orchestration.get("flow_id") or "").strip()
         env_vars["ADP_BOARD_NODE_ADDRESS"] = str(orchestration.get("graph_address") or "").strip()
+        node_context = orchestration.get("developer_node_context")
+        env_vars["ADP_DEVELOPER_NODE_CONTEXT"] = json.dumps(node_context) if node_context is not None else ""
     else:
         env_vars["ADP_BOARD_FLOW_ID"] = ""
         env_vars["ADP_BOARD_NODE_ADDRESS"] = ""
+        env_vars["ADP_DEVELOPER_NODE_CONTEXT"] = ""
     os.environ.update(env_vars)
 
     bootstrap_log.step_success(4, "set_env")
@@ -4781,6 +4983,25 @@ def _handle_success(
             summary = f"Agent `{persona}` run ended. {git_outcome}" + _outcome_report_link(
                 meta, repo, issue
             )
+            if not self_pr and pr_handoff_pending():
+                # Nothing was delivered for review. A reporting-only retry has
+                # no PR candidate to replay and must not retain a review claim.
+                # Fail normally so terminal reporting and bounded engine retry
+                # can continue development from the already-pushed branch.
+                summary += (
+                    f"\n\nRequired story PR is missing. Continue unfinished development "
+                    f"from `{branch}` under the existing delivery limits."
+                )
+                _post_comment(
+                    repo, issue, message_id, "failed",
+                    _join_notes(summary, draft_note, amendment_note, binding_note, review_note),
+                    check_run_url,
+                )
+                update_invocation_status(
+                    message_id, arrived_at, "failed",
+                    summary=f"{persona} — required story PR missing; checkpoint retained on {branch}",
+                )
+                return 1
             # #5144: reported on BOTH terminal-success paths, for the same reason the
             # binding note is — this is the common path for a persona that pushes its
             # own work, and wiring the handoff only on the PR-creating path below would

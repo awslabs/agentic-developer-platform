@@ -1,0 +1,84 @@
+name: DevLake POC / independent collection source
+on:
+  workflow_dispatch:
+    inputs:
+      launch_manifest:
+        description: Path to the approved private campaign manifest on the protected runner
+        type: string
+        required: true
+      source_revision:
+        description: Full accepted source commit, distinct from the dispatch commit
+        type: string
+        required: true
+      criterion_id:
+        description: Original collection or normalization criterion being measured
+        type: choice
+        required: true
+        options:
+          - S03-AC-01
+          - S03-AC-02
+          - S03-AC-03
+          - S04-AC-01
+          - S04-AC-02
+          - S04-AC-03
+          - S14-AC-03
+permissions:
+  contents: read
+  id-token: write
+env:
+  ADP_DEVLAKE_SOURCE_CREDENTIAL_ADAPTER: github-oidc
+  ADP_DEVLAKE_SOURCE_BASE_ROLE: ${{ vars.ADP_DEVLAKE_SOURCE_BASE_ROLE }}
+  ADP_DEVLAKE_SOURCE_ROLES: ${{ secrets.ADP_DEVLAKE_SOURCE_ROLES }}
+  ADP_DEVLAKE_ACCOUNT: ${{ vars.ADP_DEVLAKE_ACCOUNT }}
+jobs:
+  observe:
+    if: github.repository == 'aws-e/adp' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: arc-runner-org
+    environment: adp-devlake-campaign
+    timeout-minutes: 20
+    env:
+      LAUNCH_MANIFEST: ${{ inputs.launch_manifest }}
+      SOURCE_REVISION: ${{ inputs.source_revision }}
+      CRITERION_ID: ${{ inputs.criterion_id }}
+      COLLECTION_CONFIG: ${{ secrets.ADP_DEVLAKE_COLLECTION_SOURCE_CONFIG }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_revision }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require reviewed source on the default branch
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          [[ "$SOURCE_REVISION" =~ ^[a-f0-9]{40}$ ]]
+          git merge-base --is-ancestor "$SOURCE_REVISION" "refs/remotes/origin/$DEFAULT_BRANCH"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python3 -m pip install -r modules/insights/schemas/requirements.txt
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.ADP_DEVLAKE_SOURCE_BASE_ROLE }}
+          aws-region: ${{ vars.ADP_DEVLAKE_REGION }}
+          allowed-account-ids: ${{ vars.ADP_DEVLAKE_ACCOUNT }}
+          unset-current-credentials: true
+          force-skip-oidc: false
+      - name: Verify selected POC source roles
+        run: python3 modules/insights/poc/devlake/source_credentials.py
+      - run: |
+          umask 077
+          test -n "$COLLECTION_CONFIG"
+          printf '%s' "$COLLECTION_CONFIG" > "$RUNNER_TEMP/collection-source-config.json"
+          python3 modules/insights/poc/devlake/collection_result_source.py \
+            --manifest "$LAUNCH_MANIFEST" --config "$RUNNER_TEMP/collection-source-config.json" \
+            --revision "$SOURCE_REVISION" --criterion-id "$CRITERION_ID" \
+            --output "$RUNNER_TEMP/observation.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: devlake-collection-${{ inputs.criterion_id }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/observation.json
+          if-no-files-found: error
+          retention-days: 7
+      - if: always()
+        run: rm -f "$RUNNER_TEMP/collection-source-config.json" "$RUNNER_TEMP/observation.json"

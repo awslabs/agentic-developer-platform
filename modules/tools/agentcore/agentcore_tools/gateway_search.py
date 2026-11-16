@@ -8,6 +8,7 @@ import re
 
 import boto3
 import requests
+from adp_tools.answer_input import AnswerInput
 from adp_tools.contracts import UUID4
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
@@ -56,7 +57,7 @@ class GatewaySearch:
             "status": row["state"]["S"], "execution_id": row["execution_id"]["S"],
             "request_id": row["request_id"]["S"], "receipt_id": row["receipt_id"]["S"],
         }
-        if result["status"] == "confirmed":
+        if result["status"] in {"confirmed", "failed"}:
             content = row["result_json"]["S"].encode("utf-8")
             result["result"] = json.loads(content)
             result["artifact"] = {
@@ -70,17 +71,29 @@ class GatewaySearch:
         return result
 
     def search(self, arguments, claims, run_search, revalidate):
-        if set(arguments) != {"execution_id", "request_id", "query"}:
+        return self._execute(arguments, claims, run_search, revalidate, "search")
+
+    def answer(self, arguments, claims, run_answer, revalidate):
+        return self._execute(arguments, claims, run_answer, revalidate, "answer")
+
+    def _execute(self, arguments, claims, run_search, revalidate, operation):
+        expected = {"execution_id", "request_id", "query"}
+        optional = {"filters", "userLocation"} if operation == "answer" else set()
+        if not expected <= arguments.keys() or arguments.keys() - expected - optional:
             raise HTTPException(422, "Invalid search fields")
         execution_id, request_id = arguments["execution_id"], arguments["request_id"]
         if not all(isinstance(value, str) and re.fullmatch(UUID4, value)
                    for value in (execution_id, request_id)):
             raise HTTPException(422, "Invalid search identity")
-        query = SearchInput.model_validate({"query": arguments["query"]}).model_dump(
+        model = AnswerInput if operation == "answer" else SearchInput
+        query = model.model_validate({key: value for key, value in arguments.items()
+                                      if key not in {"execution_id", "request_id"}}).model_dump(
             exclude_none=True, exclude_defaults=True, by_alias=True,
         )
         key = self._key(claims, request_id)
-        digest = hashlib.sha256(_json(query)).hexdigest()
+        # Keep existing search identities; never let an answer reuse a search result.
+        digest = hashlib.sha256(_json({"operation": "answer", "input": query}
+                                     if operation == "answer" else query)).hexdigest()
         row = {**key, "execution_id": {"S": execution_id}, "request_id": {"S": request_id},
                "receipt_id": {"S": claims["receipt_id"]}, "request_digest": {"S": digest},
                "state": {"S": "pending"}}
@@ -109,7 +122,13 @@ class GatewaySearch:
 
         try:
             result = run_search(query, before_search=before_search)
-            if not isinstance(result, dict) or result.get("status") not in {"completed", "empty"} or not isinstance(result.get("results"), list):
+            valid = isinstance(result, dict)
+            if valid and operation == "answer":
+                valid = (result.get("status") == "completed" and isinstance(result.get("answer"), str)
+                         or result.get("status") == "failed" and isinstance(result.get("error"), dict))
+            elif valid:
+                valid = result.get("status") in {"completed", "empty"} and isinstance(result.get("results"), list)
+            if not valid:
                 return self._receipt(self._owned(claims, execution_id, request_id))
             content = _json(result)
             if len(content) > 64000:
@@ -119,7 +138,7 @@ class GatewaySearch:
                 UpdateExpression="SET #state = :confirmed, result_json = :result",
                 ConditionExpression="#state = :unknown",
                 ExpressionAttributeNames={"#state": "state"},
-                ExpressionAttributeValues={":confirmed": {"S": "confirmed"}, ":unknown": {"S": "unknown"},
+                ExpressionAttributeValues={":confirmed": {"S": "failed" if result.get("status") == "failed" else "confirmed"}, ":unknown": {"S": "unknown"},
                                            ":result": {"S": content.decode("utf-8")}},
             )
         except HTTPException as exc:
@@ -157,7 +176,7 @@ class GatewaySearch:
         if type(offset) is not int or offset < 0:
             raise HTTPException(416, "Invalid search artifact offset")
         row = self._owned(claims, arguments["execution_id"], arguments["artifact_id"])
-        if row["state"]["S"] != "confirmed":
+        if row["state"]["S"] not in {"confirmed", "failed"}:
             raise HTTPException(409, "Search artifact not yet available")
         content = row["result_json"]["S"].encode("utf-8")
         if offset > len(content):

@@ -305,7 +305,7 @@ def verify_invocations(aws, models):
             json.dumps(
                 {
                     "anthropic_version": "bedrock-2023-05-31",
-                    "max_tokens": 8,
+                    "max_tokens": 32,
                     "messages": [{"role": "user", "content": "Reply OK."}],
                 }
             )
@@ -331,11 +331,14 @@ def verify_invocations(aws, models):
                 c.get("type") == "text" and c.get("text", "").strip()
                 for c in result.get("content", [])
             ):
+                stop = result.get("stop_reason")
+                if stop not in {"end_turn", "max_tokens", "stop_sequence", "tool_use", "pause_turn", "refusal"}:
+                    stop = "unknown"
                 raise AccessError(
-                    f"{model}: invocation returned no model text; default-model verification failed."
+                    f"{model}: invocation returned no model text (stop_reason={stop}); default-model verification failed."
                 )
             print(
-                f"{model}: bounded Bedrock invocation passed (output limit 8 tokens).",
+                f"{model}: bounded Bedrock invocation passed (output limit 32 tokens).",
                 flush=True,
             )
     print(

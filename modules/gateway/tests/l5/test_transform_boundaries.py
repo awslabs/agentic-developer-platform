@@ -217,7 +217,7 @@ async def boundary(monkeypatch):
         async def permitted(db_session, request_actor, project_id):
             return rights
 
-        async def authorized(db_session, request_actor):
+        async def authorized(db_session, request_actor, *, product_id=None):
             return [({"provider": "aws", "connection_ref": {"id": selected}}, None) for selected in connections]
 
         class ArtifactStore:
@@ -307,6 +307,7 @@ def scoped_cli(boundary, monkeypatch):
             return stream
 
     client = object.__new__(cli.common.Api)
+    client.binding = None
     client.base = "http://test"
     client.opener = ScopedOpener()
     client.last_etag = None

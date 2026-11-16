@@ -169,7 +169,13 @@ def kubernetes_client(process, outputs, *, name):
                 return self._dynamic.resources.get(**kwargs)
 
         def self_subject_access_review(self, body, *, target):
-            """Review this actor without CLI startup or Kubernetes discovery."""
+            return self._authorization_review(body, target, "selfsubjectaccessreviews")
+
+        def subject_access_review(self, body, *, target):
+            return self._authorization_review(body, target, "subjectaccessreviews")
+
+        def _authorization_review(self, body, target, resource):
+            """Read permissions through the same pinned, operation-bound client."""
             from superplane_bootstrap.kube_grants import KubeGrants
 
             transport = KubeGrants(self, target)
@@ -177,7 +183,7 @@ def kubernetes_client(process, outputs, *, name):
             # still performs a fresh operation check for every HTTP request.
             refresh(self.client.configuration)
             result = self.client.call_api(
-                "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews",
+                "/apis/authorization.k8s.io/v1/" + resource,
                 "POST",
                 header_params={
                     "Accept": "application/json",
@@ -195,7 +201,8 @@ def kubernetes_client(process, outputs, *, name):
 
         @property
         def resources(self):
-            process.verify()
+            # Cached schema lookup has no provider effect. Any discovery or
+            # resource HTTP request still checks current authority in refresh().
             with self._discovery_lock:
                 if self._dynamic is None:
                     # Seed authentication before discovery's first request.

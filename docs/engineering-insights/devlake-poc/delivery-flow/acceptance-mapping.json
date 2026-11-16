@@ -669,6 +669,71 @@
         "EC-10"
       ],
       "status": "not-run"
+    },
+    {
+      "criterion_id": "S14-AC-01",
+      "story": "S14",
+      "issue": 9449,
+      "acceptance_id": "AC-01",
+      "scenario_id": "SCN-01",
+      "scenario_kind": "automatic-integration",
+      "scenario_reference": "modules/insights/tests/devlake_poc/test_s07.py::ProviderProfileSourceTests::test_seven_live_sources_and_profile_bindings_match_protected_selection",
+      "acceptance_node": "devlake-poc-8887/epic-8887/w02-pilot/provider-expansion",
+      "stage_report": "S14",
+      "epic_criteria": ["EC-08"],
+      "status": "not-run"
+    },
+    {
+      "criterion_id": "S14-AC-02",
+      "story": "S14",
+      "issue": 9449,
+      "acceptance_id": "AC-02",
+      "scenario_id": "SCN-02",
+      "scenario_kind": "automatic-integration",
+      "scenario_reference": "modules/insights/tests/devlake_poc/test_s07.py::SourceWorkflowReadbackTests::test_independent_provider_receipt_cannot_be_missing_or_stale",
+      "acceptance_node": "devlake-poc-8887/epic-8887/w02-pilot/provider-expansion",
+      "stage_report": "S14",
+      "epic_criteria": ["EC-08"],
+      "status": "not-run"
+    },
+    {
+      "criterion_id": "S14-AC-03",
+      "story": "S14",
+      "issue": 9449,
+      "acceptance_id": "AC-03",
+      "scenario_id": "SCN-03",
+      "scenario_kind": "automatic-integration",
+      "scenario_reference": "modules/insights/tests/devlake_poc/test_s14_tool_sources.py",
+      "acceptance_node": "devlake-poc-8887/epic-8887/w02-pilot/provider-expansion",
+      "stage_report": "S14",
+      "epic_criteria": ["EC-09"],
+      "status": "not-run"
+    },
+    {
+      "criterion_id": "S14-AC-04",
+      "story": "S14",
+      "issue": 9449,
+      "acceptance_id": "AC-04",
+      "scenario_id": "SCN-04",
+      "scenario_kind": "automatic-integration",
+      "scenario_reference": "modules/insights/tests/devlake_poc/test_s14_tool_sources.py",
+      "acceptance_node": "devlake-poc-8887/epic-8887/w02-pilot/provider-expansion",
+      "stage_report": "S14",
+      "epic_criteria": ["EC-11"],
+      "status": "not-run"
+    },
+    {
+      "criterion_id": "S14-AC-05",
+      "story": "S14",
+      "issue": 9449,
+      "acceptance_id": "AC-05",
+      "scenario_id": "SCN-05",
+      "scenario_kind": "automatic-integration",
+      "scenario_reference": "modules/insights/tests/devlake_poc/test_s07.py::SourceWorkflowReadbackTests::test_bound_source_artifacts_match_native_envelope_in_synthetic_contract",
+      "acceptance_node": "devlake-poc-8887/epic-8887/w02-pilot/provider-expansion",
+      "stage_report": "S14",
+      "epic_criteria": ["EC-08", "EC-09", "EC-11"],
+      "status": "not-run"
     }
   ],
   "epic_criteria": [
@@ -710,6 +775,10 @@
     },
     {
       "id": "EC-10",
+      "acceptance_node": "devlake-poc-8887/epic-8887/w03-closure/closure-evidence"
+    },
+    {
+      "id": "EC-11",
       "acceptance_node": "devlake-poc-8887/epic-8887/w03-closure/closure-evidence"
     }
   ]

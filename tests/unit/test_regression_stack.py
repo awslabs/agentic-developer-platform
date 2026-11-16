@@ -40,6 +40,7 @@ def triggers(doc):
     "e2e-new-ui-playwright.yml",
     "product-profile-regression.yml",
     "product-profile-regression-standalone.yml",
+    "product-catalog-regression-standalone.yml",
 ])
 @pytest.mark.parametrize("authorization", ["", "false", "TRUE", "1", "true"])
 def test_live_browser_requires_explicit_target_authorization(filename, authorization, tmp_path):
@@ -49,7 +50,10 @@ def test_live_browser_requires_explicit_target_authorization(filename, authoriza
     assert guard["id"] == "live-browser-policy"
     assert "if" not in guard
     assert not guard.get("continue-on-error") and not job.get("continue-on-error")
-    assert guard["env"]["LIVE_BROWSER_AUTHORIZED"] == "${{ vars.ADP_LIVE_BROWSER_AUTOMATION_ENABLED }}"
+    setting = ("PRODUCT_PROFILE_LIVE_BROWSER_AUTOMATION_ENABLED"
+               if filename.startswith(("product-profile-", "product-catalog-"))
+               else "ADP_LIVE_BROWSER_AUTOMATION_ENABLED")
+    assert guard["env"]["LIVE_BROWSER_AUTHORIZED"] == "${{ vars." + setting + " }}"
     summary = tmp_path / "summary.md"
     result = subprocess.run(
         ["bash", "-e", "-c", guard["run"]],
@@ -214,6 +218,7 @@ def bindings():
         "gateway_url": "https://gateway.example.com",
         "api_gateway_url": "https://api.example.com/v1",
         "m2m_secret_name": "adp/test/gateway/test-m2m",
+        "admin_secret_name": "adp/test/gateway/test-admin-credentials",
         "organization_id": "owned-test-org",
         "organization_name": "eval-regression-fixture",
     }
@@ -227,6 +232,15 @@ def bindings():
         {"organization_name": "production"},
         {"organization_id": "a\nINJECTED=value"},
         {"api_gateway_url": "https://user:password@example.com"},
+        {"admin_secret_name": ""},
+        {"admin_secret_name": "test\nINJECTED=value"},
+        {"test_bedrock_model": ""},
+        {"test_bedrock_model": None},
+        {"test_bedrock_model": "model\nINJECTED=value"},
+        {"test_bedrock_model": "https://untrusted.example/model"},
+        {"iam_role_arn": "arn:aws:iam::000000000102:role/eval-regression-foreign"},
+        {"iam_role_arn": "arn:aws:iam::000000000101:role/adp-platform-role"},
+        {"iam_role_arn": None},
     ],
 )
 def test_gateway_binding_rejects_wrong_target_and_unowned_fixture(override):
@@ -238,7 +252,21 @@ def test_gateway_bindings_export_distinct_transport_targets():
     result = gateway.resolve(json.dumps(bindings()), "000000000101")
     assert result["GATEWAY_URL"] == "https://gateway.example.com"
     assert result["API_GATEWAY_URL"] == "https://api.example.com/v1"
+    assert result["GATEWAY_ADMIN_SECRET"] == "adp/test/gateway/test-admin-credentials"
+    assert result["GATEWAY_M2M_SECRET"] == "adp/test/gateway/test-m2m"
     assert "password" not in result
+
+
+def test_gateway_bindings_allow_a_reviewed_model_override():
+    selected = "global.anthropic.fixture-model"
+    result = gateway.resolve(json.dumps(bindings() | {"test_bedrock_model": selected}), "000000000101")
+    assert result["TEST_BEDROCK_MODEL"] == selected
+
+
+def test_gateway_bindings_export_only_the_owned_iam_fixture():
+    role = "arn:aws:iam::000000000101:role/eval-regression-iam"
+    result = gateway.resolve(json.dumps(bindings() | {"iam_role_arn": role}), "000000000101")
+    assert result["GATEWAY_IAM_ROLE_ARN"] == role
 
 
 def test_one_scheduler_and_no_child_schedule():
@@ -477,6 +505,56 @@ def test_scanner_empty_or_failed_output_cannot_pass(monkeypatch):
         scanner.validate("bandit", valid)
 
 
+@pytest.mark.parametrize("outcome", ["success", "foreign-pool", "foreign-region", "challenge", "missing-binding"])
+def test_native_admin_auth_validates_target_and_refuses_incomplete_login(monkeypatch, outcome):
+    spec = importlib.util.spec_from_file_location(
+        "gateway_admin_fixture", ROOT / "modules/gateway/tests/integration/test_live_api.py"
+    )
+    fixture = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fixture)
+    monkeypatch.setenv("GATEWAY_URL", "https://gateway.example.com")
+    monkeypatch.setenv("GATEWAY_ADMIN_SECRET", "" if outcome == "missing-binding" else "owned-admin")
+    monkeypatch.setattr(fixture, "BASE_URL", "https://gateway.example.com/api")
+    monkeypatch.setattr(fixture, "AWS_REGION", "us-east-1")
+    calls = []
+    creds = {"username": "fixture@example.com", "password": "private-test-password",
+             "cognito_user_pool_id": "us-east-1_Owned", "cognito_client_id": "owned-client"}
+
+    class Aws:
+        def get_secret_value(self, **kwargs):
+            calls.append(("secret", kwargs))
+            return {"SecretString": json.dumps(creds)}
+
+        def admin_initiate_auth(self, **kwargs):
+            calls.append(("login", kwargs))
+            if outcome == "challenge":
+                return {"ChallengeName": "NEW_PASSWORD_REQUIRED"}
+            return {"AuthenticationResult": {"AccessToken": "native-admin-token"}}
+
+    class Discovery:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"user_pool_id": "us-east-1_Foreign" if outcome == "foreign-pool" else "us-east-1_Owned",
+                    "region": "eu-west-1" if outcome == "foreign-region" else "us-east-1"}
+
+    monkeypatch.setattr(fixture.boto3, "client", lambda *a, **kw: Aws())
+    monkeypatch.setattr(fixture.httpx, "get", lambda *a, **kw: Discovery())
+    if outcome == "success":
+        assert fixture.admin_auth_token.__wrapped__() == "native-admin-token"
+        assert calls[-1][0] == "login"
+        assert calls[-1][1]["AuthFlow"] == "ADMIN_USER_PASSWORD_AUTH"
+        assert calls[-1][1]["AuthParameters"]["USERNAME"] == creds["username"]
+    else:
+        with pytest.raises(pytest.fail.Exception):
+            fixture.admin_auth_token.__wrapped__()
+        if outcome in {"foreign-pool", "foreign-region", "missing-binding"}:
+            assert not any(name == "login" for name, _ in calls)
+        if outcome == "missing-binding":
+            assert not calls
+
+
 def test_gateway_cleanup_failure_is_not_swallowed_and_other_intents_are_swept():
     spec = importlib.util.spec_from_file_location(
         "gateway_live_fixture",
@@ -487,6 +565,7 @@ def test_gateway_cleanup_failure_is_not_swallowed_and_other_intents_are_swept():
     tracker = fixture._TestDataTracker()
     tracker.add_budget("owned", "team", "synthetic", "monthly")
     tracker.add_ratelimit("owned", "team", "synthetic")
+    tracker.hierarchy_to_delete.extend(["/owned/department", "/owned/team"])
     calls = []
 
     class Client:
@@ -498,7 +577,8 @@ def test_gateway_cleanup_failure_is_not_swallowed_and_other_intents_are_swept():
     next(cleanup)
     with pytest.raises(pytest.fail.Exception, match="cleanup unavailable"):
         next(cleanup)
-    assert len(calls) == 2
+    assert len(calls) == 4
+    assert calls[-2:] == ["/owned/team", "/owned/department"]
 
 
 @pytest.mark.parametrize(

@@ -3,7 +3,7 @@
 import re
 from hashlib import sha256
 
-from l5_services.adapters.transform.dependency_oracle import compare_dependency_upgrade
+from l5_services.adapters.transform.runtime_oracle import compare_upgrade
 from l5_services.adapters.transform.provenance import (
     capture_original_patch, compare_source_trees, verify_original_patch,
 )
@@ -63,8 +63,8 @@ async def probe_native_result(driver, *, run_id, scope, source_revision, capabil
     verify_original_patch(base, comparison["candidate_tree"], original, base_modes)
     expected_dependency = {"status": "not_applicable"}
     if capability == "dependency_upgrade":
-        expected_dependency = {"status": "passed", **compare_dependency_upgrade(
-            base, candidate, goal["target"], run["admission"]["transform_artifact_hashes"])}
+        expected_dependency = {"status": "passed", **compare_upgrade(
+            base, candidate, goal["target"], run["admission"], source)}
     if result.get("dependency_comparison") != expected_dependency:
         raise ValueError("dependency upgrade differs from independent source comparison")
     policy = run["admission"]["transform_test_policy"]

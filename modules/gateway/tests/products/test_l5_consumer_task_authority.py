@@ -117,3 +117,64 @@ async def test_real_task_store_and_policy_deny_foreign_or_revoked_later_use(db_s
                 row["invocation_id"] = run.run_id
             write()
         assert not await task_authorized(db_session, actor, run, task_id)
+
+
+@pytest.mark.asyncio
+async def test_later_consumer_refuses_unqualified_task_before_writing_receipt(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from fastapi import HTTPException
+
+    from src.knowledge import understanding_l5_reads as reads
+
+    actor = SimpleNamespace(account_type="human", org_id="tenant-one", user_id="member-one")
+    run = SimpleNamespace(product_id="product-one", tenant_id="tenant-one")
+    publication = SimpleNamespace()
+    current = AsyncMock(return_value=(run, publication))
+    reader = AsyncMock()
+    writer = AsyncMock()
+    monkeypatch.setattr(reads, "current", current)
+    monkeypatch.setattr(reads, "snapshot", lambda checked_run, checked_publication: "unchanged")
+    monkeypatch.setattr(reads, "read_comparison", AsyncMock(return_value={"entries": []}))
+
+    with pytest.raises(HTTPException) as malformed:
+        await reads.use_for_later_task(
+            object(), actor, "product-one", "contribution-one", "../earlier-task", publication_reader=reader, usage_writer=writer
+        )
+    assert malformed.value.status_code == 404
+    current.assert_not_awaited()
+
+    with pytest.raises(HTTPException) as no_agent_bypass:
+        await reads.use_for_later_task(
+            object(),
+            SimpleNamespace(account_type="service"),
+            "product-one",
+            "contribution-one",
+            "later-task",
+            publication_reader=reader,
+            usage_writer=writer,
+        )
+    assert no_agent_bypass.value.status_code == 404
+    current.assert_not_awaited()
+
+    current.side_effect = HTTPException(404, "task revoked")
+    with pytest.raises(HTTPException) as task_revoked:
+        await reads.use_for_later_task(
+            object(), actor, "product-one", "contribution-one", "later-task", publication_reader=reader, usage_writer=writer
+        )
+    assert task_revoked.value.status_code == 404
+
+    current.side_effect = None
+    with pytest.raises(HTTPException) as foreign_product:
+        await reads.use_for_later_task(
+            object(), actor, "product-two", "contribution-one", "later-task", publication_reader=reader, usage_writer=writer
+        )
+    assert foreign_product.value.status_code == 404
+
+    current.side_effect = [(run, publication), HTTPException(404, "task revoked")]
+    with pytest.raises(HTTPException) as revoked_before_write:
+        await reads.use_for_later_task(
+            object(), actor, "product-one", "contribution-one", "later-task", publication_reader=reader, usage_writer=writer
+        )
+    assert revoked_before_write.value.status_code == 404
+    writer.assert_not_awaited()

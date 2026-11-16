@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import httpx
 import jwt
 import pytest
+from adp_tools.jira_context import jira_board_in_project
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from tool_adapters.forge_jira import SCHEMAS, JiraREST, read, verified_delivery
@@ -176,11 +177,30 @@ def test_redirects_cannot_forward_app_tokens_to_other_hosts():
     assert len(calls) == 1 and calls[0].url.host == "api.atlassian.com"
 
 
-def test_board_type_comes_from_board_detail_not_its_column_configuration():
+@pytest.mark.parametrize(
+    "location,expected_scope",
+    [
+        ({"projectId": 100, "projectKey": "APP"}, True),
+        ({"projectId": 200, "projectKey": "OTHER"}, False),
+        (None, False),
+    ],
+)
+def test_board_type_and_scope_come_from_current_board_detail(location, expected_scope):
+    paths = []
+
     def upstream(request):
+        paths.append(request.url.path)
         if request.url.path.endswith("/configuration"):
-            return httpx.Response(200, json={"id": 5, "name": "Project board", "estimation": {"type": "field"}})
-        return httpx.Response(200, json={"id": 5, "type": "scrum"})
+            return httpx.Response(
+                200,
+                json={
+                    "id": 5,
+                    "name": "Project board",
+                    "estimation": {"type": "field"},
+                    "location": {"type": "project", "id": "100", "key": "APP"},
+                },
+            )
+        return httpx.Response(200, json={"id": 5, "type": "scrum", "location": location})
 
     def factory(site, token, deadline):
         return JiraREST(site, token, deadline, transport=httpx.MockTransport(upstream))
@@ -195,3 +215,9 @@ def test_board_type_comes_from_board_detail_not_its_column_configuration():
     result = read(body, "token", client_factory=factory)
     assert result["data"]["type"] == "scrum"
     assert result["data"]["estimation"]["type"] == "field"
+    assert result["data"]["location"] == location
+    assert jira_board_in_project(result["data"], "100", "APP") is expected_scope
+    assert paths == [
+        f"/ex/jira/{SITE}/rest/agile/1.0/board/5/configuration",
+        f"/ex/jira/{SITE}/rest/agile/1.0/board/5",
+    ]

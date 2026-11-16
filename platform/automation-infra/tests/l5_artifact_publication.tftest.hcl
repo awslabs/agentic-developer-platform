@@ -107,3 +107,46 @@ run "artifact_publication_has_exact_storage_scope" {
     error_message = "The artifact profile must preserve protected OIDC trust and grant no provider execution or configuration authority."
   }
 }
+
+run "receipt_and_l5_boundary_fit_with_distinct_secret_arns" {
+  command = plan
+  variables {
+    name_prefix                    = "adp-dev"
+    environment                    = "dev"
+    cluster_name                   = "adp-dev-eks-cluster"
+    enable_l5_artifact_publication = true
+  }
+  override_data {
+    target = data.aws_ssm_parameter.frontend_bucket
+    values = { value = "bedrockgw-dev-frontend-12345678" }
+  }
+  override_data {
+    target = data.aws_ssm_parameter.frontend_cloudfront_id
+    values = { value = "E1234567890123" }
+  }
+  override_data {
+    target = data.aws_ssm_parameter.gateway_backend_api_url[0]
+    values = { value = "https://abc123def4.execute-api.us-east-1.amazonaws.com/dev" }
+  }
+  override_data {
+    target = data.aws_secretsmanager_secret.gateway_backend["internal-api-key"]
+    values = { arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:adp/dev/gateway/internal-api-key-AbCd12" }
+  }
+  override_data {
+    target = data.aws_secretsmanager_secret.gateway_backend["magic-link-secret"]
+    values = { arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:adp/dev/gateway/magic-link-secret-AbCd12" }
+  }
+  override_data {
+    target = data.aws_secretsmanager_secret.gateway_backend["token-secret-key"]
+    values = { arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:adp/dev/gateway/token-secret-key-AbCd12" }
+  }
+  assert {
+    condition = (
+      length(toset(local.gateway_backend_secret_arns)) == 3 &&
+      length(aws_iam_policy.gateway_backend_ceiling[0].policy) <= 6144 &&
+      contains(one([for s in jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement : s if try(s.Sid, "") == "DenyOtherObservations"]).NotResource, "arn:aws:s3:::adp-dev-deployment-evidence-123456789012/product-context/release/*") &&
+      contains(one([for s in jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement : s if try(s.Sid, "") == "DenyOtherUploads"]).NotResource, "arn:aws:s3:::adp-dev-deployment-evidence-123456789012/l5/security/*")
+    )
+    error_message = "Real-length distinct secret ARNs, release receipts and retained L5 scope must fit the managed-policy limit."
+  }
+}

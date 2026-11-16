@@ -4,15 +4,19 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import UTC, datetime
+import logging
+import re
+from datetime import UTC, datetime, timedelta
 
 from botocore.exceptions import BotoCoreError, ClientError
 
 from src.agentauth.execution import ExecutionRecord, ExecutionStatus
-from src.agentauth.grants import DelegatedGrant, GrantRefusedError
+from src.agentauth.grants import AUTHORITY_PAID_DOMAIN_OPERATION, AgentAction, DelegatedGrant, GrantRefusedError, TargetRelationship
 from src.agentauth.run_credential import mint_credential
 from src.agentauth.store import AgentAuthorityStore, AuthorityStoreError, _deserialize_grant
 from src.agentauth.workload import VerifiedPod
+
+logger = logging.getLogger(__name__)
 
 
 def envelope_digest(envelope: dict) -> str:
@@ -85,6 +89,8 @@ class BootstrapStore:
         events_table: str | None = None,
         event_item: dict | None = None,
         retained_chat_input: tuple[str, dict] | None = None,
+        additional_transaction: tuple[dict, ...] = (),
+        authority_item: dict | None = None,
     ) -> None:
         """Called only after the trusted ingress validates the human event.
 
@@ -139,6 +145,9 @@ class BootstrapStore:
         execution_metadata = execution_metadata or {}
         grant_metadata = grant_metadata or {}
         if set(execution_metadata) - {
+            "gitlab_binding",
+            "provider",
+            "provider_instance",
             "chat_user_turn",
             "chat_delivery",
             "issue_number",
@@ -163,6 +172,7 @@ class BootstrapStore:
             "parent_grant_id",
             "parent_grant_epoch",
             "domain_operation",
+            "domain_observation_continuation",
         }:
             raise BootstrapRefusedError("invalid dispatch metadata")
         if set(grant_metadata) - {"dispatch_personas", "max_total_dispatches", "work_item_issue"}:
@@ -178,7 +188,48 @@ class BootstrapStore:
             "execution_metadata_digest": {"S": envelope_digest(execution_metadata)},
         }
         authority_check = self._authority_check(grant)
+        if authority_item is not None:
+            # Only a trusted closed domain observation may issue fresh authority
+            # in the same transaction as its immutable receipt and retirement.
+            # This replaces the check: DynamoDB forbids two actions on one key.
+            receipt = execution_metadata.get("domain_observation_continuation", {}).get("S")
+            try:
+                domain = json.loads(execution_metadata.get("domain_operation", {}).get("S", "null"))
+            except (TypeError, ValueError):
+                domain = None
+            expected_authority = {
+                **_key(pk, "AUTHORITY#" + grant.authority.reference_id),
+                "authority_kind": {"S": AUTHORITY_PAID_DOMAIN_OPERATION},
+                "human_id": {"S": grant.authority.human_id},
+                "actor_kind": {"S": "human"},
+                "status": {"S": "active"},
+                "expires_at": {"S": _iso(grant.expires_at)},
+            }
+            if (
+                grant.authority.kind != AUTHORITY_PAID_DOMAIN_OPERATION
+                or not isinstance(receipt, str)
+                or re.fullmatch(r"[a-f0-9]{64}", receipt) is None
+                or grant.authority.reference_id != "paid-domain-observation:" + receipt
+                or authority_item != expected_authority
+                or not isinstance(domain, dict)
+                or domain.get("mode") != "recovery"
+                or domain != envelope.get("domain_operation")
+                or grant.allowed_actions != frozenset({AgentAction.MONITOR})
+                or grant.target_relationships != frozenset({TargetRelationship.SELF})
+                or grant.repo_scope != frozenset({repo})
+                or grant.delegable_actions
+                or grant.target_run_ids
+                or grant.flow_id
+                or grant.max_dispatch_concurrency != 0
+                or grant.max_chain_depth != 0
+                or grant.expires_at > now + timedelta(seconds=3600)
+            ):
+                raise BootstrapRefusedError("invalid closed observation authority")
+            authority_check = self._put(authority_item)
         transaction = [self._put(execution), self._put(grant_item), self._put(lookup), authority_check]
+        # Trusted native continuation callers bind predecessor retirement and
+        # their immutable receipt to this same pending-execution transaction.
+        transaction.extend(additional_transaction)
         if "chat_delivery" in execution_metadata:
             from src.agentauth.chat_delivery import delivery_lookup_item
 
@@ -274,6 +325,24 @@ class BootstrapStore:
             or grant.principal != f"{invocation_id}#{attempt}"
             or grant.authority.org_id != tenant_id
         ):
+            # TEMPORARY diagnostic (2026-11-16): all four conditions below collapse
+            # to the same "authority refused" message, which blocked root-causing a
+            # fresh, uncontested operation's acquire->bootstrap 403 (widened from
+            # domain_operation_routes.py in a prior pass, which only showed this was
+            # BootstrapRefusedError("authority refused") without saying which check
+            # tripped). Remove once root-caused.
+            logger.warning(
+                "live_grant refused (grant lookup): has_grant=%s expires_at_is_none=%s "
+                "is_live=%s tenant_match=%s principal_match=%s org_match=%s "
+                "looked_up_principal=%s",
+                bool(grant),
+                grant.expires_at is None if grant else None,
+                grant.is_live(now) if grant else None,
+                (grant.tenant_id == tenant_id) if grant else None,
+                (grant.principal == f"{invocation_id}#{attempt}") if grant else None,
+                (grant.authority.org_id == tenant_id) if grant else None,
+                f"{invocation_id}#{attempt}",
+            )
             raise BootstrapRefusedError("authority refused")
         authority = self._read(f"TENANT#{tenant_id}", f"AUTHORITY#{grant.authority.reference_id}")
         if (
@@ -282,13 +351,23 @@ class BootstrapStore:
             or authority.get("human_id") != {"S": grant.authority.human_id}
             or authority.get("authority_kind") != {"S": grant.authority.kind}
         ):
+            logger.warning(
+                "live_grant refused (authority record): has_authority=%s status_active=%s human_match=%s kind_match=%s reference_id=%s",
+                bool(authority),
+                (authority.get("status") == {"S": "active"}) if authority else None,
+                (authority.get("human_id") == {"S": grant.authority.human_id}) if authority else None,
+                (authority.get("authority_kind") == {"S": grant.authority.kind}) if authority else None,
+                grant.authority.reference_id,
+            )
             raise BootstrapRefusedError("authority refused")
         if "expires_at" in authority:
             try:
                 expires = datetime.strptime(authority["expires_at"]["S"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
             except (KeyError, TypeError, ValueError):
+                logger.warning("live_grant refused (unparseable authority expiry): raw=%s", authority.get("expires_at"))
                 raise BootstrapRefusedError("authority refused") from None
             if expires <= now:
+                logger.warning("live_grant refused (authority expired): expires_at=%s now=%s", expires.isoformat(), now.isoformat())
                 raise BootstrapRefusedError("authority refused")
         raw_grant = self._read(f"TENANT#{tenant_id}", f"GRANT#{grant.principal}") or {}
         try:

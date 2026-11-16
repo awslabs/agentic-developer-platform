@@ -1,9 +1,9 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mutateSecurityRun, submitSecurityRun, type SecurityConfiguration, type Versioned } from '@/services/l5Services';
+import { mutateSecurityRun, prepareSecurityContinuumTarget, submitSecurityRun, type SecurityConfiguration, type Versioned } from '@/services/l5Services';
 import { useSecurityAdmission, type PendingSecurityAdmission } from '@/pages/products/services/useSecurityAdmission';
 
-vi.mock('@/services/l5Services', async original => ({ ...await original<typeof import('@/services/l5Services')>(), submitSecurityRun: vi.fn(), mutateSecurityRun: vi.fn() }));
+vi.mock('@/services/l5Services', async original => ({ ...await original<typeof import('@/services/l5Services')>(), prepareSecurityContinuumTarget: vi.fn(), submitSecurityRun: vi.fn(), mutateSecurityRun: vi.fn() }));
 const scope = { tenant_id: 'tenant-one', product_id: 'product-one', project_id: 'project-one', relationship_revision: '1', owner_id: 'owner-one' };
 const configuration = { value: { scope, configuration_id: 'configuration-one', revision: 1, hash: 'hash-one' }, etag: '"hash-one"' } as Versioned<SecurityConfiguration>;
 const input = { configuration_revision: 1, binding_id: 'binding-one', capability: 'code_review' as const,
@@ -150,5 +150,80 @@ describe('Security repository preparation continuation', () => {
     const denied = mount(); await start(denied);
     expect(denied.props.onDenied).toHaveBeenCalledOnce(); expect(denied.result.current.pending).toBeNull();
     expect(sessionStorage.getItem(key)).toBeNull();
+  });
+
+  const selector = { ...input.sources[0], record_type: 'repository_branch', record_revision: 'release/stable' };
+  const branchRequest: PendingSecurityAdmission = { kind: 'continuum_branch', receipt: request.receipt,
+    configuration_revision: 1, binding_id: input.binding_id, selector };
+  const source = { ...input.sources[0], record_revision: 'b'.repeat(40) };
+  const prepared = { input: { ...input, capability: 'vulnerability_remediation' as const, sources: [source],
+    continuum_target: { target_id: 'target-one', target_sha256: 'c'.repeat(64) } },
+    target: { target_id: 'target-one', selector, source_ref: source, configuration_revision: 1, binding_id: input.binding_id } };
+
+  it('pins code scanning with its own capability and restores the same input after an uncertain admission', async () => {
+    const codeRequest: PendingSecurityAdmission = { ...branchRequest, capability: 'code_review' };
+    const codePrepared = { input: { ...prepared.input, capability: 'code_review' as const }, target: { ...prepared.target, capability: 'code_review' as const } };
+    vi.mocked(prepareSecurityContinuumTarget).mockResolvedValue(codePrepared);
+    vi.mocked(submitSecurityRun).mockRejectedValueOnce(new Error('response lost')).mockResolvedValueOnce(accepted);
+    const view = mount(); await start(view, codeRequest);
+    expect(prepareSecurityContinuumTarget).toHaveBeenCalledExactlyOnceWith('product-one', 'project-one',
+      { configuration_revision: 1, binding_id: input.binding_id, capability: 'code_review' }, request.receipt, expect.any(AbortSignal));
+    view.unmount();
+    const reloaded = mount();
+    expect(reloaded.result.current.blocked).toBe(false);
+    expect(reloaded.result.current.pending).toEqual({ kind: 'submit', input: codePrepared.input, receipt: request.receipt });
+    await start(reloaded, reloaded.result.current.pending!);
+    expect(prepareSecurityContinuumTarget).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(submitSecurityRun).mock.calls.map(call => call.slice(0, 4))).toEqual(Array(2).fill(['product-one', 'project-one', codePrepared.input, request.receipt]));
+  });
+
+  it('refuses a Continuum target when code scanning was requested', async () => {
+    vi.mocked(prepareSecurityContinuumTarget).mockResolvedValue(prepared);
+    const view = mount(); await start(view, { ...branchRequest, capability: 'code_review' });
+    expect(submitSecurityRun).not.toHaveBeenCalled();
+    expect(view.result.current.pending).toEqual({ ...branchRequest, capability: 'code_review' });
+  });
+
+  it('pins the branch once and persists its exact input before run admission and every capture retry', async () => {
+    vi.mocked(prepareSecurityContinuumTarget).mockImplementation(async () => {
+      expect(JSON.parse(sessionStorage.getItem(key)!)).toEqual(branchRequest);
+      return prepared;
+    });
+    vi.mocked(submitSecurityRun).mockImplementationOnce(async () => {
+      expect(JSON.parse(sessionStorage.getItem(key)!)).toEqual({ kind: 'submit', input: prepared.input, receipt: request.receipt });
+      throw preparing();
+    }).mockResolvedValueOnce(accepted);
+    const view = mount(); await start(view, branchRequest);
+    expect(view.result.current.pending).toEqual({ kind: 'submit', input: prepared.input, receipt: request.receipt });
+    await advance();
+    expect(prepareSecurityContinuumTarget).toHaveBeenCalledExactlyOnceWith('product-one', 'project-one',
+      { configuration_revision: 1, binding_id: input.binding_id }, request.receipt, expect.any(AbortSignal));
+    expect(vi.mocked(submitSecurityRun).mock.calls.map(call => call.slice(0, 4))).toEqual(Array(2).fill(['product-one', 'project-one', prepared.input, request.receipt]));
+    expect(view.props.onAccepted).toHaveBeenCalledExactlyOnceWith(accepted);
+  });
+
+  it('restores an interrupted branch preparation with the original revision, selector and receipt', async () => {
+    vi.mocked(prepareSecurityContinuumTarget).mockRejectedValueOnce(new Error('response lost')).mockResolvedValueOnce(prepared);
+    const view = mount(); await start(view, branchRequest); view.unmount();
+    const reloaded = mount({ configuration: { ...configuration, value: { ...configuration.value, revision: 2 } } });
+    expect(reloaded.result.current.pending).toEqual(branchRequest);
+    await start(reloaded, reloaded.result.current.pending!);
+    expect(vi.mocked(prepareSecurityContinuumTarget).mock.calls.map(call => call.slice(0, 4))).toEqual(Array(2).fill([
+      'product-one', 'project-one', { configuration_revision: 1, binding_id: input.binding_id }, request.receipt,
+    ]));
+    expect(submitSecurityRun).toHaveBeenCalledExactlyOnceWith('product-one', 'project-one', prepared.input, request.receipt, expect.any(AbortSignal));
+  });
+
+  it.each(['branch', 'source', 'binding', 'proof'])('does not submit when the prepared %s differs from the original target', async change => {
+    const altered = structuredClone(prepared);
+    if (change === 'branch') altered.target.selector.record_revision = 'main';
+    if (change === 'source') altered.input.sources = [{ ...source, record_revision: 'd'.repeat(40) }];
+    if (change === 'binding') altered.target.binding_id = 'other-binding';
+    if (change === 'proof') altered.input.continuum_target.target_id = 'another-target';
+    vi.mocked(prepareSecurityContinuumTarget).mockResolvedValue(altered);
+    const view = mount(); await start(view, branchRequest);
+    expect(submitSecurityRun).not.toHaveBeenCalled();
+    expect(view.result.current.pending).toEqual(branchRequest);
+    expect(view.result.current.error).toContain('Admission was not confirmed');
   });
 });

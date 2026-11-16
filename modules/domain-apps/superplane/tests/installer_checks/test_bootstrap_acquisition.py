@@ -91,6 +91,9 @@ def test_retirement_grants_require_the_additional_source_qualification(
             "changed-expiry",
             "changed-ceiling",
             "cleanup-present",
+            "provider-verifier",
+            "tagged-verifier",
+            "cleanup-unclosed",
         )
     ],
 )
@@ -182,7 +185,28 @@ def test_owner_allowance_requires_fresh_full_cleanup_and_actual_authorization(
     monkeypatch.setattr(
         owner, "collect", lambda *args, **kwargs: copy.deepcopy(evidence)
     )
-    monkeypatch.setattr(owner, "verify_absence", lambda *args, **kwargs: None)
+    entries = []
+    if fault in {"provider-verifier", "tagged-verifier"}:
+        entries = [
+            {
+                "principalArn": "provider" if fault == "provider-verifier" else "other",
+                "tags": {"superplane-cleanup-permit": "exact-permit"}
+                if fault == "tagged-verifier"
+                else {},
+            }
+        ]
+    monkeypatch.setattr(owner, "verify_absence", lambda *args, **kwargs: entries)
+    from installation import closed_cleanup
+
+    teardown_checks = []
+
+    def verify_teardown(enrollment, permit, session):
+        assert permit == {"permit_id": "exact-permit"}
+        teardown_checks.append(permit)
+        if fault == "cleanup-unclosed":
+            raise ValueError("Cleanup sessions or temporary access remain")
+
+    monkeypatch.setattr(closed_cleanup, "verify_teardown", verify_teardown)
 
     def cleanup_absence(*args):
         if fault == "cleanup-present":
@@ -225,11 +249,18 @@ def test_owner_allowance_requires_fresh_full_cleanup_and_actual_authorization(
 
     def collect():
         return owner.collect_revoked(
-            {"authority": {"subject": "human", "region": "us-west-2"}},
+            {
+                "authority": {
+                    "subject": "human",
+                    "region": "us-west-2",
+                    "role_arn": "provider",
+                }
+            },
             {},
             descriptor,
             SimpleNamespace(client=lambda *args, **kwargs: object()),
             acquisition=True,
+            cleanup_permit={"permit_id": "exact-permit"},
             read_snapshot=lambda: copy.deepcopy(snapshot),
             read_expiry=read_expiry,
         )
@@ -242,3 +273,4 @@ def test_owner_allowance_requires_fresh_full_cleanup_and_actual_authorization(
         assert result["attempt_extension"] == extension
         assert result["revoked_bootstrap"] == snapshot["revoked_bootstrap"]
         assert reads == 2
+        assert teardown_checks == [{"permit_id": "exact-permit"}]

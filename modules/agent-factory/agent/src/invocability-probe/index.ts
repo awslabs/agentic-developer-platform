@@ -12,10 +12,12 @@ export function assertLocalProbeEnabled(env: NodeJS.ProcessEnv = process.env): v
 async function main(): Promise<void> {
   assertLocalProbeEnabled();
   if (process.env.ADP_NATIVE_PROBE_PERSONA && process.env.ADP_TASK_PROBE_PERSONA) throw new Error('Choose one probe profile');
+  const inputTransport = process.env.ADP_TASK_INPUT_TRANSPORT;
+  if (inputTransport !== undefined && (inputTransport !== "chunked-v1" || !process.env.ADP_TASK_PROBE_PERSONA)) throw new Error("Invalid Task input transport probe selector");
   const result = process.env.ADP_NATIVE_PROBE_PERSONA
     ? await runNativeProbe(process.env.ADP_NATIVE_PROBE_PERSONA)
     : process.env.ADP_TASK_PROBE_PERSONA
-    ? await runTaskProbe(process.env.ADP_TASK_PROBE_PERSONA)
+    ? await runTaskProbe(process.env.ADP_TASK_PROBE_PERSONA, undefined, undefined, inputTransport)
     : await runProbeCycle();
   process.stdout.write(`${JSON.stringify(result)}\n`);
 }

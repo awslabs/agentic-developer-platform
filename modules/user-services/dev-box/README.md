@@ -580,7 +580,7 @@ acceptance; an offline probe cannot lift E51's blocked live status.
 `image/install_crew.py --manifest <approved-profile.json> --bundle <local-crew.tar.gz>`
 installs a locally supplied profile; it never fetches `latest` or embeds an
 owner credential. The manifest has exactly `schema_version: 1`, `revision`,
-`source_revision` (full commit), `crew_version: "0.8.0"`, and `bundle_sha256`.
+`source_revision` (full commit), `crew_version: "0.11.2"`, and `bundle_sha256`.
 The SHA-256 covers the complete tarball of the pinned Crew Python environment,
 Claude clients, default agent, embedding model, and private guest transport;
 the tarball must contain `venv/bin/kirocrew`, both client executables under
@@ -788,6 +788,11 @@ crew pods use (#7202), with nothing but its instance role:
   `crew_checkpoint.capture` (memory databases through SQLite online backup, every other
   approved file byte-exact; `config.json`, crons, credentials, keys and the root-only
   `.adp-host` marker are excluded, as before). The archive is capped at 512 MiB.
+  Codex's vendored release payloads under `.codex/packages/<package>/releases/` are excluded
+  too: they are re-downloadable copies of a published release, they were ~420 MiB of a
+  509.8 MiB home, and once the home crossed the cap **every** capture was refused for five
+  days (2026-11-06 → 11-10, 33 consecutive `pre_stop_checkpoint_failed`). The rest of
+  `.codex` (config, settings, history, sessions) is owner state and is still archived.
 * **When.** `adp-crew-checkpoint.timer` runs a background (non-quiesced) capture every
   15 minutes while the host is ready; an unchanged inventory uploads nothing (the last
   verified files digest is remembered root-only in `/mnt/crew/.adp-host/checkpoint.json`).
@@ -810,6 +815,18 @@ crew pods use (#7202), with nothing but its instance role:
   fence while the machine is still up; publication is still fenced on the current
   generation, so a retired generation cannot publish. The guest grant names the two routes
   next to the model, token-refresh and host-restore routes.
+* **When a capture fails.** The stop still proceeds — that is deliberate — but the failure is
+  no longer silent. The controller stores the host's own refusal on the event
+  (`dev_box_events.detail`, e.g. `CheckpointRefused: Crew home exceeds the checkpoint size
+  bound`), `GET /cloud-desktops` reports `crew_checkpoint` for every Crew box (state
+  `healthy` / `failing` / `stale` / `never`, the last verified capture, the refusal reason and
+  the length of the current failure run; `src/cloud_desktop/checkpoint_health.py`), and the
+  owner's Dev Box page says it in words on the Context backups panel. The 15-minute timer's
+  refusals never reach the control plane at all, so they surface as `stale`: a running box
+  whose newest verified capture is over an hour old. The controller also publishes the
+  per-box failure streak as `ADP/DevBox PreStopCheckpointFailureStreak`, and
+  `infra/alarms.tf` alarms at three consecutive failures (`checkpoint_alarm_sns_topic_arns`
+  wires it to a topic; the alarm exists but stays silent until it is).
 * **Restore precedence.** A home this box provisioned (marker present) **resumes**; only an
   empty home restores — fresh for a first host (#8171), otherwise from the owner's latest
   verified checkpoint, which a Replace inherits. So a Replace onto a **new** disk, or a
@@ -818,8 +835,9 @@ crew pods use (#7202), with nothing but its instance role:
 Live verification after a deploy: stop the box from the UI, then
 `aws s3 ls s3://adp-<env>-crew-checkpoints-<account>/ --recursive` shows
 `crew-checkpoints/<owner-key>/<checkpoint-id>/{archive,manifest}` and the stop operation
-carries a `pre_stop_checkpoint_*` event. The UI does not show the last checkpoint yet
-(follow-up).
+carries a `pre_stop_checkpoint_*` event. The owner's Dev Box page shows the verified
+captures (Context backups) and, when the newest attempt failed or the box has gone an hour
+without one, says so with the reason the host gave.
 
 ## Crew bootstrap modes (#8055)
 
@@ -1020,6 +1038,99 @@ use this account" stops new mints within the hour. Operator setup is the existin
 one for the GitHub OAuth app in Settings → Connections (platform admin registers
 the app's client id and secret; the app's callback is AgentCore's).
 
+### GitLab as the owner: `glab` and HTTPS Git on the box (#9913)
+
+Unlike GitHub's per-call host route above, GitLab reuses the general owner-session
+exchange (#9640) the rest of the ADP CLI already uses on a box: `common.Api()`
+(`modules/gateway/cli/adp_common.py`) sees the run's `ADP_CREW_TOOLS_URL`/
+`ADP_CREW_TOOLS_TOKEN` binding, exchanges it once (cached up to an hour) for the
+owner's own session bearer token through the adapter's `/agent/orchestration/
+owner-session` route, and sends every other request straight to the real gateway
+as that owner — exactly as `adp gitlab setup` already works from a laptop. No
+box-specific server code was needed.
+
+| Piece | What it does |
+|---|---|
+| `host/adp/adp-gitlab.py` + `host/adp/adp_gitlab_auth.py` (bundle `host/adp/`) | The same CLI helpers a laptop installs; `adp gitlab setup` calls `adp_gitlab_auth.main(["setup"])`, which performs the native `glab` OAuth handoff, verifies the GitLab identity matches the ADP login, and writes `glab`'s config plus a scoped `git config --global credential.<url>.helper`. |
+| `host/glab` (bundle `host/`, first on PATH) | The pinned `glab` release binary (`crew-bundle.pins` `GLAB_VERSION`/`GLAB_TARBALL_SHA256`); no wrapper, since `adp_gitlab_auth.py` drives `glab`'s own `auth`/`config` subcommands directly. |
+| Image (`prepare_shell.sh`, `/etc/profile.d/adp-dev-box-tools.sh`) | Once per login, after the existing `adp claude setup --skills-only` / `adp codex setup --skills-only`, runs `adp_dev_box_model` (the same private-runtime-configuration check `claude`/`codex` use) in a subshell and, only if it succeeds, calls `adp gitlab setup`. The borrowed model credential never leaves that subshell. Never fatal to login; a refusal prints `adp gitlab setup`'s own reason (or "private runtime configuration missing") to stderr instead of the box silently claiming GitLab is ready. |
+| Access model | Unchanged (`modules/gateway/src/gitlab/homes.py` `desired_members()` / `home_worker.py`): the owner's GitLab permissions come from their current workspace and Product/team membership, never from the box. |
+| Lifecycle | A restart or replacement re-establishes cleanly: a new login re-runs the setup above against the new run's binding. `adp_gitlab_auth.py`'s own revoke-on-failure (never leaves a dangling refresh grant) and its "replace the old grant before writing the new one" step are unchanged, so routine re-login is self-cleaning. Logging out (`adp logout` or the laptop's own `adp_gitlab_auth.logout()`) is the same verb as everywhere else ADP is used; there is no separate box-only logout path. |
+
+Operator setup is unchanged: the GitLab OAuth app configured once in Settings →
+Connections (or equivalent) serves every `adp gitlab setup`, box or laptop alike.
+
+### The box CLI acts with the owner's full authority (#9640)
+
+Until #9640 the `adp` CLI on a box (owner shell and Kiro Crew sessions alike) was
+limited to Product/flow reads and inert flow drafts, and saw Products at
+membership scope. The owner decided their own Dev Box must have the same access as
+their laptop CLI, so an agent there can monitor flows and resolve what blocks them.
+
+How it works now: the CLI's host-run binding (the loopback adapter, its secret and
+the current host run) is exchanged through the adapter for an **owner session**:
+`POST /crew/orchestration/owner-session` on the gateway, callable only by the verified
+host run with its current model token. The gateway mints a one-hour token in its
+revocable token table that *is* the owner's login-equivalent context (their workspace
+user, their team, their platform-admin standing read from Cognito groups) and carries
+`delegation = dev-box:<box>:<host_run>`. The CLI caches it under `~/.adp/crew-owner-session.json`
+(0600; refreshed five minutes before expiry or when the run changes) and then calls
+the public API (`gateway_url` from the mint response; `ADP_PUBLIC_API_URL` overrides the
+`CORS_ALLOWED_ORIGINS` default) exactly as the laptop does. Every request made with the
+session is logged with that `delegation`, and the mint itself is audited
+(`dev_box_owner_session_minted`). A fenced or expired host run cannot mint; an
+existing session lasts at most an hour.
+
+The public API accepts the session through its own trusted path
+(`src/auth/owner_session.py`, wired into `get_current_user` and the token middleware
+beside Cognito validation): signature, expiry and database revocation are checked on
+every request, the subject (the owner's verified login subject, resolved with
+`login_subject_for_user`, so linked workspace accounts whose login lives in their
+placement link are handled) must still resolve to an unrevoked member of the session's
+workspace, platform-admin standing is re-decided exactly as for a Cognito login
+(database revocations plus current Cognito groups, so offboarding takes effect on a
+live session), and the delegation is attribution only. Ordinary legacy exchange tokens
+carry no `dev-box:` delegation and keep their existing restrictions. The regression
+`tests/auth/test_owner_session_auth.py` mints a session on the full application and
+uses it against `/v1/products` and the gate route as member, admin, demoted admin,
+linked-account admin, revoked session, removed membership, forged and legacy tokens,
+and checks that the `request_end` log lines of those public requests carry the owner
+as principal and the exact `dev-box:` delegation (the dependency stores the session
+context on the request state, since public paths are outside the token middleware).
+
+Consequences: `adp flow gate approve|reject`, `adp flow budget|retry|node|execution`,
+`adp product create|update|lifecycle|source-*` and `adp product budget set` work on the
+box; `adp product list` shows what the owner sees in the dashboard. Code running as the
+owner or Crew on the box therefore holds the owner's full ADP authority and must be
+trusted accordingly; the earlier read/draft relay remains for older bundles.
+
+### ADP skills from the Kiro Crew dashboard (#9589)
+
+A dashboard session is not the owner shell. Kiro Crew runs Claude Code and Codex as
+the `agent` user in the retained Crew home `/mnt/crew`; the owner shell path
+(`prepare_shell.sh`, the `claude()`/`codex()` functions, `/home/ec2-user`) never
+touches that home. Until #9589 a dashboard session therefore found neither the ADP
+skills nor the box CLI's host-run binding (dev generation 67, 2026-11-04: the agent
+looked for `~/.claude/skills/adp-flow` under `/mnt/crew`, found nothing and stopped).
+
+What `crew-host-model.js` does at every Crew start (`crew-host-model-entrypoint.ts`):
+
+| Piece | What it does |
+|---|---|
+| `seedCrewHomeSkills` | Runs the bundle's `host/adp/adp_skills.py` for `claude-code` and `codex` with `--home /mnt/crew` and the verified `host/adp/skills` source — the same installer, source and provenance markers as `adp claude setup --skills-only` in the owner shell. Idempotent; a modified or user-owned skill directory is left alone with a warning. A failure is journaled (`crew_home_skills_unseeded`) and Kiro Crew still starts. |
+| Kiro Crew gateway environment | `PATH` has the bundle's `host/adp` right after `host/` (the bundle's Node stays first), and `ADP_CREW_TOOLS_URL`, `ADP_CREW_TOOLS_TOKEN`, `ADP_CREW_RUN_ID` carry the loopback adapter and this host run, exactly as the owner shell's `model.env` and the ADP tools shim receive them. `adp status --json` inside a dashboard session therefore answers `{"mode":"host-run",…}`. |
+| `writeCrewHomeGuidance` (#9655) | Writes one managed block (HTML-comment markers, always at the top of the file, rewritten at every start; everything after it is the user's and is kept byte for byte; a file whose markers are misplaced or unmatched is left untouched and journaled as `crew_home_guidance_ambiguous`) into `/mnt/crew/.claude/CLAUDE.md` and `/mnt/crew/.codex/AGENTS.md`, and creates `/mnt/crew/workspace`. It states what nothing on the box used to: this home is retained and the session scratch area is not, so checkouts go under `/mnt/crew/workspace/<repo>`; commit messages must reference their issue (`commit_refs_rules`); the box CLI acts with the owner's authority and gate decisions stay the owner's; the owner's connected AWS accounts are reachable through `AWS_CONFIG_FILE=/run/adp-crew-aws/config`, `adp-cred list`, `aws --profile …` / `adp-cred assume …`, 15-minute sessions, and what the credential errors mean. No secrets, no per-boot values beyond the region. Advisory: a failure journals `crew_home_guidance_unwritten` and Kiro Crew still starts. Origin: on 2026-11-06 a Crew session built an adp-flow plan in its scratch area, the push was refused for a missing issue reference, and the resume discarded the plan. |
+| `writeCrewHomeCodexConfig` (#9628) | Claude Code is configured by the `ANTHROPIC_*` environment; Codex reads a provider from `~/.codex/config.toml`, so the entrypoint writes a managed block into `/mnt/crew/.codex/config.toml` at every start: the same `adp-shell` provider the owner shell's `codex()` function passes (this boot's loopback adapter `/v1`, responses API, the published model, `web_search` disabled, the `adp-tools` MCP server, the home trusted) and exports `OPENAI_API_KEY` beside `ANTHROPIC_API_KEY`. Settings outside the marker lines (Codex's own `[tui]`, the user's) are kept; a user file that already defines those keys is left alone and `crew_home_codex_config_user_owned` is journaled. Advisory like the skills: a failure journals `crew_home_codex_unconfigured` and Kiro Crew still starts. |
+
+Using the `adp-flow` skill from the dashboard: keep repository checkouts under the
+Crew home (`/mnt/crew/workspace/<repo>`; the guidance block above tells the agent so, and
+the skill refuses a scratch-directory checkout); ask for the skill in plain
+words or with Kiro Crew's `$adp-flow` mention. Kiro Crew auto-approves Claude Code's
+read-only built-ins (Read, Grep, Glob) and the ADP tools server; every `adp …` Bash
+call asks for the owner's approval once in the dashboard unless the session runs in
+YOLO mode. Since #9640 the CLI there acts with the owner's own authority (see above),
+gate decisions included.
+
 ## Crew image pipeline
 
 Nothing in the repository is downloaded without a pin, and nothing in the image
@@ -1030,7 +1141,7 @@ guest needs but the container does not:
 
 | Bundle member | Pinned input |
 |---|---|
-| `venv/` (kirocrew 0.8.0 + awscli 1.46.1), `default-agent.json` | wheel URL + sha256 from the Dockerfile; relocated to `/opt/adp/crew/current/venv` |
+| `venv/` (kirocrew 0.11.2 + awscli 1.46.1), `default-agent.json` | wheel URL + sha256 from the Dockerfile; relocated to `/opt/adp/crew/current/venv` |
 | `python/` | CPython 3.12 `install_only_stripped` x86_64 tarball + sha256 from astral-sh/python-build-standalone `SHA256SUMS` — kirocrew requires >= 3.12, the AL2023 guest has 3.9 and the private build instance has no package egress |
 | `clients/node_modules` | `npm ci` from `modules/agent-factory/agent/kirocrew-clients/package-lock.json` |
 | `host/node` | `bin/node` of the Node 22 LTS linux-x64 tarball + sha256 from `nodejs.org/dist/v<ver>/SHASUMS256.txt` (also the npm used to build) |
@@ -1040,7 +1151,7 @@ guest needs but the container does not:
 `scripts/crew_bundle.py pack` writes the archive deterministically (sorted
 members, root ownership, commit-time mtimes, gzip without a timestamp, no
 `__pycache__` or pip `direct_url.json`) and `profile.json` with exactly
-`{schema_version: 1, revision, source_revision, crew_version: "0.8.0",
+`{schema_version: 1, revision, source_revision, crew_version: "0.11.2",
 bundle_sha256}`, then validates both with `image/install_crew.py`'s own checks.
 The default revision is `crew-<yyyymmdd>-<sha12>`; `source_revision` is the full
 HEAD commit. Transitive Python dependencies of `awscli` are resolved by pip at

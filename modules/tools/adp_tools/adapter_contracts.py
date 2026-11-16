@@ -137,6 +137,71 @@ class DispatchReceipt(WireModel):
         return self
 
 
+class CollectionPageRequest(WireModel):
+    schema_version: Literal["1.0"]
+    purpose: Literal["collection_read"]
+    tenant_id: Reference
+    product_id: Reference
+    project_id: Reference
+    cell_id: Reference
+    grant_id: Reference
+    operation_id: Reference
+    attempt_id: Reference
+    source_id: Reference
+    binding_id: Reference
+    binding_generation: Generation
+    connection_id: Reference
+    connection_revision: Reference
+    connection_kind: Reference
+    query_sha256: Digest
+    entity_kind: Literal["repository", "pull_request", "board", "issue"]
+    cursor: Reference | None = None
+    limit: int = Field(strict=True, ge=1, le=100)
+    issued_at_ms: Timestamp
+    deadline_at_ms: Timestamp
+
+    @model_validator(mode="after")
+    def bounded_work(self):
+        if not self.issued_at_ms < self.deadline_at_ms <= self.issued_at_ms + MAX_WORK_MILLISECONDS:
+            raise ValueError("Collection page exceeds the shared operation budget")
+        return self
+
+
+class CollectionPage(WireModel):
+    schema_version: Literal["1.0"]
+    request: CollectionPageRequest
+    provider_operation: Reference
+    observed_at_ms: Timestamp
+    source_data_sha256: Digest
+    mapped_items_sha256: Digest
+    items: tuple[dict, ...] = Field(max_length=100)
+    continuation: Reference | None = None
+    coverage: Literal["partial", "complete"]
+
+    @model_validator(mode="after")
+    def bounded_observation(self):
+        if not self.request.issued_at_ms <= self.observed_at_ms < self.request.deadline_at_ms:
+            raise ValueError("Collection observation is outside the authorized window")
+        if len(self.items) > self.request.limit:
+            raise ValueError("Collection page exceeds the requested limit")
+        if (self.coverage == "partial") != (self.continuation is not None):
+            raise ValueError("Collection continuation and coverage disagree")
+        if self.continuation is not None and self.continuation == self.request.cursor:
+            raise ValueError("Collection cursor has not advanced")
+        try:
+            encoded = json.dumps(self.items, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+        except (TypeError, ValueError):
+            raise ValueError("Collection items are not canonical JSON") from None
+        if len(encoded) > 8 * 1024 * 1024 or hashlib.sha256(encoded).hexdigest() != self.mapped_items_sha256:
+            raise ValueError("Collection mapped items digest or size differs")
+        return self
+
+
+def verify_collection_page(request: CollectionPageRequest, page: CollectionPage) -> None:
+    if page.request != request:
+        raise ValueError("Collection page differs from authorized request")
+
+
 class ObserveRequest(WireModel):
     schema_version: Literal["1.0"]
     purpose: Literal["connection_observe"]
@@ -150,9 +215,11 @@ class ObserveRequest(WireModel):
 
 class ObservedSite(WireModel):
     site_id: Reference
-    # A reference is sufficient for core binding. The adapter never returns a
-    # provider-controlled URL that another component could mistake for authority.
     scopes: tuple[Reference, ...] = Field(max_length=256)
+    # Presentation only. Site IDs and observed scopes remain the sole authority;
+    # display URLs must never be used as an API target or credential audience.
+    display_name: str | None = Field(default=None, max_length=200)
+    display_url: str | None = Field(default=None, max_length=2048)
 
 
 class PolicyObserveRequest(WireModel):
@@ -216,6 +283,8 @@ WIRE_TYPES = (
     Admission,
     DispatchRequest,
     DispatchReceipt,
+    CollectionPageRequest,
+    CollectionPage,
     ObserveRequest,
     PolicyObserveRequest,
     ConnectionObservation,

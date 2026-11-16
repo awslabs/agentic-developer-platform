@@ -1,0 +1,822 @@
+{
+  "version": 2,
+  "issue": 9801,
+  "updated_at": "2026-11-15T19:10:33.857Z",
+  "node_address": "adp-8149/epic-8149/w3/s12",
+  "flow_id": "483b74aa-8da8-462e-a73b-395c91eb4558",
+  "scope_hash": "a29d96830d6512c0131f85508e7477e9e3e60f4aa74c3d78b42d0a463e251890",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Prevent incomplete Context changes from promoting automatically",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t1",
+        "AC-01-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "P2",
+      "title": "Activate one compatible release with migrations first",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "AC-02-t4",
+        "AC-02-c2",
+        "AC-02-t5",
+        "AC-02-c3",
+        "AC-02-t6",
+        "AC-02-c4",
+        "AC-02-t7"
+      ],
+      "completed": 12,
+      "total": 12
+    },
+    {
+      "id": "P3",
+      "title": "Qualify the complete Product experience against independent evidence",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "AC-03-t4",
+        "AC-03-c2",
+        "AC-03-t5"
+      ],
+      "completed": 8,
+      "total": 8
+    },
+    {
+      "id": "P4",
+      "title": "Recover safely and clean only owned fixtures",
+      "status": "done",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-c-wire",
+        "AC-04-t1",
+        "AC-04-t2",
+        "AC-04-c2",
+        "AC-04-t3",
+        "AC-04-t4",
+        "AC-04-c3",
+        "AC-04-t5"
+      ],
+      "completed": 9,
+      "total": 9
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Restrict automatic and approved Context promotion without interrupting other delivery",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Covered by AC-01-t1/t2.",
+      "planStep": {
+        "id": "P1",
+        "title": "Prevent incomplete Context changes from promoting automatically"
+      },
+      "commits": [
+        "2351439"
+      ],
+      "started_at": "2026-11-15T16:55:05.893Z",
+      "finished_at": "2026-11-15T16:57:35.082Z",
+      "run_id": "orch:9c6c6e99-639a-5ae1-b4a1-dbbe0bd77921",
+      "attempt": 1,
+      "checkpoint_note": "Covered by AC-01-t1/t2."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run scoped automatic-integration fixtures for hold installation, later commits and normal delivery",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Passed.",
+      "planStep": {
+        "id": "P1",
+        "title": "Prevent incomplete Context changes from promoting automatically"
+      },
+      "started_at": "2026-11-15T16:57:35.082Z",
+      "finished_at": "2026-11-15T16:57:35.082Z",
+      "run_id": "orch:9c6c6e99-639a-5ae1-b4a1-dbbe0bd77921",
+      "attempt": 1,
+      "checkpoint_note": "Passed."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Reject incomplete or unapproved candidates in negative promotion fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Passed.",
+      "planStep": {
+        "id": "P1",
+        "title": "Prevent incomplete Context changes from promoting automatically"
+      },
+      "started_at": "2026-11-15T16:57:35.082Z",
+      "finished_at": "2026-11-15T16:57:35.082Z",
+      "run_id": "orch:9c6c6e99-639a-5ae1-b4a1-dbbe0bd77921",
+      "attempt": 1,
+      "checkpoint_note": "Passed."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Bind release candidates to packaged source revisions, digests and schema heads",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Covered by AC-02-t1/t2.",
+      "planStep": {
+        "id": "P2",
+        "title": "Activate one compatible release with migrations first"
+      },
+      "commits": [
+        "e36a3cc"
+      ],
+      "started_at": "2026-11-15T16:57:35.082Z",
+      "finished_at": "2026-11-15T17:00:19.198Z",
+      "run_id": "orch:9c6c6e99-639a-5ae1-b4a1-dbbe0bd77921",
+      "attempt": 1,
+      "checkpoint_note": "Covered by AC-02-t1/t2."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Wire exact release selection and migration ordering into Context rollout",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Covered by AC-02-t3/t4.",
+      "planStep": {
+        "id": "P2",
+        "title": "Activate one compatible release with migrations first"
+      },
+      "commits": [
+        "5cef133"
+      ],
+      "started_at": "2026-11-15T17:00:19.198Z",
+      "finished_at": "2026-11-15T17:03:51.921Z",
+      "run_id": "orch:9c6c6e99-639a-5ae1-b4a1-dbbe0bd77921",
+      "attempt": 1,
+      "checkpoint_note": "Covered by AC-02-t3/t4."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run scoped receipt fixtures for dependency coverage and exact source selection",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Passed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Activate one compatible release with migrations first"
+      },
+      "started_at": "2026-11-15T17:00:19.198Z",
+      "finished_at": "2026-11-15T17:00:19.198Z",
+      "run_id": "orch:9c6c6e99-639a-5ae1-b4a1-dbbe0bd77921",
+      "attempt": 1,
+      "checkpoint_note": "Passed."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject digest, revision, schema or packaging mismatches in release fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Passed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Activate one compatible release with migrations first"
+      },
+      "started_at": "2026-11-15T17:00:19.198Z",
+      "finished_at": "2026-11-15T17:00:19.198Z",
+      "run_id": "orch:9c6c6e99-639a-5ae1-b4a1-dbbe0bd77921",
+      "attempt": 1,
+      "checkpoint_note": "Passed."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Select independently observed Product journeys and direct/current/enhanced comparisons",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Covered by AC-03-t1/t2/t3.",
+      "planStep": {
+        "id": "P3",
+        "title": "Qualify the complete Product experience against independent evidence"
+      },
+      "commits": [
+        "04446c3"
+      ],
+      "started_at": "2026-11-15T17:03:51.921Z",
+      "finished_at": "2026-11-15T17:07:32.081Z",
+      "run_id": "orch:9c6c6e99-639a-5ae1-b4a1-dbbe0bd77921",
+      "attempt": 1,
+      "checkpoint_note": "Covered by AC-03-t1/t2/t3."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Connect installed-journey selectors to the existing evaluation entry point",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Covered by AC-03-t1/t2/t4.",
+      "planStep": {
+        "id": "P3",
+        "title": "Qualify the complete Product experience against independent evidence"
+      },
+      "commits": [
+        "2fdd2d3"
+      ],
+      "started_at": "2026-11-15T17:07:32.081Z",
+      "finished_at": "2026-11-15T17:11:05.340Z",
+      "run_id": "orch:9c6c6e99-639a-5ae1-b4a1-dbbe0bd77921",
+      "attempt": 1,
+      "checkpoint_note": "Covered by AC-03-t1/t2/t4."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run two-Product/two-tenant integration fixtures for UI, Chat, CLI, MCP and prior L5 reuse",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Passed offline; installed behavior unverified.",
+      "planStep": {
+        "id": "P3",
+        "title": "Qualify the complete Product experience against independent evidence"
+      },
+      "commits": [
+        "6f560f6",
+        "35b7458"
+      ],
+      "started_at": "2026-11-15T17:11:05.340Z",
+      "finished_at": "2026-11-15T17:30:02.698Z",
+      "run_id": "orch:9c6c6e99-639a-5ae1-b4a1-dbbe0bd77921",
+      "attempt": 1,
+      "checkpoint_note": "Passed offline; installed behavior unverified."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Reject denied access, missing evidence, graph failure and unintended reassessment",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Focused fixtures passed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Qualify the complete Product experience against independent evidence"
+      },
+      "commits": [
+        "5aaa45d"
+      ],
+      "started_at": "2026-11-15T17:59:34.709Z",
+      "finished_at": "2026-11-15T17:59:34.709Z",
+      "run_id": "orch:5e205539-82d3-5c7a-a397-5d24a6c77682",
+      "attempt": 2,
+      "checkpoint_note": "Focused fixtures passed."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Rehearse compatible rollback with a two-activation budget and retained state",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Covered by AC-04-t1/t2/t4.",
+      "planStep": {
+        "id": "P4",
+        "title": "Recover safely and clean only owned fixtures"
+      },
+      "commits": [
+        "5e43ea4"
+      ],
+      "started_at": "2026-11-15T17:59:34.709Z",
+      "finished_at": "2026-11-15T18:02:30.992Z",
+      "run_id": "orch:5e205539-82d3-5c7a-a397-5d24a6c77682",
+      "attempt": 1,
+      "checkpoint_note": "Covered by AC-04-t1/t2/t4."
+    },
+    {
+      "id": "AC-04-c-wire",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Connect owned-fixture cleanup and failure status to release qualification",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Covered by AC-04-t1/t2.",
+      "planStep": {
+        "id": "P4",
+        "title": "Recover safely and clean only owned fixtures"
+      },
+      "started_at": "2026-11-15T18:02:30.992Z",
+      "finished_at": "2026-11-15T18:02:30.992Z",
+      "run_id": "orch:5e205539-82d3-5c7a-a397-5d24a6c77682",
+      "attempt": 1,
+      "checkpoint_note": "Covered by AC-04-t1/t2."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run isolated rollback/replay and owned-cleanup integration fixtures",
+      "status": "done",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-c-wire"
+      ],
+      "files": [],
+      "note": "Passed in isolated fixtures.",
+      "planStep": {
+        "id": "P4",
+        "title": "Recover safely and clean only owned fixtures"
+      },
+      "started_at": "2026-11-15T18:02:30.992Z",
+      "finished_at": "2026-11-15T18:02:30.992Z",
+      "run_id": "orch:5e205539-82d3-5c7a-a397-5d24a6c77682",
+      "attempt": 1,
+      "checkpoint_note": "Passed in isolated fixtures."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Reject third activation and report injected cleanup failure as incomplete",
+      "status": "done",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-c-wire"
+      ],
+      "files": [],
+      "note": "Passed.",
+      "planStep": {
+        "id": "P4",
+        "title": "Recover safely and clean only owned fixtures"
+      },
+      "commits": [
+        "04b6dc4"
+      ],
+      "started_at": "2026-11-15T18:02:30.992Z",
+      "finished_at": "2026-11-15T18:06:32.212Z",
+      "run_id": "orch:5e205539-82d3-5c7a-a397-5d24a6c77682",
+      "attempt": 1,
+      "checkpoint_note": "Passed."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Prove SCN-02 migration-first grouped rollout uses the validated release receipt",
+      "status": "done",
+      "covers": [
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Passed offline; no live rollout asserted.",
+      "planStep": {
+        "id": "P2",
+        "title": "Activate one compatible release with migrations first"
+      },
+      "started_at": "2026-11-15T17:03:51.921Z",
+      "finished_at": "2026-11-15T17:03:51.921Z",
+      "run_id": "orch:9c6c6e99-639a-5ae1-b4a1-dbbe0bd77921",
+      "attempt": 1,
+      "checkpoint_note": "Passed offline; no live rollout asserted."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject rollout with missing migration, unpinned image or unverified release readback",
+      "status": "done",
+      "covers": [
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Passed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Activate one compatible release with migrations first"
+      },
+      "started_at": "2026-11-15T17:03:51.921Z",
+      "finished_at": "2026-11-15T17:03:51.921Z",
+      "run_id": "orch:9c6c6e99-639a-5ae1-b4a1-dbbe0bd77921",
+      "attempt": 1,
+      "checkpoint_note": "Passed."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run isolated two-Product direct/current/enhanced comparison fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Passed offline.",
+      "planStep": {
+        "id": "P3",
+        "title": "Qualify the complete Product experience against independent evidence"
+      },
+      "started_at": "2026-11-15T17:07:32.081Z",
+      "finished_at": "2026-11-15T17:07:32.081Z",
+      "run_id": "orch:9c6c6e99-639a-5ae1-b4a1-dbbe0bd77921",
+      "attempt": 1,
+      "checkpoint_note": "Passed offline."
+    },
+    {
+      "id": "AC-03-t4",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Reject missing or forged W3 enhanced readback at the evaluation entry point",
+      "status": "done",
+      "covers": [
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Passed offline.",
+      "planStep": {
+        "id": "P3",
+        "title": "Qualify the complete Product experience against independent evidence"
+      },
+      "started_at": "2026-11-15T17:11:05.340Z",
+      "finished_at": "2026-11-15T17:11:05.340Z",
+      "run_id": "orch:9c6c6e99-639a-5ae1-b4a1-dbbe0bd77921",
+      "attempt": 1,
+      "checkpoint_note": "Passed offline."
+    },
+    {
+      "id": "AC-02-c2",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Pin or independently revalidate retained components during grouped promotion",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Covered by AC-02-t5.",
+      "planStep": {
+        "id": "P2",
+        "title": "Activate one compatible release with migrations first"
+      },
+      "commits": [
+        "499e7af"
+      ],
+      "started_at": "2026-11-15T17:30:02.698Z",
+      "finished_at": "2026-11-15T17:35:52.186Z",
+      "run_id": "orch:9c6c6e99-639a-5ae1-b4a1-dbbe0bd77921",
+      "attempt": 1,
+      "checkpoint_note": "Covered by AC-02-t5."
+    },
+    {
+      "id": "AC-02-t5",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject grouped promotion that changes unapproved retained components",
+      "status": "done",
+      "covers": [
+        "AC-02-c2"
+      ],
+      "files": [],
+      "note": "Passed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Activate one compatible release with migrations first"
+      },
+      "started_at": "2026-11-15T17:35:52.186Z",
+      "finished_at": "2026-11-15T17:35:52.186Z",
+      "run_id": "orch:9c6c6e99-639a-5ae1-b4a1-dbbe0bd77921",
+      "attempt": 1,
+      "checkpoint_note": "Passed."
+    },
+    {
+      "id": "AC-04-c2",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Count durable grouped activations without an unintended second Door restart",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Covered by AC-04-t3.",
+      "planStep": {
+        "id": "P4",
+        "title": "Recover safely and clean only owned fixtures"
+      },
+      "commits": [
+        "be2991a"
+      ],
+      "started_at": "2026-11-15T18:06:32.212Z",
+      "finished_at": "2026-11-15T18:09:27.063Z",
+      "run_id": "orch:5e205539-82d3-5c7a-a397-5d24a6c77682",
+      "attempt": 1,
+      "checkpoint_note": "Covered by AC-04-t3."
+    },
+    {
+      "id": "AC-04-t3",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Verify grouped Door activation and durable recovery count",
+      "status": "done",
+      "covers": [
+        "AC-04-c2"
+      ],
+      "files": [],
+      "note": "Offline release tests passed.",
+      "planStep": {
+        "id": "P4",
+        "title": "Recover safely and clean only owned fixtures"
+      },
+      "started_at": "2026-11-15T18:09:27.063Z",
+      "finished_at": "2026-11-15T18:09:27.063Z",
+      "run_id": "orch:5e205539-82d3-5c7a-a397-5d24a6c77682",
+      "attempt": 1,
+      "checkpoint_note": "Offline release tests passed."
+    },
+    {
+      "id": "AC-03-c2",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Bind a separately authenticated prior-result actor and verify actual Task evidence lineage",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Covered by AC-03-t5.",
+      "planStep": {
+        "id": "P3",
+        "title": "Qualify the complete Product experience against independent evidence"
+      },
+      "commits": [
+        "6f5e1b4"
+      ],
+      "started_at": "2026-11-15T17:35:52.186Z",
+      "finished_at": "2026-11-15T17:45:05.238Z",
+      "run_id": "orch:9c6c6e99-639a-5ae1-b4a1-dbbe0bd77921",
+      "attempt": 1,
+      "checkpoint_note": "Covered by AC-03-t5."
+    },
+    {
+      "id": "AC-03-t5",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Reject unauthorized prior actors and Task decisions without pinned input, artifact and assessment lineage",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Passed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Qualify the complete Product experience against independent evidence"
+      },
+      "commits": [
+        "a219b19"
+      ],
+      "started_at": "2026-11-15T17:45:05.238Z",
+      "finished_at": "2026-11-15T17:45:05.238Z",
+      "run_id": "orch:9c6c6e99-639a-5ae1-b4a1-dbbe0bd77921",
+      "attempt": 1,
+      "checkpoint_note": "Passed."
+    },
+    {
+      "id": "AC-02-c3",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Declare installed Gateway engines after migration and verify replica configuration",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Covered by AC-02-t6; installed behavior unverified.",
+      "planStep": {
+        "id": "P2",
+        "title": "Activate one compatible release with migrations first"
+      },
+      "commits": [
+        "11d00fb"
+      ],
+      "started_at": "2026-11-15T18:09:27.063Z",
+      "finished_at": "2026-11-15T18:20:37.184Z",
+      "run_id": "orch:5e205539-82d3-5c7a-a397-5d24a6c77682",
+      "attempt": 1,
+      "checkpoint_note": "Covered by AC-02-t6; installed behavior unverified."
+    },
+    {
+      "id": "AC-02-t6",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Prove Gateway engine declaration is migration-first and replica-verified",
+      "status": "done",
+      "covers": [
+        "AC-02-c3"
+      ],
+      "files": [],
+      "note": "Isolated release and Terraform tests passed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Activate one compatible release with migrations first"
+      },
+      "started_at": "2026-11-15T18:20:37.184Z",
+      "finished_at": "2026-11-15T18:20:37.184Z",
+      "run_id": "orch:5e205539-82d3-5c7a-a397-5d24a6c77682",
+      "attempt": 1,
+      "checkpoint_note": "Isolated release and Terraform tests passed."
+    },
+    {
+      "id": "AC-04-t4",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Rehearse destructive rollback and replay through isolated persisted Product and L5 readers",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Persisted-store rehearsal passed without production mutation.",
+      "planStep": {
+        "id": "P4",
+        "title": "Recover safely and clean only owned fixtures"
+      },
+      "commits": [
+        "7e95a2c",
+        "e4dfa1a",
+        "c8b4041",
+        "558042d",
+        "4a93e25",
+        "c2c503e",
+        "079fbb0",
+        "c6b1200",
+        "19e281e"
+      ],
+      "started_at": "2026-11-15T18:20:37.184Z",
+      "finished_at": null,
+      "run_id": "orch:5e205539-82d3-5c7a-a397-5d24a6c77682",
+      "attempt": 1,
+      "checkpoint_note": "Persisted-store rehearsal passed without production mutation."
+    },
+    {
+      "id": "AC-02-c4",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Declare installed Chat and registered auxiliary Gateway writers without changing normal delivery",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Covered by AC-02-t7.",
+      "planStep": {
+        "id": "P2",
+        "title": "Activate one compatible release with migrations first"
+      },
+      "commits": [
+        "c8b4041",
+        "0516105",
+        "558042d",
+        "4a93e25",
+        "c2c503e",
+        "079fbb0",
+        "c6b1200",
+        "19e281e"
+      ],
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Covered by AC-02-t7."
+    },
+    {
+      "id": "AC-02-t7",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject absent or mismatched Chat and auxiliary writer declarations in isolated deployment fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c4"
+      ],
+      "files": [],
+      "note": "Isolated tests passed; live replica state unverified.",
+      "planStep": {
+        "id": "P2",
+        "title": "Activate one compatible release with migrations first"
+      },
+      "commits": [
+        "c8b4041",
+        "558042d",
+        "4a93e25",
+        "c2c503e",
+        "079fbb0",
+        "c6b1200",
+        "19e281e"
+      ],
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Isolated tests passed; live replica state unverified."
+    },
+    {
+      "id": "AC-04-c3",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Persist Chat session ownership before browser awaits and reconcile crashed children",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Covered by AC-04-t5.",
+      "planStep": {
+        "id": "P4",
+        "title": "Recover safely and clean only owned fixtures"
+      },
+      "commits": [
+        "a8eb189",
+        "c8b4041",
+        "558042d",
+        "4a93e25",
+        "c2c503e",
+        "079fbb0",
+        "c6b1200",
+        "19e281e"
+      ],
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Covered by AC-04-t5."
+    },
+    {
+      "id": "AC-04-t5",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Prove timed-out and failed Chat children retain ownership for guarded cleanup",
+      "status": "done",
+      "covers": [
+        "AC-04-c3"
+      ],
+      "files": [],
+      "note": "Passed in focused release/evaluator tests.",
+      "planStep": {
+        "id": "P4",
+        "title": "Recover safely and clean only owned fixtures"
+      },
+      "commits": [
+        "c8b4041",
+        "558042d",
+        "4a93e25",
+        "c2c503e",
+        "079fbb0",
+        "c6b1200",
+        "19e281e"
+      ],
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Passed in focused release/evaluator tests."
+    }
+  ]
+}

@@ -1,0 +1,909 @@
+{
+  "version": 2,
+  "issue": 9482,
+  "updated_at": "2026-11-03T01:00:28.721Z",
+  "node_address": "intent-to-flow-9481-r2/epic-9481/foundations/delivery-home",
+  "flow_id": "bc691b51-5dd5-4250-b10a-69d66ab21da8",
+  "plan": [
+    {
+      "id": "home",
+      "title": "Record and read an explicit or implied delivery home",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "validate",
+      "title": "Prevent invalid or stale delivery homes",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-03-c1",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "AC-03-t2"
+      ],
+      "completed": 7,
+      "total": 7
+    },
+    {
+      "id": "implied",
+      "title": "Choose the sole bound repository automatically without losing edits",
+      "status": "done",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "surfaces",
+      "title": "Make the delivery home available in familiar tools",
+      "status": "done",
+      "taskIds": [
+        "AC-05-c1",
+        "AC-05-t1",
+        "AC-06-c1",
+        "AC-06-t1"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "scenarios",
+      "title": "Verify the complete journeys across API and user surfaces",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "SCN-04-c1",
+        "SCN-04-t1",
+        "SCN-01-c2",
+        "SCN-01-t2",
+        "SCN-02-c2",
+        "SCN-02-t2"
+      ],
+      "completed": 12,
+      "total": 12
+    },
+    {
+      "id": "review-access",
+      "title": "Enforce source visibility for explicit and implied homes",
+      "status": "in_progress",
+      "taskIds": [
+        "R1-repair",
+        "R2-repair"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "review-preserve",
+      "title": "Preserve homes supplied by duplicate bindings",
+      "status": "in_progress",
+      "taskIds": [
+        "R3-repair"
+      ],
+      "completed": 1,
+      "total": 1
+    },
+    {
+      "id": "review-integrate",
+      "title": "Integrate the assigned frontend base and verify affected behavior",
+      "status": "in_progress",
+      "taskIds": [
+        "R4-repair"
+      ],
+      "completed": 1,
+      "total": 1
+    },
+    {
+      "id": "review-migration-ci",
+      "title": "Validate migration history with the new delivery-home revision",
+      "status": "done",
+      "taskIds": [
+        "R5-repair"
+      ],
+      "completed": 1,
+      "total": 1
+    },
+    {
+      "id": "review-provider-ci",
+      "title": "Preserve existing reads when delivery-home lookup is unavailable",
+      "status": "done",
+      "taskIds": [
+        "R6-repair",
+        "R7-repair",
+        "R6-t1"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "review-finops-ci",
+      "title": "Keep offline recovery tests aligned with scoped run authorization",
+      "status": "done",
+      "taskIds": [
+        "R8-repair"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Persist an optional delivery home and migration",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Carried forward unchanged.",
+      "planStep": {
+        "id": "home",
+        "title": "Record and read an explicit or implied delivery home"
+      },
+      "started_at": "2026-11-03T01:00:28.721Z",
+      "finished_at": "2026-11-03T01:00:28.721Z",
+      "run_id": "3faadd5a-cb8f-5ad4-af80-ae882226b4fd",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward unchanged."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire explicit home into profile patch and read with provenance",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Carried forward unchanged.",
+      "planStep": {
+        "id": "home",
+        "title": "Record and read an explicit or implied delivery home"
+      },
+      "started_at": "2026-11-03T01:00:28.721Z",
+      "finished_at": "2026-11-03T01:00:28.721Z",
+      "run_id": "3faadd5a-cb8f-5ad4-af80-ae882226b4fd",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward unchanged."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Gateway integration test: bound home patch, read and provenance",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Carried forward; not rerun in this batch.",
+      "planStep": {
+        "id": "home",
+        "title": "Record and read an explicit or implied delivery home"
+      },
+      "started_at": "2026-11-03T01:00:28.721Z",
+      "finished_at": "2026-11-03T01:00:28.721Z",
+      "run_id": "3faadd5a-cb8f-5ad4-af80-ae882226b4fd",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward; not rerun in this batch."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Reject homes outside this Product's bound GitHub sources",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Carried forward unchanged.",
+      "planStep": {
+        "id": "validate",
+        "title": "Prevent invalid or stale delivery homes"
+      },
+      "started_at": "2026-11-03T01:00:28.721Z",
+      "finished_at": "2026-11-03T01:00:28.721Z",
+      "run_id": "3faadd5a-cb8f-5ad4-af80-ae882226b4fd",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward unchanged."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Gateway integration test: reject unbound home without mutation",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Carried forward; not rerun in this batch.",
+      "planStep": {
+        "id": "validate",
+        "title": "Prevent invalid or stale delivery homes"
+      },
+      "started_at": "2026-11-03T01:00:28.721Z",
+      "finished_at": "2026-11-03T01:00:28.721Z",
+      "run_id": "3faadd5a-cb8f-5ad4-af80-ae882226b4fd",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward; not rerun in this batch."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Gateway integration test: reject another Product's bound repository",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Carried forward; not rerun in this batch.",
+      "planStep": {
+        "id": "validate",
+        "title": "Prevent invalid or stale delivery homes"
+      },
+      "started_at": "2026-11-03T01:00:28.721Z",
+      "finished_at": "2026-11-03T01:00:28.721Z",
+      "run_id": "3faadd5a-cb8f-5ad4-af80-ae882226b4fd",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward; not rerun in this batch."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Clear the explicit home when its source is unbound",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Carried forward unchanged.",
+      "planStep": {
+        "id": "validate",
+        "title": "Prevent invalid or stale delivery homes"
+      },
+      "started_at": "2026-11-03T01:00:28.721Z",
+      "finished_at": "2026-11-03T01:00:28.721Z",
+      "run_id": "3faadd5a-cb8f-5ad4-af80-ae882226b4fd",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward unchanged."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Wire source removal to profile provenance and revision in the same transaction",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Carried forward unchanged.",
+      "planStep": {
+        "id": "validate",
+        "title": "Prevent invalid or stale delivery homes"
+      },
+      "started_at": "2026-11-03T01:00:28.721Z",
+      "finished_at": "2026-11-03T01:00:28.721Z",
+      "run_id": "3faadd5a-cb8f-5ad4-af80-ae882226b4fd",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward unchanged."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Gateway integration test: unbind home and read remaining implied home",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Carried forward; not rerun in this batch.",
+      "planStep": {
+        "id": "validate",
+        "title": "Prevent invalid or stale delivery homes"
+      },
+      "started_at": "2026-11-03T01:00:28.721Z",
+      "finished_at": "2026-11-03T01:00:28.721Z",
+      "run_id": "3faadd5a-cb8f-5ad4-af80-ae882226b4fd",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward; not rerun in this batch."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Gateway integration test: unbinding prevents a stale explicit home",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Carried forward; not rerun in this batch.",
+      "planStep": {
+        "id": "validate",
+        "title": "Prevent invalid or stale delivery homes"
+      },
+      "started_at": "2026-11-03T01:00:28.721Z",
+      "finished_at": "2026-11-03T01:00:28.721Z",
+      "run_id": "3faadd5a-cb8f-5ad4-af80-ae882226b4fd",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward; not rerun in this batch."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Compute the sole bound GitHub repository without storing it",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Carried forward unchanged.",
+      "planStep": {
+        "id": "implied",
+        "title": "Choose the sole bound repository automatically without losing edits"
+      },
+      "started_at": "2026-11-03T01:00:28.721Z",
+      "finished_at": "2026-11-03T01:00:28.721Z",
+      "run_id": "3faadd5a-cb8f-5ad4-af80-ae882226b4fd",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward unchanged."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Gateway unit test: one bound source implies a home",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Carried forward; not rerun in this batch.",
+      "planStep": {
+        "id": "implied",
+        "title": "Choose the sole bound repository automatically without losing edits"
+      },
+      "started_at": "2026-11-03T01:00:28.721Z",
+      "finished_at": "2026-11-03T01:00:28.721Z",
+      "run_id": "3faadd5a-cb8f-5ad4-af80-ae882226b4fd",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward; not rerun in this batch."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Gateway integration test: concurrent profile edits cannot overwrite unrelated fields",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Carried forward; not rerun in this batch.",
+      "planStep": {
+        "id": "implied",
+        "title": "Choose the sole bound repository automatically without losing edits"
+      },
+      "started_at": "2026-11-03T01:00:28.721Z",
+      "finished_at": "2026-11-03T01:00:28.721Z",
+      "run_id": "3faadd5a-cb8f-5ad4-af80-ae882226b4fd",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward; not rerun in this batch."
+    },
+    {
+      "id": "AC-05-c1",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Show home in CLI JSON and pass it through updates",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Carried forward unchanged.",
+      "planStep": {
+        "id": "surfaces",
+        "title": "Make the delivery home available in familiar tools"
+      },
+      "started_at": "2026-11-03T01:00:28.721Z",
+      "finished_at": "2026-11-03T01:00:28.721Z",
+      "run_id": "3faadd5a-cb8f-5ad4-af80-ae882226b4fd",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward unchanged."
+    },
+    {
+      "id": "AC-05-t1",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "CLI test with recorded HTTP fixture: show and revisioned update",
+      "status": "done",
+      "covers": [
+        "AC-05-c1"
+      ],
+      "files": [],
+      "note": "Carried forward; not rerun in this batch.",
+      "planStep": {
+        "id": "surfaces",
+        "title": "Make the delivery home available in familiar tools"
+      },
+      "started_at": "2026-11-03T01:00:28.721Z",
+      "finished_at": "2026-11-03T01:00:28.721Z",
+      "run_id": "3faadd5a-cb8f-5ad4-af80-ae882226b4fd",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward; not rerun in this batch."
+    },
+    {
+      "id": "AC-06-c1",
+      "kind": "code",
+      "criterion": "AC-06",
+      "title": "Render the home and planning caveat on the profile page",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Carried forward unchanged.",
+      "planStep": {
+        "id": "surfaces",
+        "title": "Make the delivery home available in familiar tools"
+      },
+      "started_at": "2026-11-03T01:00:28.721Z",
+      "finished_at": "2026-11-03T01:00:28.721Z",
+      "run_id": "3faadd5a-cb8f-5ad4-af80-ae882226b4fd",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward unchanged."
+    },
+    {
+      "id": "AC-06-t1",
+      "kind": "test",
+      "criterion": "AC-06",
+      "title": "Frontend component test: two-source home row and caveat",
+      "status": "done",
+      "covers": [
+        "AC-06-c1"
+      ],
+      "files": [],
+      "note": "Carried forward; not rerun in this batch.",
+      "planStep": {
+        "id": "surfaces",
+        "title": "Make the delivery home available in familiar tools"
+      },
+      "started_at": "2026-11-03T01:00:28.721Z",
+      "finished_at": "2026-11-03T01:00:28.721Z",
+      "run_id": "3faadd5a-cb8f-5ad4-af80-ae882226b4fd",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward; not rerun in this batch."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Connect patch, source binding and unlink behavior end to end",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Carried forward unchanged.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Verify the complete journeys across API and user surfaces"
+      },
+      "started_at": "2026-11-03T01:00:28.721Z",
+      "finished_at": "2026-11-03T01:00:28.721Z",
+      "run_id": "3faadd5a-cb8f-5ad4-af80-ae882226b4fd",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward unchanged."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Gateway integration scenario: isolated two-source patch, denial and unlink",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Carried forward; not rerun in this batch.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Verify the complete journeys across API and user surfaces"
+      },
+      "started_at": "2026-11-03T01:00:28.721Z",
+      "finished_at": "2026-11-03T01:00:28.721Z",
+      "run_id": "3faadd5a-cb8f-5ad4-af80-ae882226b4fd",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward; not rerun in this batch."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Expose implied-home projection through the profile reader",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Carried forward unchanged.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Verify the complete journeys across API and user surfaces"
+      },
+      "started_at": "2026-11-03T01:00:28.721Z",
+      "finished_at": "2026-11-03T01:00:28.721Z",
+      "run_id": "3faadd5a-cb8f-5ad4-af80-ae882226b4fd",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward unchanged."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Gateway unit scenario: sole-source implied read",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Carried forward; not rerun in this batch.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Verify the complete journeys across API and user surfaces"
+      },
+      "started_at": "2026-11-03T01:00:28.721Z",
+      "finished_at": "2026-11-03T01:00:28.721Z",
+      "run_id": "3faadd5a-cb8f-5ad4-af80-ae882226b4fd",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward; not rerun in this batch."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Carry delivery-home JSON through CLI request and response",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Carried forward unchanged.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Verify the complete journeys across API and user surfaces"
+      },
+      "started_at": "2026-11-03T01:00:28.721Z",
+      "finished_at": "2026-11-03T01:00:28.721Z",
+      "run_id": "3faadd5a-cb8f-5ad4-af80-ae882226b4fd",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward unchanged."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "CLI HTTP-fixture scenario: show and update round trip",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "Carried forward; not rerun in this batch.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Verify the complete journeys across API and user surfaces"
+      },
+      "started_at": "2026-11-03T01:00:28.721Z",
+      "finished_at": "2026-11-03T01:00:28.721Z",
+      "run_id": "3faadd5a-cb8f-5ad4-af80-ae882226b4fd",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward; not rerun in this batch."
+    },
+    {
+      "id": "SCN-04-c1",
+      "kind": "code",
+      "criterion": "SCN-04",
+      "title": "Connect profile response type to delivery-home display",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Carried forward unchanged.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Verify the complete journeys across API and user surfaces"
+      },
+      "started_at": "2026-11-03T01:00:28.721Z",
+      "finished_at": "2026-11-03T01:00:28.721Z",
+      "run_id": "3faadd5a-cb8f-5ad4-af80-ae882226b4fd",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward unchanged."
+    },
+    {
+      "id": "SCN-04-t1",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Frontend component scenario: home and caveat rendered together",
+      "status": "done",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [],
+      "note": "Carried forward; not rerun in this batch.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Verify the complete journeys across API and user surfaces"
+      },
+      "started_at": "2026-11-03T01:00:28.721Z",
+      "finished_at": "2026-11-03T01:00:28.721Z",
+      "run_id": "3faadd5a-cb8f-5ad4-af80-ae882226b4fd",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward; not rerun in this batch."
+    },
+    {
+      "id": "SCN-01-c2",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Validate Product-wide home across linked Projects and clear it on Project unlink",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Carried forward unchanged.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Verify the complete journeys across API and user surfaces"
+      },
+      "started_at": "2026-11-03T01:00:28.721Z",
+      "finished_at": "2026-11-03T01:00:28.721Z",
+      "run_id": "3faadd5a-cb8f-5ad4-af80-ae882226b4fd",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward unchanged."
+    },
+    {
+      "id": "SCN-01-t2",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Gateway integration scenario: cross-project home patch and Project unlink",
+      "status": "done",
+      "covers": [
+        "SCN-01-c2"
+      ],
+      "files": [],
+      "note": "Carried forward; not rerun in this batch.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Verify the complete journeys across API and user surfaces"
+      },
+      "started_at": "2026-11-03T01:00:28.721Z",
+      "finished_at": "2026-11-03T01:00:28.721Z",
+      "run_id": "3faadd5a-cb8f-5ad4-af80-ae882226b4fd",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward; not rerun in this batch."
+    },
+    {
+      "id": "SCN-02-c2",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Count the Product’s active GitHub sources across its linked Projects for inference",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Carried forward unchanged.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Verify the complete journeys across API and user surfaces"
+      },
+      "started_at": "2026-11-03T01:00:28.721Z",
+      "finished_at": "2026-11-03T01:00:28.721Z",
+      "run_id": "3faadd5a-cb8f-5ad4-af80-ae882226b4fd",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward unchanged."
+    },
+    {
+      "id": "SCN-02-t2",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Gateway integration scenario: cross-project sole-source and two-source reads",
+      "status": "done",
+      "covers": [
+        "SCN-02-c2"
+      ],
+      "files": [],
+      "note": "Carried forward; not rerun in this batch.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Verify the complete journeys across API and user surfaces"
+      },
+      "started_at": "2026-11-03T01:00:28.721Z",
+      "finished_at": "2026-11-03T01:00:28.721Z",
+      "run_id": "3faadd5a-cb8f-5ad4-af80-ae882226b4fd",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward; not rerun in this batch."
+    },
+    {
+      "id": "R1-repair",
+      "kind": "code",
+      "criterion": "R1",
+      "title": "Protect explicit delivery homes on current, historical, and replay responses",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Carried forward unchanged.",
+      "planStep": {
+        "id": "review-access",
+        "title": "Enforce source visibility for explicit and implied homes"
+      },
+      "started_at": "2026-11-03T01:00:28.721Z",
+      "finished_at": "2026-11-03T01:00:28.721Z",
+      "run_id": "3faadd5a-cb8f-5ad4-af80-ae882226b4fd",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward unchanged."
+    },
+    {
+      "id": "R2-repair",
+      "kind": "code",
+      "criterion": "R2",
+      "title": "Resolve implied homes for authorized service readers",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Carried forward unchanged.",
+      "planStep": {
+        "id": "review-access",
+        "title": "Enforce source visibility for explicit and implied homes"
+      },
+      "started_at": "2026-11-03T01:00:28.721Z",
+      "finished_at": "2026-11-03T01:00:28.721Z",
+      "run_id": "3faadd5a-cb8f-5ad4-af80-ae882226b4fd",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward unchanged."
+    },
+    {
+      "id": "R3-repair",
+      "kind": "code",
+      "criterion": "R3",
+      "title": "Preserve an explicit home until its last supplying binding is removed",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Carried forward unchanged.",
+      "planStep": {
+        "id": "review-preserve",
+        "title": "Preserve homes supplied by duplicate bindings"
+      },
+      "started_at": "2026-11-03T01:00:28.721Z",
+      "finished_at": "2026-11-03T01:00:28.721Z",
+      "run_id": "3faadd5a-cb8f-5ad4-af80-ae882226b4fd",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward unchanged."
+    },
+    {
+      "id": "R4-repair",
+      "kind": "code",
+      "criterion": "R4",
+      "title": "Integrate the assigned frontend base while retaining delivery-home display",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Carried forward unchanged.",
+      "planStep": {
+        "id": "review-integrate",
+        "title": "Integrate the assigned frontend base and verify affected behavior"
+      },
+      "started_at": "2026-11-03T01:00:28.721Z",
+      "finished_at": "2026-11-03T01:00:28.721Z",
+      "run_id": "3faadd5a-cb8f-5ad4-af80-ae882226b4fd",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward unchanged."
+    },
+    {
+      "id": "R5-repair",
+      "kind": "test",
+      "criterion": "Required CI: Test shard 2",
+      "title": "Repair migration-head and rollback-path test expectations",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Carried forward; not rerun in this batch.",
+      "planStep": {
+        "id": "review-migration-ci",
+        "title": "Validate migration history with the new delivery-home revision"
+      },
+      "started_at": "2026-11-03T01:00:28.721Z",
+      "finished_at": "2026-11-03T01:00:28.721Z",
+      "run_id": "3faadd5a-cb8f-5ad4-af80-ae882226b4fd",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward; not rerun in this batch."
+    },
+    {
+      "id": "R6-repair",
+      "kind": "code",
+      "criterion": "Required CI: Test shard 4",
+      "title": "Keep stored-run authorization independent of delivery-home display lookup",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Carried forward unchanged. Affected authorization regressions passed again in this batch.",
+      "planStep": {
+        "id": "review-provider-ci",
+        "title": "Preserve existing reads when delivery-home lookup is unavailable"
+      },
+      "started_at": "2026-11-03T01:00:28.721Z",
+      "finished_at": "2026-11-03T01:00:28.721Z",
+      "run_id": "3faadd5a-cb8f-5ad4-af80-ae882226b4fd",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward unchanged. Affected authorization regressions passed again in this batch."
+    },
+    {
+      "id": "R7-repair",
+      "kind": "code",
+      "criterion": "Required CI: Test shard 14",
+      "title": "Keep profile reads available when GitHub signing credentials are invalid",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Carried forward unchanged.",
+      "planStep": {
+        "id": "review-provider-ci",
+        "title": "Preserve existing reads when delivery-home lookup is unavailable"
+      },
+      "started_at": "2026-11-03T01:00:28.721Z",
+      "finished_at": "2026-11-03T01:00:28.721Z",
+      "run_id": "3faadd5a-cb8f-5ad4-af80-ae882226b4fd",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward unchanged."
+    },
+    {
+      "id": "R6-t1",
+      "kind": "test",
+      "criterion": "Required CI: Test shards 4 and 14",
+      "title": "Verify provider-free observation reads and delivery-home failure handling",
+      "status": "done",
+      "covers": [
+        "R6-repair",
+        "R7-repair"
+      ],
+      "files": [],
+      "note": "Carried forward. This batch reran affected observation authorization tests, not the entire prior 250-test selection.",
+      "planStep": {
+        "id": "review-provider-ci",
+        "title": "Preserve existing reads when delivery-home lookup is unavailable"
+      },
+      "started_at": "2026-11-03T01:00:28.721Z",
+      "finished_at": "2026-11-03T01:00:28.721Z",
+      "run_id": "3faadd5a-cb8f-5ad4-af80-ae882226b4fd",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward. This batch reran affected observation authorization tests, not the entire prior 250-test selection."
+    },
+    {
+      "id": "R8-repair",
+      "kind": "test",
+      "criterion": "Required CI: L5 contract and module tests",
+      "title": "Repair offline FinOps recovery authorization fixtures",
+      "status": "done",
+      "covers": [
+        "R6-repair"
+      ],
+      "files": [
+        "modules/L5-services/tests/finops/test_fo03.py"
+      ],
+      "note": "Mechanical fixture repair. Reproduced the delegation-revoked case and both cancellation failures, then updated only their Product-authorization substitutes. From /work/repo, modules/gateway/.venv/bin/python -m pytest modules/L5-services/tests/finops/test_fo03.py -q --tb=short passed all 17 tests. With the same venv on PATH, test_fo07_portability.py::test_scoped_route_uses_same_installed_wheel_for_",
+      "planStep": {
+        "id": "review-finops-ci",
+        "title": "Keep offline recovery tests aligned with scoped run authorization"
+      },
+      "started_at": "2026-11-03T01:00:28.721Z",
+      "finished_at": "2026-11-03T01:00:28.721Z",
+      "run_id": "3faadd5a-cb8f-5ad4-af80-ae882226b4fd",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical fixture repair. Reproduced the delegation-revoked case and both cancellation failures, then updated only their Product-authorization substitutes. From /work/repo, modules/gateway/.venv/bin/python -m pytest modules/L5-services/tests/finops/test_fo03.py -q --tb=short passed all 17 tests. With the same venv on PATH, test_fo07_portability.py::test_scoped_route_uses_same_installed_wheel_for_"
+    }
+  ]
+}

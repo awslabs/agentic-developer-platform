@@ -80,3 +80,25 @@ analysis coverage. An upload, accepted native job or green local test does not
 prove every file was analyzed. Retain provider results and coverage evidence
 from the authorized qualification run. Native validation and remediation remain
 disabled for code review.
+
+## Collecting an assessment after its deadline
+
+An expired ADP run does not prove that AWS stopped the assessment. Reconcile an
+existing Security run to open a 15-minute observation window for its saved native
+job. This preserves the original repository snapshot, configuration, provider
+attempt and execution deadline. An active worker lease prevents takeover;
+undelivered observation work is fenced before recovery is queued.
+
+Recovery requires current owner consent, parent delegation, source access,
+configuration and binding generation. Its broker session permits only job,
+task and finding reads in the admitted agent space. It cannot start or stop a
+job, upload source, update a model or pass a role. Expired source bytes are not
+reread: findings are checked against the sealed manifest. AWS checkout paths
+are mapped to repository-relative paths only for the known checkout prefix and
+files present in that manifest; the original native locations remain in the
+retained provider result.
+
+ADP refreshes progress while recovery is pending. Verified completion and result
+collection move the existing run to succeeded. If the window closes or access is
+unavailable, the run retains an actionable recovery message. Reconciliation
+never submits a replacement assessment.

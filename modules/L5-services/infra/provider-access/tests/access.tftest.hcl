@@ -117,9 +117,11 @@ run "selected_devops_space_only" {
     }
   }
   assert {
-    condition = length(jsondecode(aws_iam_role_policy.native_services[0].policy).Statement) == 1 && jsondecode(aws_iam_role_policy.native_services[0].policy).Statement[0].Resource == [
+    condition = length(jsondecode(aws_iam_role_policy.native_services[0].policy).Statement) == 2 && jsondecode(aws_iam_role_policy.native_services[0].policy).Statement[0].Resource == [
       "arn:aws:aidevops:us-east-1:000000000000:agentspace/example"
-    ]
+      ] && jsondecode(aws_iam_role_policy.native_services[0].policy).Statement[1].Resource == [
+      "arn:aws:aidevops:us-east-1:000000000000:agentspace/example/association/*"
+    ] && jsondecode(aws_iam_role_policy.native_services[0].policy).Statement[1].Action == ["aidevops:GetAssociation"]
     error_message = "DevOps adoption must grant only the selected native space."
   }
   assert {

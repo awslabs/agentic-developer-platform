@@ -5,7 +5,9 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 from pathlib import Path
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
@@ -28,17 +30,45 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def _response(opener, request):
-    with opener.open(request, timeout=15) as response:
-        if response.status != 200:
-            raise ValueError("Product job authorization refused")
-        payload = response.read(65537)
-        if len(payload) > 65536:
-            raise ValueError("Product job authorization response is too large")
-        return json.loads(
-            payload,
-            parse_constant=lambda _: (_ for _ in ()).throw(ValueError("Invalid JSON")),
-        )
+ATTEMPTS = 3
+BACKOFF = 2.0
+TRANSIENT_STATUSES = frozenset({429, 500, 502, 503, 504})
+
+
+def _response(opener, request, *, attempts=ATTEMPTS, sleep=time.sleep):
+    """Read one bounded response, repeating only a transient transport failure.
+
+    The release job is authorized once per brokered dispatch and a rerun is not
+    authorized again, so a read timeout or a transient gateway status must not
+    end the deployment: the identical request is repeated a bounded number of
+    times with a short backoff. Every decision the gateway actually returns is
+    final and is raised on the first response, so a refusal - any other status,
+    including 401 and 403 - still fails the job and nothing is relaxed.
+    """
+    for attempt in range(1, attempts + 1):
+        try:
+            with opener.open(request, timeout=15) as response:
+                if response.status != 200:
+                    raise ValueError("Product job authorization refused")
+                payload = response.read(65537)
+                if len(payload) > 65536:
+                    raise ValueError(
+                        "Product job authorization response is too large"
+                    )
+                return json.loads(
+                    payload,
+                    parse_constant=lambda _: (_ for _ in ()).throw(
+                        ValueError("Invalid JSON")
+                    ),
+                )
+        except HTTPError as error:
+            if error.code not in TRANSIENT_STATUSES or attempt == attempts:
+                raise
+        except (TimeoutError, URLError):
+            if attempt == attempts:
+                raise
+        sleep(BACKOFF * attempt)
+    raise ValueError("Product job authorization did not complete")
 
 
 def authorize_engine(environment, destination, *, opener=None):

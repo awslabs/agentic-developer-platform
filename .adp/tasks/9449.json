@@ -1,0 +1,1022 @@
+{
+  "version": 2,
+  "issue": 9449,
+  "updated_at": "2026-11-05T14:13:53.842Z",
+  "node_address": "devlake-poc-8887/epic-8887/w02-pilot/provider-expansion",
+  "flow_id": "77273271-7f72-4388-a118-366d2c154cc5",
+  "scope_hash": "6957f308c1e8080bea3f7e920f80df280cc4dfeffef9313b4cc55ab6a000936f",
+  "plan": [
+    {
+      "id": "profile",
+      "title": "Make seven optional providers usable in Profile without Insights",
+      "status": "in_progress",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "AC-01-t3",
+        "AC-01-t4",
+        "AC-01-t5",
+        "AC-01-c3",
+        "AC-01-c4",
+        "AC-01-t6",
+        "AC-01-t7",
+        "R2",
+        "R4"
+      ],
+      "completed": 14,
+      "total": 14
+    },
+    {
+      "id": "authority",
+      "title": "Reject stale or unauthorized requests without losing native integrations",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c2",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "collection",
+      "title": "Produce normalized, cell-isolated observations with honest lineage",
+      "status": "in_progress",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c2",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "AC-03-t4",
+        "R1"
+      ],
+      "completed": 8,
+      "total": 8
+    },
+    {
+      "id": "lifecycle",
+      "title": "Make source qualification and cleanup reproducible without adopting unrelated resources",
+      "status": "done",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "campaign",
+      "title": "Require fresh provider proof before the expanded pilot can close",
+      "status": "in_progress",
+      "taskIds": [
+        "AC-05-c1",
+        "AC-05-c-wire",
+        "AC-05-t1",
+        "AC-05-t2",
+        "AC-05-t3",
+        "R3"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "base-compatibility",
+      "title": "Keep the provider integration compatible with the current base",
+      "status": "done",
+      "taskIds": [
+        "BASE-REPAIR",
+        "BASE-REPAIR-TEST"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Serve typed, bounded discovery for all seven providers through the Go connector",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; unchanged by this base repair.",
+      "planStep": {
+        "id": "profile",
+        "title": "Make seven optional providers usable in Profile without Insights"
+      },
+      "commits": [
+        "b075afc"
+      ],
+      "started_at": "2026-11-04T09:47:49.456Z",
+      "finished_at": "2026-11-04T09:52:58.917Z",
+      "run_id": "orch:c4ddc61a-97f5-50c1-b294-c9b7b76243c5",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; unchanged by this base repair."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Register provider capabilities, setup, selection and saved references in Gateway, UI and CLI",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained.",
+      "planStep": {
+        "id": "profile",
+        "title": "Make seven optional providers usable in Profile without Insights"
+      },
+      "commits": [
+        "aafe545",
+        "fb219b7"
+      ],
+      "started_at": "2026-11-04T09:52:58.917Z",
+      "finished_at": "2026-11-04T10:09:47.476Z",
+      "run_id": "orch:c4ddc61a-97f5-50c1-b294-c9b7b76243c5",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect Gateway requests and saved Profile scopes to served Go discovery",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; unchanged by this base repair.",
+      "planStep": {
+        "id": "profile",
+        "title": "Make seven optional providers usable in Profile without Insights"
+      },
+      "commits": [
+        "ec31bcb"
+      ],
+      "started_at": "2026-11-04T10:09:47.476Z",
+      "finished_at": "2026-11-04T10:30:23.034Z",
+      "run_id": "orch:c4ddc61a-97f5-50c1-b294-c9b7b76243c5",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; unchanged by this base repair."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run served-process, UI and CLI fixture tests for seven typed, bounded providers and stopped-Go failure",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Prior completion retained; served-process and CLI suites were not rerun for this UI-only conflict resolution.",
+      "planStep": {
+        "id": "profile",
+        "title": "Make seven optional providers usable in Profile without Insights"
+      },
+      "commits": [
+        "fafa1b4"
+      ],
+      "started_at": "2026-11-04T10:30:23.034Z",
+      "finished_at": "2026-11-04T10:43:05.137Z",
+      "run_id": "orch:c4ddc61a-97f5-50c1-b294-c9b7b76243c5",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; served-process and CLI suites were not rerun for this UI-only conflict resolution."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Reject native fallback and name-only provider identity in served-process fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Prior completion retained; unchanged paths were not re-inspected.",
+      "planStep": {
+        "id": "profile",
+        "title": "Make seven optional providers usable in Profile without Insights"
+      },
+      "commits": [
+        "8dc71ba"
+      ],
+      "started_at": "2026-11-04T10:43:05.137Z",
+      "finished_at": "2026-11-04T10:47:55.693Z",
+      "run_id": "orch:c4ddc61a-97f5-50c1-b294-c9b7b76243c5",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; unchanged paths were not re-inspected."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Enforce current tenant, connection, operation and delegation authority before provider access",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained.",
+      "planStep": {
+        "id": "authority",
+        "title": "Reject stale or unauthorized requests without losing native integrations"
+      },
+      "commits": [
+        "0374255"
+      ],
+      "started_at": "2026-11-04T10:47:55.693Z",
+      "finished_at": "2026-11-04T10:59:03.863Z",
+      "run_id": "orch:c4ddc61a-97f5-50c1-b294-c9b7b76243c5",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained."
+    },
+    {
+      "id": "AC-02-c2",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Bind continuation and admission to scope, connection revision and generation",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained.",
+      "planStep": {
+        "id": "authority",
+        "title": "Reject stale or unauthorized requests without losing native integrations"
+      },
+      "commits": [
+        "ad4d776"
+      ],
+      "started_at": "2026-11-04T10:59:03.863Z",
+      "finished_at": "2026-11-04T11:13:37.859Z",
+      "run_id": "orch:c4ddc61a-97f5-50c1-b294-c9b7b76243c5",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run Gateway/Go authority and cursor fixture tests across tenants, revisions, flags and restarts",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c2"
+      ],
+      "files": [],
+      "note": "Prior evidence retained; not rerun for this UI-only conflict resolution.",
+      "planStep": {
+        "id": "authority",
+        "title": "Reject stale or unauthorized requests without losing native integrations"
+      },
+      "started_at": "2026-11-04T11:13:37.859Z",
+      "finished_at": "2026-11-04T11:13:37.859Z",
+      "run_id": "orch:c4ddc61a-97f5-50c1-b294-c9b7b76243c5",
+      "attempt": 1,
+      "checkpoint_note": "Prior evidence retained; not rerun for this UI-only conflict resolution."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Prove foreign and revoked contexts issue no denied provider calls or leaked pages",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c2"
+      ],
+      "files": [],
+      "note": "Prior evidence retained.",
+      "planStep": {
+        "id": "authority",
+        "title": "Reject stale or unauthorized requests without losing native integrations"
+      },
+      "commits": [
+        "d043f48"
+      ],
+      "started_at": "2026-11-04T11:13:37.859Z",
+      "finished_at": "2026-11-04T11:22:20.517Z",
+      "run_id": "orch:c4ddc61a-97f5-50c1-b294-c9b7b76243c5",
+      "attempt": 1,
+      "checkpoint_note": "Prior evidence retained."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Collect seven providers through real DevLake tool and domain tasks",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained.",
+      "planStep": {
+        "id": "collection",
+        "title": "Produce normalized, cell-isolated observations with honest lineage"
+      },
+      "commits": [
+        "c8ac122"
+      ],
+      "started_at": "2026-11-04T11:22:20.517Z",
+      "finished_at": "2026-11-04T11:38:49.975Z",
+      "run_id": "orch:c4ddc61a-97f5-50c1-b294-c9b7b76243c5",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained."
+    },
+    {
+      "id": "AC-03-c2",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Preserve native values, six-field provenance and unknown joins in cell storage and export",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained.",
+      "planStep": {
+        "id": "collection",
+        "title": "Produce normalized, cell-isolated observations with honest lineage"
+      },
+      "commits": [
+        "1ead431"
+      ],
+      "started_at": "2026-11-04T11:38:49.975Z",
+      "finished_at": "2026-11-04T11:51:49.617Z",
+      "run_id": "orch:c4ddc61a-97f5-50c1-b294-c9b7b76243c5",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Wire worker admission to existing grants and renewable IAM cell access",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained, including R1’s page-limit correction.",
+      "planStep": {
+        "id": "collection",
+        "title": "Produce normalized, cell-isolated observations with honest lineage"
+      },
+      "commits": [
+        "13f1987",
+        "095d74f",
+        "ec5b703",
+        "88ab3ff",
+        "41df8cb",
+        "052a9dc",
+        "86f293e",
+        "a72114c",
+        "e90ff4b",
+        "e576469",
+        "0b033fc",
+        "b0d4152",
+        "d9d5cac",
+        "e7979dc",
+        "1875d2b",
+        "03869e2",
+        "5bfcd4e",
+        "b4a7429",
+        "9c8baf8",
+        "6e9c9c2",
+        "06d017a",
+        "eb435a3",
+        "1dc8afc",
+        "f5d6dfe",
+        "30bbf19",
+        "90caa18",
+        "af636c5",
+        "1da0c9a",
+        "4bce552",
+        "e65ac56",
+        "08387b9",
+        "ac3675f",
+        "c70c1be",
+        "b077aa9"
+      ],
+      "started_at": "2026-11-04T11:51:49.617Z",
+      "finished_at": "2026-11-04T15:01:27.772Z",
+      "run_id": "orch:c4ddc61a-97f5-50c1-b294-c9b7b76243c5",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained, including R1’s page-limit correction."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run converter and worker fixture tests against independent native records and cross-tool queries",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c2",
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Prior evidence retained; worker and PostgreSQL suites were not rerun for this base repair.",
+      "planStep": {
+        "id": "collection",
+        "title": "Produce normalized, cell-isolated observations with honest lineage"
+      },
+      "commits": [
+        "68c534a",
+        "f7a7363",
+        "af6fb9e",
+        "babf33c",
+        "03f2c8a"
+      ],
+      "started_at": "2026-11-04T15:01:27.772Z",
+      "finished_at": "2026-11-04T15:01:27.772Z",
+      "run_id": "orch:c4ddc61a-97f5-50c1-b294-c9b7b76243c5",
+      "attempt": 1,
+      "checkpoint_note": "Prior evidence retained; worker and PostgreSQL suites were not rerun for this base repair."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Deny cross-cell exports and invented commit/deployment or acceptance joins",
+      "status": "done",
+      "covers": [
+        "AC-03-c2",
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Prior evidence retained; no new PostgreSQL qualification claimed.",
+      "planStep": {
+        "id": "collection",
+        "title": "Produce normalized, cell-isolated observations with honest lineage"
+      },
+      "commits": [
+        "77514d8"
+      ],
+      "started_at": "2026-11-04T15:01:27.772Z",
+      "finished_at": "2026-11-04T15:01:27.772Z",
+      "run_id": "orch:c4ddc61a-97f5-50c1-b294-c9b7b76243c5",
+      "attempt": 1,
+      "checkpoint_note": "Prior evidence retained; no new PostgreSQL qualification claimed."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Extend existing campaign ownership, setup, readback and cleanup procedures for tool sources",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained.",
+      "planStep": {
+        "id": "lifecycle",
+        "title": "Make source qualification and cleanup reproducible without adopting unrelated resources"
+      },
+      "commits": [
+        "144883a"
+      ],
+      "started_at": "2026-11-04T15:01:27.772Z",
+      "finished_at": "2026-11-04T15:16:03.871Z",
+      "run_id": "orch:c4ddc61a-97f5-50c1-b294-c9b7b76243c5",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run existing campaign lifecycle fixture tests for empty and partial owned runs",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Prior offline evidence retained.",
+      "planStep": {
+        "id": "lifecycle",
+        "title": "Make source qualification and cleanup reproducible without adopting unrelated resources"
+      },
+      "commits": [
+        "b0a0827"
+      ],
+      "started_at": "2026-11-04T15:16:03.871Z",
+      "finished_at": "2026-11-04T15:16:03.871Z",
+      "run_id": "orch:c4ddc61a-97f5-50c1-b294-c9b7b76243c5",
+      "attempt": 1,
+      "checkpoint_note": "Prior offline evidence retained."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Prove partial creation cleanup retains unrelated resources and reports unavailable sources",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s14_tool_sources.py"
+      ],
+      "note": "Prior offline evidence retained. Live SCN-06 qualification and cleanup remain coordinator/operator-owned.",
+      "planStep": {
+        "id": "lifecycle",
+        "title": "Make source qualification and cleanup reproducible without adopting unrelated resources"
+      },
+      "commits": [
+        "dda5ea7",
+        "fb63f69",
+        "2aecdf8",
+        "c03f63a",
+        "1e7aac4",
+        "867ced9",
+        "2bf760e",
+        "4ca3d67"
+      ],
+      "started_at": "2026-11-04T16:44:20.644Z",
+      "finished_at": "2026-11-04T17:38:30.217Z",
+      "run_id": "orch:96b7049f-3893-56b4-b997-0d12d5384e16",
+      "attempt": 1,
+      "checkpoint_note": "Prior offline evidence retained. Live SCN-06 qualification and cleanup remain coordinator/operator-owned."
+    },
+    {
+      "id": "AC-05-c1",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Require current seven-provider evidence in pilot and closure consumers",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained, including R3’s distinct revision checks.",
+      "planStep": {
+        "id": "campaign",
+        "title": "Require fresh provider proof before the expanded pilot can close"
+      },
+      "commits": [
+        "fb08695"
+      ],
+      "started_at": "2026-11-04T15:16:03.871Z",
+      "finished_at": "2026-11-04T15:27:59.368Z",
+      "run_id": "orch:c4ddc61a-97f5-50c1-b294-c9b7b76243c5",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained, including R3’s distinct revision checks."
+    },
+    {
+      "id": "AC-05-c-wire",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Connect expansion manifest, mappings, producers and finalizer handoff to one campaign",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained.",
+      "planStep": {
+        "id": "campaign",
+        "title": "Require fresh provider proof before the expanded pilot can close"
+      },
+      "commits": [
+        "235fcdd"
+      ],
+      "started_at": "2026-11-04T15:52:11.073Z",
+      "finished_at": "2026-11-04T16:14:47.551Z",
+      "run_id": "orch:96b7049f-3893-56b4-b997-0d12d5384e16",
+      "attempt": 2,
+      "checkpoint_note": "Prior completion retained."
+    },
+    {
+      "id": "AC-05-t1",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Run pilot/closure producer-consumer fixture tests for complete provider evidence",
+      "status": "done",
+      "covers": [
+        "AC-05-c1",
+        "AC-05-c-wire"
+      ],
+      "files": [
+        ".github/scripts/tests/test_ci_evidence_s3.py"
+      ],
+      "note": "Prior campaign and producer-consumer evidence retained; not rerun for this UI-only conflict resolution.",
+      "planStep": {
+        "id": "campaign",
+        "title": "Require fresh provider proof before the expanded pilot can close"
+      },
+      "commits": [
+        "f5f4236",
+        "b3bcbb1"
+      ],
+      "started_at": "2026-11-04T16:14:47.551Z",
+      "finished_at": "2026-11-04T16:14:47.551Z",
+      "run_id": "orch:96b7049f-3893-56b4-b997-0d12d5384e16",
+      "attempt": 1,
+      "checkpoint_note": "Prior campaign and producer-consumer evidence retained; not rerun for this UI-only conflict resolution."
+    },
+    {
+      "id": "AC-05-t2",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Reject missing and stale provider proof despite previously passing results",
+      "status": "done",
+      "covers": [
+        "AC-05-c1",
+        "AC-05-c-wire"
+      ],
+      "files": [],
+      "note": "Prior stale-binding and stale-Profile regression evidence retained.",
+      "planStep": {
+        "id": "campaign",
+        "title": "Require fresh provider proof before the expanded pilot can close"
+      },
+      "started_at": "2026-11-04T16:14:47.551Z",
+      "finished_at": "2026-11-04T16:14:47.551Z",
+      "run_id": "orch:96b7049f-3893-56b4-b997-0d12d5384e16",
+      "attempt": 1,
+      "checkpoint_note": "Prior stale-binding and stale-Profile regression evidence retained."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run pinned Go broker fixtures for expanded provider reads and late revocation",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Prior pinned Go evidence retained; not rerun for this base repair.",
+      "planStep": {
+        "id": "profile",
+        "title": "Make seven optional providers usable in Profile without Insights"
+      },
+      "started_at": "2026-11-04T09:52:58.917Z",
+      "finished_at": "2026-11-04T09:52:58.917Z",
+      "run_id": "orch:c4ddc61a-97f5-50c1-b294-c9b7b76243c5",
+      "attempt": 1,
+      "checkpoint_note": "Prior pinned Go evidence retained; not rerun for this base repair."
+    },
+    {
+      "id": "AC-01-t4",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run Gateway, UI and installed-CLI fixture tests for registration, setup and typed reference mapping",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [],
+      "note": "Prior completion retained; only affected UI suites were rerun.",
+      "planStep": {
+        "id": "profile",
+        "title": "Make seven optional providers usable in Profile without Insights"
+      },
+      "started_at": "2026-11-04T10:09:47.476Z",
+      "finished_at": "2026-11-04T10:09:47.476Z",
+      "run_id": "orch:c4ddc61a-97f5-50c1-b294-c9b7b76243c5",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; only affected UI suites were rerun."
+    },
+    {
+      "id": "AC-01-t5",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run authority-constrained callback, root-scope and real SonarQube Profile process fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Prior completion retained; not rerun for this UI-only conflict resolution.",
+      "planStep": {
+        "id": "profile",
+        "title": "Make seven optional providers usable in Profile without Insights"
+      },
+      "started_at": "2026-11-04T10:30:23.034Z",
+      "finished_at": "2026-11-04T10:30:23.034Z",
+      "run_id": "orch:c4ddc61a-97f5-50c1-b294-c9b7b76243c5",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; not rerun for this UI-only conflict resolution."
+    },
+    {
+      "id": "AC-01-c3",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Enable native-scope selection, verification and served Profile discovery from the UI",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained. Base layout changes and provider capability recognition are reconciled.",
+      "planStep": {
+        "id": "profile",
+        "title": "Make seven optional providers usable in Profile without Insights"
+      },
+      "commits": [
+        "eaae258"
+      ],
+      "started_at": "2026-11-04T16:14:47.551Z",
+      "finished_at": "2026-11-04T16:22:38.390Z",
+      "run_id": "orch:96b7049f-3893-56b4-b997-0d12d5384e16",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. Base layout changes and provider capability recognition are reconciled."
+    },
+    {
+      "id": "AC-01-c4",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Enable binding verification and served Profile discovery from the installed CLI",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp-product.py",
+        "modules/gateway/cli/command-manifest.json",
+        "modules/gateway/cli/adp",
+        "modules/gateway/cli/README.md"
+      ],
+      "note": "Prior completion retained; unchanged by this base repair.",
+      "planStep": {
+        "id": "profile",
+        "title": "Make seven optional providers usable in Profile without Insights"
+      },
+      "commits": [
+        "9958340"
+      ],
+      "started_at": "2026-11-04T16:22:38.390Z",
+      "finished_at": "2026-11-04T16:44:20.644Z",
+      "run_id": "orch:96b7049f-3893-56b4-b997-0d12d5384e16",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; unchanged by this base repair."
+    },
+    {
+      "id": "AC-01-t6",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run UI setup-to-Profile discovery fixture journeys for selected native scopes",
+      "status": "done",
+      "covers": [
+        "AC-01-c3"
+      ],
+      "files": [],
+      "note": "Base-merge validation passed 71 focused setup/source/onboarding tests, the full 773-test product UI suite, and TypeScript.",
+      "planStep": {
+        "id": "profile",
+        "title": "Make seven optional providers usable in Profile without Insights"
+      },
+      "started_at": "2026-11-04T16:22:38.390Z",
+      "finished_at": "2026-11-04T16:22:38.390Z",
+      "run_id": "orch:96b7049f-3893-56b4-b997-0d12d5384e16",
+      "attempt": 1,
+      "checkpoint_note": "Base-merge validation passed 71 focused setup/source/onboarding tests, the full 773-test product UI suite, and TypeScript."
+    },
+    {
+      "id": "AC-01-t7",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run installed-CLI verify, discover and apply fixture journeys",
+      "status": "done",
+      "covers": [
+        "AC-01-c4"
+      ],
+      "files": [
+        "modules/gateway/tests/cli/test_adp_product_profile_providers.py",
+        "modules/gateway/tests/cli/test_command_manifest.py"
+      ],
+      "note": "Prior completion retained; not rerun for this base repair.",
+      "planStep": {
+        "id": "profile",
+        "title": "Make seven optional providers usable in Profile without Insights"
+      },
+      "commits": [
+        "f276eee"
+      ],
+      "started_at": "2026-11-04T16:44:20.644Z",
+      "finished_at": "2026-11-04T16:44:20.644Z",
+      "run_id": "orch:96b7049f-3893-56b4-b997-0d12d5384e16",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; not rerun for this base repair."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run focused personal GitLab identity and credential-eligibility Gateway fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Prior evidence retained.",
+      "planStep": {
+        "id": "authority",
+        "title": "Reject stale or unauthorized requests without losing native integrations"
+      },
+      "started_at": "2026-11-04T10:59:03.863Z",
+      "finished_at": "2026-11-04T10:59:03.863Z",
+      "run_id": "orch:c4ddc61a-97f5-50c1-b294-c9b7b76243c5",
+      "attempt": 1,
+      "checkpoint_note": "Prior evidence retained."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run pinned native-task scope-preflight and invocation fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Prior evidence retained.",
+      "planStep": {
+        "id": "collection",
+        "title": "Produce normalized, cell-isolated observations with honest lineage"
+      },
+      "started_at": "2026-11-04T11:38:49.975Z",
+      "finished_at": "2026-11-04T11:38:49.975Z",
+      "run_id": "orch:c4ddc61a-97f5-50c1-b294-c9b7b76243c5",
+      "attempt": 1,
+      "checkpoint_note": "Prior evidence retained."
+    },
+    {
+      "id": "AC-03-t4",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run sealed native-row and authorized-export Go fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Prior evidence retained.",
+      "planStep": {
+        "id": "collection",
+        "title": "Produce normalized, cell-isolated observations with honest lineage"
+      },
+      "started_at": "2026-11-04T11:51:49.617Z",
+      "finished_at": "2026-11-04T11:51:49.617Z",
+      "run_id": "orch:c4ddc61a-97f5-50c1-b294-c9b7b76243c5",
+      "attempt": 1,
+      "checkpoint_note": "Prior evidence retained."
+    },
+    {
+      "id": "AC-05-t3",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Run pilot, delivery and protected-closure consumer fixtures for current seven-provider proof",
+      "status": "done",
+      "covers": [
+        "AC-05-c1"
+      ],
+      "files": [],
+      "note": "Prior 179-test campaign result retained; not rerun for this base repair.",
+      "planStep": {
+        "id": "campaign",
+        "title": "Require fresh provider proof before the expanded pilot can close"
+      },
+      "commits": [
+        "ef12c50"
+      ],
+      "started_at": "2026-11-04T15:27:59.368Z",
+      "finished_at": "2026-11-04T15:27:59.368Z",
+      "run_id": "orch:c4ddc61a-97f5-50c1-b294-c9b7b76243c5",
+      "attempt": 1,
+      "checkpoint_note": "Prior 179-test campaign result retained; not rerun for this base repair."
+    },
+    {
+      "id": "R1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Align GitLab pipeline page limits with Gateway admission",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/internal/connector_source_broker.py",
+        "modules/gateway/tests/products/test_collection_broker.py"
+      ],
+      "note": "Verified repair at 46642bc retained unchanged. No new backend validation claimed in this base-only repair.",
+      "planStep": {
+        "id": "collection",
+        "title": "Produce normalized, cell-isolated observations with honest lineage"
+      },
+      "started_at": "2026-11-05T13:59:21.008Z",
+      "finished_at": "2026-11-05T13:59:21.008Z",
+      "run_id": "3c265185-dcef-51c7-bf62-44df3c356508",
+      "attempt": 1,
+      "checkpoint_note": "Verified repair at 46642bc retained unchanged. No new backend validation claimed in this base-only repair."
+    },
+    {
+      "id": "R2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Retain GitLab subgroup navigation without enriching non-leaf scopes",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/product_onboarding/discovery.py",
+        "modules/gateway/tests/products/test_expanded_provider_gateway.py",
+        "modules/gateway/tests/products/test_jenkins_profile.py"
+      ],
+      "note": "Verified repair at 46642bc retained unchanged; prior actual-Go evidence remains applicable to the unchanged discovery code.",
+      "planStep": {
+        "id": "profile",
+        "title": "Make seven optional providers usable in Profile without Insights"
+      },
+      "started_at": "2026-11-05T13:59:21.008Z",
+      "finished_at": "2026-11-05T13:59:21.008Z",
+      "run_id": "3c265185-dcef-51c7-bf62-44df3c356508",
+      "attempt": 1,
+      "checkpoint_note": "Verified repair at 46642bc retained unchanged; prior actual-Go evidence remains applicable to the unchanged discovery code."
+    },
+    {
+      "id": "R3",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Validate binding and Profile revisions against their distinct current observations",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/provider_profile_source.py",
+        "modules/insights/tests/devlake_poc/test_s07.py",
+        "modules/gateway/tests/products/test_expanded_provider_gateway.py"
+      ],
+      "note": "Verified repair at 46642bc retained unchanged; campaign code was not modified by this base repair.",
+      "planStep": {
+        "id": "campaign",
+        "title": "Require fresh provider proof before the expanded pilot can close"
+      },
+      "started_at": "2026-11-05T13:59:21.008Z",
+      "finished_at": "2026-11-05T13:59:21.008Z",
+      "run_id": "3c265185-dcef-51c7-bf62-44df3c356508",
+      "attempt": 1,
+      "checkpoint_note": "Verified repair at 46642bc retained unchanged; campaign code was not modified by this base repair."
+    },
+    {
+      "id": "R4",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Register Linear personal API keys and OAuth tokens with their matching credential types",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/pages/products/ProductConnectionSetup.tsx",
+        "modules/gateway/frontend/src/services/credentials.ts",
+        "modules/gateway/frontend/src/__tests__/pages/products/ProductConnectionSetup.test.tsx",
+        "modules/gateway/tests/products/test_expanded_provider_gateway.py"
+      ],
+      "note": "Repair at 46642bc retained unchanged. Linear setup UI regressions passed again in the merged workspace.",
+      "planStep": {
+        "id": "profile",
+        "title": "Make seven optional providers usable in Profile without Insights"
+      },
+      "started_at": "2026-11-05T13:59:21.008Z",
+      "finished_at": "2026-11-05T13:59:21.008Z",
+      "run_id": "3c265185-dcef-51c7-bf62-44df3c356508",
+      "attempt": 1,
+      "checkpoint_note": "Repair at 46642bc retained unchanged. Linear setup UI regressions passed again in the merged workspace."
+    },
+    {
+      "id": "BASE-REPAIR",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Preserve current base layout and optional-provider capability checks",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/pages/products/ProductSources.tsx"
+      ],
+      "note": "Resolved the sole conflict by combining advanced-only notices with Jenkins and PagerDuty capability recognition. Preserved automatically merged base changes and staged the resolution. No unmerged paths remain.",
+      "planStep": {
+        "id": "base-compatibility",
+        "title": "Keep the provider integration compatible with the current base"
+      },
+      "started_at": "2026-11-05T14:13:53.842Z",
+      "finished_at": "2026-11-05T14:13:53.842Z",
+      "run_id": "3c265185-dcef-51c7-bf62-44df3c356508",
+      "attempt": 1,
+      "checkpoint_note": "Resolved the sole conflict by combining advanced-only notices with Jenkins and PagerDuty capability recognition. Preserved automatically merged base changes and staged the resolution. No unmerged paths remain."
+    },
+    {
+      "id": "BASE-REPAIR-TEST",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify source-picker behavior after integrating the current base",
+      "status": "done",
+      "covers": [
+        "BASE-REPAIR"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/products/ProductSources.test.tsx"
+      ],
+      "note": "Added two cases for basic and unified views, project context and embedded content. Passed 71 focused tests, all 773 product UI tests, TypeScript, and Git whitespace checks.",
+      "planStep": {
+        "id": "base-compatibility",
+        "title": "Keep the provider integration compatible with the current base"
+      },
+      "started_at": "2026-11-05T14:13:53.842Z",
+      "finished_at": "2026-11-05T14:13:53.842Z",
+      "run_id": "3c265185-dcef-51c7-bf62-44df3c356508",
+      "attempt": 1,
+      "checkpoint_note": "Added two cases for basic and unified views, project context and embedded content. Passed 71 focused tests, all 773 product UI tests, TypeScript, and Git whitespace checks."
+    }
+  ]
+}

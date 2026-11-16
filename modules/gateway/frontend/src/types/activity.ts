@@ -23,6 +23,7 @@ export type InvocationStatus =
   // not 'failed' — the run was stopped on purpose by a limit that was working.
   | 'budget_stopped'
   | 'tool_authorized'
+  | 'tool_denied'
   // Issue #3964: an operator stopped the run on purpose and the worker confirmed
   // the abort finalized. Terminal, and deliberately not 'failed' for the same
   // reason `budget_stopped` is not: nothing went wrong.
@@ -55,13 +56,14 @@ export type InvocationStatus =
 export type LivenessVerdict = 'live' | 'unverifiable' | 'exited';
 
 /** Channel through which the invocation was triggered. */
-export type InvocationChannel = 'github' | 'slack' | 'api' | 'manual' | 'tool';
+export type InvocationChannel = 'github' | 'gitlab' | 'slack' | 'api' | 'manual' | 'tool';
 
 /** How the invocation was triggered (Phase 6 lineage). */
 export type TriggerKind = 'human' | 'agent' | 'bot';
 
 /** A single agent invocation row from the API. */
 export interface InvocationItem {
+  viewer_is_run_owner?: boolean;
   source_type?: 'activity' | 'task';
   task_id?: string | null;
   task_snapshot?: { task_id: string; invocation_id: string; status: string } | null;
@@ -77,6 +79,8 @@ export interface InvocationItem {
   topic: string | null;
   summary: string | null;
   source_url: string | null;
+  product_id?: string | null;
+  project_id?: string | null;
   repo: string | null;
   issue_number: number | null;
   invoked_at: string;

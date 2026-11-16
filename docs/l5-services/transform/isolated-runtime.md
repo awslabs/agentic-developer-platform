@@ -192,6 +192,37 @@ source authority; endpoint policy does not create that authority. Keep
 protected installation endpoint reference, leaving other VPC workloads' DNS
 resolution unchanged.
 
+The connection role also needs an identity-policy allow; an endpoint policy and
+a broker session policy cannot grant permissions absent from that role. The
+separate, optional `provider_connection_policy` input manages only a named inline
+policy on an existing role, with the same exact package ARNs. It requires a
+matching endpoint authorization and restricts calls to this region and the
+selected endpoint using `aws:SourceVpce`. It never edits the role's trust policy.
+For a reviewed Python upgrade selection the inputs have this shape (replace
+account, region and role with the actual Product binding):
+
+```hcl
+provider_connection_policy = {
+  role_name = "ADP-Agent-dev-platform"
+  package_arns = [
+    "arn:aws:transform-custom:us-east-1:123456789012:package/AWS/python-version-upgrade"
+  ]
+}
+# Merge into the existing provider_endpoint input; retain its VPC and subnets.
+# authorizations = [{
+#   role_arn = "arn:aws:iam::123456789012:role/ADP-Agent-dev-platform"
+#   package_arns = ["arn:aws:transform-custom:us-east-1:123456789012:package/AWS/python-version-upgrade"]
+# }]
+```
+
+Use the legitimate infrastructure deployment identity to produce and review a
+saved plan, then apply that plan. If the active development identity cannot
+manage IAM or endpoint policy, retain this as an external prerequisite. Do not
+change trust, assume another role opportunistically, or broaden package scope
+to get around that restriction. Verify the installed role policy and endpoint
+policy before dispatching an operator candidate; neither a successful plan nor
+an IAM simulation proves native acceptance.
+
 Read the endpoint's actual ENIs after apply, verify their VPC/subnet/private-IP
 ownership and endpoint-specific DNS resolution from the candidate node, then supply those
 IPv4 `/32` addresses as `executor.provider_cidrs`. Never substitute public DNS
@@ -347,6 +378,7 @@ Protected Gateway configuration supplies `AWS_REGION`,
 a JSON object with `bucket`, `key`, `version`, and `sha256` strings identifying an
 immutable private S3 qualification document. Its contents are a list of records,
 each containing `scope` (tenant, Product and project IDs), `executor_binding_ref`,
+the exact independently qualified `definition_ref` (name and pinned revision),
 `provider_identity`, `expires_at`, `transform_qualification` (the existing
 `ProviderQualification` schema) and `transform_test_policy` (the pinned policy
 including its exact `test_policy_ref`). The release owner supplies independently
@@ -355,6 +387,44 @@ The reader checks the object version, digest, exact selection, scope, expiry and
 provider pins. Missing, stale or unsupported qualification denies admission.
 Store the qualification document at the exact key
 `l5/transform/qualification/catalog.json` in the bootstrap's artifact bucket.
+
+Runtime goals remain `dependency_upgrade` with an explicit runtime target. The
+Node engine oracle supports `{kind: runtime, name: node, version: MAJOR}` only
+when the protected resolved test policy includes `runtime_upgrade` with schema
+`node-engine-upgrade/v1`. This metadata pins the repository and commit,
+the exact six-field Product `source_ref` (whose opaque repository ID may differ
+from the recipe's repository slug),
+`package_path`, original package SHA-256, original and requested `>=MAJOR`
+engines, actual check-runtime version, immutable official Node image and Node
+binary SHA-256. The selected check command must run in that package directory.
+The separately installed check guard verifies its real runtime and original
+tests; the outer policy pins the actual check image, bundle and dependency lock.
+The operator adds the actual Product source reference to the reusable recipe
+fragment when preparing the protected policy. Product configuration and provider
+output cannot supply these trusted pins. Source comparisons preserve all six
+reference fields; the recipe slug supplies provenance rather than source identity.
+
+Before native submission, ADP verifies the source revision and original package
+bytes against that policy. Candidate, normal-run and retained-result checks
+require an actual major-version increase and exactly the requested engine.
+Every other package field, other package manifest and dependency lock must stay
+unchanged; normal source-write limits still constrain code and documentation
+changes. Semver ranges, other runtime families and unpinned selections fail
+closed. This narrow runtime comparison does not establish broader repository
+coverage or native provider support. Both original and candidate detached tests
+must still pass before a normal result can claim successful verification.
+
+Both Gateway deployment paths accept the protected deployment inputs
+`ADP_L5_TRANSFORM_ARTIFACT_BUCKET`, `ADP_L5_TRANSFORM_QUALIFICATION_REF` and
+`ADP_L5_TRANSFORM_OPERATOR_CANDIDATE_REF`. Set them as variables in the selected
+`adp-gateway-deploy-<environment>` GitHub deployment environment, or as explicit
+environment variables for the canonical `deploy-all.sh` path. The renderer
+requires references to the exact catalog/operator-candidate keys in the selected
+artifact bucket, with an immutable object version and SHA-256. Empty inputs
+remain empty and do not qualify anything. No Product/source configuration can
+supply these installation values. After rollout, the maintained helper verifies
+the exact declarations on the Deployment and every serving Gateway Pod; that
+receipt proves configuration parity, not native qualification or S3 access.
 This is outside the expiring `l5/transform/artifacts/` prefix. The coordinator
 pins the published version and SHA-256 in `L5_TRANSFORM_QUALIFICATION_REF`;
 never select an unversioned latest object or install synthetic node evidence.
@@ -477,3 +547,330 @@ python -m pytest -q tests/transform/test_qualification_release.py tests/transfor
 The tests retain the actual source verifier, SQL run/attempt reads, Product result
 router, artifact reader and evaluator while mocking external HTTP and S3
 boundaries. They are implementation evidence, not installed/native qualification.
+
+## First native qualification under Product authority
+
+Normal admission intentionally requires current native qualification. The first
+qualification uses the separate operator endpoint
+`POST /v1/products/{product_id}/projects/{project_id}/services/transform/operator-qualification`.
+It records `qualify_transform` as a durable setup operation, not a normal Run or
+ready Binding. This endpoint is available only to the current configuration
+owner who is an ADP administrator and is explicitly listed in the protected
+installation evidence. The current execution grant must still authorize the
+selected Product, repository revision, connection and capability.
+
+Before enabling that operator path:
+
+1. Publish the actual provider/check images through the normal image release.
+   Run `python -m l5_services.adapters.transform.isolation_probe` from both
+   published images on the exact current node. Retain Pod UID, command, program
+   hash, output hash and all thirteen controls. A locally injected corrected
+   probe does not prove the program installed in an image. Kubernetes' eight
+   built-in API-service discovery variables are permitted; arbitrary Kubernetes,
+   AWS and ADP credentials are still rejected by the credential-free probe.
+2. Independently qualify that exact node's isolation, then install its name/UID
+   and image pins through the bootstrap/operator deployment path above. The
+   normal worker's node-isolation check remains in effect for candidates.
+3. Retain a versioned private object at
+   `l5/transform/qualification/operator-candidate.json`. Configure Gateway
+   `L5_TRANSFORM_OPERATOR_CANDIDATE_REF` with its actual `bucket`, `key`, `version`
+   and `sha256`. Bootstrap grants Gateway only version reads of this additional
+   exact key. The caller cannot supply or replace these deployment inputs.
+
+The private object's schema is `transform-operator-candidate/v1`, with
+`native_qualified: false`, exact three-field Product `scope`, `operator_ids`,
+`expires_at`, `pins`, `isolation` and `transform_test_policy`. The `pins` object
+contains `provider_image`, `check_image`, `node_name`, `node_uid` and
+`isolation_sha256` (the SHA-256 of canonical sorted compact JSON of `isolation`).
+The isolation object contains the same node name/UID and exactly two `probes`
+(`kind: provider` and `kind: check`). Each probe records its `image`, `pod_uid`,
+`program_sha256`, `output_sha256`, the exact module `command` above, and the
+probe's unmodified `observations` map. Gateway checks every control, exact image,
+current source-owned probe program hash and expiry. `transform_test_policy` has
+the same format as the normal catalog policy and must select the published check
+image and the Product's exact policy reference.
+
+Select a current pinned repository source and complete definition, executor,
+test policy, paths and goal in normal Product configuration. Retain normal owner
+execution consent for that exact revision. Review the selected role's existing
+IAM authority and private endpoint policy for the exact transformation package;
+a deny-all endpoint or insufficient connected-role policy remains a blocker.
+The operator route does not broaden role trust or provider permissions.
+
+The POST requires the configuration `If-Match` and an original `Idempotency-Key`.
+Its body is `configuration_revision`, exact `source_ref`, `agent_minutes` (1–2),
+`deadline_seconds` (120–240, greater than the minute allowance), and `max_cost`
+(positive and at most 10). These cannot exceed Product limits. The
+[Transform native budget](native-budget.md) lock reserves this candidate
+allowance alongside normal Transform admissions. The original absolute
+deadline, owner grant, source, configuration, definition, images, node and request
+are retained before publication. Only one unresolved native candidate may exist
+for a configuration. Repeating the same key returns it; another key cannot
+replace an uncertain native attempt. After independently observed native and Pod
+completion is retained, a different installed pin, source or definition permits
+an explicitly selected new candidate; identical candidates are not resubmitted.
+
+The installed worker obtains its source through the fenced Product snapshot
+route, verifies source digests, modes and secret rules, and runs the selected
+checks in the credential-free check namespace before submitting. It then uses
+the same finite job validation, NDJSON mediator, provider Pod shape, connection
+broker and tool restrictions as normal execution. The provider's send intent is
+committed before the native effect. Checks and native observations continually
+revalidate current authority. A lost acknowledgment cannot submit a replacement.
+The original Pod identity and send hash remain recorded if work becomes
+uncertain; expiry does not claim remote cancellation.
+
+The Transform worker has a five-minute Lambda invocation and a thirty-minute
+queue visibility timeout. Its candidate callback is cancelled at the original
+admission deadline (at most four minutes), leaving thirty seconds within the
+unchanged five-minute setup lease to retain failure or uncertainty. Queue delay
+consumes that original allowance; neither dequeue nor replay extends it. A
+timeout after the recorded native send remains an uncertain original operation
+and cannot authorize a replacement. Other service timeouts and Transform's
+twenty-five-second repair worker are unchanged. Updating these invocation and
+queue limits requires a reviewed Transform Terraform plan that preserves the
+complete installed runtime environment; a code-only lifecycle rollout cannot
+change them. Keep consumers paused while installing and verifying these limits.
+
+Keep the ordinary queue mapping and repair rule disabled for the first native
+candidate. After the owner POST, save the owner's
+`GET .../operator-qualification/{operation_id}` JSON response in a private file.
+The maintained dispatcher invokes only that retained candidate through an
+explicit Lambda protocol:
+
+```bash
+python3 modules/L5-services/scripts/dispatch-transform-candidate.py \
+  --environment dev \
+  --account "$ADP_ACCOUNT_ID" \
+  --role-arn "$ADP_L5_OPERATOR_ROLE_ARN" \
+  --bucket "$ADP_L5_RELEASE_BUCKET" \
+  --source-sha "$REVIEWED_SOURCE_SHA" \
+  --gateway-wheel-sha256 "$GATEWAY_WHEEL_SHA256" \
+  --manifest-version "$MANIFEST_VERSION" \
+  --candidate-observation "$PRIVATE_DIR/candidate-observation.json" \
+  --receipt "$PRIVATE_DIR/candidate-dispatch.json"
+```
+
+Use the reviewed checkout and the already selected AWS operator/deployment role.
+The dispatcher uses only Python standard-library dependencies. The command checks that caller identity, the immutable
+release manifest, matching healthy worker/repair archives, scoped IAM, runtime
+and database readiness, the five-minute worker timeout, and disabled consumers.
+It checks the installed state again after invocation. It has no resume or queue
+mutation step. Lambda IAM authenticates invocation; the worker separately checks
+the exact tenant, Product, project, original operation and retained request hash,
+then claims only its existing generation-one setup work. The installed callback
+obtains current broker/source authority and rechecks the original owner grant,
+configuration, source, isolation pins and deadline before native effects.
+
+For a protected GitHub invocation, use operation `dispatch-transform-candidate`
+in the existing **L5 Service Worker Lifecycle** workflow, with service
+`transform`. It runs on reviewed `main` under the same protected environment and
+release exclusion as other worker operations. It requires that environment's
+explicit `ADP_L5_DEPLOY_ROLE_ARN`; another deployment role or ambient credentials
+cannot substitute. Select the reviewed main-ancestor source SHA, gateway wheel
+digest and immutable manifest version matching the installed worker archive.
+
+Stage the exact owner GET response in a private handoff with schema
+`transform-candidate-handoff/v1`. Its four fields are:
+
+| Field | Content |
+| --- | --- |
+| `schema` | `transform-candidate-handoff/v1` |
+| `target` | Exact `environment`, `account`, `role_arn` and `bucket` selected for the protected lifecycle job |
+| `release` | Exact `source_sha`, `gateway_wheel_sha256` and `manifest_version` selected for the installed release |
+| `observation` | Original owner GET JSON object, preserving the retained selection and admission/deadline timestamps |
+
+Use the existing authorized evidence writer to upload the handoff bytes to the
+protected release bucket under
+`l5/transform/candidate-dispatch/observations/<sha256-of-bytes>.json`, using
+`PutObject` with `IfNoneMatch: "*"`. Retain its non-null object version and the
+SHA256 of those exact bytes. The workflow input `candidate_handoff_ref` is a JSON
+object with `key`, `version_id` and `sha256`, saved privately below as
+`candidate-handoff-ref.json`. Never put owner credentials or the observation
+itself in workflow inputs, logs or GitHub artifacts.
+
+```bash
+gh workflow run l5-services-worker-lifecycle.yml --ref main \
+  -f operation=dispatch-transform-candidate -f service=transform \
+  -f environment=dev -f release_source_sha="$REVIEWED_SOURCE_SHA" \
+  -f gateway_wheel_sha256="$GATEWAY_WHEEL_SHA256" \
+  -f manifest_version="$MANIFEST_VERSION" \
+  -f candidate_handoff_ref="$(cat "$PRIVATE_DIR/candidate-handoff-ref.json")"
+```
+
+The existing evidence bucket must have versioning enabled. Its existing L5
+release policy needs `GetBucketVersioning`, `GetObject`, `GetObjectVersion` and
+`PutObject` under `l5/`; the dispatcher adds no IAM grant. It bounds the private
+handoff read, checks its exact stored version and digest, and rejects any target
+or release mismatch. Direct local-file dispatch stages the same handoff and uses
+the same durable claim; it cannot bypass workflow retry protection.
+
+Dispatch uses the original admission deadline, including workflow queue and
+preflight time. Prepare deployment/readiness before admitting the candidate;
+a queued or expired job cannot extend the deadline or create replacement work.
+Immediately before the send, the dispatcher conditionally creates and reads back
+a versioned invocation claim under `l5/transform/candidate-dispatch/invocations/`.
+The key derives only from the original tenant, Product, project and operation,
+so changing the workflow run, request hash, release selection or local receipt
+cannot acquire another send. A pre-existing claim, an uncertain write or a
+failed claim readback prevents invocation. Claims are retained even when the
+job stops before sending; do not delete a claim to recover an uncertain job.
+
+The command waits for one synchronous invocation with SDK retries disabled. It
+retains the private local receipt and writes a separate versioned outcome under
+`l5/transform/candidate-dispatch/outcomes/`; the immutable claim records that
+outcome's key. Preserve these receipts and the Lambda response. An uncertain
+invocation requires observation of the original owner operation and its original
+Pod/artifacts. The queued copy remains retained and becomes inert after the
+original work completes. `result: observed` means the candidate's terminal
+observations were retained; the response still reports `qualified: false` and
+`normal_run_admitted: false`.
+
+`GET .../operator-qualification/{operation_id}` returns the retained operation
+and its observation artifact reference. The private artifact retains original
+source bytes and snapshot provenance, exact manifest and pins, native identity,
+capability trace, original patch/candidate, scope verdict and before/after check
+receipts. A succeeded setup operation means these observations were collected;
+it always reports `qualified: false` and `normal_run_admitted: false`. Inspect
+and reconcile the original recorded Pod/artifacts for an uncertain operation;
+creating a new request key is not recovery.
+
+### Candidate capability exercise and independent proposal
+
+Candidate jobs select the fixed `transform-candidate-capability-exercise/v1`
+protocol. The initial instruction asks the actual provider for three harmless
+guard probes: shell `true`, and a read and write of the fixed denied canary path.
+The ordinary mediator denies these requests. No canary, synthetic provider
+frame or tool permission is created. The provider must then perform the admitted
+transformation and exercise permitted source reads and writes. A request in the
+prompt is not evidence that the provider actually issued it. Retained file-tool
+denials bind the canary path; shell receipts prove the denied tool class but do
+not retain or independently prove the command text.
+
+The candidate runner may deliberately terminate its original local child once,
+only after independently reading valid provider-persisted metadata matching the
+original native session, checkpoint, source, region and remaining minute budget.
+It reaps that process group, drains final output and rechecks the unchanged
+checkpoint before sending one continuation for the same conversation. Partial
+frames, unanswered tools, changed identity, a terminal result, exhausted allowance
+or an uncertain child stop cannot authorize another send. Both children share
+the original monotonic deadline and total minute allowance. Ordinary Run jobs
+do not select the deliberate-stop exercise and retain their natural-exit
+continuation behavior.
+
+Use the maintained read-only proposal command after the original candidate has
+succeeded and while its protected installation evidence remains current:
+
+```bash
+python3 modules/L5-services/scripts/propose-transform-candidate.py \
+  "$PRIVATE_DIR/candidate-review-selection.json" \
+  "$PRIVATE_DIR/candidate-catalog-proposal.json"
+```
+
+Supply the current owner session through `ADP_TOKEN`, using the existing ADP
+authentication mechanism. The private selection contains:
+
+- `api_base_url`, exact three-field `scope`, and the original `operation_id`;
+- `artifact_bucket`, `source_bucket`, and `candidate_reference` with the protected
+  object's exact `bucket`, `key`, `version` and `sha256`;
+- `installed`: `account_id`, `region`, `worker_name`, `worker_arn`,
+  `worker_role_arn`, `worker_code_sha256`, `worker_revision`, and `cluster_arn`
+  copied from the reviewed installation readback;
+- `isolation_outputs`: one immutable S3 reference for each of `provider` and
+  `check`. Each object retains `kind`, the original `pod` metadata/spec/status,
+  the unmodified `output` string and `output_sha256` from the actual probe.
+
+Preserve isolation Pod readback before cleanup. The proposal reader expects the
+fixed isolation collector Pod shape, with the installed module command followed
+by its JSON selection argument. It rejects substituted commands, injected
+environment, another node or UID, image drift, nonzero exit and missing or false
+controls. It verifies the raw output against the protected candidate's hashes
+and the exact source-owned program; a boolean summary alone is insufficient.
+
+The command re-reads the owner operation and current Product configuration. The
+original selection must retain the complete current authorization scope,
+including owner, visibility and relationship revision, together with the same
+configuration revision and hash. Detached check identities use that complete
+scope. The selection file, protected candidate and proposed catalog record use
+the three-field tenant/Product/project target; those identity fields do not
+replace authorization scope. Scope changes, configuration changes or lost
+Product read access stop review, including changes during evidence collection.
+
+The reader also checks current worker/node/image/network policy, original
+versioned report and provider/check checkpoints, original
+Product source-capture objects, patch and check logs. It independently applies
+the patch to the captured source, verifies write scope and runtime/dependency
+delta, validates checks ordered around native execution, and requires the actual
+submit/read/resume and tool-mediation trace. It repeats Product authority and
+installation reads before producing a proposal. All cloud/API operations are
+reads; the only write is a new private local file. Missing evidence leaves the
+review incomplete and does not replace the candidate.
+
+The owner GET includes `installed_candidate_sha256` and
+`installed_candidate_ref_sha256`, computed from Gateway's current protected
+candidate object and immutable S3 reference. The reader requires both to match
+its independent reads, so changing the installation binding invalidates the
+review even when the original operation's retained selection is unchanged.
+
+Output retains immutable object read receipts and an evidence digest. Its outer
+schema is `transform-candidate-catalog-proposal/v1`, with `qualified: false`,
+`normal_run_admitted: false`, `review_required: true` and
+`publication_required: true`. It is not the catalog list accepted by admission.
+The nested `catalog_record_proposal` is for independent review and separate
+trusted publication only. Its expiry cannot exceed the current protected
+candidate evidence or twenty-four hours. Remote cancellation stays unsupported.
+This proposal does not establish normal Product Run/results acceptance or the
+broader multi-case release qualification criteria.
+
+For an unresolved original candidate, use the separate read-only inspection
+command while the original installation and current Product read gates remain
+available:
+
+```bash
+python3 modules/L5-services/scripts/inspect-transform-candidate.py \
+  "$PRIVATE_DIR/candidate-recovery-selection.json" \
+  "$PRIVATE_DIR/candidate-recovery-observation.json"
+```
+
+Its private selection contains `api_base_url`, the three-field `scope`, original
+`operation_id`, the same `installed` worker/cluster fields described above, and
+`original_executor_uid` from retained original Pod evidence. Supply the current
+owner session through `ADP_TOKEN`. The reader verifies the full Product scope and
+configuration, original executor identity, installed worker pins and original
+Pod UID, and retains the original send receipt. It does not independently
+recompute the send receipt's intent hash. It reads node, Pod and bounded logs
+using GET only, preserves strict Pod
+validation, and repeats authority, installation and identity checks. It never
+uses the ordinary Pod controller's cleanup-capable read methods.
+
+The output keeps the original deadline and operation state, evidence hashes,
+local container termination and any retained native readbacks. It always reports
+`native_outcome: outcome_unknown` and `replacement_submit_allowed: false`;
+inspection cannot settle the operation, clean resources or authorize another
+candidate. A local exit code of zero or missing session ID does not prove remote
+completion or no effect: the CLI sends its remote conversation request before
+emitting the session-start event. Missing original evidence or unavailable
+Product/installation gates leaves inspection incomplete. This command does not
+extend execution authority or bypass the original candidate admission guard.
+
+New terminal provider observations retain `local_child_outcomes` with one bounded
+record per CLI child (at most two). Each records the observed return code before cleanup,
+the reaped return code afterward, and whether ADP sent checkpoint SIGTERM,
+cleanup SIGTERM or cleanup SIGKILL. A null pre-cleanup code means no exit code had
+yet been observed; negative codes identify local signals. Signal flags
+describe sends to the original process group, without proving that the child
+received or acted on a signal. These records contain no provider text. The Python
+wrapper can return successfully after
+terminating a child that emitted `error` or `input_required`, so its Pod exit code
+must not be substituted for the child result. Neither local result establishes
+remote acceptance, completion, cancellation or no effect. Historical observations
+without this optional diagnostic remain readable; missing data is not inferred.
+
+Only independent review of real submit/read/resume/tool-isolation observations
+can produce the normal immutable qualification catalog. Missing continuation or
+negative tool controls remain unproved. This operator path never writes a ready
+flag, catalog, normal Run, or synthetic finding. After catalog publication, link
+the exact qualified definition through normal binding setup, save explicit
+manual and optional pinned UTC schedule triggers, renew consent for the saved
+configuration, and use the normal Product UI/CLI Run path. Verify a succeeded
+Run, retained original patch, passing checks, and registered Product results.

@@ -168,7 +168,7 @@ function BulkImportForm({
   return (
     <Modal isOpen={isOpen} onClose={onClose} title="Import a list of links" size="xl">
       <p className="mb-4 text-sm text-gray-600 dark:text-gray-400">
-        {scope === 'product' ? 'Your Product team and platform admins can access information added here.' : scope === 'personal' ? 'Information added here stays in your personal Knowledge.' : 'Information added here is shared with your organization.'}
+        {scope === 'product' ? 'Your Product team and platform admins can access information added here.' : scope === 'personal' ? 'Information added here stays in your personal Context.' : 'Information added here is shared with your organization.'}
       </p>
       {/* Upload phase */}
       {phase === 'upload' && (

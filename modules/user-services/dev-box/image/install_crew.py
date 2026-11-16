@@ -138,7 +138,7 @@ def _digest(path: Path) -> str:
 def _profile(manifest: dict) -> tuple[str, str]:
     if set(manifest) != {"schema_version", "revision", "source_revision", "crew_version", "bundle_sha256"}:
         raise ValueError("unexpected Crew profile fields")
-    if manifest["schema_version"] != 1 or manifest["crew_version"] != "0.8.0":
+    if manifest["schema_version"] != 1 or manifest["crew_version"] != "0.11.2":
         raise ValueError("unsupported Crew profile or runtime")
     revision = manifest["revision"]
     checksum = manifest["bundle_sha256"]
@@ -188,7 +188,10 @@ def _unpack(bundle: Path, destination: Path) -> None:
                 "clients/node_modules/.bin/claude-agent-acp", "clients/node_modules/.bin/node", "default-agent.json",
                 "models/qwen3-embedding-0.6b-q8_0.gguf", "host/node",
                 "host/crew-host-dashboard.js", "host/crew-host-model.js", "host/crew-host-bootstrap.js",
-                "host/adp/adp-mcp.py")
+                "host/adp/adp-mcp.py", "host/adp/adp", "host/adp/adp_common.py", "host/adp/adp_deployments.py",
+                "host/adp/adp-flow.py", "host/adp/adp-product.py", "host/adp/adp-github.py",
+                "host/adp/adp-gitlab.py", "host/adp/adp_gitlab_auth.py", "host/glab",
+                "host/adp/adp_skills.py", "host/adp/adp-skills.tar.gz", "host/adp/skills/MANIFEST.json")
     if any(not (destination / path).is_file() for path in required):
         raise ValueError("Crew bundle is incomplete")
 

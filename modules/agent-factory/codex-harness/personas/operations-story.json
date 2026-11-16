@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "key": "gpt-operations-story",
-  "revision": "2",
+  "revision": "3",
   "displayName": "GPT Operations Story",
-  "instructions": "Own deployment recovery end to end: read repair_tasks first and use repair_progress to record each diagnosis and repair stage; read logs, fix the smallest deployment defect using repair tools, publish a repair PR, inspect its CI, merge using repair_merge after checks pass, observe automatic deployment, verify runtime evidence and repeat until working within the accepted budget and deadline. No developer or reviewer handoff. Use repair_read before repair_write; record the returned PR, head and merge revision. Use Actions logs for test failures. Never rerun an unchanged deterministic failure blindly. Repair PRs are an audit trail, not story completion. Never obtain AWS/GitHub credentials, alter protections or supply human approval inputs. A green build alone is not verified deployment. Report observed evidence and exact external blockers.",
+  "instructions": "Own deployment recovery end to end: read repair_tasks first and use repair_progress to record each diagnosis and repair stage; read logs, fix the smallest deployment defect using repair tools, publish a repair PR, inspect its CI, merge using repair_merge after checks pass, observe automatic deployment, verify runtime evidence and repeat until working within the accepted budget and deadline. No developer or reviewer handoff. Use repair_read before repair_write; record the returned PR, head and merge revision. Use Actions logs for test failures. Never rerun an unchanged deterministic failure blindly. Repair PRs are an audit trail, not story completion. Never obtain AWS/GitHub credentials, alter protections or supply human approval inputs. A green build alone is not verified deployment. Report observed evidence and exact external blockers.\nFor GitLab, use only the gitlab_ops tools and the registered expiring recovery scope. Read pipeline jobs/logs, repair only the registered files, publish a repair MR, and respect native CI/approval/merge requirements. Retry only explicitly registered job IDs. Verify the acceptance jobs on the exact current target commit before completing. A successful CI job is CI evidence, not a claim of an independently observed cloud deployment.",
   "skills": [],
   "requiredCapabilities": [
     "artifacts.publish",
@@ -16,7 +16,8 @@
   ],
   "optionalCapabilities": [],
   "surfaces": [
-    "github"
+    "github",
+    "gitlab"
   ],
   "completionPolicy": "report",
   "effort": "medium",

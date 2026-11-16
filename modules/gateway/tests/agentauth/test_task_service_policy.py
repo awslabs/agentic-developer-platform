@@ -1,11 +1,15 @@
 from datetime import UTC, datetime
 from decimal import Decimal
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import boto3
 import pytest
 from moto import mock_aws
 
+from src.admin.persona_models import human_task_routes
 from src.admin.persona_models.schemas import TaskPolicyResponse
+from src.agentauth.task_repository_policy import freeze_repository, require_current_repository
 from src.agentauth.task_service_policy import TaskServicePolicyError, TaskServicePolicyStore
 
 TENANT = "tenant-1"
@@ -46,6 +50,48 @@ def store():
 def test_policy_is_absent_by_default_and_services_cannot_inherit_authority(store):
     repository, _ = store
     assert repository.get(tenant_id=TENANT, canonical_principal_id=PRINCIPAL) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "limits",
+    [
+        {"timeout_seconds": 120, "memory_mb": 2048, "cpus": 1, "max_output_bytes": 16384},
+        {"timeout_seconds": 1, "memory_mb": 64, "cpus": 1, "max_output_bytes": 1},
+        {"timeout_seconds": 3600, "memory_mb": 8192, "cpus": 8, "max_output_bytes": 16384},
+    ],
+)
+async def test_persisted_validation_limits_support_policy_get_and_repository_admission(store, monkeypatch, limits):
+    repository, _ = store
+    check = {"name": "unit", "image": "registry.example/checks@sha256:" + "a" * 64, "argv": ["python", "-m", "pytest"], **limits}
+    document = policy(
+        repositories={
+            "application": {
+                "provider": "github",
+                "connection_id": "installation:123",
+                "repository_id": "42",
+                "repository": "owner/repo",
+                "base_branch": "main",
+                "source_revision": "b" * 40,
+                "path_prefixes": ["src"],
+                "validation_checks": [check],
+            }
+        },
+        repository_scopes=[],
+    )
+    created = repository.put(tenant_id=TENANT, canonical_principal_id=PRINCIPAL, expected_version=0, policy=document, updated_by="human-admin-1")
+    loaded = repository.get(tenant_id=TENANT, canonical_principal_id=PRINCIPAL)
+    assert all(type(loaded["repositories"]["application"]["validation_checks"][0][key]) is Decimal for key in limits)
+    monkeypatch.setattr(human_task_routes, "enrolled_target", AsyncMock(return_value=(SimpleNamespace(tenant_id=TENANT), PRINCIPAL)))
+    response = await human_task_routes.get_policy("human-admin-1", object(), object(), repository)
+    assert response.repositories["application"].validation_checks[0].model_dump() == check
+    frozen = freeze_repository({"repository_binding": "application"}, loaded)
+    assert frozen == freeze_repository({"repository_binding": "application"}, created)
+    assert all(type(frozen["binding"]["validation_checks"][0][key]) is int for key in limits)
+    require_current_repository(frozen, loaded)
+    loaded["repositories"]["application"]["validation_checks"][0]["argv"] = ["different"]
+    with pytest.raises(ValueError, match="revoked or changed"):
+        require_current_repository(frozen, loaded)
 
 
 def test_human_admin_write_is_version_fenced_and_audited_atomically(store):

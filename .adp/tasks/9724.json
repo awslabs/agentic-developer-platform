@@ -1,0 +1,420 @@
+{
+  "version": 2,
+  "issue": 9724,
+  "updated_at": "2026-11-08T22:09:55.127Z",
+  "node_address": "devlake-poc-8887/epic-8887/w02-pilot/two-provider-execution",
+  "flow_id": "77273271-7f72-4388-a118-366d2c154cc5",
+  "scope_hash": "b1d0aec6ab4638d038425d08bb45e6b74bad45122bee258c3d02cee41f86f18b",
+  "plan": [
+    {
+      "id": "execution",
+      "title": "Make two real connector paths independently verifiable",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-c2",
+        "AC-01-t1",
+        "AC-01-t2",
+        "AC-01-t3",
+        "AC-01-t4"
+      ],
+      "completed": 7,
+      "total": 7
+    },
+    {
+      "id": "refusal",
+      "title": "Prevent plausible wrong results from passing as verified execution",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "handoff",
+      "title": "Hand off a truthful code result for review and later live qualification",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "namespace-repair",
+      "title": "Preserve the full authorized Argo CD namespace",
+      "status": "done",
+      "taskIds": [
+        "F1-c1",
+        "F1-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Produce source-bound execution evidence for two independently authorized Jenkins and Argo CD connections",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior board completion retained: commit 898d3c7ee; controlled source and served-process checks passed.",
+      "planStep": {
+        "id": "execution",
+        "title": "Make two real connector paths independently verifiable"
+      },
+      "commits": [
+        "898d3c7"
+      ],
+      "started_at": "2026-11-08T20:02:38.815Z",
+      "finished_at": "2026-11-08T20:10:30.302Z",
+      "run_id": "orch:0ccbcfc3-d7f7-5a43-a449-1caa7735b79b",
+      "attempt": 1,
+      "checkpoint_note": "Prior board completion retained: commit 898d3c7ee; controlled source and served-process checks passed."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect the protected execution source and artifact to pilot and closure verification",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior board completion retained. Both consumers were also exercised with the repaired namespace comparison.",
+      "planStep": {
+        "id": "execution",
+        "title": "Make two real connector paths independently verifiable"
+      },
+      "commits": [
+        "e882863"
+      ],
+      "started_at": "2026-11-08T20:10:30.302Z",
+      "finished_at": "2026-11-08T20:13:48.489Z",
+      "run_id": "orch:0ccbcfc3-d7f7-5a43-a449-1caa7735b79b",
+      "attempt": 1,
+      "checkpoint_note": "Prior board completion retained. Both consumers were also exercised with the repaired namespace comparison."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Restore typed seven-provider discovery and Profile integration without replacing the merged provider implementation",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior board completion retained: commit 063e77a7d. No provider implementation changes in this repair.",
+      "planStep": {
+        "id": "execution",
+        "title": "Make two real connector paths independently verifiable"
+      },
+      "commits": [
+        "063e77a"
+      ],
+      "started_at": "2026-11-08T20:13:48.489Z",
+      "finished_at": "2026-11-08T20:17:26.348Z",
+      "run_id": "orch:0ccbcfc3-d7f7-5a43-a449-1caa7735b79b",
+      "attempt": 1,
+      "checkpoint_note": "Prior board completion retained: commit 063e77a7d. No provider implementation changes in this repair."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run isolated source-artifact-reader and pilot/closure scenario tests for both connections and seven served providers",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [],
+      "note": "Prior board completion retained. Served-Go execution was not rerun in this bounded repair.",
+      "planStep": {
+        "id": "execution",
+        "title": "Make two real connector paths independently verifiable"
+      },
+      "commits": [
+        "87199b7"
+      ],
+      "started_at": "2026-11-08T20:17:26.348Z",
+      "finished_at": "2026-11-08T20:23:22.657Z",
+      "run_id": "orch:0ccbcfc3-d7f7-5a43-a449-1caa7735b79b",
+      "attempt": 1,
+      "checkpoint_note": "Prior board completion retained. Served-Go execution was not rerun in this bounded repair."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Refuse false two-provider and executable claims at the producer and consumer boundaries",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior board completion retained. Namespace validation now requires the full authorized identity.",
+      "planStep": {
+        "id": "refusal",
+        "title": "Prevent plausible wrong results from passing as verified execution"
+      },
+      "commits": [
+        "3bd78ad"
+      ],
+      "started_at": "2026-11-08T20:23:22.657Z",
+      "finished_at": "2026-11-08T20:30:26.973Z",
+      "run_id": "orch:0ccbcfc3-d7f7-5a43-a449-1caa7735b79b",
+      "attempt": 1,
+      "checkpoint_note": "Prior board completion retained. Namespace validation now requires the full authorized identity."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject second-provider mismatch and duplicated connection in isolated execution and artifact tests",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Existing producer and consumer refusal tests passed.",
+      "planStep": {
+        "id": "refusal",
+        "title": "Prevent plausible wrong results from passing as verified execution"
+      },
+      "started_at": "2026-11-08T20:30:26.973Z",
+      "finished_at": "2026-11-08T20:30:26.973Z",
+      "run_id": "orch:0ccbcfc3-d7f7-5a43-a449-1caa7735b79b",
+      "attempt": 1,
+      "checkpoint_note": "Existing producer and consumer refusal tests passed."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject changed binding and incorrect native fields or namespace through producer and consumers",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Existing tests and new wrong-project/application-namespace pipeline regressions passed.",
+      "planStep": {
+        "id": "refusal",
+        "title": "Prevent plausible wrong results from passing as verified execution"
+      },
+      "commits": [
+        "a9cecce"
+      ],
+      "started_at": "2026-11-08T20:30:26.973Z",
+      "finished_at": "2026-11-08T20:32:28.759Z",
+      "run_id": "orch:0ccbcfc3-d7f7-5a43-a449-1caa7735b79b",
+      "attempt": 1,
+      "checkpoint_note": "Existing tests and new wrong-project/application-namespace pipeline regressions passed."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject wrong executable digest and stopped-Go claims through the source-artifact-consumer path",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Controlled execution-source refusals passed. Prior served-process completion retained; no fresh served-Go run claimed.",
+      "planStep": {
+        "id": "refusal",
+        "title": "Prevent plausible wrong results from passing as verified execution"
+      },
+      "commits": [
+        "26548f5"
+      ],
+      "started_at": "2026-11-08T20:32:28.759Z",
+      "finished_at": "2026-11-08T20:33:38.822Z",
+      "run_id": "orch:0ccbcfc3-d7f7-5a43-a449-1caa7735b79b",
+      "attempt": 1,
+      "checkpoint_note": "Controlled execution-source refusals passed. Prior served-process completion retained; no fresh served-Go run claimed."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Reconcile original S10 and S14 coverage without claiming unrelated or live outcomes",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior board completion retained. Criterion ownership and live not-run status are unchanged.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Hand off a truthful code result for review and later live qualification"
+      },
+      "commits": [
+        "2e5d93d"
+      ],
+      "started_at": "2026-11-08T20:33:38.822Z",
+      "finished_at": "2026-11-08T20:48:17.422Z",
+      "run_id": "orch:0ccbcfc3-d7f7-5a43-a449-1caa7735b79b",
+      "attempt": 1,
+      "checkpoint_note": "Prior board completion retained. Criterion ownership and live not-run status are unchanged."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run inventory, provider, Gateway and campaign contract suites with fixed fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Prior completion retained. Current source/campaign, scenario, and Gateway checks pass; inventory verification of this repair remains pending committed-head CI because its unchanged guard refuses local edits.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Hand off a truthful code result for review and later live qualification"
+      },
+      "started_at": "2026-11-08T20:48:17.422Z",
+      "finished_at": "2026-11-08T20:48:17.422Z",
+      "run_id": "orch:0ccbcfc3-d7f7-5a43-a449-1caa7735b79b",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. Current source/campaign, scenario, and Gateway checks pass; inventory verification of this repair remains pending committed-head CI because its unchanged guard refuses local edits."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Publish ready PR with AC-to-evidence table and actual local results for independent CI and review",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Prior developer handoff completion retained. Publication, current-head CI, and merge for this repair remain controller-owned.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Hand off a truthful code result for review and later live qualification"
+      },
+      "commits": [
+        "e1936c1",
+        "b59c0fe"
+      ],
+      "started_at": "2026-11-08T20:48:17.422Z",
+      "finished_at": "2026-11-08T21:32:04.274Z",
+      "run_id": "orch:0ccbcfc3-d7f7-5a43-a449-1caa7735b79b",
+      "attempt": 1,
+      "checkpoint_note": "Prior developer handoff completion retained. Publication, current-head CI, and merge for this repair remain controller-owned."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run isolated two-connection source-to-receipt and existing provider-fixture tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Revalidated in the passing source/campaign test run.",
+      "planStep": {
+        "id": "execution",
+        "title": "Make two real connector paths independently verifiable"
+      },
+      "started_at": "2026-11-08T20:10:30.302Z",
+      "finished_at": "2026-11-08T20:10:30.302Z",
+      "run_id": "orch:0ccbcfc3-d7f7-5a43-a449-1caa7735b79b",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the passing source/campaign test run."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Read the selected S10 artifact through approved pilot and closure consumers",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Both consumers accept the corrected controlled evidence while retaining the not-run live outcome.",
+      "planStep": {
+        "id": "execution",
+        "title": "Make two real connector paths independently verifiable"
+      },
+      "started_at": "2026-11-08T20:13:48.489Z",
+      "finished_at": "2026-11-08T20:13:48.489Z",
+      "run_id": "orch:0ccbcfc3-d7f7-5a43-a449-1caa7735b79b",
+      "attempt": 1,
+      "checkpoint_note": "Both consumers accept the corrected controlled evidence while retaining the not-run live outcome."
+    },
+    {
+      "id": "AC-01-t4",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run seven-provider typed source, protected artifact and pilot/closure consumer fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [],
+      "note": "Seven-provider fixture and S07 regression tests passed in this repair run.",
+      "planStep": {
+        "id": "execution",
+        "title": "Make two real connector paths independently verifiable"
+      },
+      "started_at": "2026-11-08T20:17:26.348Z",
+      "finished_at": "2026-11-08T20:17:26.348Z",
+      "run_id": "orch:0ccbcfc3-d7f7-5a43-a449-1caa7735b79b",
+      "attempt": 1,
+      "checkpoint_note": "Seven-provider fixture and S07 regression tests passed in this repair run."
+    },
+    {
+      "id": "F1-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Validate broker evidence against the full authorized Argo CD namespace",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/provider_profile_source.py"
+      ],
+      "note": "Mechanical repair: compare work.namespace directly with the selected full namespace. Go normalization, binding identity, and independent native checks remain unchanged.",
+      "planStep": {
+        "id": "namespace-repair",
+        "title": "Preserve the full authorized Argo CD namespace"
+      },
+      "started_at": "2026-11-08T22:09:55.127Z",
+      "finished_at": "2026-11-08T22:09:55.127Z",
+      "run_id": "314d1cfd-cecd-5b8f-9464-f7af84ef674f",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical repair: compare work.namespace directly with the selected full namespace. Go normalization, binding identity, and independent native checks remain unchanged."
+    },
+    {
+      "id": "F1-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify real broker wire shape and reject wrong project or application namespaces",
+      "status": "done",
+      "covers": [
+        "F1-c1"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_two_provider_execution_source.py"
+      ],
+      "note": "Reproduced the failure before the source fix. Corrected the synthetic fixture and added actual Gateway-function serialization-to-consumer coverage plus shortened, wrong-project, and wrong-namespace refusals. Focused suite: 18 passed and 20 subtests passed.",
+      "planStep": {
+        "id": "namespace-repair",
+        "title": "Preserve the full authorized Argo CD namespace"
+      },
+      "started_at": "2026-11-08T22:09:55.127Z",
+      "finished_at": "2026-11-08T22:09:55.127Z",
+      "run_id": "314d1cfd-cecd-5b8f-9464-f7af84ef674f",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced the failure before the source fix. Corrected the synthetic fixture and added actual Gateway-function serialization-to-consumer coverage plus shortened, wrong-project, and wrong-namespace refusals. Focused suite: 18 passed and 20 subtests passed."
+    }
+  ]
+}

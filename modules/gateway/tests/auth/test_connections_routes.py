@@ -445,6 +445,7 @@ async def test_atlassian_mcp_adapter_observation_serializes_and_verifies_real_ro
     from pathlib import Path
 
     import httpx
+    from botocore.credentials import Credentials
     from fastapi import Request
 
     root = Path(__file__).resolve().parents[4]
@@ -563,6 +564,11 @@ async def test_atlassian_mcp_adapter_observation_serializes_and_verifies_real_ro
         return {"kms": KMS(), "bedrock-agentcore": identity}[service]
 
     monkeypatch.setattr(tool_adapter_observation.boto3, "client", sdk_client)
+    monkeypatch.setattr(
+        tool_adapter_observation.boto3,
+        "Session",
+        lambda: SimpleNamespace(get_credentials=lambda: Credentials("testing", "testing", "testing")),
+    )
     sdk_calls = []
 
     def resource_token(**kwargs):

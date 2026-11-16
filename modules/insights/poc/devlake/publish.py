@@ -91,6 +91,21 @@ def check_evidence(checks_path, revision, component, digest, schema_digest):
     return sbom_digest
 
 
+def inspect_execution(layout, image_digest, revision):
+    """Bind runtime bytes to the same inspected OCI image used for publication."""
+    layout = Path(layout)
+    inspect(layout, image_digest, revision, "api")
+    index = json.loads((layout / "index.json").read_bytes())
+    manifest = json.loads(blob(layout, index["manifests"][0]))
+    with tarfile.open(layout / "blobs" / "sha256" / manifest["layers"][-1]["digest"][7:], "r:*") as layer:
+        executable = layer.extractfile("usr/local/bin/connector-api")
+        executable_digest = hashlib.file_digest(executable, "sha256").hexdigest()
+        source = layer.extractfile("usr/share/devlake/source-manifest.json").read()
+    return {"image_digest": image_digest, "customization_commit": revision,
+            "source_manifest_sha256": hashlib.sha256(source).hexdigest(),
+            "executable_sha256": executable_digest}
+
+
 def verify_target(uri, account, region, repository):
     if (not re.fullmatch(r"[0-9]{12}", account) or not re.fullmatch(r"[a-z]{2}-[a-z]+-[0-9]", region) or
             not REPOSITORY.fullmatch(repository) or
@@ -99,10 +114,16 @@ def verify_target(uri, account, region, repository):
 
 
 def broker(label, *command):
+    adapter = os.environ.get("ADP_DEVLAKE_SOURCE_CREDENTIAL_ADAPTER")
+    if adapter:
+        if adapter != "github-oidc":
+            raise ValueError("unsupported selected source credential adapter")
+        import source_credentials
+        return source_credentials.broker(label, *command)
     try:
         return subprocess.check_output(["adp-cred", "assume", "--service", "aws", "--label", label,
                                         "--exec", *command], stderr=subprocess.DEVNULL, text=True).strip()
-    except subprocess.CalledProcessError as error:
+    except subprocess.CalledProcessError:
         raise ValueError("selected credential broker operation failed") from None
 
 def existing_digest(args, tag):
@@ -143,7 +164,10 @@ def publish(args, finalizer_preflight):
     expected_arn = f"arn:aws:sts::{args.account}:assumed-role/{args.role}/"
     if identity["Account"] != args.account or not identity["Arn"].startswith(expected_arn):
         raise ValueError("selected AWS account or exact assumed role differs from publication scope")
-    finalizer_preflight(args.repository_uri, args.expected_digest, args.component)
+    preflight = finalizer_preflight(args.repository_uri, args.expected_digest, args.component)
+    if (not isinstance(preflight, dict) or
+            set(preflight) != {"pilot_id", "ledger_table", "ledger_sha256", "checked_at", "operator"}):
+        raise ValueError("protected finalizer preflight did not return ledger evidence")
     repository = json.loads(broker(args.connection_label, "aws", "ecr", "describe-repositories", "--region",
                                    args.region, "--repository-names", args.repository, "--output", "json"))["repositories"]
     if (len(repository) != 1 or repository[0]["repositoryUri"] != args.repository_uri or
@@ -174,9 +198,14 @@ def publish(args, finalizer_preflight):
                                        "imageTag=" + tag, "--output", "json"))["imageDetails"]
     if len(registry_image) != 1 or registry_image[0]["imageDigest"] != readback:
         raise ValueError("ECR digest readback differs from checked artifact; no publication receipt")
-    finalizer_preflight(args.repository_uri, args.expected_digest, args.component)
+    post_readback = finalizer_preflight(args.repository_uri, args.expected_digest, args.component)
+    if (not isinstance(post_readback, dict) or set(post_readback) != set(preflight) or
+            any(post_readback[field] != preflight[field] for field in
+                ("pilot_id", "ledger_table", "ledger_sha256", "operator"))):
+        raise ValueError("post-readback finalizer preflight differs from publication authorization")
     return {"component": args.component, "revision": args.revision, "image_digest": readback,
-            "repository_uri": args.repository_uri, "schema_sha256": schema_digest, "sbom_sha256": sbom_digest}
+            "repository_uri": args.repository_uri, "schema_sha256": schema_digest, "sbom_sha256": sbom_digest,
+            "preflight": preflight, "post_readback": post_readback}
 
 
 def main():

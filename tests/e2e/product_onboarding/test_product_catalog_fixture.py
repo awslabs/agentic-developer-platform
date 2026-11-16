@@ -99,6 +99,16 @@ def test_owned_catalog_manifest_retries_and_cleanup_require_both_receipts(tmp_pa
     assert publish_membership_fixture(state, path) == str(path)
     fixture = load_membership_fixture(path, binding, plan["source_revision"])
     assert {row["relationship_id"] for row in fixture["portfolios"]} == {"first", "second"}
+    alias = tmp_path / "alias.json"
+    alias.symlink_to(path)
+    with pytest.raises(ValueError, match="protected absolute file"):
+        load_membership_fixture(alias, binding, plan["source_revision"])
+    path.chmod(0o644)
+    with pytest.raises(ValueError, match="owned private file"):
+        load_membership_fixture(path, binding, plan["source_revision"])
+    path.chmod(0o600)
+    with pytest.raises(ValueError, match="selected source"):
+        load_membership_fixture(path, binding, "c" * 40)
     with pytest.raises(FileExistsError):
         publish_membership_fixture(state, path)
     with pytest.raises(ValueError, match="independent absence"):
@@ -117,6 +127,25 @@ def test_owned_catalog_manifest_retries_and_cleanup_require_both_receipts(tmp_pa
         publish_membership_fixture(state, tmp_path / "cleaned-catalog.json")
     with pytest.raises(ValueError, match="recorded cleanup"):
         record_membership_cleanup(state, {"Commerce": expected["Commerce"]})
+
+
+def test_separate_products_in_one_run_have_disjoint_keys_and_legacy_retries_keep_keys():
+    binding = {"run_id": "two-pass-run", "source_revision": "a" * 40,
+               "tenant_id": "tenant", "actor_id": "actor"}
+    plan = pinned_membership_scenario("a" * 40, "b" * 40, binding["run_id"], "2026-11-15T00:00:00Z")
+    first_product = {"product_id": "first", "project_id": "first-project", "product_name": "Same name"}
+    second_product = {"product_id": "second", "project_id": "second-project", "product_name": "Same name"}
+    first, second = LocalState(binding), LocalState(binding)
+    one = begin_membership_fixture(first, plan, first_product)
+    two = begin_membership_fixture(second, plan, second_product)
+    keys = lambda document: {key for entry in document["portfolios"] for key in entry["keys"].values()}
+    assert keys(one).isdisjoint(keys(two))
+    assert begin_membership_fixture(second, plan, second_product) == two
+    # Recovery must never replace an already-dispatched legacy key.
+    first.document["catalog"]["portfolios"][0]["keys"]["membership"] = "original-legacy-key"
+    restored = begin_membership_fixture(first, plan, first_product)
+    assert restored["portfolios"][0]["keys"]["membership"] == "original-legacy-key"
+    assert first.saved == 1
 
 
 def test_browser_state_refuses_release_with_unfinished_catalog_cleanup():
@@ -157,71 +186,31 @@ def test_catalog_browser_readback_rejects_unbounded_pagination():
     assert request.calls == 10
 
 
-def test_catalog_browser_reopens_owned_run_without_retiring_pending_catalog(tmp_path, monkeypatch):
+def test_catalog_browser_uses_shared_owned_suite_provider(monkeypatch):
     import inspect
 
     from tests.e2e.new_ui import conftest as browser_fixtures
-    from tests.e2e.new_ui import product_fixture_provider as provider_module
     from tests.e2e.new_ui.test_product_catalog import test_catalog_membership
 
     assert "product_catalog_provider" in inspect.signature(test_catalog_membership).parameters
-    fixture_path = tmp_path / "catalog.json"
-    fixture_path.write_text("{}")
-    fixture_path.chmod(0o600)
-    for name, value in (
-        ("PRODUCT_CATALOG_LIVE_ENABLED", "1"),
-        ("PRODUCT_RECOVERY_RUN_ID", "product-12-1"),
-        ("PRODUCT_CATALOG_FIXTURE_PATH", str(fixture_path)),
-        ("PRODUCT_EXPECTED_REVISION", "a" * 40),
-    ):
-        monkeypatch.setenv(name, value)
-
-    calls = []
-    class Context:
-        request = object()
-
-        def close(self):
-            calls.append("closed")
-
-    class Browser:
-        def new_context(self, **options):
-            assert options == {"service_workers": "block"}
-            calls.append("opened")
-            return Context()
-
     provider = object()
-    def build_provider(environment, base_url, request, control, **options):
-        assert environment["PRODUCT_RECOVERY_RUN_ID"] == "product-12-1"
-        assert (base_url, request, control, options) == (
-            "https://example.test", Context.request, "control",
-            {"recovery_run_id": "product-12-1"},
-        )
-        calls.append("recovered")
-        return provider
+    calls = []
 
-    monkeypatch.setattr(provider_module, "build_provider", build_provider)
+    class Request:
+        def getfixturevalue(self, name):
+            calls.append(name)
+            return provider
+
     fixture = browser_fixtures.product_catalog_provider.__wrapped__
-    opened = fixture(Browser(), "control", "https://example.test")
-    assert next(opened) is provider
-    with pytest.raises(StopIteration):
-        next(opened)
-    assert calls == ["opened", "recovered", "closed"]
+    monkeypatch.setenv("PRODUCT_CATALOG_LIVE_ENABLED", "1")
+    assert fixture(Request()) is provider
+    assert calls == ["catalog_suite_provider"]
 
-    monkeypatch.delenv("PRODUCT_RECOVERY_RUN_ID")
-    with pytest.raises(pytest.fail.Exception, match="run-owned live fixture"):
-        next(fixture(Browser(), "control", "https://example.test"))
-    assert calls == ["opened", "recovered", "closed"]
-
-    monkeypatch.setenv("PRODUCT_RECOVERY_RUN_ID", "product-12-1")
-    link = tmp_path / "alias.json"
-    link.symlink_to(fixture_path)
-    monkeypatch.setenv("PRODUCT_CATALOG_FIXTURE_PATH", str(link))
-    with pytest.raises(pytest.fail.Exception, match="protected membership fixture"):
-        next(fixture(Browser(), "control", "https://example.test"))
-    assert calls == ["opened", "recovered", "closed"]
-
-    fixture_path.chmod(0o644)
-    monkeypatch.setenv("PRODUCT_CATALOG_FIXTURE_PATH", str(fixture_path))
-    with pytest.raises(pytest.fail.Exception, match="protected membership fixture"):
-        next(fixture(Browser(), "control", "https://example.test"))
-    assert calls == ["opened", "recovered", "closed"]
+    for value in (None, "0", "true"):
+        if value is None:
+            monkeypatch.delenv("PRODUCT_CATALOG_LIVE_ENABLED", raising=False)
+        else:
+            monkeypatch.setenv("PRODUCT_CATALOG_LIVE_ENABLED", value)
+        with pytest.raises(pytest.fail.Exception, match="run-owned live fixture"):
+            fixture(Request())
+        assert calls == ["catalog_suite_provider"]

@@ -1,4 +1,5 @@
 mock_provider "aws" {
+  mock_data "aws_ami" { defaults = { root_device_name = "/dev/xvda", block_device_mappings = [{ device_name = "/dev/xvda", ebs = { volume_size = "40" } }] } }
   mock_data "aws_subnet" { defaults = { vpc_id = "vpc-0123456789abcdef0", map_public_ip_on_launch = false } }
   mock_data "aws_security_group" { defaults = { vpc_id = "vpc-0123456789abcdef0" } }
   mock_data "aws_network_interface" { defaults = { subnet_id = "subnet-0123456789abcdef0" } }
@@ -23,7 +24,7 @@ override_resource {
 override_resource {
   target          = aws_vpc_endpoint.cache
   override_during = plan
-  values          = { id = "vpce-0123456789abcdef0", network_interface_ids = ["eni-0123456789abcdef0"] }
+  values          = { id = "vpce-0123456789abcdef0", network_interface_ids = ["eni-0123456789abcdef0"], dns_entry = [{ dns_name = "*.vpce-0123456789abcdef0.s3.us-east-1.vpce.amazonaws.com", hosted_zone_id = "ZEXAMPLE" }] }
 }
 override_data {
   target = data.aws_network_interface.endpoint["42/cache"]
@@ -56,13 +57,14 @@ mock_provider "external" {
 override_data {
   target = data.terraform_remote_state.platform
   values = { outputs = {
-    vpc_id                     = "vpc-0123456789abcdef0"
-    private_subnet_ids         = ["subnet-0123456789abcdef0"]
-    eks_security_group_id      = "sg-0123456789abcdef0"
-    eks_cluster_name           = "example-cluster"
-    eks_cluster_endpoint       = "https://eks.example.test"
-    eks_cluster_ca_certificate = "Y2E="
-    eks_oidc_provider_arn      = "arn:aws:iam::123456789012:oidc-provider/oidc.eks.us-east-1.amazonaws.com/id/EXAMPLE"
+    vpc_id                        = "vpc-0123456789abcdef0"
+    private_subnet_ids            = ["subnet-0123456789abcdef0"]
+    eks_security_group_id         = "sg-0123456789abcdef0"
+    eks_cluster_security_group_id = "sg-0123456789abcdef2"
+    eks_cluster_name              = "example-cluster"
+    eks_cluster_endpoint          = "https://eks.example.test"
+    eks_cluster_ca_certificate    = "Y2E="
+    eks_oidc_provider_arn         = "arn:aws:iam::123456789012:oidc-provider/oidc.eks.us-east-1.amazonaws.com/id/EXAMPLE"
   } }
 }
 override_data {
@@ -125,6 +127,21 @@ run "render_production_manager" {
       ])
     )
     error_message = "The pinned chart must render distinct group managers/ASGs/cache with no credential-bearing Secret."
+  }
+}
+
+run "qualification_managers_use_their_own_cache_bucket" {
+  command = plan
+  variables {
+    qualification_run_id = "4ed14edc-f4c3-4e42-b0e7-bc61466ab27f"
+  }
+  assert {
+    condition = alltrue([
+      for group_id in ["42", "43"] :
+      strcontains(yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/configmap.yaml"])).data["config.template.toml"], "BucketName = \"adp-test-gitlab-runners-123456789012-q-4ed14edcf4c34e42\"") &&
+      !strcontains(yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/configmap.yaml"])).data["config.template.toml"], "BucketName = \"adp-test-gitlab-runners-123456789012\"")
+    ])
+    error_message = "Qualification managers must address the separate run-owned cache bucket authorized by their policies."
   }
 }
 
@@ -205,14 +222,15 @@ run "reject_unsafe_real_chart_executor_configuration" {
     condition = alltrue([
       for group_id in ["42", "43"] :
       strcontains(yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/configmap.yaml"])).data["config.template.toml"], "debug_trace_disabled = true") &&
-      strcontains(yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/configmap.yaml"])).data["config.template.toml"], "allowed_images = [\"${var.job_image_digest}\"]") &&
-      strcontains(yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/configmap.yaml"])).data["config.template.toml"], "user = \"10001:10001\"") &&
-      strcontains(yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/configmap.yaml"])).data["config.template.toml"], "services_limit = 0") &&
+      strcontains(yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/configmap.yaml"])).data["config.template.toml"], "allowed_images = []") &&
+      strcontains(yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/configmap.yaml"])).data["config.template.toml"], "allowed_services = []") &&
+      !strcontains(yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/configmap.yaml"])).data["config.template.toml"], "user = ") &&
+      strcontains(yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/configmap.yaml"])).data["config.template.toml"], "services_limit = 3") &&
       strcontains(yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/configmap.yaml"])).data["config.template.toml"], "cap_drop = [\"ALL\"]") &&
       strcontains(yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/configmap.yaml"])).data["config.template.toml"], "security_opt = [\"no-new-privileges:true\"]") &&
       !strcontains(nonsensitive(data.helm_template.manager[group_id].manifest), "/var/run/docker.sock")
     ])
-    error_message = "The real pinned chart must retain non-root, non-privileged, exact-image job restrictions."
+    error_message = "The real pinned chart must retain non-privileged, isolated standard-image job restrictions."
   }
 }
 
@@ -222,16 +240,20 @@ run "verify_rendered_job_admission_path" {
     condition = alltrue([
       for group_id in ["42", "43"] :
       strcontains(yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/configmap.yaml"])).data["config.template.toml"], "executor = \"docker-autoscaler\"") &&
-      strcontains(yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/configmap.yaml"])).data["config.template.toml"], "allowed_images = [\"${var.job_image_digest}\"]") &&
-      strcontains(yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/configmap.yaml"])).data["config.template.toml"], "user = \"10001:10001\"") &&
-      strcontains(yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/configmap.yaml"])).data["config.template.toml"], "services_limit = 0") &&
+      strcontains(yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/configmap.yaml"])).data["config.template.toml"], "allowed_images = []") &&
+      strcontains(yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/configmap.yaml"])).data["config.template.toml"], "allowed_services = []") &&
+      !strcontains(yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/configmap.yaml"])).data["config.template.toml"], "user = ") &&
+      strcontains(yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/configmap.yaml"])).data["config.template.toml"], "services_limit = 3") &&
       strcontains(yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/configmap.yaml"])).data["config.template.toml"], "cap_drop = [\"ALL\"]") &&
       strcontains(yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/configmap.yaml"])).data["config.template.toml"], "security_opt = [\"no-new-privileges:true\"]") &&
-      strcontains(yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/configmap.yaml"])).data["config.template.toml"], "extra_hosts = [\"gitlab.example.test:${data.aws_network_interface.endpoint["${group_id}/gitlab"].private_ip}\", \"s3.us-east-1.amazonaws.com:${data.aws_network_interface.endpoint["${group_id}/cache"].private_ip}\"]") &&
+      strcontains(yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/configmap.yaml"])).data["config.template.toml"], "extra_hosts = [\"gitlab.example.test:${data.aws_network_interface.endpoint["${group_id}/gitlab"].private_ip}\", \"bucket.vpce-0123456789abcdef0.s3.us-east-1.vpce.amazonaws.com:${data.aws_network_interface.endpoint["${group_id}/cache"].private_ip}\"]") &&
       !strcontains(nonsensitive(data.helm_template.manager[group_id].manifest), "/var/run/docker.sock") &&
+      strcontains(yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/configmap.yaml"])).data["config.template.toml"], "/run/adp-buildkit:/run/adp-buildkit:ro") &&
+      !strcontains(nonsensitive(data.helm_template.manager[group_id].manifest), "/var/lib/adp-buildkit:") &&
+      strcontains(base64decode(nonsensitive(aws_launch_template.job[group_id].user_data)), filesha256("${path.module}/image/buildkit.py")) &&
       strcontains(base64decode(nonsensitive(aws_launch_template.job[group_id].user_data)), "test \"$(sha256sum /usr/local/libexec/adp-job-host | cut -d' ' -f1)\" = \"${filesha256("${path.module}/templates/job-user-data.sh.tftpl")}\"") &&
       strcontains(base64decode(nonsensitive(aws_launch_template.job[group_id].user_data)), "systemctl start adp-job-observer.service\n/usr/local/libexec/adp-job-host --allow \"${data.aws_network_interface.endpoint["${group_id}/gitlab"].private_ip}\" \"${data.aws_network_interface.endpoint["${group_id}/cache"].private_ip}\"") &&
-      strcontains(base64decode(nonsensitive(aws_launch_template.job[group_id].user_data)), "systemctl stop adp-job-observer.service\nsystemctl restart adp-job-firewall.service\nsystemctl restart docker.service\nsystemctl start adp-job-observer.service\ntest \"$(sha256sum /usr/local/libexec/adp-job-images | cut -d' ' -f1)\" = \"${filesha256("${path.module}/bootstrap/verify_images.py")}\"\npython3 /usr/local/libexec/adp-job-images '${var.job_image_digest}' '${try(local.release_lock.helper_image, "")}'\n/usr/local/libexec/adp-job-host --ready\nsystemctl restart sshd.service\n/usr/local/libexec/adp-job-host --verify")
+      strcontains(base64decode(nonsensitive(aws_launch_template.job[group_id].user_data)), "systemctl stop adp-job-observer.service\nsystemctl restart adp-job-firewall.service\nsystemctl restart docker.service\nsystemctl start adp-job-observer.service\ntest \"$(sha256sum /usr/local/libexec/adp-job-images | cut -d' ' -f1)\" = \"${filesha256("${path.module}/bootstrap/verify_images.py")}\"\npython3 /usr/local/libexec/adp-job-images '${var.job_image_digest}' '${try(local.release_lock.helper_image, "")}'\npython3 /usr/local/libexec/adp-buildkit-host start\n/usr/local/libexec/adp-job-host --ready\nsystemctl restart sshd.service\n/usr/local/libexec/adp-job-host --verify")
     ])
     error_message = "The real chart's restricted job configuration must match the checked host script, group endpoints and deny-before-SSH boot order."
   }
@@ -256,6 +278,8 @@ run "verify_one_use_manager_restart_gate" {
       yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/deployment.yaml"])).spec.strategy.type == "Recreate" &&
       yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/deployment.yaml"])).spec.template.spec.containers[1].name == "manager-guard" &&
       yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/deployment.yaml"])).spec.template.spec.containers[1].image == try(local.release_lock.bootstrap_image, "") &&
+      strcontains(join(" ", yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/deployment.yaml"])).spec.template.spec.containers[1].readinessProbe.exec.command), "('alive','lease')") &&
+      strcontains(join(" ", yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/deployment.yaml"])).spec.template.spec.containers[1].readinessProbe.exec.command), "(p/'ack').read_text() == (p/'request').read_text()") &&
       strcontains(yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/configmap.yaml"])).data["pre-entrypoint-script"], "/runner-guard/ack") &&
       strcontains(yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/configmap.yaml"])).data["config.template.toml"], "max_use_count = 1") &&
       strcontains(yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/configmap.yaml"])).data["config.template.toml"], "capacity_per_instance = 1") &&
@@ -277,11 +301,11 @@ run "render_shared_gitlab_and_exact_cache_route" {
         aws_vpc_security_group_egress_rule.job_https["${group_id}/gitlab"].cidr_ipv4 == "10.0.0.10/32" &&
         aws_vpc_security_group_egress_rule.job_https["${group_id}/cache"].cidr_ipv4 == "10.0.0.14/32" &&
         !aws_vpc_endpoint.cache.private_dns_enabled &&
-        try(yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/deployment.yaml"])).spec.template.spec.hostAliases, []) == [{ ip = data.aws_network_interface.endpoint["${group_id}/cache"].private_ip, hostnames = ["s3.us-east-1.amazonaws.com"] }] &&
-        strcontains(yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/configmap.yaml"])).data["config.template.toml"], "ServerAddress = \"s3.us-east-1.amazonaws.com\"") &&
-        strcontains(base64decode(nonsensitive(aws_launch_template.job[group_id].user_data)), "\"10.0.0.14\" \"s3.us-east-1.amazonaws.com\" >> /etc/hosts") &&
+        try(yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/deployment.yaml"])).spec.template.spec.hostAliases, []) == [{ ip = data.aws_network_interface.endpoint["${group_id}/cache"].private_ip, hostnames = ["bucket.vpce-0123456789abcdef0.s3.us-east-1.vpce.amazonaws.com"] }] &&
+        strcontains(yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/configmap.yaml"])).data["config.template.toml"], "ServerAddress = \"bucket.vpce-0123456789abcdef0.s3.us-east-1.vpce.amazonaws.com\"") &&
+        strcontains(base64decode(nonsensitive(aws_launch_template.job[group_id].user_data)), "\"10.0.0.14\" \"bucket.vpce-0123456789abcdef0.s3.us-east-1.vpce.amazonaws.com\" >> /etc/hosts") &&
         strcontains(yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/configmap.yaml"])).data["config.template.toml"], "PathStyle = true") &&
-        strcontains(base64decode(nonsensitive(aws_launch_template.job[group_id].user_data)), "s3.us-east-1.amazonaws.com") &&
+        strcontains(base64decode(nonsensitive(aws_launch_template.job[group_id].user_data)), "bucket.vpce-0123456789abcdef0.s3.us-east-1.vpce.amazonaws.com") &&
         !strcontains(base64decode(nonsensitive(aws_launch_template.job[group_id].user_data)), "\"registry.example.test\" >> /etc/hosts") &&
         length(regexall(">> /etc/hosts", base64decode(nonsensitive(aws_launch_template.job[group_id].user_data)))) == 2 &&
         !strcontains(base64decode(nonsensitive(aws_launch_template.job[group_id].user_data)), "10.0.0.11") &&
@@ -326,6 +350,8 @@ run "runtime_tls_init_path" {
       yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/deployment.yaml"])).spec.template.spec.initContainers[1].securityContext.runAsNonRoot &&
       contains(yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/deployment.yaml"])).spec.template.spec.initContainers[1].args, "adp/test/gitlab-runner/${group_id}") &&
       contains(yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/deployment.yaml"])).spec.template.spec.initContainers[1].args, "--system-id-dir") &&
+      contains([for env in yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/deployment.yaml"])).spec.template.spec.containers[0].env : env.name if try(env.value, "") == "/home/gitlab-runner"], "HOME") &&
+      contains([for mount in yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/deployment.yaml"])).spec.template.spec.containers[0].volumeMounts : mount.mountPath if mount.name == "etc-gitlab-runner" && !try(mount.readOnly, false)], "/home/gitlab-runner/.gitlab-runner") &&
       contains([for mount in yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/deployment.yaml"])).spec.template.spec.containers[0].volumeMounts : mount.mountPath], "/secrets") &&
       contains([for mount in yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/deployment.yaml"])).spec.template.spec.containers[0].volumeMounts : mount.mountPath], "/home/gitlab-runner/.gitlab-runner/certs") &&
       contains([for env in yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/deployment.yaml"])).spec.template.spec.containers[0].env : env.name if try(coalesce(env.value, "unused") == "/secrets/ca.pem", false)], "CI_SERVER_TLS_CA_FILE") &&
@@ -368,9 +394,10 @@ run "render_private_clone_and_transfer_routes" {
       data.aws_ssm_parameter.runner_url.value == "https://gitlab.example.test/gitlab" &&
       alltrue([for group_id in ["42", "43"] :
         yamldecode(helm_release.manager[group_id].values[0]).gitlabUrl == data.aws_ssm_parameter.runner_url.value &&
+        strcontains(yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/configmap.yaml"])).data["config.template.toml"], "FF_NETWORK_PER_BUILD=1") &&
         strcontains(yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/configmap.yaml"])).data["config.template.toml"], "clone_url = \"https://gitlab.example.test/gitlab\"") &&
         strcontains(yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/configmap.yaml"])).data["config.template.toml"], "tls-ca-file = \"/secrets/ca.pem\"") &&
-        strcontains(yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/configmap.yaml"])).data["config.template.toml"], "extra_hosts = [\"gitlab.example.test:10.0.0.10\", \"s3.us-east-1.amazonaws.com:10.0.0.14\"]") &&
+        strcontains(yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/configmap.yaml"])).data["config.template.toml"], "extra_hosts = [\"gitlab.example.test:10.0.0.10\", \"bucket.vpce-0123456789abcdef0.s3.us-east-1.vpce.amazonaws.com:10.0.0.14\"]") &&
         aws_vpc_security_group_egress_rule.job_https["${group_id}/gitlab"].cidr_ipv4 == "10.0.0.10/32" &&
         data.aws_network_interface.endpoint["${group_id}/gitlab"].description == "ELB ${data.aws_lb.gitlab.arn_suffix}"
       ])
@@ -402,4 +429,9 @@ run "manager_pods_fit_quota" {
     ])
     error_message = "Both chart-rendered pods must request and limit resources for Runner, guard and both init containers within the namespace quota."
   }
+}
+
+override_data {
+  target = data.aws_ssm_parameter.gateway_url
+  values = { value = "https://gateway.example.test" }
 }

@@ -34,6 +34,17 @@ data "aws_ssm_parameter" "ca_secret_arn" {
   with_decryption = false
 }
 
+data "aws_ssm_parameter" "gateway_url" {
+  name            = "/adp/${var.environment}/gateway/apigw-invoke-url"
+  with_decryption = false
+  lifecycle {
+    postcondition {
+      condition     = can(regex("^https://[A-Za-z0-9.-]+(/[A-Za-z0-9_-]+)*/?$", self.value))
+      error_message = "CI requires this deployment's canonical HTTPS gateway URL."
+    }
+  }
+}
+
 locals {
   private_gitlab_hostname = try(regex("^https://([^/:?#]+)(?:/gitlab)?$", data.aws_ssm_parameter.runner_url.value)[0], "")
 }
@@ -56,4 +67,8 @@ resource "terraform_data" "discovery" {
       error_message = "Private GitLab HTTPS discovery and exact CA secret reference are required."
     }
   }
+}
+
+locals {
+  active_group_bindings = var.manager_activation_enabled ? local.group_bindings : {}
 }

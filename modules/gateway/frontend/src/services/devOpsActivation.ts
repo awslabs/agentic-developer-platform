@@ -35,7 +35,7 @@ export interface AccessPolicyReadback {
 }
 export type ActivationSettings = DevOpsSettings & {
   classification: string;
-  limits: { max_cost: string; currency: 'USD'; deadline_seconds: number; max_provider_attempts: 1; max_polls: number; concurrency: 1; policy_ref: RecordReference };
+  limits: { max_cost: string; currency: 'USD'; deadline_seconds: number; max_provider_attempts: 1; max_polls: number; concurrency: 1; policy_ref?: RecordReference };
 };
 export interface ActivationReceipt {
   key: string; etag: string; configuration_id: string; previous_revision: number; body: ActivationSettings;
@@ -143,7 +143,7 @@ export function validateResourceReadback(config: SetupConfiguration, binding: Re
   }
 }
 export function buildActivation(config: SetupConfiguration, binding: ResourceBinding, resources: ResourceReadback,
-  policy: AccessPolicyReadback, input: { classification: string; maxCost: string; deadline: number; polls: number; budgetPolicy: unknown }, now = Date.now()): ActivationSettings {
+  policy: AccessPolicyReadback, input: { classification: string; maxCost: string; deadline: number; polls: number }, now = Date.now()): ActivationSettings {
   validateResourceReadback(config, binding, resources, policy, now);
   const settings = config.settings;
   const accounts = settings.devops.accounts as { account_id: string; environments: { environment_ref: RecordReference; resource_refs?: RecordReference[] }[] }[];
@@ -156,12 +156,17 @@ export function buildActivation(config: SetupConfiguration, binding: ResourceBin
   }
   if (!input.classification.trim() || !/^\d+(?:\.\d+)?$/.test(input.maxCost) || !Number.isFinite(Number(input.maxCost)) || Number(input.maxCost) <= 0
     || !Number.isInteger(input.deadline) || input.deadline < 60 || input.deadline > 3600
-    || !Number.isInteger(input.polls) || input.polls < 1 || input.polls > 60 || !referenceValid(input.budgetPolicy, config, 'policy')) {
-    throw new Error('Set a classification, positive USD limit, deadline of 60–3600 seconds, 1–60 polls and an existing revisioned hard organization budget policy.');
+    || !Number.isInteger(input.polls) || input.polls < 1 || input.polls > 60) {
+    throw new Error('Set a classification, positive USD planning estimate, deadline of 60–3600 seconds and 1–60 polls.');
   }
-  return { ...settings, enabled: true, capabilities: ['investigation'], classification: input.classification.trim(),
+  const classification = input.classification.trim();
+  const overrides = classification === settings.classification ? settings.overrides : [
+    ...settings.overrides.filter(override => override.field !== 'classification'),
+    { field: 'classification', value: classification, reason: 'Classification selected for this manual investigation during activation.' },
+  ];
+  return { ...settings, enabled: true, capabilities: ['investigation'], classification, overrides,
     limits: { max_cost: input.maxCost, currency: 'USD', deadline_seconds: input.deadline, max_provider_attempts: 1, max_polls: input.polls,
-      concurrency: 1, policy_ref: input.budgetPolicy },
+      concurrency: 1 },
     devops: { ...settings.devops, access_policy_ref: policy.policy_ref,
       accounts: [{ ...accounts[0], environments: [{ ...accounts[0].environments[0], resource_refs: resources.resource_refs }] }],
       trigger_policies: [{ kind: 'manual', capability: 'investigation', enabled: true, binding_id: binding.binding_id,

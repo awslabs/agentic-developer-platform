@@ -11,7 +11,7 @@ resource "aws_sqs_queue" "dead_letter" {
 resource "aws_sqs_queue" "work" {
   name                       = "${local.name_prefix}-work"
   delay_seconds              = 0
-  visibility_timeout_seconds = var.service_id == "security" ? 5400 : 180
+  visibility_timeout_seconds = var.service_id == "security" ? 5400 : (var.service_id == "devops" ? 720 : (var.service_id == "transform" ? 6 * local.transform_worker_timeout_seconds : 180))
   message_retention_seconds  = 345600
   sqs_managed_sse_enabled    = true
   redrive_policy = jsonencode({
@@ -27,6 +27,7 @@ resource "aws_sqs_queue" "work" {
 resource "aws_lambda_event_source_mapping" "work" {
   event_source_arn        = aws_sqs_queue.work.arn
   function_name           = aws_lambda_function.worker.arn
+  depends_on              = [aws_lambda_function_recursion_config.worker]
   batch_size              = 1
   function_response_types = ["ReportBatchItemFailures"]
   enabled                 = false

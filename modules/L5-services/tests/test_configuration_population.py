@@ -44,6 +44,51 @@ class ConfigurationPopulationTests(unittest.TestCase):
         settings["source_refs"].clear()
         self.assertEqual(self.profile["configuration"]["basic"]["repositories"], [self.repository])
 
+    def test_rescan_preference_is_optional_boolean_and_separate_from_provider_selection(self):
+        for value in (False, True):
+            settings, inherited = populate_settings(self.profile, self.profile_ref, self.sources, {"continuum_auto_rescan": value})
+            self.assertIs(settings["continuum_auto_rescan"], value)
+            self.assertNotIn("continuum", settings)
+            self.assertNotIn("continuum_auto_rescan", inherited)
+        for value in ("true", 1, None):
+            with self.assertRaises(ValueError):
+                populate_settings(self.profile, self.profile_ref, self.sources, {"continuum_auto_rescan": value})
+        with self.assertRaises(ValueError):
+            populate_settings(self.profile, self.profile_ref, self.sources, {"continuum_auto_rescan": True}, 'well_architected')
+
+    def test_delivery_mode_is_security_only_and_cannot_change_native_selection(self):
+        for value in ('pull_request', 'auto_merge'):
+            settings, inherited = populate_settings(self.profile, self.profile_ref, self.sources, {'continuum_delivery_mode': value})
+            self.assertEqual(settings['continuum_delivery_mode'], value)
+            self.assertNotIn('continuum', settings)
+            self.assertNotIn('continuum_delivery_mode', inherited)
+        for value in (True, None, 'merge', {}):
+            with self.assertRaises(ValueError):
+                populate_settings(self.profile, self.profile_ref, self.sources, {'continuum_delivery_mode': value})
+        with self.assertRaises(ValueError):
+            populate_settings(self.profile, self.profile_ref, self.sources, {'continuum_delivery_mode': 'auto_merge'}, 'well_architected')
+
+    def test_security_uses_commit_type_for_profile_options_consent_and_triggers(self):
+        repository = self.reference("repository", "repo-a", "a" * 40)
+        commit = {**repository, "record_type": "repository_commit"}
+        self.profile["configuration"]["basic"]["repositories"] = [repository]
+        self.sources["items"][0]["resources"] = [repository]
+        options = configuration_options(self.profile, self.sources, "security")
+        self.assertIn(commit, options["sources"])
+        choices = {
+            "source_refs": [repository],
+            "overrides": [{"field": "source_refs", "value": [repository], "reason": "Use the selected repository"}],
+            "triggers": [{"kind": "manual", "source_refs": [repository]}],
+        }
+        settings, _ = populate_settings(self.profile, self.profile_ref, self.sources, choices, "security")
+        self.assertEqual(settings["source_refs"], [commit])
+        self.assertEqual(settings["overrides"][0]["value"], [commit])
+        self.assertEqual(settings["triggers"][0]["source_refs"], [commit])
+        inherited, _ = populate_settings(self.profile, self.profile_ref, self.sources, {}, "security")
+        self.assertIn(commit, inherited["source_refs"])
+        self.assertEqual(choices["source_refs"], [repository])
+        self.assertEqual(self.profile["configuration"]["basic"]["repositories"], [repository])
+
     def test_explicit_selections_override_only_the_chosen_fields(self):
         connection = self.reference("connection", "connection-b", "2", "connection-b")
         settings, inherited = populate_settings(self.profile, self.profile_ref, self.sources, {
@@ -151,7 +196,7 @@ class ConfigurationPopulationTests(unittest.TestCase):
         self.assertEqual(options["connections"], [])
         self.assertIn("source_coverage_incomplete", options["unavailable_reasons"])
 
-    def test_well_architected_projects_exact_repository_pin_without_changing_product_or_other_services(self):
+    def test_review_services_project_exact_repository_pin_without_changing_product(self):
         repository = {**self.repository, "record_type": "repository", "record_revision": "a" * 40}
         self.profile["configuration"]["basic"]["repositories"] = [repository]
         self.sources["items"][0]["resources"] = [repository]
@@ -176,8 +221,8 @@ class ConfigurationPopulationTests(unittest.TestCase):
         self.assertEqual(explicit, original)
         self.assertEqual(self.profile, profile_before)
         self.assertEqual(self.sources, sources_before)
-        self.assertEqual(configuration_options(self.profile, self.sources)["sources"], raw_sources)
-        self.assertEqual(populate_settings(self.profile, self.profile_ref, self.sources, {})[0]["source_refs"], raw_sources)
+        self.assertEqual(configuration_options(self.profile, self.sources)["sources"], expected)
+        self.assertEqual(populate_settings(self.profile, self.profile_ref, self.sources, {})[0]["source_refs"], expected)
         for altered in ({**expected[0], "record_revision": "b" * 40}, {**expected[0], "tenant_id": "foreign"}):
             invalid = {**choices, "source_refs": [altered],
                        "overrides": [{"field": "source_refs", "value": [altered], "reason": "Changed choice"}]}

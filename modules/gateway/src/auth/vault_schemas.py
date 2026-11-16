@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from pydantic import BaseModel, field_validator, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from src.shared.models.vault import CredentialType
 
@@ -28,6 +28,9 @@ class CredentialCreate(BaseModel):
     credential_type: CredentialType
     value: str  # Raw secret value — stored in SM, never returned
     scope_hint: str = "user"  # "user" | "team" | "org" | "domain_app"
+    team_id: str | None = Field(
+        default=None, min_length=1, max_length=255, description="For team scope, select a team in your organization; defaults to your primary team."
+    )
     # domain_app_id is required when scope_hint == "domain_app"
     domain_app_id: str | None = None
     scopes: dict | None = None
@@ -45,6 +48,8 @@ class CredentialCreate(BaseModel):
     def validate_domain_app_id(self) -> CredentialCreate:
         if self.scope_hint == "domain_app" and not self.domain_app_id:
             raise ValueError("domain_app_id is required when scope_hint is 'domain_app'")
+        if self.team_id is not None and self.scope_hint != "team":
+            raise ValueError("team_id requires team scope")
         return self
 
 
@@ -84,7 +89,8 @@ class CredentialResponse(BaseModel):
     label: str
     credential_type: str
     provider: str | None = None
-    scope: str  # "user" | "team" | "org" | "domain_app"
+    scope: str  # "user" | "team" | "org" | "domain_app" | "product"
+    product_id: str | None = None
     scopes: dict | None
     expires_at: datetime | None
     last_used_at: datetime | None
@@ -103,6 +109,7 @@ class CredentialResponse(BaseModel):
             credential_type=cred.credential_type,
             provider=cred.provider,
             scope=cred.owner_scope,
+            product_id=cred.product_id,
             scopes=cred.scopes,
             expires_at=cred.expires_at,
             last_used_at=cred.last_used_at,

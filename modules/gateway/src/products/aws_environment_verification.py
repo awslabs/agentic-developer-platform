@@ -52,7 +52,12 @@ async def observe_aws_environment(binding, credential, *, now=None):
                 session_duration_seconds=900,
                 default_region=region,
                 aws_region=region,
-                user_id=credential.user_id,
+                user_id=credential.user_id or "product-source-verification",
+                **(
+                    {"product_id": credential.product_id, "tenant_id": credential.org_id, "project_id": binding.project_id}
+                    if credential.product_id
+                    else {}
+                ),
                 agent_id="product-source-verification",
                 task_id=f"binding-{binding.id}",
                 label=credential.label,

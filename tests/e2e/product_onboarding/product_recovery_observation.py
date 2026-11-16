@@ -54,6 +54,7 @@ def prepare_restore(cfg, run_id, aws, store, *, baseline_reader=read_baseline):
     baseline, baseline_ref = baseline_reader(
         aws, account=account, region=cfg["region"],
         repository=os.environ["GITHUB_REPOSITORY"], repository_id=target["repository_id"],
+        selection=cfg.get("product_rollback_baseline"),
     )
     state = RetainedQualification(store, candidate, baseline)
     report = state.load()
@@ -119,7 +120,10 @@ def serving(cfg, aws, artifact, admissions):
     if cluster.get("name") != selected["cluster"] or cluster.get("status") != "ACTIVE" or cluster.get("arn") != selected["cluster_arn"]:
         raise ports.PortError("Product rollback cluster identity differs")
     signed = ReleaseArtifact.model_validate(artifact)
-    expected = signed.model_copy(update={"product_profile_enabled": admissions})
+    expected = signed.model_copy(update={
+        "product_profile_enabled": admissions,
+        "product_onboarding_enabled": admissions and signed.product_onboarding_enabled,
+    })
     kubernetes = KubernetesRuntime(
         aws.session(),
         cluster,
@@ -180,6 +184,7 @@ def observe(
         region=cfg["region"],
         repository=os.environ["GITHUB_REPOSITORY"],
         repository_id=target["repository_id"],
+        selection=cfg.get("product_rollback_baseline"),
     )
     state = RetainedQualification(store, candidate, baseline)
     report = state.load()
@@ -188,8 +193,8 @@ def observe(
         or report.get("status") != "incomplete"
         or candidate.get("product_profile_enabled") is not True
         or baseline.get("product_profile_enabled") is not True
-        or candidate.get("product_onboarding_enabled") is not False
-        or baseline.get("product_onboarding_enabled") is not False
+        or type(candidate.get("product_onboarding_enabled")) is not bool
+        or baseline.get("product_onboarding_enabled") is not candidate["product_onboarding_enabled"]
         or report.get("candidate") != qualification.release_identity(candidate)
         or report.get("baseline") != qualification.release_identity(baseline)
         or target.get("account_id") != account
@@ -249,7 +254,7 @@ def observe(
         "migration_head": runtime["migration_head"],
         "pod_uids": runtime["pod_uids"],
         "product_profile_enabled": admissions,
-        "product_onboarding_enabled": False,
+        "product_onboarding_enabled": admissions and artifact["product_onboarding_enabled"],
         "account_id": artifact["account_id"],
         "region": artifact["region"],
         "resource_id": artifact["resource_id"],

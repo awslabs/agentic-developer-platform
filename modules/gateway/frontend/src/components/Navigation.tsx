@@ -17,6 +17,7 @@ const iconPaths: Record<string, string> = {
   '📊': 'M4 20v-7h4v7M10 20V4h4v16M16 20v-10h4v10',
   '🔄': 'M20 7v5h-5M4 17v-5h5M5.5 9A7 7 0 0 1 18 7l2 5M4 12l2 5a7 7 0 0 0 12.5-2',
   '📈': 'M3 19h18M4 15l5-5 4 3 7-8M16 5h4v4',
+  '🧭': 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20M16 8l-2 6-6 2 2-6z',
   '🏢': 'M4 20V5h11v15M15 10h5v10M3 20h18M7 8h2M11 8h2M7 12h2M11 12h2M7 16h2M11 16h2',
   '👥': 'M16 20v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 10a3 3 0 1 0 0-6 3 3 0 0 0 0 6M22 20v-2a4 4 0 0 0-3-3.87M16 4.13a3 3 0 0 1 0 5.74',
   '📝': 'M5 3h10l4 4v14H5zM14 3v5h5M8 12h8M8 16h7',
@@ -121,9 +122,9 @@ export function Navigation() {
     navItems.push({ to: '/ratelimits', label: 'Rate Limits', icon: '⏱️' });
   }
 
-  // Knowledge management for all authenticated users (Issue #1794)
+  // Context for all authenticated users (Issue #1794)
   if (features.knowledge) {
-    navItems.push({ to: '/knowledge', label: 'Knowledge', icon: '📚' });
+    navItems.push({ to: '/knowledge', label: 'Context', icon: '📚' });
   }
 
   // Agent Activity for all authenticated users (Issue #1457)
@@ -149,37 +150,16 @@ export function Navigation() {
     navItems.push({ to: '/budget', label: 'Budget & Spend', icon: '💵' });
   }
 
-  // Superplane domain app (Issue #5037, EPIC #4910).
-  //
-  // Feature-gated because `superplane` is fail-CLOSED in `ALL_FEATURES_ENABLED`: an
-  // environment not running the domain app must not advertise a menu item whose route
-  // redirects straight back to the dashboard. Deliberately UNGATED by permission —
-  // nothing tenant-scoped ships behind this flag yet, so there is no permission to
-  // check, and inventing one here would hide the entry from the operators enabling it.
-  if (features.superplane) {
-    navItems.push({ to: '/superplane', label: 'Superplane', icon: '🛩️' });
-  }
-
-  // Agent Chat for all authenticated users (Issue #97)
-  if (features.chat) {
-    navItems.push({ to: '/chat', label: 'Agent Chat', icon: '🤖' });
-  }
-
-  // My conversations (#9027): every conversation across harnesses and origins, newest first.
-  if (features.chat) {
-    navItems.push({ to: '/my-conversations', label: 'My conversations', icon: '💬' });
-  }
-
-  // Setup page for all authenticated users
-  // Label is "CLI Setup", not "Claude Code Setup": the page covers Codex too
-  // (Issue #4159). Route is unchanged.
-  navItems.push({ to: '/setup', label: 'CLI Setup', icon: '⚙️' });
+  // Desktop apps and CLI tools share the existing route for all authenticated users.
+  navItems.push({ to: '/setup', label: 'Apps & CLI Setup', icon: '⚙️' });
 
   // Dev Box — the owner's EC2 Crew box (Issue #8094). Same flag as the route's FeatureGate;
   // the page itself shows the policy-denied state when the tenant has no Dev Box policy.
   if (features.crew_dashboard) {
     navItems.push({ to: '/settings/dev-box', label: 'Dev Box', icon: '🖥️' });
   }
+
+  navItems.push({ to: '/settings/tools', label: 'My Tools', icon: '⚙️' });
 
   // Connections page — link external services (Issue #465)
   if (features.connections) {
@@ -215,13 +195,12 @@ export function Navigation() {
     navItems.push({ to: '/admin/access-requests', label: 'Access Requests', icon: '📋' });
   }
 
-  // Indexing Status page for platform admins (Issue #1424)
-  if (features.indexing && isPlatformAdmin()) {
-    navItems.push({ to: '/admin/indexing', label: 'Indexing Status', icon: '🔍' });
-  }
-
   if (hasPermission(Permission.TOOLS_MANAGE)) {
     navItems.push({ to: '/admin/tools', label: 'Tool access', icon: '⚙️' });
+  }
+
+  if (isPlatformAdmin()) {
+    navItems.push({ to: '/admin/smart-endpoint', label: 'Smart Endpoint', icon: '🧭' });
   }
 
   // Legacy Tenant Org Links menu, controlled per deployment.
@@ -253,13 +232,13 @@ export function Navigation() {
           <span>{item.label}</span>
         </NavLink>
       ))}
-      {/* External: GitLab SSO (Issue #3775, Wave 2).
+      {/* External: GitLab SSO (Issue #3775, Wave 2; restored by #9977).
           `/gitlab/` is a server path with an authenticated handoff, not a client
           route: /api/auth/gitlab-sso mints an RS256 JWT and 302s to GitLab's JWT
           callback. A plain <a href> cannot carry the Bearer token (sessionStorage),
           so the click handler does the fetch and follows the redirect, falling back
-          to plain /gitlab/ navigation on any failure. The handler now lives in
-          services/gitlabSso.ts because the new UI needs the same behaviour (#5123).
+          to plain /gitlab/ navigation on any failure. The handler lives in
+          services/gitlabSso.ts because both navigation surfaces need it (#5123).
           Feature-gated: fail-closed behind FEATURE_GITLAB_ENABLED (Issue #3773). */}
       {features.gitlab && (
         <a

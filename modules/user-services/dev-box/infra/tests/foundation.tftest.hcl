@@ -171,10 +171,10 @@ run "approved_host_gateway" {
       {
         Effect   = "Allow"
         Action   = ["execute-api:Invoke"]
-        Resource = ["arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev/POST/agent/model/*/invoke", "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev/POST/agent/model/*/invoke-with-response-stream", "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev/POST/agent/crew/model-token/refresh", "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev/POST/agent/crew/host-restore/context", "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev/POST/agent/crew/host-restore/grant", "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev/POST/agent/crew/host-restore/release", "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev/POST/agent/crew/tools", "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev/POST/agent/crew/host-checkpoint/begin", "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev/POST/agent/crew/host-checkpoint/complete", "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev/POST/agent/crew/github-token", "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev/POST/agent/crew/aws-credentials", "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev/POST/agent/openai/v1/responses"]
+        Resource = ["arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev/POST/agent/model/*/invoke", "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev/POST/agent/model/*/invoke-with-response-stream", "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev/POST/agent/crew/model-token/refresh", "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev/POST/agent/crew/host-restore/context", "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev/POST/agent/crew/host-restore/grant", "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev/POST/agent/crew/host-restore/release", "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev/POST/agent/crew/tools", "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev/POST/agent/crew/host-checkpoint/begin", "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev/POST/agent/crew/host-checkpoint/complete", "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev/POST/agent/crew/github-token", "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev/POST/agent/crew/aws-credentials", "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev/POST/agent/openai/v1/responses", "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev/GET/agent/crew/orchestration/*", "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev/POST/agent/crew/orchestration/flows/drafts", "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev/POST/agent/crew/orchestration/flows/drafts/preview", "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev/POST/agent/crew/orchestration/owner-session"]
       }
     ]
-    error_message = "The guest can only invoke the approved gateway model, token refresh, host restore, Crew tools and host checkpoint routes, not Bedrock or other API routes."
+    error_message = "The guest can only invoke the approved gateway model, token refresh, host restore, Crew tools, host checkpoint and host-run orchestration read/draft routes, not Bedrock or other API routes."
   }
   assert {
     condition     = length([for statement in jsondecode(aws_iam_role_policy.guest_gateway[0].policy).Statement : statement if anytrue([for action in statement.Action : startswith(action, "ec2:")])]) == 0
@@ -295,8 +295,8 @@ run "self_managed_controller_runtime" {
     error_message = "The renderers read the deployment identity and bounds from /adp/<env>/dev-box/*."
   }
   assert {
-    condition     = length(output.policy_spec.allowed_sizes) == 1 && output.policy_spec.allowed_sizes[0] == "t3.small" && output.policy_spec.max_disk_gb == 40 && output.policy_spec.max_storage_gb == 160 && output.policy_spec.template.image_ref == var.image_id
-    error_message = "Policy defaults derive from the instance size and workspace disk."
+    condition     = length(output.policy_spec.allowed_sizes) == 1 && output.policy_spec.allowed_sizes[0] == "t3.small" && output.policy_spec.max_disk_gb == 40 && output.policy_spec.max_storage_gb == 640 && output.policy_spec.template.image_ref == var.image_id
+    error_message = "Policy defaults derive from the instance size, workspace disk and a full nightly snapshot chain (2 boxes * 40 GB * (1 + 7) = 640)."
   }
 }
 

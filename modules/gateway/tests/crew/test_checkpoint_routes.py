@@ -95,7 +95,7 @@ async def test_mounted_routes_admit_grant_and_verify_without_foreign_publication
         archive, manifest = fixture()
         grant_body = {
             "owner_key": "a" * 52,
-            "crew_version": "0.8.0",
+            "crew_version": "0.11.2",
             "archive_sha256": hashlib.sha256(archive).hexdigest(),
             "archive_size": len(archive),
             "manifest_sha256": hashlib.sha256(manifest).hexdigest(),
@@ -193,7 +193,7 @@ async def test_disabled_admission_and_missing_helper_token_fail_closed(monkeypat
             "/internal/v1/agent/crew/checkpoints/unknown/upload-grant",
             json={
                 "owner_key": "a" * 52,
-                "crew_version": "0.8.0",
+                "crew_version": "0.11.2",
                 "archive_sha256": "a" * 64,
                 "archive_size": 1,
                 "manifest_sha256": "b" * 64,
@@ -320,7 +320,7 @@ async def test_two_owners_publish_concurrently_without_cross_owner_status_or_del
                         f"/internal/v1/agent/crew/checkpoints/{ids[index]}/upload-grant",
                         json={
                             "owner_key": ("a" if index == 0 else "b") * 52,
-                            "crew_version": "0.8.0",
+                            "crew_version": "0.11.2",
                             **{
                                 f"{label}_{field}": hashlib.sha256(content).hexdigest() if field == "sha256" else len(content)
                                 for label, content in contents.items()
@@ -399,7 +399,7 @@ async def test_two_owners_publish_concurrently_without_cross_owner_status_or_del
             ).status_code == 409
             for index, client in enumerate(clients):
                 grant = grants[index].json()
-                assert grant["crew_version"] == "0.8.0" and grant["schema_version"] == 1
+                assert grant["crew_version"] == "0.11.2" and grant["schema_version"] == 1
                 assert grant["objects"]["archive"]["version_id"] == "exact"
                 assert grant["objects"]["archive"]["key"] == receipts[index]["archive"]["key"]
                 assert (
@@ -487,7 +487,7 @@ async def test_restore_helper_mount_pins_versions_during_owner_deletion(context,
             .where(CrewCheckpoint.id == checkpoint.id)
             .values(
                 status="verified",
-                crew_version="0.8.0",
+                crew_version="0.11.2",
                 schema_version=1,
                 retention_until=datetime.now(UTC) - timedelta(days=1),
                 **{
@@ -660,7 +660,7 @@ async def test_container_ec2_container_handoff_keeps_owner_selected_identity(con
                 .where(CrewCheckpoint.id == first.id)
                 .values(
                     status="verified",
-                    crew_version="0.8.0",
+                    crew_version="0.11.2",
                     schema_version=1,
                     captured_at=captured_at,
                     verified_at=captured_at + timedelta(minutes=1),

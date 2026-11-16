@@ -67,13 +67,34 @@ def source_pod(
     bootstrap_diagnostics=False,
     environment_history=None,
     planning_diagnostics=None,
+    provenance_assumption=None,
 ):
     require(re.fullmatch(r"[a-z0-9][a-z0-9-]{0,252}", name))
-    # Only bootstrap's separately authenticated archived-history context selects
-    # this fixed window. Ordinary planning/full-original collection retains 24h.
+    # Authenticated archived history or the exact approved diagnostic manifest
+    # can identify an older bootstrap. Ordinary collection retains its 24h bound.
     require(type(historical_bootstrap) is bool and type(bootstrap_diagnostics) is bool)
     require(environment_history is None or bootstrap_diagnostics)
-    maximum_age = timedelta(days=30 if historical_bootstrap else 1)
+    if provenance_assumption is not None:
+        from .bootstrap_diagnostic_assumption import ApprovedDiagnosticAssumption
+        from .bootstrap_diagnostic_attestation import OwnerAttestedDiagnosticHistory
+
+        require(
+            type(provenance_assumption)
+            in {ApprovedDiagnosticAssumption, OwnerAttestedDiagnosticHistory}
+        )
+        require(
+            bootstrap_diagnostics
+            and environment_history is None
+            and not historical_bootstrap
+            and planning_diagnostics is None
+        )
+        provenance_assumption.select(cluster, namespace, name, uid)
+    archived_assumption = (
+        provenance_assumption is not None and acquired_at <= now - timedelta(days=1)
+    )
+    maximum_age = timedelta(
+        days=30 if historical_bootstrap or archived_assumption else 1
+    )
     require(now - maximum_age < acquired_at < now - timedelta(minutes=15))
     client = (
         session.client("logs", region_name=management_region)
@@ -82,7 +103,7 @@ def source_pod(
     )
     group = f"/aws/eks/{cluster}/cluster"
     start = acquired_at - timedelta(minutes=5)
-    if historical_bootstrap:
+    if historical_bootstrap or archived_assumption:
         groups = [
             item
             for page in client.get_paginator("describe_log_groups").paginate(
@@ -104,20 +125,34 @@ def source_pod(
         )
         # Retention eligibility is not an absence proof. Read the complete
         # original window through actual now and retain all audit checks below.
-    events = []
-    for page in client.get_paginator("filter_log_events").paginate(
-        logGroupName=group,
-        logStreamNamePrefix="kube-apiserver-audit-",
-        startTime=int(start.timestamp() * 1000),
-        endTime=int(now.timestamp() * 1000),
-        filterPattern=json.dumps(name),
-    ):
-        for event in page.get("events", []):
-            if event["logStreamName"].startswith("kube-apiserver-audit-"):
-                value = json.loads(event["message"])
-                if value.get("objectRef", {}).get("namespace") == namespace:
-                    events.append((event, value))
-        require(len(events) <= 10000)
+    pattern = json.dumps(name)
+    if bootstrap_diagnostics:
+        # Keep every mutation and interactive stream for the selected source.
+        # Text search also matches unrelated requests authenticated by this pod,
+        # exhausting the event bound even for ordinary workers with no diagnostics.
+        # Generated-name creates omit objectRef.name: retain their response.
+        pattern = (
+            '{ $.objectRef.resource = "pods" && $.objectRef.namespace = '
+            + json.dumps(namespace)
+            + " && ($.objectRef.name = "
+            + json.dumps(name)
+            + " || $.responseObject.metadata.name = "
+            + json.dumps(name)
+            + ') && (($.verb != "get" && $.verb != "list" && $.verb != "watch")'
+            + ' || $.objectRef.subresource = "exec"'
+            + ' || $.objectRef.subresource = "attach"'
+            + ' || $.objectRef.subresource = "ephemeralcontainers") }'
+        )
+    from .source_audit import read
+
+    events = read(
+        client,
+        group=group,
+        namespace=namespace,
+        pattern=pattern,
+        start=int(start.timestamp() * 1000),
+        end=int(now.timestamp() * 1000),
+    )
     creates, terminals = [], []
     for event, value in events:
         ref = value.get("objectRef", {})
@@ -165,7 +200,17 @@ def source_pod(
         "creation_event_id": event["eventId"],
         "terminal_event_ids": sorted(e["eventId"] for e, _ in terminals),
     }
-    if bootstrap_diagnostics:
+    if provenance_assumption is not None:
+        audit["provenance_assumption"] = provenance_assumption.qualify(
+            events,
+            cluster=cluster,
+            pod=pod,
+            creation_event=event,
+            terminals=terminals,
+            session=session,
+            management_region=management_region,
+        )
+    elif bootstrap_diagnostics:
         from .bootstrap_diagnostics import qualify
 
         historical = qualify(

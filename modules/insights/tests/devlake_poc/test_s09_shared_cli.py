@@ -108,6 +108,71 @@ class SharedCliPreflightTest(unittest.TestCase):
             self.assertEqual(self.verifier.predecessor_preflight(), {"shared_cli": "unchanged"})
         self.assertEqual(self.requested, [])
 
+    def unrelated_non_main_candidate(self):
+        self.git("checkout", "-qb", "release/acceptance", self.main)
+        (self.repo / "unrelated.txt").write_text("acceptance branch advances\n")
+        self.git("add", ".")
+        self.git("commit", "-qm", "non-main base")
+        base = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-qb", "unrelated-acceptance-candidate")
+        (self.repo / "unrelated.txt").write_text("unrelated acceptance candidate\n")
+        self.git("add", ".")
+        self.git("commit", "-qm", "non-main candidate")
+        return {"GITHUB_BASE_REF": "release/acceptance", "ADP_DEVLAKE_PR_BASE_SHA": base,
+                "ADP_DEVLAKE_PR_HEAD_SHA": self.git("rev-parse", "HEAD")}
+
+    def test_non_main_unrelated_pr_uses_immutable_diff_without_predecessor_gate(self):
+        environment = self.unrelated_non_main_candidate()
+        self.assertNotEqual(environment["ADP_DEVLAKE_PR_BASE_SHA"], self.main)
+        # A dirty checkout is not evidence of the immutable PR's changed paths.
+        (self.repo / SHARED_CLI).write_text("uncommitted shared CLI edit\n")
+        with mock.patch.dict(os.environ, environment):
+            self.assertEqual(self.verifier.predecessor_preflight(), {"shared_cli": "unchanged"})
+        self.assertEqual(self.requested, [])
+
+    def test_non_main_shared_cli_edit_still_requires_main(self):
+        environment = self.unrelated_non_main_candidate()
+        (self.repo / SHARED_CLI).write_text("committed non-main shared CLI change\n")
+        self.git("add", ".")
+        self.git("commit", "-qm", "shared CLI candidate")
+        environment["ADP_DEVLAKE_PR_HEAD_SHA"] = self.git("rev-parse", "HEAD")
+        # Checking out an unchanged tree cannot hide the immutable candidate edit.
+        self.git("checkout", "-q", environment["ADP_DEVLAKE_PR_BASE_SHA"])
+        with mock.patch.dict(os.environ, environment):
+            with self.assertRaisesRegex(ValueError, "shared CLI changes require.*main"):
+                self.verifier.predecessor_preflight()
+        self.assertEqual(self.requested, [])
+
+    def test_non_main_unrelated_pr_rejects_invalid_authenticated_context(self):
+        environment = self.unrelated_non_main_candidate()
+        for key, value in (
+                ("GITHUB_REPOSITORY", "other/repository"),
+                ("GITHUB_REPOSITORY", ""), ("GITHUB_BASE_REF", ""),
+                ("ADP_DEVLAKE_PR_BASE_SHA", "release/acceptance"),
+                ("ADP_DEVLAKE_PR_HEAD_SHA", "candidate"),
+                ("ADP_DEVLAKE_PR_NUMBER", ""), ("ADP_DEVLAKE_PR_NUMBER", "0"),
+                ("ADP_DEVLAKE_PR_NUMBER", "-1"), ("ADP_DEVLAKE_PR_NUMBER", "1;echo unsafe")):
+            with self.subTest(key=key, value=value):
+                with mock.patch.dict(os.environ, {**environment, key: value}):
+                    with mock.patch.object(self.verifier, "git") as git:
+                        with self.assertRaisesRegex(ValueError, "authenticated PR base"):
+                            self.verifier.predecessor_preflight()
+                        git.assert_not_called()
+        self.assertEqual(self.requested, [])
+
+    def test_non_main_unrelated_pr_cannot_bypass_unavailable_or_ambiguous_diff(self):
+        environment = self.unrelated_non_main_candidate()
+        for key in ("ADP_DEVLAKE_PR_BASE_SHA", "ADP_DEVLAKE_PR_HEAD_SHA"):
+            with self.subTest(key=key):
+                with mock.patch.dict(os.environ, {**environment, key: "f" * 40}):
+                    with self.assertRaisesRegex(ValueError, "ancestry unavailable"):
+                        self.verifier.predecessor_preflight()
+        with mock.patch.dict(os.environ, environment):
+            with mock.patch.object(self.verifier, "git", return_value=SHARED_CLI + "\nother.py"):
+                with self.assertRaisesRegex(ValueError, "diff is ambiguous"):
+                    self.verifier.predecessor_preflight()
+        self.assertEqual(self.requested, [])
+
     def test_moving_candidate_or_missing_context_refused_before_github(self):
         with mock.patch.dict(os.environ, {"ADP_DEVLAKE_PR_BASE_SHA": "main"}):
             with self.assertRaisesRegex(ValueError, "authenticated PR base"):

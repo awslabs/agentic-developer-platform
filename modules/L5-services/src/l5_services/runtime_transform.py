@@ -9,6 +9,7 @@ from fastapi import HTTPException
 
 from l5_services.adapters.transform.artifacts import TransformArtifacts
 from l5_services.adapters.transform.authority import TransformWorkAuthorizer
+from l5_services.adapters.transform.bindings import QualifiedTransformBinding
 from l5_services.adapters.transform.check_control import TransformCheckControl
 from l5_services.adapters.transform.connectivity import probe_connectivity
 from l5_services.adapters.transform.execution import TransformAdapter
@@ -17,6 +18,7 @@ from l5_services.adapters.transform.kubernetes import TransformKubernetesAPI
 from l5_services.adapters.transform.pod_control import TransformPodControl
 from l5_services.adapters.transform.provider_endpoint import TransformProviderEndpoint
 from l5_services.adapters.transform.source import ProductSealedSource
+from l5_services.adapters.transform.qualification_worker import OperatorQualificationWorker
 from l5_services.workers.execution import ExecutionService
 from l5_services.publication.installed import installed_publication_client
 
@@ -54,6 +56,12 @@ def factory():
         await resources.verify_source_receipts(run, claim, sources, "transform")
         return await work_authority(run, claim, operation)
 
+    async def authorize_setup(intent, claim):
+        verified, identity, _ = await resources.setup_provider_session(
+            intent, claim, transport, sessions, None,
+            service_id="transform", client_name=None)
+        return verified, QualifiedTransformBinding(verified, identity)
+
     async def admit_event(receipt):
         if receipt.service_id != "transform" or receipt.event_kind != "schedule":
             raise ValueError("Transform schedule receipt required")
@@ -81,7 +89,9 @@ def factory():
                                 destination="product-context", transport=transport, sessions=sessions),
                             transform_insights_client=installed_publication_client(service_kind="transform",
                                 destination="engineering-insights", transport=transport, sessions=sessions),
-                            transform_adapter=adapter, service_id="transform", admit_event=admit_event)
+                            transform_adapter=adapter, service_id="transform", admit_event=admit_event,
+                            binding_authorize=authorize_setup,
+                            transform_qualification_execute=OperatorQualificationWorker(sessions, transport, pods, checks, artifacts))
     service.runtime_connectivity_probe = partial(probe_connectivity, api, **identity,
         provider_namespace=pods.namespace, check_namespace=checks.namespace)
     return service

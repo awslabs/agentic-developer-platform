@@ -136,3 +136,19 @@ async def test_malformed_absence_proof_refuses(body):
     data["protection"] = httpx.Response(404, content=body)
     with pytest.raises(EvidenceUnavailableError):
         await observe(data)
+
+
+@pytest.mark.parametrize("defect", [None, "duplicate", "missing_digest", "missing_semantic_digest"])
+def test_resolved_ci_provenance_is_optional_but_validated_when_present(defect):
+    source = {"kind": "ci_requirements", "digest": "a" * 64, "semantic_digest": "b" * 64}
+    sources = [*complete_sources(), source]
+    if defect == "duplicate":
+        sources.append(dict(source))
+    elif defect:
+        source.pop(defect.removeprefix("missing_"))
+    if defect:
+        with pytest.raises(CycleBlockedError, match="merge_evidence_unavailable"):
+            snapshot_verification({"check_sources": sources})
+    else:
+        result = snapshot_verification({"check_sources": sources})
+        assert result["check_sources"][-1]["digest"] == "b" * 64

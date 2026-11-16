@@ -86,6 +86,10 @@ case "$1 $2" in
         [ "${TEST_INSIGHTS_RESULTS_BUCKET+x}" = x ] || exit 254
         printf '%s\\n' "$TEST_INSIGHTS_RESULTS_BUCKET"
         ;;
+      *gateway/feature-devlake-connectors*|*gateway/devlake-collection-enabled*)
+        [ "${TEST_DEVLAKE_MODE+x}" = x ] || exit 254
+        printf '%s\\n' "$TEST_DEVLAKE_MODE"
+        ;;
       *model-root-bindings*|*arc-model-bindings*) echo '[]' ;;
       # Digest allowlists: empty means "no pinned images" (Terraform seeds " ").
       *chat-authority-worker-images*|*chat-sandbox-image-digests*|*chat-crew-image-digests*) echo "" ;;
@@ -246,6 +250,7 @@ def harness(tmp_path):
         "prepare-backends.py",
         "render-model-root-config.py",
         "resolve-ecr-image.py",
+        "load-profile-connector-settings.sh",
     ):
         _write_exec(root / "platform" / "scripts" / name, (_DEPLOY_ALL.parent / name).read_text())
 
@@ -255,6 +260,13 @@ def harness(tmp_path):
         root / "modules/gateway/scripts/sync-gateway-engine.py",
         '#!/usr/bin/env python3\nprint("STUB-ENGINE-ALIGNMENT")\n',
     )
+    # L5 runtime selection and serving readback have dedicated deployment tests.
+    # This scope harness has no installed L5 resources or real Kubernetes objects.
+    for helper in ("l5-archive-config.py", "l5-transform-config.py"):
+        _write_exec(
+            root / "modules/gateway/scripts" / helper,
+            '#!/usr/bin/env python3\nimport sys\nprint("STUB-L5-READBACK" if sys.argv[1] == "verify" else "")\n',
+        )
     # This suite exercises deploy phase selection without cloud calls. The
     # retirement helper's queue, identity and drain guards have their own tests.
     _write_exec(
@@ -544,6 +556,22 @@ class TestInsightsResultsConfiguration:
         assert "Invalid Insights results bucket setting" in result.stdout
         assert "STUB-MIGRATE-BEFORE-ROLLOUT" not in result.stdout
         assert "Step 5/11" not in result.stdout
+
+
+class TestOptionalDevLakeConfiguration:
+    @pytest.mark.parametrize("mode", [None, "false"])
+    def test_uninstalled_or_disabled_connectors_allow_gateway_deployment(self, harness, mode):
+        env = {} if mode is None else {"TEST_DEVLAKE_MODE": mode}
+        result = harness("--gateway-only", env=env)
+        assert result.returncode == 0, result.stdout[-2000:] + result.stderr[-2000:]
+        assert "STUB-MIGRATE-BEFORE-ROLLOUT" in result.stdout
+
+    @pytest.mark.parametrize("mode", ["None", "enabled"])
+    def test_invalid_connector_mode_stops_before_migration(self, harness, mode):
+        result = harness("--gateway-only", env={"TEST_DEVLAKE_MODE": mode})
+        assert result.returncode != 0
+        assert "Invalid DevLake Gateway mode" in result.stdout + result.stderr
+        assert "STUB-MIGRATE-BEFORE-ROLLOUT" not in result.stdout
 
 
 class TestGatewayCapacityIntegration:

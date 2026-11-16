@@ -18,8 +18,11 @@ from tools_facade.knowledge_memory import MEMORY_TOOLS, completion_matches
 
 ADMISSION_KEY = "CONTROL#admission-off"
 STATELESS_READ_TOOLS = frozenset({
-    "websearch___search", "knowledge___search", "knowledge___understand",
+    "websearch___search", "websearch___answer", "knowledge___search", "knowledge___understand",
     "knowledge___impact", "knowledge___browse", "knowledge___secure",
+    "atlassian___search_jira", "atlassian___get_jira_issue",
+    "atlassian___search_confluence", "atlassian___get_confluence_page",
+    "atlassian___get_project_context",
 })
 SYNCHRONOUS_TOOLS = STATELESS_READ_TOOLS | MEMORY_TOOLS
 ATLASSIAN_WRITES = frozenset({
@@ -1094,7 +1097,11 @@ class ExecutionStore:
                 "ConditionExpression": "#status = :unknown AND dispatch_intent = :dispatched",
                 "ExpressionAttributeNames": {"#status": "status"},
                 "ExpressionAttributeValues": update_values}
-            if outcome == "success" and not write and execution.get("operation_tracking", {}).get("S") == "1":
+            answer_failed = (operation.get("tool", {}).get("S") == "websearch___answer" and failed
+                             and isinstance(tool_result, dict) and isinstance(tool_result.get("result"), dict)
+                             and tool_result["result"].get("status") == "failed")
+            if ((outcome == "success" or answer_failed) and not write
+                    and execution.get("operation_tracking", {}).get("S") == "1"):
                 client.transact_write_items(TransactItems=[
                     {"Update": update},
                     {"Update": {"TableName": self._table(), "Key": {"execution_id": {"S": identifier}},

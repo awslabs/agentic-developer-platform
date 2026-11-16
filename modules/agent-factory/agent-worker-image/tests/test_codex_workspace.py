@@ -83,6 +83,35 @@ def test_stale_edits_and_overwrite_without_digest_are_refused(workspace):
     assert workspace.read_file("tests/new.txt")["content"] == "new"
 
 
+def test_fragment_edit_preserves_large_unicode_file_and_rejects_replay(workspace):
+    text = "# évidence\n" * 1800 + "value = 1\n"
+    workspace.write_file("large.py", text, expected_sha256=None)
+    before = workspace.read_file("large.py")
+    workspace.write_file("large.py", "value = 2", old_text="value = 1", expected_sha256=before["sha256"])
+    assert workspace.read_file("large.py")["content"] == text.replace("value = 1", "value = 2")
+    with pytest.raises(WorkspaceError, match="stale"):
+        workspace.write_file("large.py", "value = 3", old_text="value = 2", expected_sha256=before["sha256"])
+
+
+@pytest.mark.parametrize("old,new", [("missing", "new"), ("", "new"), ("v", "x" * 32768)])
+def test_bad_fragment_edit_preserves_original_bytes(workspace, old, new):
+    before = workspace.read_file("src/main.py")
+    with pytest.raises(WorkspaceError):
+        workspace.write_file("src/main.py", new, old_text=old, expected_sha256=before["sha256"])
+    assert workspace.read_file("src/main.py") == before
+
+
+def test_duplicate_fragment_and_new_file_replacement_are_refused(workspace):
+    workspace.write_file("repeated.py", "same\nsame\n", expected_sha256=None)
+    before = workspace.read_file("repeated.py")
+    with pytest.raises(WorkspaceError, match="exactly once"):
+        workspace.write_file("repeated.py", "new", old_text="same", expected_sha256=before["sha256"])
+    assert workspace.read_file("repeated.py") == before
+    with pytest.raises(WorkspaceError):
+        workspace.write_file("missing.py", "new", old_text="old", expected_sha256=None)
+    assert not (workspace.root / "missing.py").exists()
+
+
 def test_symlink_components_cannot_read_or_write_host_files(workspace, tmp_path):
     outside = tmp_path / "outside"
     outside.mkdir()

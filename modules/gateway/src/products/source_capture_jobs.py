@@ -10,6 +10,7 @@ import asyncio
 import hashlib
 import json
 import logging
+from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 
@@ -73,12 +74,16 @@ async def prepare_capture(client, body, binding, preparation, key):
         client.service_id != "security"
         or client.operation not in {"submit", "retry"}
         or not isinstance(client.run_input, dict)
-        or client.run_input.get("capability") != "code_review"
+        or client.run_input.get("capability") not in {"code_review", "vulnerability_remediation"}
         or client.operation == "retry"
         and not client.retry_context
     ):
         raise HTTPException(409, detail={"code": "source_preparation_unavailable"})
     actor = client.actor
+    from src.l5_continuation_context import capture_reference, deadline, fence
+
+    await fence(client.db)
+    continuation = capture_reference()
     subject = {
         name: getattr(actor, name, "")
         for name in (
@@ -102,6 +107,7 @@ async def prepare_capture(client, body, binding, preparation, key):
         "subject": subject,
         "operation": client.operation,
         "retry_context": client.retry_context,
+        **({"continuation": continuation} if continuation else {}),
     }
     key_hash = _digest([client.grant_id, key])
     query = (
@@ -129,7 +135,7 @@ async def prepare_capture(client, body, binding, preparation, key):
             request_hash=_digest(request),
             request=request,
             state="pending",
-            expires_at=preparation.deadline_at,
+            expires_at=min(_aware(preparation.deadline_at), deadline()) if deadline() else preparation.deadline_at,
             receipt={"stage": "queued"},
         )
         client.db.add(job)
@@ -252,9 +258,11 @@ async def update_capture(db, identity, values, *, require_live=True):
 
 async def _continue_submission(db, job):
     """Recheck the original selection before admitting it; reuse its exact key."""
+    from src.l5_continuation_context import fence
     from src.l5_integration import GatewayConfigurationBackend
     from src.l5_queue_registry import publisher
 
+    await fence(db)
     request = job.request
     backend = GatewayConfigurationBackend(db, CaptureSubject.model_validate(request["subject"]), publish=publisher("security"))
     if request["subject"]["account_type"] == "human":
@@ -294,33 +302,42 @@ async def run_capture(sessions, identity, *, continue_submission=_continue_submi
             async with sessions() as db:
                 job = await current_capture(db, identity)
                 request = job.request
-                source = request["source_request"]
+                from src.l5_continuation_context import capture_context
+                from src.l5_continuation_context import fence as continuation_fence
 
-                async def fence(current_db, *, seal=False):
-                    await current_capture(current_db, identity, seal=seal)
+                retained = request.get("continuation")
+                with capture_context(retained, identity) if retained is not None else nullcontext():
+                    source = request["source_request"]
 
-                client = GatewayAdmissionSourceClient(
-                    db,
-                    CaptureSubject.model_validate(request["subject"]),
-                    source["delegation_id"],
-                    request["verified"],
-                    request["operation"],
-                    request["admission_key"],
-                    service_id="security",
-                    run_input=request["run_input"],
-                    capture_fence=fence,
-                )
-                snapshot = await client.pin_source(job.product_id, job.project_id, source, idempotency_key=request["capture_key"])
-                job = await current_capture(db, identity)
-                await update_capture(db, identity, {"receipt": {"stage": "finalizing", "snapshot_id": snapshot["snapshot_id"]}})
-                try:
-                    await continue_submission(db, job)
-                except HTTPException as error:
-                    if not isinstance(error.detail, dict) or error.detail.get("code") != "source_capture_preparing":
-                        raise
-                    # A second source now owns the durable continuation.
-                await update_capture(db, identity, {"state": "succeeded", "lease_owner": None, "lease_until": None})
-                return
+                    async def fence(current_db, *, seal=False):
+                        # Parent intent/root always precede the capture row.
+                        await continuation_fence(current_db, seal=seal)
+                        await current_capture(current_db, identity, seal=seal)
+
+                    await continuation_fence(db)
+                    client = GatewayAdmissionSourceClient(
+                        db,
+                        CaptureSubject.model_validate(request["subject"]),
+                        source["delegation_id"],
+                        request["verified"],
+                        request["operation"],
+                        request["admission_key"],
+                        service_id="security",
+                        run_input=request["run_input"],
+                        capture_fence=fence,
+                    )
+                    snapshot = await client.pin_source(job.product_id, job.project_id, source, idempotency_key=request["capture_key"])
+                    job = await current_capture(db, identity)
+                    await update_capture(db, identity, {"receipt": {"stage": "finalizing", "snapshot_id": snapshot["snapshot_id"]}})
+                    try:
+                        await continuation_fence(db)
+                        await continue_submission(db, job)
+                    except HTTPException as error:
+                        if not isinstance(error.detail, dict) or error.detail.get("code") != "source_capture_preparing":
+                            raise
+                        # A second source now owns the durable continuation.
+                    await update_capture(db, identity, {"state": "succeeded", "lease_owner": None, "lease_until": None})
+                    return
     except asyncio.CancelledError:
         # Leave the lease durable; another replica recovers after its expiry.
         raise

@@ -2,6 +2,8 @@ import { apiClient, buildQueryString } from './api';
 import { getAccessToken } from './auth';
 import { deploymentSetting } from '@/config/runtime';
 import type { InvocationListResponse } from '@/types/activity';
+import { parseTaskBoard, type TaskBoardSnapshot } from './taskBoard';
+import { parseTaskValidation, type TaskValidationSnapshot } from './taskValidation';
 
 export function getMyTaskActivity(cursor?: string): Promise<InvocationListResponse> {
   return apiClient.get('/me/agent-invocations/tasks' + buildQueryString({ page_size: 20, last_key: cursor }));
@@ -10,7 +12,10 @@ export interface TaskEvent {
   task_id: string; sequence: number; type: string; timestamp: string;
   data: Record<string, unknown>;
 }
-export interface TaskUpdate { kind: 'snapshot' | 'event'; event?: TaskEvent; cursor?: string; status?: string }
+export interface TaskUpdate {
+  kind: 'snapshot' | 'event'; event?: TaskEvent; cursor?: string; status?: string; taskBoard?: TaskBoardSnapshot | null;
+  validationResults?: TaskValidationSnapshot;
+}
 export class TaskStreamError extends Error {
   constructor(readonly status: number) { super(`Task event stream unavailable (${status})`); }
 }
@@ -52,7 +57,9 @@ export async function readTaskEvents(taskId: string, cursor: string | undefined,
           const event = JSON.parse(data);
           if (event.task_id !== taskId || event.schema_version !== '1.0') throw new TaskStreamError(503);
           if (kind === 'snapshot' && event.frame === 'snapshot' && event.advances_last_event_id === false && !id) {
-            update({ kind, status: event.status });
+            update({ kind, status: event.status,
+              ...(event.validation_results !== undefined ? { validationResults: parseTaskValidation(event.validation_results, taskId) } : {}),
+              ...(event.task_board !== undefined ? { taskBoard: event.task_board === null ? null : parseTaskBoard(event.task_board) } : {}) });
           } else if (kind === 'event' && Number.isSafeInteger(event.sequence) && event.sequence > 0 &&
             id === `${taskId}:${event.sequence}` && event.event_id === id && typeof event.type === 'string' &&
             typeof event.timestamp === 'string' && event.data && typeof event.data === 'object' && !Array.isArray(event.data)) {

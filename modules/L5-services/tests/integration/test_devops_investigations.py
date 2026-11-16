@@ -20,7 +20,7 @@ from l5_services.models.event import EventReceipt
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from l5_services.admission import admit_run, submit_and_dispatch
+from l5_services.admission import admit_run, submit_and_dispatch, reconcile_and_dispatch
 from l5_services.api.router import create_router
 from l5_services.models.base import Base
 from l5_services.models.configuration import Configuration, ConfigurationVersion
@@ -86,15 +86,10 @@ async def _investigation_scenario(tmp_path, lost_ack, unresolved, crash=False, f
                 "causal_origin": "manual", "exclusions": [], "max_bytes": 1024, "max_files": 10,
                 "monitoring_policy": {"poll_interval_seconds": 600, "poll_grace_seconds": 300},
                 "limits": {"deadline_seconds": 3600, "max_provider_attempts": 1, "max_polls": 10,
-                           "concurrency": 1, "max_cost": "1.00", "currency": "USD",
-                           "policy_ref": {**resource, "record_type": "policy", "record_id": "budget-one"}}}
-    async with sessions() as session:
-        with pytest.raises(HTTPException) as failure:
-            await admit_run(session, None, request, verified, "no-budget-authority-00001", now=NOW)
-        assert failure.value.status_code == 503
-        assert failure.value.detail == {"code": "budget_authority_unavailable"}
-    async with sessions() as independent:
-        assert (await independent.scalars(select(Run))).all() == []
+                           "concurrency": 1, "max_cost": "1.00", "currency": "USD"}}
+
+    async def no_manual_budget(*args):
+        raise AssertionError("A manual investigation must not require or reserve an organization budget")
     messages = []
     fail_next = {"value": False}
 
@@ -109,7 +104,7 @@ async def _investigation_scenario(tmp_path, lost_ack, unresolved, crash=False, f
             assert (product_id, project_id, service_id) == ("product-one", "project-one", "devops")
             async with sessions() as session:
                 return await submit_and_dispatch(session, sessions, None, publish, run_input, verified, key,
-                                                 now=NOW, budget_guard=scoped_test_budget)
+                                                 now=NOW, budget_guard=no_manual_budget)
 
     app = FastAPI()
     app.include_router(create_router(lambda: Backend()))
@@ -154,7 +149,14 @@ async def _investigation_scenario(tmp_path, lost_ack, unresolved, crash=False, f
         def get_agent_space(self, *, agentSpaceId):
             return {"agentSpace": {"agentSpaceId": agentSpaceId}}
 
-        def create_backlog_task(self, *, agentSpaceId, taskType, title, description, clientToken):
+        def create_backlog_task(self, **request):
+            from botocore.session import Session
+            from botocore.validate import validate_parameters
+
+            validate_parameters(request, Session().get_service_model("devops-agent").operation_model("CreateBacklogTask").input_shape)
+            agentSpaceId, taskType, title, description, clientToken = (
+                request[field] for field in ("agentSpaceId", "taskType", "title", "description", "clientToken"))
+            assert request["priority"] == "MEDIUM"
             assert agentSpaceId == "space-one" and taskType == "INVESTIGATION"
             assert title == "What changed?" and len(clientToken) == 64
             self.calls += 1
@@ -313,6 +315,29 @@ async def _investigation_scenario(tmp_path, lost_ack, unresolved, crash=False, f
     assert not list(Draft202012Validator({**SCHEMA, "$ref": "#/$defs/Admission"}).iter_errors(stored.admission))
     provider.tasks[attempt.idempotency_token]["status"] = "IN_PROGRESS"
     observed_at = NOW + timedelta(minutes=25)
+    if finish.startswith("reconcile"):
+        if finish == "reconcile-late":
+            observed_at = NOW + timedelta(hours=2)
+        async with sessions() as session:
+            recovering = await session.get(Run, (stored.tenant_id, stored.run_id))
+            recovering.state = "outcome_unknown"
+            await session.commit()
+            store = RunStore(session, stored.tenant_id, stored.product_id, stored.project_id, "devops", "owner-one")
+            response = await reconcile_and_dispatch(store, sessions, publish, stored.run_id,
+                "Collect the original investigation", "recover-investigation-0001", now=observed_at)
+            assert not list(Draft202012Validator({**SCHEMA, "$ref": "#/$defs/Run"}).iter_errors(response))
+            assert "devops_recovery" not in response.get("monitoring", {})
+            message_count = len(messages)
+            replay = await reconcile_and_dispatch(store, sessions, publish, stored.run_id,
+                "Collect the original investigation", "recover-investigation-0001", now=observed_at)
+            assert replay == response and len(messages) == message_count
+        async with sessions() as session:
+            pending = (await session.scalars(select(Work).where(Work.completed_at.is_(None)))).all()
+            assert len(pending) == 1 and pending[0].kind == "poll"
+            assert messages[-1][0]["work_id"] == pending[0].work_id
+            retained = await session.get(Run, (stored.tenant_id, stored.run_id))
+            assert retained.admission == stored.admission and retained.native_job_ref == stored.native_job_ref
+            assert retained.deadline_at == stored.deadline_at
     lifecycle = ExecutionService(sessions, None, InvestigationAdapter(clock=lambda: observed_at),
                                  publish, provider_authorize, clock=lambda: observed_at)
     if finish == "denied":
@@ -352,7 +377,8 @@ async def _investigation_scenario(tmp_path, lost_ack, unresolved, crash=False, f
     assert await lifecycle.execute(messages[-1][0]) is True
     async with sessions() as independent:
         progressing = await independent.get(Run, (stored.tenant_id, stored.run_id))
-        assert progressing.state == "running" and progressing.native_job_ref == stored.native_job_ref
+        assert progressing.state == ("expired" if finish == "reconcile-late" else "running")
+        assert progressing.native_job_ref == stored.native_job_ref
     provider.tasks[attempt.idempotency_token]["status"] = "COMPLETED"
     observed_at += timedelta(minutes=10)
     assert await lifecycle.execute(messages[-1][0]) is True
@@ -434,6 +460,11 @@ async def test_submission_recovery(tmp_path):
 
 @pytest.mark.parametrize("finish", ["cancel", "cancel-lost-ack", "denied"])
 async def test_durable_investigation_cancellation_and_revocation(tmp_path, finish):
+    await _investigation_scenario(tmp_path, False, False, finish=finish)
+
+
+@pytest.mark.parametrize("finish", ["reconcile", "reconcile-late"])
+async def test_known_investigation_recovers_without_another_submission(tmp_path, finish):
     await _investigation_scenario(tmp_path, False, False, finish=finish)
 
 

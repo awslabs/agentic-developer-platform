@@ -51,3 +51,28 @@ func TestReadSourceCheckpointUsesCompleteSourceIdentity(t *testing.T) {
 		t.Fatalf("disabled checkpoint read: %v, queries %d", err, connector.reads)
 	}
 }
+
+func TestExpandedSourceCheckpointRequiresExactIdentity(t *testing.T) {
+	t.Setenv("FEATURE_DEVLAKE_CONNECTORS_ENABLED", "true")
+	t.Setenv("DEVLAKE_COLLECTION_ENABLED", "true")
+	source := fixtureJob(time.Now()).Sources[0]
+	source.Tool, source.Scope = "gitlab", "project:7"
+	connector := &receiptConnector{cursor: "cursor-r2", sourceKey: SourceCheckpointKey(source)}
+	pool := sql.OpenDB(connector)
+	defer pool.Close()
+	cursor, err := ReadSourceCheckpoint(context.Background(), pool, source)
+	if err != nil || cursor == nil || *cursor != "cursor-r2" || connector.reads != 1 {
+		t.Fatalf("expanded checkpoint: %v, %v, reads %d", cursor, err, connector.reads)
+	}
+	source.Scope = "foreign-project"
+	cursor, err = ReadSourceCheckpoint(context.Background(), pool, source)
+	if !errors.Is(err, ErrIncomplete) || cursor != nil {
+		t.Fatalf("foreign checkpoint: %v, %v", cursor, err)
+	}
+	source.Tool = "unsupported"
+	reads := connector.reads
+	cursor, err = ReadSourceCheckpoint(context.Background(), pool, source)
+	if !errors.Is(err, ErrIncomplete) || cursor != nil || connector.reads != reads {
+		t.Fatalf("unsupported checkpoint: %v, %v, reads %d", cursor, err, connector.reads)
+	}
+}

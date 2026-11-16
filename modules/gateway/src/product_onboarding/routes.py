@@ -6,23 +6,41 @@ from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 import httpx
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.auth.dependencies import get_current_user
-from src.product_onboarding.guidance import deterministic_hints, metered_model_call, pending_proposal_refs, validate_model_proposals
-from src.product_onboarding.progress import CHECK_SECTIONS, profile_progress, required_checks, section_states
+from src.product_onboarding.guidance import (
+    deterministic_hints,
+    metered_model_call,
+    pending_proposal_refs,
+    validate_model_proposals,
+)
+from src.product_onboarding.progress import (
+    CHECK_SECTIONS,
+    profile_progress,
+    required_checks,
+    section_states,
+)
 from src.products.configuration import ProjectConfiguration
-from src.products.models import Product, ProductChange, ProductOnboardingSession, ProductOperation, ProductSourceBinding, Project
+from src.products.models import (
+    Product,
+    ProductChange,
+    ProductOnboardingSession,
+    ProductOperation,
+    ProductSourceBinding,
+    Project,
+)
 from src.products.routes import (
     KEY_PATTERN,
     ProductPatch,
+    ProductRoute,
     profile,
-    record_basic_source_edits,
     record_financial_edits,
+    record_source_field_edits,
     require_profile_admission,
     scoped_product,
     scoped_snapshots,
@@ -32,7 +50,7 @@ from src.shared.database import get_db
 from src.shared.models.base import utcnow
 from src.shared.schemas.auth import TokenContext
 
-router = APIRouter(prefix="/v1/products/{product_id}/projects/{project_id}/onboarding-sessions", tags=["products"])
+router = APIRouter(prefix="/v1/products/{product_id}/projects/{project_id}/onboarding-sessions", tags=["products"], route_class=ProductRoute)
 
 
 class SessionStart(BaseModel):
@@ -138,7 +156,13 @@ async def authorized_pending_proposals(db, session, product, project, actor, now
         access = await connection_access(db, actor, binding, lock=True) if lock_sources else await connection_access(db, actor, binding)
         view = binding_view(binding, access is not None, now)
         if view["status"] == "healthy" and (binding.observed or {}).get("source_revision"):
-            accessible[(binding.installation_id or binding.credential_id, binding.native_id, binding.kind)] = binding.observed["source_revision"]
+            accessible[
+                (
+                    binding.installation_id or binding.credential_id or getattr(binding, "managed_gitlab_product_id", None),
+                    binding.native_id,
+                    binding.kind,
+                )
+            ] = binding.observed["source_revision"]
     authorized = [
         item
         for item, refs in candidates
@@ -358,6 +382,54 @@ async def get_onboarding(
     return await session_view(db, session, product, project, actor)
 
 
+@router.get("/{session_id}/receipts", operation_id="listOnboardingReceipts")
+async def list_onboarding_receipts(
+    product_id: str,
+    project_id: str,
+    session_id: str,
+    response: Response,
+    limit: int = Query(default=50, ge=1, le=100),
+    cursor: str | None = Query(default=None, max_length=36, pattern=r"^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$"),
+    db: AsyncSession = Depends(get_db),
+    actor: TokenContext = Depends(get_current_user),
+):
+    """Read committed step receipts without replaying a mutation or its values."""
+    member, product, _, session = await scoped_session(db, actor, product_id, project_id, session_id)
+    query = select(ProductOperation).where(
+        ProductOperation.tenant_id == actor.org_id,
+        ProductOperation.product_id == product_id,
+        ProductOperation.project_id == project_id,
+        ProductOperation.session_id == session.id,
+        ProductOperation.actor_id == member.id,
+        ProductOperation.operation == "updateStep",
+        ProductOperation.state == "succeeded",
+    )
+    if cursor:
+        query = query.where(ProductOperation.id > cursor)
+    rows = (await db.scalars(query.order_by(ProductOperation.id).limit(limit + 1))).all()
+    page = rows[:limit]
+    headers(response, product.revision)
+    return {
+        "tenant_id": actor.org_id,
+        "product_id": product_id,
+        "project_id": project_id,
+        "session_id": session.id,
+        "idempotency_fingerprint_algorithm": "sha256-json-key-v1",
+        "items": [
+            {
+                "id": operation.id,
+                "step_id": operation.request["step_id"],
+                "action": operation.request["request"]["action"],
+                "confirmed_paths": operation.request["request"].get("confirmed_paths") or [],
+                "idempotency_fingerprint": operation.key_hash,
+                "profile_revision": operation.receipt["revision"],
+            }
+            for operation in page
+        ],
+        "next_cursor": page[-1].id if len(rows) > limit else None,
+    }
+
+
 @router.post("/{session_id}/guidance", operation_id="guideOnboarding", dependencies=[Depends(require_profile_admission)])
 async def guide_onboarding(
     product_id: str,
@@ -502,9 +574,20 @@ async def discover_sources(
     db: AsyncSession = Depends(get_db),
     actor: TokenContext = Depends(get_current_user),
 ):
-    from src.product_onboarding.discovery import connector_enabled, progress, run_attempt
+    from src.product_onboarding.discovery import (
+        configured_devlake,
+        connection_fence,
+        connector_enabled,
+        progress,
+        run_attempt,
+        valid_page,
+    )
     from src.products.models import ProductSourceBinding
-    from src.products.source_routes import connection_access
+    from src.products.source_routes import (
+        binding_view,
+        collection_connection_access,
+        connection_access,
+    )
 
     member, product, _, session = await scoped_session(db, actor, product_id, project_id, session_id)
     preconditions(idempotency_key, expected_revision)
@@ -515,19 +598,20 @@ async def discover_sources(
                 binding is None
                 or binding.project_id != project_id
                 or binding.unlinked_at is not None
-                or await connection_access(db, actor, binding) is None
+                or await collection_connection_access(db, actor, binding, product_id) is None
             ):
                 raise HTTPException(404, detail={"code": "not_found"})
         if not await connector_enabled(db, actor.org_id):
             raise HTTPException(503, detail={"code": "feature_disabled"})
-        raise HTTPException(503, detail={"code": "connector_unavailable"})
+        if configured_devlake() is None:
+            raise HTTPException(503, detail={"code": "connector_unavailable"})
     digest = fingerprint(
         {
             "product_id": product_id,
             "project_id": project_id,
             "session_id": session_id,
             "revision": expected_revision,
-            "request": request.model_dump(exclude={"adapter"}),
+            "request": request.model_dump(exclude={"adapter"} if request.adapter == "native" else None),
         }
     )
     key_hash = fingerprint({"key": idempotency_key})
@@ -559,9 +643,11 @@ async def discover_sources(
             parent is None
             or parent.actor_id != member.id
             or parent.operation != "discoverSources"
+            or parent.product_id != product_id
             or parent.session_id != session_id
             or parent.project_id != project_id
             or parent.request.get("binding_ids") != request.binding_ids
+            or parent.request.get("adapter", "native") != request.adapter
             or not (parent.receipt or {}).get("cursor")
             or (parent.receipt or {}).get("consumed")
         ):
@@ -571,16 +657,61 @@ async def discover_sources(
         if parent.expires_at.replace(tzinfo=UTC) <= utcnow():
             raise HTTPException(410, detail={"code": "operation_expired"})
     bindings = []
+    fences = []
+    source_revisions = []
     for binding_id in request.binding_ids:
         binding = await db.get(ProductSourceBinding, (actor.org_id, binding_id))
         if (
             binding is None
             or binding.project_id != project_id
             or binding.unlinked_at is not None
-            or await connection_access(db, actor, binding) is None
+            or (
+                await collection_connection_access(db, actor, binding, product_id)
+                if request.adapter == "devlake"
+                else await connection_access(db, actor, binding)
+            )
+            is None
         ):
             raise HTTPException(404, detail={"code": "not_found"})
         bindings.append(binding)
+        if request.adapter == "devlake":
+            connection = await collection_connection_access(db, actor, binding, product_id)
+            if connection is None or binding.provider not in (
+                "github",
+                "atlassian-mcp",
+                "jenkins",
+                "sonarqube",
+                "argocd",
+                "gitlab",
+                "pagerduty",
+                "linear",
+                "slack",
+            ):
+                raise HTTPException(404, detail={"code": "not_found"})
+            source_revision = (binding.observed or {}).get("source_revision")
+            if binding_view(binding, True)["status"] != "healthy" or not isinstance(source_revision, str) or not source_revision:
+                raise HTTPException(404, detail={"code": "not_found"})
+            source_revisions.append(source_revision)
+            pinned_connection = json.dumps([str(value) for value in connection_fence(connection)], separators=(",", ":"))
+            fences.append(hashlib.sha256(pinned_connection.encode()).hexdigest())
+    if parent is not None and request.adapter == "devlake" and parent.request.get("connection_fences") != fences:
+        raise HTTPException(400, detail={"code": "invalid_cursor"})
+    if parent is not None and request.adapter == "devlake" and parent.request.get("source_revisions") != source_revisions:
+        raise HTTPException(400, detail={"code": "invalid_cursor"})
+    if parent is not None and request.adapter == "devlake":
+        receipt = parent.receipt
+        index = receipt.get("index")
+        if (
+            parent.expected_revision != expected_revision
+            or parent.request.get("consumer") != configured_devlake()[1]
+            or parent.state not in ("running", "succeeded")
+            or (parent.state == "running" and parent.lease_until is None)
+            or receipt.get("coverage") not in ("partial", "unavailable")
+            or type(index) is not int
+            or not 0 <= index < len(bindings)
+            or not valid_page(receipt.get("page"), bindings[index])
+        ):
+            raise HTTPException(400, detail={"code": "invalid_cursor"})
     if parent is not None and parent.request.get("generations") != [binding.generation for binding in bindings]:
         raise HTTPException(400, detail={"code": "invalid_cursor"})
     operation = ProductOperation(
@@ -594,7 +725,16 @@ async def discover_sources(
         request_hash=digest,
         state="pending",
         expected_revision=expected_revision,
-        request={"binding_ids": request.binding_ids, "generations": [binding.generation for binding in bindings]},
+        request={
+            "binding_ids": request.binding_ids,
+            "generations": [binding.generation for binding in bindings],
+            "adapter": request.adapter,
+            **(
+                {"connection_fences": fences, "source_revisions": source_revisions, "consumer": configured_devlake()[1]}
+                if request.adapter == "devlake"
+                else {}
+            ),
+        },
         receipt=progress(parent.receipt if parent is not None else {}),
         expires_at=utcnow() + timedelta(days=1),
     )
@@ -742,9 +882,17 @@ async def update_step(
             section = getattr(request.configuration, step_id).model_dump(mode="json", exclude_none=True)
             values_changed = project.configuration.get(step_id) != section
             project.configuration = {**project.configuration, step_id: section}
-            if step_id == "basic":
+            if step_id in ("basic", "advanced"):
                 values_changed = (
-                    record_basic_source_edits(project, product, previous_configuration, project.configuration, member.id, product.revision + 1)
+                    record_source_field_edits(
+                        project,
+                        product,
+                        previous_configuration,
+                        project.configuration,
+                        member.id,
+                        product.revision + 1,
+                        sections=(step_id,),
+                    )
                     or values_changed
                 )
             if step_id == "financials":
@@ -876,9 +1024,13 @@ async def apply_source_enrichment(
     db: AsyncSession = Depends(get_db),
     actor: TokenContext = Depends(get_current_user),
 ):
-    from src.product_onboarding.discovery import connector_enabled
-    from src.product_onboarding.enrichment import selected_source_fact, source_changes
-    from src.products.source_routes import binding_view, connection_access, get_operation
+    from src.product_onboarding.discovery import connection_fence, connector_enabled
+    from src.product_onboarding.enrichment import selected_native_id, selected_source_fact, source_changes
+    from src.products.source_routes import (
+        binding_view,
+        collection_connection_access,
+        get_operation,
+    )
 
     member, product, project, session = await scoped_session(db, actor, product_id, project_id, session_id)
     preconditions(idempotency_key, expected_revision)
@@ -926,36 +1078,60 @@ async def apply_source_enrichment(
         raise HTTPException(409, detail={"code": "discovery_incomplete"})
     binding_ids = operation.request.get("binding_ids")
     generations = operation.request.get("generations")
+    source_revisions = operation.request.get("source_revisions")
+    connection_fences = operation.request.get("connection_fences")
     resources = receipt.get("resources")
     if (
         not isinstance(binding_ids, list)
         or not 1 <= len(binding_ids) <= 10
         or not isinstance(generations, list)
         or len(generations) != len(binding_ids)
+        or not isinstance(source_revisions, list)
+        or len(source_revisions) != len(binding_ids)
+        or not isinstance(connection_fences, list)
+        or len(connection_fences) != len(binding_ids)
         or not isinstance(resources, list)
         or len(resources) > 500
     ):
         raise HTTPException(409, detail={"code": "discovery_incomplete"})
     bindings = {}
-    for binding_id, generation in zip(binding_ids, generations, strict=True):
+    for binding_id, generation, source_revision, connection_pin in zip(
+        binding_ids,
+        generations,
+        source_revisions,
+        connection_fences,
+        strict=True,
+    ):
         binding = await db.get(ProductSourceBinding, (actor.org_id, binding_id), with_for_update=True, populate_existing=True)
+        access = await collection_connection_access(db, actor, binding, product_id, lock=True) if binding is not None else None
         if (
             binding is None
             or binding.project_id != project_id
             or binding.generation != generation
-            or binding_view(binding, await connection_access(db, actor, binding, lock=True) is not None)["status"] != "healthy"
+            or binding_view(binding, access is not None)["status"] != "healthy"
         ):
             raise HTTPException(403, detail={"code": "source_access_denied"})
+        current_connection_pin = hashlib.sha256(
+            json.dumps([str(value) for value in connection_fence(access)], separators=(",", ":")).encode()
+        ).hexdigest()
+        if current_connection_pin != connection_pin:
+            raise HTTPException(403, detail={"code": "source_access_denied"})
+        if not isinstance(source_revision, str) or not source_revision or (binding.observed or {}).get("source_revision") != source_revision:
+            raise HTTPException(409, detail={"code": "source_changed"})
         bindings[binding_id] = binding
     facts = []
     for item in resources:
         if not isinstance(item, dict) or item.get("binding_id") not in bindings:
             raise HTTPException(409, detail={"code": "discovery_incomplete"})
         binding = bindings[item["binding_id"]]
-        if (item.get("kind"), item.get("namespace"), item.get("native_id")) != (binding.kind, binding.namespace, binding.native_id):
+        if (item.get("kind"), item.get("namespace"), item.get("native_id")) != (
+            binding.kind,
+            binding.namespace,
+            selected_native_id(binding),
+        ) or selected_native_id(binding) is None:
             continue
         fact = await selected_source_fact(db, actor, binding, item, receipt["coverage"])
-        if fact is None or (binding.observed or {}).get("source_revision") != fact["value"]["record_revision"]:
+        if fact is None:
             raise HTTPException(409, detail={"code": "source_changed"})
         facts.append(fact)
     previous_provenance = project.provenance or []

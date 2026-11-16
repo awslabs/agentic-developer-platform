@@ -8,6 +8,7 @@ This module changes only work claims; it cannot approve or advance a graph.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import re
@@ -23,12 +24,12 @@ from src.agentauth.abort_reconciliation import (
     TRANSIENT_REPAIR_FAILURE,
     AbortRepair,
     repair_aborted_terminal_status,
-    repair_vanished_terminal_status,
 )
 from src.agentauth.composition import WEBHOOK_EVENTS_TABLE_ENV
-from src.agentauth.grants import AUTHORITY_GATE_DECISION, AUTHORITY_GITHUB_EVENT, AUTHORITY_SERVICE_POLICY
+from src.agentauth.grants import AUTHORITY_GATE_DECISION, AUTHORITY_GITHUB_EVENT, AUTHORITY_GITLAB_EVENT, AUTHORITY_SERVICE_POLICY
 
 from .models import ClaimState, OrchestrationWorkClaim
+from .repository_connection import GITHUB_INSTANCE, resolution_options, validate_provider_scope
 from .work_claims import (
     ClaimBinding,
     ClaimOwner,
@@ -50,6 +51,7 @@ ENABLED_ENV = "ADP_WORK_CLAIMS_ENABLED"
 _CLAIM_OWNER_KINDS: dict[str, OwnerKind] = {
     AUTHORITY_GATE_DECISION: OwnerKind.ENGINE_FLOW,
     AUTHORITY_GITHUB_EVENT: OwnerKind.DIRECT_DISPATCH,
+    AUTHORITY_GITLAB_EVENT: OwnerKind.DIRECT_DISPATCH,
     AUTHORITY_SERVICE_POLICY: OwnerKind.DIRECT_DISPATCH,
 }
 
@@ -86,7 +88,7 @@ async def resolve_repository_id(*, org_id: str, installation_id: int, repo: str)
     return repository_id
 
 
-async def resolve_accepted_repository(session, *, node, contract, repo: str) -> tuple[int, int, str]:
+async def resolve_accepted_repository(session, *, node, contract, repo: str) -> tuple[int | None, int, str]:
     """Recheck the accepted story's connection before work can be reserved."""
     from .dispatch_pass import issue_number_for_dispatch, product_binding_hold, resolve_installation_id
     from .evaluation_correction_state import validate_correction
@@ -134,6 +136,9 @@ async def resolve_accepted_repository(session, *, node, contract, repo: str) -> 
                 name=binding.repository_identity,
                 repository_id=binding.provider_repository_id,
                 installation_id=binding.repository_connection.installation_id,
+                **resolution_options(
+                    binding.repository_connection, product_id=getattr(contract, "product_id", None), project_id=getattr(contract, "project_id", None)
+                ),
                 issue=issue,
                 operation="dispatch",
                 permitted_names=tuple(contract.repository_ids) if contract.repository_ids else None,
@@ -157,9 +162,21 @@ async def resolve_accepted_repository(session, *, node, contract, repo: str) -> 
     return installation_id, repository_id, repo
 
 
-async def admit(session, *, org_id: str, repository_id: int, issue: int, owner: ClaimOwner, invocation_id: str) -> dict:
+async def admit(
+    session,
+    *,
+    org_id: str,
+    repository_id: int,
+    issue: int,
+    owner: ClaimOwner,
+    invocation_id: str,
+    provider: str = "github",
+    provider_instance: str = GITHUB_INSTANCE,
+) -> dict:
     """Reserve the lane and expected invocation in the producer's transaction."""
-    receipt = await claim_work(session, binding=ClaimBinding(org_id, repository_id, issue), owner=owner, event_id=invocation_id)
+    receipt = await claim_work(
+        session, binding=ClaimBinding(org_id, repository_id, issue, provider, provider_instance), owner=owner, event_id=invocation_id
+    )
     if receipt.disposition == Disposition.DUPLICATE:
         # An acknowledgement may be lost after a committed admission. Only the
         # SAME held generation and invocation can retry its pending publication.
@@ -210,6 +227,25 @@ async def admit_pending(store, invocation_id: str, *, session=None, allow_defer:
         raise WorkClaimError("dispatch_binding_missing", "Protected dispatch lacks immutable work identity.") from None
     if not grant.flow_id or repo not in grant.repo_scope or grant.tenant_id != org_id:
         raise WorkClaimError("dispatch_scope_invalid", "Protected work scope is unresolved.")
+    provider, instance = validate_provider_scope(
+        execution.get("provider", {}).get("S", "github"), execution.get("provider_instance", {}).get("S", GITHUB_INSTANCE)
+    )
+    if provider == "gitlab" and repository_id <= 0:
+        raise WorkClaimError("dispatch_binding_missing", "GitLab work requires immutable project identity.")
+    if grant.authority.kind == AUTHORITY_GITLAB_EVENT:
+        from src.agentauth.gitlab_execution import validate_execution
+        from src.shared.database import get_session_factory
+
+        if session is None:
+            async with get_session_factory()() as check_session:
+                gitlab = await validate_execution(check_session, execution, grant)
+        else:
+            gitlab = await validate_execution(session, execution, grant)
+        if (provider, instance, repository_id) != ("gitlab", gitlab["instance"], gitlab["project_id"]):
+            raise WorkClaimError("dispatch_scope_invalid", "GitLab work identity changed.")
+        issue = gitlab.get("work_issue", gitlab["issue"])
+        if issue is None and (gitlab.get("review") or {}).get("review_only"):
+            return {"enforced": False, "reason": "read_only_merge_request"}
     if repository_id <= 0:
         repository_id = await resolve_repository_id(org_id=org_id, installation_id=int(execution["installation_id"]["N"]), repo=repo)
         await run_in_threadpool(
@@ -258,13 +294,24 @@ async def admit_pending(store, invocation_id: str, *, session=None, allow_defer:
 
     async def reserve(active_session):
         try:
-            return await admit(active_session, org_id=org_id, repository_id=repository_id, issue=issue, owner=owner, invocation_id=invocation_id)
+            return await admit(
+                active_session,
+                org_id=org_id,
+                repository_id=repository_id,
+                issue=issue,
+                owner=owner,
+                invocation_id=invocation_id,
+                provider=provider,
+                provider_instance=instance,
+            )
         except WorkClaimError as exc:
             if not allow_defer or exc.code not in {"held_by_other_owner", "held_lease_lapsed"}:
                 raise
             held = await active_session.scalar(
                 select(OrchestrationWorkClaim).where(
                     OrchestrationWorkClaim.org_id == org_id,
+                    OrchestrationWorkClaim.provider == provider,
+                    OrchestrationWorkClaim.provider_instance == instance,
                     OrchestrationWorkClaim.provider_repository_id == repository_id,
                     OrchestrationWorkClaim.issue_number == issue,
                 )
@@ -375,6 +422,14 @@ async def worker_checkpoint(
         return
     if store is not None:
         raw = await run_in_threadpool(store._read, f"TENANT#{org_id}", f"EXEC#{invocation_id}")
+        if raw and raw.get("gitlab_binding"):
+            grant = await run_in_threadpool(store._read, f"TENANT#{org_id}", f"GRANT#{invocation_id}#1")
+            if grant and grant.get("authority_kind") == {"S": "gitlab_event"}:
+                context = json.loads(raw["gitlab_binding"]["S"])
+                # Preserve in-flight pre-migration native runs. New mutating
+                # native launches share the provider-qualified SQL claim.
+                if context.get("work_claim_version") != 1 or (context.get("review") or {}).get("review_only"):
+                    return
         if raw and raw.get("issue_number") == {"N": "0"}:
             grant = await run_in_threadpool(store._read, f"TENANT#{org_id}", f"GRANT#{invocation_id}#1")
             if grant and grant.get("authority_kind") == {"S": "service_policy"}:
@@ -427,24 +482,6 @@ def cancel_unstarted_claim(store, raw: dict, *, now: datetime) -> bool:
         return False
     logger.warning("work claim cancelled before bootstrap tenant=%s invocation=%s", raw["tenant_id"]["S"], raw["invocation_id"]["S"])
     return True
-
-
-#: How long a bound pod must have been silent before its absence from the API counts as
-#: exit evidence. Long enough that a pod which is merely between heartbeats, or whose
-#: object the API briefly cannot serve, is never mistaken for a vanished one.
-VANISHED_POD_GRACE_SECONDS = 300
-
-
-async def _pod_vanished(workloads, *, name: str, heartbeat_at: datetime | None, now: datetime) -> bool:
-    """Positive 404/NotFound for a bound pod whose claim has been silent for the grace period."""
-    is_absent = getattr(workloads, "is_absent", None)
-    if is_absent is None or heartbeat_at is None:
-        return False
-    if heartbeat_at.tzinfo is None:  # SQLite test sessions hand back naive UTC timestamps
-        heartbeat_at = heartbeat_at.replace(tzinfo=UTC)
-    if (now - heartbeat_at).total_seconds() < VANISHED_POD_GRACE_SECONDS:
-        return False
-    return bool(await run_in_threadpool(is_absent, name=name))
 
 
 async def recover_exited_claims(session, *, store, workloads, limit: int = 50, after_id: str | None = None) -> ClaimRecoveryReport:
@@ -535,25 +572,16 @@ async def recover_exited_claims(session, *, store, workloads, limit: int = 50, a
                     # and releases instead of wedging the lane indefinitely.
                     logger.warning("holding work claim to retry an aborted run's terminal repair invocation=%s", row.active_run_id)
                     continue
-        elif name and uid and await _pod_vanished(workloads, name=name, heartbeat_at=row.heartbeat_at, now=datetime.now(UTC)):
-            # The pod object is gone (404 NotFound), the run had been bound to it, and
-            # nothing has heartbeated for a full grace period: GC of a completed Job,
-            # an operator deletion or a lost node. Without this the claim stays held
-            # until the lease-lapse stall fence hours later, and a reviewer run has no
-            # settlement path at all (#7783). A transport error is never "vanished".
-            evidence = f"kubernetes pod vanished:{uid} run:{row.active_run_id}"
-            # The run can never report now. Record its exit on the events row first so
-            # liveness readers (review recovery, continuation discharge, the dashboard)
-            # see a terminal run instead of refusing forever with "unverified"; the
-            # claim release below may legitimately stay blocked while a committed
-            # continuation is outstanding — the recorded exit is what lets that
-            # continuation be recovered.
-            repair = await _repair_vanished_before_release(store=store, invocation_id=row.active_run_id, tenant_id=row.org_id, raw=raw)
-            repaired += int(repair.repaired)
-            if repair.reason == TRANSIENT_REPAIR_FAILURE:
-                logger.warning("holding work claim to retry a vanished run's terminal repair invocation=%s", row.active_run_id)
-                continue
         else:
+            # A bound pod the API reports 404/NotFound (#9930 B1: `is_absent`) is not exit
+            # evidence by itself — a force-deleted pod on a partitioned node can still have
+            # a running process (kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/
+            # #pod-termination: forced deletion does not wait for kubelet confirmation).
+            # This cohort previously settled here as `abandoned` on 404 + a stale heartbeat
+            # alone (#7783); that was exactly the unproven-exit inference `has_exited` above
+            # exists to avoid. Hold the claim; recovery for a pod that has already vanished
+            # from the API needs independently retained proof (design for #9930, R2 — not
+            # yet built) or an operator, not a second inference of the same missing fact.
             continue
         parent_grant = raw.get("parent_grant_id", {}).get("S")
         reservation = raw.get("dispatch_reservation_id", {}).get("S")
@@ -622,22 +650,6 @@ async def _conclude_superseded_continuation(session, *, org_id: str, claim_id: s
         return False
     logger.warning("concluded superseded node's open continuation execution=%s node=%s", pending.execution_id, node.id)
     return True
-
-
-async def _repair_vanished_before_release(*, store, invocation_id: str, tenant_id: str, raw: dict) -> AbortRepair:
-    """Record a vanished pod's run as failed on the events row; never raises (#7783)."""
-    client = getattr(store, "client", None)
-    if client is None:
-        return AbortRepair(False, "events_client_unavailable")
-    return await run_in_threadpool(
-        repair_vanished_terminal_status,
-        authority_client=client,
-        events_table=os.environ.get(WEBHOOK_EVENTS_TABLE_ENV, ""),
-        execution=raw,
-        invocation_id=invocation_id,
-        tenant_id=tenant_id,
-        authority_table=getattr(store, "table", None),
-    )
 
 
 async def _repair_before_release(*, store, invocation_id: str, tenant_id: str, raw: dict) -> AbortRepair:

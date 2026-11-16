@@ -27,7 +27,7 @@ from tests.e2e.new_ui.product_live_release import (
     selection_from_environment,
     verified_frontend_release,
 )
-from tests.e2e.new_ui.product_recovery import ProductRun
+from tests.e2e.new_ui.product_recovery import CATALOG_CASES, CLI_JOURNEY_CASES, FINANCIAL_CASES, GUIDANCE_CASES, HANDOFF_CASES, ProductRun, S10_CASES, SOURCE_CASES
 from tests.e2e.new_ui.product_release import check_served_assets
 from tests.e2e.product_onboarding.product_v02_record import private_json
 
@@ -46,6 +46,7 @@ class BrowserFixtureProvider:
         self.run_id = self.binding["run_id"]
         self.frontend, self.evidence_context = frontend, evidence_context
         self.scope_inputs = None
+        self.source_status_connection = None
         self.membership = Membership(
             request, base_url, control, self.binding,
             expected_team_id=self.binding["editor_team_id"] if self.binding.get("scope_fixture_mode") == "connected_scope" else "",
@@ -86,7 +87,8 @@ class BrowserFixtureProvider:
                 raise ValueError("fixture identity inventory is not bounded and isolated")
             matching = [user for user in users if user.get("id") == actor and user.get("org_id") == tenant_id
                         and user.get("cognito_sub") == subject and user.get("cognito_username") == credentials[label]["username"]
-                        and user.get("role") == "member"]
+                        and (user.get("role") == "member" or recover and label == "owner"
+                             and state.document.get("catalog_owner_role_restore_required") and user.get("role") == "org_admin")]
             if len(matching) != 1:
                 raise ValueError("fixture login does not map to its ordinary canonical actor")
         self.editor_membership = None
@@ -104,7 +106,17 @@ class BrowserFixtureProvider:
                 restore_scope_owner_role(self)
                 self.editor_membership.restore(state)
             self.membership.restore(state)
-        baseline = self.membership.baseline()
+        if recover and state.document.get("catalog_owner_role_restore_required"):
+            from tests.e2e.product_onboarding.product_catalog_actor import restore_catalog_role
+
+            restore_catalog_role(self)
+        catalog_extra_team = recover and state.document.get("catalog_owner_team_restore_required")
+        if catalog_extra_team:
+            from tests.e2e.product_onboarding.product_catalog_actor import recover_owner_observation
+
+            baseline = recover_owner_observation(self)
+        else:
+            baseline = self.membership.baseline()
         editor_baseline = self.editor_membership.baseline() if self.editor_membership is not None else None
         self.owner = PrivateSession(authenticate(TestCredentials(**credentials["owner"])))
         self.observer = PrivateSession(authenticate(TestCredentials(**credentials["owner"])))
@@ -127,7 +139,7 @@ class BrowserFixtureProvider:
             state.claim()
         if "membership" not in state.document and not state.document["cases"]:
             state.save({**state.document, "membership": baseline})
-        elif Membership.shape(baseline) != Membership.shape(state.document["membership"]):
+        elif not catalog_extra_team and Membership.shape(baseline) != Membership.shape(state.document["membership"]):
             raise ValueError("recovery fixture membership differs from the original baseline")
         if editor_baseline is not None:
             if "scope_editor_membership" not in state.document and not state.document["cases"]:
@@ -164,6 +176,13 @@ class BrowserFixtureProvider:
         stored = self.state.document["cases"][case]
         if stored.get("manifest") != manifest:
             raise ValueError("retirement does not match durable ownership")
+        if self.binding.get("scope_fixture_mode") == "connected_scope" and self.state.document.get("scope", {}).get("case") != case:
+            expected = {"scope_fixture_mode": "connected_scope", "fixture_editor_id": self.binding["editor_id"]}
+            if manifest.get("scope") is not None or any(manifest.get(key) not in (None, value) for key, value in expected.items()):
+                raise ValueError("Single-Project retirement differs from its protected fixture identity")
+            manifest = {**manifest, **expected}
+            # Direct browser retirement and recovery must persist identical proof.
+            FixtureStore(self.state, case).save(self.run_id, stored["document"], manifest)
         receipt = self.retire(manifest)
         if self.snapshot() != stored["before"]:
             raise RuntimeError("other Product discovery changed during fixture execution")
@@ -180,10 +199,24 @@ class BrowserFixtureProvider:
             source_revision=self.binding["source_revision"], owner_token=self.owner["access_token"], request_body=document["request"],
             name_suffix="-" + case if case in ("resume_ui", "resume_cli", "progress", "recovery",
                                                "guidance_idea", "guidance_existing_assets", "guidance_running_product",
-                                               "v11_idea", "v11_existing_assets", "v11_running_product", "v11_resume", "v11_release") else "",
+                                               "v11_idea", "v11_existing_assets", "v11_running_product", "v11_resume", "v11_release",
+                                               *S10_CASES, *FINANCIAL_CASES, *SOURCE_CASES, *GUIDANCE_CASES, *CLI_JOURNEY_CASES, *HANDOFF_CASES, *CATALOG_CASES) else "",
         )
 
     def cleanup(self, case, request):
+        if self.state.document.get("release_recovery", {}).get("restore_required"):
+            raise ValueError("restore the release candidate before Product retirement")
+        from tests.e2e.product_onboarding.product_v06_connection import restore_pending
+
+        restore_pending(self)
+        if case in ("repository_recovery", "repository_cleanup") and self.state.document["cases"][case].get("repository_recovery"):
+            from tests.e2e.product_onboarding.product_v08_repository import recover_owned_repository
+
+            recover_owned_repository(self, case).cleanup()
+        if case in HANDOFF_CASES:
+            from tests.e2e.product_onboarding.product_v08_connection import cleanup as cleanup_connection
+
+            cleanup_connection(self, case)
         if any(self.state.document.get(key, {}).get("cleanup_pending") for key in ("catalog", "catalog_history", "catalog_recovery")):
             raise ValueError("catalog links must close before Product retirement")
         scope = self.state.document.get("scope", {})
@@ -203,13 +236,6 @@ class BrowserFixtureProvider:
         store = FixtureStore(self.state, case)
         document, manifest = store.load(self.run_id)
         if document is not None:
-            if self.binding.get("scope_fixture_mode") == "connected_scope" and scope.get("case") != case:
-                expected = {"scope_fixture_mode": "connected_scope", "fixture_editor_id": self.binding["editor_id"]}
-                if manifest.get("scope") is not None or any(manifest.get(key) not in (None, value) for key, value in expected.items()):
-                    raise ValueError("Single-Project retirement differs from its protected fixture identity")
-                # Persist the exact membership proof before the retirement
-                # call, so a lost response recovers the same owned intent.
-                store.save(self.run_id, document, {**manifest, **expected})
             cleanup = self.run(case, document).retire(request, self.base_url, self.observer)
             if scope.get("cleanup_pending"):
                 from .product_scope_cleanup import confirm_scope_retirement
@@ -230,8 +256,10 @@ class BrowserFixtureProvider:
         guidance_cases = {"guidance_idea": "idea", "guidance_existing_assets": "existing_assets",
                           "guidance_running_product": "running_product",
                           "v11_idea": "idea", "v11_existing_assets": "existing_assets",
-                          "v11_running_product": "running_product"}
-        if case not in ("create", "conflict", "evidence", "resume_ui", "resume_cli", "progress", "recovery", "v11_resume", "v11_release", "scope", *guidance_cases) or case in self.state.document["cases"]:
+                          "v11_running_product": "running_product",
+                          "repository_cleanup": "running_product",
+                          **{case: case.removeprefix("cli_") for case in CLI_JOURNEY_CASES}}
+        if case not in ("create", "conflict", "evidence", "resume_ui", "resume_cli", "progress", "recovery", "v11_resume", "v11_release", "scope", *guidance_cases, *S10_CASES, *FINANCIAL_CASES, *SOURCE_CASES, *GUIDANCE_CASES, *HANDOFF_CASES) or case in self.state.document["cases"]:
             raise ValueError("recover the original case instead of creating another browser intent")
         value = deepcopy(self.state.document)
         value["cases"][case] = {"before": self.snapshot(), "document": None, "manifest": None}
@@ -245,7 +273,7 @@ class BrowserFixtureProvider:
         }
         try:
             if case != "create":
-                name = "eval-product-" + self.run_id + ("-" + case if case in ("resume_ui", "resume_cli", "progress", "recovery", "v11_resume", "v11_release", *guidance_cases) else "")
+                name = "eval-product-" + self.run_id + ("-" + case if case in ("resume_ui", "resume_cli", "progress", "recovery", "v11_resume", "v11_release", *guidance_cases, *S10_CASES, *FINANCIAL_CASES, *SOURCE_CASES, *GUIDANCE_CASES, *HANDOFF_CASES) else "")
                 body = {"name": name, "purpose": "Verify saved Product workspace information",
                         "intended_users": ["Maintainers"], "starting_point": "idea", "project": {"mode": "create"}}
                 run = self.run(case, {"request": body})
@@ -273,6 +301,14 @@ class BrowserFixtureProvider:
             record.cleanup.append(receipt)
 
     def recover(self):
+        if self.state.document.get("catalog_peer_restore_required"):
+            from tests.e2e.product_onboarding.product_catalog_actor import restore_team
+
+            restore_team(self)
+        if self.state.document.get("release_recovery", {}).get("restore_required"):
+            from tests.e2e.product_onboarding.product_v10_rollback import restore_pending
+
+            restore_pending(self, os.environ, Path(os.environ["E2E_SCREENSHOT_DIR"]))
         if self.editor_membership is not None:
             from .product_scope_actors import restore_scope_owner_role
 
@@ -281,7 +317,17 @@ class BrowserFixtureProvider:
         self.membership.restore(self.state)
         receipts = {case: self.cleanup(case, self.request) for case in self.state.document["cases"]}
         memberships = {}
-        for label, membership in (("owner", self.membership), ("editor", self.editor_membership)):
+        checked_memberships = [("owner", self.membership), ("editor", self.editor_membership)]
+        if "catalog_peer" in self.state.document:
+            from tests.e2e.product_onboarding.product_catalog_actor import _membership
+
+            peer_membership = _membership(self)
+            baseline = self.state.document["catalog_peer"]["baseline"]
+            observed = peer_membership.baseline()
+            if Membership.shape(baseline) != Membership.shape(observed):
+                raise RuntimeError("Catalog peer membership was not independently restored")
+            memberships["catalog_peer"] = {"baseline": baseline, "observed": observed}
+        for label, membership in checked_memberships:
             if membership is None:
                 continue
             observed = membership.baseline()
@@ -483,6 +529,7 @@ def build_provider(environment, base_url, request, control, *, recovery_run_id=N
         credentials=config["credentials"], recover=bool(recovery_run_id),
     )
     provider.scope_inputs = scope_inputs if scope_editor_enabled and not recovery_run_id else None
+    provider.source_status_connection = config.get("source_status_connection")
     return provider
 
 
@@ -498,7 +545,14 @@ def main():
         try:
             provider = build_provider(os.environ, CLOUDFRONT_URL.rstrip("/"), request, control, recovery_run_id=run_id,
                                       scope_editor_enabled=os.environ.get("PRODUCT_B03_MODE") == "true")
-            receipt = provider.recover()
+            if provider.state.namespace in {"pass-1-issue-8273", "pass-2-issue-8273"}:
+                import boto3
+                from tests.e2e.new_ui.product_fixture_bootstrap import read_configuration
+                from tests.e2e.product_onboarding.product_catalog_suite import CatalogSuite
+                configuration = read_configuration(boto3.Session(region_name=os.environ["AWS_REGION"]).client("secretsmanager"), "dev")
+                receipt = CatalogSuite(provider, dict(os.environ), configuration).cleanup()
+            else:
+                receipt = provider.recover()
             path = Path("test-results").resolve()
             path.mkdir(parents=True, exist_ok=True, mode=0o700)
             private_json(path / ("product-recovery-" + run_id + ".json"), receipt)

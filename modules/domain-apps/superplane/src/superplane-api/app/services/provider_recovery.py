@@ -1,8 +1,8 @@
 """Fresh decisions for the original planning call rejected before credentials."""
 
 import json
-from decimal import Decimal
 from datetime import UTC, datetime
+from decimal import Decimal
 
 from harness_jobs.provider_retry import active_call_rows
 
@@ -244,8 +244,14 @@ class SettledBootstrapRecoveryService(UnstartedBootstrapRecoveryService):
         expected_version,
         idempotency_key,
         max_runtime_seconds=None,
+        provenance_assumption=None,
     ):
+        from harness_jobs.bootstrap_runtime_authorization import (
+            MAX_BOOTSTRAP_RUNTIME_SECONDS,
+            SETTLED_REAUTHORIZATION_KIND,
+        )
         from harness_jobs.settled_bootstrap import read, review_terms
+
         from app.models.operation_approval import OperationApproval
 
         _, operation = await self.original(workspace_id)
@@ -258,9 +264,10 @@ class SettledBootstrapRecoveryService(UnstartedBootstrapRecoveryService):
                 "SELECT * FROM harness_provider_call_intent WHERE operation_id=$1",
                 operation["operation_id"],
             )
+            calls = await active_call_rows(connection, operation["operation_id"], calls)
             if len(calls) != 1:
                 raise ApprovalDenied(
-                    "settled bootstrap requires its original unique call"
+                    "settled bootstrap requires its unique active call"
                 )
             closure = await read(connection, operation, lease, calls[0])
         async with self.sessions() as session:
@@ -269,11 +276,22 @@ class SettledBootstrapRecoveryService(UnstartedBootstrapRecoveryService):
                 raise ApprovalDenied("original bootstrap approval unavailable")
             amendment = {
                 "version": 1,
-                "kind": "bootstrap-runtime-extension-v1",
+                "kind": (
+                    SETTLED_REAUTHORIZATION_KIND
+                    if original.max_runtime_seconds == MAX_BOOTSTRAP_RUNTIME_SECONDS
+                    else "bootstrap-runtime-extension-v1"
+                ),
                 "original_max_runtime_seconds": original.max_runtime_seconds,
                 "max_runtime_seconds": max_runtime_seconds,
             }
-            terms = review_terms(closure, amendment)
+            try:
+                terms = review_terms(
+                    closure, amendment, provenance_assumption=provenance_assumption
+                )
+            except ValueError:
+                raise ApprovalDenied(
+                    "diagnostic attestation differs from this closed bootstrap"
+                ) from None
             self.authority_lifetime_seconds(original, terms)
         return await DispatchRecoveryService.request(
             self,
@@ -285,11 +303,20 @@ class SettledBootstrapRecoveryService(UnstartedBootstrapRecoveryService):
 
     @classmethod
     def authority_lifetime_seconds(cls, original, review_terms):
+        from harness_jobs.bootstrap_runtime_authorization import (
+            settled_runtime_amendment,
+        )
+        from harness_jobs.identity import OperationRefused
         from harness_jobs.settled_bootstrap import review_runtime
 
-        return UnstartedBootstrapRecoveryService.authority_lifetime_seconds(
-            original, review_runtime(review_terms)
-        )
+        try:
+            return settled_runtime_amendment(
+                review_runtime(review_terms), original.max_runtime_seconds
+            )
+        except OperationRefused:
+            raise ApprovalDenied(
+                "settled bootstrap runtime amendment refused"
+            ) from None
 
     @classmethod
     def ticket(cls, row, original, subject):
@@ -304,14 +331,39 @@ class SettledBootstrapRecoveryService(UnstartedBootstrapRecoveryService):
             effective_max_runtime_seconds=cls.authority_lifetime_seconds(
                 original, terms
             ),
+            **(
+                {"provenance_assumption": terms["provenance_assumption"]}
+                if "provenance_assumption" in terms
+                else {}
+            ),
         )
+        if "provenance_assumption" in terms:
+            assumption = terms["provenance_assumption"]
+            count = len(assumption.get("stdin_records", [])) or 2
+            ticket["recovery_scope"] += (
+                f" This decision also accepts the operator-attested records for {count} "
+                "historical diagnostic scripts as an assumption. Their executed stdin "
+                "bytes were not captured in protected audit evidence. The owner must "
+                "independently verify the original source, revoked grants and retained components."
+            )
+            if "environment_assumption" in assumption:
+                ticket["recovery_scope"] += (
+                    " It also accepts the owner-attested no-change ConfigMap maintenance "
+                    "after that worker stopped. Protected audit omits the applied payload; "
+                    "the historical environment bytes rely on the exact retained native plans and receipts."
+                )
         return ticket
 
     async def before_decision(self, session, row, result):
-        from sqlalchemy import select
         from harness_jobs.settled_bootstrap import digest, read
-        from app.models.operation_budget import OperationBudgetReservation
+        from sqlalchemy import select
+
         from app.models.operation_approval import OperationApproval
+        from app.models.operation_budget import OperationBudgetReservation
+        from app.services.settled_bootstrap_budget import (
+            CONFIRMATION_REASON,
+            confirmed_by_expired_decision,
+        )
 
         await super().before_decision(session, row, result)
         if result != "allowed-once":
@@ -337,6 +389,7 @@ class SettledBootstrapRecoveryService(UnstartedBootstrapRecoveryService):
                 "SELECT * FROM harness_provider_call_intent WHERE operation_id=$1",
                 row.operation_id,
             )
+            calls = await active_call_rows(connection, row.operation_id, calls)
             if len(calls) != 1:
                 raise ApprovalDenied("settled bootstrap source changed")
             closure = await read(connection, operation, lease, calls[0])
@@ -353,21 +406,21 @@ class SettledBootstrapRecoveryService(UnstartedBootstrapRecoveryService):
             .with_for_update()
         )
         original = await session.get(OperationApproval, row.original_approval_id)
-        if (
-            budget is None
-            or budget.state != "retained"
-            or any(
-                getattr(budget, k) != getattr(original, k)
-                for k in (
-                    "max_resource_units",
-                    "max_runtime_seconds",
-                    "max_cost_micros",
-                )
+        if budget is None or any(
+            getattr(budget, k) != getattr(original, k)
+            for k in (
+                "max_resource_units",
+                "max_runtime_seconds",
+                "max_cost_micros",
             )
+        ):
+            raise ApprovalDenied("original retained budget differs from this decision")
+        if budget.state != "retained" and not await confirmed_by_expired_decision(
+            session, budget, row, datetime.now(UTC)
         ):
             raise ApprovalDenied("original retained budget differs from this decision")
         # The immutable settlement retains the old reason and unknown accounting.
         # Only the current reservation projection becomes executable again.
         budget.state = "confirmed"
-        budget.reason = "Fresh settled bootstrap decision " + row.reauthorization_id
+        budget.reason = CONFIRMATION_REASON + row.reauthorization_id
         budget.updated_at = datetime.now(UTC)

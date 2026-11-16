@@ -1,0 +1,217 @@
+[
+  {
+    "ordinal": 1,
+    "ref": "campaign-foundation",
+    "issue": 9723,
+    "url": "https://github.com/aws-e/adp/issues/9723",
+    "criteria": [],
+    "files": [
+      "modules/insights/poc/devlake/resume_campaign.py",
+      "modules/insights/poc/devlake/checkpoint_store.py",
+      "modules/insights/poc/devlake/criterion_inventory.py",
+      "modules/insights/poc/devlake/verify_campaign.py",
+      ".github/workflows/devlake-poc-qualify.yml",
+      ".github/workflows/_devlake-poc-window.yml",
+      "modules/gateway/src/orchestration/devlake_completion_routes.py",
+      "modules/gateway/src/orchestration/devlake_completion_pass.py"
+    ],
+    "provider_supplements": []
+  },
+  {
+    "ordinal": 2,
+    "ref": "two-provider-execution",
+    "issue": 9724,
+    "url": "https://github.com/aws-e/adp/issues/9724",
+    "criteria": [
+      "S10-AC-01"
+    ],
+    "files": [
+      "modules/insights/poc/devlake/provider_profile_source.py",
+      "modules/insights/poc/devlake/provider_fixture_source.py",
+      ".github/workflows/devlake-poc-provider-fixture-source.yml",
+      "tests/e2e/product_onboarding/test_devlake_connectors.py",
+      "modules/insights/tests/devlake_poc/test_provider_fixture_source.py",
+      "modules/insights/poc/devlake/criterion_inventory.py",
+      "modules/insights/poc/devlake/verify_campaign.py",
+      "modules/insights/poc/devlake/source_reader.py"
+    ],
+    "provider_supplements": [
+      "S14-AC-01"
+    ]
+  },
+  {
+    "ordinal": 3,
+    "ref": "profile-discovery-evidence",
+    "issue": 9725,
+    "url": "https://github.com/aws-e/adp/issues/9725",
+    "criteria": [
+      "S01-AC-02",
+      "S10-AC-02",
+      "S10-AC-03",
+      "S10-AC-04",
+      "S11-AC-01",
+      "S11-AC-02",
+      "S11-AC-03",
+      "S11-AC-04"
+    ],
+    "files": [
+      "modules/gateway/src/product_onboarding/source_discovery.py",
+      "modules/gateway/src/products/source_routes.py",
+      "modules/gateway/src/products/routes.py",
+      "modules/gateway/src/product_onboarding/routes.py",
+      "modules/gateway/src/internal/profile_discovery_authority.py",
+      "modules/gateway/tests/products/test_jenkins_profile.py",
+      "modules/gateway/tests/products/test_devlake_enrichment.py",
+      "modules/gateway/tests/products/test_expanded_provider_gateway.py",
+      "modules/gateway/tests/products/test_profile_discovery_authority.py"
+    ],
+    "provider_supplements": [
+      "S14-AC-02"
+    ],
+    "completion_boundary": "Merged Jenkins/Argo Profile onboarding fixes and existing integration tests; revised 2026-11-10",
+    "criteria_status": "Original criteria retained as lineage only; complete campaign integrations and live acceptance are not delivered by this slice"
+  },
+  {
+    "ordinal": 4,
+    "ref": "cell-iam-evidence",
+    "issue": 9726,
+    "url": "https://github.com/aws-e/adp/issues/9726",
+    "criteria": [
+      "S02-AC-01",
+      "S02-AC-02",
+      "S02-AC-03",
+      "S02-AC-04",
+      "S02-AC-05"
+    ],
+    "files": [
+      "modules/insights/poc/devlake/infrastructure_source.py",
+      "modules/insights/poc/devlake/shared_state_source.py",
+      "modules/insights/poc/devlake/workload_source.py",
+      "modules/insights/tests/devlake_poc/test_s02.py",
+      ".github/workflows/devlake-poc-infrastructure-source.yml",
+      "modules/insights/poc/devlake/criterion_inventory.py",
+      "modules/insights/poc/devlake/verify_campaign.py",
+      "modules/insights/poc/devlake/source_reader.py",
+      "modules/insights/poc/devlake/deploy_connectors.py",
+      "modules/connectors/devlake/infra/main.tf",
+      "modules/connectors/devlake/infra/tests/optional-root.tftest.hcl"
+    ],
+    "provider_supplements": []
+  },
+  {
+    "ordinal": 5,
+    "ref": "collection-ingestion-evidence",
+    "issue": 9727,
+    "url": "https://github.com/aws-e/adp/issues/9727",
+    "criteria": [
+      "S03-AC-01",
+      "S03-AC-02",
+      "S03-AC-03",
+      "S04-AC-01",
+      "S04-AC-02",
+      "S04-AC-03"
+    ],
+    "files": [
+      "modules/insights/poc/devlake/native_source.py",
+      "modules/insights/poc/devlake/cmd/collector-worker/internal/collection/export.go",
+      "modules/insights/poc/devlake/cmd/collector-worker/internal/collection/incremental_checkpoint.go",
+      "modules/insights/tests/devlake_poc/test_s03.py",
+      "modules/insights/tests/devlake_poc/test_s04.py",
+      ".github/workflows/devlake-poc-native-source.yml",
+      "modules/insights/poc/devlake/criterion_inventory.py",
+      "modules/insights/poc/devlake/verify_campaign.py",
+      "modules/insights/poc/devlake/source_reader.py"
+    ],
+    "provider_supplements": [
+      "S14-AC-03"
+    ]
+  },
+  {
+    "ordinal": 6,
+    "ref": "lineage-results-policy-evidence",
+    "issue": 9728,
+    "url": "https://github.com/aws-e/adp/issues/9728",
+    "criteria": [
+      "S05-AC-01",
+      "S05-AC-02",
+      "S05-AC-03",
+      "S06-AC-01",
+      "S06-AC-02",
+      "S06-AC-03",
+      "S13-AC-01",
+      "S13-AC-02",
+      "S13-AC-03"
+    ],
+    "files": [
+      "modules/insights/poc/devlake/evidence_chain.py",
+      "modules/insights/poc/devlake/native_source.py",
+      "modules/insights/tests/devlake_poc/test_s05.py",
+      "modules/insights/tests/devlake_poc/test_s06.py",
+      "modules/insights/tests/devlake_poc/test_s13.py",
+      "modules/gateway/src/insights_results/routes.py",
+      ".github/workflows/devlake-poc-native-source.yml",
+      "modules/insights/poc/devlake/criterion_inventory.py",
+      "modules/insights/poc/devlake/verify_campaign.py",
+      "modules/insights/poc/devlake/source_reader.py"
+    ],
+    "provider_supplements": [
+      "S14-AC-05"
+    ]
+  },
+  {
+    "ordinal": 7,
+    "ref": "recovery-negative-build-evidence",
+    "issue": 9729,
+    "url": "https://github.com/aws-e/adp/issues/9729",
+    "criteria": [
+      "S07-AC-02",
+      "S07-AC-03",
+      "S07-AC-04",
+      "S09-AC-03"
+    ],
+    "files": [
+      "modules/insights/poc/devlake/native_source.py",
+      "modules/insights/poc/devlake/s09_build_source.py",
+      "modules/insights/poc/devlake/resume_campaign.py",
+      "modules/insights/tests/devlake_poc/test_s07.py",
+      "modules/insights/tests/devlake_poc/test_s09.py",
+      "modules/gateway/src/orchestration/operations_fixture_evidence.py",
+      "modules/insights/poc/devlake/criterion_inventory.py",
+      "modules/insights/poc/devlake/verify_campaign.py",
+      "modules/insights/poc/devlake/source_reader.py"
+    ],
+    "provider_supplements": []
+  },
+  {
+    "ordinal": 8,
+    "ref": "closure-evidence-integration",
+    "issue": 9730,
+    "url": "https://github.com/aws-e/adp/issues/9730",
+    "criteria": [
+      "S08-AC-01",
+      "S08-AC-02",
+      "S08-AC-03"
+    ],
+    "files": [
+      "modules/insights/poc/devlake/shared_state_source.py",
+      "modules/insights/poc/devlake/optional_resource_cleanup.py",
+      "modules/insights/poc/devlake/registry_preservation_source.py",
+      "modules/insights/poc/devlake/complete_campaign.py",
+      ".github/workflows/insights-poc-finalize.yml",
+      "modules/insights/tests/devlake_poc/test_closure_campaign.py",
+      "modules/insights/tests/devlake_poc/test_s08.py",
+      "modules/insights/poc/devlake/criterion_inventory.py",
+      "modules/insights/poc/devlake/verify_campaign.py",
+      "modules/insights/poc/devlake/source_reader.py",
+      "modules/gateway/src/orchestration/devlake_completion.py",
+      "modules/gateway/src/orchestration/devlake_completion_routes.py",
+      "modules/gateway/src/orchestration/proposal.py",
+      "modules/gateway/tests/orchestration/test_devlake_completion.py",
+      "modules/gateway/tests/orchestration/test_devlake_completion_routes.py",
+      "modules/gateway/tests/orchestration/test_repository_evaluation.py"
+    ],
+    "provider_supplements": [
+      "S14-AC-04"
+    ]
+  }
+]

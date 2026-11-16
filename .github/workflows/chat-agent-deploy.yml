@@ -92,8 +92,11 @@ on:
         default: ''
 
 concurrency:
-  group: chat-agent-deploy-${{ github.ref }}
+  # The chat rollout updates Gateway's ConfigMap and restarts its pods.
+  # It must also wait for Gateway releases and external maintenance reservations.
+  group: gateway-release-dev
   cancel-in-progress: false
+  queue: max
 
 env:
   ADP_DEPLOYMENT_EVIDENCE_STORE: s3-oidc-v1

@@ -7,8 +7,10 @@ umask 077
 [[ "$ADP_BUILD_REGION" =~ ^[a-z]{2}(-[a-z]+)+-[0-9]+$ ]]
 [[ "$ADP_BOOTSTRAP_SHA256" =~ ^[0-9a-f]{64}$ ]]
 [[ "$ADP_IMAGE_VERIFIER_SHA256" =~ ^[0-9a-f]{64}$ ]]
+[[ "$ADP_BUILDKIT_SHA256" =~ ^[0-9a-f]{64}$ ]]
 printf '%s  %s\n' "$ADP_BOOTSTRAP_SHA256" /tmp/adp-job-host-source | sha256sum --check --status
 printf '%s  %s\n' "$ADP_IMAGE_VERIFIER_SHA256" /tmp/adp-job-image-verifier | sha256sum --check --status
+printf '%s  %s\n' "$ADP_BUILDKIT_SHA256" /tmp/adp-buildkit-install.py | sha256sum --check --status
 python3 - "$ADP_JOB_IMAGE" "$ADP_HELPER_IMAGE" "$ADP_BUILD_ACCOUNT" "$ADP_BUILD_REGION" <<'PY'
 import re, sys
 for image, name in zip(sys.argv[1:3], ('job', 'helper')):
@@ -18,7 +20,7 @@ for image, name in zip(sys.argv[1:3], ('job', 'helper')):
 PY
 source /etc/os-release
 [[ "$ID" == amzn && "$VERSION_ID" == 2023 ]]
-dnf install -y docker ec2-instance-connect nftables python3 awscli-2 >/dev/null
+dnf install -y docker ec2-instance-connect nftables python3 awscli-2 shadow-utils iproute util-linux >/dev/null
 test -x /opt/aws/bin/eic_run_authorized_keys
 id ec2-instance-connect >/dev/null
 usermod -aG docker ec2-user
@@ -38,6 +40,15 @@ rm -rf -- "$task_docker_auth"
 trap - EXIT
 systemctl restart docker.service
 python3 /usr/local/libexec/adp-job-images "$ADP_JOB_IMAGE" "$ADP_HELPER_IMAGE"
+task_ci_container=$(docker create "$ADP_JOB_IMAGE")
+install -d -m 0755 /opt/adp-ci
+docker cp "$task_ci_container:/opt/adp-ci/." /opt/adp-ci/
+docker rm "$task_ci_container" >/dev/null
+chmod 0555 /opt/adp-ci/adp-ci
+chmod 0444 /opt/adp-ci/ca-certificates.crt
+python3 /tmp/adp-buildkit-install.py install --archives /tmp/adp-buildkit-archives
+rm -rf -- /tmp/adp-buildkit-archives
+rm -f /tmp/adp-buildkit-install.py
 python3 - <<'PY'
 import json, subprocess
 from pathlib import Path
@@ -48,6 +59,7 @@ record = {'docker_engine_version': output('docker', 'version', '--format', '{{.S
           'docker_package': output('rpm', '-q', 'docker'),
           'nft_package': output('rpm', '-q', 'nftables'),
           'image_check_after_docker_restart': True,
+          'buildkit_installed_verified': True,
           'post_snapshot_boot_verified': False}
 path = Path('/tmp/adp-job-host-runtime.json')
 path.write_text(json.dumps(record, indent=2) + '\n')
@@ -72,8 +84,9 @@ BindsTo=adp-job-observer.service
 OBSERVER
 systemctl enable adp-job-observer.service
 rm -f /tmp/adp-host-observation.py /tmp/adp-host-journal.py /tmp/adp-job-observer.service
+# Keep the active unit loaded until shutdown: masking it here can discard the
+# ordering that makes the SSM writer stop before the cleanup service.
 systemctl disable amazon-ssm-agent.service
-systemctl mask amazon-ssm-agent.service
 install -m 0500 /tmp/adp-image-builder-cleanup /usr/local/libexec/adp-image-builder-cleanup
 install -m 0644 /tmp/adp-image-builder-cleanup.service /etc/systemd/system/adp-image-builder-cleanup.service
 touch /run/adp-gitlab-image-builder

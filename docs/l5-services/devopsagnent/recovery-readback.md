@@ -1,5 +1,46 @@
 # Retained DevOps recovery readback
 
+## Recover an investigation report
+
+For an ADP-submitted investigation with a retained native task, use **Collect
+existing report** on its run card, or
+`POST /v1/products/{product_id}/projects/{project_id}/services/devops/runs/{run_id}/reconcile`
+with a reason and an `Idempotency-Key`. Reuse the same key and reason after a
+lost response. This queues observation or collection of that task; it does not
+submit a replacement investigation. An active worker lease returns
+`409 work_pending`; refresh the run before trying again.
+
+After the execution deadline, an explicit reconciliation opens a fifteen-minute
+readback window. The original deadline, input, native task and accepted attempt
+remain unchanged. Current owner consent, connection, configuration, binding and
+worker lease are still required. The broker grants read-only access to the
+original space, bounded by the consent, lease and recovery expiry. Expired or
+revoked consent is not extended. Cancellation and new submission are excluded.
+
+If the original grant expired, **Collect existing report** records fresh,
+task-specific read-only consent for up to fifteen minutes. The request includes
+`authorize_readback: true`, `expected_revision`, the exact `native_job_ref`, and
+`reason` on the same reconciliation endpoint. Keep the entire payload and key
+for retries. The caller must have a current human owner session. The server
+requires the original accepted task, unchanged configuration and binding, and
+current Product and connection access. Revoked original consent cannot use this
+continuation. The original grants and admission are preserved; a separate audited
+grant can only read the selected report under a live worker lease. It cannot
+start, cancel or modify investigations or schedules. This action needs no budget.
+
+The run card displays collection failures and their next action, and follows
+progress while report recovery is pending. A successful recovery retains the
+native report in Results. Native-origin tasks and other DevOps capabilities do
+not use this investigation recovery window.
+
+Saved setup, bindings and results remain readable when resource verification
+expires. Reading retained metadata checks current Product, source and connection
+access and keeps the original resource and policy references. It does not refresh
+provider verification or grant permission to run. Saving resource selections,
+obtaining an access policy and starting new work still require fresh verification.
+
+## Inspect retained recovery metadata
+
 `GET /v1/products/{product_id}/projects/{project_id}/services/devops/runs/{run_id}/recovery-state`
 returns existing SQL recovery metadata for an ADP-submitted DevOps run. The
 response uses the same `run`, `attempts`, `work` and `publications` envelope as the

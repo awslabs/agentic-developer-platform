@@ -5,6 +5,9 @@ import { HostBridge, ModelRefusal, frame } from '../protocol.mjs';
 import { executionFailure } from '../execution-failure.mjs';
 import { startProxy } from '../model-proxy.mjs';
 
+const requestModel = (bridge, transport) => transport === 'responses'
+  ? bridge.responses({ input: 'fixture' }) : bridge.model({ messages: [] }, 32);
+
 function bridgeFor(fields) {
   const start = { task_id: 'tsk_' + randomUUID() };
   const bridge = new HostBridge(start, request => queueMicrotask(() => bridge.receive(frame('model.result', start.task_id, {
@@ -30,19 +33,33 @@ test('known host refusal survives the SDK HTTP failure without exposing raw pros
     }
   } finally { await proxy.close(); }
 });
-for (const fields of [
+for (const transport of ['messages', 'responses']) for (const fields of [
   { pre_provider_refusal: undefined }, { pre_provider_refusal: 'private detail' },
   { error_code: 'model_access_denied' }, { usage: { input_tokens: 1 } },
-  { content: [] }, { stop_reason: 'end_turn' }, { operation_status: 'unknown' },
-]) test('unproven refusal remains generic: ' + JSON.stringify(fields), async () => {
+  { content: [] }, { stop_reason: 'end_turn' }, { responses_response: {} },
+  { operation_status: 'unknown' }, { operation_status: 'confirmed' },
+]) test(`${transport} unproven refusal remains generic: ` + JSON.stringify(fields), async () => {
   const bridge = bridgeFor(fields);
-  await assert.rejects(bridge.model({ messages: [] }, 32), error => {
+  await assert.rejects(requestModel(bridge, transport), error => {
     assert.equal(error instanceof ModelRefusal, false);
     assert.doesNotMatch(executionFailure(error, null, 'coding').message, /before provider dispatch/);
     if (fields.operation_status === 'unknown') assert.equal(executionFailure(error, null, 'coding').code, 'model_outcome_unknown');
     return true;
   });
 });
+for (const transport of ['messages', 'responses']) for (const code of ['budget_exceeded', 'model_access_denied']) {
+  test(`${transport} retains the proven ${code} refusal`, async () => {
+    const bridge = bridgeFor({ error_code: code, pre_provider_refusal: code, message: 'private diagnostic' });
+    await assert.rejects(requestModel(bridge, transport), error => {
+      assert.ok(error instanceof ModelRefusal);
+      assert.equal(error.code, code);
+      const failure = executionFailure(new Error('wrapped private diagnostic'), error, 'coding');
+      assert.match(failure.message, /before provider dispatch/);
+      assert.doesNotMatch(failure.message, /private diagnostic/);
+      return true;
+    });
+  });
+}
 test('plain error text cannot impersonate a known refusal', () => {
   assert.equal(executionFailure(new Error('budget_exceeded'), null, 'coding').message, 'Coding SDK execution did not complete with confirmed evidence.');
 });

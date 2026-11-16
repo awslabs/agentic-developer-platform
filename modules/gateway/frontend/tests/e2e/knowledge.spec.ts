@@ -1,5 +1,5 @@
 /**
- * Playwright E2E smoke tests for the Knowledge management page.
+ * Playwright E2E smoke tests for the Context page.
  *
  * Issue #1794 (Story E of E10 #1736).
  *
@@ -87,6 +87,8 @@ const sampleAssets = [
 ];
 
 async function mockAssetsApi(page: Page) {
+  // Browser tests only use local fixture APIs; never forward an unmatched call.
+  await page.route('**/api/**', (route) => route.fulfill({ status: 404, json: { detail: 'Fixture route not configured' } }));
   await page.route('**/api/access/status', (route) => route.fulfill({ json: { status: 'registered' } }));
   await page.route('**/api/auth/workspaces', (route) => route.fulfill({ json: { items: [] } }));
   await page.route('**/api/auth/workflow-permissions', (route) => route.fulfill({
@@ -222,7 +224,7 @@ async function mockAssetsApi(page: Page) {
 // Tests
 // ---------------------------------------------------------------------------
 
-test.describe('Knowledge page', () => {
+test.describe('Context page', () => {
   test('renders the asset list without the unavailable project panel', async ({ page }) => {
     await injectAuth(page);
     await mockAssetsApi(page);
@@ -230,7 +232,7 @@ test.describe('Knowledge page', () => {
     await page.goto(`${BASE_URL}/knowledge`);
 
     // Page title
-    await expect(page.getByRole('heading', { name: 'Knowledge', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Context', exact: true })).toBeVisible();
 
     // Asset list shows items
     await expect(page.getByText('acme/service-a', { exact: true })).toBeVisible();
@@ -283,7 +285,7 @@ test.describe('Knowledge page', () => {
     await expect(page.getByRole('dialog').getByText('acme/docs')).toBeVisible();
   });
 
-  test('adds a web link to personal Knowledge', async ({ page }) => {
+  test('adds a web link to personal Context', async ({ page }) => {
     await injectAuth(page);
     await mockAssetsApi(page);
 
@@ -330,7 +332,7 @@ test.describe('Knowledge page', () => {
       items: [{ asset: { ...sampleAssets[1], status: 'indexed' }, excerpt: 'Changes are released gradually through canary deployments.', heading: 'Release process' }],
     } }));
     const request = page.waitForRequest(request => request.url().endsWith('/agent-context/assets/search'));
-    await page.getByRole('searchbox', { name: 'Search knowledge' }).fill('How are releases deployed?');
+    await page.getByRole('searchbox', { name: 'Search context' }).fill('How are releases deployed?');
     await page.getByRole('button', { name: 'Search', exact: true }).click();
     const submitted = await request;
     expect(new URL(submitted.url()).pathname).toBe('/api/agent-context/assets/search');
@@ -340,7 +342,7 @@ test.describe('Knowledge page', () => {
     await expect(page.getByRole('heading', { name: 'API Reference' })).toBeVisible();
   });
 
-  test('opens personal knowledge without sharing or category tabs', async ({ page }) => {
+  test('opens personal context without sharing or category tabs', async ({ page }) => {
     await injectAuth(page);
     await mockAssetsApi(page);
     const list = page.waitForRequest(request => request.url().includes('/agent-context/assets?'));
@@ -426,10 +428,18 @@ test.describe('Knowledge page', () => {
   }
 });
 
-// Product Knowledge shares the existing screen, but the collection belongs to
+// Product Context shares the existing screen, but the collection belongs to
 // the Product across all its delivery Projects.
 async function mockProductWorkspace(page: Page) {
   await mockAssetsApi(page);
+  await page.route('**/v1/products/product-one/profile', route => route.fulfill({ json: {
+    product_id: 'product-one', revision: 1, base_project_id: 'project-a', can_edit: true,
+    resources: [], environments: [], not_applicable: [], knowledge_count: 1,
+    completion: { completed: 2, applicable: 5, percentage: 40, sections: [] },
+  } }));
+  await page.route('**/agent-context/products/product-one/sources', (route) => route.fulfill({
+    json: { product_id: 'product-one', items: [], after: null },
+  }));
   await page.route('**/api/features', (route) => route.fulfill({
     json: { features: { knowledge: true, product_profile: true } },
   }));
@@ -465,8 +475,64 @@ async function mockProductWorkspace(page: Page) {
   await page.route('**/api/agent-context/assets/product-information', (route) => route.fulfill({ json: productAsset }));
 }
 
-test.describe('Product Knowledge', () => {
-  test('shares one collection across delivery Projects and keeps personal Knowledge separate', async ({ page }) => {
+test.describe('Product Context', () => {
+  test('selects a saved GitHub repository and manages service refresh on desktop and mobile', async ({ page }, testInfo) => {
+    await injectAuth(page);
+    await mockProductWorkspace(page);
+    let included = false;
+    let enabled = false;
+    let revision = 1;
+    const writes: unknown[] = [];
+    await page.route('**/agent-context/products/product-one/sources', (route) => route.fulfill({ json: {
+      product_id: 'product-one', after: null, items: [{
+        binding_id: 'binding-one', name: 'fixture/service', source_ref: 'https://github.com/fixture/service',
+        connection_name: 'fixture', connection_id: 'connection-one', project_name: 'Web',
+        included, eligible: true, can_manage: included, keep_updated: enabled, revision,
+        asset_id: included ? 'source-asset' : undefined, status: included ? 'complete' : undefined,
+        last_refreshed_at: included ? '2026-01-01T00:00:00Z' : null,
+      }],
+    } }));
+    await page.route('**/agent-context/products/product-one/sources/binding-one', route => {
+      const body = route.request().postDataJSON();
+      writes.push(body);
+      included = true;
+      enabled = body.keep_updated;
+      return route.fulfill({ status: 201, json: { ...sampleAssets[0], id: 'source-asset', product_id: 'product-one', owner_sub: null } });
+    });
+    await page.route('**/agent-context/assets/source-asset/refresh', route => {
+      const body = route.request().postDataJSON();
+      writes.push(body);
+      enabled = body.enabled;
+      revision += 1;
+      return route.fulfill({ json: { enabled, revision } });
+    });
+    await page.goto(`${BASE_URL}/products/product-one/projects/project-a`);
+    await page.getByRole('button', { name: 'Knowledge', exact: true }).click();
+    const panel = page.getByRole('region', { name: 'Product repositories' });
+    await expect(panel.getByText('Connection: fixture · ADP GitHub App')).toBeVisible();
+    await panel.getByRole('checkbox', { name: 'Keep updated: fixture/service' }).check();
+    await panel.getByRole('button', { name: 'Include fixture/service in Context' }).click();
+    await expect(panel.getByText(/Daily updates enabled/)).toBeVisible();
+    expect(writes[0]).toEqual({ source_ref: 'https://github.com/fixture/service', keep_updated: true });
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.screenshot({ path: testInfo.outputPath('product-context-desktop.png'), fullPage: true });
+    await page.setViewportSize({ width: 390, height: 900 });
+    await expect(panel.getByText(/Last successful refresh:/)).toBeVisible();
+    const bounds = (await panel.boundingBox())!;
+    expect(bounds.x).toBeGreaterThanOrEqual(0);
+    expect(bounds.x + bounds.width).toBeLessThanOrEqual(390);
+    const saved = page.waitForResponse(response => response.url().endsWith('/agent-context/assets/source-asset/refresh')
+      && response.request().method() === 'PATCH');
+    await panel.getByRole('checkbox', { name: 'Keep updated: fixture/service' }).uncheck();
+    expect((await saved).status()).toBe(200);
+    await expect(panel.getByText(/Automatic updates off/)).toBeVisible();
+    expect(writes[1]).toEqual({ enabled: false, revision: 1 });
+    await expect(panel.getByText('Saving…')).toHaveCount(0);
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.screenshot({ path: testInfo.outputPath('product-context-mobile.png'), fullPage: true });
+  });
+
+  test('shares one collection across delivery Projects and keeps personal Context separate', async ({ page }) => {
     await injectAuth(page);
     await mockProductWorkspace(page);
     const queries: URLSearchParams[] = [];
@@ -481,8 +547,8 @@ test.describe('Product Knowledge', () => {
     await expect(page.getByRole('complementary', { name: 'Product summary' })).toBeHidden();
     await expect(page.getByRole('tab')).toHaveCount(0);
 
-    await page.getByRole('combobox', { name: 'Delivery scope' }).selectOption('project-b');
-    await expect(page).toHaveURL(/\/projects\/project-b$/);
+    await page.getByRole('combobox', { name: 'Project', exact: true }).selectOption('project-b');
+    await expect(page).toHaveURL(/\/projects\/project-b\/knowledge$/);
     await expect(page.getByRole('button', { name: 'Knowledge', exact: true })).toHaveAttribute('aria-current', 'page');
     await expect(page.getByText('Shared architecture', { exact: true })).toBeVisible();
     expect(queries.length).toBeGreaterThan(0);
@@ -536,4 +602,59 @@ test.describe('Product Knowledge', () => {
     await expect(dialog.getByText('Your Product team and platform admins can access information added here.')).toBeVisible();
     await expect(dialog.locator('input[type=file]')).toHaveCount(1);
   });
+});
+
+test('Product storage uploads privately and retries completion on desktop and mobile', async ({ page }, testInfo) => {
+  await injectAuth(page);
+  await mockProductWorkspace(page);
+  const base = '**/agent-context/products/product-one/storage';
+  await page.route(base, route => route.fulfill({ json: {
+    product_id: 'product-one', bucket: 'example-context', prefix: 'tenants/example/products/product-one/',
+    location: 's3://example-context/tenants/example/products/product-one/', revision: 0, encryption: 'shared',
+    kms_key_arn: 'arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000000',
+    can_configure: true, can_upload: true, max_upload_bytes: 52428800, extensions: ['.md'],
+  } }));
+  let uploads = 0;
+  let completions = 0;
+  await page.route(base + '/uploads', route => {
+    const body = route.request().postDataJSON();
+    expect(body.filename).toBe('guide.md');
+    expect(body.sha256).toMatch(/^[a-f0-9]{64}$/);
+    return route.fulfill({ status: 201, json: { product_id: 'product-one', upload_id: 'receipt',
+      source_ref: 's3://example-context/tenants/example/products/product-one/uploads/receipt/guide.md',
+      url: 'https://storage.example.test/upload', headers: { 'Content-Type': 'text/markdown' }, expires_in: 300 } });
+  });
+  await page.route('https://storage.example.test/upload', route => {
+    expect(route.request().method()).toBe('PUT');
+    expect(route.request().headers().authorization).toBeUndefined();
+    expect(route.request().headers().cookie).toBeUndefined();
+    uploads += 1;
+    return route.fulfill({ status: 200, body: '' });
+  });
+  await page.route(base + '/uploads/receipt/complete', route => {
+    completions += 1;
+    return completions === 1
+      ? route.fulfill({ status: 503, json: { detail: 'Please retry completion.' } })
+      : route.fulfill({ json: { id: 'uploaded-doc', product_id: 'product-one', status: 'queued' } });
+  });
+  await page.goto(`${BASE_URL}/products/product-one/projects/project-a`);
+  await page.getByRole('button', { name: 'Knowledge', exact: true }).click();
+  await page.getByRole('button', { name: 'Open storage' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Product Context storage' });
+  await expect(dialog.getByText('Product location', { exact: true })).toBeVisible();
+  await dialog.getByRole('combobox').selectOption('customer');
+  await expect(dialog.getByLabel('Product KMS key ARN')).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('product-storage-desktop.png'), fullPage: true });
+  await dialog.getByLabel('Document', { exact: true }).setInputFiles({ name: 'guide.md', mimeType: 'text/markdown', buffer: Buffer.from('# Architecture') });
+  await dialog.getByRole('button', { name: 'Upload document' }).click();
+  await expect(dialog.getByRole('alert')).toHaveText('Please retry completion.');
+  await dialog.getByRole('button', { name: 'Finish import' }).click();
+  await expect(dialog.getByText(/Document added to Product Context/)).toBeVisible();
+  expect(uploads).toBe(1);
+  expect(completions).toBe(2);
+  await page.setViewportSize({ width: 390, height: 900 });
+  const bounds = (await dialog.boundingBox())!;
+  expect(bounds.x).toBeGreaterThanOrEqual(0);
+  expect(bounds.x + bounds.width).toBeLessThanOrEqual(390);
+  await page.screenshot({ path: testInfo.outputPath('product-storage-mobile.png'), fullPage: true });
 });

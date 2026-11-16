@@ -45,6 +45,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import time
 from urllib.parse import urlparse
 
 import botocore.auth
@@ -220,7 +221,18 @@ def record_status(status: str, fields: dict[str, str]) -> None:
     """
     payload = {"status": status}
     payload.update({name: value for name, value in fields.items() if value})
-    _post("/status", payload)
+    # In-progress updates are idempotent. Retry a slow response before abandoning
+    # a valid worker. Terminal finalization already owns its bounded retry loop;
+    # keep its transport single-attempt rather than multiplying that bound.
+    attempts = 3 if status == "in_progress" else 1
+    for attempt in range(attempts):
+        try:
+            _post("/status", payload)
+            return
+        except StatusGatewayError as exc:
+            if not exc.retryable or attempt == attempts - 1:
+                raise
+            time.sleep(0.5 * (attempt + 1))
 
 
 def register_control(*, token: str, token_expires_at: str) -> int:

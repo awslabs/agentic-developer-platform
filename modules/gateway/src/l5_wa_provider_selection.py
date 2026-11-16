@@ -7,11 +7,13 @@ import re
 
 from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import APIRouter, Depends, HTTPException, Response
+from l5_services.adapters.well_architected.binding import ProfileAdapter, ProfileSelection
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from starlette.concurrency import run_in_threadpool
 
 from src.auth.aws_connection_authority import verified_connection_evidence
+from src.auth.product_aws_authority import credential_owner_access
 from src.l5_backend_well_architected import WellArchitectedService
 from src.products.configuration import RecordRef
 from src.products.models import ProductSourceBinding
@@ -25,6 +27,79 @@ class ProviderSelection(BaseModel):
     region: str = Field(pattern=r"^[a-z]{2}(?:-[a-z]+)+-[0-9]+$")
     execution_role_arn: str = Field(pattern=r"^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+$")
     source_bucket: str = Field(pattern=r"^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$")
+
+
+class NativeProfileSelection(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    configuration_revision: int = Field(ge=1)
+    profile_arn: str = Field(pattern=r"^arn:aws:wellarchitected:[a-z]{2}(?:-[a-z]+)+-[0-9]+:[0-9]{12}:agent-profile/[A-Za-z0-9_-]+$")
+
+
+async def profile_selection(backend, product_id, project_id, request):
+    """Pin an explicitly selected Profile through normal owner authority, without adopting it."""
+    _, verified = await backend.binding_authority(product_id, project_id, "well_architected")
+    configuration, version = await backend.current(product_id, project_id, "well_architected")
+    if (
+        request.configuration_revision != version.revision
+        or verified["configuration_id"] != configuration.configuration_id
+        or verified["configuration_revision"] != version.revision
+    ):
+        raise HTTPException(412, detail={"code": "precondition_failed"})
+    prefix = f"arn:aws:wellarchitected:{verified['region']}:{verified['account_id']}:agent-profile/"
+    if not request.profile_arn.startswith(prefix):
+        raise HTTPException(404, detail={"code": "not_found"})
+    review = version.settings["well_architected"]
+    selection = ProfileSelection(
+        verified["scope"]["tenant_id"],
+        product_id,
+        project_id,
+        verified["account_id"],
+        verified["region"],
+        verified["role_arn"],
+        review["execution_role_ref"]["record_id"],
+        tuple(review["pillars"]),
+        verified["source_role_qualification"],
+    )
+    if backend.wa_profile_client is None:
+        raise HTTPException(503, detail={"code": "native_readback_unavailable"})
+    client = await backend.wa_profile_client(verified, version)
+    try:
+        observed = await run_in_threadpool(
+            ProfileAdapter(client, account_id=verified["account_id"], region=verified["region"]).adopt,
+            selection,
+            request.profile_arn,
+        )
+    except (BotoCoreError, ClientError, ValueError, KeyError, TypeError) as error:
+        raise _unavailable("native_profile_unqualified", "The selected Profile could not be verified under this Product connection.") from error
+    # The request can outlive a configuration, connection or consent change.
+    _, current = await backend.binding_authority(product_id, project_id, "well_architected")
+    identity = (
+        "configuration_id",
+        "configuration_revision",
+        "scope",
+        "connection_ref",
+        "account_id",
+        "region",
+        "role_arn",
+        "source_role_qualification",
+    )
+    if any(current[field] != verified[field] for field in identity) or any(
+        current["authorization"][field] != verified["authorization"][field] for field in ("actor_id", "delegation_id", "delegation_revision")
+    ):
+        raise HTTPException(412, detail={"code": "precondition_failed"})
+    return {
+        "configuration_revision": version.revision,
+        "native_resource_ref": {
+            **verified["connection_ref"],
+            "record_type": "agent_profile",
+            "record_id": observed.profile_arn,
+            "record_revision": observed.snapshot_hash,
+        },
+        "state": observed.state,
+        "gaps": list(observed.gaps),
+        "provider_contacted": True,
+    }
 
 
 def _unavailable(code, message):
@@ -119,7 +194,7 @@ async def provider_selection(backend, project_id, selection, *, service_grant=No
     credential = await backend.db.get(UserCredential, connection["record_id"], populate_existing=True)
     if (
         credential is None
-        or credential.user_id != owner_id
+        or not await credential_owner_access(backend.db, credential, owner_id, project_id)
         or credential.org_id != tenant_id
         or credential.service != "aws"
         or credential.credential_type != "aws_role"
@@ -189,7 +264,7 @@ async def provider_selection(backend, project_id, selection, *, service_grant=No
     for binding in bindings:
         await backend.db.refresh(binding)
     if (
-        credential.user_id != owner_id
+        not await credential_owner_access(backend.db, credential, owner_id, project_id)
         or credential.org_id != tenant_id
         or credential.aws_verified_version_id != connection["record_revision"]
         or verified_connection_evidence(credential) != connection_evidence
@@ -294,5 +369,19 @@ def create_provider_selection_router(backend_dependency):
         await backend.profile(product_id, project_id)
         response.headers["Cache-Control"] = "no-store"
         return await provider_selection(backend, project_id, selection)
+
+    @router.post("/configuration/profile-selection", operation_id="selectWellArchitectedProfile")
+    async def select_profile(
+        product_id: str,
+        project_id: str,
+        service_id: str,
+        selection: NativeProfileSelection,
+        response: Response,
+        backend=Depends(backend_dependency),
+    ):
+        if service_id != "well_architected":
+            raise HTTPException(404, detail={"code": "not_found"})
+        response.headers["Cache-Control"] = "no-store"
+        return await profile_selection(backend, product_id, project_id, selection)
 
     return router

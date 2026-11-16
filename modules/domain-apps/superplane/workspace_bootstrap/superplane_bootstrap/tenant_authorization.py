@@ -12,6 +12,14 @@ import json
 import re
 
 from .errors import BootstrapRefused
+from ._provider_metadata import MetadataRefused
+from ._provider_metadata.eks import (
+    EKS_SERVICE_ROLE as EKS_SERVICE_ROLE,
+    EKS_SERVICE_PATH as EKS_SERVICE_PATH,
+    EKS_SERVICE_POLICIES as EKS_SERVICE_POLICIES,
+    eks_service_entry_role_arn,
+    is_eks_service_access_entry,
+)
 
 POLICY_PREFIX = "arn:aws:eks::aws:cluster-access-policy/"
 NAMESPACE_POLICIES = {
@@ -24,8 +32,25 @@ NAMESPACE_POLICIES = {
 }
 
 
+def _service_owned_entry(aws, entry, policies, cluster_arn):
+    # Shape checks precede the one permitted read. Never cache this proof: EKS
+    # exposes no role ID on the access entry, and trust can change between runs.
+    try:
+        if eks_service_entry_role_arn(entry, policies, cluster_arn) is None:
+            return False
+        role = aws("iam", "get-role", "--role-name", EKS_SERVICE_ROLE).get("Role", {})
+        return is_eks_service_access_entry(entry, policies, cluster_arn, role)
+    except MetadataRefused as exc:
+        raise BootstrapRefused(str(exc)) from exc
+
+
 def eks_tenant_principals(
-    aws, cluster_name, bootstrap_principal, *, registrar_authority=None
+    aws,
+    cluster_name,
+    bootstrap_principal,
+    *,
+    registrar_authority=None,
+    cluster_arn=None,
 ):
     """Read all tenant authority, including any named bootstrap principal.
 
@@ -72,6 +97,8 @@ def eks_tenant_principals(
         ).get("associatedAccessPolicies")
         if not isinstance(policies, list):
             raise BootstrapRefused("EKS tenant access policies were not answered")
+        if _service_owned_entry(aws, entry, policies, cluster_arn):
+            continue
         if arn == bootstrap_principal and registrar_authority is not None:
             # Only the live, generation-fenced journal can supply this verifier.
             # Final post-revocation enumeration supplies no exemption at all.
@@ -116,15 +143,35 @@ def review(access, *, user, groups, verb, resource, name=None, namespace=None):
             "resourceAttributes": attrs,
         },
     }
-    result = access._kube("create", "-f", "-", "-o", "json", data=json.dumps(payload))
+    permission_client = getattr(access, "permission_client", None)
+    if permission_client is not None:
+        from .target import _binding_identity
+
+        if not hasattr(access, "_transport_path"):
+            raise BootstrapRefused("bound cluster transport is closed")
+        _binding_identity(access._operation_binding)
+        response = permission_client.subject_access_review(
+            payload, target=access._bound_target
+        )
+        _binding_identity(access._operation_binding)
+        returncode = 0
+    else:
+        result = access._kube(
+            "create", "-f", "-", "-o", "json", data=json.dumps(payload)
+        )
+        try:
+            response = json.loads(result.stdout)
+        except (ValueError, TypeError):
+            response = None
+        returncode = result.returncode
     try:
-        status = json.loads(result.stdout)["status"]
+        status = response["status"]
         allowed = status["allowed"]
     except (ValueError, KeyError, TypeError) as exc:
         raise BootstrapRefused(
             "tenant authorization probe failed; denial was not verified"
         ) from exc
-    if result.returncode or type(allowed) is not bool or status.get("evaluationError"):
+    if returncode or type(allowed) is not bool or status.get("evaluationError"):
         raise BootstrapRefused(
             "tenant authorization probe failed; denial was not verified"
         )

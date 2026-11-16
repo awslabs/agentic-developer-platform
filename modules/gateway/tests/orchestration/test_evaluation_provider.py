@@ -6,6 +6,7 @@ import json
 import zipfile
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from itertools import count
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -50,9 +51,11 @@ async def provider(evaluation):  # noqa: F811
             return ctx.zip_override
         data = io.BytesIO()
         with zipfile.ZipFile(data, "w") as zipped:
-            zipped.writestr("evaluation-receipt.json", json.dumps(ctx.data))
+            # Explicit ZipInfo uses the fixed ZIP epoch; listing and download
+            # must represent the same immutable bytes across clock boundaries.
+            zipped.writestr(zipfile.ZipInfo("evaluation-receipt.json"), json.dumps(ctx.data))
             for path, payload in ctx.evidence.artifacts.items():
-                zipped.writestr(path, payload)
+                zipped.writestr(zipfile.ZipInfo(path), payload)
         return data.getvalue()
 
     def response(request):
@@ -115,6 +118,22 @@ async def test_provider_cannot_authenticate_foreign_or_wrong_run(provider, failu
 
 
 async def test_authentic_failed_criterion_is_returned_for_e2(provider):
+    provider.run["conclusion"] = "failure"
+    provider.data["criteria"][0]["outcome"] = "fail"
+    result = await provider.provider.observe(provider.binding, provider.expected, run_id=42)
+    assert not result.mandatory_passed and result.required_failures == ("API-1",)
+
+
+async def test_provider_archive_digest_is_stable_across_zip_timestamp_boundaries(provider, monkeypatch):
+    # ZIP entry timestamps have two-second resolution. Repeated reads of one
+    # immutable provider artifact must return the same bytes across a boundary.
+    ticks = count()
+    clock_start = datetime(2026, 11, 13, 12, 0, tzinfo=UTC)
+    monkeypatch.setattr(
+        zipfile,
+        "time",
+        SimpleNamespace(time=lambda: 0, localtime=lambda _: (clock_start + timedelta(seconds=2 * next(ticks))).timetuple()),
+    )
     provider.run["conclusion"] = "failure"
     provider.data["criteria"][0]["outcome"] = "fail"
     result = await provider.provider.observe(provider.binding, provider.expected, run_id=42)

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from typing import Literal
+from typing import ClassVar, Literal
 
 import rfc8785
 from pydantic import Field, model_validator
@@ -89,6 +89,7 @@ class TaskFunctionResult(ClosedModel):
 
 
 class TaskToolsResponsesRequest(ClosedModel):
+    MAX_INPUT_ITEMS: ClassVar[int] = 64
     input: str | list[ResponsesMessage | ResponsesReasoningInput | TaskFunctionCall | TaskFunctionResult] = Field(min_length=1, max_length=32000)
     instructions: str | None = Field(default=None, max_length=32000)
     reasoning: ResponsesReasoning
@@ -100,7 +101,7 @@ class TaskToolsResponsesRequest(ClosedModel):
     def serial_history(self):
         if isinstance(self.input, str):
             return self
-        if len(self.input) > 64:
+        if len(self.input) > self.MAX_INPUT_ITEMS:
             raise ValueError("too many history items")
         names = {tool.name for tool in self.tools[0].tools}
         seen = set()

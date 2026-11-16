@@ -9,8 +9,5 @@ dependencies = []
 requires = ["setuptools>=68.0"]
 build-backend = "setuptools.build_meta"
 
-[tool.setuptools.packages.find]
-include = ["superplane_bootstrap", "superplane_bootstrap.*"]
-
 [tool.setuptools.package-data]
-superplane_bootstrap = ["_data/outputs.tf"]
+superplane_bootstrap = ["_data/outputs.tf", "_provider_metadata/_source.json"]

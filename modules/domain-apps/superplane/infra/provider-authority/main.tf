@@ -55,6 +55,13 @@ resource "terraform_data" "owner" {
       )
       error_message = "Selected account/operator/provider identities or exact same-account references differ."
     }
+    precondition {
+      condition = alltrue([for name, provider in var.additional_providers :
+        data.aws_iam_role.additional_provider[name].arn == provider.provider_role_arn &&
+        data.aws_iam_role.additional_provider[name].unique_id == provider.provider_role_id
+      ])
+      error_message = "An additional provider's live ARN or immutable RoleId differs from the reviewed identity."
+    }
   }
 }
 
@@ -119,9 +126,8 @@ resource "aws_dynamodb_table" "evidence" {
   lifecycle { prevent_destroy = true }
 }
 
-resource "aws_iam_policy" "gateway" {
-  name = "adp-${var.environment}-superplane-provider-authority"
-  policy = jsonencode({
+locals {
+  gateway_policy = jsonencode({
     Version = "2012-10-17"
     Statement = concat([
       { Sid = "ReadAndConditionAuthorityOnly", Effect = "Allow", Action = ["dynamodb:GetItem", "dynamodb:ConditionCheckItem"], Resource = local.authority_arn },
@@ -133,9 +139,21 @@ resource "aws_iam_policy" "gateway" {
       ], length(var.secret_kms_key_arns) == 0 ? [] : [{
         Sid       = "DecryptExactProviderSecret", Effect = "Allow", Action = ["kms:Decrypt"], Resource = sort(tolist(var.secret_kms_key_arns)),
         Condition = { StringEquals = { "kms:ViaService" = "secretsmanager.${var.region}.amazonaws.com", "kms:EncryptionContext:SecretARN" = var.secret_arn } }
-    }])
+    }], local.additional_provider_statements)
   })
-  tags = local.owner_tags
+}
+
+resource "aws_iam_policy" "gateway" {
+  name       = "adp-${var.environment}-superplane-provider-authority"
+  policy     = local.gateway_policy
+  tags       = local.owner_tags
+  depends_on = [terraform_data.owner]
+  lifecycle {
+    precondition {
+      condition     = length(local.gateway_policy) <= 6144
+      error_message = "The exact provider-authority policy exceeds AWS's managed-policy size limit."
+    }
+  }
 }
 
 resource "aws_iam_role_policy_attachment" "gateway" {

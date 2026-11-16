@@ -1,0 +1,369 @@
+{
+  "version": 2,
+  "issue": 9723,
+  "updated_at": "2026-11-08T19:26:10.007Z",
+  "node_address": "devlake-poc-8887/epic-8887/w02-pilot/campaign-foundation",
+  "flow_id": "77273271-7f72-4388-a118-366d2c154cc5",
+  "scope_hash": "f7ebccfdc5e44890cd6fa6b903e7c5e92928791aa263c5aed5a1b2d3fc12ffbf",
+  "plan": [
+    {
+      "id": "foundation",
+      "title": "Preserve the campaign foundation while integrating current provider behavior",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "safety",
+      "title": "Refuse unsafe launches and keep incomplete outcomes honest",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "AC-02-t4"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "handoff",
+      "title": "Publish an accurate foundation baseline for review and handoff",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "review-repairs",
+      "title": "Repair the confirmed provider and source-consumer regressions",
+      "status": "in_progress",
+      "taskIds": [
+        "R1",
+        "R2"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Reconcile protected authority, sealed checkpoint restoration and campaign consumers with current main",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Preserved supplied completion status: integration and compatibility repairs pushed; focused covering suites passed.",
+      "planStep": {
+        "id": "foundation",
+        "title": "Preserve the campaign foundation while integrating current provider behavior"
+      },
+      "commits": [
+        "78bbc97",
+        "8f3bc87"
+      ],
+      "started_at": "2026-11-08T17:12:41.956Z",
+      "finished_at": "2026-11-08T17:53:16.256Z",
+      "run_id": "orch:ebe6db8e-f5e7-523c-b22a-fe1e3b18ea05",
+      "attempt": 1,
+      "checkpoint_note": "Preserved supplied completion status: integration and compatibility repairs pushed; focused covering suites passed."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire the retained foundation through provider, Gateway and protected source entry points",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Preserved supplied completion status: protected provider pins, inventory and Gateway readback exercised through entry points.",
+      "planStep": {
+        "id": "foundation",
+        "title": "Preserve the campaign foundation while integrating current provider behavior"
+      },
+      "commits": [
+        "79000a3"
+      ],
+      "started_at": "2026-11-08T17:35:52.808Z",
+      "finished_at": "2026-11-08T17:53:16.256Z",
+      "run_id": "orch:ebe6db8e-f5e7-523c-b22a-fe1e3b18ea05",
+      "attempt": 1,
+      "checkpoint_note": "Preserved supplied completion status: protected provider pins, inventory and Gateway readback exercised through entry points."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run isolated authority, checkpoint, provider and campaign scenario suites for the integrated paths",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Preserved supplied completion status. This repair run separately verified the affected collection and source-consumer suites.",
+      "planStep": {
+        "id": "foundation",
+        "title": "Preserve the campaign foundation while integrating current provider behavior"
+      },
+      "commits": [
+        "9d16cd6",
+        "3eec91a"
+      ],
+      "started_at": "2026-11-08T17:35:52.808Z",
+      "finished_at": "2026-11-08T17:53:16.256Z",
+      "run_id": "orch:ebe6db8e-f5e7-523c-b22a-fe1e3b18ea05",
+      "attempt": 1,
+      "checkpoint_note": "Preserved supplied completion status. This repair run separately verified the affected collection and source-consumer suites."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Refuse unsafe launch or resume before effects and prevent incomplete results from passing consumers",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Preserved supplied completion status: pinned producer-readiness and configuration guards precede protected effects.",
+      "planStep": {
+        "id": "safety",
+        "title": "Refuse unsafe launches and keep incomplete outcomes honest"
+      },
+      "commits": [
+        "ea911c6",
+        "55d4d0a"
+      ],
+      "started_at": "2026-11-08T17:53:16.256Z",
+      "finished_at": "2026-11-08T17:59:42.328Z",
+      "run_id": "orch:ebe6db8e-f5e7-523c-b22a-fe1e3b18ea05",
+      "attempt": 1,
+      "checkpoint_note": "Preserved supplied completion status: pinned producer-readiness and configuration guards precede protected effects."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Exercise the positive launch/resume path with fixed identities and isolated transports",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Preserved supplied completion status: synthetic complete inventory passes preflight; this does not establish live acceptance.",
+      "planStep": {
+        "id": "safety",
+        "title": "Refuse unsafe launches and keep incomplete outcomes honest"
+      },
+      "commits": [
+        "81215b9",
+        "05e1450"
+      ],
+      "started_at": "2026-11-08T17:59:42.328Z",
+      "finished_at": "2026-11-08T17:59:42.328Z",
+      "run_id": "orch:ebe6db8e-f5e7-523c-b22a-fe1e3b18ea05",
+      "attempt": 1,
+      "checkpoint_note": "Preserved supplied completion status: synthetic complete inventory passes preflight; this does not establish live acceptance."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject absent configuration and missing producers at the launch entry point before effects",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Preserved supplied completion status: entry-point checks refuse absent settings and missing producers before effects.",
+      "planStep": {
+        "id": "safety",
+        "title": "Refuse unsafe launches and keep incomplete outcomes honest"
+      },
+      "commits": [
+        "3a75804"
+      ],
+      "started_at": "2026-11-08T17:59:42.328Z",
+      "finished_at": "2026-11-08T18:01:43.480Z",
+      "run_id": "orch:ebe6db8e-f5e7-523c-b22a-fe1e3b18ea05",
+      "attempt": 1,
+      "checkpoint_note": "Preserved supplied completion status: entry-point checks refuse absent settings and missing producers before effects."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject wrong source, tenant or requirement pins through resume and consumers",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Preserved supplied completion status. Added collection-readback regressions reject wrong record type, connection, record, tenant and project.",
+      "planStep": {
+        "id": "safety",
+        "title": "Refuse unsafe launches and keep incomplete outcomes honest"
+      },
+      "commits": [
+        "0dd5feb"
+      ],
+      "started_at": "2026-11-08T18:01:43.480Z",
+      "finished_at": "2026-11-08T18:04:14.085Z",
+      "run_id": "orch:ebe6db8e-f5e7-523c-b22a-fe1e3b18ea05",
+      "attempt": 1,
+      "checkpoint_note": "Preserved supplied completion status. Added collection-readback regressions reject wrong record type, connection, record, tenant and project."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject corrupt checkpoints and prevent incomplete pilot or cleanup from passing",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Preserved supplied completion status: checkpoint and closure denials passed; prior cleanup suite reported 23 passing tests.",
+      "planStep": {
+        "id": "safety",
+        "title": "Refuse unsafe launches and keep incomplete outcomes honest"
+      },
+      "commits": [
+        "fba2e47"
+      ],
+      "started_at": "2026-11-08T18:04:14.085Z",
+      "finished_at": "2026-11-08T18:06:51.122Z",
+      "run_id": "orch:ebe6db8e-f5e7-523c-b22a-fe1e3b18ea05",
+      "attempt": 1,
+      "checkpoint_note": "Preserved supplied completion status: checkpoint and closure denials passed; prior cleanup suite reported 23 passing tests."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Publish the original criterion identities and evidence-backed incomplete pilot and closure inventory",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Preserved supplied completion status: inventory separates 33 original pilot gaps, three original closure gaps and five S14 supplements.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Publish an accurate foundation baseline for review and handoff"
+      },
+      "commits": [
+        "1383c8b"
+      ],
+      "started_at": "2026-11-08T18:06:51.122Z",
+      "finished_at": "2026-11-08T18:35:43.800Z",
+      "run_id": "orch:ebe6db8e-f5e7-523c-b22a-fe1e3b18ea05",
+      "attempt": 1,
+      "checkpoint_note": "Preserved supplied completion status: inventory separates 33 original pilot gaps, three original closure gaps and five S14 supplements."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Validate inventory counts, missing links and required DevLake, provider and Gateway checks",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Preserved supplied completion status and prior evidence. Required CI for the repaired revision remains controller-owned and is not claimed passed.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Publish an accurate foundation baseline for review and handoff"
+      },
+      "commits": [
+        "e05cb01"
+      ],
+      "started_at": "2026-11-08T18:35:43.800Z",
+      "finished_at": "2026-11-08T18:35:43.800Z",
+      "run_id": "orch:ebe6db8e-f5e7-523c-b22a-fe1e3b18ea05",
+      "attempt": 1,
+      "checkpoint_note": "Preserved supplied completion status and prior evidence. Required CI for the repaired revision remains controller-owned and is not claimed passed."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify current-code checks and hand off a ready foundation PR for review",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Preserved supplied ready-for-review handoff status. Publication of repairs, independent inspection, required CI and merge remain with the controller.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Publish an accurate foundation baseline for review and handoff"
+      },
+      "started_at": "2026-11-08T18:35:43.800Z",
+      "finished_at": "2026-11-08T18:46:57.833Z",
+      "run_id": "orch:ebe6db8e-f5e7-523c-b22a-fe1e3b18ea05",
+      "attempt": 1,
+      "checkpoint_note": "Preserved supplied ready-for-review handoff status. Publication of repairs, independent inspection, required CI and merge remain with the controller."
+    },
+    {
+      "id": "R1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Restore multi-provider collection admission and provider-correct readback",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire",
+        "AC-02-t3"
+      ],
+      "files": [
+        "modules/gateway/src/products/collection_jobs.py",
+        "modules/gateway/tests/products/test_collection_jobs.py"
+      ],
+      "note": "Reproduced eight admission failures, restored all three named base regressions, and added provider-correct receipt and mismatched-source checks. Gateway collection-jobs, collection-broker and connector-grants suites: 109 passed, one skipped for the unavailable pinned Go recovery binary. Gateway Ruff check and format passed.",
+      "planStep": {
+        "id": "review-repairs",
+        "title": "Repair the confirmed provider and source-consumer regressions"
+      },
+      "started_at": "2026-11-08T19:26:10.007Z",
+      "finished_at": "2026-11-08T19:26:10.007Z",
+      "run_id": "1127afcf-20c1-58ac-b163-dd5c788dcf7b",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced eight admission failures, restored all three named base regressions, and added provider-correct receipt and mismatched-source checks. Gateway collection-jobs, collection-broker and connector-grants suites: 109 passed, one skipped for the unavailable pinned Go recovery binary. Gateway Ruff check and format passed."
+    },
+    {
+      "id": "R2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Align retained source-consumer fixtures with protected selection and complete inventory",
+      "status": "done",
+      "covers": [
+        "AC-02-t4",
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_measurement_plan_source.py",
+        "modules/insights/tests/devlake_poc/test_policy_realm_source.py"
+      ],
+      "note": "Reproduced all five reported failures. Added revision-bound isolated provider selection and updated expectations to 48 not-run closure criteria and 45 not-run pilot criteria. Measurement-plan, evaluation-contract and policy-realm source suites passed 11, 9 and 17 tests respectively; incomplete-result and negative-consumer assertions remain active.",
+      "planStep": {
+        "id": "review-repairs",
+        "title": "Repair the confirmed provider and source-consumer regressions"
+      },
+      "started_at": "2026-11-08T19:26:10.007Z",
+      "finished_at": "2026-11-08T19:26:10.007Z",
+      "run_id": "1127afcf-20c1-58ac-b163-dd5c788dcf7b",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced all five reported failures. Added revision-bound isolated provider selection and updated expectations to 48 not-run closure criteria and 45 not-run pilot criteria. Measurement-plan, evaluation-contract and policy-realm source suites passed 11, 9 and 17 tests respectively; incomplete-result and negative-consumer assertions remain active."
+    }
+  ]
+}

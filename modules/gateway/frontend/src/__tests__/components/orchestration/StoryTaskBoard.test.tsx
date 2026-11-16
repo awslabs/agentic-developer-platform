@@ -37,7 +37,7 @@ it('does not invent counts for missing, restricted or truncated boards', () => {
   const { rerender } = render(view({ ...insight, task_board: null, board_access: 'restricted' }));
   expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
   fireEvent.click(screen.getByText('Task board'));
-  expect(screen.getByText(/available to the run owner/)).toBeVisible();
+  expect(screen.getByText(/current product-team membership/)).toBeVisible();
   rerender(view({ ...insight, task_board: { ...insight.task_board!, text: insight.task_board!.text + '\n[Live preview truncated; see final transcript.]' } }));
   expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
   expect(screen.getByText(/Task totals are unavailable/)).toBeVisible();

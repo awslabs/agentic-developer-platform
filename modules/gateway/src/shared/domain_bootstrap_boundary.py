@@ -228,6 +228,98 @@ QUALIFIED_SOURCES["sha256:dbbf2eb4b51c61e387e6e4d13a2b141625ade8fa265d1d293fa6fc
 
 def qualified_source(image):
     image_digest = image.rsplit("@", 1)[-1]
+    if image_digest == "sha256:2be8cda98aee7b5384897c5cca706c422f145c190e0c71f7b31ee144c68c60a7":
+        import hashlib
+        import json
+        from pathlib import Path
+
+        here = Path(__file__).resolve()
+        path = here.parents[2] / "contracts/superplane-bootstrap-complete-reader-qualification.json"
+        if not path.is_file():
+            path = here.parents[4] / "modules/domain-apps/superplane/installation/evidence/bootstrap-reader-worker-35a86b61.json"
+        raw = path.read_bytes()
+        if hashlib.sha256(raw).hexdigest() != "8b44dbb428c36949173f13f84b75c6ff6e830a325c1109be86679568e1fe0b68":
+            raise ValueError("complete reader bootstrap source qualification changed")
+        evidence = json.loads(raw)
+        if evidence["image_digest"] != image_digest or evidence["revision"] != "35a86b614e2e7e5128cc9332094454cfaecc363b":
+            raise ValueError("complete reader bootstrap source identity changed")
+        return {"revision": evidence["revision"], "hashes": evidence["hashes"], "reader_management_components_recovery": True}
+    if image_digest == "sha256:91ab77776b8604a946e26b2ca541d3106538dbe83a1991b9839e0d17a1603598":
+        import hashlib
+        import json
+        from pathlib import Path
+
+        here = Path(__file__).resolve()
+        path = here.parents[2] / "contracts/superplane-bootstrap-first-reader-qualification.json"
+        if not path.is_file():
+            path = here.parents[4] / "modules/domain-apps/superplane/installation/evidence/bootstrap-reader-worker-b00619e2.json"
+        raw = path.read_bytes()
+        if hashlib.sha256(raw).hexdigest() != "a410c96a7d471c03f8c4660e3f19c26e4c38994e2932df833d0c199790e0cccf":
+            raise ValueError("first reader bootstrap source qualification changed")
+        evidence = json.loads(raw)
+        if evidence["image_digest"] != image_digest or evidence["revision"] != "b00619e236dbf7008ddf30b48b40e6be94163e0f":
+            raise ValueError("first reader bootstrap source identity changed")
+        return {
+            "revision": evidence["revision"],
+            "hashes": evidence["hashes"],
+            "reader_management_components_recovery": True,
+            "first_reader_components_recovery": True,
+        }
+    if image_digest == "sha256:12be55191d1a95e3d116e54c3651638b1c4132ddea2c98e745505053a2e58bf9":
+        import hashlib
+        import json
+        from pathlib import Path
+
+        here = Path(__file__).resolve()
+        path = here.parents[2] / "contracts/superplane-bootstrap-partial-reader-qualification.json"
+        if not path.is_file():
+            path = here.parents[4] / "modules/domain-apps/superplane/installation/evidence/bootstrap-reader-worker-c8f44a0b.json"
+        raw = path.read_bytes()
+        if hashlib.sha256(raw).hexdigest() != "717f0e7a1e9470022e387821e5638f4bf4830372fb25e169905d0b5be09933fc":
+            raise ValueError("partial reader bootstrap source qualification changed")
+        evidence = json.loads(raw)
+        if evidence["image_digest"] != image_digest or evidence["revision"] != "c8f44a0b20510a1184a69f61d8fb263480e9bcfa":
+            raise ValueError("partial reader bootstrap source identity changed")
+        return {
+            "revision": evidence["revision"],
+            "hashes": evidence["hashes"],
+            "reader_management_components_recovery": True,
+            "partial_reader_components_recovery": True,
+        }
+    if image_digest == "sha256:c1c26cc85a737b818b7d2b70483de8650483d0aa6edc18be1a80728c6f5e9a6c":
+        import hashlib
+        import json
+        from pathlib import Path
+
+        here = Path(__file__).resolve()
+        path = here.parents[2] / "contracts/superplane-bootstrap-reader-qualification.json"
+        if not path.is_file():
+            path = here.parents[4] / "modules/domain-apps/superplane/installation/evidence/bootstrap-reader-worker-1eb49977.json"
+        raw = path.read_bytes()
+        if hashlib.sha256(raw).hexdigest() != "4b410f4f9f5f423050a70814d1de2d7b840926c4ead330b29937c016f954dc81":
+            raise ValueError("reader bootstrap source qualification changed")
+        evidence = json.loads(raw)
+        if evidence["image_digest"] != image_digest or evidence["revision"] != "1eb49977c32e6a9c763257ee8f3dbbdce92292dd":
+            raise ValueError("reader bootstrap source identity changed")
+        return {"revision": evidence["revision"], "hashes": evidence["hashes"], "reader_management_components_recovery": True}
+    if image_digest == "sha256:845ce1dc5c4d3a1379c548e48d8fd269b1977118793738fc02a6883413fd6117":
+        import hashlib
+        import json
+        from pathlib import Path
+
+        here = Path(__file__).resolve()
+        path = here.parents[2] / "contracts/superplane-bootstrap-management-qualification.json"
+        if not path.is_file():
+            path = here.parents[4] / "modules/domain-apps/superplane/installation/evidence/bootstrap-management-worker-0025522e.json"
+        raw = path.read_bytes()
+        if hashlib.sha256(raw).hexdigest() != "92b2be8ad3fd8f542dc064a9f84f5fd3340a3b953abd440619f81ed63505ad49":
+            raise ValueError("management bootstrap source qualification changed")
+        evidence = json.loads(raw)
+        if evidence["image_digest"] != image_digest or evidence["revision"] != "0025522e4a21c5373aa24aa3f0473ccbef4d5f66":
+            raise ValueError("management bootstrap source identity changed")
+        # This source is qualified only for the distinct, fully revoked original
+        # management-component boundary; it does not widen acquisition readers.
+        return {"revision": evidence["revision"], "hashes": evidence["hashes"], "management_components_revoked": True}
     if image_digest != "sha256:9fd2a13be7c5e147fe00cf5433fcd792ab751d27cd5ce86206c1d9bc326212bb":
         return QUALIFIED_SOURCES.get(image_digest)
     # App-owned offline evidence ships through stage-contracts into the image.

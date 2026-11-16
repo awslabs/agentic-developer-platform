@@ -32,6 +32,40 @@ from src.agentauth import task_runtime_routes as routes  # noqa: E402
 from src.agentauth import task_model  # noqa: E402
 
 
+@pytest.mark.parametrize("stage", ["implementation", "validation", "publication"])
+def test_developer_progress_survives_process_host_gateway_and_sse_contracts(stage):
+    from jsonschema import Draft202012Validator
+    from referencing import Registry, Resource
+    from src.tasks.events import TaskEvent, encode_event, validate_event_data
+
+    schemas = ROOT / "docs/task-api/contracts/v1/schemas"
+    registry = Registry().with_resources((path.name, Resource.from_contents(json.loads(path.read_text())))
+                                         for path in schemas.glob("*.json"))
+    task_id = "tsk_" + str(uuid.uuid4())
+    timestamp = "2026-01-01T00:00:00Z"
+    frame = {"protocol_version": 1, "type": "progress", "task_id": task_id,
+             "request_id": str(uuid.uuid4()), "report_id": str(uuid.uuid4()),
+             "producer_timestamp": timestamp, "stage": stage, "message": "An admitted tool is running."}
+    validate_child_frame(frame, task_id)
+    Draft202012Validator({"$ref": "process-protocol.schema.json#/$defs/progress_frame"}, registry=registry).validate(frame)
+    attempt = {"run": {"task_id": task_id, "invocation_id": str(uuid.uuid4()), "generation": 1},
+               "runtime_attempt_id": str(uuid.uuid4())}
+    payload = TaskHost(client=SimpleNamespace())._report_payload(attempt, frame)
+    validate_event_data(payload["event_type"], payload["data"])
+    event = TaskEvent(**attempt["run"], runtime_attempt_id=attempt["runtime_attempt_id"], sequence=1,
+                      type=payload["event_type"], timestamp=timestamp, producer_timestamp=payload["producer_timestamp"], data=payload["data"])
+    encoded = encode_event(event)
+    if isinstance(encoded, bytes):
+        encoded = encoded.decode()
+    observed = json.loads(next(line.removeprefix("data: ") for line in encoded.splitlines() if line.startswith("data: ")))
+    Draft202012Validator({"$ref": "events.schema.json#/$defs/event"}, registry=registry).validate(observed)
+    assert observed["data"] == {"message": frame["message"], "stage": stage}
+    with pytest.raises(TaskProtocolError):
+        validate_child_frame({**frame, "stage": "unreviewed_status"}, task_id)
+    with pytest.raises(ValueError):
+        validate_event_data("progress.updated", {**payload["data"], "stage": "unreviewed_status"})
+
+
 def child_request(count, alphabet):
     package = ROOT / "modules/agent-factory/task-agents/investigator"
     assert (package / "dist/index.js").is_file(), (

@@ -193,6 +193,14 @@ async def test_bounded_lineage_queries_cover_rows_chips_waves_and_graph(session,
     assert sum(body["status_counts"].values()) == 20
     graph_story = next(node for node in graph.json()["nodes"] if node["id"] == story.id)
     assert graph_story["display_state"] == "stalled"
+    # #9691: a stalled node names what a person can do, computed from the same read model.
+    options = {option["code"]: option for option in graph_story["unblock_options"]}
+    # The fixture's flow is paused and its execution is stale for the current attempt.
+    assert options["flow_resume"]["applicable"] is True
+    assert options["resume_continuation"]["api"]["path"] == f"/orchestration/nodes/{story.id}/resume-continuation"
+    assert options["resume_continuation"]["why"].startswith("The recorded execution belongs to a previous attempt")
+    assert options["node_resume"]["applicable"] is False and "'running'" in options["node_resume"]["preconditions"][0]["detail"]
+    assert all(not node["unblock_options"] for node in graph.json()["nodes"] if node["id"] != story.id and node["state"] in {"pending", "passed"})
     graph_lineage = lineage_statements(statements)[len(list_lineage) :]
     assert 0 < len(list_lineage) <= 8, list_lineage
     assert 0 < len(graph_lineage) <= 8, graph_lineage
@@ -1238,8 +1246,17 @@ async def test_activity_scope_and_attempt(activity_session, activity_app_with_ro
             "availability": "unavailable",
             "execution_history": None,
             "run_insight": None,
+            "review_history": None,
         },
-        {"node_id": changed.id, "attempt": 2, "run_id": None, "availability": "not_started", "execution_history": None, "run_insight": None},
+        {
+            "node_id": changed.id,
+            "attempt": 2,
+            "run_id": None,
+            "availability": "not_started",
+            "execution_history": None,
+            "run_insight": None,
+            "review_history": None,
+        },
         {
             "node_id": available.id,
             "attempt": 1,
@@ -1247,9 +1264,109 @@ async def test_activity_scope_and_attempt(activity_session, activity_app_with_ro
             "availability": "available",
             "execution_history": StoryExecution(run_id="server-a").model_dump(),
             "run_insight": None,
+            "review_history": None,
         },
-        {"node_id": pending.id, "attempt": 1, "run_id": None, "availability": "not_started", "execution_history": None, "run_insight": None},
+        {
+            "node_id": pending.id,
+            "attempt": 1,
+            "run_id": None,
+            "availability": "not_started",
+            "execution_history": None,
+            "run_insight": None,
+            "review_history": None,
+        },
     ]
+
+
+@pytest.mark.asyncio
+async def test_activity_review_history_belongs_to_the_current_attempt_only(activity_session, activity_app_with_router, monkeypatch):
+    """#9694 review F1: a retried node must not show an earlier cycle's verdicts as its own history."""
+    from unittest.mock import AsyncMock
+
+    from src.orchestration.models import OrchestrationAction
+    from src.orchestration.review_cycle_dispatch import continuation_run_id
+
+    flow = await activity_fixtures.seed_flow(activity_session)
+    current = await activity_fixtures.seed_node(activity_session, flow, node_ref="current", state="running", attempts=1)
+    retried = await activity_fixtures.seed_node(activity_session, flow, node_ref="retried", state="running", attempts=2)
+    quiet = await activity_fixtures.seed_node(activity_session, flow, node_ref="quiet", state="running", attempts=1)
+    for node, run_id in ((current, "run-current"), (retried, "run-retried"), (quiet, "run-quiet")):
+        await OrchestrationRepository(activity_session).append_decision(
+            org_id=activity_fixtures.ORG_A,
+            flow_id=flow.id,
+            node_id=node.id,
+            kind=DecisionKind.NODE_DISPATCHED.value,
+            actor_id="service:dispatch",
+            actor_role="service",
+            actor_kind=ActorKind.SERVICE.value,
+            reason=json.dumps({"attempt": node.attempts, "run_id": run_id}),
+        )
+    executions = {}
+    for node in (current, retried, quiet):
+        execution = OrchestrationExecution(
+            org_id=activity_fixtures.ORG_A,
+            flow_id=flow.id,
+            node_id=node.id,
+            cycle=1,  # the retried node is on attempt 2; only a cycle-1 execution exists
+            phase="repairing",
+            status="blocked",
+            accepted_plan_version=1,
+            claim_id=f"claim-{node.node_ref}",
+            claim_generation=1,
+        )
+        activity_session.add(execution)
+        executions[node.id] = execution
+    await activity_session.flush()
+    head = "a" * 40
+    for node in (current, retried):
+        key = f"review_cycle_dispatch:execution={executions[node.id].id}:cycle=1:plan=1:claim=c:generation=1:6=review:1=1:40={head}:3=dev"
+        reviewer = continuation_run_id(key)
+        activity_session.add(
+            OrchestrationAction(
+                org_id=activity_fixtures.ORG_A,
+                execution_id=executions[node.id].id,
+                operation_key=key,
+                kind="review_cycle_dispatch",
+                status="succeeded",
+                detail={"repo": "o/r", "pr_number": 7, "action": "review", "head_sha": head, "sequence": 1, "author_run_id": "dev"},
+            )
+        )
+        activity_session.add(
+            OrchestrationAction(
+                org_id=activity_fixtures.ORG_A,
+                execution_id=executions[node.id].id,
+                operation_key=f"record_review:{node.id}:cycle-1:{head}",
+                kind="review_evidence",
+                status="succeeded",
+                detail={
+                    "verdict": "request-changes",
+                    "complete_review": "false",
+                    "publication_outstanding": "false",
+                    "reviewed_head_sha": head,
+                    "cycle_input": json.dumps({"reviewer_run_id": reviewer, "author_run_id": "dev", "findings": []}),
+                },
+            )
+        )
+    await activity_session.commit()
+
+    async def provider(*, org_id, run_ids, deadline, continuations):
+        return dict.fromkeys(run_ids)
+
+    monkeypatch.setattr("src.orchestration.routes.load_bounded_story_execution", AsyncMock(side_effect=provider))
+    client = activity_fixtures.client_for(activity_app_with_router)
+    response = client.get(f"{activity_fixtures.route(flow.id)}/activity", params=[("node_ids", node.id) for node in (current, retried, quiet)])
+    assert response.status_code == 200, response.text
+    items = {item["node_id"]: item for item in response.json()["items"]}
+    history = items[current.id]["review_history"]
+    assert history["pull_request"] == "o/r#7" and history["truncated"] is False
+    assert [(a["sequence"], a["action"], a["verdict"], a["reviewed_head_sha"]) for a in history["attempts"]] == [
+        (1, "review", "request-changes", head)
+    ]
+    assert history["summary"].startswith("1 attempt on o/r#7: 1 review, 0 repairs.")
+    # The retried node is on attempt 2 and has no cycle-2 execution: no history, not cycle 1's.
+    assert items[retried.id]["attempt"] == 2 and items[retried.id]["review_history"] is None
+    # A current execution with no review dispatch yet carries none either.
+    assert items[quiet.id]["review_history"] is None
 
 
 @pytest.mark.parametrize("continuation_cycle", [1, 2])

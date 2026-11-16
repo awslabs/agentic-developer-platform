@@ -1055,6 +1055,7 @@ async def seed_usage_log(
     user_id: str = CALLER_SUB,
     org_id: str = ORG_ID,
     age: timedelta = timedelta(minutes=1),
+    timestamp: datetime | None = None,
 ) -> None:
     """Insert a real ``usage_logs`` row, priced or not.
 
@@ -1080,7 +1081,7 @@ async def seed_usage_log(
             cost_usd=Decimal(cost_usd),
             latency_ms=1200,
             status_code=200,
-            timestamp=datetime.now(UTC) - age,
+            timestamp=timestamp if timestamp is not None else datetime.now(UTC) - age,
         )
     )
     await session.commit()
@@ -1255,11 +1256,30 @@ class TestFreshnessSignal:
         today's period still reports lag. Without this pair, clamping the floor to
         "now" would pass the exclusion test while reporting ``false`` forever.
         """
+        # Two minutes ago belongs to yesterday during the first two minutes of
+        # a UTC day. Pin this positive case inside its calendar period; retain
+        # the previous test's independent assertion for out-of-period rows.
+        instant = datetime(2026, 6, 15, 12, 0, tzinfo=UTC)
+
+        class ClockDateTime(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return instant.astimezone(tz) if tz is not None else instant.replace(tzinfo=None)
+
+        class ClockDate(date):
+            @classmethod
+            def today(cls):
+                return instant.date()
+
         await seed_cap(session, EntityType.USER, CALLER_SUB, PeriodType.DAILY, "100.00")
-        await seed_usage_log(session, cost_usd="0", age=timedelta(minutes=2))
+        await seed_usage_log(session, cost_usd="0", timestamp=instant - timedelta(minutes=2))
 
         app = build_app(session, caller_context())
-        with patch("src.budget.me_routes._BACKFILL_LAG_WINDOW", timedelta(days=30)):
+        with (
+            patch("src.budget.me_routes._BACKFILL_LAG_WINDOW", timedelta(days=30)),
+            patch("src.budget.me_routes.datetime", ClockDateTime),
+            patch("src.budget.utils.date", ClockDate),
+        ):
             async with client_for(app) as client:
                 body = (await client.get("/me/budget?period_type=daily")).json()
 

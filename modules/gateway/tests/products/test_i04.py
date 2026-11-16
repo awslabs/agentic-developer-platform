@@ -219,6 +219,7 @@ class AsgiOpener:
 
 def use_asgi_transport(test_client, monkeypatch):
     api = cli.common.Api.__new__(cli.common.Api)
+    api.binding = None
     api.base = "http://test"
     api.opener = AsgiOpener(test_client, asyncio.get_running_loop())
     monkeypatch.setattr(cli.common, "Api", lambda: api)

@@ -113,6 +113,43 @@ def http(monkeypatch):
 
 
 class TestTheRequestCarriesBothProofs:
+    def test_status_timeout_retries_with_fresh_credential(self, enabled, http, credential_file, monkeypatch):
+        calls, _ = http
+        original_post = status_gateway_client.requests.Session.post
+
+        def delayed(self, *args, **kwargs):
+            response = original_post(self, *args, **kwargs)
+            if len(calls) == 1:
+                credential_file.write_text("adpr1.rotated.signature\n", encoding="ascii")
+                raise status_gateway_client.requests.Timeout("response lost")
+            return response
+
+        monkeypatch.setattr(status_gateway_client.requests.Session, "post", delayed)
+        monkeypatch.setattr(status_gateway_client.time, "sleep", lambda _: None)
+        status_gateway_client.record_status("in_progress", {"run_id": "keda-job-1"})
+        assert len(calls) == 2
+        assert calls[0]["body"] == calls[1]["body"]
+        assert calls[1]["headers"]["X-Adp-Run-Credential"] == "adpr1.rotated.signature"
+
+    @pytest.mark.parametrize("retryable,expected_calls", [(True, 3), (False, 1)])
+    def test_status_retries_are_bounded_and_preserve_refusals(self, monkeypatch, retryable, expected_calls):
+        error = StatusGatewayError("unavailable", retryable=retryable)
+        post = MagicMock(side_effect=error)
+        monkeypatch.setattr(status_gateway_client, "_post", post)
+        monkeypatch.setattr(status_gateway_client.time, "sleep", lambda _: None)
+        with pytest.raises(StatusGatewayError) as raised:
+            status_gateway_client.record_status("in_progress", {})
+        assert raised.value is error
+        assert post.call_count == expected_calls
+
+    @pytest.mark.parametrize("status", ["aborted", "failed", "complete"])
+    def test_terminal_finalization_retains_its_own_retry_bound(self, monkeypatch, status):
+        post = MagicMock(side_effect=StatusGatewayError("unavailable", retryable=True))
+        monkeypatch.setattr(status_gateway_client, "_post", post)
+        with pytest.raises(StatusGatewayError):
+            status_gateway_client.record_status(status, {})
+        post.assert_called_once_with("/status", {"status": status})
+
     def test_the_run_credential_and_workload_token_are_both_sent(self, enabled, http):
         calls, _ = http
 

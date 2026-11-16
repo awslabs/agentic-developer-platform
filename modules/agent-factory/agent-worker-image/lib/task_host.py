@@ -288,18 +288,18 @@ class TaskHost:
         self._turns[request_id] = response
         return response
 
-    def _deliver_input(self, assignment, attempt: dict, process, control: dict) -> None:
+    def _deliver_input(self, assignment, attempt: dict, process, control: dict) -> bool:
         if (
             not control["pending_input_count"]
             or control["cancel_requested"]
             or self._turn_number == 0
             or self._pending_turn_id is not None
         ):
-            return
+            return False
         turn_id = _request_id()
         response = self._turn(assignment, attempt, turn_id)
         if response is None:
-            return
+            return False
         if not response["messages"]:
             raise TaskProtocolError("follow-up turn contains no committed input")
         _write_frame(
@@ -315,8 +315,9 @@ class TaskHost:
             },
         )
         self._pending_turn_id = turn_id
+        return True
 
-    def _model_request(self, assignment, attempt: dict, frame: dict, max_tokens: int) -> dict:
+    def _model_request(self, assignment, attempt: dict, frame: dict, max_tokens: int, *, input_transport=None) -> dict:
         if self._pending_turn_id is not None and frame["turn_id"] != self._pending_turn_id:
             raise TaskProtocolError("child model request skipped its assigned input turn")
         if "responses_request" in frame:
@@ -357,11 +358,21 @@ class TaskHost:
             prepared = {"schema_version": SCHEMA_VERSION, "attempt": attempt,
                         "turn_id": frame["turn_id"], "request_digest": _canonical_digest(request),
                         "max_tokens": request["max_tokens"], "sdk_request": frame["sdk_request"]}
-        # Match both the transport bytes and the gateway's invocation-size check.
-        # The child reserves wrapper headroom while selecting labelled excerpts.
-        if (len(json.dumps(prepared, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")) > MAX_FRAME_BYTES
-                or len(json.dumps(request, ensure_ascii=False).encode("utf-8")) > MAX_FRAME_BYTES):
-            raise TaskProtocolError("wrapped model request exceeds 65536-byte bound")
+        if input_transport is not None:
+            from lib.task_model_input import POLICY
+            if input_transport != POLICY or "responses_request" not in frame:
+                raise TaskProtocolError("invalid model input transport binding")
+            canonical = rfc8785.dumps(request)
+            if len(canonical) > input_transport["max_request_bytes"]:
+                raise TaskProtocolError("model logical input quota exceeded")
+            prepared["model_input_transport"] = {"version": 1, "byte_length": len(canonical), "content_sha256": _canonical_digest(request)}
+            wrapper_limit = input_transport["max_request_bytes"] + 4096
+        else:
+            wrapper_limit = MAX_FRAME_BYTES
+            if len(json.dumps(request, ensure_ascii=False).encode("utf-8")) > MAX_FRAME_BYTES:
+                raise TaskProtocolError("wrapped model request exceeds 65536-byte bound")
+        if len(json.dumps(prepared, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")) > wrapper_limit:
+            raise TaskProtocolError("wrapped model request exceeds admitted byte bound")
         turn = self._turn(assignment, attempt, frame["turn_id"], allow_autonomous="sdk_request" in frame or "responses_request" in frame)
         if turn is None:
             raise TaskProtocolError("child requested a model without a committed turn")
@@ -401,10 +412,18 @@ class TaskHost:
             raise TaskHostError(
                 "confirmed model receipt has no stored result", code="protocol_violation"
             )
-        if status == "confirmed" and "responses_request" in prepared and (
-                not isinstance(response.get("responses_response"), dict)
-                or response["responses_response"].get("status") != "completed"):
-            raise TaskHostError("confirmed Responses receipt has no complete result", code="protocol_violation")
+        if status == "confirmed" and "responses_request" in prepared:
+            result = response.get("responses_response")
+            token_limit = (
+                isinstance(result, dict) and result.get("status") == "incomplete"
+                and result.get("incomplete_details") == {"reason": "max_output_tokens"}
+                and result.get("output") == [] and response.get("stop_reason") == "max_output_tokens"
+                and isinstance(result.get("usage"), dict)
+                and type(result["usage"].get("output_tokens")) is int
+                and (result.get("usage") or {}).get("output_tokens") == prepared["responses_request"]["max_output_tokens"]
+            )
+            if not isinstance(result, dict) or (result.get("status") != "completed" and not token_limit):
+                raise TaskHostError("confirmed Responses receipt has no complete result", code="protocol_violation")
         if status != "confirmed" and (
             response.get("content") is not None or response.get("stop_reason") is not None or response.get("responses_response") is not None
         ):
@@ -817,6 +836,10 @@ class TaskHost:
             remote_tools = bootstrap["persona"] == "agent-task-cyber"
             sdk = bootstrap["persona"] in {"agent-task-cyber", "agent-task-claude-developer", "agent-task-codex-developer"}
             responses = bootstrap["model_binding"]["transport"] == "openai_responses"
+            checkpoint = bootstrap["input"].get("inputs", {}).get("repository_checkpoint")
+            if checkpoint is not None and (not responses or not {"repository.write", "repository.commit"}.issubset(
+                    tool["permission"] for tool in bootstrap["harness"].get("tools", []))):
+                raise TaskProtocolError("Repository checkpoint requires an enrolled repository writer")
             self.work_root.mkdir(parents=True, exist_ok=True)
             workspace = Path(
                 tempfile.mkdtemp(prefix=f"task-{assignment.invocation_id[:8]}-", dir=self.work_root)
@@ -827,8 +850,35 @@ class TaskHost:
                 admitted = {tool["permission"] for tool in bootstrap["harness"].get("tools", [])}
                 if admitted & WORKSPACE_TOOLS:
                     from lib.codex_source import provision_workspace
+                    preparation_deadline = datetime.fromisoformat(bootstrap["limits"]["deadline_at"].replace("Z", "+00:00"))
+                    preparation_report_at = 0.0
+
+                    def preparation_control(_action):
+                        nonlocal preparation_report_at
+                        if datetime.now(UTC) >= preparation_deadline:
+                            raise TaskHostError("Task deadline exceeded before developer start", code="deadline_exceeded")
+                        control = self._control(assignment, attempt, None)
+                        if control["cancel_requested"]:
+                            raise TaskHostError("Task cancelled before developer start", code="cancelled_by_client")
+                        if time.monotonic() >= preparation_report_at:
+                            self._report(assignment, attempt, {"type": "progress", "report_id": _request_id(),
+                                "message": "Preparing authorized repository source before starting the developer agent.", "stage": "evidence_inventory"})
+                            preparation_report_at = time.monotonic() + 30
+
+                    self.client.provider_progress = preparation_control
+                    preparation_control("repository-source")
                     repository = provision_workspace(self.client, attempt=attempt, root=workspace / "repository")
+                    preparation_control("repository-source")
+                    if checkpoint is not None:
+                        from lib.task_checkpoint import restore_checkpoint
+                        restored = restore_checkpoint(self.client, attempt=attempt, workspace=repository,
+                                                      pointer=checkpoint, artifacts=artifacts, tools=admitted)
+                        preparation_control("repository-checkpoint")
+                        self._report(assignment, attempt, {"type": "progress", "report_id": _request_id(),
+                            "message": "Restored retained repair checkpoint " + restored["tree"] + "; continuing existing work.",
+                            "stage": "evidence_inventory"})
                     self.client.bind_workspace(attempt=attempt, workspace=repository, tools=admitted)
+                    self.client.provider_progress = None
                     capabilities = []
                     if admitted & {"repository.read", "repository.list", "repository.state"}:
                         capabilities.append("repository.read")
@@ -902,7 +952,10 @@ class TaskHost:
             next_report_retry = 0.0
             deferred_model: dict | None = None
             deferred_tool: dict | None = None
+            awaiting_input = False
 
+            from lib.task_model_input import ModelInputTransfer
+            input_transfer = ModelInputTransfer(bootstrap.get("harness", {}).get("model_input_transport"))
             model_job = None
             cyber_job = None
             cyber_started = None
@@ -931,13 +984,13 @@ class TaskHost:
                 if admission["cancel_requested"] or cancel_started is not None:
                     return
                 body = self._model_request(assignment, attempt, model_frame,
-                    bootstrap["limits"]["max_output_tokens_per_turn"])
+                    bootstrap["limits"]["max_output_tokens_per_turn"], input_transport=input_transfer.policy)
                 model_job = {"frame": model_frame, "body": body, "responses": queue.Queue(maxsize=1),
                     "inflight": False, "started": time.monotonic(), "next_poll": 0.0}
                 launch_model_call(model_job)
 
             def finish_model(model_result: dict, *, control: dict | None = None) -> None:
-                nonlocal cancel_started, cancel_command_id
+                nonlocal cancel_started, cancel_command_id, awaiting_input
                 # Input arriving during the provider call must reach the
                 # child before it can finish from the returned answer.
                 control = self._control(assignment, attempt, cursor) if control is None else control
@@ -957,7 +1010,8 @@ class TaskHost:
                         },
                     )
                     cancel_started = time.monotonic()
-                self._deliver_input(assignment, attempt, process, control)
+                if self._deliver_input(assignment, attempt, process, control):
+                    awaiting_input = False
                 _write_frame(process, model_result)
 
             def deliver_tool(frame: dict) -> None:
@@ -979,8 +1033,11 @@ class TaskHost:
                 threading.Thread(target=call_cyber, daemon=True, name="task-cyber-broker").start()
 
             def acknowledge_report(frame: dict, receipt: dict) -> None:
+                nonlocal awaiting_input
                 if frame["type"] == "progress":
                     progress_messages.add(frame["message"])
+                elif frame["type"] == "input.required":
+                    awaiting_input = True
                 # The process protocol permits progress followed by result/exit
                 # without waiting for report.ack. A durable report stays valid
                 # if the child has already closed its input; drain stdout and
@@ -1031,6 +1088,7 @@ class TaskHost:
                 raise TaskProtocolError("task deadline is invalid") from None
             while process.poll() is None or selector.get_map() or pending_reports:
                 now = time.monotonic()
+                input_transfer.check_deadline()
                 if report_outage_started is not None:
                     if now - report_outage_started >= _REPORT_BUFFER_MAX_SECONDS:
                         raise TaskRunClientError("task report storage did not recover in time")
@@ -1064,7 +1122,15 @@ class TaskHost:
                     control = self._control(assignment, attempt, cursor)
                     cursor = control["last_receipt_cursor"]
                     next_control = now + _CONTROL_POLL_SECONDS
-                    self._deliver_input(assignment, attempt, process, control)
+                    # Only assign input while the child is known to be waiting
+                    # for us. Otherwise its next request may already be in the
+                    # pipe (including a partially staged v4 input transfer),
+                    # composed before it could observe the assigned turn.
+                    # Pending input is also delivered before every operation
+                    # result in finish_model; autonomous turns leave it queued.
+                    if model_job is not None or cyber_job is not None or awaiting_input:
+                        if self._deliver_input(assignment, attempt, process, control):
+                            awaiting_input = False
                     if control["cancel_requested"] and cancel_started is None:
                         cancel_command_id = control["cancel_command_id"]
                         if not isinstance(cancel_command_id, str):
@@ -1081,6 +1147,7 @@ class TaskHost:
                             },
                         )
                         cancel_started = now
+                        input_transfer.clear()
                     if cancel_started is not None and now - cancel_started >= _TERM_AFTER_SECONDS:
                         try:
                             os.killpg(process.pid, signal.SIGTERM)
@@ -1197,7 +1264,24 @@ class TaskHost:
                                     value = exc
                                 job.put(value)
                             threading.Thread(target=call_completion, daemon=True, name="task-completion").start()
+                        elif frame["type"] == "model.input.chunk":
+                            if not responses or model_job is not None or cyber_job is not None or deferred_model is not None or deferred_tool is not None:
+                                raise TaskProtocolError("model input staging requires an idle Responses runtime")
+                            current = self._control(assignment, attempt, cursor)
+                            if cancel_started is not None or current["cancel_requested"]:
+                                input_transfer.clear()
+                                continue
+                            input_transfer.accept(frame)
                         elif frame["type"] == "model.request":
+                            if input_transfer.policy is not None:
+                                current = self._control(assignment, attempt, cursor)
+                                if cancel_started is not None or current["cancel_requested"]:
+                                    input_transfer.clear()
+                                    continue
+                            if "responses_transfer" in frame:
+                                frame = input_transfer.commit(frame)
+                            elif input_transfer.policy is not None or input_transfer.active is not None:
+                                raise TaskProtocolError("admitted model input requires verified transfer")
                             if report_outage_started is not None:
                                 if deferred_model is not None or deferred_tool is not None:
                                     raise TaskProtocolError(
@@ -1208,6 +1292,8 @@ class TaskHost:
                                 deliver_model(frame)
 
                         elif frame["type"] in {"cyber.request", "tool.request"}:
+                            if input_transfer.active is not None:
+                                raise TaskProtocolError("tool cannot interleave model input staging")
                             if "model_call" in frame and not responses:
                                 raise TaskProtocolError("Codex tool claim requires Responses profile")
                             if responses and (frame["type"] != "tool.request" or "model_call" not in frame):
@@ -1224,6 +1310,8 @@ class TaskHost:
                         elif frame["type"] == "result":
                             if cancel_started is None and (cyber_job is not None or model_job is not None or deferred_model is not None or deferred_tool is not None):
                                 raise TaskProtocolError("child finished with an operation in flight")
+                            if input_transfer.active is not None:
+                                raise TaskProtocolError("child finished with incomplete model input")
                             if result_report is not None:
                                 raise TaskProtocolError("task child emitted more than one result")
                             result_report = frame["report"]
@@ -1322,7 +1410,7 @@ class TaskHost:
                     assignment,
                     attempt,
                     exit_code=stopped_exit_code,
-                    outcome="failed",
+                    outcome="cancelled" if code == "cancelled_by_client" else "failed",
                     report=None,
                     error_code=code,
                     error_message=_safe_message(error),

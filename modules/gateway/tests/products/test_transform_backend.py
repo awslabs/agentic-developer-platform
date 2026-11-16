@@ -67,6 +67,21 @@ async def transform_gateway(test_client, db_session, test_engine, app, source_me
     async with test_engine.begin() as connection:
         await connection.run_sync(L5Base.metadata.create_all)
     template, snapshot, captured, _, _, _ = await snapshot_fixture(test_client, db_session, app, source_member, monkeypatch)
+    profile_path = f"/v1/products/{template.product_id}/projects/{template.project_id}"
+    selected = await test_client.patch(
+        profile_path + "/configuration",
+        json={
+            "configuration": {
+                "selected_capabilities": [
+                    {"capability": "refactor", "ownership_mode": "managed"},
+                    {"capability": "devops", "ownership_mode": "managed"},
+                ]
+            }
+        },
+        headers={"Idempotency-Key": "transform-product-capability-0001", "If-Profile-Revision": "1"},
+    )
+    assert selected.status_code == 200, selected.text
+    profile = (await test_client.get(profile_path)).json()
     now = datetime.now(UTC)
     credential = await db_session.get(UserCredential, template.credential_id)
     credential.service, credential.credential_type = "aws", "aws_role"
@@ -88,7 +103,7 @@ async def transform_gateway(test_client, db_session, test_engine, app, source_me
     connection_ref = {**source, "record_type": "connection", "record_id": credential.id, "record_revision": "version-a"}
     executor = {**connection_ref, "record_type": "executor_binding", "record_id": "executor-a"}
     policy_ref = {**executor, "record_type": "test_policy", "record_id": "policy-a"}
-    definition = {**executor, "record_type": "transformation_definition", "record_id": "definition-a"}
+    definition = {**executor, "record_type": "transform_definition", "record_id": "definition-a"}
     for reference in (executor, policy_ref, definition):
         db_session.add(
             ProductSourceBinding(
@@ -123,7 +138,7 @@ async def transform_gateway(test_client, db_session, test_engine, app, source_me
         "enabled": True,
         "capabilities": ["refactor"],
         "source_refs": [source],
-        "profile_ref": {**source, "record_type": "product", "record_id": template.product_id, "record_revision": "1"},
+        "profile_ref": {**source, "record_type": "product", "record_id": template.product_id, "record_revision": str(profile["revision"])},
         "transform": {
             "connection_ref": connection_ref,
             "executor_binding_ref": executor,
@@ -151,18 +166,26 @@ async def transform_gateway(test_client, db_session, test_engine, app, source_me
             "deadline_seconds": 3600,
             "agent_minutes": 10,
             "max_cost": "300",
-            "policy_ref": {"tenant_id": template.tenant_id, "project_id": template.project_id, "record_type": "policy", "record_id": "budget-a"},
+            "policy_ref": {
+                "tenant_id": template.tenant_id,
+                "project_id": template.project_id,
+                "record_type": "policy",
+                "record_id": "budget-a",
+                "source_connection_id": "adp-native-service-budget",
+                "record_revision": now.isoformat(),
+            },
         },
     }
     db_session.add(
         BudgetConfig(
             id="budget-a",
             org_id=template.tenant_id,
-            entity_type="org",
-            entity_id=template.tenant_id,
+            entity_type="native_service",
+            entity_id="transform",
             period_type="daily",
             budget_amount_usd=Decimal("2000"),
             enforcement_mode="hard",
+            updated_at=now,
         )
     )
     db_session.add(
@@ -204,6 +227,7 @@ async def transform_gateway(test_client, db_session, test_engine, app, source_me
         ownership="customer_linked",
         connection_ref=connection_ref,
         connection_key="b" * 64,
+        native_resource_ref=definition,
         provider_identity=identity,
         readiness=[],
         gaps=[],
@@ -229,6 +253,7 @@ async def transform_gateway(test_client, db_session, test_engine, app, source_me
         {
             "scope": {key: scope[key] for key in ("tenant_id", "product_id", "project_id")},
             "executor_binding_ref": executor,
+            "definition_ref": definition,
             "provider_identity": identity,
             "expires_at": (now + timedelta(hours=2)).isoformat(),
             "transform_qualification": qualification,
@@ -311,6 +336,53 @@ async def transform_gateway(test_client, db_session, test_engine, app, source_me
         s3=s3,
         publish=app.state.l5_transform_work_publisher,
     )
+
+
+@pytest.mark.asyncio
+async def test_transform_budget_api_requires_admin_and_current_policy_before_capture(transform_gateway, test_client, source_member, db_session):
+    scenario = transform_gateway
+    path = scenario.path + "/budget/daily"
+    denied = await test_client.get(path)
+    assert denied.status_code == 403, denied.text
+    source_member.is_admin = True
+    current = await test_client.get(path)
+    assert current.status_code == 200, current.text
+    status = current.json()
+    assert status["entity_type"] == "native_service" and status["entity_id"] == "transform"
+    assert status["observed_native_cost_usd"] is None
+    assert status["policy_ref"]["record_id"] == "budget-a"
+    updated = await test_client.put(
+        path,
+        json={"budget_amount_usd": "2100.00", "reason": "Review exact Transform allowance"},
+        headers={"If-Match": current.headers["ETag"]},
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.headers["ETag"] != current.headers["ETag"]
+    refused = await test_client.post(scenario.path + "/runs", json=scenario.body, headers={"Idempotency-Key": "transform-budget-revision-0001"})
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"]["code"] == "transform_budget_unavailable"
+    assert scenario.captures == [] and scenario.publish.await_count == 0
+    assert (await db_session.scalars(select(Run))).all() == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("amount,mode", [("1", "hard"), ("2000", "soft")])
+async def test_transform_budget_refuses_legacy_admin_put(transform_gateway, test_client, source_member, amount, mode):
+    scenario = transform_gateway
+    source_member.is_admin = True
+    admitted = await test_client.post(scenario.path + "/runs", json=scenario.body, headers={"Idempotency-Key": "transform-budget-legacy-0001"})
+    assert admitted.status_code == 202, admitted.text
+    before = await test_client.get(scenario.path + "/budget/daily")
+    assert before.status_code == 200, before.text
+    assert Decimal(str(before.json()["exposure_usd"])) == 300
+    denied = await test_client.put(
+        f"/admin/organizations/{source_member.org_id}/budget/native_service/transform",
+        json={"budget_amount_usd": amount, "enforcement_mode": mode},
+    )
+    assert denied.status_code == 422, denied.text
+    after = await test_client.get(scenario.path + "/budget/daily")
+    assert after.status_code == 200, after.text
+    assert after.json() == before.json() and after.headers["ETag"] == before.headers["ETag"]
 
 
 @pytest.mark.asyncio
@@ -397,3 +469,50 @@ async def test_transform_result_readback_rechecks_scope_and_revocation(transform
     denied = await test_client.get(path)
     assert denied.status_code == 404
     assert len(scenario.s3_calls) == calls
+
+
+@pytest.mark.asyncio
+async def test_transform_binding_adoption_requires_exact_definition_identity_and_policy(transform_gateway, db_session):
+    from fastapi import HTTPException
+
+    scenario = transform_gateway
+    version = await db_session.get(ConfigurationVersion, (scenario.template.tenant_id, "config-a", 1))
+    readback = await l5_backend_transform.qualified_binding_readback(version.settings, scenario.binding.scope, scenario.binding.provider_identity)
+    assert readback["state"] == "ready" and readback["readiness"][0]["provider_contacted"] is False
+    selected = deepcopy(version.settings)
+    selected["transform"]["definition_ref"]["record_id"] = "different-definition-same-revision"
+    with pytest.raises(HTTPException) as error:
+        await l5_backend_transform.qualified_binding_readback(selected, scenario.binding.scope, scenario.binding.provider_identity)
+    assert error.value.status_code == 409
+    identity = {**scenario.binding.provider_identity, "role_arn": "arn:aws:iam::123456789012:role/other"}
+    with pytest.raises(HTTPException):
+        await l5_backend_transform.qualified_binding_readback(version.settings, scenario.binding.scope, identity)
+    selected = deepcopy(version.settings)
+    selected["transform"]["test_policy_ref"]["record_revision"] = "different-policy"
+    with pytest.raises(HTTPException):
+        await l5_backend_transform.qualified_binding_readback(selected, scenario.binding.scope, scenario.binding.provider_identity)
+
+
+@pytest.mark.parametrize("action", ["link", "check", "resume", "suspend", "unlink"])
+async def test_transform_setup_sessions_are_read_only_for_exact_definition(transform_gateway, db_session, action):
+    from fastapi import HTTPException
+
+    from src.internal.l5_transform_policy import setup_policy
+
+    scenario = transform_gateway
+    version = await db_session.get(ConfigurationVersion, (scenario.template.tenant_id, "config-a", 1))
+    request = (
+        {"action": action, "native_resource_ref": scenario.binding.native_resource_ref}
+        if action == "link"
+        else {"action": action, "binding_id": scenario.binding.binding_id}
+    )
+    intent = SimpleNamespace(service_id="transform", scope=scenario.binding.scope, request=request)
+    expiry = datetime.now(UTC) + timedelta(minutes=5)
+    policy = json.loads(setup_policy(version.settings, intent, scenario.binding.provider_identity, expiry, scenario.binding))
+    assert len(policy["Statement"]) == 1
+    assert policy["Statement"][0]["Action"] == ["transform-custom:GetTransformationPackageUrl"]
+    assert policy["Statement"][0]["Resource"].endswith("package/definition-a")
+    assert policy["Statement"][0]["Condition"]["DateLessThan"]["aws:CurrentTime"] == expiry.isoformat()
+    intent.request = {**request, "action": "create"}
+    with pytest.raises(HTTPException):
+        setup_policy(version.settings, intent, scenario.binding.provider_identity, expiry, scenario.binding)

@@ -22,14 +22,18 @@ Phase 6 additions (issue #1461):
 - `InvocationChainResponse` — tree/flat chain for the chain view.
 """
 
-from typing import Literal
+from typing import Literal, get_args
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from src.activity.liveness import LivenessVerdict
 
 # Trigger kind: human (user-initiated), agent (spawned by another run), bot (cron/automated, not human-rooted)
 TriggerKind = Literal["human", "agent", "bot"]
+
+# Verified caller type at authorization time; never inferred from a device name or run ID.
+ToolOrigin = Literal["user_client", "dev_box", "adp_agent"]
+TOOL_ORIGINS = get_args(ToolOrigin)
 
 # Issue #4176: shared description for the derived liveness verdict. Defined once
 # so the two serializers that expose the field cannot describe it differently —
@@ -48,6 +52,7 @@ _LIVENESS_DESCRIPTION = (
 class InvocationItem(BaseModel):
     """A single agent invocation record."""
 
+    viewer_is_run_owner: bool = False
     invocation_id: str
     source_type: Literal["activity", "task"] = "activity"
     task_id: str | None = None
@@ -73,6 +78,8 @@ class InvocationItem(BaseModel):
     persona: str | None = None
     summary: str | None = None
     source_url: str | None = None
+    product_id: str | None = None
+    project_id: str | None = None
     repo: str | None = None
     issue_number: int | None = None
     correlation_id: str | None = None
@@ -164,6 +171,15 @@ class InvocationItem(BaseModel):
     )
 
 
+BUDGET_STOP_REASONS = {
+    "run_cap_exceeded": "per-run budget",
+    "chain_cap_exceeded": "invocation-chain budget",
+    "root_user_cap_exceeded": "originating user's budget",
+    "person_cap_exceeded": "person's platform-wide budget",
+    "hierarchy_cap_exceeded": "budget hierarchy limit",
+}
+
+
 class InvocationChainItem(BaseModel):
     """A node in the invocation chain tree."""
 
@@ -171,6 +187,7 @@ class InvocationChainItem(BaseModel):
     invoked_at: str
     channel: str | None = None
     status: str | None = None
+    stop_reason: str | None = None
     model_admission_status: str | None = None
     model_admission_updated_at: str | None = None
     topic: str | None = None
@@ -188,6 +205,13 @@ class InvocationChainItem(BaseModel):
     total_cost_usd: float | None = None
     total_tokens: int | None = None
     call_count: int | None = None
+
+    @field_validator("stop_reason", mode="before")
+    @classmethod
+    def known_stop_reason(cls, value):
+        # A chain observation exposes only runtime enum values, never arbitrary
+        # worker error text. Older and unknown writers remain readable.
+        return value if isinstance(value, str) and value in BUDGET_STOP_REASONS else None
 
 
 class InvocationChainResponse(BaseModel):

@@ -6,6 +6,13 @@
 
 import { apiClient } from './api';
 
+export function registerProfileCredential(operationId: string, data: {
+  service: string; label: string; credential_type: 'basic_auth' | 'bearer' | 'oauth_token' | 'api_key';
+  value: string; scope_hint: 'user'; scopes?: { oauth_scopes: string[] };
+}) {
+  return apiClient.put<CredentialItem>(`/auth/credentials/${encodeURIComponent(operationId)}`, data);
+}
+
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
@@ -14,6 +21,8 @@ export interface ConnectStartRequest {
   nickname: string;
   account_id: string;
   role_name?: string;
+  product_id?: string;
+  permission_tier?: 'read-only' | 'deploy';
 }
 
 export interface ConnectStartResponse {
@@ -23,6 +32,7 @@ export interface ConnectStartResponse {
 
 export interface ConnectVerifyRequest {
   credential_id: string;
+  product_id?: string;
 }
 
 export interface ConnectVerifyResponse {

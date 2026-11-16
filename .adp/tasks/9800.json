@@ -1,0 +1,382 @@
+{
+  "version": 2,
+  "issue": 9800,
+  "updated_at": "2026-11-15T07:59:08.333Z",
+  "node_address": "adp-8149/epic-8149/w2/s8",
+  "flow_id": "483b74aa-8da8-462e-a73b-395c91eb4558",
+  "scope_hash": "0f834ecdd71b4c2f5561d2b8ce4ab04dc9770d3fa109874841c6360a16f181d8",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Prepare useful evidence without expanding task authority",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "P2",
+      "title": "Prevent context from granting access",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "P3",
+      "title": "Keep cached packages subject to current access",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "P4",
+      "title": "Handle missing or excessive enrichment predictably",
+      "status": "done",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Assemble bounded immutable package with evidence, revisions, expiry and digest",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/knowledge/product_prepare.py"
+      ],
+      "note": "Covered by AC-01-t1; published at 9c3b255ae.",
+      "planStep": {
+        "id": "P1",
+        "title": "Prepare useful evidence without expanding task authority"
+      },
+      "commits": [
+        "9c3b255"
+      ],
+      "started_at": "2026-11-15T07:17:18.582Z",
+      "finished_at": "2026-11-15T07:19:59.269Z",
+      "run_id": "orch:c074791d-5b5d-5d04-bdf9-71cd6a25b00b",
+      "attempt": 1,
+      "checkpoint_note": "Covered by AC-01-t1; published at 9c3b255ae."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Expose package preparation and read through existing API and tool adapters",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/knowledge/product_prepare_routes.py",
+        "modules/agent-context/scripts/task-context.py"
+      ],
+      "note": "HTTP, CLI and stdio MCP published; covered by AC-01-t2.",
+      "planStep": {
+        "id": "P1",
+        "title": "Prepare useful evidence without expanding task authority"
+      },
+      "commits": [
+        "4d4b3cc",
+        "d33c44c"
+      ],
+      "started_at": "2026-11-15T07:19:59.269Z",
+      "finished_at": "2026-11-15T07:27:18.986Z",
+      "run_id": "orch:c074791d-5b5d-5d04-bdf9-71cd6a25b00b",
+      "attempt": 1,
+      "checkpoint_note": "HTTP, CLI and stdio MCP published; covered by AC-01-t2."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run scoped integration fixture for bounded package and resolvable evidence (SCN-01)",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/agent-context/tests/integration/test_product_prepare.py"
+      ],
+      "note": "Builder fixture passed.",
+      "planStep": {
+        "id": "P1",
+        "title": "Prepare useful evidence without expanding task authority"
+      },
+      "started_at": "2026-11-15T07:19:59.269Z",
+      "finished_at": "2026-11-15T07:19:59.269Z",
+      "run_id": "orch:c074791d-5b5d-5d04-bdf9-71cd6a25b00b",
+      "attempt": 1,
+      "checkpoint_note": "Builder fixture passed."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Bind preparation to server-owned task identity and quote untrusted evidence as data",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/knowledge/product_prepare_routes.py"
+      ],
+      "note": "Covered by AC-02-t1/t2; published at 635fda310.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prevent context from granting access"
+      },
+      "commits": [
+        "635fda3"
+      ],
+      "started_at": "2026-11-15T07:27:18.986Z",
+      "finished_at": "2026-11-15T07:29:42.236Z",
+      "run_id": "orch:c074791d-5b5d-5d04-bdf9-71cd6a25b00b",
+      "attempt": 1,
+      "checkpoint_note": "Covered by AC-02-t1/t2; published at 635fda310."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run scoped integration fixture for frozen grants and untrusted context (SCN-02)",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/agent-context/tests/integration/test_product_prepare.py"
+      ],
+      "note": "Malicious source text remains evidence data; stored grants stay unchanged.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prevent context from granting access"
+      },
+      "started_at": "2026-11-15T07:29:42.236Z",
+      "finished_at": "2026-11-15T07:29:42.236Z",
+      "run_id": "orch:c074791d-5b5d-5d04-bdf9-71cd6a25b00b",
+      "attempt": 1,
+      "checkpoint_note": "Malicious source text remains evidence data; stored grants stay unchanged."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject foreign task or Product evidence and ungranted source/tool requests",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/agent-context/tests/integration/test_product_prepare.py"
+      ],
+      "note": "Foreign Task and Product requests denied; foreign source filter releases no evidence.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prevent context from granting access"
+      },
+      "started_at": "2026-11-15T07:29:42.236Z",
+      "finished_at": "2026-11-15T07:29:42.236Z",
+      "run_id": "orch:c074791d-5b5d-5d04-bdf9-71cd6a25b00b",
+      "attempt": 1,
+      "checkpoint_note": "Foreign Task and Product requests denied; foreign source filter releases no evidence."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Revalidate package expiry and all protected evidence on each read",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/knowledge/product_prepare_routes.py"
+      ],
+      "note": "Covered by AC-03-t1/t2; published at 17cf28b1a.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep cached packages subject to current access"
+      },
+      "commits": [
+        "17cf28b"
+      ],
+      "started_at": "2026-11-15T07:29:42.236Z",
+      "finished_at": "2026-11-15T07:30:47.895Z",
+      "run_id": "orch:c074791d-5b5d-5d04-bdf9-71cd6a25b00b",
+      "attempt": 1,
+      "checkpoint_note": "Covered by AC-03-t1/t2; published at 17cf28b1a."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run scoped integration fixture for package-read revalidation (SCN-03)",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/agent-context/tests/integration/test_product_prepare.py"
+      ],
+      "note": "Changed source revision and revoked caller read denied.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep cached packages subject to current access"
+      },
+      "started_at": "2026-11-15T07:30:47.895Z",
+      "finished_at": "2026-11-15T07:30:47.895Z",
+      "run_id": "orch:c074791d-5b5d-5d04-bdf9-71cd6a25b00b",
+      "attempt": 1,
+      "checkpoint_note": "Changed source revision and revoked caller read denied."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Reject expired packages and revoked or removed cited records",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/agent-context/tests/integration/test_product_prepare.py"
+      ],
+      "note": "Expired envelope, removed record and revoked source or Product access denied.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep cached packages subject to current access"
+      },
+      "started_at": "2026-11-15T07:30:47.895Z",
+      "finished_at": "2026-11-15T07:30:47.895Z",
+      "run_id": "orch:c074791d-5b5d-5d04-bdf9-71cd6a25b00b",
+      "attempt": 1,
+      "checkpoint_note": "Expired envelope, removed record and revoked source or Product access denied."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Limit optional enrichment with deterministic omissions and partial coverage",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/knowledge/product_explain.py",
+        "modules/gateway/src/knowledge/product_prepare_routes.py"
+      ],
+      "note": "Covered by AC-04-t1/t2; optional failures reported without relaxing other Product-explain callers.",
+      "planStep": {
+        "id": "P4",
+        "title": "Handle missing or excessive enrichment predictably"
+      },
+      "commits": [
+        "ac6e936",
+        "63e0dae",
+        "334d3b6",
+        "ea10080",
+        "f9a76ad",
+        "fea66bb"
+      ],
+      "started_at": "2026-11-15T07:30:47.895Z",
+      "finished_at": "2026-11-15T07:59:08.333Z",
+      "run_id": "orch:c074791d-5b5d-5d04-bdf9-71cd6a25b00b",
+      "attempt": 1,
+      "checkpoint_note": "Covered by AC-04-t1/t2; optional failures reported without relaxing other Product-explain callers."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run scoped integration fixture for optional-provider failure and limits (SCN-04)",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/agent-context/tests/integration/test_product_prepare.py"
+      ],
+      "note": "Unavailable providers produce partial bounded packages; a cited guide lost before read is denied.",
+      "planStep": {
+        "id": "P4",
+        "title": "Handle missing or excessive enrichment predictably"
+      },
+      "commits": [
+        "f9f7300",
+        "f9a76ad",
+        "fea66bb"
+      ],
+      "started_at": "2026-11-15T07:59:08.333Z",
+      "finished_at": "2026-11-15T07:59:08.333Z",
+      "run_id": "orch:c074791d-5b5d-5d04-bdf9-71cd6a25b00b",
+      "attempt": 1,
+      "checkpoint_note": "Unavailable providers produce partial bounded packages; a cited guide lost before read is denied."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Verify deterministic truncation under token and serialized-byte ceilings",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/agent-context/tests/integration/test_product_prepare.py"
+      ],
+      "note": "Reversed evidence order yields identical 4,000- and 16,000-token bounded packages and deterministic omissions.",
+      "planStep": {
+        "id": "P4",
+        "title": "Handle missing or excessive enrichment predictably"
+      },
+      "commits": [
+        "f9a76ad",
+        "fea66bb"
+      ],
+      "started_at": "2026-11-15T07:59:08.333Z",
+      "finished_at": "2026-11-15T07:59:08.333Z",
+      "run_id": "orch:c074791d-5b5d-5d04-bdf9-71cd6a25b00b",
+      "attempt": 1,
+      "checkpoint_note": "Reversed evidence order yields identical 4,000- and 16,000-token bounded packages and deterministic omissions."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify authorized prepare/read API and tool wiring against scoped evidence",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/agent-context/tests/integration/test_product_prepare.py"
+      ],
+      "note": "HTTP scope and installed MCP tool checks passed.",
+      "planStep": {
+        "id": "P1",
+        "title": "Prepare useful evidence without expanding task authority"
+      },
+      "started_at": "2026-11-15T07:23:41.576Z",
+      "finished_at": "2026-11-15T07:27:18.986Z",
+      "run_id": "orch:c074791d-5b5d-5d04-bdf9-71cd6a25b00b",
+      "attempt": 1,
+      "checkpoint_note": "HTTP scope and installed MCP tool checks passed."
+    }
+  ]
+}

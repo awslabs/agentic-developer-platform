@@ -20,10 +20,10 @@
     "sha256": "2090afe6b2a888d1e58990dbf7b731124956d27358ff8b8532180235d9d49ebb"
   },
   "host_ami": {},
-  "manager_guard_sha256": "f0fb45a5749fbdb2918698323989b65d586b4cdf7a97adca70c8a7a96e5e7e03",
+  "manager_guard_sha256": "066aa82311377155a608b7a029d1aa05f5481acc137e2c55b471b9d37735a54b",
   "manager_prestart_sha256": "ec5ddff3955c0e04e9d4f4c5666752b2361cbc4a880b6089c6ee3b97b50a4ed0",
   "plugin_installer_sha256": "5a417e694a8944de4a4bd0664f5ce8f523adfa30fa0a22e432afd44b6f8922bb",
-  "loader_source_sha256": "f2b61b48877edf655ce7e11b019b4cdd38b4cbac7bd1d7910d1bd6e1968793fa",
+  "loader_source_sha256": "e0198f2f028169b3612973e3372cacee1b70771ff6e6347107f26d8318df60cb",
   "image_verifier_sha256": "fa5f3a103491657c87369339df4bbeb9a7a3108477424061fe433d220912a9d2",
   "test_runner_binary": {
     "source": "https://gitlab-runner-downloads.s3.amazonaws.com/v19.5.2/binaries/gitlab-runner-linux-amd64",

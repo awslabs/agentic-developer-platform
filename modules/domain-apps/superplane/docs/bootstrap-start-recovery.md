@@ -408,12 +408,80 @@ verification. This reduces repeated authority round trips within each grant.
 
 ## A bootstrap already settled as unknown
 
+### Completed management components before admission
+
+`bootstrap-management-components-revoked-v1` is a separate qualification for the
+original dedicated management bootstrap at source `0025522e4a21c5373aa24aa3f0473ccbef4d5f66`
+and worker digest `sha256:845ce1dc5c4d3a1379c548e48d8fd269b1977118793738fc02a6883413fd6117`.
+Its complete bootstrap/provisioning source was independently hashed in an offline,
+read-only container; the app-owned manifest is hash-pinned and staged into Gateway.
+This does not qualify that image for other recovery boundaries.
+
+The boundary retains exactly one original 25-grant plan and its complete revoked
+progress, including the namespace UID, five owned reader components and their
+desired documents, creation markers, immutable UIDs and specification digests.
+Complete management component/prerequisite inventories and the original system
+workload baseline are required. All 24 revocable grants must be positively
+revoked; the resource-lifetime namespace remains owned. The qualified source
+persists `retain_workspace` before taint removal or final registration and never
+removes that marker. Its absence therefore establishes the pre-admission boundary.
+An adopted or incomplete component, additional component, surviving grant,
+admission marker, current registration reservation, membership, lifecycle effect
+or completed bootstrap artifact refuses recovery.
+
+After the ordinary unknown/retain settlement is acknowledged, use the same fresh
+original-human settled-bootstrap review and explicit runtime amendment described
+below. Under the existing Installer lock with workers/dispatch paused, collect
+the snapshot with `registrar_snapshot(..., components=True)` and the evidence with
+`installation.bootstrap_components.collect_components`. The collector performs
+no cleanup: it rechecks source/session expiry, the full protected journal and
+original retained settlement, verifies EKS actor and disposable cleanup-principal
+absence, and rereads snapshot/expiry before returning evidence for the existing
+immutable publication path. Do not use acquisition cleanup on this journal.
+
+Gateway independently reconstructs the full snapshot and original apply artifact.
+The immutable receipt explicitly records that components started and remain;
+the old no-effects predicate does not accept it. The compatible internal bootstrap
+receipt scope is retained. No prior retry receipt or attempt extension is accepted.
+The replacement receives a fresh grant generation and private execution directory.
+Native `ComponentJournal` re-observes each original UID, creation marker and full
+specification before reuse; a changed object refuses. The namespace, old journal,
+original apply, closure, budget and attempt accounting remain unchanged. No
+Terraform apply or journal reset occurs.
+
+Reader-enabled future acquisition plans have 21 or 29 grants. Their four issuer
+grants are checked exactly, and their evidence carries `reader_renewal: true`.
+Their stopped image must separately qualify `reader_renewal_acquisition`; existing
+17/25-grant source qualifications do not acquire this capability. The initial
+component-bearing qualification above remains limited to its original 25 grants.
+
+### Review and reopen the retained settlement
+
 Use `/workspaces/{id}/settled-bootstrap-recovery/review`, `/decision`, and `/resume`
 for an original bootstrap whose authenticated recovery closed as `unknown` with an
 unresolved provider intent. Include the current version, a new review key and
 `max_runtime_seconds: 10800`. The returned ticket names `settled-bootstrap-v1`,
 its closure digest and the exact runtime amendment. The selected human's decision
 reconfirms only the unchanged retained budget; it does not edit the old approval.
+
+If that decision expires before recovery consumes it, the reservation remains
+confirmed. A new review can receive a fresh selected-human decision only when its
+closure, operation version, original approval, humans, plan and runtime terms
+match the expired decision named by the reservation. The new review must be
+created after that decision expires. An unknown confirmation, revoked decision,
+overlapping window or changed terms refuses renewal. Competing decisions serialize
+on the reservation; only one can replace its confirmation provenance. This path
+preserves both tickets, the budget limits and all execution history. It neither
+renews automatically nor dispatches work; normal owner proof, current admission
+and explicit resume remain required.
+
+If the original admission already allowed 10800 seconds, this review uses the
+distinct `bootstrap-runtime-reauthorization-v1` term for a fresh 10800-second
+window. It requires the same settled closure and a new current human decision;
+Gateway and the immutable runtime receipt both validate that boundary. It does
+not enlarge the original envelope or attempt ceiling. Ordinary unstarted
+bootstrap extensions still require a strictly larger cap and cannot use this
+term; all bootstrap runtime authority remains bounded by three hours.
 
 Owner preflight uses `domain_bootstrap_recovery.cleanup_authority` on the actual
 closed source. It returns `settled_bootstrap` (the immutable source snapshot) and

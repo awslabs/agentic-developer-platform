@@ -419,10 +419,29 @@ class Cloud:
                 }
             }
 
+        def subject_access_review(body, *, target):
+            import json
+
+            assert target == cloud.target and body["kind"] == "SubjectAccessReview"
+            if not cloud.allowed(
+                principal,
+                verb="create",
+                resource="subjectaccessreviews.authorization.k8s.io",
+            ):
+                raise ApiError(403)
+            # Reuse the fixture's existing subject/RBAC answer through the SDK
+            # seam. Production does not invoke the CLI for this request.
+            result = cloud.cluster.run(
+                ["kubectl", "create", "-f", "-", "-o", "json"], data=json.dumps(body)
+            )
+            assert result.returncode == 0
+            return json.loads(result.stdout)
+
         return SimpleNamespace(
             client=SimpleNamespace(configuration=config),
             resources=SimpleNamespace(get=lambda **args: Resource(args["kind"])),
             self_subject_access_review=self_subject_access_review,
+            subject_access_review=subject_access_review,
         )
 
 

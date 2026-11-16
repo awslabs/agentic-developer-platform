@@ -29,7 +29,7 @@ from src.shared.models.dev_box import (
 )
 from src.shared.models.onboarding import TenantMembership
 
-from controller.cleanup import reconcile_release, retire_superseded_instances
+from controller.cleanup import reap_orphaned_snapshots, reconcile_release, retire_superseded_instances
 from controller.identity import (
     reconcile_enrollment,
     reconcile_expired_enrollment,
@@ -217,8 +217,20 @@ def controller_clients(sts, manifest, outputs):
             if manifest.get("gateway_execute_arn")
             else None,
         )
-        return session.client("ec2"), session.client("ssm"), store
-    return session.client("ec2"), session.client("ssm")
+        return (
+            session.client("ec2"),
+            session.client("ssm"),
+            store,
+            session.client("cloudwatch"),
+        )
+    # The 4th client publishes the pre-stop checkpoint health gauge (controller/checkpoint.py). It is
+    # last and optional on purpose: a release whose role cannot PutMetricData still reconciles.
+    return (
+        session.client("ec2"),
+        session.client("ssm"),
+        None,
+        session.client("cloudwatch"),
+    )
 
 
 def validate_release(manifest, outputs, deployment_id):
@@ -318,6 +330,7 @@ async def scan_once(
     *,
     run_store=None,
     fence=None,
+    cloudwatch=None,
 ):
     await schedule_stops(session_factory, deployment_id, run_store=run_store)
     await reconcile_usage(session_factory, ec2, deployment_id, launch_template)
@@ -356,6 +369,7 @@ async def scan_once(
                 launch_template,
                 fence=fence,
                 ssm=ssm,
+                cloudwatch=cloudwatch,
             )
     await reconcile_usage(session_factory, ec2, deployment_id, launch_template)
     async with session_factory() as db:
@@ -374,6 +388,11 @@ async def scan_once(
             .values(sealed_enrollment=None)
         )
         await db.commit()
+    # The unbounded-storage ratchet: a released box's snapshot chain is otherwise kept forever
+    # once its own source volume is verified gone (cleanup.reap_orphaned_snapshots). Runs every
+    # tick, independent of run_store, so it still fires for deployments without a crew host-run
+    # registry.
+    await reap_orphaned_snapshots(session_factory, ec2, deployment_id)
     if run_store is None:
         return len(operations)
     # A started box whose generation the owner already approved gets its host run back from
@@ -766,13 +785,16 @@ async def serve(
     # tick, so the clients were never created and every tick died with UnboundLocalError on
     # ``ec2`` (seen live 2026-10-18). Track "never refreshed" explicitly.
     refreshed_at: float | None = None
-    ec2 = ssm = run_store = None
+    ec2 = ssm = run_store = cloudwatch = None
     while True:
         try:
             if refreshed_at is None or time.monotonic() - refreshed_at >= 2400:
                 clients = client_factory()
                 ec2, ssm = clients[:2]
-                run_store = clients[2] if len(clients) == 3 else None
+                # Positional and optional so an older factory (tests, a pinned release) still works:
+                # index 2 is the run registry, index 3 the CloudWatch client for checkpoint health.
+                run_store = clients[2] if len(clients) >= 3 else None
+                cloudwatch = clients[3] if len(clients) >= 4 else None
                 refreshed_at = time.monotonic()
             # The controller owns host fencing at stop time: when the caller supplied no fence
             # and a run registry is present, build one so reconcile_state can revoke authority
@@ -789,6 +811,7 @@ async def serve(
                 worker_id,
                 run_store=run_store,
                 fence=effective_fence,
+                cloudwatch=cloudwatch,
             )
         except Exception:
             logger.exception("Dev Box reconciliation tick failed")

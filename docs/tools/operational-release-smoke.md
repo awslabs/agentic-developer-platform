@@ -42,7 +42,9 @@ closes the original owned execution, reads back its confirmed result and repeats
 discovery and identity checks. An unconfirmed search is not resent; one recovery
 of its original request can locate it for cleanup. A changed catalogue, foreign
 receipt, revoked identity, unsuccessful search or unconfirmed cleanup refuses
-release publication. Requests and responses remain size/time bounded. Metadata
+release publication. Requests and responses remain size/time bounded. Ordinary
+catalogue reads allow up to 1 MiB of public tool schemas; all other responses,
+including native responses, retain the 256 KiB bound. Metadata
 bootstrap and this search smoke do not establish live Knowledge acceptance;
 complete the separate authenticated Door acceptance after publishing its actual
 READY target ID.

@@ -29,13 +29,14 @@ def observed_registration(resources, account_id):
 
 def current_registration(binding, *, now=None):
     if (binding.state != "ready" or binding.gaps or not isinstance(binding.readiness, list)
-            or not 1 <= len(binding.readiness) <= 2):
+            or not 1 <= len(binding.readiness) <= 3):
         return None
     recorded = binding.readiness[0]
-    if (len(binding.readiness) == 2 and (
-            not isinstance(binding.readiness[1], dict)
-            or binding.readiness[1].get("kind") not in {
-                "threat_model", "threat_model_outcome_unknown", "threat_model_selection_required"})):
+    allowed = {"threat_model", "threat_model_outcome_unknown", "threat_model_selection_required", "continuum_integration"}
+    extras = binding.readiness[1:]
+    if any(not isinstance(item, dict) or item.get("kind") not in allowed for item in extras):
+        return None
+    if sum(item["kind"] == "continuum_integration" for item in extras) > 1 or sum(item["kind"] != "continuum_integration" for item in extras) > 1:
         return None
     if not isinstance(recorded, dict) or recorded.get("kind") != "code_review_source_registration":
         return None
@@ -57,9 +58,9 @@ def current_registration(binding, *, now=None):
 
 
 def current_model(binding, *, now=None):
-    if current_registration(binding, now=now) is None or len(binding.readiness) != 2:
+    if current_registration(binding, now=now) is None:
         return None
-    model = binding.readiness[1]
+    model = next((item for item in binding.readiness if item.get("kind") == "threat_model"), {})
     reference = model.get("native_model_ref") or {}
     space = binding.native_resource_ref or {}
     if (model.get("kind") != "threat_model" or not isinstance(reference, dict)
@@ -76,3 +77,19 @@ def current_model(binding, *, now=None):
     if observed_at.tzinfo is None or not observed_at <= now < observed_at + timedelta(minutes=15):
         return None
     return reference
+
+
+def current_continuum(binding, settings, *, now=None):
+    if current_registration(binding, now=now) is None:
+        return None
+    rows = [item for item in binding.readiness if item.get("kind") == "continuum_integration"]
+    if len(rows) != 1 or rows[0].get("selection") != settings.get("continuum"):
+        return None
+    try:
+        observed = datetime.fromisoformat(rows[0]["observed_at"].replace("Z", "+00:00"))
+    except (KeyError, ValueError, TypeError, AttributeError):
+        return None
+    now = now or datetime.now(UTC)
+    if observed.tzinfo is None or not observed <= now < observed + timedelta(minutes=15):
+        return None
+    return rows[0]["selection"]

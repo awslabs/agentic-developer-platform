@@ -5,11 +5,23 @@ on:
       launch_manifest:
         type: string
         required: true
+      campaign_id:
+        type: string
+        required: true
       window:
         type: number
         required: true
+      source_revision:
+        type: string
+        required: true
 permissions:
   contents: read
+  id-token: write
+env:
+  ADP_DEVLAKE_SOURCE_CREDENTIAL_ADAPTER: github-oidc
+  ADP_DEVLAKE_SOURCE_BASE_ROLE: ${{ vars.ADP_DEVLAKE_CHECKPOINT_ROLE }}
+  ADP_DEVLAKE_SOURCE_ROLES: ${{ secrets.ADP_DEVLAKE_SOURCE_ROLES }}
+  ADP_DEVLAKE_ACCOUNT: ${{ vars.ADP_DEVLAKE_ACCOUNT }}
 jobs:
   observe:
     if: github.repository == 'aws-e/adp' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
@@ -18,17 +30,45 @@ jobs:
     timeout-minutes: 300
     env:
       ADP_DEVLAKE_CAMPAIGN_ROOT: ${{ secrets.ADP_DEVLAKE_CAMPAIGN_ROOT }}
-      LAUNCH_MANIFEST: ${{ inputs.launch_manifest }}
+      ADP_DEVLAKE_STORE_CONFIG: ${{ secrets.ADP_DEVLAKE_STORE_CONFIG }}
+      ADP_DEVLAKE_BATCH_SOURCE_CONFIG: ${{ secrets.ADP_DEVLAKE_BATCH_SOURCE_CONFIG }}
+      CAMPAIGN_ID: ${{ inputs.campaign_id }}
       WINDOW: ${{ inputs.window }}
+      ADP_SOURCE_REVISION: ${{ inputs.source_revision }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - run: python3 modules/insights/poc/devlake/criterion_inventory.py --require-pilot-ready
+      - name: Require window configuration before observation
+        run: |
+          test -n "$ADP_DEVLAKE_CAMPAIGN_ROOT"
+          test -n "$ADP_DEVLAKE_STORE_CONFIG"
+          test -n "$ADP_DEVLAKE_BATCH_SOURCE_CONFIG"
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.ADP_DEVLAKE_CHECKPOINT_ROLE }}
+          aws-region: ${{ vars.ADP_DEVLAKE_REGION }}
+          allowed-account-ids: ${{ vars.ADP_DEVLAKE_ACCOUNT }}
+          role-duration-seconds: 21600
+          unset-current-credentials: true
+          force-skip-oidc: false
+      - name: Verify selected POC source roles
+        run: python3 modules/insights/poc/devlake/source_credentials.py
       - run: python3 -m pip install -r modules/insights/schemas/requirements.txt
       - run: |
-          python3 modules/insights/poc/devlake/resume_campaign.py \
-            --root "$ADP_DEVLAKE_CAMPAIGN_ROOT" --launch-manifest "$LAUNCH_MANIFEST" \
-            --revision "$GITHUB_SHA" --window "$WINDOW"
+          umask 077
+          printf '%s' "$ADP_DEVLAKE_STORE_CONFIG" > "$RUNNER_TEMP/store.json"
+          printf '%s' "$ADP_DEVLAKE_BATCH_SOURCE_CONFIG" > "$RUNNER_TEMP/batch-source.json"
+          mkdir -m 700 "$RUNNER_TEMP/source"
+          python3 modules/insights/poc/devlake/operating_batch_source.py \
+            --config "$RUNNER_TEMP/batch-source.json" --store-config "$RUNNER_TEMP/store.json" \
+            --root "$RUNNER_TEMP/source" --campaign-id "$CAMPAIGN_ID" \
+            --revision "$ADP_SOURCE_REVISION" --window "$WINDOW"
+          mkdir -m 700 "$RUNNER_TEMP/campaign"
+          python3 modules/insights/poc/devlake/checkpoint_store.py run-window \
+            --config "$RUNNER_TEMP/store.json" --root "$RUNNER_TEMP/campaign" \
+            --campaign-id "$CAMPAIGN_ID" --revision "$ADP_SOURCE_REVISION" --window "$WINDOW"

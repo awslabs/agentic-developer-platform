@@ -21,7 +21,9 @@ def setup(tmp_path):
     tmp_path.chmod(0o700)
     config = {"account_id": "123456789012", "expected_registrar_role_arn": "arn:aws:iam::123456789012:role/registrar",
               "region": "us-east-1", "source_revision": "a" * 40, "group_id": 42,
-              "operation_id": OPERATION, "evidence_path": str(tmp_path / "operation.json")}
+              "operation_id": OPERATION, "evidence_path": str(tmp_path / "operation.json"),
+              "adp_correlation": "accepted-attempt", "adp_definition_revision": "a" * 40,
+              "adp_contract_digest": "b" * 64, "approved_plan_sha256": "c" * 64}
     now = datetime.now(timezone.utc)
     clients = {name: Mock() for name in ("sts", "ssm", "ec2", "autoscaling")}
     clients["sts"].get_caller_identity.return_value = {"Account": config["account_id"],
@@ -39,6 +41,8 @@ def setup(tmp_path):
                                   "run_untagged": False, "tag_list": ["adp-group-42"]}
     managers = [{"status": "online", "system_id": "r_" + "a" * 12, "version": "19.5.2",
                  "platform": "linux", "architecture": "amd64", "contacted_at": now.isoformat()}]
+    original_runner = admin.request.return_value
+    admin.request.side_effect = lambda method, path, **kwargs: managers if path.endswith("/managers") else original_runner
     admin.pages.side_effect = lambda path, **kwargs: ([{"id": 101}] if path.startswith("groups/") else
                                                     managers if path.endswith("/managers") else [])
     state = {"run": None, "posts": 0, "ambiguous": False}
@@ -50,8 +54,13 @@ def setup(tmp_path):
             state["posts"] += 1
             assert payload["inputs"]["activation_operation_id"] == OPERATION
             assert payload["inputs"]["activation_group_id"] == "42"
+            assert payload["inputs"]["approved_plan_sha256"] == config["approved_plan_sha256"]
+            assert payload["inputs"]["adp_correlation"] == config["adp_correlation"]
+            assert payload["inputs"]["adp_source_revision"] == config["source_revision"]
+            assert payload["inputs"]["adp_definition_revision"] == config["adp_definition_revision"]
+            assert payload["inputs"]["adp_contract_digest"] == config["adp_contract_digest"]
             state["run"] = {"id": 77, "head_sha": "a" * 40, "head_branch": "main", "event": "workflow_dispatch",
-                            "display_title": f"GitLab runners apply {OPERATION}", "status": "completed", "conclusion": "success",
+                            "display_title": f"ADP deployment {config['adp_correlation']}", "status": "completed", "conclusion": "success",
                             "created_at": datetime.now(timezone.utc).isoformat(), "run_started_at": datetime.now(timezone.utc).isoformat()}
             if state["ambiguous"]:
                 raise integration.IntegrationError("lost response")

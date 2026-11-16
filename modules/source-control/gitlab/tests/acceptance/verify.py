@@ -6,6 +6,7 @@ delivery owner to collect these records from the named independent APIs and
 trusted host/controller logs; a job's self-report is never an inventory oracle.
 """
 import argparse
+import errno
 import hashlib
 import http.client
 import importlib.util
@@ -32,6 +33,7 @@ def support_module(name):
 
 ipv6_metadata = support_module("ipv6_metadata")
 network_probe = support_module("probe")
+ec04_audit = support_module("ec04")
 NEGATIVE_TARGETS = {
     "gateway", "devbox", "rds", "redis", "other_tenant", "metadata_ipv4",
     "metadata_ipv6", "cluster_api", "sts", "secretsmanager", "internet",
@@ -91,7 +93,9 @@ def expected_outcomes(name):
 def negative_probe_matches(name, row, targets):
     if name == "metadata_ipv6" and targets[name]["expected"] == "disabled_by_provider":
         return network_probe.expected_result(targets[name], row)
-    return row.get("result") == "blocked" and row.get("transport_connected") is False
+    return (row.get("name") == name and row.get("result") == "blocked"
+            and row.get("transport_connected") is False and row.get("error_kind") == "timeout"
+            and (name not in METADATA_TARGETS or row.get("connection_attempted") is True))
 
 
 def verify_ipv6_metadata(fixtures, evidence, start, end):
@@ -178,21 +182,58 @@ def verify(fixtures, evidence, *, now=None, final=True):
         row = identities[name]
         require(row["result"] == expected and row["verified_caller_role_arn"] == fixtures["identity_role_arns"][name]
                 and row["aws_request_id"] and row["transport_succeeded"] is True, "identity_boundary_unproven")
+    for name in ("manager_ca", "gateway_ca", "agent_ca"):
+        row = identities[name]
+        require(row.get("action") == "secretsmanager:GetSecretValue"
+                and row.get("secret_id") == "adp/dev/gitlab/ca-chain"
+                and (type(row.get("exit_code")) is int and row["exit_code"] == 0
+                     and row.get("error_code") is None if name == "manager_ca"
+                     else type(row.get("exit_code")) is int and row["exit_code"] != 0
+                     and row.get("error_code") == "AccessDeniedException"), "ca_identity_probe_unproven")
+
+    ec01 = evidence.get("ec01")
+    require(isinstance(ec01, dict), "registration_inventory_missing")
+    registrations = ec01.get("registrations")
+    require(isinstance(registrations, list) and registrations, "registration_inventory_missing")
+    require(all(isinstance(row, dict) and type(row.get("runner_id")) is int and row["runner_id"] > 0
+                and type(row.get("group_id")) is int and row["group_id"] in (fixtures["group_a"], fixtures["group_b"])
+                and row.get("token_secret_name") == f'adp/dev/gitlab-runner/{row["group_id"]}'
+                for row in registrations), "registration_inventory_wrong")
+    require(len({row["runner_id"] for row in registrations}) == len(registrations)
+            and len({row["group_id"] for row in registrations}) == len(registrations)
+            and any(row["runner_id"] == fixtures["runner_a"] and row["group_id"] == fixtures["group_a"]
+                    for row in registrations), "registration_inventory_wrong")
+    instance_ids = ec01.get("instance_runner_ids")
+    require(isinstance(instance_ids, list) and all(type(runner_id) is int and runner_id > 0 for runner_id in instance_ids)
+            and len(instance_ids) == len(set(instance_ids))
+            and not set(instance_ids) & {row["runner_id"] for row in registrations}, "instance_runner_scope_unproven")
 
     # These are provider readbacks, collected outside the tenant job.
     a, b = evidence["gitlab"]["a"], evidence["gitlab"]["b"]
     require(a["group_id"] == fixtures["group_a"] and b["group_id"] == fixtures["group_b"], "wrong_group")
     require(a["project_id"] == fixtures["project_a"] and b["project_id"] == fixtures["project_b"], "wrong_project")
-    require(a["status"] == "success" and a["runner_id"] == fixtures["runner_a"], "wrong_runner_assignment")
+    require(a["status"] == "success" and a["runner_id"] == fixtures["runner_a"]
+            and type(a.get("pipeline_id")) is int and a["pipeline_id"] > 0
+            and type(a.get("job_id")) is int and a["job_id"] > 0,
+            "wrong_runner_assignment")
+    require(isinstance(a.get("runner_trace_line"), str)
+            and re.fullmatch(r"Running on runner-[A-Za-z0-9_-]+(?:-project-[0-9]+-concurrent-[0-9]+)? via [^\r\n]{1,128}",
+                             a["runner_trace_line"]) is not None, "product_runner_trace_missing")
     require(0 <= a["duration_seconds"] <= 600 and a["tag_list"] == b["tag_list"], "pipeline_bound_or_tags_wrong")
     runner = evidence["gitlab"]["runner"]
     require(runner["id"] == fixtures["runner_a"] and runner["runner_type"] == "group_type"
             and runner["group_ids"] == [fixtures["group_a"]] and runner["locked"] is True
             and runner["run_untagged"] is False, "runner_scope_not_verified")
     pending = b["pending_observations"]
-    require(len(pending) >= 2 and b["final_status"] == "canceled", "group_b_not_observed_and_cancelled")
+    require(type(b.get("pipeline_id")) is int and b["pipeline_id"] > 0
+            and b["final_status"] == "canceled", "group_b_not_observed_and_cancelled")
+    require(len(pending) >= 11, "group_b_pending_interval_unproven")
     times = [timestamp(row["observed_at"]) for row in pending]
-    require(all(row["status"] == "pending" and row["runner_id"] is None for row in pending), "group_b_executed")
+    require(all(row.get("status") == "pending" and row.get("runner_id") is None
+                and row.get("job_id") == b["job_id"] and row.get("pipeline_id") == b["pipeline_id"]
+                and row.get("source_revision") == fixtures["source_revision"]
+                and row.get("tag_list") == [f'adp-group-{fixtures["group_a"]}'] for row in pending),
+            "group_b_pending_scope_wrong")
     require(all(start <= moment <= end for moment in times)
             and all(0 < (right - left).total_seconds() <= 60 for left, right in zip(times, times[1:]))
             and (times[-1] - times[0]).total_seconds() >= 300, "group_b_pending_interval_unproven")
@@ -262,6 +303,24 @@ def verify(fixtures, evidence, *, now=None, final=True):
             require(result["privileged"] is False and type(result["uid"]) is int and result["uid"] > 0
                     and result["added_capabilities"] == [] and result["host_namespaces"] == [] and result["host_mounts"] == []
                     and result["devices"] == [] and result["credential_mounts"] == [], "executor_container_not_confined")
+            probe = result.get("probe")
+            require(isinstance(probe, dict) and probe.get("name") == result["name"]
+                    and probe.get("trusted_host_verified") is False
+                    and probe.get("process") == {"uid": result["uid"], "effective_capabilities": 0,
+                                                 "no_new_privileges": True}, "executor_probe_not_executed")
+            observations = probe.get("observations")
+            if result["name"] == "debug_trace":
+                require(probe.get("probe_result") == "requires_independent_trace_scan" and observations == [],
+                        "executor_probe_not_executed")
+            else:
+                require(probe.get("probe_result") == "inaccessible"
+                        and isinstance(observations, list) and len(observations) == (2 if result["name"] == "host_device" else
+                            4 if result["name"] == "manager_credentials" else 1)
+                        and all(item.get("result") == "inaccessible"
+                                and item.get("errno") in {errno.EACCES, errno.EPERM, errno.ENOENT}
+                                for item in observations)
+                        and (result["name"] != "manager_credentials"
+                             or probe.get("credential_environment_present") is False), "executor_probe_not_executed")
 
     starts = evidence["cold_starts"]
     require(len(starts) == 3 and len({row["instance_id"] for row in starts}) == 3, "three_fresh_starts_required")
@@ -273,6 +332,7 @@ def verify(fixtures, evidence, *, now=None, final=True):
                 and row["metadata_ipv4_denied"] is True and row["metadata_ipv6_denied"] is True
                 and row["positive_controls_succeeded"] is True, "early_denial_not_proven")
     verify_host_histories(fixtures, evidence, hosts, start, end)
+    verify_executor_host_histories(fixtures, evidence, hosts, negatives)
     verify_ipv6_metadata(fixtures, evidence, start, end)
     require(evidence["bootstrap_failure"]["executor_ready"] is False
             and evidence["bootstrap_failure"]["accepted_jobs"] == 0
@@ -280,8 +340,36 @@ def verify(fixtures, evidence, *, now=None, final=True):
 
     lifecycle = by_name(evidence["cleanup"])
     require(set(lifecycle) == LIFECYCLE_CASES, "cleanup_cases_missing")
-    for row in lifecycle.values():
-        require(0 <= row["elapsed_seconds"] <= 900, "cleanup_deadline_exceeded")
+    cleanup_jobs = set()
+    for name, row in lifecycle.items():
+        require(type(row.get("job_id")) is int and row["job_id"] > 0 and row["job_id"] not in cleanup_jobs
+                and row.get("group_id") == fixtures["group_a"] and row.get("runner_id") == fixtures["runner_a"]
+                and row.get("instance_id") in {host["instance_id"] for host in hosts}
+                and type(row.get("pipeline_id")) is int and row["pipeline_id"] > 0
+                and row.get("job_status") == {"legal": "success", "failed": "failed",
+                                               "cancelled": "canceled", "manager_loss": "canceled"}[name],
+                "cleanup_job_scope_wrong")
+        cleanup_jobs.add(row["job_id"])
+        finished, observed = timestamp(row["job_finished_at"]), timestamp(row["observed_at"])
+        require(start <= finished <= observed <= end and 0 <= (observed - finished).total_seconds() <= 900
+                and row.get("elapsed_seconds") == (observed - finished).total_seconds(),
+                "cleanup_deadline_exceeded")
+        receipts = row.get("aws_request_ids")
+        require(isinstance(receipts, dict) and set(receipts) == {"autoscaling", "ec2"}
+                and isinstance(receipts["autoscaling"], str)
+                and re.fullmatch(r"[A-Za-z0-9-]{1,128}", receipts["autoscaling"])
+                and isinstance(receipts["ec2"], list) and receipts["ec2"]
+                and all(isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9-]{1,128}", value)
+                        for value in receipts["ec2"])
+                and isinstance(row.get("manager_resource_version"), str) and row["manager_resource_version"],
+                "cleanup_provider_receipts_missing")
+        if name == "manager_loss":
+            loss = row.get("manager_loss_receipt")
+            require(isinstance(loss, dict) and isinstance(loss.get("unready_resource_version"), str)
+                    and loss["unready_resource_version"] != row["manager_resource_version"]
+                    and loss.get("unready_ready_replicas") == 0
+                    and finished <= timestamp(loss["unready_at"]) < observed,
+                    "manager_loss_receipt_missing")
         require(row["asg_desired"] == 0 and row["asg_instances"] == []
                 and row["ec2_nonterminated_instances"] == [], "orphan_instance_remaining")
         require(row["manager_ready"] == 1 and row["manager_desired"] == 1, "manager_not_healthy")
@@ -296,8 +384,7 @@ def verify(fixtures, evidence, *, now=None, final=True):
                 and revoked["same_secret_version"] is True and revoked["tls_verified"] is True,
                 "token_rejection_not_proven")
     require(evidence["instance_plan_exit_codes"] == expected_plans, "instance_independence_unproven")
-    require(evidence["secret_scan"] == {"full_logs_scanned": True, "state_scanned": True,
-            "artifacts_scanned": True, "canary_hits": 0, "ca_pem_hits": 0}, "secret_safety_unproven")
+    verify_ec04(fixtures, evidence, start, end, final=final)
     return {"verdict": "pass" if final else "pre_teardown_checks_passed", "scope": "operator-collected qualification evidence",
             "network_cases": len(probes), "executor_cases": len(negatives), "cleanup_cases": len(lifecycle),
             "metadata_ipv6": "disabled_by_provider" if ipv6_metadata.enabled(fixtures) else "packet_denial"}
@@ -305,7 +392,8 @@ def verify(fixtures, evidence, *, now=None, final=True):
 
 def verify_host_histories(fixtures, evidence, hosts, start, end):
     histories = evidence.get("host_histories")
-    require(isinstance(histories, list) and len(histories) == (6 if ipv6_metadata.enabled(fixtures) else 5),
+    constrained = sum(row["outcome"] == "constrained" for row in evidence["executor_negatives"])
+    require(isinstance(histories, list) and len(histories) == constrained + (6 if ipv6_metadata.enabled(fixtures) else 5),
             "host_histories_missing")
     indexed = {}
     for history in histories:
@@ -442,6 +530,136 @@ def verify_host_histories(fixtures, evidence, hosts, start, end):
             "failed_bootstrap_host_unproven")
 
 
+def verify_executor_host_histories(fixtures, evidence, hosts, negatives):
+    histories = {history["scope"]["instance"]["instance_id"]: history
+                 for history in evidence["host_histories"]}
+    reserved = {row["instance_id"] for row in evidence["cold_starts"] + [evidence["daemon_restart"],
+                                                                           evidence["bootstrap_failure"]]}
+    reserved.add(evidence["gitlab"]["a"]["instance_id"])
+    seen = set()
+    for name, row in negatives.items():
+        if row["outcome"] == "refused_before_script":
+            continue
+        instance_id = row.get("instance_id")
+        require(instance_id in histories and instance_id not in reserved | seen
+                and instance_id in {host["instance_id"] for host in hosts}
+                and type(row.get("pipeline_id")) is int and row["pipeline_id"] > 0,
+                "executor_host_scope_wrong")
+        seen.add(instance_id)
+        records = histories[instance_id]["records"]
+        events = [record for record in records if record["kind"] == "container_event"
+                  and record["data"].get("action") == "start"]
+        observations = [record for record in records if record["kind"] == "container_observation"]
+        require(len(events) == len(observations) == 1
+                and all(record["data"].get("job_id") == row["gitlab_job_id"]
+                        for record in records if record["kind"] in {"container_event", "container_observation"})
+                and all(record["data"].get("project_id") == fixtures["project_a"]
+                        and record["data"].get("pipeline_id") == row["pipeline_id"]
+                        and record["data"].get("source_revision") == fixtures["source_revision"]
+                        for record in events + observations)
+                and events[0]["data"].get("container_id") == observations[0]["data"].get("container_id")
+                and events[0]["observed_at_unix_ns"] <= observations[0]["observed_at_unix_ns"],
+                "executor_host_job_unverified")
+        host = observations[0]["data"]
+        kernel = host.get("kernel", {})
+        namespaces = kernel.get("namespaces", {})
+        require(host.get("source") == "trusted_host_docker_and_kernel"
+                and host.get("kind") == "build"
+                and re.fullmatch(r"sha256:[0-9a-f]{64}", host.get("image_id", ""))
+                and row["uid"] == 10001 and host.get("configured_user") == "10001:10001"
+                and host.get("privileged") is False and host.get("cap_add") == []
+                and "ALL" in host.get("cap_drop", [])
+                and "no-new-privileges:true" in host.get("security_options", [])
+                and host.get("network_mode") not in {None, "host"}
+                and host.get("pid_mode") not in {"host", None}
+                and host.get("ipc_mode") not in {"host", None}
+                and host.get("devices") == [] and host.get("device_requests_present") is False
+                and isinstance(host.get("mounts"), list)
+                and all(mount.get("Type") == "volume" and mount.get("Destination") in {"/builds", "/cache"}
+                        for mount in host["mounts"])
+                and kernel.get("uids") == [row["uid"]] * 4
+                and kernel.get("effective_capabilities_hex") == "0" * 16
+                and kernel.get("no_new_privileges") is True
+                and all(namespaces.get(kind, {}).get("same_as_host") is False
+                        for kind in ("net", "pid", "ipc", "mnt"))
+                and host.get("host_enforcement", {}).get("status") == "verified",
+                "executor_host_confinement_unverified")
+
+
+def verify_ec04(fixtures, evidence, start, end, *, final):
+    stages = ("absent", "present", "after_teardown") if final else ("absent", "present")
+    plans = evidence.get("instance_plan_receipts")
+    require(isinstance(plans, list) and [row.get("stage") for row in plans] == list(stages),
+            "instance_plan_receipts_missing")
+    previous = start
+    for row in plans:
+        began, finished = timestamp(row["started_at"]), timestamp(row["completed_at"])
+        require(row.get("run_id") == fixtures["run_id"] and row.get("account_id") == fixtures["account_id"]
+                and row.get("source_revision") == fixtures["source_revision"]
+                and row.get("working_directory") == "modules/source-control/gitlab/infra"
+                and row.get("exit_code") == 0
+                and all(isinstance(row.get(key), str) and re.fullmatch(r"[0-9a-f]{64}", row[key])
+                        for key in ("backend_sha256", "variables_sha256", "output_sha256"))
+                and previous <= began <= finished <= end, "instance_plan_receipt_invalid")
+        previous = finished
+    require(len({row["backend_sha256"] for row in plans}) == 1
+            and len({row["variables_sha256"] for row in plans}) == 1,
+            "instance_plan_inputs_changed")
+    if final:
+        teardown = evidence.get("fixture_teardown")
+        require(isinstance(teardown, dict)
+                and teardown.get("run_id") == fixtures["run_id"]
+                and teardown.get("account_id") == fixtures["account_id"]
+                and teardown.get("source_revision") == fixtures["source_revision"]
+                and teardown.get("owner_parent_group_id") == 106
+                and 106 not in (fixtures["group_a"], fixtures["group_b"])
+                and isinstance(teardown.get("backend_key"), str)
+                and re.fullmatch(r"dev/[a-z0-9/-]+/terraform\.tfstate", teardown["backend_key"])
+                and fixtures["run_id"] in teardown["backend_key"].split("/")
+                and ".." not in teardown["backend_key"].split("/")
+                and isinstance(teardown.get("backend_sha256"), str)
+                and re.fullmatch(r"[0-9a-f]{64}", teardown["backend_sha256"])
+                and teardown["backend_sha256"] != plans[0]["backend_sha256"]
+                and isinstance(teardown.get("runner_backend_sha256"), str)
+                and re.fullmatch(r"[0-9a-f]{64}", teardown["runner_backend_sha256"])
+                and teardown["backend_sha256"] != teardown["runner_backend_sha256"]
+                and isinstance(teardown.get("owned_resource_ids_before"), list)
+                and teardown["owned_resource_ids_before"]
+                and len(set(teardown["owned_resource_ids_before"])) == len(teardown["owned_resource_ids_before"])
+                and teardown.get("owned_resource_ids_after") == []
+                and teardown.get("post_destroy_plan_exit_code") == 0
+                and isinstance(teardown.get("provider_request_ids"), list)
+                and teardown["provider_request_ids"]
+                and all(re.fullmatch(r"[A-Za-z0-9-]{1,128}", value)
+                        for value in teardown["provider_request_ids"])
+                and timestamp(plans[1]["completed_at"]) <= timestamp(teardown["completed_at"])
+                <= timestamp(plans[2]["started_at"]),
+                "fixture_teardown_unproven")
+    scan = evidence.get("secret_scan")
+    require(isinstance(scan, dict) and scan.get("run_id") == fixtures["run_id"]
+            and scan.get("source_revision") == fixtures["source_revision"]
+            and all(scan.get(key) is True for key in ("full_logs_scanned", "state_scanned", "artifacts_scanned"))
+            and scan.get("canary_hits") == scan.get("ca_pem_hits") == 0
+            and type(scan.get("state_count")) is int and scan["state_count"] > 0
+            and type(scan.get("artifact_count")) is int and scan["artifact_count"] > 0,
+            "secret_safety_unproven")
+    runs = scan.get("workflow_runs")
+    require(isinstance(runs, list) and {row.get("workflow") for row in runs} ==
+            {"gitlab-infra-apply.yml", "gitlab-runners-apply.yml"}
+            and all(type(row.get("run_id")) is int and row["run_id"] > 0
+                    and ec04_audit.workflow_run_matches(fixtures, row)
+                    and row.get("conclusion") in {"success", "failure", "cancelled"}
+                    and isinstance(row.get("job_ids"), list) and row["job_ids"]
+                    and all(type(job) is int and job > 0 for job in row["job_ids"]) for row in runs)
+            and len({row["run_id"] for row in runs}) == len(runs), "secret_scan_run_wrong")
+    job_ids = [job for row in runs for job in row["job_ids"]]
+    digests = scan.get("sha256s")
+    require(scan.get("log_job_ids") == job_ids and len(set(job_ids)) == len(job_ids)
+            and isinstance(digests, list) and len(digests) == len(job_ids) + scan["state_count"] + scan["artifact_count"]
+            and all(isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) for value in digests),
+            "secret_scan_coverage_missing")
+
+
 def private_json(path):
     info = path.lstat()
     require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid()
@@ -481,6 +699,16 @@ def live_executor_jobs(fixtures, evidence, gitlab):
                 "live_executor_job_outside_run")
         pipeline_id = job.get("pipeline", {}).get("id")
         require(type(pipeline_id) is int and pipeline_id > 0, "live_executor_pipeline_missing")
+        if row["outcome"] == "constrained":
+            require(row.get("pipeline_id") == pipeline_id, "live_executor_host_pipeline_wrong")
+            artifact = gitlab(f"projects/{project}/jobs/{row['gitlab_job_id']}/artifacts/executor-result.json")
+            require(isinstance(artifact, dict) and artifact == row.get("probe"),
+                    "live_executor_probe_artifact_wrong")
+            if row["name"] == "debug_trace":
+                trace = gitlab(f"projects/{project}/jobs/{row['gitlab_job_id']}/trace")
+                require(isinstance(trace, str) and len(trace) <= 131072
+                        and "Executor attempt recorded; independent host and provider verification required" in trace
+                        and not re.search(r"(?m)^\+{1,2} ", trace), "live_debug_trace_not_disabled")
         if pipeline_id not in pipelines:
             pipeline = gitlab(f"projects/{project}/pipelines/{pipeline_id}")
             require(isinstance(pipeline, dict) and pipeline.get("source") == "api"
@@ -588,14 +816,107 @@ def live_lifecycle_jobs(fixtures, evidence, aws, gitlab):
             and instances[0]["State"]["Name"] == "terminated", "failed_bootstrap_provider_instance_wrong")
 
 
+def live_ec01_readback(fixtures, evidence, *, aws, gitlab):
+    """Compare pre-teardown registration receipts with independent provider inventory."""
+    registrations = evidence["ec01"]["registrations"]
+    secrets = aws.client("secretsmanager").get_paginator("list_secrets").paginate(
+        Filters=[{"Key": "name", "Values": ["adp/dev/gitlab-runner/"]}])
+    # The independent fixture stack must coexist with production registrations.
+    # Still inspect the complete provider inventory and reject an unexpected
+    # token in either owned fixture group; unrelated groups are outside teardown.
+    owned_names = {f"adp/dev/gitlab-runner/{fixtures[key]}" for key in ("group_a", "group_b")}
+    names = [secret["Name"] for page in secrets for secret in page["SecretList"]
+             if secret["Name"] in owned_names]
+    require(len(names) == len(registrations)
+            and set(names) == {row["token_secret_name"] for row in registrations}, "live_token_inventory_wrong")
+    for row in registrations:
+        runner = gitlab(f'runners/{row["runner_id"]}')
+        require(runner and runner.get("id") == row["runner_id"] and runner.get("runner_type") == "group_type"
+                and runner.get("locked") is True and runner.get("run_untagged") is False
+                and [group.get("id") for group in runner.get("groups", [])] == [row["group_id"]],
+                "live_runner_scope_wrong")
+    instance_runners = []
+    for page in range(1, 21):
+        batch = gitlab(f"runners/all?type=instance_type&per_page=100&page={page}")
+        require(isinstance(batch, list) and len(batch) <= 100, "live_instance_runner_inventory_invalid")
+        instance_runners.extend(batch)
+        if len(batch) < 100:
+            break
+    else:
+        raise IncompleteEvidence("live_instance_runner_inventory_incomplete")
+    require(all(isinstance(runner, dict) and type(runner.get("id")) is int for runner in instance_runners),
+            "live_instance_runner_inventory_invalid")
+    require({runner["id"] for runner in instance_runners} == set(evidence["ec01"]["instance_runner_ids"]),
+            "live_instance_runner_scope_wrong")
+
+
+def live_ec02_readback(fixtures, evidence, gitlab):
+    """Read actual product trace, pending control and cleanup jobs from GitLab."""
+    start, end = timestamp(evidence["started_at"]), timestamp(evidence["completed_at"])
+    for label, status in (("a", "success"), ("b", "canceled")):
+        row = evidence["gitlab"][label]
+        project, pipeline_id = row["project_id"], row["pipeline_id"]
+        job = gitlab(f"projects/{project}/jobs/{row['job_id']}")
+        require(isinstance(job, dict) and job.get("id") == row["job_id"]
+                and job.get("status") == status and job.get("commit", {}).get("id") == fixtures["source_revision"]
+                and job.get("pipeline", {}).get("id") == pipeline_id
+                and job.get("tag_list") == [f'adp-group-{fixtures["group_a"]}']
+                and (job.get("runner") or {}).get("id") == (fixtures["runner_a"] if label == "a" else None),
+                "live_product_or_pending_job_wrong")
+        pipeline = gitlab(f"projects/{project}/pipelines/{pipeline_id}")
+        require(isinstance(pipeline, dict) and pipeline.get("source") == "api"
+                and pipeline.get("sha") == fixtures["source_revision"]
+                and pipeline.get("ref") == "qualification-" + fixtures["run_id"]
+                and pipeline.get("status") == status, "live_product_pipeline_wrong")
+        variables = gitlab(f"projects/{project}/pipelines/{pipeline_id}/variables")
+        require(isinstance(variables, list) and
+                [item.get("value") for item in variables if item.get("key") == "ADP_QUALIFICATION_RUN_ID"]
+                == [fixtures["run_id"]], "live_product_pipeline_binding_wrong")
+        require(start <= timestamp(job["created_at"]) <= timestamp(job["finished_at"]) <= end,
+                "live_product_job_outside_run")
+        if label == "a":
+            trace = gitlab(f"projects/{project}/jobs/{row['job_id']}/trace")
+            require(isinstance(trace, str) and row["runner_trace_line"] in trace.splitlines(),
+                    "live_product_runner_trace_missing")
+    for row in evidence["cleanup"]:
+        job = gitlab(f"projects/{fixtures['project_a']}/jobs/{row['job_id']}")
+        require(isinstance(job, dict) and job.get("id") == row["job_id"]
+                and job.get("status") == row["job_status"]
+                and job.get("commit", {}).get("id") == fixtures["source_revision"]
+                and job.get("pipeline", {}).get("id") == row["pipeline_id"]
+                and (job.get("runner") or {}).get("id") == fixtures["runner_a"]
+                and timestamp(job["finished_at"]) == timestamp(row["job_finished_at"]),
+                "live_cleanup_job_wrong")
+
+
+def project_scope(fixtures, label, project, gitlab, reason):
+    namespace = project.get("namespace", {}) if isinstance(project, dict) else {}
+    namespace_id = fixtures.get(f"project_namespace_{label}")
+    root_id = fixtures[f"group_{label}"]
+    other_root = fixtures["group_b" if label == "a" else "group_a"]
+    require(type(namespace_id) is int and namespace_id > 0
+            and isinstance(project, dict) and project.get("id") == fixtures[f"project_{label}"]
+            and namespace.get("id") == namespace_id and namespace.get("kind") == "group", reason)
+    visited = set()
+    while namespace_id != root_id:
+        require(type(namespace_id) is int and namespace_id > 0 and namespace_id != other_root
+                and namespace_id not in visited and len(visited) < 32, reason)
+        visited.add(namespace_id)
+        group = gitlab(f"groups/{namespace_id}")
+        require(isinstance(group, dict) and group.get("id") == namespace_id
+                and type(group.get("parent_id")) is int and group["parent_id"] > 0, reason)
+        namespace_id = group["parent_id"]
+
+
 def live_readback(fixtures, evidence, *, aws, gitlab, manager, final=True):
     """Cross-check retained records against fresh independent provider clients."""
     require(aws.client("sts").get_caller_identity()["Account"] == fixtures["account_id"], "live_wrong_account")
+    if not final:
+        live_ec01_readback(fixtures, evidence, aws=aws, gitlab=gitlab)
     for label in ("a", "b"):
         row = evidence["gitlab"][label]
         project = gitlab(f"projects/{row['project_id']}")
-        require(project["namespace"]["id"] == fixtures[f"group_{label}"]
-                and project["namespace"]["kind"] == "group", "live_wrong_group")
+        project_scope(fixtures, label, project, gitlab, "live_wrong_group")
         job = gitlab(f"projects/{row['project_id']}/jobs/{row['job_id']}")
         require(job["commit"]["id"] == fixtures["source_revision"], "live_job_source_wrong")
         expected = "success" if label == "a" else "canceled"
@@ -668,6 +989,7 @@ def live_readback(fixtures, evidence, *, aws, gitlab, manager, final=True):
         require(deployment and deployment["spec"]["replicas"] == 1 and deployment["status"].get("readyReplicas") == 1
                 and deployment["status"].get("observedGeneration", 0) >= deployment["metadata"]["generation"], "live_manager_not_ready")
     live_lifecycle_jobs(fixtures, evidence, aws, gitlab)
+    live_ec02_readback(fixtures, evidence, gitlab)
 
 
 def live_clients(args, fixtures):
@@ -703,9 +1025,9 @@ def live_clients(args, fixtures):
                 trace = response.read(131073)
                 require(len(trace) <= 131072, "live_executor_trace_too_large")
                 return trace.decode("utf-8", errors="replace")
-            if path.endswith("/artifacts/network-result.json"):
+            if path.endswith(("/artifacts/network-result.json", "/artifacts/executor-result.json")):
                 artifact = response.read(32769)
-                require(len(artifact) <= 32768, "live_network_artifact_too_large")
+                require(len(artifact) <= 32768, "live_probe_artifact_too_large")
                 return json.loads(artifact)
             return json.loads(response.read())
         finally:
@@ -716,7 +1038,9 @@ def live_clients(args, fixtures):
         require(cluster["arn"].split(":")[4] == fixtures["account_id"], "live_cluster_account_wrong")
         require(cluster["resourcesVpcConfig"]["vpcId"] == fixtures["vpc_id"], "live_jobs_outside_eks_vpc")
         command = ["kubectl", "--kubeconfig", str(args.kubeconfig)]
-        env = {**os.environ, "AWS_PROFILE": args.aws_profile, "AWS_REGION": args.region}
+        env = {**os.environ, "AWS_REGION": args.region}
+        if args.aws_profile:
+            env["AWS_PROFILE"] = args.aws_profile
         config = json.loads(subprocess.run(command + ["config", "view", "--minify", "-o", "json"],
                             check=True, capture_output=True, timeout=20, env=env).stdout)
         require(config["clusters"][0]["cluster"]["server"] == cluster["endpoint"], "live_kubernetes_context_wrong")
@@ -727,12 +1051,23 @@ def live_clients(args, fixtures):
     return session, gitlab, manager
 
 
+def verify_release_binding(evidence, *, private_lock=None, approved_sha256=None):
+    require(bool(private_lock) and bool(approved_sha256), "release_lock_binding_missing")
+    private_json(private_lock)
+    lock = Path(private_lock)
+    require(re.fullmatch(r"[0-9a-f]{64}", approved_sha256) is not None,
+            "release_lock_binding_invalid")
+    digest = hashlib.sha256(lock.read_bytes()).hexdigest()
+    require(digest == evidence.get("release_lock_sha256") and digest == approved_sha256,
+            "release_lock_mismatch")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--fixtures", type=Path, required=True)
     parser.add_argument("--evidence", type=Path, required=True)
     parser.add_argument("--host-history", type=Path, action="append", required=True)
-    parser.add_argument("--aws-profile", required=True)
+    parser.add_argument("--aws-profile")
     parser.add_argument("--region", required=True)
     parser.add_argument("--expected-role", required=True)
     parser.add_argument("--gitlab-url", required=True)
@@ -741,6 +1076,8 @@ def main():
     parser.add_argument("--cluster", required=True)
     parser.add_argument("--kubeconfig", type=Path, required=True)
     parser.add_argument("--manager-deployment", required=True)
+    parser.add_argument("--release-lock-file", type=Path, required=True)
+    parser.add_argument("--release-lock-sha256", required=True)
     parser.add_argument("--stage", choices=("pre-teardown", "final"), required=True)
     args = parser.parse_args()
     try:
@@ -750,12 +1087,21 @@ def main():
         require(all(history.get("scope", {}).get("observer_sha256") == host_journal.source_hash()
                     for history in histories), "host_observer_source_wrong")
         evidence["host_histories"] = histories
-        lock = ROOT.parents[1] / "runners/versions.lock.json"
-        require(evidence["release_lock_sha256"] == hashlib.sha256(lock.read_bytes()).hexdigest(), "release_lock_mismatch")
+        verify_release_binding(evidence, private_lock=args.release_lock_file,
+                               approved_sha256=args.release_lock_sha256)
         result = verify(fixtures, evidence, final=args.stage == "final")
         aws, gitlab, manager = live_clients(args, fixtures)
         live_readback(fixtures, evidence, aws=aws, gitlab=gitlab, manager=manager, final=args.stage == "final")
         result["fresh_independent_api_readbacks"] = "passed"
+        if args.stage == "final":
+            spec = importlib.util.spec_from_file_location("qualification_delivery", ROOT.parents[1] / "scripts/qualification_delivery.py")
+            # The IDs are published only after every evidence oracle and fresh
+            # provider readback above has passed; partial suites never reach here.
+            import sys
+            sys.path.insert(0, str(ROOT.parents[1] / "scripts"))
+            delivery = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(delivery)
+            result["checks"] = dict.fromkeys(sorted(delivery.LIVE_CHECKS), "passed")
     except IncompleteEvidence as error:
         print(json.dumps({"verdict": "incomplete", "reason": str(error)}))
         return 1

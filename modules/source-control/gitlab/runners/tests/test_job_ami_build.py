@@ -3,6 +3,9 @@ import copy
 import hashlib
 import importlib.util
 import json
+import shutil
+import subprocess
+import uuid
 from pathlib import Path
 import tempfile
 import unittest
@@ -18,10 +21,11 @@ class AmiBuildTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
-        for path in ("bootstrap", "templates"):
+        for path in ("bootstrap", "templates", "image"):
             (self.root / path).mkdir()
         (self.root / "bootstrap/verify_images.py").write_text("synthetic image verifier")
         (self.root / "templates/job-user-data.sh.tftpl").write_text("synthetic host guard")
+        (self.root / "image/buildkit.py").write_text("synthetic rootless builder")
         self.verifier_hash = hashlib.sha256((self.root / "bootstrap/verify_images.py").read_bytes()).hexdigest()
         (self.root / "versions.lock.json").write_text(json.dumps({"image_verifier_sha256": self.verifier_hash}))
         self.config = {"account_id": "123456789012", "region": "us-east-1", "vpc_id": "vpc-00000000",
@@ -145,13 +149,13 @@ class AmiBuildTests(unittest.TestCase):
     def test_candidate_requires_provider_tags_encryption_owner_and_runtime(self):
         values = builder.source_inputs(self.config, self.images, self.root)
         tags = {"Module": "gitlab-runner-image-builder", "OperationId": self.config["operation_id"], "SourceRevision": "a" * 40}
-        for name in ("bootstrap", "images", "image-verifier"):
+        for name in ("bootstrap", "buildkit", "images", "image-verifier"):
             tags["adp:gitlab-runner:" + name + "-sha256"] = values[name.replace("-", "_") + "_sha256"]
         image = {"ImageId": "ami-00000001", "OwnerId": "123456789012", "State": "available", "Public": False,
                  "Architecture": "x86_64", "Tags": [{"Key": key, "Value": value} for key, value in tags.items()],
                  "BlockDeviceMappings": [{"Ebs": {"Encrypted": True}}]}
         manifest = {"builds": [{"artifact_id": "us-east-1:ami-00000001"}]}
-        runtime = {"image_check_after_docker_restart": True, "docker_engine_version": "25.0.0"}
+        runtime = {"buildkit_installed_verified": True, "image_check_after_docker_restart": True, "docker_engine_version": "25.0.0"}
         candidate = builder.verify_candidate(self.config, values, manifest, runtime, lambda *args: {"Images": [image]})
         self.assertEqual(candidate["image_id"], "ami-00000001")
         for change in ({"OwnerId": "000000000000"}, {"Public": True}, {"Tags": []},
@@ -161,6 +165,57 @@ class AmiBuildTests(unittest.TestCase):
         with self.assertRaises(builder.AmiBuildError):
             builder.verify_candidate(self.config, values, manifest, {**runtime, "image_check_after_docker_restart": False}, lambda *args: {"Images": [image]})
 
+
+
+class BuilderCleanupContainerTests(unittest.TestCase):
+    """Exercise real deletion in a disposable filesystem; service commands are fixtures."""
+
+    @classmethod
+    def setUpClass(cls):
+        if not shutil.which("docker") or subprocess.run(
+                ["docker", "info"], capture_output=True, timeout=20).returncode:
+            raise unittest.SkipTest("An isolated Docker daemon is required for cleanup filesystem tests")
+        cls.image = json.loads((SCRIPT.parents[1] / "versions.lock.json").read_text())["bootstrap_python_image"]
+        if subprocess.run(["docker", "image", "inspect", cls.image], capture_output=True, timeout=20).returncode:
+            subprocess.run(["docker", "pull", cls.image], capture_output=True, check=True, timeout=120)
+
+    def run_cleanup(self, mode):
+        name = "adp-cleanup-test-" + uuid.uuid4().hex
+        script = SCRIPT.parents[1] / "image/scrub-builder.sh"
+        fixture = Path(__file__).parent / "fixtures/cleanup_container.py"
+        try:
+            result = subprocess.run([
+                "docker", "run", "--rm", "-i", "--name", name, "--network", "none",
+                "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true",
+                "--entrypoint", "python3", self.image, "-", mode,
+            ], input="SCRUB_SOURCE = " + repr(script.read_text()) + "\n" + fixture.read_text(),
+                capture_output=True, text=True, check=True, timeout=60)
+            return json.loads(result.stdout)
+        finally:
+            # This unique name belongs only to this test's ephemeral container.
+            subprocess.run(["docker", "rm", "-f", name], capture_output=True, timeout=20)
+
+    def test_stopped_writer_cleanup_removes_identity_and_records_completion(self):
+        row = self.run_cleanup("inactive")
+        self.assertEqual(row["returncode"], 0)
+        self.assertEqual(row["remaining"], ["/etc/machine-id"])
+        self.assertTrue(row["fresh_machine_id_mountpoint"])
+        self.assertTrue(row["marker"])
+        self.assertEqual(row["calls"], [
+            ["is-active", "--quiet", "amazon-ssm-agent.service"],
+            ["--no-reload", "mask", "amazon-ssm-agent.service"],
+            ["cloud-init", "clean", "--logs", "--seed"],
+        ])
+
+    def test_active_writer_missing_ownership_or_failed_mask_never_deletes_identity(self):
+        for mode in ("active", "no_marker", "mask_fails"):
+            with self.subTest(mode=mode):
+                row = self.run_cleanup(mode)
+                self.assertNotEqual(row["returncode"], 0)
+                self.assertEqual(len(row["remaining"]), 11)
+                self.assertFalse(row["marker"])
+                self.assertFalse(row["fresh_machine_id_mountpoint"])
+                self.assertFalse(any(call[0] == "cloud-init" for call in row["calls"]))
 
 if __name__ == "__main__":
     unittest.main()

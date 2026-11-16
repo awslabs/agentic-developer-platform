@@ -58,6 +58,24 @@ async def test_jira_fixed_scope_bytes_and_incomplete_page_denial():
 
 
 @pytest.mark.asyncio
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", [None, "", "  "])
+async def test_jira_enumeration_refuses_unnamed_board(name):
+    credential = UserCredential(id="credential", org_id="tenant", provider="jira", service="jira", credential_type="basic_auth", secret_arn="fixture")
+    secrets = Mock(
+        get_secret=Mock(return_value=json.dumps({"url": "https://fixture.atlassian.net", "email": "fixture@example.test", "token": "fixture-only"}))
+    )
+    board = {"id": 91}
+    if name is not None:
+        board["name"] = name
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, json={"values": [board], "isLast": True, "startAt": 0}))
+    ) as client:
+        with pytest.raises(HTTPException) as refused:
+            await jira_boards(credential, secrets, client=client)
+    assert refused.value.status_code == 409 and refused.value.detail == {"code": "source_read_unavailable"}
+
+
 async def test_jira_enumeration_and_verification_use_native_board(monkeypatch):
     credential = UserCredential(id="credential", org_id="tenant", provider="jira", service="jira", credential_type="basic_auth", secret_arn="fixture")
     secrets = Mock(
@@ -129,3 +147,334 @@ async def test_broker_read_budget_and_current_authority(test_client, db_session,
         assert base64.b64decode(response.json()["payload"]) == native
     exhausted = await test_client.get(path)
     assert exhausted.status_code == 409 and provider.await_count == 5
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method,tool", [("service_account", "getJiraBoardConfig"), ("forge_app", "jira:board")])
+async def test_shared_jira_board_uses_pinned_system_adapter(monkeypatch, method, tool):
+    credential = SimpleNamespace(id="credential", org_id="tenant")
+    binding = SimpleNamespace(
+        provider="atlassian-mcp",
+        kind="tracker",
+        credential_id=credential.id,
+        tenant_id="tenant",
+        native_id="100:91",
+        namespace="site-id",
+        desired={
+            "jira_project_id": "100",
+            "jira_project_key": "APP",
+            "board_id": 91,
+            "board_type": "scrum",
+            "share_with_product": True,
+            "product_id": "product",
+        },
+    )
+    system = SimpleNamespace(
+        revision="revision-one",
+        site_id="site-id",
+        connection_method=method,
+        schemas={tool: {}},
+    )
+    current = AsyncMock(side_effect=[(credential, system), (credential, system)])
+    adapter = AsyncMock(
+        return_value={
+            "upstream_tool": tool,
+            "data": {"id": 91, "type": "scrum", "name": "Pinned board", "location": {"projectId": 100, "projectKey": "APP"}},
+        }
+    )
+    monkeypatch.setattr("src.internal.connector_source_broker.current_system", current)
+    monkeypatch.setattr("src.internal.connector_source_broker.adapter_read", adapter)
+    db = SimpleNamespace(expire_all=Mock())
+    page = await provider_page(binding, credential, None, "board", 1, 100, db=db, product_id="product")
+    assert json.loads(base64.b64decode(page["payload"])) == {
+        "id": 91,
+        "name": "Pinned board",
+        "type": "scrum",
+        "location": {"projectId": 100, "projectKey": "APP"},
+    }
+    assert page["complete"] is True
+    assert current.await_count == 2 and db.expire_all.call_count == 1
+    current.assert_any_await(db, "credential", "tenant", "product", lock=True)
+    adapter.assert_awaited_once_with(system, "board", {"boardId": 91}, timeout=20)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method,tool", [("service_account", "getJiraBoardConfig"), ("forge_app", "jira:board")])
+@pytest.mark.parametrize(
+    "failure",
+    [
+        "missing_product",
+        "wrong_tenant",
+        "foreign_board",
+        "foreign_project",
+        "unshared",
+        "wrong_product",
+        "wrong_kind",
+        "issue",
+        "wrong_page",
+        "wrong_site",
+        "unsupported_method",
+        "missing_capability",
+        "wrong_result",
+        "wrong_tool",
+        "missing_tool",
+        "foreign_location",
+        "foreign_key",
+        "missing_location",
+        "boolean_project",
+        "missing_name",
+        "blank_name",
+        "changed_revision",
+        "changed_site",
+        "changed_method",
+        "changed_capability",
+        "adapter_denied",
+    ],
+)
+async def test_shared_jira_board_refuses_unbound_or_changed_work(monkeypatch, failure, method, tool):
+    credential = SimpleNamespace(id="credential", org_id="tenant")
+    binding = SimpleNamespace(
+        provider="atlassian-mcp",
+        kind="tracker",
+        credential_id=credential.id,
+        tenant_id="tenant",
+        native_id="100:91",
+        namespace="site-id",
+        desired={
+            "jira_project_id": "100",
+            "jira_project_key": "APP",
+            "board_id": 91,
+            "board_type": "scrum",
+            "share_with_product": True,
+            "product_id": "product",
+        },
+    )
+    system = SimpleNamespace(
+        revision="revision-one",
+        site_id="site-id",
+        connection_method=method,
+        schemas={tool: {}},
+    )
+    after = SimpleNamespace(**vars(system))
+    db = SimpleNamespace(expire_all=Mock())
+    adapter = AsyncMock(
+        return_value={
+            "upstream_tool": tool,
+            "data": {"id": 91, "type": "scrum", "name": "Pinned board", "location": {"projectId": 100, "projectKey": "APP"}},
+        }
+    )
+    current = AsyncMock(side_effect=[(credential, system), (credential, after)])
+    monkeypatch.setattr("src.internal.connector_source_broker.current_system", current)
+    monkeypatch.setattr("src.internal.connector_source_broker.adapter_read", adapter)
+    product_id = "product"
+    kind = "board"
+    page = 1
+    if failure == "missing_product":
+        product_id = None
+    elif failure == "wrong_tenant":
+        credential.org_id = "foreign"
+    elif failure == "foreign_board":
+        binding.desired["board_id"] = 92
+    elif failure == "foreign_project":
+        binding.desired["jira_project_id"] = "200"
+    elif failure == "unshared":
+        binding.desired["share_with_product"] = False
+    elif failure == "wrong_product":
+        binding.desired["product_id"] = "foreign"
+    elif failure == "wrong_kind":
+        binding.kind = "repository"
+    elif failure == "issue":
+        kind = "issue"
+    elif failure == "wrong_page":
+        page = 2
+    elif failure == "wrong_site":
+        system.site_id = "foreign"
+    elif failure == "unsupported_method":
+        system.connection_method = "forge"
+    elif failure == "missing_capability":
+        system.schemas = {}
+    elif failure == "wrong_result":
+        adapter.return_value = {"upstream_tool": tool, "data": {"id": 92, "type": "scrum"}}
+    elif failure == "wrong_tool":
+        adapter.return_value["upstream_tool"] = "getJiraBoardIssueData"
+    elif failure == "missing_tool":
+        del adapter.return_value["upstream_tool"]
+    elif failure == "foreign_location":
+        adapter.return_value["data"]["location"]["projectId"] = 200
+    elif failure == "foreign_key":
+        adapter.return_value["data"]["location"]["projectKey"] = "OTHER"
+    elif failure == "missing_location":
+        del adapter.return_value["data"]["location"]
+    elif failure == "boolean_project":
+        adapter.return_value["data"]["location"]["projectId"] = True
+    elif failure == "missing_name":
+        del adapter.return_value["data"]["name"]
+    elif failure == "blank_name":
+        adapter.return_value["data"]["name"] = "  "
+    elif failure == "changed_revision":
+        after.revision = "revision-two"
+    elif failure == "changed_site":
+        after.site_id = "foreign"
+    elif failure == "changed_method":
+        after.connection_method = "forge_app" if method == "service_account" else "service_account"
+    elif failure == "changed_capability":
+        after.schemas = {}
+    else:
+        adapter.side_effect = HTTPException(403, detail={"error": "adapter_denied"})
+    with pytest.raises(HTTPException) as refused:
+        await provider_page(binding, credential, None, kind, page, 100, db=db, product_id=product_id)
+    assert refused.value.status_code == 409 and refused.value.detail == {"code": "source_read_unavailable"}
+    preflight = {"missing_product", "wrong_tenant", "foreign_board", "foreign_project", "unshared", "wrong_product", "wrong_kind", "wrong_page"}
+    if failure in preflight:
+        adapter.assert_not_awaited()
+        current.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method,tool", [("service_account", "getJiraBoardIssueData"), ("forge_app", "jira:issues")])
+async def test_shared_jira_issue_pages_retain_scope_and_opaque_continuation(monkeypatch, method, tool):
+    credential = SimpleNamespace(id="credential", org_id="tenant")
+    binding = SimpleNamespace(
+        provider="atlassian-mcp",
+        kind="tracker",
+        credential_id="credential",
+        tenant_id="tenant",
+        native_id="100:91",
+        namespace="site-id",
+        desired={
+            "jira_project_id": "100",
+            "jira_project_key": "APP",
+            "board_id": 91,
+            "board_type": "scrum",
+            "share_with_product": True,
+            "product_id": "product",
+        },
+    )
+    system = SimpleNamespace(revision="rev", site_id="site-id", connection_method=method, schemas={tool: {}})
+    current = AsyncMock(return_value=(credential, system))
+    adapter = AsyncMock(
+        side_effect=[
+            {
+                "upstream_tool": tool,
+                "data": {
+                    "issues": [{"id": "7", "fields": {"project": {"id": "100"}}}],
+                    "nextPageToken": "opaque-token",
+                    "isLast": False,
+                },
+            },
+            {"upstream_tool": tool, "data": {"issues": [{"id": "8", "fields": {"project": {"id": "100"}}}], "isLast": True}},
+        ]
+    )
+    monkeypatch.setattr("src.internal.connector_source_broker.current_system", current)
+    monkeypatch.setattr("src.internal.connector_source_broker.adapter_read", adapter)
+    db = SimpleNamespace(expire_all=Mock())
+    first = await provider_page(binding, credential, None, "issue", 1, 100, db=db, product_id="product")
+    second = await provider_page(binding, credential, None, "issue", 2, 100, db=db, product_id="product", page_token=first["next_token"])
+    assert not first["complete"] and second["complete"]
+    assert first["connection_revision"] == second["connection_revision"] == "rev"
+    assert "opaque-token" not in base64.b64decode(first["payload"]).decode()
+    assert adapter.await_args_list[0].args[2]["boardId"] == 91
+    assert adapter.await_args_list[0].args[2]["jql"] == "project IN (100) ORDER BY Rank ASC"
+    assert adapter.await_args_list[1].args[2]["nextPageToken"] == "opaque-token"
+    assert current.await_count == 4
+
+    adapter.side_effect = None
+    adapter.return_value = {"upstream_tool": "searchJiraIssuesUsingJql", "data": {"issues": []}}
+    with pytest.raises(HTTPException) as refused:
+        await provider_page(binding, credential, None, "issue", 1, 100, db=db, product_id="product")
+    assert refused.value.detail == {"code": "source_read_unavailable"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method,tool", [("service_account", "getJiraBoardIssueData"), ("forge_app", "jira:issues")])
+@pytest.mark.parametrize(
+    "data,token",
+    [
+        ({"issues": [{"id": "7", "fields": {"project": {"id": "101"}}}]}, None),
+        ({"issues": [], "nextPageToken": "replayed"}, "replayed"),
+        ({"issues": [], "isLast": False}, None),
+        ({"issues": [], "nextPageToken": "x" * 2049}, None),
+        ({"issues": [{"id": "bad", "fields": {"project": {"id": "100"}}}]}, None),
+        ({"issues": [], "isLast": "false"}, None),
+        ({"issues": [], "nextPageToken": "opaque"}, None),
+        (None, None),
+    ],
+)
+async def test_shared_jira_issue_pages_refuse_foreign_or_replayed_data(monkeypatch, data, token, method, tool):
+    credential = SimpleNamespace(id="credential", org_id="tenant")
+    binding = SimpleNamespace(
+        provider="atlassian-mcp",
+        kind="tracker",
+        credential_id="credential",
+        tenant_id="tenant",
+        native_id="100:91",
+        namespace="site-id",
+        desired={
+            "jira_project_id": "100",
+            "jira_project_key": "APP",
+            "board_id": 91,
+            "board_type": "scrum",
+            "share_with_product": True,
+            "product_id": "product",
+        },
+    )
+    system = SimpleNamespace(revision="rev", site_id="site-id", connection_method=method, schemas={tool: {}})
+    adapter = AsyncMock(return_value={"upstream_tool": tool, "data": data} if data is not None else None)
+    monkeypatch.setattr("src.internal.connector_source_broker.current_system", AsyncMock(return_value=(credential, system)))
+    monkeypatch.setattr("src.internal.connector_source_broker.adapter_read", adapter)
+    with pytest.raises(HTTPException) as refused:
+        await provider_page(
+            binding, credential, None, "issue", 2 if token else 1, 100, db=SimpleNamespace(expire_all=Mock()), product_id="product", page_token=token
+        )
+    assert refused.value.status_code == 409 and refused.value.detail == {"code": "source_read_unavailable"}
+    adapter.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_shared_jira_issue_route_persists_private_cursor_and_denies_replay(test_client, db_session, two_sources, monkeypatch):
+    from sqlalchemy import select
+
+    from src.products.models import ProductOperation, ProductSourceBinding
+
+    await admit(test_client, two_sources)
+    children = (await db_session.scalars(select(ProductOperation).where(ProductOperation.operation == "collectConnectorSource"))).all()
+    binding = await db_session.scalar(select(ProductSourceBinding).where(ProductSourceBinding.credential_id == two_sources["credential"].id))
+    child = next(child for child in children if child.binding_id == binding.id)
+    child_id = child.id
+    binding.provider = "atlassian-mcp"
+    await db_session.commit()
+    context = {"tenant_id": two_sources["tenant"], "operation_id": child_id, "binding_id": binding.id}
+    monkeypatch.setattr("src.internal.connector_source_broker.read_context", AsyncMock(return_value=context))
+    payload = base64.b64encode(b'{"issues":[]}').decode()
+    provider = AsyncMock(
+        side_effect=[
+            {"payload": payload, "complete": False, "private": False, "next_token": "opaque-token", "connection_revision": "rev"},
+            {"payload": payload, "complete": True, "private": False, "next_token": None, "connection_revision": "rotated"},
+            {"payload": payload, "complete": False, "private": False, "next_token": "next-token", "connection_revision": "rev"},
+            {"payload": payload, "complete": False, "private": False, "next_token": "opaque-token", "connection_revision": "rev"},
+            {"payload": payload, "complete": True, "private": False, "next_token": None, "connection_revision": "rev"},
+        ]
+    )
+    monkeypatch.setattr("src.internal.connector_source_broker.provider_page", provider)
+    path = "/internal/v1/connector-contexts/fixture/page?kind=issue&limit=100&page="
+    first = await test_client.get(path + "1")
+    assert first.status_code == 200, first.text
+    assert "opaque-token" not in first.text and "rev" not in first.text
+    db_session.expire_all()
+    for repeated in ("1", "3"):
+        denied = await test_client.get(path + repeated)
+        assert denied.status_code == 409 and provider.await_count == 1
+    rotated = await test_client.get(path + "2")
+    assert rotated.status_code == 409 and provider.await_count == 2
+    second = await test_client.get(path + "2")
+    assert second.status_code == 200, second.text
+    assert provider.await_args_list[1].kwargs["page_token"] == "opaque-token"
+    assert provider.await_args_list[2].kwargs["page_token"] == "opaque-token"
+    assert (await test_client.get(path + "2")).status_code == 409
+    assert (await test_client.get(path + "3")).status_code == 409
+    completed = await test_client.get(path + "3")
+    assert completed.status_code == 200, completed.text
+    assert provider.await_args_list[4].kwargs["page_token"] == "next-token"
+    db_session.expire_all()
+    saved = await db_session.get(ProductOperation, (two_sources["tenant"], child_id))
+    assert saved.request["read_count"] == 3 and saved.request["jira_next_token"] is None

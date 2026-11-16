@@ -59,7 +59,7 @@ class CheckpointRefused(InvalidCheckpoint):
     """The host could not prove or complete a capture; the class names why."""
 
 
-CREW_VERSION = "0.8.0"
+CREW_VERSION = "0.11.2"
 HOME = Path("/mnt/crew")
 RUN_ROOT = Path("/run/adp")
 STATE_DIRECTORY = ".adp-host"      # root-only marker directory (restore_crew_host.py); excluded from archives
@@ -67,8 +67,23 @@ STATE_FILE = "checkpoint.json"
 IMDS = "http://169.254.169.254"
 IMDS_TOKEN_TTL = "300"
 REQUEST_TIMEOUT = 60
-MAX_ARCHIVE_BYTES = 512 * 1024 * 1024
-MAX_MANIFEST_BYTES = 1024 * 1024
+# Measured on the owner box 2026-11-13, after the vendored-release exclusion was live: the
+# Crew home alone contributes 465.9 MiB of owner state across 17,266 files, about 478 MiB
+# once tar headers and padding are counted -- 93% of the old 512 MiB bound, before the
+# owner home is added, which tipped every capture over it. The dominant remainder is real
+# owner state (git object stores alone are 97.5 MiB), not re-downloadable payload, so there
+# is nothing further to exclude without risking work that exists only on the box: unpushed
+# commits and stashes live in .git/objects. A bound sized below a developer home turns a
+# cost guard into silent backup loss -- 33 consecutive refusals over five days (#9869).
+# 2 GiB restores headroom for growth while keeping a single-part S3 upload comfortable.
+MAX_ARCHIVE_BYTES = 2 * 1024 * 1024 * 1024
+# The manifest is a JSON index of every captured file: one `{"sha256", "size"}` entry per
+# path, so it grows with the FILE COUNT, not the byte size. Measured on the owner box
+# 2026-11-14 through this module's own capture(): 17,091 files produced a 2,956,582-byte
+# manifest (~173 bytes each) against a 479 MiB archive. So at 1 MiB this bound refused every
+# capture while the archive sat comfortably inside its own 2 GiB, which is why raising only
+# the archive bound (#9869, #9949) did not restore backups. 16 MiB carries roughly 95k files.
+MAX_MANIFEST_BYTES = 16 * 1024 * 1024
 CREW_UNITS = ("adp-crew-host.service", "adp-crew.service")
 GATEWAY_ARN = re.compile(r"^arn:aws:execute-api:([a-z0-9-]+):([0-9]{12}):([a-z0-9]+)/([A-Za-z0-9_-]+)$")
 AUTHORITY_FIELDS = ("run_id", "tenant_id", "user_id", "box_id", "instance_ref", "lease_generation")
@@ -310,8 +325,15 @@ def run_checkpoint(mode: str, *, home: Path = HOME, root: Path = RUN_ROOT, owner
             return {"status": "unchanged", "mode": mode, "checkpoint_id": previous["checkpoint_id"],
                     "sequence": previous.get("sequence"), "quiesced": quiesced}
         archive, manifest_bytes = archive_path.read_bytes(), manifest_path.read_bytes()
-    if len(archive) > MAX_ARCHIVE_BYTES or len(manifest_bytes) > MAX_MANIFEST_BYTES:
-        raise CheckpointRefused("Crew home exceeds the checkpoint size bound")
+    # Two limits, two reasons. One shared message cost days of misdiagnosis: the record said
+    # "size bound" and could not say whether the archive or the file index was over, so the
+    # archive was raised twice while the manifest was the one refusing (#9983).
+    if len(archive) > MAX_ARCHIVE_BYTES:
+        raise CheckpointRefused(f"Crew home archive exceeds the checkpoint bound ({len(archive)} > {MAX_ARCHIVE_BYTES} bytes)")
+    if len(manifest_bytes) > MAX_MANIFEST_BYTES:
+        raise CheckpointRefused(
+            f"Crew home file index exceeds the checkpoint bound ({len(manifest_bytes)} > {MAX_MANIFEST_BYTES} bytes); too many files, not too many bytes"
+        )
     credentials = credentials or imds_credentials(opener)
     key = f"host:{receipts['lease_generation']}:{digest[:48]}"
     begun = _gateway_post(opener, endpoint, "/agent/crew/host-checkpoint/begin", {

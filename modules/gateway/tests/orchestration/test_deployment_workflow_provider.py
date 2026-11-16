@@ -70,7 +70,7 @@ async def provider(monkeypatch):
     def package():
         output = io.BytesIO()
         with zipfile.ZipFile(output, "w") as zipped:
-            zipped.writestr("deployment-context.json", json.dumps(ctx.document))
+            zipped.writestr(zipfile.ZipInfo("deployment-context.json"), json.dumps(ctx.document))
         return output.getvalue()
 
     def respond(request):
@@ -205,6 +205,17 @@ async def test_matching_push_workflow_is_observed_without_dispatch(provider):
     result, incomplete = await observe(provider)
     assert result.run_id == 42 and result.conclusion == "success" and not incomplete
     assert all(method == "GET" for method, _ in provider.calls)
+    assert result.context.source_revision == SOURCE and result.artifact_id == 77
+
+
+async def test_context_archive_digest_is_stable_across_clock_ticks(provider, monkeypatch):
+    zip_clock = Mock()
+    zip_clock.localtime.side_effect = [(2026, 1, 1, 0, 0, second, 3, 1, 0) for second in (0, 2, 4)]
+    monkeypatch.setattr(zipfile, "time", zip_clock)
+
+    result, incomplete = await observe(provider)
+
+    assert result.run_id == 42 and result.conclusion == "success" and not incomplete
     assert result.context.source_revision == SOURCE and result.artifact_id == 77
 
 

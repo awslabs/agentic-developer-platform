@@ -16,7 +16,7 @@ from l5_services.events.cron import matches as cron_matches
 from l5_services.events.observations import observe
 
 
-SCHEDULE_CAPABILITIES = {"security": {"threat_model", "code_review"},
+SCHEDULE_CAPABILITIES = {"security": {"threat_model", "code_review", "vulnerability_remediation"},
                          "finops": {"cost_inquiry"},
                          "transform": {"refactor", "dependency_upgrade"},
                          "well_architected": {"architecture_review"}}
@@ -32,6 +32,15 @@ def wa_configured(version):
     })
 
 
+def finops_configured(version):
+    """Saving setup may retain needs_input until adoption and owner consent.
+
+    The receipt freezes intent only; admission rechecks the current binding,
+    billing proof, full execution policy and owner grant before any work.
+    """
+    return version.state in {"ready", "needs_input"}
+
+
 def security_configured(version):
     """Normal Security saves persist needs_input even after owner consent, so a
     stored ready state is never required to freeze a structural receipt. Current
@@ -39,6 +48,17 @@ def security_configured(version):
     checks resolved by the Security schedule authority.
     """
     return version.state in {"ready", "needs_input"}
+
+
+def transform_configured(version):
+    """A normal save is structural; admission rechecks live qualification.
+
+    Never require a manually seeded ready version to freeze a schedule receipt.
+    Missing selection fields still prevent a receipt from being admitted.
+    """
+    return version.state in {"ready", "needs_input"} and not (set(version.gaps or []) - {
+        "executor_unqualified", "executor_qualification_stale",
+    })
 
 
 def previous_closed_month_query(template, tick):
@@ -109,6 +129,8 @@ async def receive_schedule_tick(session, *, tenant_id, product_id, project_id, t
         ))
         if version is None:
             raise HTTPException(409, detail={"code": "stale_revision"})
+    if configuration_revision is not None and version.revision != configuration_revision:
+        raise HTTPException(409, detail={"code": "stale_revision"})
     matches = [item for item in version.settings.get("triggers", []) if item.get("trigger_id") == trigger_id]
     trigger = matches[0] if len(matches) == 1 else None
     reason = None
@@ -118,6 +140,8 @@ async def receive_schedule_tick(session, *, tenant_id, product_id, project_id, t
         reason = "finops_admissions_disabled"
     elif ((not wa_configured(version) if service_id == "well_architected"
            else not security_configured(version) if service_id == "security"
+           else not finops_configured(version) if service_id == "finops"
+           else not transform_configured(version) if service_id == "transform"
            else version.state != "ready") or version.settings.get("enabled") is not True
             or trigger is None or trigger.get("enabled") is not True):
         reason = "trigger_disabled"

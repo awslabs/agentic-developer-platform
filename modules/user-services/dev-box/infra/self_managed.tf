@@ -91,7 +91,7 @@ variable "max_running_boxes" {
   default = 1
 }
 variable "max_storage_gb" {
-  description = "Organization and deployment storage ceiling in GB; defaults to max_live_boxes * max_disk_gb * 2 (a retained disk per box)."
+  description = "Organization and deployment storage ceiling in GB; defaults to max_live_boxes * max_disk_gb * (1 + snapshot_retention_count): each live-box slot budgets its own workspace disk plus a full nightly DLM chain (controller/cleanup.py's reaper caps a released box's chain far below this once its source volume is verified deleted, so this is the live-box worst case, not the released one)."
   type        = number
   default     = 0
 }
@@ -191,7 +191,16 @@ locals {
   instance_hour_rates          = { for size in local.fallback_sizes : size => lookup(var.instance_hour_rates_usd, size, var.instance_hour_rate_usd) }
   private_subnets              = [for id in local.launch_subnet_ids : { subnet_id = id, availability_zone = data.aws_subnet.launch[id].availability_zone }]
   max_disk_gb                  = var.max_disk_gb > 0 ? var.max_disk_gb : var.workspace_disk_gb
-  max_storage_gb               = var.max_storage_gb > 0 ? var.max_storage_gb : var.max_live_boxes * local.max_disk_gb * 2
+  # The unbounded-storage ratchet: "a retained disk per box" (the old `* 2`) budgeted nothing for
+  # the nightly DLM chain (main.tf's `snapshot_retention_count`, default 7), which EC2 accrues on
+  # every live box's volume regardless of release -- capacity.py's extra_disk term counts every
+  # snapshot resource, not only released ones. Each live-box slot is now sized for its own disk
+  # plus a full nightly chain; a released box's chain converges far below this once
+  # controller/cleanup.py's reaper (SNAPSHOT_REAP_KEEP, run every controller tick) deletes it down
+  # to its two newest recovery points, so this formula -- not a bigger constant -- is what keeps
+  # the ceiling meaningful. Raising the ceiling alone, without the reaper, would only delay the
+  # same exhaustion: the chain still grows one more snapshot every night, forever.
+  max_storage_gb = var.max_storage_gb > 0 ? var.max_storage_gb : var.max_live_boxes * local.max_disk_gb * (1 + var.snapshot_retention_count)
   policy_spec = {
     org_id                    = var.policy_org_id
     deployment_id             = var.deployment_id
@@ -281,6 +290,35 @@ resource "aws_iam_role" "controller_runtime" {
   }
 }
 
+# The owner's Crew host-lease mirror lives in the gateway's chat-context table
+# (PK crew#<tenant>#<user> / SK executor). When a box is fenced on stop, the
+# controller pod rewrites that item to crewLeaseState=fenced with the pod's OWN
+# credentials (src/cloud_desktop/host_fencing.py -> src/crew/host_lease.py
+# clear_host_lease_mirror), not through the assumed controller role, so the grant
+# has to sit on this runtime role. Issue #9620: dev 2026-11-05 08:59Z logged
+# AccessDeniedException on PutItem and the mirror kept the pre-stop lease. The
+# shape mirrors the gateway's CrewHostLeaseWrite (agent-factory
+# gateway-intake-access.tf) minus DeleteItem; the table is SSE-KMS with a customer
+# key, so the write also needs that key through DynamoDB only. Both inputs empty
+# keeps the policy exactly as before.
+variable "chat_context_table_arn" {
+  type    = string
+  default = ""
+  validation {
+    condition     = var.chat_context_table_arn == "" || can(regex("^arn:aws:dynamodb:[a-z]{2}-[a-z]+-[0-9]:[0-9]{12}:table/[A-Za-z0-9_.-]+$", var.chat_context_table_arn))
+    error_message = "chat_context_table_arn must be a DynamoDB table ARN or empty."
+  }
+}
+
+variable "chat_context_kms_key_arn" {
+  type    = string
+  default = ""
+  validation {
+    condition     = var.chat_context_kms_key_arn == "" || can(regex("^arn:aws:kms:[a-z]{2}-[a-z]+-[0-9]:[0-9]{12}:key/[0-9a-f-]{36}$", var.chat_context_kms_key_arn))
+    error_message = "chat_context_kms_key_arn must be a KMS key ARN or empty."
+  }
+}
+
 resource "aws_iam_role_policy" "controller_runtime" {
   count = local.self_managed_controller ? 1 : 0
   name  = "assume-fenced-controller"
@@ -294,9 +332,33 @@ resource "aws_iam_role_policy" "controller_runtime" {
         Effect   = "Allow"
         Action   = ["rds-db:connect"]
         Resource = "arn:aws:rds-db:${var.region}:${var.account_id}:dbuser:${var.rds_resource_id}/${var.rds_username}"
+      }],
+      var.chat_context_table_arn == "" ? [] : [{
+        Sid       = "CrewHostLeaseMirrorFence"
+        Effect    = "Allow"
+        Action    = ["dynamodb:PutItem"]
+        Resource  = var.chat_context_table_arn
+        Condition = { "ForAllValues:StringLike" = { "dynamodb:LeadingKeys" = ["crew#*"] } }
+      }],
+      var.chat_context_table_arn == "" || var.chat_context_kms_key_arn == "" ? [] : [{
+        Sid       = "CrewHostLeaseMirrorKms"
+        Effect    = "Allow"
+        Action    = ["kms:Decrypt", "kms:DescribeKey", "kms:GenerateDataKey"]
+        Resource  = var.chat_context_kms_key_arn
+        Condition = { StringEquals = { "kms:ViaService" = "dynamodb.${var.region}.amazonaws.com" } }
       }]
     )
   })
+  lifecycle {
+    precondition {
+      condition     = var.chat_context_table_arn == "" || startswith(var.chat_context_table_arn, "arn:aws:dynamodb:${var.region}:${var.account_id}:table/")
+      error_message = "The chat-context table must belong to the approved account and region."
+    }
+    precondition {
+      condition     = var.chat_context_kms_key_arn == "" || startswith(var.chat_context_kms_key_arn, "arn:aws:kms:${var.region}:${var.account_id}:key/")
+      error_message = "The chat-context KMS key must belong to the approved account and region."
+    }
+  }
 }
 
 # --- SSM handoff ------------------------------------------------------------

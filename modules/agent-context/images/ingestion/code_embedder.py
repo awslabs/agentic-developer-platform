@@ -36,6 +36,10 @@ EMBEDDING_DIMENSION = 1024
 # S3 Vectors PutVectors batch limit.
 _MAX_BATCH_SIZE = 500
 
+# Registered Knowledge search returns the stored excerpt. Embed that same text
+# so a matching fact cannot disappear behind metadata truncation.
+_REGISTERED_CHUNK_CHARS = 500
+
 # Error codes that mean "the vector bucket/index isn't there yet" (#2486 pending).
 _BUCKET_MISSING_CODES = frozenset(
     {
@@ -367,7 +371,7 @@ def embed_code_repo(
             except OSError:
                 continue
             rel = str(fpath.relative_to(clone))
-            chunks = chunk_file_text(text)
+            chunks = chunk_file_text(text, max_chunk_chars=_REGISTERED_CHUNK_CHARS if registry_asset_id else 4000)
             if not chunks:
                 continue
             embedded_files += 1
@@ -486,7 +490,7 @@ def embed_registered_documents(
         for document in documents:
             source = document["source"]
             source_hash = hashlib.sha256(source.encode()).hexdigest()[:24]
-            for idx, chunk in enumerate(chunk_file_text(document["text"])):
+            for idx, chunk in enumerate(chunk_file_text(document["text"], max_chunk_chars=_REGISTERED_CHUNK_CHARS)):
                 vectors.append({
                     "key": f"{registry_asset_id}:{ingestion_attempt_id}:content:{source_hash}:{idx}",
                     "embedding": client.embed(chunk),

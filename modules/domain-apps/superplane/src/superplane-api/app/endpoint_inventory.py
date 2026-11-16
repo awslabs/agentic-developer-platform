@@ -118,6 +118,7 @@ PUBLIC_ROUTES: frozenset[tuple[str, str]] = frozenset(
 
 INTERNAL_ROUTES: frozenset[tuple[str, str]] = frozenset(
     {
+        ("GET", "/internal/readers/{workspace_id}"),
         ("GET", "/internal/installation"),
         ("POST", "/internal/controller/reconcile"),
         ("GET", "/api/v1/workspaces/{workspace_id}/bootstrap-observation"),
@@ -390,6 +391,18 @@ DOMAIN_ROUTES: dict[tuple[str, str], tuple[Scope, Permission]] = {
         Permission.PROVISION,
     ),
     ("POST", "/workspaces/{workspace_id}/planning-recovery/review"): (
+        Scope.WORKSPACE,
+        Permission.PROVISION,
+    ),
+    ("POST", "/workspaces/{workspace_id}/bootstrap-recovery/observe"): (
+        Scope.WORKSPACE,
+        Permission.PROVISION,
+    ),
+    ("POST", "/workspaces/{workspace_id}/lifecycle-recovery/{operation_id}/observe"): (
+        Scope.WORKSPACE,
+        Permission.PROVISION,
+    ),
+    ("POST", "/workspaces/{workspace_id}/lifecycle-recovery/{operation_id}/cancel-unstarted-preparation"): (
         Scope.WORKSPACE,
         Permission.PROVISION,
     ),

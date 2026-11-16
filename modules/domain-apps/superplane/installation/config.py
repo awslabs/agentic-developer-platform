@@ -222,6 +222,7 @@ def validate(
         "execution",
         "controller_profiles",
         "credential_controller",
+        "dedicated_readers",
         "api_adapters",
         "require_distinct_approver",
         "paid_worker",
@@ -270,6 +271,9 @@ def validate(
     from .credential_controller import validate as validate_credential_controller
 
     validate_credential_controller(env, lock)
+    from .dedicated_readers import validate as validate_dedicated_readers
+
+    validate_dedicated_readers(env, lock)
     require(
         env.get("image_execution", "docker") in {"docker", "cluster"},
         "image_execution must be docker or cluster",
@@ -455,7 +459,7 @@ def validate(
         # #6048 advances it to 038 for explicit cluster grant scopes.
         # #6127 advances it to 043 for current workspace grant-change evidence.
         require(
-            head == "058_interrupted_planning",
+            head == "059_bootstrap_progress",
             "release schema must include credential-reference, replay-safe create, and workspace operation state",
         )
         sources = lock.get("image_sources", {})

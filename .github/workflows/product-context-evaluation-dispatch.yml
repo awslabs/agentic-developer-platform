@@ -1,0 +1,44 @@
+name: Product Context Evaluation (Exact Source Retry)
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_revision:
+        description: Immutable reviewed main commit; never a moving branch name
+        type: string
+        required: true
+      wave:
+        type: choice
+        options: [w1, w2]
+        required: true
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: product-context-dispatch-${{ inputs.source_revision }}-${{ inputs.wave }}
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  dispatch:
+    if: github.ref == 'refs/heads/main'
+    runs-on: arc-runner-org
+    timeout-minutes: 5
+    env:
+      PRODUCT_CONTEXT_REVISION: ${{ inputs.source_revision }}
+      PRODUCT_CONTEXT_MODE: integration
+      PRODUCT_CONTEXT_WAVE: ${{ inputs.wave }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Retry only the original exact-source push run
+        run: |
+          python3 modules/agent-context/scripts/product-context-ci.py dispatch \
+            --source . --directory "$RUNNER_TEMP/product-context-dispatch"

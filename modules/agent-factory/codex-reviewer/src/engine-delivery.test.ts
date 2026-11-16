@@ -30,7 +30,7 @@ function fixture() {
     tenant_id: "tenant", installation_id: 1, repository: "org/repo", issue_number: 42,
     cycle: { repo: "org/repo", pr_number: 7, head_sha: head, action: "review", findings: [], allow_story_repairs: true, reviewer_owned_delivery: true } };
   const observation: ReviewerChecks = { head_sha: head, base_sha: base, state: "passed", open: true, merged: false,
-    base_repair_required: false, checks: [], failures: [], reasons: [], merge_state: "eligible", merge_reasons: [], merge_method: "rebase", pr_node_id: "PR_7" };
+    base_repair_required: false, checks: [], failures: [], reasons: [], merge_state: "eligible", merge_reasons: [], merge_method: "rebase", pr_node_id: "PR_7", ci_receipt: "d".repeat(64) };
   const publish = async () => { events.push("publish"); };
   const checks = async (sha: string, forMerge: boolean) => {
     assert.equal(sha, head); assert.equal(forMerge, true); events.push("authorize"); return observation;
@@ -150,3 +150,34 @@ for (const condition of ["permission", "checks", "verdict", "incomplete_review",
     assert.ok(f.pr.draft);
   });
 }
+
+for (const provider of ["github", "gitlab"]) {
+  test(`${provider}: absent CI waits, failure repairs, and only passing final CI permits merge`, async () => {
+    const f = fixture();
+    // Both provider clients implement the same deterministic delivery interface.
+    f.observation.state = "pending";
+    f.observation.merge_state = "waiting";
+    f.observation.reasons = ["required_check_pending"];
+    f.observation.checks = [{ source: provider === "github" ? "github_workflow" : "gitlab_pipeline", state: "pending" }];
+    assert.equal((await f.deliver()).state, "pending");
+    assert.ok(!f.events.includes("merge"));
+    f.observation.state = "failed";
+    f.observation.merge_state = "blocked";
+    f.observation.reasons = ["required_check_failed"];
+    assert.equal((await f.deliver()).state, "repair");
+    assert.ok(!f.events.includes("merge"));
+    f.observation.state = "passed";
+    f.observation.merge_state = "eligible";
+    f.observation.reasons = [];
+    assert.equal((await f.deliver()).state, "merged");
+    assert.equal(f.events.filter(event => event === "merge").length, 1);
+  });
+}
+
+
+test("an older gateway waits for a persisted CI receipt without merging or exiting", async () => {
+  const f = fixture();
+  delete f.observation.ci_receipt;
+  assert.equal((await f.deliver()).state, "pending");
+  assert.ok(!f.events.includes("merge"));
+});

@@ -8,6 +8,7 @@ import json
 import os
 import re
 import stat
+import sys
 import tempfile
 import time
 import tomllib
@@ -101,6 +102,32 @@ def render_codex(contents, entry, provider_port):
     return prefix
 
 
+def legacy_adp_entry(existing):
+    """An adp-tools entry written by ADP's own setup before provenance records existed (#8806).
+
+    Those entries point at the adp executable with ``mcp`` as the first argument
+    and carry no environment or only ADP's own variables. Nothing else writes an
+    ``adp-tools`` server with that shape, so it is adopted and brought under
+    management rather than refused as foreign; a user-authored or edited entry
+    (different command, different first argument, non-ADP environment) is still
+    refused.
+    """
+    if not isinstance(existing, dict):
+        return False
+    command = existing.get("command")
+    args = existing.get("args")
+    env = existing.get("env", {})
+    if not isinstance(command, str) or Path(command).name != "adp":
+        return False
+    if not isinstance(args, list) or not args or args[0] != "mcp":
+        return False
+    if env is None:
+        env = {}
+    if not isinstance(env, dict) or any(not str(key).startswith("ADP_") for key in env):
+        return False
+    return set(existing) <= {"command", "args", "env"}
+
+
 def configure(client, path, entry, state_dir, provider_port=None, remove=False, check=False):
     state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     if state_dir.is_symlink() or state_dir.stat().st_uid != os.getuid() or state_dir.stat().st_mode & 0o077:
@@ -140,12 +167,15 @@ def configure(client, path, entry, state_dir, provider_port=None, remove=False, 
                 recorded = state["clients"].get(client)
         if remove and not recorded:
             return
-        if existing is not None and (not recorded or recorded.get("path") != str(path) or recorded.get("digest") != current_digest):
+        adopting = existing is not None and not recorded and not remove and legacy_adp_entry(existing)
+        if existing is not None and not adopting and (not recorded or recorded.get("path") != str(path) or recorded.get("digest") != current_digest):
             raise ConfigurationError(f"{path} has an unowned or modified adp-tools entry; remove it or restore ADP's provenance before retrying")
         if recorded and (recorded.get("path") != str(path) or recorded.get("digest") != current_digest):
             raise ConfigurationError(f"{path} has changed since ADP managed it; no changes made")
-        if check:
+        if check and not adopting:
             return
+        if adopting:
+            print(f"[OK] Adopted ADP's pre-provenance adp-tools entry in {path}; it is now managed.", file=sys.stderr)
         updated = digest(entry) if entry is not None else None
         if client == "claude-code":
             if remove:

@@ -1,0 +1,482 @@
+{
+  "version": 2,
+  "issue": 9791,
+  "updated_at": "2026-11-11T17:05:59.038Z",
+  "node_address": "adp-8149/epic-8149/w1/s14",
+  "flow_id": "483b74aa-8da8-462e-a73b-395c91eb4558",
+  "scope_hash": "38b92604201119578e2d725614d8055313790e376da4e8e326d08d81b85f0a32",
+  "plan": [
+    {
+      "id": "configure",
+      "title": "Keep one revisioned configuration and explain what can run",
+      "status": "in_progress",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t2",
+        "R1",
+        "R2",
+        "R3"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "clients",
+      "title": "Make every client use the same configuration and authority",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c2",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t3"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "protect",
+      "title": "Reject conflicting, invalid and unauthorized changes",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "disable",
+      "title": "Disable work without erasing sources",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "setup",
+      "title": "Keep Product Setup accessible and isolated while preserving personal Knowledge",
+      "status": "done",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Store validated Product configuration revisions and resolve requested/effective capabilities, dependencies and availability",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/knowledge/capability_configuration.py"
+      ],
+      "note": "Preserved prior completion; focused configuration tests passed on the prepared tree.",
+      "planStep": {
+        "id": "configure",
+        "title": "Keep one revisioned configuration and explain what can run"
+      },
+      "commits": [
+        "2efe0f3"
+      ],
+      "started_at": "2026-11-11T15:24:55.155Z",
+      "finished_at": "2026-11-11T15:28:14.443Z",
+      "run_id": "orch:92f5ecb2-e5de-543f-aaff-a6a1e1fda8f6",
+      "attempt": 1,
+      "checkpoint_note": "Preserved prior completion; focused configuration tests passed on the prepared tree."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Expose the shared configuration through JSON CLI and mediated agent descriptors with explicit write delegation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp-knowledge.py",
+        "modules/gateway/src/internal/tools_context_configuration.py"
+      ],
+      "note": "Preserved prior completion; CLI and mediated-agent suites passed.",
+      "planStep": {
+        "id": "clients",
+        "title": "Make every client use the same configuration and authority"
+      },
+      "commits": [
+        "1aeba7a"
+      ],
+      "started_at": "2026-11-11T15:28:14.443Z",
+      "finished_at": "2026-11-11T15:34:05.944Z",
+      "run_id": "orch:92f5ecb2-e5de-543f-aaff-a6a1e1fda8f6",
+      "attempt": 1,
+      "checkpoint_note": "Preserved prior completion; CLI and mediated-agent suites passed."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire configuration GET and PUT into the live Product Context API and Setup clients",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/knowledge/capability_routes.py",
+        "modules/gateway/frontend/src/services/knowledge.ts"
+      ],
+      "note": "Preserved prior completion; local API integration assertions passed. No deployed API verification.",
+      "planStep": {
+        "id": "clients",
+        "title": "Make every client use the same configuration and authority"
+      },
+      "commits": [
+        "86fde3a"
+      ],
+      "started_at": "2026-11-11T15:34:05.944Z",
+      "finished_at": "2026-11-11T15:39:46.971Z",
+      "run_id": "orch:92f5ecb2-e5de-543f-aaff-a6a1e1fda8f6",
+      "attempt": 1,
+      "checkpoint_note": "Preserved prior completion; local API integration assertions passed. No deployed API verification."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run fixture-based backend client parity and effective-dependency integration assertions",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/knowledge/test_capability_configuration.py"
+      ],
+      "note": "Passed in the current focused run.",
+      "planStep": {
+        "id": "clients",
+        "title": "Make every client use the same configuration and authority"
+      },
+      "commits": [
+        "70be405"
+      ],
+      "started_at": "2026-11-11T15:39:46.971Z",
+      "finished_at": "2026-11-11T15:39:46.971Z",
+      "run_id": "orch:92f5ecb2-e5de-543f-aaff-a6a1e1fda8f6",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the current focused run."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Enforce optimistic revisions, scoped source and engine validation, and owner or explicitly delegated write access",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/knowledge/capability_routes.py"
+      ],
+      "note": "Preserved prior completion; conflict, validation and authority tests passed.",
+      "planStep": {
+        "id": "protect",
+        "title": "Reject conflicting, invalid and unauthorized changes"
+      },
+      "commits": [
+        "fa720ba"
+      ],
+      "started_at": "2026-11-11T15:39:46.971Z",
+      "finished_at": "2026-11-11T15:43:07.901Z",
+      "run_id": "orch:92f5ecb2-e5de-543f-aaff-a6a1e1fda8f6",
+      "attempt": 1,
+      "checkpoint_note": "Preserved prior completion; conflict, validation and authority tests passed."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run backend conflict and validation integration assertions with two-Product/two-tenant fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/knowledge/test_capability_configuration.py"
+      ],
+      "note": "Passed in the current focused run.",
+      "planStep": {
+        "id": "protect",
+        "title": "Reject conflicting, invalid and unauthorized changes"
+      },
+      "commits": [
+        "36b4ae8"
+      ],
+      "started_at": "2026-11-11T15:43:07.901Z",
+      "finished_at": "2026-11-11T15:43:07.901Z",
+      "run_id": "orch:92f5ecb2-e5de-543f-aaff-a6a1e1fda8f6",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the current focused run."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run read-only member and ungranted agent denial assertions without configuration or credential mutation",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/knowledge/test_capability_configuration.py",
+        "modules/gateway/tests/internal/test_tools_knowledge.py"
+      ],
+      "note": "Passed in the current focused run.",
+      "planStep": {
+        "id": "protect",
+        "title": "Reject conflicting, invalid and unauthorized changes"
+      },
+      "commits": [
+        "3defa4e"
+      ],
+      "started_at": "2026-11-11T15:43:07.901Z",
+      "finished_at": "2026-11-11T15:43:07.901Z",
+      "run_id": "orch:92f5ecb2-e5de-543f-aaff-a6a1e1fda8f6",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the current focused run."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Record disabled capabilities as a new revision without touching source imports or conflating unavailable sources with invalidated reads",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/knowledge/capability_routes.py"
+      ],
+      "note": "Preserved prior completion; immutable-history and source-preservation assertions passed.",
+      "planStep": {
+        "id": "disable",
+        "title": "Disable work without erasing sources"
+      },
+      "commits": [
+        "2eb08fc"
+      ],
+      "started_at": "2026-11-11T15:43:07.901Z",
+      "finished_at": "2026-11-11T15:47:31.899Z",
+      "run_id": "orch:92f5ecb2-e5de-543f-aaff-a6a1e1fda8f6",
+      "attempt": 1,
+      "checkpoint_note": "Preserved prior completion; immutable-history and source-preservation assertions passed."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run immutable-history and source-registry preservation assertions for capability disablement",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/knowledge/test_capability_configuration.py"
+      ],
+      "note": "Passed in the current focused run. Scheduler suppression remains outside this assignment.",
+      "planStep": {
+        "id": "disable",
+        "title": "Disable work without erasing sources"
+      },
+      "commits": [
+        "0fe88b4"
+      ],
+      "started_at": "2026-11-11T15:47:31.899Z",
+      "finished_at": "2026-11-11T15:47:31.899Z",
+      "run_id": "orch:92f5ecb2-e5de-543f-aaff-a6a1e1fda8f6",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the current focused run. Scheduler suppression remains outside this assignment."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Add accessible Product Setup controls with loading, saved, conflict, unavailable and partial states and stale-request cancellation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/components/knowledge/ProductContextSetup.tsx",
+        "modules/gateway/frontend/src/pages/Knowledge.tsx"
+      ],
+      "note": "Preserved supplied prior completion; unchanged and not reinspected in this CI-failure investigation.",
+      "planStep": {
+        "id": "setup",
+        "title": "Keep Product Setup accessible and isolated while preserving personal Knowledge"
+      },
+      "commits": [
+        "c6f3d8b"
+      ],
+      "started_at": "2026-11-11T15:47:31.899Z",
+      "finished_at": "2026-11-11T15:59:23.138Z",
+      "run_id": "orch:92f5ecb2-e5de-543f-aaff-a6a1e1fda8f6",
+      "attempt": 1,
+      "checkpoint_note": "Preserved supplied prior completion; unchanged and not reinspected in this CI-failure investigation."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run real frontend keyboard, Product-switch and personal-Knowledge compatibility component tests",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/products/ProductContextSetup.test.tsx"
+      ],
+      "note": "Preserved supplied prior completion. Frontend tests were not rerun in this batch.",
+      "planStep": {
+        "id": "setup",
+        "title": "Keep Product Setup accessible and isolated while preserving personal Knowledge"
+      },
+      "commits": [
+        "09d5f9b"
+      ],
+      "started_at": "2026-11-11T15:59:23.138Z",
+      "finished_at": "2026-11-11T15:59:23.138Z",
+      "run_id": "orch:92f5ecb2-e5de-543f-aaff-a6a1e1fda8f6",
+      "attempt": 1,
+      "checkpoint_note": "Preserved supplied prior completion. Frontend tests were not rerun in this batch."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run embedded-PostgreSQL configuration history and effective-dependency assertions",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/knowledge/test_capability_configuration.py"
+      ],
+      "note": "Configuration history, dependencies and Alembic upgrade assertions passed in the current focused run.",
+      "planStep": {
+        "id": "configure",
+        "title": "Keep one revisioned configuration and explain what can run"
+      },
+      "commits": [
+        "3e877be"
+      ],
+      "started_at": "2026-11-11T15:28:14.443Z",
+      "finished_at": "2026-11-11T15:28:14.443Z",
+      "run_id": "orch:92f5ecb2-e5de-543f-aaff-a6a1e1fda8f6",
+      "attempt": 1,
+      "checkpoint_note": "Configuration history, dependencies and Alembic upgrade assertions passed in the current focused run."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run CLI JSON parity, response-safety and mediated-agent grant assertions",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/cli/test_adp_knowledge.py",
+        "modules/gateway/tests/internal/test_tools_knowledge.py"
+      ],
+      "note": "Both suites passed in the current focused run.",
+      "planStep": {
+        "id": "clients",
+        "title": "Make every client use the same configuration and authority"
+      },
+      "commits": [
+        "5bcde88"
+      ],
+      "started_at": "2026-11-11T15:34:05.944Z",
+      "finished_at": "2026-11-11T15:34:05.944Z",
+      "run_id": "orch:92f5ecb2-e5de-543f-aaff-a6a1e1fda8f6",
+      "attempt": 1,
+      "checkpoint_note": "Both suites passed in the current focused run."
+    },
+    {
+      "id": "R1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Make the configuration migration succeed through the real Alembic upgrade path",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/agent-context/alembic/versions/020_product_context_configuration.py",
+        "modules/gateway/tests/knowledge/test_capability_configuration.py"
+      ],
+      "note": "Existing repair preserved; actual Alembic upgrade regression passed. No new edit.",
+      "planStep": {
+        "id": "configure",
+        "title": "Keep one revisioned configuration and explain what can run"
+      },
+      "started_at": "2026-11-11T16:24:36.318Z",
+      "finished_at": "2026-11-11T16:24:36.318Z",
+      "run_id": "91e75b98-52c2-537b-aecc-f33225475f30",
+      "attempt": 1,
+      "checkpoint_note": "Existing repair preserved; actual Alembic upgrade regression passed. No new edit."
+    },
+    {
+      "id": "R2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Resolve Impact's Structure dependency without rewriting requested settings",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/gateway/src/knowledge/capability_configuration.py",
+        "modules/gateway/cli/adp-knowledge.py",
+        "modules/gateway/frontend/src/components/knowledge/ProductContextSetup.tsx"
+      ],
+      "note": "Existing repair preserved; backend and CLI regressions passed. Prior frontend completion retained, not rerun.",
+      "planStep": {
+        "id": "configure",
+        "title": "Keep one revisioned configuration and explain what can run"
+      },
+      "started_at": "2026-11-11T16:24:36.318Z",
+      "finished_at": "2026-11-11T16:24:36.318Z",
+      "run_id": "91e75b98-52c2-537b-aecc-f33225475f30",
+      "attempt": 1,
+      "checkpoint_note": "Existing repair preserved; backend and CLI regressions passed. Prior frontend completion retained, not rerun."
+    },
+    {
+      "id": "R3",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Resolve engine availability from a deployment-owned declaration for every configuration client",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/src/knowledge/capability_configuration.py",
+        "modules/gateway/src/knowledge/capability_routes.py",
+        "modules/gateway/tests/knowledge/test_capability_configuration.py",
+        "modules/gateway/docs/product-context-configuration.md"
+      ],
+      "note": "Existing repair preserved; declaration and availability regressions passed. Deployment values and runtime qualification remain with S12.",
+      "planStep": {
+        "id": "configure",
+        "title": "Keep one revisioned configuration and explain what can run"
+      },
+      "started_at": "2026-11-11T16:24:36.318Z",
+      "finished_at": "2026-11-11T16:24:36.318Z",
+      "run_id": "91e75b98-52c2-537b-aecc-f33225475f30",
+      "attempt": 1,
+      "checkpoint_note": "Existing repair preserved; declaration and availability regressions passed. Deployment values and runtime qualification remain with S12."
+    }
+  ]
+}

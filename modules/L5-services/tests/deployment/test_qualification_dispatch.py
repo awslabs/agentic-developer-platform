@@ -87,10 +87,15 @@ def test_rejects_checkout_or_public_private_fixture_directory(tmp_path):
     payload = json.dumps({"source_sha": SOURCE})
     with pytest.raises(ValueError, match="outside the checkout"):
         dispatch.materialize("security", SOURCE, payload, dispatch.ROOT, github_env)
-    (tmp_path / "l5-services-qualification").mkdir(mode=0o755)
+    public = tmp_path / "l5-services-qualification"
+    public.mkdir()
+    # mkdir's requested mode is masked by earlier private-fixture operations.
+    # Set the unsafe state explicitly so the test also covers an inherited 077.
+    public.chmod(0o755)
     with pytest.raises(ValueError, match="unsafe permissions"):
         dispatch.materialize("security", SOURCE, payload, tmp_path, github_env)
     assert github_env.read_text() == ""
+    assert list(public.iterdir()) == []
 
 
 def test_selected_driver_and_emitter_must_both_be_local_executables(tmp_path):

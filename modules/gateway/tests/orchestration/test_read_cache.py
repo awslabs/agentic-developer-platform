@@ -23,7 +23,14 @@ async def read(cache, load, *, org="org-one", revision="revision-one", parameter
     return await cache.get(org_id=org, revision=revision, operation="list", parameters=parameters or [], load=load)
 
 
-async def test_hundred_readers_across_twelve_replicas_share_one_projection(caches):
+async def test_hundred_readers_across_twelve_replicas_share_one_projection(caches, monkeypatch):
+    # Healthy in-memory protocol checks must not become Redis-outage checks
+    # when an overloaded CI worker crosses the production I/O deadline.
+    async def healthy_redis(operation):
+        return await operation
+
+    for cache in caches:
+        monkeypatch.setattr(cache, "_redis", healthy_redis)
     calls = 0
 
     async def load():
@@ -125,3 +132,43 @@ async def test_lease_miss_race_reuses_just_published_entry(caches, monkeypatch):
     monkeypatch.setattr(caches[0].client, "set", publish_before_lease)
     assert await read(caches[0], load) == load.return_value
     load.assert_awaited_once()
+
+
+async def test_redis_timeout_keeps_fallback_database_work_bounded(caches, monkeypatch):
+    cache = caches[0]
+    started = asyncio.Event()
+    release = asyncio.Event()
+    active = peak = calls = 0
+
+    async def stalled_get(*_args):
+        await asyncio.Event().wait()
+
+    async def load():
+        nonlocal active, peak, calls
+        calls += 1
+        active += 1
+        peak = max(peak, active)
+        if active == 4:
+            started.set()
+        try:
+            await release.wait()
+            return {"flows": ["fresh"]}
+        finally:
+            active -= 1
+
+    monkeypatch.setattr(cache.client, "get", stalled_get)
+    readers = [asyncio.create_task(read(cache, load)) for _ in range(100)]
+    try:
+        await asyncio.wait_for(started.wait(), timeout=3)
+        assert cache.unavailable_until > time.monotonic()
+        assert calls == peak == 4
+        release.set()
+        results = await asyncio.gather(*readers)
+        assert results == [{"flows": ["fresh"]}] * 100
+        assert calls == 100 and peak == 4
+        assert await cache.client.keys("flow-projection:*") == []
+    finally:
+        for reader in readers:
+            if not reader.done():
+                reader.cancel()
+        await asyncio.gather(*readers, return_exceptions=True)

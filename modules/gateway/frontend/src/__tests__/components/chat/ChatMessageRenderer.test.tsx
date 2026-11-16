@@ -259,6 +259,51 @@ describe('ChatMessageRenderer', () => {
     await user.tab({ shift: true });
     expect(screen.getByRole('link', { name: 'Written source' })).toHaveFocus();
   });
+
+  it('navigates independently cited Product claims and reports mixed revisions, omissions and corrections', async () => {
+    const citation = 'a'.repeat(64);
+    render(<ChatMessageRenderer message={makeMessage({ content: 'Summary', evidence: {
+      status: 'ok', product_answer: {
+        sections: [{ claims: [{
+          text: 'Repository one requires approval. <img src=x onerror=alert(1)>', citation_id: citation, source_id: 'repo-one', kind: 'repository',
+          native_revision: 'rev-3', analyzed_revision: 'rev-2', evidence: [
+            { label: 'Source code', url: 'https://example.test/one#L7' },
+            { label: 'Unsafe source', url: 'javascript:alert(1)' },
+          ], corrections: [{ revision: 4, summary: 'Review before release.', conflicting_inference: true }],
+        }, {
+          text: 'Document records a rollback.', citation_id: 'b'.repeat(64), source_id: 'guide-one', kind: 'guide',
+          native_revision: 'doc-v1', analyzed_revision: 'doc-v1', evidence: [{ label: 'Version doc-v1' }],
+        }] }],
+        coverage: { status: 'partial', missing_sources: ['service'], unavailable_services: [] },
+        mixed_revisions: [{ source_id: 'repo-one', revisions: ['rev-2', 'rev-3'] }],
+        truncation: { truncated: true },
+      },
+    } })} />);
+    const evidence = screen.getByRole('region', { name: 'Answer evidence' });
+    expect(evidence).toHaveTextContent('Partial results');
+    expect(evidence).toHaveTextContent('Missing sources: service');
+    expect(evidence).toHaveTextContent('repo-one: rev-2, rev-3');
+    expect(evidence).toHaveTextContent('Some cited claims were omitted');
+    expect(evidence).toHaveTextContent('<img src=x onerror=alert(1)>');
+    expect(evidence.querySelector('img')).toBeNull();
+    const citationLinks = screen.getAllByRole('link', { name: /^Citation [12]$/ });
+    expect(citationLinks).toHaveLength(2);
+    const user = userEvent.setup();
+    await user.tab();
+    expect(citationLinks[0]).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(screen.getByLabelText('Citation 1 source')).toHaveFocus();
+    expect(screen.getByLabelText('Citation 1 source')).toHaveTextContent('Correction revision 4: Review before release. (conflicts with inferred claim)');
+    expect(screen.getByRole('link', { name: 'Source code' })).toHaveAttribute('href', 'https://example.test/one#L7');
+    expect(screen.queryByRole('link', { name: 'Unsafe source' })).not.toBeInTheDocument();
+    expect(evidence).toHaveTextContent('Version doc-v1');
+  });
+
+  it('reports source checking while an answer is streaming', () => {
+    render(<ChatMessageRenderer message={makeMessage({ content: '', status: 'streaming' })} />);
+    expect(screen.getByText('Checking sources; citations are not ready.')).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Answer evidence' })).not.toBeInTheDocument();
+  });
   it('renders GFM tables', () => {
     const md = '| Header |\n|--------|\n| Cell |';
     const msg = makeMessage({ content: md });

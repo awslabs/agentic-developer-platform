@@ -10,6 +10,7 @@
     "updated_at": { "type": "string", "format": "date-time" },
     "node_address": { "type": ["string", "null"] },
     "flow_id": { "type": ["string", "null"] },
+    "scope_hash": { "type": ["string", "null"], "pattern": "^[a-f0-9]{64}$" },
     "plan": { "type": "array", "items": { "type": "object", "required": ["id", "title", "status", "taskIds", "completed", "total"], "properties": { "id": { "type": "string" }, "title": { "type": "string" }, "status": { "type": "string" }, "taskIds": { "type": "array", "items": { "type": "string" } }, "completed": { "type": "integer" }, "total": { "type": "integer" } } } },
     "tasks": { "type": "array", "items": {
       "type": "object",

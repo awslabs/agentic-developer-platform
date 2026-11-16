@@ -295,3 +295,59 @@ run "execution_boundary_opt_in_only" {
     error_message = "Do not create workload boundaries without operator opt-in."
   }
 }
+
+run "environment_read_is_bound_to_key_and_function_context" {
+  command = plan
+  variables {
+    webhook_code_lambda_targets = {
+      "arn:aws:lambda:us-east-1:123456789012:function:adp-test-gitlab-webhook" = "arn:aws:iam::123456789012:role/adp-test-worker"
+    }
+    webhook_code_archive_prefix = "lambda-artifacts/webhook-ingress"
+    webhook_code_environment_keys = {
+      "arn:aws:lambda:us-east-1:123456789012:function:adp-test-gitlab-webhook" = "arn:aws:kms:us-east-1:123456789012:key/11111111-1111-1111-1111-111111111111"
+    }
+  }
+  assert {
+    condition = one([for s in jsondecode(aws_iam_role_policy.webhook_code_lambda[0].policy).Statement : s if s.Sid == "ReadLambdaEnvironment0"]).Condition.StringEquals == {
+      "kms:CallerAccount"                            = "123456789012"
+      "kms:EncryptionContext:aws:lambda:FunctionArn" = ["arn:aws:lambda:us-east-1:123456789012:function:adp-test-gitlab-webhook"]
+    }
+    error_message = "Decrypt must require the actual Lambda encryption context and account."
+  }
+  assert {
+    condition     = one([for s in jsondecode(aws_iam_role_policy.webhook_code_ceiling[0].policy).Statement : s if s.Sid == "DenyOtherEnvironmentKeys"]).NotResource == ["arn:aws:kms:us-east-1:123456789012:key/11111111-1111-1111-1111-111111111111"]
+    error_message = "The ceiling must deny every other key even if a key policy permits it."
+  }
+  assert {
+    condition     = one([for s in jsondecode(aws_iam_role_policy.webhook_code_ceiling[0].policy).Statement : s if s.Sid == "DenyUnboundLambdaEnvironment0"]).Condition.StringNotEquals["kms:EncryptionContext:aws:lambda:FunctionArn"] == ["arn:aws:lambda:us-east-1:123456789012:function:adp-test-gitlab-webhook"]
+    error_message = "The ceiling must deny other or absent function contexts on the shared key."
+  }
+}
+
+run "environment_key_cannot_admit_another_function" {
+  command = plan
+  variables {
+    webhook_code_lambda_targets = {
+      "arn:aws:lambda:us-east-1:123456789012:function:adp-test-gitlab-webhook" = "arn:aws:iam::123456789012:role/adp-test-worker"
+    }
+    webhook_code_archive_prefix = "lambda-artifacts/webhook-ingress"
+    webhook_code_environment_keys = {
+      "arn:aws:lambda:us-east-1:123456789012:function:unadmitted" = "arn:aws:kms:us-east-1:123456789012:key/11111111-1111-1111-1111-111111111111"
+    }
+  }
+  expect_failures = [aws_iam_role.webhook_code[0]]
+}
+
+run "environment_key_cannot_cross_accounts" {
+  command = plan
+  variables {
+    webhook_code_lambda_targets = {
+      "arn:aws:lambda:us-east-1:123456789012:function:adp-test-gitlab-webhook" = "arn:aws:iam::123456789012:role/adp-test-worker"
+    }
+    webhook_code_archive_prefix = "lambda-artifacts/webhook-ingress"
+    webhook_code_environment_keys = {
+      "arn:aws:lambda:us-east-1:123456789012:function:adp-test-gitlab-webhook" = "arn:aws:kms:us-east-1:999999999999:key/11111111-1111-1111-1111-111111111111"
+    }
+  }
+  expect_failures = [aws_iam_role.webhook_code[0]]
+}

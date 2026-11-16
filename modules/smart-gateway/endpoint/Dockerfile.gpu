@@ -1,0 +1,26 @@
+# syntax=docker/dockerfile:1
+FROM python:3.12-slim-bookworm
+
+ARG TORCH_BACKEND=default
+
+COPY --from=ghcr.io/astral-sh/uv:0.12.17 /uv /uvx /bin/
+COPY requirements.gpu.txt /tmp/requirements.gpu.txt
+COPY patch_fp16_autocast.py /tmp/patch_fp16_autocast.py
+
+ENV HF_HOME=/data/huggingface \
+    VON_CHECKPOINT_DIR=/data/huggingface \
+    PYTHONUNBUFFERED=1
+
+RUN test "${TORCH_BACKEND}" = default \
+ && uv pip install --system --requirement /tmp/requirements.gpu.txt \
+ && python3 /tmp/patch_fp16_autocast.py \
+ && mkdir -p "${HF_HOME}" \
+ && hf download wfzyx/von --local-dir /data/huggingface \
+ && groupadd --gid 1001 von \
+ && useradd --uid 1001 --gid 1001 --shell /usr/sbin/nologin --create-home von \
+ && chown -R von:von /data/huggingface
+
+USER von
+EXPOSE 8000
+ENTRYPOINT ["von", "serve"]
+CMD ["--host", "0.0.0.0", "--port", "8000"]

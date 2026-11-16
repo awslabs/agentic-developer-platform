@@ -2,6 +2,8 @@
 
 import base64
 import asyncio
+import logging
+import re
 import ssl
 from datetime import UTC, datetime
 from urllib.parse import quote, urlparse
@@ -10,6 +12,29 @@ import httpx
 from botocore.exceptions import BotoCoreError, ClientError
 
 from l5_services.devops.resource_scope import ScopeError, evaluate_role_scope
+
+LOGGER = logging.getLogger(__name__)
+
+
+def _association_call(client, operation, **parameters):
+    """Retain the failed API step without logging provider payloads or credentials."""
+    try:
+        return getattr(client, operation)(**parameters)
+    except (ClientError, BotoCoreError, ConnectionError, TimeoutError) as exc:
+        response = exc.response if isinstance(exc, ClientError) else {}
+        code = (response.get("Error") or {}).get("Code", type(exc).__name__)
+        request_id = (response.get("ResponseMetadata") or {}).get("RequestId", "unavailable")
+        def safe(value):
+            return str(value) if re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", str(value)) else "unavailable"
+        LOGGER.warning("DevOps association API failed: operation=%s code=%s request_id=%s",
+                       operation, safe(code), safe(request_id))
+        if operation == "associate_service":
+            reason = "association_outcome_unknown"
+        else:
+            stage = "discovery" if operation == "list_associations" else "readback"
+            failure = "denied" if code in {"AccessDenied", "AccessDeniedException", "UnauthorizedException"} else "unavailable"
+            reason = f"association_{stage}_{failure}"
+        raise AccessDenied(reason) from exc
 
 
 class AccessDenied(ValueError):
@@ -87,12 +112,16 @@ class AWSAccessAdapter:
                          {"sourceAws": {"accountId": selection.account_id, "accountType": "source",
                                         "assumableRoleArn": selection.role_arn}})
         matches = []
+        listed = 0
         token = None
         visited = set()
         while True:
-            page = host_client.list_associations(agentSpaceId=space_id,
-                                                 **({"nextToken": token} if token else {}))
-            for item in page.get("associations") or []:
+            page = _association_call(host_client, "list_associations", agentSpaceId=space_id,
+                                     **({"nextToken": token} if token else {}))
+            if not isinstance(page.get("associations"), list):
+                raise AccessDenied("association_discovery_incomplete")
+            for item in page["associations"]:
+                listed += 1
                 current = item.get("configuration") or {}
                 selected = current.get("aws") or current.get("sourceAws") or {}
                 if selected.get("accountId") == selection.account_id:
@@ -111,19 +140,15 @@ class AWSAccessAdapter:
             association_id = matches[0].get("associationId")
         else:
             if reconcile_only:
+                LOGGER.warning("DevOps association reconciliation found no matching account: listed=%d", listed)
                 raise AccessDenied("association_outcome_unknown")
-            try:
-                created = host_client.associate_service(agentSpaceId=space_id, serviceId="aws",
-                                                        configuration=configuration)
-                association_id = (created.get("association") or {}).get("associationId")
-            except (ClientError, BotoCoreError, ConnectionError, TimeoutError) as exc:
-                raise AccessDenied("association_outcome_unknown") from exc
+            created = _association_call(host_client, "associate_service", agentSpaceId=space_id,
+                                        serviceId="aws", configuration=configuration)
+            association_id = (created.get("association") or {}).get("associationId")
         if not association_id:
             raise AccessDenied("association_outcome_unknown")
-        try:
-            observed = host_client.get_association(agentSpaceId=space_id, associationId=association_id)
-        except (ClientError, BotoCoreError, ConnectionError, TimeoutError) as exc:
-            raise AccessDenied("association_outcome_unknown") from exc
+        observed = _association_call(host_client, "get_association", agentSpaceId=space_id,
+                                     associationId=association_id)
         association = observed.get("association") or {}
         if (association.get("associationId") != association_id
                 or association.get("agentSpaceId") != space_id

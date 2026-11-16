@@ -90,14 +90,14 @@ def prepare(namespace, baseline_image, baseline_source, rollback_source, approve
             "migration_mode": "retained", "data_readback": "pending"}
 
 
-def switch_compatible(namespace, current_image, desired_image, *, restore, quiesce=False, run=command):
+def switch_compatible(namespace, current_image, desired_image, *, restore, quiesce=False, onboarding_enabled=False, run=command):
     require(re.fullmatch(r"[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?", namespace),
             "Invalid recovery namespace")
     for image in (current_image, desired_image):
         require(re.fullmatch(r"[^@\s]+@sha256:[0-9a-f]{64}", str(image)),
                 "Recovery requires digest-pinned images")
     require(current_image.split("@", 1)[0] == desired_image.split("@", 1)[0]
-            and type(restore) is bool and type(quiesce) is bool
+            and type(restore) is bool and type(quiesce) is bool and type(onboarding_enabled) is bool
             and ((quiesce and not restore and current_image == desired_image)
                  or (not quiesce and current_image != desired_image)),
             "Recovery images must be qualified artifacts in one reviewed repository")
@@ -117,14 +117,16 @@ def switch_compatible(namespace, current_image, desired_image, *, restore, quies
     flag_values = {item["name"]: item.get("value") for item in flags}
     require(len(flags) == 2 and set(flag_values) ==
             {"BG_PRODUCT_PROFILE_ENABLED", "BG_PRODUCT_ONBOARDING_ENABLED"}
-            and flag_values["BG_PRODUCT_ONBOARDING_ENABLED"] == "false",
-            "Product admissions must be unambiguous and onboarding disabled")
+            and all(flag.get("value") in ("true", "false") and "valueFrom" not in flag for flag in flags),
+            "Product admissions must have unambiguous boolean values")
     require(containers[0].get("image") in (current_image, desired_image),
             "Recovery observed an unqualified Gateway image")
-    desired_flag = "true" if restore else "false"
-    expected_flag = ("true", "false") if quiesce or (restore and containers[0]["image"] == desired_image) else (
-        desired_flag if containers[0]["image"] == desired_image else "false",)
-    require(flag_values["BG_PRODUCT_PROFILE_ENABLED"] in expected_flag,
+    enabled_flags = {"BG_PRODUCT_PROFILE_ENABLED": "true",
+                     "BG_PRODUCT_ONBOARDING_ENABLED": "true" if onboarding_enabled else "false"}
+    disabled_flags = {name: "false" for name in enabled_flags}
+    desired_flags = enabled_flags if restore else disabled_flags
+    expected_flags = (enabled_flags, disabled_flags) if quiesce or (restore and containers[0]["image"] == desired_image) else (disabled_flags,)
+    require(flag_values in expected_flags,
             "Product admissions differ from the qualified recovery stage")
     status, replicas = current.get("status", {}), current["spec"].get("replicas")
     require(type(replicas) is int and replicas > 0, "Recovery requires bounded replicas")
@@ -132,15 +134,15 @@ def switch_compatible(namespace, current_image, desired_image, *, restore, quies
         require(status.get("readyReplicas") == replicas
                 and status.get("observedGeneration") == metadata.get("generation"),
                 "Recovery cannot switch to an unready baseline")
-    if containers[0]["image"] != desired_image or flag_values["BG_PRODUCT_PROFILE_ENABLED"] != desired_flag:
-        desired = copy.deepcopy(current)
-        desired.pop("status", None)
-        gateway = next(item for item in desired["spec"]["template"]["spec"]["containers"]
-                       if item.get("name") == "bedrockgateway")
-        gateway["image"] = desired_image
-        for item in gateway["env"]:
-            if item.get("name") == "BG_PRODUCT_PROFILE_ENABLED":
-                item["value"] = desired_flag
+    desired = copy.deepcopy(current)
+    desired.pop("status", None)
+    gateway = next(item for item in desired["spec"]["template"]["spec"]["containers"]
+                   if item.get("name") == "bedrockgateway")
+    gateway["image"] = desired_image
+    for item in gateway["env"]:
+        if item.get("name") in desired_flags:
+            item["value"] = desired_flags[item["name"]]
+    if containers[0]["image"] != desired_image or flag_values != desired_flags:
         endpoint = f"/apis/apps/v1/namespaces/{namespace}/deployments/bedrockgateway"
         run(["-n", namespace, "replace", "--raw", endpoint, "-f", "-"], json.dumps(desired))
     run(["-n", namespace, "rollout", "status", "deployment/bedrockgateway", "--timeout=900s"])
@@ -149,17 +151,24 @@ def switch_compatible(namespace, current_image, desired_image, *, restore, quies
                if item.get("name") == "bedrockgateway"]
     actual_flags = {item.get("name"): item.get("value") for item in serving[0].get("env", [])} if len(serving) == 1 else {}
     actual = observed.get("status", {})
+    replicas = observed["spec"].get("replicas")
+    # HPA may scale after the resourceVersion-protected write. Follow its
+    # current desired count while still checking every other spec field.
+    expected_spec = {key: value for key, value in desired["spec"].items() if key != "replicas"}
+    observed_spec = {key: value for key, value in observed["spec"].items() if key != "replicas"}
     require(observed.get("metadata", {}).get("uid") == metadata["uid"]
             and len(serving) == 1 and serving[0].get("image") == desired_image
-            and actual_flags.get("BG_PRODUCT_PROFILE_ENABLED") == desired_flag
-            and actual_flags.get("BG_PRODUCT_ONBOARDING_ENABLED") == "false"
-            and observed["spec"].get("replicas") == replicas
+            and all(actual_flags.get(name) == value for name, value in desired_flags.items())
+            and sum(item.get("name") in desired_flags for item in serving[0].get("env", [])) == 2
+            and observed_spec == expected_spec
+            and type(replicas) is int and replicas > 0
             and actual.get("readyReplicas") == replicas
             and actual.get("observedGeneration") == observed["metadata"].get("generation"),
             "Recovery image or admissions were not ready after protected switch")
     return {"from_image_digest": current_image.rsplit("@", 1)[1],
             "to_image_digest": desired_image.rsplit("@", 1)[1],
-            "admissions_enabled": restore, "gateway_uid": metadata["uid"],
+            "admissions_enabled": restore, "product_onboarding_enabled": restore and onboarding_enabled,
+            "gateway_uid": metadata["uid"],
             "ready_replicas": replicas, **({"admissions_disabled": True} if quiesce else {})}
 
 

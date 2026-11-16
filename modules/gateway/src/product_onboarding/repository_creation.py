@@ -284,6 +284,12 @@ async def create_confirmed_repository(installation_id: int, plan: dict, operatio
         applied = await client.installation_request(installation_id, "GET", f"{target}/branches/{quote(branch, safe='')}/protection")
         if protection_policy(applied) != policy:
             raise ValueError("Provider protection readback differs from the confirmed policy")
-        return {"native_id": repository_id, "owner_native_id": plan["owner_native_id"], "applied_plan": plan}
+        return {
+            "native_id": repository_id,
+            "owner_native_id": plan["owner_native_id"],
+            "applied_plan": plan,
+            "protections_applied": True,
+            "coverage": "complete",
+        }
 
     return await with_repository_client(create)

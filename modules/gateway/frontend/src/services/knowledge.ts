@@ -20,6 +20,68 @@ import type {
   BulkCommitResponse,
 } from '@/types';
 
+export interface ProductMap {
+  schema_version: number;
+  product_id: string;
+  groups: Array<{ id: string; source_id: string; name: string; analyzed_revision: string; publication_id: string }>;
+  components: Array<{ id: string; group_id: string; source_id: string; record_id: string; type: string;
+    name: string; file: string; line?: number; responsibility: string; analyzed_revision: string;
+    origin: string; coverage: Record<string, unknown>; evidence_refs: Array<{
+      version_id: string; start: number; end: number; object_key: string }> }>;
+  edges: Array<{ id: string; from_id: string; to_id: string; relation_type: string; source_id: string }>;
+  coverage: { status: string; omissions: string[]; analyzed_revisions: string[]; source_count: number;
+    max_nodes: number; truncated: boolean };
+}
+
+export async function getProductMap(productId: string, signal?: AbortSignal): Promise<ProductMap> {
+  const result = await apiClient.get<ProductMap>(`/agent-context/products/${encodeURIComponent(productId)}/map`, signal);
+  if (result?.product_id !== productId || result.schema_version !== 1 || !Array.isArray(result.groups)
+      || !Array.isArray(result.components) || !Array.isArray(result.edges) || !result.coverage) {
+    throw new Error('Product map changed or is unavailable. Refresh to retry.');
+  }
+  return result;
+}
+
+export interface ProductGuideSection {
+  guide_id: string;
+  section_id: string;
+  order: number;
+  title: string;
+  body: string;
+  role: string;
+  objective: string;
+  source_revision: string;
+  source_paths: string[];
+  citations: Array<{ bucket: string; object_key: string; version_id: string; sha256: string; start: number; end: number }>;
+  coverage: { status: string; omitted_uncited_sections?: number; truncated?: boolean; unavailable_stages?: string[] };
+}
+
+export interface ProductGuide {
+  guide_id: string;
+  source_id: string;
+  analyzed_revision: string;
+  producer_version: string;
+  configuration_revision: number;
+  coverage: ProductGuideSection['coverage'];
+  sections: ProductGuideSection[];
+}
+
+const guidePath = (productId: string) => `/agent-context/products/${encodeURIComponent(productId)}/guides`;
+
+export async function listProductGuides(productId: string, filters: { source?: string; role?: string; objective?: string } = {}, signal?: AbortSignal) {
+  const result = await apiClient.get<{ guides: ProductGuide[]; coverage?: ProductGuide['coverage'] }>(`${guidePath(productId)}${buildQueryString(filters)}`, signal);
+  if (!Array.isArray(result?.guides)) throw new Error('Guide list is unavailable. Please retry.');
+  return result;
+}
+
+export async function getProductGuide(productId: string, guideId: string, signal?: AbortSignal) {
+  const guide = await apiClient.get<ProductGuide>(`${guidePath(productId)}/${encodeURIComponent(guideId)}`, signal);
+  if (guide?.guide_id !== guideId || !Array.isArray(guide.sections)) {
+    throw new Error('Guide detail changed or is unavailable. Refresh guides.');
+  }
+  return guide;
+}
+
 // ---------------------------------------------------------------------------
 // Asset CRUD
 // ---------------------------------------------------------------------------
@@ -63,7 +125,7 @@ export async function listAssets(params?: {
   if (params?.scope === 'product' && (!params.productId || items.some(
     (item) => item.product_id !== params.productId || item.owner_sub || item.project_id,
   ))) {
-    throw new Error("Could not confirm this Product's knowledge. Please refresh and try again.");
+    throw new Error("Could not confirm this Product's context. Please refresh and try again.");
   }
   return {
     items: items.map(transformAsset),
@@ -122,6 +184,127 @@ export async function getAssetDetail(assetId: string): Promise<KnowledgeAsset> {
 export async function createAsset(body: AssetCreateRequest): Promise<KnowledgeAsset> {
   const response = await apiClient.post<RawAsset>('/api/agent-context/assets', body);
   return transformAsset(response);
+}
+
+export interface ProductKnowledgeSource {
+  provider?: string;
+  kind?: string;
+  profile_managed?: boolean;
+  profile_policy?: 'off' | 'excluded' | 'enabled';
+  last_attempt_at?: string | null;
+  ingested_revision?: string | null;
+  binding_id: string;
+  name?: string;
+  source_ref?: string;
+  connection_name?: string;
+  connection_id?: string;
+  project_id?: string;
+  project_name?: string;
+  included: boolean;
+  eligible: boolean;
+  needs_reconnect?: boolean;
+  can_manage: boolean;
+  asset_id?: string;
+  status?: string;
+  keep_updated?: boolean;
+  revision?: number;
+  last_refreshed_at?: string | null;
+  error?: string | null;
+}
+
+export interface ProductDiffImpact {
+  source_binding_id: string;
+  base_revision: string;
+  head_revision: string;
+  changes: Array<{ old_path: string; new_path: string; status: string; reason: string }>;
+  omissions: Array<{ status: string; reason: string; old_path?: string; new_path?: string }>;
+  affected: Array<{ record_id: string; file: string; source_revision: string; evidence_refs: Array<{ start: number; end: number }>; reason?: string }>;
+  components: Array<{ file: string; source_id: string }>;
+  candidate_tests: Array<{ file: string; reason: string; source_revision: string; evidence_refs: Array<{ start: number; end: number }>; advisory: true }>;
+  coverage: { test_coverage: string; unresolved_changes: number; dynamic_calls: string };
+  truncated: boolean;
+}
+
+export async function getProductDiffImpact(productId: string, request: {
+  source_binding_id: string; base_revision: string; head_revision: string; diff: string;
+}): Promise<ProductDiffImpact> {
+  const result = await apiClient.post<ProductDiffImpact>(
+    `/agent-context/products/${encodeURIComponent(productId)}/impact`, request,
+  );
+  if (result?.source_binding_id !== request.source_binding_id || result.base_revision !== request.base_revision
+      || result.head_revision !== request.head_revision || !Array.isArray(result.candidate_tests)
+      || !Array.isArray(result.affected) || !Array.isArray(result.omissions) || !result.coverage) {
+    throw new Error('Could not confirm the pinned impact result. Please retry.');
+  }
+  return result;
+}
+
+export async function listProductKnowledgeSources(productId: string, after?: string) {
+  const result = await apiClient.get<{ product_id: string; items: ProductKnowledgeSource[]; after: string | null }>(
+    `/agent-context/products/${encodeURIComponent(productId)}/sources${buildQueryString({ after })}`,
+  );
+  if (result.product_id !== productId || !Array.isArray(result.items)) throw new Error('Could not confirm Product sources.');
+  return result;
+}
+
+export async function updateKnowledgeRefresh(assetId: string, enabled: boolean, revision: number) {
+  return apiClient.patch<{ enabled: boolean; revision: number }>(
+    `/agent-context/assets/${encodeURIComponent(assetId)}/refresh`, { enabled, revision },
+  );
+}
+
+export async function includeProductKnowledgeSource(productId: string, bindingId: string, sourceRef: string, keepUpdated: boolean) {
+  const result = await apiClient.post<RawAsset>(
+    `/agent-context/products/${encodeURIComponent(productId)}/sources/${encodeURIComponent(bindingId)}`,
+    { source_ref: sourceRef, keep_updated: keepUpdated },
+  );
+  if (result.product_id !== productId || result.owner_sub || result.project_id) throw new Error('Could not confirm Product source registration.');
+  return transformAsset(result);
+}
+
+export interface ProductContextConfiguration {
+  schema_version: 1;
+  profile_sources?: { enabled: boolean; excluded_binding_ids: string[] };
+  sources: Array<{ kind: 'binding' | 'asset'; id: string }>;
+  capabilities: { search: boolean; structure: boolean; documentation: boolean; impact: boolean };
+  engines: { search: 'search-v1'; structure: 'scip-v1'; documentation: 'markdown-v1' };
+  refresh: { enabled: boolean; interval_minutes: number };
+  limits: { compute_seconds: number; model_tokens: number; concurrency: number };
+}
+
+export interface ProductContextConfigurationView {
+  product_id: string;
+  revision: number;
+  requested: ProductContextConfiguration;
+  effective: ProductContextConfiguration;
+  availability: Record<keyof ProductContextConfiguration['capabilities'], boolean>;
+  reasons: Partial<Record<keyof ProductContextConfiguration['capabilities'], string>>;
+  source_availability: Array<{ kind: 'binding' | 'asset'; id: string; state: 'available' | 'connection_unavailable' | 'read_invalidated' }>;
+  coverage: 'complete' | 'partial';
+  can_configure: boolean;
+}
+
+function confirmProductConfiguration(value: ProductContextConfigurationView, productId: string) {
+  if (value?.product_id !== productId || !Number.isInteger(value.revision) || !value.requested || !value.effective) {
+    throw new Error('Could not confirm Product Context configuration. Please refresh and try again.');
+  }
+  return value;
+}
+
+export async function getProductContextConfiguration(productId: string, signal?: AbortSignal) {
+  const result = await apiClient.get<ProductContextConfigurationView>(
+    `/agent-context/products/${encodeURIComponent(productId)}/configuration`, signal,
+  );
+  return confirmProductConfiguration(result, productId);
+}
+
+export async function setProductContextConfiguration(
+  productId: string, expectedRevision: number, requested: ProductContextConfiguration, signal?: AbortSignal,
+) {
+  const result = await apiClient.put<ProductContextConfigurationView>(
+    `/agent-context/products/${encodeURIComponent(productId)}/configuration`, { ...requested, expected_revision: expectedRevision }, signal,
+  );
+  return confirmProductConfiguration(result, productId);
 }
 
 /** Soft-delete an asset. */
@@ -268,6 +451,7 @@ interface RawAsset {
   project_id: string | null;
   product_id?: string | null;
   can_manage?: boolean;
+  can_download?: boolean;
   status: string;
   last_error: string | null;
   retry_count: number;
@@ -289,6 +473,7 @@ function transformAsset(raw: RawAsset): KnowledgeAsset {
     projectId: raw.project_id,
     productId: raw.product_id ?? null,
     canManage: raw.can_manage === true,
+    canDownload: raw.can_download === true,
     status: raw.status as KnowledgeAsset['status'],
     lastError: raw.last_error,
     retryCount: raw.retry_count ?? 0,

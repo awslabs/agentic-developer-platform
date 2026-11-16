@@ -1,0 +1,114 @@
+name: GitLab Flow Configuration
+on:
+  workflow_dispatch:
+    inputs:
+      account_id:
+        description: Reviewed AWS account
+        required: true
+        type: string
+      environment:
+        description: Deployment environment
+        type: string
+        default: dev
+      gateway_revision:
+        description: Exact successfully deployed gateway and tick source
+        required: true
+        type: string
+      worker_revision:
+        description: Exact successfully deployed worker source
+        required: true
+        type: string
+      gateway_run:
+        description: Successful protected Gateway Deploy run ID
+        required: true
+        type: string
+      worker_run:
+        description: Successful protected worker rollout run ID
+        required: true
+        type: string
+      expected_tick_environment_sha256:
+        description: Reviewed canonical tick environment hash
+        required: true
+        type: string
+      execute:
+        description: Apply the verified configuration; false performs read-only preflight
+        type: boolean
+        default: false
+      automation_registry:
+        description: Configure Product-managed repositories on an already enabled GitLab flow
+        type: boolean
+        default: false
+
+concurrency:
+  # Registry-only writes are fenced by Lambda RevisionId and do not change rollout flags.
+  # Keep them serial without waiting behind unrelated gateway releases.
+  group: ${{ inputs.automation_registry && format('gitlab-registry-{0}', inputs.environment) || format('gateway-release-{0}', inputs.environment) }}
+  cancel-in-progress: false
+  queue: max
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  configure:
+    if: github.ref == 'refs/heads/main'
+    runs-on: arc-runner-deploy
+    environment: adp-gitlab-flow-deploy-${{ inputs.environment }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Verify source belongs to reviewed main history
+        env:
+          GATEWAY_REVISION: ${{ inputs.gateway_revision }}
+          WORKER_REVISION: ${{ inputs.worker_revision }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git fetch origin main
+          git merge-base --is-ancestor HEAD FETCH_HEAD
+          [[ "$GATEWAY_REVISION" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$WORKER_REVISION" =~ ^[0-9a-f]{40}$ ]]
+          git merge-base --is-ancestor "$GATEWAY_REVISION" HEAD
+          git merge-base --is-ancestor "$WORKER_REVISION" HEAD
+      - name: Establish trusted deployment identity
+        uses: ./.github/actions/trusted-deployment
+        with:
+          role_arn: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
+          region: ${{ vars.ADP_DEPLOY_REGION || 'us-east-1' }}
+      - name: Verify and configure GitLab flow rollout
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_ACCOUNT: ${{ inputs.account_id }}
+          TARGET_ENVIRONMENT: ${{ inputs.environment }}
+          TARGET_REGION: ${{ vars.ADP_DEPLOY_REGION || 'us-east-1' }}
+          GATEWAY_REVISION: ${{ inputs.gateway_revision }}
+          WORKER_REVISION: ${{ inputs.worker_revision }}
+          GATEWAY_RUN: ${{ inputs.gateway_run }}
+          WORKER_RUN: ${{ inputs.worker_run }}
+          EXPECTED_ENVIRONMENT: ${{ inputs.expected_tick_environment_sha256 }}
+          EXECUTE: ${{ inputs.execute }}
+          AUTOMATION_REGISTRY: ${{ inputs.automation_registry }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [[ "$EXECUTE" == true ]]; then args+=(--execute); fi
+          if [[ "$AUTOMATION_REGISTRY" == true ]]; then args+=(--automation-registry); fi
+          python3 modules/source-control/gitlab/delivery-flow/configure.py \
+            --account "$TARGET_ACCOUNT" --region "$TARGET_REGION" --environment "$TARGET_ENVIRONMENT" \
+            --repository "$GITHUB_REPOSITORY" --gateway-revision "$GATEWAY_REVISION" --worker-revision "$WORKER_REVISION" \
+            --gateway-run "$GATEWAY_RUN" --worker-run "$WORKER_RUN" \
+            --expected-tick-environment-sha256 "$EXPECTED_ENVIRONMENT" \
+            --output "$RUNNER_TEMP/gitlab-flow-configuration.json" "${args[@]}"
+      - name: Retain configuration verification
+        if: always()
+        run: |
+          if [[ -f "$RUNNER_TEMP/gitlab-flow-configuration.json" ]]; then
+            cat "$RUNNER_TEMP/gitlab-flow-configuration.json" >> "$GITHUB_STEP_SUMMARY"
+          fi

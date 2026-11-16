@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import pytest
 from botocore.exceptions import ClientError
 from fastapi import HTTPException, Request
-from l5_services.adapters.well_architected.binding import ProfileAdapter, ProfileSelection
+from l5_services.adapters.well_architected.binding import ProfileAdapter, ProfileSelection, created_profile_name
 from l5_services.adapters.well_architected.results import normalize_wa_result
 from l5_services.api.configuration import view
 from l5_services.models.base import Base as L5Base
@@ -26,6 +26,8 @@ from l5_services.source_manifest import package_architecture_sources
 from sqlalchemy import select
 
 from src.auth.aws_connection_authority import connection_binding
+from src.budget.native_service_budget import policy_reference
+from src.budget.well_architected_budget import entity_id
 from src.internal.assume_role_routes import get_secrets_manager
 from src.internal.auth_deps import verify_internal_or_irsa
 from src.internal.l5_credential_routes import ConnectionRef, CredentialSessionRequest, get_l5_work_authorizer
@@ -47,6 +49,21 @@ async def installed_wa(test_client, test_engine, db_session, app, source_member,
     created = await test_client.post("/v1/products", json=REQUEST, headers=HEADERS)
     assert created.status_code == 201, created.text
     product_id, project_id = created.json()["product_id"], created.json()["project_id"]
+    profile_path = f"/v1/products/{product_id}/projects/{project_id}"
+    selected = await test_client.patch(
+        profile_path + "/configuration",
+        json={
+            "configuration": {
+                "selected_capabilities": [
+                    {"capability": "well_architected", "ownership_mode": "managed"},
+                    {"capability": "devops", "ownership_mode": "managed"},
+                ]
+            }
+        },
+        headers={"Idempotency-Key": "wa-product-capability-0001", "If-Profile-Revision": "1"},
+    )
+    assert selected.status_code == 200, selected.text
+    profile = (await test_client.get(profile_path)).json()
     tenant, owner = source_member.org_id, source_member.user_id
     now = datetime.now(UTC)
     account, region = "123456789012", "us-east-1"
@@ -131,13 +148,23 @@ async def installed_wa(test_client, test_engine, db_session, app, source_member,
         current_revision=1,
         handoff_state="linked",
     )
+    budget = BudgetConfig(
+        id="wa-budget",
+        org_id=tenant,
+        entity_type="native_service",
+        entity_id=entity_id({"tenant_id": tenant, "product_id": product_id, "project_id": project_id}),
+        period_type="monthly",
+        budget_amount_usd=Decimal("2000"),
+        enforcement_mode="hard",
+        updated_at=now,
+    )
     settings = {
         "service_id": "well_architected",
         "enabled": True,
         "capabilities": ["architecture_review"],
         "connection_ref": connection_ref,
         "source_refs": [source],
-        "profile_ref": source,
+        "profile_ref": {**source, "record_type": "product", "record_id": product_id, "record_revision": str(profile["revision"])},
         "triggers": [
             {
                 "trigger_id": "manual-review",
@@ -159,7 +186,7 @@ async def installed_wa(test_client, test_engine, db_session, app, source_member,
             "concurrency": 5,
             "max_polls": 20,
             "max_provider_attempts": 1,
-            "policy_ref": {**connection_ref, "record_type": "policy", "record_id": "wa-budget"},
+            "policy_ref": policy_reference(budget, project_id),
         },
         "well_architected": {
             "review_mode": "source_only",
@@ -391,15 +418,7 @@ async def installed_wa(test_client, test_engine, db_session, app, source_member,
             version,
             binding,
             template,
-            BudgetConfig(
-                id="wa-budget",
-                org_id=tenant,
-                entity_type="org",
-                entity_id=tenant,
-                period_type="monthly",
-                budget_amount_usd=Decimal("2000"),
-                enforcement_mode="hard",
-            ),
+            budget,
         ]
     )
     await db_session.commit()
@@ -858,13 +877,17 @@ async def test_scoped_backend_rejects_unqualified_admission(installed_wa, db_ses
     assert not state.queue
 
 
-async def test_scoped_setup_creates_fenced_native_authority(installed_wa, db_session, test_client, app, source_member):
+@pytest.mark.parametrize("action", ["create", "link"])
+async def test_scoped_setup_creates_fenced_native_authority(installed_wa, db_session, test_client, app, source_member, action):
     state = installed_wa
+    body = {"action": action, "configuration_revision": 1}
+    if action == "link":
+        body["native_resource_ref"] = state.binding.native_resource_ref
     await state.backend.start_binding(
         state.product_id,
         state.project_id,
         "well_architected",
-        {"action": "link", "configuration_revision": 1, "native_resource_ref": state.binding.native_resource_ref},
+        body,
         "wa-setup-qualification-0001",
     )
     work = await db_session.scalar(select(SetupWork))
@@ -896,8 +919,38 @@ async def test_scoped_setup_creates_fenced_native_authority(installed_wa, db_ses
     assert denied.value.detail == {"code": "stale_delegation_or_attempt"}
     permit = await get_l5_work_authorizer(db_session)(state.template, request)
     policy = json.loads(permit.session_policy)
+    assert len(permit.session_policy) <= 2048
     assert "wellarchitected:CreateAgentProfile" in json.dumps(policy)
     assert "StartAgentRecommendationGeneration" not in json.dumps(policy)
+    tagging = [row for row in policy["Statement"] if row["Action"] == "wellarchitected:TagResource"]
+    if action == "create":
+        from l5_services.adapters.well_architected.binding import ProfileIdentitySelection
+
+        identity = state.binding.provider_identity
+        role = state.version.settings["well_architected"]["execution_role_ref"]["record_id"]
+        selection = ProfileIdentitySelection(
+            state.scope["tenant_id"],
+            state.product_id,
+            state.project_id,
+            identity["account_id"],
+            identity["region"],
+            identity["role_arn"],
+            role,
+            ("SECURITY",),
+        )
+        fingerprint = selection.scope_fingerprint()
+        assert len(tagging) == 1
+        assert tagging[0]["Resource"] == (
+            f"arn:aws:wellarchitected:{identity['region']}:{identity['account_id']}:agent-profile/"
+            + created_profile_name(fingerprint, work.operation_id)
+        )
+        assert tagging[0]["Condition"]["StringEquals"] == {
+            "aws:RequestedRegion": identity["region"],
+            "aws:RequestTag/adp:scope": fingerprint,
+        }
+        assert tagging[0]["Condition"]["ForAllValues:StringEquals"] == {"aws:TagKeys": ["adp:scope"]}
+    else:
+        assert not tagging
     assert permit.setup_verified["scope"] == state.scope
     assert permit.setup_verified["well_architected_settings"] == state.version.settings
     worker = source_member.model_copy(

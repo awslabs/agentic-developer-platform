@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/apache/devlake/cmd/adp-collector-worker/internal/collection"
+	"github.com/apache/devlake/cmd/adp-collector-worker/internal/sourceapi"
 	"github.com/aws/aws-sdk-go/aws"
 	"github.com/aws/aws-sdk-go/aws/credentials/endpointcreds"
 	"github.com/aws/aws-sdk-go/aws/credentials/stscreds"
@@ -182,6 +183,7 @@ func (gateway *Gateway) Recover(ctx context.Context, tenant, jobID, claimKey str
 }
 
 func (gateway *Gateway) Admit(ctx context.Context, tenant, jobID, claimKey string) (collection.Job, error) {
+	gateway.Contexts = nil
 	if tenant == "" || jobID == "" || claimKey == "" {
 		return collection.Job{}, ErrWork
 	}
@@ -189,18 +191,25 @@ func (gateway *Gateway) Admit(ctx context.Context, tenant, jobID, claimKey strin
 	if err := gateway.call(ctx, "POST", gateway.JobPath+"/claim", map[string]string{"claim_key": claimKey}, &gateway.Claim); err != nil {
 		return collection.Job{}, err
 	}
-	if gateway.Claim.JobID != jobID || gateway.Claim.TenantID != tenant || gateway.Claim.AttemptID == "" || gateway.Claim.Fence < 1 || len(gateway.Claim.Contexts) != 2 {
+	if gateway.Claim.JobID != jobID || gateway.Claim.TenantID != tenant || gateway.Claim.AttemptID == "" || gateway.Claim.Fence < 1 || len(gateway.Claim.Contexts) < 1 || len(gateway.Claim.Contexts) > 9 {
 		return collection.Job{}, ErrWork
 	}
 	job := collection.Job{Cutoff: gateway.Claim.Cutoff, PageSize: gateway.Claim.PageSize, PageLimit: gateway.Claim.PageLimit}
-	gateway.Contexts = make(map[collection.Source]SourceContext)
+	contexts := make(map[collection.Source]SourceContext)
+	handles := make(map[string]bool)
+	scopeKinds := map[string]string{
+		"github": "repository", "jira": "tracker", "atlassian-mcp": "tracker", "sonarqube": "quality_project", "jenkins": "ci_job",
+		"argocd": "deployment_application", "gitlab": "repository", "pagerduty": "incident_service",
+		"linear": "tracker_team", "slack": "communication_channel",
+	}
 	for _, requested := range gateway.Claim.Contexts {
 		var handle struct {
 			Handle string `json:"handle"`
 		}
-		if err := gateway.call(ctx, "POST", "/internal/v1/connector-contexts/resolve", requested, &handle); err != nil || handle.Handle == "" {
+		if err := gateway.call(ctx, "POST", "/internal/v1/connector-contexts/resolve", requested, &handle); err != nil || handle.Handle == "" || handles[handle.Handle] {
 			return collection.Job{}, ErrWork
 		}
+		handles[handle.Handle] = true
 		var current SourceContext
 		if err := gateway.call(ctx, "GET", "/internal/v1/connector-contexts/"+url.PathEscape(handle.Handle), nil, &current); err != nil {
 			return collection.Job{}, err
@@ -210,17 +219,47 @@ func (gateway *Gateway) Admit(ctx context.Context, tenant, jobID, claimKey strin
 			return collection.Job{}, ErrWork
 		}
 		selected := current.Selections[0]
-		if selected.TenantID != tenant || selected.ProjectID != current.ProjectID || selected.Revision == "" {
+		if selected.TenantID != tenant || selected.ProjectID != current.ProjectID || selected.Revision == "" ||
+			scopeKinds[current.Provider] == "" || selected.RecordType != scopeKinds[current.Provider] ||
+			selected.ConnectionID == "" || selected.RecordID == "" || current.CellID == "" ||
+			current.BindingID == "" || current.GrantID == "" || current.Consumer == "" ||
+			current.BindingRevision < 1 || current.SourceGeneration < 1 {
 			return collection.Job{}, ErrWork
 		}
-		source := collection.Source{Tool: current.Provider, TenantID: tenant, ProjectID: current.ProjectID, CellID: current.CellID,
+		tool, err := sourceTool(current.Provider, selected.RecordID)
+		if err != nil {
+			return collection.Job{}, err
+		}
+		source := collection.Source{Tool: tool, TenantID: tenant, ProjectID: current.ProjectID, CellID: current.CellID,
 			ConnectionID: selected.ConnectionID, BindingID: current.BindingID, BindingGeneration: current.SourceGeneration,
 			BindingRevision: current.BindingRevision, GrantID: current.GrantID, Consumer: current.Consumer, Scope: selected.RecordID}
+		if _, exists := contexts[source]; exists {
+			return collection.Job{}, ErrWork
+		}
 		current.Handle = handle.Handle
-		gateway.Contexts[source] = current
+		contexts[source] = current
 		job.Sources = append(job.Sources, source)
 	}
+	gateway.Contexts = contexts
 	return job, nil
+}
+
+func sourceTool(provider, scope string) (string, error) {
+	if provider == "atlassian-mcp" {
+		if sourceapi.SelectedBoardID(scope) == "" {
+			return "", ErrWork
+		}
+		return "jira", nil
+	}
+	if scope == "" {
+		return "", ErrWork
+	}
+	switch provider {
+	case "github", "jira", "sonarqube", "jenkins", "argocd", "gitlab", "pagerduty", "linear", "slack":
+		return provider, nil
+	default:
+		return "", ErrWork
+	}
 }
 
 func (gateway *Gateway) CurrentSource(ctx context.Context, source collection.Source) (collection.CurrentSource, error) {
@@ -252,13 +291,17 @@ type Page struct {
 }
 
 func (gateway *Gateway) Page(ctx context.Context, source collection.Source, kind string, page, limit int) (Page, error) {
+	current, exists := gateway.Contexts[source]
+	if !exists || current.Handle == "" || kind == "" || page < 1 || limit < 1 || limit > gateway.Claim.PageSize {
+		return Page{}, ErrWork
+	}
 	var result struct {
 		Payload  []byte `json:"payload"`
 		Complete *bool  `json:"complete"`
 		Private  *bool  `json:"private"`
 	}
 	query := url.Values{"kind": {kind}, "page": {jsonNumber(page)}, "limit": {jsonNumber(limit)}}
-	err := gateway.call(ctx, "GET", "/internal/v1/connector-contexts/"+url.PathEscape(gateway.Contexts[source].Handle)+"/page?"+query.Encode(), nil, &result)
+	err := gateway.call(ctx, "GET", "/internal/v1/connector-contexts/"+url.PathEscape(current.Handle)+"/page?"+query.Encode(), nil, &result)
 	if err != nil || result.Complete == nil || result.Private == nil || len(result.Payload) == 0 {
 		return Page{}, ErrWork
 	}

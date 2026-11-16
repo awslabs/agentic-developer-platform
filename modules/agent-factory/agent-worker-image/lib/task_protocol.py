@@ -10,7 +10,7 @@ import uuid
 SCHEMA_VERSION = "1.0"
 PROTOCOL_VERSION = 1
 MAX_FRAME_BYTES = 65536
-PROGRESS_STAGES = frozenset({"evidence_inventory", "analysis", "clarification", "synthesis"})
+PROGRESS_STAGES = frozenset({"evidence_inventory", "analysis", "clarification", "synthesis", "implementation", "validation", "publication"})
 
 _TASK_ID = re.compile(
     r"^tsk_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
@@ -129,7 +129,12 @@ def validate_bootstrap(value: object, assignment) -> dict:
     if "harness" in body:
         if model["transport"] != "openai_responses":
             raise TaskProtocolError("harness metadata requires Responses transport")
-        _exact(body["harness"], {"snapshot", "policy"}, {"tools", "traceparent"})
+        _exact(body["harness"], {"snapshot", "policy"}, {"tools", "traceparent", "model_input_transport"})
+        if "model_input_transport" in body["harness"]:
+            from lib.task_model_input import POLICY
+            policy = body["harness"]["model_input_transport"]
+            if not isinstance(policy, dict) or policy != POLICY or any(type(value) is not int for value in policy.values()):
+                raise TaskProtocolError("model input transport is not supported")
     limits = _exact(
         body["limits"],
         {"max_turns", "max_output_tokens_per_turn", "max_usd", "deadline_at"},
@@ -160,7 +165,7 @@ def validate_bootstrap(value: object, assignment) -> dict:
     return body
 
 
-def validate_child_frame(value: object, task_id: str) -> dict:
+def validate_child_frame(value: object, task_id: str, *, model_input_transport=False) -> dict:
     if not isinstance(value, dict):
         raise TaskProtocolError("task child frame is not an object")
     common = {"protocol_version", "type", "request_id", "task_id"}
@@ -196,8 +201,22 @@ def validate_child_frame(value: object, task_id: str) -> dict:
             raise TaskProtocolError("task progress frame is invalid")
     elif frame_type in {"control.request", "completion.request"}:
         _exact(value, common)
+    elif frame_type == "model.input.chunk":
+        body = _exact(value, common | {"turn_id", "sequence", "total_bytes", "content_sha256", "data_base64", "last"})
+        if (not _uuid4(body["turn_id"]) or type(body["sequence"]) is not int or not 1 <= body["sequence"] <= 32
+                or type(body["total_bytes"]) is not int or not 1 <= body["total_bytes"] <= 1048576
+                or not isinstance(body["content_sha256"], str) or not _SHA256.fullmatch(body["content_sha256"])
+                or not isinstance(body["data_base64"], str) or not 1 <= len(body["data_base64"]) <= 43692
+                or type(body["last"]) is not bool):
+            raise TaskProtocolError("invalid model input chunk")
     elif frame_type == "model.request":
-        if "responses_request" in value:
+        if "responses_transfer" in value:
+            body = _exact(value, common | {"turn_id", "responses_transfer"})
+            manifest = _exact(body["responses_transfer"], {"content_sha256", "total_bytes"})
+            if (not isinstance(manifest["content_sha256"], str) or not _SHA256.fullmatch(manifest["content_sha256"])
+                    or type(manifest["total_bytes"]) is not int or not 1 <= manifest["total_bytes"] <= 1048576):
+                raise TaskProtocolError("invalid model input transfer")
+        elif "responses_request" in value:
             body = _exact(value, common | {"turn_id", "responses_request"})
             response = _exact(body["responses_request"], {"input", "reasoning", "max_output_tokens"}, {"instructions", "tools", "parallel_tool_calls"})
             if "tools" in response:
@@ -231,7 +250,7 @@ def validate_child_frame(value: object, task_id: str) -> dict:
             if isinstance(inputs, str):
                 if not 1 <= len(inputs) <= 32000:
                     raise TaskProtocolError("Responses input exceeds bound")
-            elif isinstance(inputs, list) and 1 <= len(inputs) <= 64:
+            elif isinstance(inputs, list) and 1 <= len(inputs) <= (256 if model_input_transport else 64):
                 for item in inputs:
                     if isinstance(item, dict) and item.get("type") in {"function_call", "function_call_output"}:
                         if "tools" not in response:

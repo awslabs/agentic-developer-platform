@@ -68,6 +68,36 @@ run "gateway_backend_profile_is_bounded" {
     error_message = "Gateway profile exceeds IAM policy size limits."
   }
   assert {
+    condition = (
+      toset([for resource in flatten([
+        for statement in jsondecode(aws_iam_role_policy.gateway_backend[0].policy).Statement :
+        statement.Resource if statement.Effect == "Allow" && statement.Action == "s3:PutObject"
+        ]) : resource if strcontains(resource, "/cfn-templates/")]) == toset([
+        for name in ["aws_role_v1", "aws_role_v2", "aws_role_deploy_v1", "aws_role_product_v1"] :
+        "arn:aws:s3:::adp-test-frontend/cfn-templates/${name}.yaml"
+      ]) &&
+      toset([for resource in one([
+        for statement in jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement :
+        statement if try(statement.Sid, "") == "DenyOtherUploads"
+        ]).NotResource : resource if strcontains(resource, "/cfn-templates/")]) == toset([
+        for name in ["aws_role_v1", "aws_role_v2", "aws_role_deploy_v1", "aws_role_product_v1"] :
+        "arn:aws:s3:::adp-test-frontend/cfn-templates/${name}.yaml"
+      ])
+    )
+    error_message = "The role and its boundary must allow exactly the four published AWS setup templates, including shared Product access, without a template-prefix wildcard."
+  }
+  assert {
+    condition = (
+      one([for statement in jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement :
+        statement if statement.Effect == "Deny" && try(statement.Action, "") == "eks:DescribeCluster"
+      ]).NotResource == "arn:aws:eks:us-east-1:123456789012:cluster/adp-test-eks-cluster" &&
+      one([for statement in jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement :
+        statement if statement.Effect == "Deny" && try(toset(statement.Action), toset([])) == toset(["events:DisableRule", "events:EnableRule"])
+      ]).NotResource == "arn:aws:events:us-east-1:123456789012:rule/bedrockgw-test-pricing-refresh-schedule"
+    )
+    error_message = "Removing optional statement labels must retain the exact cluster and pricing-schedule restrictions."
+  }
+  assert {
     condition = alltrue([for policy in [aws_iam_role_policy.gateway_backend[0].policy] :
       try(one([for s in jsondecode(policy).Statement : s if try(s.Sid, "") == "GatewayCapacityLock"]).Resource == "arn:aws:dynamodb:us-east-1:123456789012:table/adp-terraform-locks" &&
         toset(one([for s in jsondecode(policy).Statement : s if try(s.Sid, "") == "GatewayCapacityLock"]).Action) == toset(["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem"]) &&
@@ -100,11 +130,13 @@ run "gateway_backend_profile_is_bounded" {
         "arn:aws:execute-api:us-east-1:123456789012:abc123def4/test/POST/internal/v1/runtime-proof/schema",
         "arn:aws:s3:::adp-test-deployment-evidence-123456789012",
         "arn:aws:s3:::adp-test-deployment-evidence-123456789012/deployment-evidence/v1/*",
+        "arn:aws:s3:::adp-test-deployment-evidence-123456789012/product-context/release/*",
         "arn:aws:cloudfront::123456789012:distribution/E1234567890",
       ]) &&
       one([for s in jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement : s if try(s.Sid, "") == "DenyOtherEvidencePrefixes"]).Condition.StringNotLike["s3:prefix"] == "deployment-evidence/v1/*" &&
       one([for s in jsondecode(aws_iam_role_policy.gateway_backend[0].policy).Statement : s if s.Action == "execute-api:Invoke"]).Resource == local.gateway_observer_api &&
-      one([for s in jsondecode(aws_iam_role_policy.gateway_backend[0].policy).Statement : s if s.Action == "s3:ListBucket"]).Condition.StringLike["s3:prefix"] == "deployment-evidence/v1/*"
+      one([for s in jsondecode(aws_iam_role_policy.gateway_backend[0].policy).Statement : s if s.Action == "s3:ListBucket"]).Condition.StringLike["s3:prefix"] == "deployment-evidence/v1/*" &&
+      one([for s in jsondecode(aws_iam_role_policy.gateway_backend[0].policy).Statement : s if s.Action == "s3:GetObject"]).Resource == "arn:aws:s3:::adp-test-deployment-evidence-123456789012/product-context/release/*"
     )
     error_message = "Release observation must read only this gateway proof, distribution and evidence prefix."
   }
@@ -141,9 +173,9 @@ run "gateway_backend_profile_is_bounded" {
   assert {
     condition = (
       contains(jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement[1].NotAction, "kms:Decrypt") &&
-      one([for s in jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement : s if try(s.Sid, "") == "AllowGatewaySecretDecrypt"]).Resource == "arn:aws:kms:us-east-1:123456789012:key/12345678-1234-1234-1234-123456789012" &&
-      one([for s in jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement : s if try(s.Sid, "") == "AllowGatewaySecretDecrypt"]).Condition.StringEquals["kms:ViaService"] == "secretsmanager.us-east-1.amazonaws.com" &&
-      toset(one([for s in jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement : s if try(s.Sid, "") == "AllowGatewaySecretDecrypt"]).Condition.StringEquals["kms:EncryptionContext:SecretARN"]) == toset(local.gateway_backend_secret_arns) &&
+      one([for s in jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement : s if s.Effect == "Allow" && try(s.Action, "") == "kms:Decrypt" && try(s.Condition.StringEquals["kms:ViaService"], "") == "secretsmanager.us-east-1.amazonaws.com"]).Resource == "arn:aws:kms:us-east-1:123456789012:key/12345678-1234-1234-1234-123456789012" &&
+      one([for s in jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement : s if s.Effect == "Allow" && try(s.Action, "") == "kms:Decrypt" && try(s.Condition.StringEquals["kms:ViaService"], "") == "secretsmanager.us-east-1.amazonaws.com"]).Condition.StringEquals["kms:ViaService"] == "secretsmanager.us-east-1.amazonaws.com" &&
+      toset(one([for s in jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement : s if s.Effect == "Allow" && try(s.Action, "") == "kms:Decrypt" && try(s.Condition.StringEquals["kms:ViaService"], "") == "secretsmanager.us-east-1.amazonaws.com"]).Condition.StringEquals["kms:EncryptionContext:SecretARN"]) == toset(local.gateway_backend_secret_arns) &&
       contains([for s in jsondecode(aws_iam_role_policy.gateway_backend[0].policy).Statement : s.Action if s.Effect == "Allow"], "kms:Decrypt")
     )
     error_message = "Gateway secret decryption must use the exact Secrets Manager key and secret encryption context."
@@ -158,8 +190,8 @@ run "gateway_backend_profile_is_bounded" {
   }
   assert {
     condition = (
-      one([for s in jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement : s if try(s.Sid, "") == "AllowGatewayParameterDecrypt"]).Resource == "arn:aws:kms:us-east-1:123456789012:key/0a0a0a0a-0a0a-0a0a-0a0a-0a0a0a0a0a0a" &&
-      one([for s in jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement : s if try(s.Sid, "") == "AllowGatewayParameterDecrypt"]).Condition.StringEquals["kms:ViaService"] == "ssm.us-east-1.amazonaws.com" &&
+      one([for s in jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement : s if s.Effect == "Allow" && try(s.Action, "") == "kms:Decrypt" && try(s.Condition.StringEquals["kms:ViaService"], "") == "ssm.us-east-1.amazonaws.com"]).Resource == "arn:aws:kms:us-east-1:123456789012:key/0a0a0a0a-0a0a-0a0a-0a0a-0a0a0a0a0a0a" &&
+      one([for s in jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement : s if s.Effect == "Allow" && try(s.Action, "") == "kms:Decrypt" && try(s.Condition.StringEquals["kms:ViaService"], "") == "ssm.us-east-1.amazonaws.com"]).Condition.StringEquals["kms:ViaService"] == "ssm.us-east-1.amazonaws.com" &&
       contains([for s in jsondecode(aws_iam_role_policy.gateway_backend[0].policy).Statement : try(s.Resource, "") if s.Action == "kms:Decrypt"], "arn:aws:kms:us-east-1:123456789012:key/0a0a0a0a-0a0a-0a0a-0a0a-0a0a0a0a0a0a")
     )
     error_message = "The deploy role decrypts the agent-authority SecureString parameters only through SSM in this region, on webhook-ingress's DynamoDB key (#8223)."

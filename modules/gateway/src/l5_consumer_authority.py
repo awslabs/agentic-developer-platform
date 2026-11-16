@@ -17,6 +17,7 @@ from src.products.models import Product, Project
 from src.shared.identity.product_scope import current_l5_parent, service_product_scope
 from src.shared.models.vault import CredentialServiceDelegation
 from src.shared.schemas.auth import TokenContext
+from src.tasks.product_evidence_identity import TaskEvidenceReader
 
 
 def denied():
@@ -91,7 +92,7 @@ def snapshot(run, publication):
                     "receipt",
                 )
             },
-            "retained_result_authorization": getattr(run, "_wa_reuse_authorization", None),
+            "retained_result_authorization": getattr(run, "_security_reuse_authorization", None) or getattr(run, "_wa_reuse_authorization", None),
         }
     )
 
@@ -123,6 +124,11 @@ async def current(db, actor, *, tenant_id, contribution_id, destination, action,
     ):
         raise denied()
     run._wa_reuse_authorization = None
+    run._security_reuse_authorization = None
+    if isinstance(actor, TaskEvidenceReader) and not await actor.permits(
+        db, tenant_id=tenant_id, product_id=run.product_id, contribution_id=contribution_id, destination=destination, action=action
+    ):
+        raise denied()
     admission = run.admission or {}
     grant = await db.get(CredentialServiceDelegation, admission.get("delegation_id"), populate_existing=True)
     if (
@@ -167,6 +173,15 @@ async def current(db, actor, *, tenant_id, contribution_id, destination, action,
             if action == "use" and not await task_authorized(db, actor, run, task_id):
                 raise denied()
             run._wa_reuse_authorization = reuse
+            return run, publication
+    if run.service_id == "security" and actor.account_type == "human" and action in {"read", "use"}:
+        from src.l5_security_reuse_authorization import current_reuse
+
+        reuse = await current_reuse(GatewayConfigurationBackend(db, actor), run, publication)
+        if reuse is not None:
+            if action == "use" and not await task_authorized(db, actor, run, task_id):
+                raise denied()
+            run._security_reuse_authorization = reuse
             return run, publication
     sources = (
         (run.manifest or {}).get("sources", [])
@@ -255,7 +270,11 @@ def claims_for(actor, run, publication, *, action, delegation_id=None, usage=Non
 
 
 async def authorize_assertion(claims, sessions):
-    actor = TokenContext.model_validate(claims["actor"])
+    identity = TaskEvidenceReader if claims["actor"].get("auth_source") == "task_evidence" else TokenContext
+    # This function receives locally generated or signature-verified assertions.
+    # Internal package readers are revalidated below and cannot grant consent,
+    # publish, record usage, or read a contribution outside their frozen package.
+    actor = identity.model_validate(claims["actor"])
     if actor.expires_at.replace(tzinfo=actor.expires_at.tzinfo or UTC) <= datetime.now(UTC):
         return False
     async with sessions() as db:

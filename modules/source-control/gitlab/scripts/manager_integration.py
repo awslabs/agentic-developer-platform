@@ -14,6 +14,7 @@ RUNNERS = Path(__file__).resolve().parents[1] / "runners"
 sys.path.insert(0, str(RUNNERS / "scripts"))
 from activate_manager import fresh_registration, stamp
 from deployment_guard import check_identity
+from manager_identity import verify_current_manager
 
 
 class IntegrationError(ValueError):
@@ -47,11 +48,16 @@ class ManagerIntegration:
     def __init__(self, config, sdk, admin, *, group_id, operation_id, region,
                  runner_version, github=gh, clock=time.monotonic, pause=asyncio.sleep):
         require(set(config) == {"account_id", "expected_registrar_role_arn", "region", "source_revision",
-                                "group_id", "operation_id", "evidence_path"})
+                                "group_id", "operation_id", "evidence_path", "adp_correlation",
+                                "adp_definition_revision", "adp_contract_digest", "approved_plan_sha256"})
         require(config["group_id"] == group_id and type(group_id) is int and group_id > 0
                 and config["operation_id"] == operation_id and config["region"] == region
                 and re.fullmatch(r"[0-9a-f]{40}", config["source_revision"]) is not None
-                and re.fullmatch(r"[0-9]{12}", config["account_id"]) is not None)
+                and re.fullmatch(r"[0-9]{12}", config["account_id"]) is not None
+                and isinstance(config["adp_correlation"], str) and 0 < len(config["adp_correlation"]) <= 512
+                and re.fullmatch(r"[0-9a-f]{40}", config["adp_definition_revision"]) is not None
+                and re.fullmatch(r"[0-9a-f]{64}", config["adp_contract_digest"]) is not None
+                and re.fullmatch(r"[0-9a-f]{64}", config["approved_plan_sha256"]) is not None)
         check_identity(sdk.client("sts").get_caller_identity(), config["expected_registrar_role_arn"])
         require(config["expected_registrar_role_arn"].split(":")[4] == config["account_id"])
         self.config, self.admin, self.sdk = config, admin, sdk
@@ -134,7 +140,7 @@ class ManagerIntegration:
                 and f"adp-group-{config['group_id']}" in details.get("tag_list", []))
         associated = await self.admin.pages(f"groups/{config['group_id']}/runners")
         require(isinstance(associated, list) and any(item.get("id") == runner_id for item in associated))
-        title = f"GitLab runners apply {config['operation_id']}"
+        title = f"ADP deployment {config['adp_correlation']}"
         if not self.path.exists():
             head = self.github("GET", "repos/aws-e/adp/git/ref/heads/main")["object"]["sha"]
             require(head == config["source_revision"])
@@ -148,7 +154,10 @@ class ManagerIntegration:
             self.github("POST", "repos/aws-e/adp/actions/workflows/gitlab-runners-apply.yml/dispatches", {
                 "ref": "main", "inputs": {"source_revision": config["source_revision"],
                     "account_id": config["account_id"], "environment": "dev", "region": config["region"],
-                    "activation_operation_id": config["operation_id"], "activation_group_id": str(config["group_id"])}})
+                    "activation_operation_id": config["operation_id"], "activation_group_id": str(config["group_id"]),
+                    "approved_plan_sha256": config["approved_plan_sha256"], "adp_correlation": config["adp_correlation"],
+                    "adp_source_revision": config["source_revision"], "adp_definition_revision": config["adp_definition_revision"],
+                    "adp_contract_digest": config["adp_contract_digest"]}})
         receipt = self.receipt(runner_id)
         deadline = self.clock() + 600
         while self.clock() < deadline:
@@ -182,7 +191,7 @@ class ManagerIntegration:
         require(run.get("status") == "completed" and run.get("conclusion") == "success"
                 and run.get("head_sha") == self.config["source_revision"] and run.get("head_branch") == "main"
                 and run.get("event") == "workflow_dispatch"
-                and run.get("display_title") == f"GitLab runners apply {self.config['operation_id']}"
+                and run.get("display_title") == f"ADP deployment {self.config['adp_correlation']}"
                 and run.get("run_started_at") == receipt.get("run_started_at"))
         group = self.config["group_id"]
         ssm = self.sdk.client("ssm")
@@ -194,14 +203,13 @@ class ManagerIntegration:
         if isinstance(modified, str):
             modified = stamp(modified)
         require(heartbeat["Value"] == "active" and 0 <= (now - modified).total_seconds() <= 120)
-        managers = await self.admin.pages(f"runners/{runner_id}/managers")
+        managers = await self.admin.request("GET", f"runners/{runner_id}/managers")
         now = datetime.now(timezone.utc)
-        require(isinstance(managers, list) and all(isinstance(item, dict) for item in managers))
-        active = [manager for manager in managers if manager.get("status") == "online"]
-        require(len(active) == 1 and active[0].get("system_id") == registration["system_id"]
-                and active[0].get("version") == self.runner_version
-                and active[0].get("platform") == "linux" and active[0].get("architecture") == "amd64"
-                and 0 <= (now - stamp(active[0]["contacted_at"])).total_seconds() <= 120)
+        try:
+            receipt["manager_history"] = verify_current_manager(managers, registration, self.runner_version,
+                                                                parameter["LastModifiedDate"], now)
+        except (ValueError, KeyError, TypeError):
+            require(False)
         receipt["verified_manager"] = registration
         receipt["manager_verified_at"] = now.isoformat()
         self.retain(receipt)

@@ -100,6 +100,7 @@ async def read_qualification(tenant_id, product_id, project_id, selected):
     try:
         expiry = datetime.fromisoformat(record["expires_at"].replace("Z", "+00:00"))
         qualification = ProviderQualification.model_validate(record["transform_qualification"])
+        definition = record.get("definition_ref") or {}
         if (
             expiry.tzinfo is None
             or expiry <= datetime.now(UTC)
@@ -107,11 +108,55 @@ async def read_qualification(tenant_id, product_id, project_id, selected):
             or qualification.interface != NDJSON_INTERFACE
             or qualification.cli_version != "3.19.0"
             or qualification.binary_sha256 != NDJSON_BINARY_SHA256
+            or definition.get("record_type") != "transform_definition"
+            or definition.get("tenant_id") != tenant_id
+            or definition.get("project_id") != project_id
+            or not definition.get("record_id")
+            or definition.get("record_revision") != qualification.definition_revision
         ):
             raise ValueError("qualification is not current")
     except (KeyError, TypeError, ValueError, AttributeError):
         raise HTTPException(409, detail={"code": "native_unqualified"}) from None
     return {**record, "status": "qualified"}
+
+
+async def qualified_binding_readback(settings, scope, identity):
+    """Adopt exact native definition from independent, expiring qualification.
+
+    This is a retained evidence readback, not a new provider observation. Setup
+    cannot manufacture qualification by saving executor or definition references.
+    """
+    transform = TransformSettings.model_validate(settings["transform"]).model_dump(exclude_none=True)
+    record = await read_qualification(scope["tenant_id"], scope["product_id"], scope["project_id"], transform["executor_binding_ref"])
+    definition = transform.get("definition_ref") or {}
+    if (
+        record.get("provider_identity") != identity
+        or definition.get("record_type") != "transform_definition"
+        or definition.get("record_revision") != record["transform_qualification"]["definition_revision"]
+        or record.get("definition_ref") != definition
+    ):
+        raise HTTPException(409, detail={"code": "native_unqualified"})
+    try:
+        pinned_test_policy({"transform_settings": transform, "transform_test_policy": record.get("transform_test_policy")})
+    except (TypeError, ValueError):
+        raise HTTPException(409, detail={"code": "transform_test_policy_unavailable"}) from None
+    evidence = {
+        "kind": "retained_transform_qualification",
+        "provider_contacted": False,
+        "executor_binding_ref": transform["executor_binding_ref"],
+        "test_policy_ref": transform["test_policy_ref"],
+        "qualification_sha256": sha256(json.dumps(record, sort_keys=True, separators=(",", ":")).encode()).hexdigest(),
+        "expires_at": record["expires_at"],
+    }
+    return {
+        "native_resource_ref": definition,
+        "provider_identity": identity,
+        "scope": scope,
+        "state": "ready",
+        "gaps": [],
+        "readiness": [evidence],
+        "qualification_expires_at": record["expires_at"],
+    }
 
 
 class TransformWorkAuthority:
@@ -124,6 +169,7 @@ class TransformWorkAuthority:
     async def __call__(self, configuration, version, binding, run_input, authority):
         from src.auth.aws_connection_authority import verified_connection_evidence
         from src.auth.l5_delegation import issue_l5_work_delegation
+        from src.auth.product_aws_authority import credential_owner_access
         from src.l5_service_identity import worker_id
         from src.products.l5_admission_capture import GatewayAdmissionSourceClient
         from src.shared.models.vault import CredentialServiceDelegation, UserCredential
@@ -176,6 +222,7 @@ class TransformWorkAuthority:
         identity = binding.provider_identity
         if (
             record.get("provider_identity") != identity
+            or record.get("definition_ref") != transform.get("definition_ref")
             or not isinstance(identity, dict)
             or identity.get("region") != transform["region"]
             or any(identity.get(key) != authority.get(key) for key in ("account_id", "role_arn", "region"))
@@ -191,7 +238,7 @@ class TransformWorkAuthority:
         if (
             credential is None
             or credential.org_id != backend.actor.org_id
-            or credential.user_id != backend.actor.user_id
+            or not await credential_owner_access(backend.db, credential, backend.actor.user_id, binding.project_id)
             or credential.id != connection["source_connection_id"]
             or credential.service != "aws"
             or credential.credential_type != "aws_role"

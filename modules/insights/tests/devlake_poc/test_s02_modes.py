@@ -41,6 +41,9 @@ class OptionalModeTest(unittest.TestCase):
             "api_receipt": "/private/api.json",
             "api_role_boundary_arn": "arn:aws:iam::000000000000:policy/fixture-api",
             "provider_egress_cidrs": ["198.51.100.0/24"],
+            "gateway_api_url": "https://gateway.example.invalid/test",
+            "gateway_api_arn": "arn:aws:execute-api:us-east-1:000000000000:example/test/POST/internal/v1/profile-discovery/github-page",
+            "gateway_api_egress_cidrs": ["198.51.100.0/24"],
         }
 
     def select(self, installer, config):

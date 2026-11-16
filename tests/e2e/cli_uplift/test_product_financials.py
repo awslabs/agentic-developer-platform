@@ -115,10 +115,25 @@ def denied_snapshot(selective_import):
     snapshot = {
         "profile": observations[0],
         "session": observations[1],
-        "operations": [],
-        "funding": {"approvals": [], "limits": []},
-        "actuals": [],
-        "fx": [],
+        "operations": [
+            {
+                "id": "observed-operation",
+                "state": "succeeded",
+                "callback_sequence": 0,
+                "has_provider_operation": False,
+            }
+        ],
+        "execution_budget": {
+            "budget": {
+                "budget_usd": None,
+                "available_usd": None,
+                "spent_usd": "0",
+                "reserved_usd": "0",
+                "flows": [],
+            },
+            "spend": {"spent_usd": "0", "projects": []},
+        },
+        "source_document": {"sha256": "a" * 64},
     }
     return snapshot, deepcopy(snapshot)
 
@@ -148,9 +163,18 @@ def test_financial_denial_preserves_every_authoritative_effect(
         ),
         lambda after: after["session"].update(revision=3),
         lambda after: after["operations"].append({"kind": "confirm"}),
-        lambda after: after["funding"]["limits"].append({"amount": "75.00"}),
-        lambda after: after["actuals"].append({"amount": "75.00"}),
-        lambda after: after["fx"].append({"currency": "EUR"}),
+        lambda after: after["execution_budget"]["budget"].update(budget_usd="75.00"),
+        lambda after: after["execution_budget"]["spend"].update(spent_usd="75.00"),
+        lambda after: after["profile"]["configuration"]["financials"]["allocations"][0][
+            "amount"
+        ].update(currency="EUR"),
+        lambda after: after["profile"]["configuration"]["financials"]["allocations"][
+            0
+        ].update(approval_status="approved"),
+        lambda after: after["profile"]["configuration"]["financials"].update(
+            actuals=[{"amount": "75.00"}]
+        ),
+        lambda after: after["source_document"].update(sha256="b" * 64),
     ],
 )
 def test_financial_denial_rejects_partial_effects(denied_snapshot, change):
@@ -187,13 +211,52 @@ def test_financial_denial_rejects_disclosure_and_wrong_error(denied_snapshot):
 
 def test_financial_denial_needs_effect_readback(denied_snapshot):
     before, after = denied_snapshot
-    del after["funding"]
+    del after["execution_budget"]
     with pytest.raises(AssertionError, match="independent"):
         verify_financial_denial(
             before,
             {"status": 403, "body": {"detail": {"code": "denied"}}},
             after,
             case="revoked",
+            source_markers=[],
+        )
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda before: before["profile"]["configuration"]["financials"]["allocations"][
+            0
+        ].update(approval_status="approved"),
+        lambda before: before["profile"]["configuration"]["financials"]["allocations"][
+            0
+        ]["amount"].update(currency="EUR"),
+        lambda before: before["profile"]["configuration"]["financials"]["allocations"][
+            0
+        ].update(actuals="75.00"),
+        lambda before: before["profile"]["configuration"]["financials"].update(
+            actuals=[]
+        ),
+        lambda before: before["execution_budget"]["budget"].update(budget_usd="0.00"),
+        lambda before: before["execution_budget"]["spend"].update(
+            projects=[{"spent_usd": "0.00"}]
+        ),
+        lambda before: before["operations"][0].update(state="running"),
+        lambda before: before["operations"][0].update(has_provider_operation=True),
+        lambda before: before["operations"][0].update(callback_sequence=1),
+    ],
+)
+def test_existing_effects_cannot_be_hidden_in_an_unchanged_baseline(
+    denied_snapshot, change
+):
+    before, _after = denied_snapshot
+    change(before)
+    with pytest.raises(AssertionError):
+        verify_financial_denial(
+            before,
+            {"status": 412, "body": {"detail": {"code": "stale"}}},
+            deepcopy(before),
+            case="stale",
             source_markers=[],
         )
 
@@ -233,6 +296,47 @@ def test_financial_progress_counts_later_but_excludes_not_applicable():
     verify_financial_progress(
         *progress_choice("later"), *progress_choice("not_applicable")
     )
+
+
+def connected_document_progress():
+    observations = (*progress_choice("later"), *progress_choice("not_applicable"))
+    for observation in observations:
+        progress = observation["progress"]
+        progress["checks"].insert(
+            2, {"id": "documents", "status": "complete", "required": False}
+        )
+        progress["completed"] += 1
+        progress["applicable"] += 1
+        progress["percentage"] = 100 * progress["completed"] // progress["applicable"]
+    return observations
+
+
+def test_financial_progress_keeps_the_connected_document_in_the_denominator():
+    observations = connected_document_progress()
+    verify_financial_progress(*observations, document_connected=True)
+    assert observations[0]["progress"]["percentage"] == 75
+    assert observations[2]["progress"]["percentage"] == 100
+
+
+@pytest.mark.parametrize(
+    "fault", ("missing", "stale", "required", "extra_check", "drift")
+)
+def test_connected_document_progress_rejects_missing_or_changed_verification(fault):
+    observations = connected_document_progress()
+    for observation in observations[2:]:
+        checks = observation["progress"]["checks"]
+        if fault == "extra_check":
+            checks.append({"id": "repository", "status": "complete", "required": False})
+        elif fault == "missing":
+            checks.pop(2)
+        elif fault == "required":
+            checks[2]["required"] = True
+        elif fault == "drift":
+            checks[2]["reason"] = "Unexpected unrelated update"
+        else:
+            checks[2]["status"] = "stale"
+    with pytest.raises(AssertionError):
+        verify_financial_progress(*observations, document_connected=True)
 
 
 @pytest.mark.parametrize(

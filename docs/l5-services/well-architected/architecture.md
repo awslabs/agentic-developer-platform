@@ -375,23 +375,33 @@ and distinguish stale/overdue/unknown from native failure. Fair per-tenant admis
 and existing budgets remain authoritative; no old spike allowance is renewed.
 
 No stop API appears in the checked model. The adapter reports cancellation as
-unsupported without a destructive substitute. Cancel before a provably unsubmitted
-attempt can be local terminal cancellation. After submission, expose local
-`cancel_requested`/`expired` independently of remote state and retain identity and
-source holds. Never delete the Agent Profile as a cancellation mechanism. Recovery
-must still collect a later completed generation without re-running paid work.
-**Shared-core change required:** [current worker][worker] exits for terminal local
-states and treats completed readback during `cancel_requested` as unknown; WA04
-and WA07 must add bounded observation/collection work for remote-running/unknown
-runs after local expiry/cancel. A typed `cancel_unsupported` result alone would
-not fix that lifecycle gap. Do not change Security stop behavior inadvertently.
+unsupported. A run that never reached submission can terminate locally. After
+submission, local expiry or cancellation retains the original attempt, generation
+identity (when known), and source holds. Never delete the Agent Profile as a
+cancellation mechanism.
 
-Collection has its own persisted cursor/checkpoint. Retry page/read/persistence
-failure without Start. Result-complete plus publication failure retries only the
-destination. An acknowledgement lost after durable consumer admission uses the
-same publication ID/readback. Retire each repair intent only on verified receipt,
-terminal no-effect, or an explicit bounded blocked state, never merely on worker
-exit. Unknown costs remain unknown; no permission to increase run limits.
+Automatic readback is bounded by the admitted deadline and poll grace. After that
+window, the owner's `POST /runs/{run_id}/reconcile` opens a 15-minute read window
+for a blocked original run. It does not extend the execution deadline or permit
+another Start. The worker and credential broker use the same recovery policy.
+Unknown generation IDs permit inventory reconciliation only for the retained
+prepared or outcome-unknown Start. Known IDs require the accepted attempt and
+exact generation identity. The broker validates the original request, manifest,
+configuration, current source visibility, Product consent, binding generation,
+and live work lease. Recovery sessions omit Start permission and expire at the
+shortest of the recovery, grant, or lease deadlines.
+
+Recovery uses the sealed original manifest rather than rereading source bytes
+under an expired capture lease; current source rights are checked before each
+native call. A completed original generation can be collected in the same read
+window. Expiry or an unresolved native result leaves visible recovery debt;
+empty inventory is never evidence that repeating Start is safe.
+
+Collection keeps its persisted cursor/checkpoint. A page, read, or persistence
+retry does not repeat Start. Publication failure retries only the destination,
+using the same publication ID and durable receipt readback. Retire repair work
+only on verified receipt, terminal no-effect proof, or an explicit bounded
+blocked state. Unknown costs remain unknown; recovery does not increase run limits.
 
 ## Results, publication and cleanup
 

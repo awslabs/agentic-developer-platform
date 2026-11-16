@@ -5,6 +5,8 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import boto3
+import httpx
+from fastapi import HTTPException
 
 from l5_services.adapters.finops.billing import CostExplorerAdapter
 from l5_services.adapters.finops.binding import FinOpsBindingProvider
@@ -55,6 +57,26 @@ def factory():
             "submit", "reconcile_submit", "observe", "collect", "cancel",
             "collect_billing_page", "read_billing_page", "read_native_cost")):
         raise RuntimeError("FinOps executor callbacks unavailable")
+
+    async def admit_event(receipt):
+        if receipt.service_id != "finops" or receipt.event_kind != "schedule":
+            raise ValueError("FinOps scheduler received unrelated work")
+        try:
+            response = await transport.post("/internal/v1/l5/finops/schedule-admissions", json={
+                field: getattr(receipt, field) for field in ("tenant_id", "product_id", "project_id", "trigger_id", "event_id")
+            })
+        except httpx.HTTPError as error:
+            raise HTTPException(503, detail={"code": "schedule_gateway_unavailable"}) from error
+        if response.status_code != 200:
+            try:
+                detail = response.json().get("detail")
+            except ValueError:
+                detail = None
+            raise HTTPException(response.status_code, detail=detail if isinstance(detail, dict) else {"code": "schedule_admission_unavailable"})
+        result = response.json()
+        if result.get("event_id") != receipt.event_id or result.get("state") != "admitted" or not result.get("run_id"):
+            raise HTTPException(503, detail={"code": "schedule_admission_unverified"})
+        return result
 
     async def authorize(run, claim, operation):
         admission = run.admission
@@ -137,4 +159,4 @@ def factory():
                                 destination="product-context", transport=transport, sessions=sessions),
                             finops_insights_client=installed_publication_client(service_kind="finops",
                                 destination="engineering-insights", transport=transport, sessions=sessions),
-                            finops_adapter=adapter, service_id="finops")
+                            finops_adapter=adapter, service_id="finops", admit_event=admit_event)

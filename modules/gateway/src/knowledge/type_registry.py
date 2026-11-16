@@ -35,7 +35,7 @@ ASSET_TYPE_REGISTRY: dict[str, dict[str, Any]] = {
     "repo": {
         "steps": ["s3_upload", "cgc", "deepwiki", "graphrag"],
         "timeout": 900,
-        "source_ref_pattern": r"^(https://github\.com/|git@github\.com:)",
+        "source_ref_pattern": r"^(https://[^/]+/|git@github\.com:)",
         "requires_github_app": True,
     },
     "url": {

@@ -42,7 +42,7 @@ from l5_services.models.publication import Publication
 from l5_services.models.receipt import RunReceipt
 from l5_services.models.run import Run
 from l5_services.models.setup import SetupIntent, SetupWork
-from l5_services.profile_handoff import link_configuration
+from l5_services.profile_handoff import link_configuration, product_capabilities
 from l5_services.publication.client import WellArchitectedConsumerClient
 from l5_services.run_access import RunStore
 from l5_services.security_registration import current_model, current_registration
@@ -61,14 +61,18 @@ from src.auth.l5_devops_setup_scope import is_devops_resource_scope, is_devops_s
 from src.auth.l5_execution_scope import require_execution_scope
 from src.auth.l5_owner_delegation import create_owner_delegation_router
 from src.auth.native_launch_revocation import require_native_launch_session
+from src.auth.product_aws_authority import credential_owner_access, product_for_project, product_session_tags
 from src.budget.utils import get_period_start_end
 from src.internal.sts_assume_service import assume_role
 from src.internal.tools_l5 import available_l5_catalogue, dispatch_l5, l5_http_request
 from src.l5_queue_registry import publisher as service_publisher
-from src.l5_readiness import project_readiness
+from src.l5_readiness import profile_input_gaps, project_readiness
+from src.l5_security_branch import create_router as create_security_branch_router
+from src.l5_security_reuse_authorization import create_router as create_security_reuse_router
 from src.l5_service_identity import worker_id
 from src.l5_setup_continuations import create_router as create_setup_continuation_router
 from src.l5_source_preflight import create_router as create_source_preflight_router
+from src.l5_transform_qualification import create_router as create_transform_qualification_router
 from src.l5_wa_provider_selection import create_provider_selection_router
 from src.l5_wa_qualification import create_router as create_wa_qualification_router
 from src.l5_wa_reuse_authorization import create_router as create_wa_reuse_router
@@ -284,7 +288,7 @@ class GatewayConfigurationBackend:
         credential = await self.db.get(UserCredential, connection.get("record_id"))
         if (
             credential is None
-            or credential.user_id != configuration.owner_id
+            or not await credential_owner_access(self.db, credential, configuration.owner_id, project_id)
             or credential.org_id != self.store.tenant_id
             or credential.id != connection.get("source_connection_id")
             or credential.service != "aws"
@@ -309,6 +313,7 @@ class GatewayConfigurationBackend:
                 CredentialServiceDelegation.created_by == configuration.owner_id,
                 CredentialServiceDelegation.service_id == worker_id("devops"),
                 CredentialServiceDelegation.parent_delegation_id.is_(None),
+                CredentialServiceDelegation.operation_id.is_(None),
                 (
                     CredentialServiceDelegation.execution_scope["purpose"].as_string().is_(None)
                     | (CredentialServiceDelegation.execution_scope["purpose"].as_string() != "devops_native_ui")
@@ -349,6 +354,7 @@ class GatewayConfigurationBackend:
                 user_id=self.actor.user_id,
                 agent_id=f"l5-{purpose}",
                 task_id=action_id,
+                **product_session_tags(credential, selection.project_id, action_id),
                 label=credential.label,
             )
             require_assumed_identity(assumed, role)
@@ -498,6 +504,7 @@ class GatewayConfigurationBackend:
                 CredentialServiceDelegation.service_id == worker_id(service_id),
                 CredentialServiceDelegation.created_by == self.actor.user_id,
                 CredentialServiceDelegation.parent_delegation_id.is_(None),
+                CredentialServiceDelegation.operation_id.is_(None),
                 (
                     CredentialServiceDelegation.execution_scope["purpose"].as_string().is_(None)
                     | (CredentialServiceDelegation.execution_scope["purpose"].as_string() != "devops_native_ui")
@@ -567,7 +574,9 @@ class GatewayConfigurationBackend:
         allowed = await self.source_rights(project_id)
         available = [
             projected
-            for item, candidate in await _product_call(authorized_connections(self.db, self.actor))
+            for item, candidate in await _product_call(
+                authorized_connections(self.db, self.actor, product_id=await product_for_project(self.db, self.store.tenant_id, project_id))
+            )
             if (
                 projected := _project_connection(
                     item, candidate, allowed, self.store.tenant_id, project_id, source_free=service_id in {"finops", "devops"}
@@ -598,6 +607,7 @@ class GatewayConfigurationBackend:
                 CredentialServiceDelegation.created_by == self.actor.user_id,
                 CredentialServiceDelegation.service_id == worker_id(service_id),
                 CredentialServiceDelegation.parent_delegation_id.is_(None),
+                CredentialServiceDelegation.operation_id.is_(None),
                 (
                     CredentialServiceDelegation.execution_scope["purpose"].as_string().is_(None)
                     | (CredentialServiceDelegation.execution_scope["purpose"].as_string() != "devops_native_ui")
@@ -846,6 +856,12 @@ class GatewayConfigurationBackend:
             await require_execution_scope(
                 self.db, grant, check_binding=True, binding_id=intent.request.get("binding_id"), binding_generation=intent.binding_generation
             )
+        if service_id == "well_architected":
+            from src.l5_wa_create_recovery import historical_rejection
+
+            rejection = await historical_rejection(self, store, intent, verified)
+            if rejection is not None:
+                verified = {**verified, "profile_create_rejection": rejection}
         operation = await store.request_reconcile(operation_id, reason, key, verified)
         await self.dispatch_binding(operation)
         return operation
@@ -1004,7 +1020,7 @@ class GatewayConfigurationBackend:
         credential = await self.db.get(UserCredential, connection.get("record_id"), populate_existing=True)
         if (
             credential is None
-            or credential.user_id != configuration.owner_id
+            or not await credential_owner_access(self.db, credential, configuration.owner_id, project_id)
             or credential.org_id != self.actor.org_id
             or credential.id != connection.get("source_connection_id")
             or credential.service != "aws"
@@ -1169,7 +1185,7 @@ class GatewayConfigurationBackend:
                 },
             )
 
-    async def _security_work_target(self, configuration, version, run_input, *, service_id="security"):
+    async def _security_work_target(self, configuration, version, run_input, *, service_id="security", prepare_branch=False):
         product_id, project_id = configuration.product_id, configuration.project_id
         if self.actor.account_type != "human" or configuration.owner_id != self.actor.user_id or configuration.handoff_state != "linked":
             raise HTTPException(404, detail={"code": "not_found"})
@@ -1179,6 +1195,65 @@ class GatewayConfigurationBackend:
         if not callable(self.publish):
             raise HTTPException(503, detail={"code": "work_queue_unavailable"})
         sources = run_input.get("sources")
+        from src.auth import l5_continuum_scope as continuum
+
+        verification = None
+        if run_input.get(continuum.CONSENT) is not None:
+            if service_id != "security" or run_input.get("capability") != "vulnerability_remediation":
+                raise continuum.denied()
+            verification = await continuum.resolve(
+                self.db,
+                tenant_id=self.actor.org_id,
+                product_id=product_id,
+                project_id=project_id,
+                owner_id=self.actor.user_id,
+                ref=run_input[continuum.CONSENT],
+            )
+            if (
+                sources != [verification["plan"]["source_ref"]]
+                or self.admission_key != verification["plan"]["idempotency_key"]
+                or self.admission_operation != "submit"
+                or run_input.get("binding_id") != verification["plan"]["binding_id"]
+                or (configuration.configuration_id, version.revision, version.hash)
+                != (verification["configuration_id"], verification["configuration_revision"], verification["configuration_hash"])
+            ):
+                raise continuum.denied()
+
+        from src.auth import l5_continuum_branch_scope as branch
+
+        target = None
+        if run_input.get(branch.TARGET) is not None:
+            if service_id != "security" or run_input.get("capability") not in branch.BRANCH_SELECTORS or verification is not None:
+                raise branch.denied()
+            target = await branch.resolve(
+                self.db,
+                tenant_id=self.actor.org_id,
+                product_id=product_id,
+                project_id=project_id,
+                owner_id=self.actor.user_id,
+                ref=run_input[branch.TARGET],
+            )
+            if (
+                run_input.get("capability") != branch.target_capability(target)
+                or sources != [target["source_ref"]]
+                or self.admission_key != target["idempotency_key"]
+                or self.admission_operation != "submit"
+                or run_input.get("binding_id") != target["binding_id"]
+                or (configuration.configuration_id, version.revision, version.hash)
+                != (target["configuration_id"], target["configuration_revision"], target["configuration_hash"])
+            ):
+                raise branch.denied()
+        if (
+            service_id == "security"
+            and run_input.get("capability") in branch.BRANCH_SELECTORS
+            and branch.BRANCH_SELECTORS[run_input["capability"]] in version.settings
+            and not prepare_branch
+            and target is None
+            and verification is None
+        ):
+            raise HTTPException(409, detail={"code": "continuum_branch_target_required"})
+        if prepare_branch and (target is not None or verification is not None or self.admission_key is not None):
+            raise branch.denied()
 
         def source_selected(selected, source):
             return (
@@ -1186,6 +1261,12 @@ class GatewayConfigurationBackend:
                 and isinstance(source, dict)
                 and (
                     selected == source
+                    or verification is not None
+                    and selected == continuum.parent_source(verification)
+                    and source == verification["plan"]["source_ref"]
+                    or target is not None
+                    and selected == target["original_source_ref"]
+                    and source == target["source_ref"]
                     or run_input.get("capability") == "code_review"
                     and selected.get("record_type") == "repository"
                     and source.get("record_type") == "repository_commit"
@@ -1236,7 +1317,7 @@ class GatewayConfigurationBackend:
         if (
             credential is None
             or credential.org_id != self.store.tenant_id
-            or credential.user_id != configuration.owner_id
+            or not await credential_owner_access(self.db, credential, configuration.owner_id, project_id)
             or credential.id != connection.get("source_connection_id")
             or credential.aws_verified_version_id != connection.get("record_revision")
             or credential.service != "aws"
@@ -1248,7 +1329,7 @@ class GatewayConfigurationBackend:
         except HTTPException:
             raise HTTPException(503, detail={"code": "selected_connection_unavailable"}) from None
         registration = None
-        if run_input["capability"] in {"code_review", "threat_model"}:
+        if run_input["capability"] in {"code_review", "threat_model", "vulnerability_remediation"}:
             identity = binding.provider_identity or {}
             native = binding.native_resource_ref or {}
             registration = current_registration(binding)
@@ -1267,6 +1348,11 @@ class GatewayConfigurationBackend:
                 or not native.get("record_id")
             ):
                 raise HTTPException(409, detail={"code": "source_readiness_unverified"})
+        if service_id == "security" and run_input["capability"] == "vulnerability_remediation":
+            from l5_services.security_registration import current_continuum
+
+            if current_continuum(binding, version.settings) is None:
+                raise HTTPException(409, detail={"code": "continuum_integration_unqualified"})
         grants = (
             await self.db.scalars(
                 select(CredentialServiceDelegation)
@@ -1278,6 +1364,7 @@ class GatewayConfigurationBackend:
                     CredentialServiceDelegation.created_by == configuration.owner_id,
                     CredentialServiceDelegation.service_id == worker_id(service_id),
                     CredentialServiceDelegation.parent_delegation_id.is_(None),
+                    CredentialServiceDelegation.operation_id.is_(None),
                     (
                         CredentialServiceDelegation.execution_scope["purpose"].as_string().is_(None)
                         | (CredentialServiceDelegation.execution_scope["purpose"].as_string() != "devops_native_ui")
@@ -1289,16 +1376,25 @@ class GatewayConfigurationBackend:
             )
         ).all()
         session_ref = {**connection, "record_type": "credential"}
+        authority_sources = [continuum.parent_source(verification)] if verification else [target["original_source_ref"]] if target else sources
         if (
             len(grants) != 1
             or grants[0].binding_generation != binding.generation
             or "source:pin" not in grants[0].operations
             or "credential:session" not in grants[0].operations
             or run_input["capability"] not in grants[0].capabilities
-            or any(source not in grants[0].sources for source in [session_ref, *sources])
+            or any(source not in grants[0].sources for source in [session_ref, *authority_sources])
+            or verification is not None
+            and (grants[0].execution_scope or {}).get(continuum.CONSENT) != verification
         ):
             raise HTTPException(403, detail={"code": "delegation_denied"})
         grant = grants[0]
+        if target is not None and (
+            target["parent_delegation_id"] != grant.id
+            or (grant.execution_scope or {}).get(branch.consent_key(run_input["capability"]))
+            != branch.branch_selection(version.settings, self.actor.org_id, project_id, run_input["capability"])
+        ):
+            raise branch.denied()
         await require_execution_scope(self.db, grant, check_binding=True, binding_id=binding.binding_id, binding_generation=binding.generation)
         if self.admission_key is not None:
             grant = await issue_l5_work_delegation(
@@ -1314,6 +1410,8 @@ class GatewayConfigurationBackend:
                 self.admission_operation,
                 self.admission_key,
                 previous_id=self.previous_delegation_id,
+                **({"continuum_occurrence": continuum.proof(verification, grant.id, self.admission_key)} if verification else {}),
+                **({"continuum_branch_occurrence": target} if target else {}),
             )
         settings = version.settings
         verified = {
@@ -1340,15 +1438,22 @@ class GatewayConfigurationBackend:
             "visibility": settings["visibility"],
             "classification": settings["classification"],
             "causal_origin": "manual",
-            "exclusions": settings.get("exclusions", []),
+            "exclusions": verification["exclusions"] if verification else settings.get("exclusions", []),
+            **({continuum.CONSENT: verification} if verification else {}),
+            **({branch.TARGET: target} if target else {}),
             "monitoring_policy": effective_monitoring(settings),
-            "max_bytes": REPOSITORY_MAX_BYTES if service_id == "security" and run_input["capability"] == "code_review" else 6 * 1024 * 1024,
-            "max_files": REPOSITORY_MAX_FILES if service_id == "security" and run_input["capability"] == "code_review" else 1000,
+            "max_bytes": REPOSITORY_MAX_BYTES
+            if service_id == "security" and run_input["capability"] in {"code_review", "vulnerability_remediation"}
+            else 6 * 1024 * 1024,
+            "max_files": REPOSITORY_MAX_FILES
+            if service_id == "security" and run_input["capability"] in {"code_review", "vulnerability_remediation"}
+            else 1000,
             **(
                 {
                     "native_space_ref": binding.native_resource_ref,
                     "provider_identity": binding.provider_identity,
                     "source_registration": registration,
+                    **({"continuum": settings["continuum"]} if run_input["capability"] == "vulnerability_remediation" else {}),
                     **({"native_model_ref": model} if model else {}),
                 }
                 if registration is not None
@@ -1374,7 +1479,7 @@ class GatewayConfigurationBackend:
                 raise HTTPException(409, detail={"code": "configuration_disabled"}) from None
             if readiness != "ready" or gaps:
                 raise HTTPException(409, detail={"code": "configuration_disabled"})
-        if not callable(getattr(source_client, "pin_source", None)):
+        if not prepare_branch and not callable(getattr(source_client, "pin_source", None)):
             raise HTTPException(503, detail={"code": "source_authority_unavailable"})
         return verified, source_client
 
@@ -1388,12 +1493,21 @@ class GatewayConfigurationBackend:
             self.actor.account_type == "human" and self.actor.user_id is not None and callable(getattr(self.transform_artifact_store, "read", None))
         )
 
-    async def admission_authority(self, product_id, project_id, service_id, run_input=None):
+    async def admission_authority(self, product_id, project_id, service_id, run_input=None, *, prepare_continuum_branch=False):
         configuration, version = await self.current(product_id, project_id, service_id)
+        if service_id == "transform" and (
+            self.actor.account_type != "human" or configuration.owner_id != self.actor.user_id or configuration.handoff_state != "linked"
+        ):
+            raise HTTPException(404, detail={"code": "not_found"})
         if service_id in {"security", "well_architected"} and version.settings.get("enabled") is True:
             self._require_execution_inputs(version.settings, configuration)
+        # Current Product inputs authorize work, while setup and recovery may
+        # still inspect an older configuration through current/binding_authority.
+        gaps = await profile_input_gaps(self.db, configuration, version, service_id, await self.profile(product_id, project_id))
+        if gaps:
+            raise HTTPException(409, detail={"code": gaps[0], "gaps": gaps})
         if service_id == "security":
-            return await self._security_work_target(configuration, version, run_input or {})
+            return await self._security_work_target(configuration, version, run_input or {}, prepare_branch=prepare_continuum_branch)
         if service_id == "well_architected":
             reference, readback = await self._wa_admission_readback(configuration, version, run_input or {})
             if not callable(self.wa_authority):
@@ -1417,8 +1531,6 @@ class GatewayConfigurationBackend:
                 raise HTTPException(409, detail={"code": "native_unqualified"})
             return verified, source_client
         if service_id == "transform":
-            if self.actor.account_type != "human" or configuration.owner_id != self.actor.user_id or configuration.handoff_state != "linked":
-                raise HTTPException(404, detail={"code": "not_found"})
             if version.settings.get("enabled") is not True:
                 raise HTTPException(409, detail={"code": "configuration_disabled"})
             if not self.transform_submission_ready:
@@ -1737,7 +1849,7 @@ class GatewayConfigurationBackend:
             credential is None
             or credential.id != connection.get("source_connection_id")
             or credential.org_id != self.store.tenant_id
-            or credential.user_id != configuration.owner_id
+            or not await credential_owner_access(self.db, credential, configuration.owner_id, project_id)
             or credential.service != "aws"
             or credential.credential_type != "aws_role"
             or credential.aws_verified_version_id != connection.get("record_revision")
@@ -1775,6 +1887,7 @@ class GatewayConfigurationBackend:
                 CredentialServiceDelegation.created_by == configuration.owner_id,
                 CredentialServiceDelegation.service_id == worker_id("devops"),
                 CredentialServiceDelegation.parent_delegation_id.is_(None),
+                CredentialServiceDelegation.operation_id.is_(None),
                 (
                     CredentialServiceDelegation.execution_scope["purpose"].as_string().is_(None)
                     | (CredentialServiceDelegation.execution_scope["purpose"].as_string() != "devops_native_ui")
@@ -1801,7 +1914,7 @@ class GatewayConfigurationBackend:
             not cost.is_finite()
             or cost <= 0
             or limits.get("currency") != "USD"
-            or not limits.get("policy_ref")
+            or (not limits.get("policy_ref") and not (trigger.get("kind") == "manual" and trigger.get("capability") == "investigation"))
             or not isinstance(limits.get("deadline_seconds"), int)
             or not 60 <= limits["deadline_seconds"] <= 86400
         ):
@@ -1866,6 +1979,17 @@ class GatewayConfigurationBackend:
             None,
         )
 
+    def budget_guard(self, service_id):
+        if service_id == "transform":
+            from src.budget.transform_budget import require_transform_budget
+
+            return require_transform_budget
+        if service_id == "well_architected":
+            from src.budget.well_architected_budget import require_well_architected_budget
+
+            return require_well_architected_budget
+        return self._require_devops_budget
+
     async def _require_devops_budget(self, session, limits, scope, now, replay):
         policy_ref = limits["policy_ref"]
         if (
@@ -1917,8 +2041,35 @@ class GatewayConfigurationBackend:
             )
         ).all()
         reserved = Decimal(0)
+        # First-native operator candidates share the same hard budget lock and
+        # retain their allowance without pretending to be normal Product runs.
+        candidate_intents = (
+            await session.scalars(
+                select(SetupIntent).where(
+                    SetupIntent.tenant_id == scope["tenant_id"],
+                    SetupIntent.service_id == "transform",
+                    SetupIntent.request["action"].as_string() == "qualify_transform",
+                )
+            )
+        ).all()
+        for intent in candidate_intents:
+            try:
+                selected = intent.request
+                admitted_at = datetime.fromisoformat(selected["admitted_at"])
+                if selected["limits"]["policy_ref"]["record_id"] == budget.id and admitted_at.date() >= start:
+                    reserved += Decimal(selected["selection"]["max_cost"])
+            except (KeyError, ValueError, TypeError, InvalidOperation):
+                raise HTTPException(409, detail={"code": "execution_policy_unavailable"}) from None
         for run in existing:
             admission = run.admission
+            # Manual investigations carry a planning estimate, not a budget reservation.
+            if (
+                run.service_id == "devops"
+                and (run.input or {}).get("capability") == "investigation"
+                and isinstance(admission, dict)
+                and admission.get("causal_origin") == "manual"
+            ):
+                continue
             try:
                 admitted_at = datetime.fromisoformat(admission["admitted_at"].replace("Z", "+00:00"))
                 if admission["limits"]["policy_ref"]["record_id"] == budget.id and admitted_at.date() >= start:
@@ -1928,6 +2079,14 @@ class GatewayConfigurationBackend:
         if Decimal(limits["max_cost"]) + reserved + spent > budget.budget_amount_usd:
             raise HTTPException(409, detail={"code": "budget_exhausted"})
         return None
+
+    async def final_security_admission(self, session, run):
+        from src.auth.l5_security_admission import require_current_security_admission
+        from src.l5_continuation_context import fence
+
+        await fence(session)
+        await require_current_security_admission(session, run)
+        await fence(session, seal=True)
 
     async def submit(self, product_id, project_id, service_id, run_input, idempotency_key, *, replay_only=False):
         if replay_only:
@@ -1940,7 +2099,9 @@ class GatewayConfigurationBackend:
             raise HTTPException(409, detail={"code": "native_unqualified"})
         if service_id == "finops" and not finops_admissions_enabled():
             raise HTTPException(409, detail={"code": "finops_admissions_disabled"})
-        if service_id in {"devops", "transform"} and self.actor.account_type == "human":
+        if (
+            service_id in {"devops", "transform"} or service_id == "security" and run_input.get("continuum_target")
+        ) and self.actor.account_type == "human":
             receipt = await self.db.get(
                 RunReceipt,
                 (
@@ -1965,9 +2126,9 @@ class GatewayConfigurationBackend:
                     or run.project_id != project_id
                 ):
                     raise HTTPException(404, detail={"code": "not_found"})
-                if (service_id == "transform" or run.input.get("capability") == "release_readiness") and not await self.run_source_rights(
-                    project_id, [run]
-                ):
+                if (
+                    service_id in {"security", "transform"} or run.input.get("capability") == "release_readiness"
+                ) and not await self.run_source_rights(project_id, [run]):
                     raise HTTPException(404, detail={"code": "not_found"})
                 digest = hashlib.sha256(
                     json.dumps(
@@ -1996,8 +2157,9 @@ class GatewayConfigurationBackend:
             run_input,
             verified,
             idempotency_key,
-            budget_guard=self._require_devops_budget,
+            budget_guard=self.budget_guard(service_id),
             verification_reader=reader,
+            **({"admission_guard": self.final_security_admission} if service_id == "security" else {}),
             **({"replay_only": True} if replay_only else {}),
         )
 
@@ -2011,7 +2173,7 @@ class GatewayConfigurationBackend:
         if service_id == "transform":
             await self.current(product_id, project_id, service_id)
         else:
-            await self.profile(product_id, project_id)
+            await self._authorize_product_scope(product_id, project_id)
         relationship = await self.relationship(product_id, project_id)
         if relationship is None:
             raise HTTPException(404, detail={"code": "not_found"})
@@ -2051,7 +2213,9 @@ class GatewayConfigurationBackend:
             scoped_grants = {grant.id: grant for grant in grants}
         permitted_connections = set()
         if scoped_runs and self.actor.account_type == "human":
-            connections = await _product_call(authorized_connections(self.db, self.actor))
+            connections = await _product_call(
+                authorized_connections(self.db, self.actor, product_id=await product_for_project(self.db, self.store.tenant_id, project_id))
+            )
             permitted_connections = {item["connection_ref"]["id"] for item, _ in connections if item.get("provider") == "aws"}
 
         def finops_connection_allowed(run):
@@ -2134,6 +2298,43 @@ class GatewayConfigurationBackend:
         if run not in await self.run_source_rights(project_id, [run]):
             raise HTTPException(404, detail={"code": "not_found"})
         return run
+
+    async def security_remediation_publication(self, product_id, project_id, result_id, artifact_id, *, attempt_id=None):
+        from src.l5_security_publication import start
+
+        return await start(self, product_id, project_id, result_id, artifact_id, attempt_id=attempt_id)
+
+    async def security_remediation_prepared_intent(self, product_id, project_id, result_id, artifact_id, body=None, idempotency_key=None):
+        from src.l5_security_prepared_intent import preview, start
+
+        if body is None:
+            return await preview(self, product_id, project_id, result_id, artifact_id)
+        return await start(self, product_id, project_id, result_id, artifact_id, body, idempotency_key)
+
+    async def security_remediation_rescan(self, product_id, project_id, result_id, artifact_id, *, attempt_id=None):
+        from src.l5_security_remediation_rescan import start
+
+        return await start(self, product_id, project_id, result_id, artifact_id, attempt_id=attempt_id)
+
+    async def security_remediation_amendment(self, product_id, project_id, result_id, artifact_id, body, *, prepare=False, attempt_id=None):
+        from src.l5_security_publication_amendment import apply
+        from src.l5_security_publication_amendment import prepare as prepare_plan
+
+        return await (prepare_plan if prepare else apply)(self, product_id, project_id, result_id, artifact_id, body, attempt_id=attempt_id)
+
+    async def security_remediation_rescan_authorization(
+        self, product_id, project_id, result_id, artifact_id, *, attempt_id=None, body=None, idempotency_key=None, if_match=None
+    ):
+        from src.l5_security_rescan_authorization import preview, renew
+
+        if body is None:
+            return await preview(self, product_id, project_id, result_id, artifact_id, attempt_id=attempt_id)
+        return await renew(self, product_id, project_id, result_id, artifact_id, body, idempotency_key, if_match, attempt_id=attempt_id)
+
+    async def security_remediation_merge(self, product_id, project_id, result_id, artifact_id, *, attempt_id=None):
+        from src.l5_security_remediation_merge import start
+
+        return await start(self, product_id, project_id, result_id, artifact_id, attempt_id=attempt_id)
 
     async def wa_native_observations(self, product_id, project_id, run_id):
         from src.l5_backend_well_architected import WellArchitectedService
@@ -2243,7 +2444,7 @@ class GatewayConfigurationBackend:
                 )
             )
 
-    async def result_store(self, product_id, project_id, service_id):
+    async def result_store(self, product_id, project_id, service_id, *, remediation_read_only=False):
         if service_id == "transform" and not self.transform_result_reader_ready:
             raise HTTPException(503, detail={"code": "capability_unavailable"})
 
@@ -2300,6 +2501,39 @@ class GatewayConfigurationBackend:
                     return False
                 return True
 
+        async def security_remediation_task(run, task_id, request):
+            from src.l5_security_publication import observation as task_observation
+
+            return await task_observation(self.actor, run, task_id, request, db=self.db, lock_sources=not remediation_read_only)
+
+        async def security_remediation_defaults(run):
+            from src.l5_security_remediation import remediation_defaults
+
+            return await remediation_defaults(self.actor, run, db=self.db, lock_sources=not remediation_read_only)
+
+        async def security_remediation_replan_policy(run, alias, paths, criteria, exclusions, delivery):
+            from src.l5_security_remediation import remediation_replan_policy
+
+            return await remediation_replan_policy(self.actor, run, alias, paths, criteria, exclusions, delivery, db=self.db)
+
+        async def security_remediation_recovery(run, task_id, request):
+            from src.l5_security_remediation import recovery_eligibility
+
+            return await recovery_eligibility(self.actor, run, task_id, request, db=self.db, lock_sources=not remediation_read_only)
+
+        async def security_remediation_run(run_id):
+            return await self.get_run(product_id, project_id, "security", run_id)
+
+        async def security_remediation_handoff(run, result_id, artifact_id, receipt, *, attempt_id=None):
+            from src.l5_security_continuation import enqueue
+
+            return await enqueue(self, run, result_id, artifact_id, receipt, attempt_id=attempt_id)
+
+        async def security_remediation_continuation(run, result_id, artifact_id, receipt, *, attempt_id=None):
+            from src.l5_security_continuation import decorate
+
+            return await decorate(self, run, result_id, artifact_id, receipt, attempt_id=attempt_id, lock_sources=not remediation_read_only)
+
         return ResultStore(
             self.db,
             runs,
@@ -2308,6 +2542,13 @@ class GatewayConfigurationBackend:
             finops_answer_reader=self.finops_answer_reader if service_id == "finops" else None,
             contribution_authority=self.contribution_authority if service_id in {"devops", "finops", "transform"} else None,
             service_id=service_id,
+            security_remediation_task=security_remediation_task if service_id == "security" else None,
+            security_remediation_recovery=security_remediation_recovery if service_id == "security" else None,
+            security_remediation_replan_policy=security_remediation_replan_policy if service_id == "security" else None,
+            security_remediation_defaults=security_remediation_defaults if service_id == "security" else None,
+            security_remediation_run=security_remediation_run if service_id == "security" else None,
+            security_remediation_handoff=security_remediation_handoff if service_id == "security" else None,
+            security_remediation_continuation=security_remediation_continuation if service_id == "security" else None,
             wa_source_authority=wa_source_authority if service_id == "well_architected" else None,
             wa_context_client=consumers.get("product-context"),
             wa_insights_client=consumers.get("engineering-insights"),
@@ -2332,6 +2573,11 @@ class GatewayConfigurationBackend:
         store = await self.run_store(product_id, project_id, service_id)
         return await reconcile_and_dispatch(store, self.sessions, self.publish, run_id, reason, idempotency_key)
 
+    async def recover_devops_report(self, product_id, project_id, run_id, request, idempotency_key):
+        from src.l5_devops_report_recovery import recover_report
+
+        return await recover_report(self, product_id, project_id, run_id, request, idempotency_key)
+
     async def retry_run(self, product_id, project_id, service_id, run_id, reason, idempotency_key):
         await self.get_run(product_id, project_id, service_id, run_id)
         store = await self.run_store(product_id, project_id, service_id)
@@ -2354,23 +2600,28 @@ class GatewayConfigurationBackend:
             run_id,
             reason,
             idempotency_key,
-            budget_guard=self._require_devops_budget,
+            budget_guard=self.budget_guard(service_id),
             verification_reader=self.admission_reader(verified, original.input),
+            **({"admission_guard": self.final_security_admission} if service_id == "security" else {}),
         )
+
+    async def _authorize_product_scope(self, product_id: str, project_id: str) -> None:
+        grant, _, _ = await _product_call(
+            product_routes.scoped_product(
+                self.db,
+                self.actor,
+                product_id,
+                project_id,
+                self.delegation_id,
+            )
+        )
+        if self.actor.account_type == "service":
+            self.grant = grant
+            self.store = ConfigurationStore(self.db, grant.tenant_id, grant.created_by)
 
     async def profile(self, product_id: str, project_id: str) -> dict:
         if self.actor.account_type == "service":
-            grant, _, _ = await _product_call(
-                product_routes.scoped_product(
-                    self.db,
-                    self.actor,
-                    product_id,
-                    project_id,
-                    self.delegation_id,
-                )
-            )
-            self.grant = grant
-            self.store = ConfigurationStore(self.db, grant.tenant_id, grant.created_by)
+            await self._authorize_product_scope(product_id, project_id)
         return await _product_call(
             product_routes.get_profile(
                 product_id,
@@ -2420,7 +2671,9 @@ class GatewayConfigurationBackend:
         await self.authorize_settings(version.settings, project_id, version.settings.get("service_id"), provider_readback=False)
 
     async def configuration_connections(self, project_id):
-        connections = await _product_call(authorized_connections(self.db, self.actor))
+        connections = await _product_call(
+            authorized_connections(self.db, self.actor, product_id=await product_for_project(self.db, self.store.tenant_id, project_id))
+        )
         scoped = []
         for descriptor, credential in connections:
             if descriptor.get("provider") == "aws" and isinstance(credential, UserCredential):
@@ -2452,7 +2705,9 @@ class GatewayConfigurationBackend:
                 raise HTTPException(404, detail={"code": "not_found"})
         connection = settings.get("connection_ref")
         if connection is not None and self.actor.account_type == "human":
-            connections = await _product_call(authorized_connections(self.db, self.actor))
+            connections = await _product_call(
+                authorized_connections(self.db, self.actor, product_id=await product_for_project(self.db, self.store.tenant_id, project_id))
+            )
             available = {
                 "coverage": "complete",
                 "next_cursor": None,
@@ -2482,7 +2737,9 @@ class GatewayConfigurationBackend:
                 ):
                     raise HTTPException(404, detail={"code": "not_found"})
             if self.actor.account_type == "human":
-                connections = await _product_call(authorized_connections(self.db, self.actor))
+                connections = await _product_call(
+                    authorized_connections(self.db, self.actor, product_id=await product_for_project(self.db, self.store.tenant_id, project_id))
+                )
                 if selected not in [
                     projected.get("record_ref")
                     for item, candidate in connections
@@ -2493,7 +2750,7 @@ class GatewayConfigurationBackend:
                 credential = await self.db.get(UserCredential, selected.get("record_id"))
                 if (
                     credential is None
-                    or credential.user_id != self.actor.user_id
+                    or not await credential_owner_access(self.db, credential, self.actor.user_id, project_id)
                     or credential.org_id != self.store.tenant_id
                     or credential.service != "aws"
                     or credential.credential_type != "aws_role"
@@ -2517,7 +2774,13 @@ class GatewayConfigurationBackend:
         devops = settings.get("devops")
         well_architected = settings.get("well_architected")
         if devops is not None or well_architected is not None:
-            connections = await _product_call(authorized_connections(self.db, self.actor)) if self.actor.account_type == "human" else []
+            connections = (
+                await _product_call(
+                    authorized_connections(self.db, self.actor, product_id=await product_for_project(self.db, self.store.tenant_id, project_id))
+                )
+                if self.actor.account_type == "human"
+                else []
+            )
             available = {
                 "coverage": "complete",
                 "next_cursor": None,
@@ -2529,21 +2792,25 @@ class GatewayConfigurationBackend:
             }
             connection_refs = authorized_connection_refs(available, self.store.tenant_id, project_id)
             selected = devops if devops is not None else well_architected
-            if devops is not None and devops.get("access_policy_ref") is not None:
+            if devops is not None and devops.get("access_policy_ref") is not None and provider_readback:
                 from src.l5_devops_access_policy import resolve_access_policy
 
                 await resolve_access_policy(self, project_id=project_id, reference=devops["access_policy_ref"], settings=settings)
                 selected = {key: value for key, value in devops.items() if key != "access_policy_ref"}
             resource_refs = []
             if devops is not None:
-                from src.l5_devops_resources import require_workload_refs
+                from src.l5_devops_resources import require_workload_refs, stored_workload_refs
 
-                resource_refs = await require_workload_refs(
-                    self.db,
-                    tenant_id=self.store.tenant_id,
-                    project_id=project_id,
-                    owner_id=self.actor.user_id if self.actor.account_type == "human" else self.store.owner_id,
-                    settings=settings,
+                resource_refs = (
+                    await require_workload_refs(
+                        self.db,
+                        tenant_id=self.store.tenant_id,
+                        project_id=project_id,
+                        owner_id=self.actor.user_id if self.actor.account_type == "human" else self.store.owner_id,
+                        settings=settings,
+                    )
+                    if provider_readback
+                    else stored_workload_refs(settings)
                 )
             for reference in _record_refs(selected):
                 if reference.get("tenant_id") != self.store.tenant_id or reference.get("project_id") != project_id:
@@ -2637,6 +2904,12 @@ class GatewayConfigurationBackend:
                 observation = await self.transform_qualification_reader(self.store.tenant_id, product_id, project_id, selected)
             except (TimeoutError, httpx.TransportError):
                 observation = None
+            except HTTPException as error:
+                # An unavailable or expired qualification is a readiness gap.
+                # Scope denials must still prevent disclosure to the caller.
+                if error.status_code not in {409, 503}:
+                    raise
+                observation = None
             if isinstance(observation, dict) and observation.get("status") == "qualified":
                 reference = observation.get("executor_binding_ref")
                 if (
@@ -2659,9 +2932,11 @@ class GatewayConfigurationBackend:
 
     async def transform_configuration_readiness(self, configuration, version, product_id, project_id):
         readiness = await self.transform_readiness(version.settings, product_id, project_id)
+        profile_gaps = await profile_input_gaps(self.db, configuration, version, "transform", await self.profile(product_id, project_id))
         gaps = list(
             dict.fromkeys(
-                [
+                profile_gaps
+                + [
                     gap
                     for gap in version.gaps
                     if gap
@@ -2674,6 +2949,41 @@ class GatewayConfigurationBackend:
                 + [gap["code"] for item in readiness for gap in item["gaps"]]
             )
         )
+        bindings = (
+            await self.db.scalars(
+                select(Binding).where(
+                    Binding.tenant_id == configuration.tenant_id,
+                    Binding.configuration_id == configuration.configuration_id,
+                    Binding.service_id == "transform",
+                )
+            )
+        ).all()
+        transform = version.settings.get("transform") or {}
+        current_bindings = {
+            binding.binding_id
+            for binding in bindings
+            if binding.state == "ready"
+            and not binding.gaps
+            and binding.scope == view(configuration, version)["scope"]
+            and binding.connection_ref == transform.get("connection_ref")
+            and binding.native_resource_ref == transform.get("definition_ref")
+        }
+        if not current_bindings:
+            gaps.append("binding_not_ready")
+        if not any(
+            trigger.get("enabled") is True
+            and trigger.get("binding_id") in current_bindings
+            and trigger.get("capability") in version.settings.get("capabilities", [])
+            for trigger in version.settings.get("triggers", [])
+        ):
+            gaps.append("trigger_not_configured")
+        try:
+            await self.binding_authority(product_id, project_id, "transform")
+        except HTTPException as error:
+            if error.status_code not in {403, 409, 503}:
+                raise
+            gaps.append("execution_delegation")
+        gaps = list(dict.fromkeys(gaps))
         return {
             "ready": (
                 version.settings.get("enabled") is True
@@ -2773,9 +3083,7 @@ class GatewayConfigurationBackend:
         return options
 
     async def handoff(self, configuration, version, product_id, project_id, idempotency_key):
-        product_capabilities = (
-            [configuration.service_id] if configuration.service_id in {"devops", "finops", "well_architected"} else version.settings["capabilities"]
-        )
+        selected_capabilities = product_capabilities(configuration.service_id, version.settings["capabilities"])
         relationship = await self.relationship(product_id, project_id)
         if relationship is None or configuration.relationship_revision != str(relationship.relationship_revision):
             raise HTTPException(404, detail={"code": "not_found"})
@@ -2802,7 +3110,7 @@ class GatewayConfigurationBackend:
                 product_id,
                 project_id,
                 reference,
-                product_capabilities,
+                selected_capabilities,
                 revision,
                 request_key,
             )
@@ -2813,7 +3121,7 @@ class GatewayConfigurationBackend:
                 read_profile,
                 patch_profile,
                 reference,
-                product_capabilities,
+                selected_capabilities,
                 key,
             )
         except ValueError:
@@ -2843,7 +3151,9 @@ class GatewayConfigurationBackend:
         }
         allowed = await _product_call(permitted_source_refs(self.db, self.actor, project_id))
         connections = []
-        for source, credential in await _product_call(authorized_connections(self.db, self.actor)):
+        for source, credential in await _product_call(
+            authorized_connections(self.db, self.actor, product_id=await product_for_project(self.db, self.store.tenant_id, project_id))
+        ):
             projected = _project_connection(source, credential, allowed, self.store.tenant_id, project_id, source_free=service_id == "finops")
             if projected is None:
                 continue
@@ -3081,6 +3391,17 @@ def backend(
     return selected
 
 
+def security_backend(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    actor: TokenContext = Depends(l5_actor),
+    x_l5_delegation_id: str | None = Header(None, alias="X-L5-Delegation-ID"),
+    response: Response = None,
+):
+    """Bind literal Security routes without exposing service choice as a query."""
+    return backend("security", request, db, actor, x_l5_delegation_id, response)
+
+
 def load_incident_secret():
     async def load(secret_ref):
         if (
@@ -3109,16 +3430,20 @@ def incident_work_backend():
 
 router = APIRouter()
 router.include_router(create_router(backend))
+
+router.include_router(create_transform_qualification_router(backend))
 router.include_router(create_provider_selection_router(backend))
 router.include_router(create_owner_delegation_router(backend))
 router.include_router(create_setup_continuation_router(backend))
 router.include_router(create_source_preflight_router(backend))
 
 router.include_router(create_wa_reuse_router(backend))
+router.include_router(create_security_reuse_router(backend))
 router.include_router(create_wa_qualification_router(backend))
 
 
 router.include_router(create_security_evidence_router(backend))
+router.include_router(create_security_branch_router(security_backend))
 
 
 class L5ToolCall(BaseModel):

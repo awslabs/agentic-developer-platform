@@ -7,7 +7,7 @@ import ProductBudget from '@/pages/products/ProductBudget';
 import { getProjectBudget, setProjectBudget, type ProjectBudget as Budget } from '@/services/products';
 
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 'member', orgId: 'tenant' } }) }));
-vi.mock('@/services/products', () => ({ getProjectBudget: vi.fn(), setProjectBudget: vi.fn() }));
+vi.mock('@/services/products', () => ({ productPath: (product: string, project: string) => `/products/${product}/projects/${project}`, getProjectBudget: vi.fn(), setProjectBudget: vi.fn() }));
 const base: Budget = { product_id: 'product', project_id: 'base', project_name: 'Base', is_base: true,
   budget_usd: 100, spent_usd: 12, reserved_usd: 3, available_usd: 85, accounting_status: 'pending', can_manage: true,
   flows: [{ flow_id: 'flow', flow_name: 'Launch checkout', spent_usd: 12, run_count: 2 }] };

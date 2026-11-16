@@ -5,6 +5,8 @@ import json
 import re
 from dataclasses import dataclass
 
+from l5_services.adapters.well_architected.profile_contract import is_source_only_aggregation
+
 PILLARS = frozenset({"COST_OPTIMIZATION", "SECURITY", "RESILIENCE", "PERFORMANCE", "OPERATIONAL_EXCELLENCE"})
 
 
@@ -70,6 +72,14 @@ class ProfileReadback:
     deletion_protection: bool | None
 
 
+def created_profile_name(fingerprint: str, operation_id: str) -> str:
+    """Share the durable native identity between creation and session authority."""
+    if (not isinstance(fingerprint, str) or not re.fullmatch(r"[0-9a-f]{64}", fingerprint)
+            or not isinstance(operation_id, str) or not operation_id):
+        raise ProfileIdentityError("durable setup identity required")
+    return f"adp-wa-{fingerprint}-{hashlib.sha256(operation_id.encode()).hexdigest()[:32]}"
+
+
 class ProfileAdapter:
     def __init__(self, client, *, account_id: str, region: str):
         self.client = client
@@ -82,9 +92,7 @@ class ProfileAdapter:
             raise ProfileIdentityError("selected connection does not match verified account and Region")
         return fingerprint
 
-    @staticmethod
-    def _created_name(fingerprint: str, operation_id: str) -> str:
-        return f"adp-wa-{fingerprint}-{hashlib.sha256(operation_id.encode()).hexdigest()[:32]}"
+    _created_name = staticmethod(created_profile_name)
 
     def _read(self, selection: ProfileSelection, profile_arn: str, *, created: bool,
               fingerprint: str | None = None, operation_id: str | None = None) -> ProfileReadback:
@@ -123,7 +131,7 @@ class ProfileAdapter:
         else:
             raise ProfileIdentityError("native context listing is incomplete")
         gaps = []
-        if profile.get("aggregationConfiguration") != []:
+        if not is_source_only_aggregation(profile.get("aggregationConfiguration")):
             gaps.append("resource_discovery_enabled")
         if profile.get("executionRoleArn") != selection.execution_role_arn:
             gaps.append("execution_role_mismatch")
@@ -152,15 +160,20 @@ class ProfileAdapter:
         return self._read(selection, profile_arn, created=False)
 
     def create(self, selection: ProfileSelection, operation_id: str) -> ProfileReadback:
-        fingerprint = self._check_target(selection)
-        if not isinstance(operation_id, str) or not operation_id:
-            raise ProfileIdentityError("durable setup operation required")
-        token = hashlib.sha256(f"{fingerprint}:{operation_id}".encode()).hexdigest()
-        response = self.client.create_agent_profile(
-            name=self._created_name(fingerprint, operation_id), pillars=list(selection.pillars),
-            executionRoleArn=selection.execution_role_arn, aggregationConfiguration=[],
-            clientToken=token, tags=[{"key": "adp:scope", "value": fingerprint}],
+        from botocore.exceptions import ClientError
+        from l5_services.adapters.well_architected.create_recovery import (
+            ProfileCreateRejected, create_request, initial_rejection,
         )
+
+        fingerprint = self._check_target(selection)
+        request = create_request(selection, operation_id)
+        try:
+            response = self.client.create_agent_profile(**request)
+        except ClientError as error:
+            proof = initial_rejection(error, request)
+            if proof is not None:
+                raise ProfileCreateRejected(proof) from None
+            raise
         if not isinstance(response, dict):
             raise ProfileIdentityError("native create response has no identity")
         return self._read(selection, response.get("arn"), created=True,
@@ -286,6 +299,37 @@ class ProfileBindingProvider:
         if observed is None:
             return None
         return self._created_result(intent, verified, observed)
+
+    def create_rejection_binding(self, intent, verified):
+        from l5_services.adapters.well_architected.create_recovery import rejection_binding
+
+        self._identity(verified)
+        return rejection_binding(intent, self.selection)
+
+    async def confirm_create_absent(self, intent, verified):
+        """Absence alone never authorizes creation; the store requires rejection."""
+        import asyncio
+        from botocore.exceptions import ClientError
+
+        expected = self.create_rejection_binding(intent, verified)
+        profile_arn = expected["profile_arn"]
+        name = profile_arn.rsplit("/", 1)[1]
+
+        def read():
+            try:
+                self.adapter.client.get_agent_profile(profileArn=profile_arn)
+            except ClientError as error:
+                if error.response.get("Error", {}).get("Code") != "ResourceNotFoundException":
+                    raise
+            else:
+                return False
+            profiles = self.adapter._list_profiles()
+            if any(not isinstance(item.get("arn"), str) or not item["arn"]
+                   or not isinstance(item.get("name"), str) or not item["name"] for item in profiles):
+                raise ProfileIdentityError("native Profile absence cannot be verified")
+            return all(item["arn"] != profile_arn and item["name"] != name for item in profiles)
+
+        return await asyncio.to_thread(read)
 
     def _cleanup(self, reference, receipt):
         from botocore.exceptions import ClientError

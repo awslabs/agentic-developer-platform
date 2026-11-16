@@ -144,10 +144,11 @@ run "repair_has_only_its_own_consumer_paths" {
         "arn:aws:execute-api:us-east-1:000000000000:exampleapi/*/GET/internal/v1/context/l5-cost-contributions/*",
         "arn:aws:execute-api:us-east-1:000000000000:exampleapi/*/POST/internal/v1/insights/l5-cost-contributions",
         "arn:aws:execute-api:us-east-1:000000000000:exampleapi/*/POST/internal/v1/insights/l5-cost-contributions/*/invalidate",
-        "arn:aws:execute-api:us-east-1:000000000000:exampleapi/*/GET/internal/v1/insights/l5-cost-contributions/*"
+        "arn:aws:execute-api:us-east-1:000000000000:exampleapi/*/GET/internal/v1/insights/l5-cost-contributions/*",
+        "arn:aws:execute-api:us-east-1:000000000000:exampleapi/*/POST/internal/v1/l5/finops/schedule-admissions"
       ])
     )
-    error_message = "Repair cannot call provider credentials, submissions, another service, or arbitrary internal routes."
+    error_message = "FinOps repair may call only its contribution paths and monthly schedule admission, without provider credentials, submissions, another service, or arbitrary internal routes."
   }
 }
 
@@ -188,6 +189,8 @@ run "security_full_repository_resource_bounds" {
       aws_lambda_function.worker.timeout == 900 &&
       aws_lambda_function.worker.memory_size == 1536 &&
       aws_lambda_function.worker.ephemeral_storage[0].size == 4096 &&
+      aws_lambda_function_recursion_config.worker.function_name == aws_lambda_function.worker.function_name &&
+      aws_lambda_function_recursion_config.worker.recursive_loop == "Allow" &&
       aws_sqs_queue.work.visibility_timeout_seconds >= 6 * aws_lambda_function.worker.timeout &&
       aws_lambda_function.repair.timeout == 25 &&
       aws_lambda_event_source_mapping.work.enabled == false
@@ -198,14 +201,66 @@ run "security_full_repository_resource_bounds" {
 
 run "sibling_worker_resource_bounds_unchanged" {
   command = plan
-  variables { service_id = "devops" }
+  variables { service_id = "finops" }
   assert {
     condition = (
       aws_lambda_function.worker.timeout == 25 &&
       aws_lambda_function.worker.memory_size == 512 &&
       aws_lambda_function.worker.ephemeral_storage[0].size == 512 &&
+      aws_lambda_function_recursion_config.worker.recursive_loop == "Allow" &&
       aws_sqs_queue.work.visibility_timeout_seconds == 180
     )
-    error_message = "Security full repository settings must not alter other service workers."
+    error_message = "Security, DevOps and Transform settings must not alter other service workers."
+  }
+}
+
+run "well_architected_single_transition_budgets" {
+  command = plan
+  variables { service_id = "well_architected" }
+  assert {
+    condition = (
+      aws_lambda_function.worker.timeout == 25 &&
+      aws_lambda_function.repair.timeout == 25 &&
+      aws_lambda_function.worker.timeout < 60 &&
+      aws_sqs_queue.work.visibility_timeout_seconds == 180 &&
+      aws_sqs_queue.work.visibility_timeout_seconds >= 6 * aws_lambda_function.worker.timeout &&
+      aws_lambda_event_source_mapping.work.batch_size == 1 &&
+      aws_lambda_event_source_mapping.work.enabled == false
+    )
+    error_message = "WA dispatch runs one transition under the ordinary work lease; its helper must match the installed 25-second functions and paused consumers."
+  }
+}
+
+run "transform_candidate_fits_lambda_and_queue_budgets" {
+  command = plan
+  variables { service_id = "transform" }
+  assert {
+    condition = (
+      aws_lambda_function.worker.timeout == local.transform_worker_timeout_seconds &&
+      aws_lambda_function.worker.timeout == 300 &&
+      aws_lambda_function.worker.timeout > 240 + 30 &&
+      aws_sqs_queue.work.visibility_timeout_seconds >= 6 * aws_lambda_function.worker.timeout &&
+      aws_lambda_function.worker.memory_size == 512 &&
+      aws_lambda_function.repair.timeout == 25 &&
+      aws_lambda_event_source_mapping.work.batch_size == 1 &&
+      aws_lambda_event_source_mapping.work.enabled == false
+    )
+    error_message = "Transform needs one bounded candidate plus settlement within the existing five-minute lease; queue visibility must cover Lambda retries and consumers remain paused."
+  }
+}
+
+run "devops_multi_step_verification_and_collection" {
+  command = plan
+  variables { service_id = "devops" }
+  assert {
+    condition = (
+      aws_lambda_function.worker.timeout == 120 &&
+      aws_lambda_function.worker.timeout < 300 &&
+      aws_sqs_queue.work.visibility_timeout_seconds >= 6 * aws_lambda_function.worker.timeout &&
+      aws_lambda_function.worker.memory_size == 512 &&
+      aws_lambda_function.repair.timeout == 25 &&
+      aws_lambda_event_source_mapping.work.enabled == false
+    )
+    error_message = "DevOps resource verification and report collection need a bounded two-minute invocation, within the five-minute setup lease and with matching queue visibility."
   }
 }

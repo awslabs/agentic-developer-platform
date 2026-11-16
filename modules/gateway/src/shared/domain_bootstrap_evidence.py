@@ -13,6 +13,8 @@ from datetime import UTC, datetime, timedelta
 
 IDENTITY = ("org_id", "workspace_id", "operation_id", "plan_digest", "source_key", "source_fence")
 MAX_RENEWALS = 8
+MAX_DOCUMENT_BYTES = 4 * 1024 * 1024
+MAX_STORED_BYTES = 380000
 PREFIX = "sppr1:bootstrap:"
 SUCCESSOR_PREFIX = PREFIX + "renewal:"
 RENEWAL_FIELDS = {"generation", "predecessor_record_id", "predecessor_revision"}
@@ -29,6 +31,39 @@ def canonical(value):
 
 def digest(value):
     return hashlib.sha256(canonical(value).encode()).hexdigest()
+
+
+def encode_document(value):
+    """Preserve legacy small items; compress complete larger immutable history."""
+    import base64
+    import gzip
+
+    raw = canonical(value).encode()
+    require(isinstance(value, dict) and len(raw) <= MAX_DOCUMENT_BYTES)
+    if len(raw) <= MAX_STORED_BYTES:
+        return raw.decode()
+    document = canonical({"encoding": "gzip-base64-v1", "value": base64.b64encode(gzip.compress(raw, mtime=0)).decode()})
+    require(len(document.encode()) <= MAX_STORED_BYTES)
+    return document
+
+
+def decode_document(document):
+    import base64
+    import gzip
+    import io
+
+    require(isinstance(document, str) and len(document.encode()) <= 400 * 1024)
+    value = json.loads(document)
+    require(isinstance(value, dict))
+    if set(value) == {"encoding", "value"}:
+        require(len(document.encode()) <= MAX_STORED_BYTES)
+        require(value["encoding"] == "gzip-base64-v1")
+        with gzip.GzipFile(fileobj=io.BytesIO(base64.b64decode(value["value"], validate=True))) as stream:
+            raw = stream.read(MAX_DOCUMENT_BYTES + 1)
+        require(len(raw) <= MAX_DOCUMENT_BYTES)
+        value = json.loads(raw)
+        require(isinstance(value, dict) and raw == canonical(value).encode())
+    return value
 
 
 def base_record_id(value):
@@ -110,7 +145,7 @@ def decode_item(item, key):
     require(isinstance(item, dict) and set(item) == {"record_id", "document", "revision"})
     for attribute in item.values():
         require(isinstance(attribute, dict) and set(attribute) == {"S"} and isinstance(attribute["S"], str))
-    value = json.loads(item["document"]["S"])
+    value = decode_document(item["document"]["S"])
     require(item["record_id"]["S"] == key and item["revision"]["S"] == digest(value))
     require(isinstance(value, dict) and value.get("record_id") == key)
     return framing(value, require_fresh=False)

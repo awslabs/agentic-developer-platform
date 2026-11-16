@@ -213,6 +213,14 @@ def create_runs_router(backend_dependency):
         idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
         backend=Depends(backend_dependency),
     ):
+        if service_id == "devops" and body.get("authorize_readback") is True:
+            reason = validate_mutation(service_id, {"reason": body.get("reason")}, idempotency_key, allow_devops=True)
+            if (set(body) != {"reason", "authorize_readback", "expected_revision", "native_job_ref"}
+                    or type(body.get("expected_revision")) is not int or body["expected_revision"] < 1
+                    or not isinstance(body.get("native_job_ref"), dict) or not body["native_job_ref"]):
+                raise HTTPException(422, detail={"code": "validation_error"})
+            run = await backend.recover_devops_report(product_id, project_id, run_id, {**body, "reason": reason}, idempotency_key)
+            return mutation_response(run, response)
         if service_id == "transform" and getattr(backend, "transform_submission_ready", False) is not True:
             if callable(getattr(backend, "current", None)):
                 await backend.current(product_id, project_id, service_id)

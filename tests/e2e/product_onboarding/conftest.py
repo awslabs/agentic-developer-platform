@@ -63,6 +63,69 @@ def product_onboarding_live_tokens():
     return get_cognito_tokens(fetch_test_credentials())
 
 
+@pytest.fixture
+def product_v08_handoff_fixture(request):
+    from tests.e2e.product_onboarding.product_v08_live import handoff_fixture
+
+    yield from handoff_fixture(request)
+
+
+@pytest.fixture
+def product_v08_repository_fixture(request):
+    from tests.e2e.product_onboarding.product_v08_live import repository_fixture
+
+    yield from repository_fixture(request)
+
+
+@pytest.fixture
+def product_v08_provider_cleanup_fixture(request):
+    from tests.e2e.product_onboarding.product_v08_adoption import provider_cleanup_fixture
+
+    yield from provider_cleanup_fixture(request)
+
+
+@pytest.fixture
+def product_v10_journeys_fixture(request):
+    from tests.e2e.product_onboarding.product_v10_live import journeys_fixture
+
+    return journeys_fixture(request)
+
+
+@pytest.fixture
+def product_v10_peer_fixture(request):
+    from tests.e2e.product_onboarding.product_v10_peer import peer_fixture
+
+    yield from peer_fixture(request)
+
+
+@pytest.fixture
+def product_v10_release_fixture(request):
+    from tests.e2e.product_onboarding.product_v10_release import release_fixture
+
+    yield from release_fixture(request)
+
+
+@pytest.fixture
+def product_v09_denial_fixture(request):
+    from tests.e2e.product_onboarding.product_v09_live import denial_fixture
+
+    yield from denial_fixture(request)
+
+
+@pytest.fixture
+def product_v09_resume_fixture(request):
+    from tests.e2e.product_onboarding.product_v09_live import resume_fixture
+
+    yield from resume_fixture(request)
+
+
+@pytest.fixture
+def product_v09_selective_fixture(request):
+    from tests.e2e.product_onboarding.product_v09_live import selective_fixture
+
+    yield from selective_fixture(request)
+
+
 @pytest.fixture(scope="package")
 def product_onboarding_live_browser():
     from playwright.sync_api import sync_playwright

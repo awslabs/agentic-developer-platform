@@ -66,6 +66,7 @@ from src.agentauth.bootstrap import BootstrapRefusedError
 from src.agentauth.grants import (
     AUTHORITY_GATE_DECISION,
     AUTHORITY_GITHUB_EVENT,
+    AUTHORITY_GITLAB_EVENT,
     AUTHORITY_PAID_DOMAIN_OPERATION,
     AUTHORITY_REPLAN_REQUEST,
     AUTHORITY_SERVICE_POLICY,
@@ -200,6 +201,7 @@ class TestRecognizedVocabulary:
         assert RECOGNIZED_AUTHORITY_KINDS == {
             AUTHORITY_GATE_DECISION,
             AUTHORITY_GITHUB_EVENT,
+            AUTHORITY_GITLAB_EVENT,
             AUTHORITY_SERVICE_POLICY,
             AUTHORITY_REPLAN_REQUEST,
             AUTHORITY_PAID_DOMAIN_OPERATION,
@@ -253,7 +255,7 @@ class TestCredentialFence:
         assert decision.permitted
         assert decision.reason is None
 
-    @pytest.mark.parametrize("kind", [AUTHORITY_REPLAN_REQUEST, AUTHORITY_PAID_DOMAIN_OPERATION, UNKNOWN_KIND])
+    @pytest.mark.parametrize("kind", [AUTHORITY_REPLAN_REQUEST, AUTHORITY_PAID_DOMAIN_OPERATION, AUTHORITY_GITLAB_EVENT, UNKNOWN_KIND])
     async def test_unrecognized_kind_is_denied_a_worker_credential(self, session, assignment, kind):
         """THE fence. Reverting the deny in `runtime_policy` fails exactly this test.
 
@@ -367,6 +369,13 @@ class TestDispatchFence:
         """
         _store_kind(store, child_dispatch.invocation, kind)
         with pytest.raises(BootstrapRefusedError, match="authority kind may not dispatch"):
+            human.send_child(child_dispatch)
+        assert not child_dispatch.sqs.receive_message(QueueUrl=child_dispatch.queue).get("Messages")
+
+    def test_gitlab_without_a_verified_product_child_cannot_publish(self, store, child_dispatch):
+        """GitLab is recognized, but generic dispatch cannot authorize its child."""
+        _store_kind(store, child_dispatch.invocation, AUTHORITY_GITLAB_EVENT)
+        with pytest.raises(BootstrapRefusedError, match="GitLab dispatch requires a verified Product child assignment"):
             human.send_child(child_dispatch)
         assert not child_dispatch.sqs.receive_message(QueueUrl=child_dispatch.queue).get("Messages")
 
@@ -608,6 +617,7 @@ class TestWorkAdmissionFence:
         assert _CLAIM_OWNER_KINDS == {
             AUTHORITY_GATE_DECISION: OwnerKind.ENGINE_FLOW,
             AUTHORITY_GITHUB_EVENT: OwnerKind.DIRECT_DISPATCH,
+            AUTHORITY_GITLAB_EVENT: OwnerKind.DIRECT_DISPATCH,
             AUTHORITY_SERVICE_POLICY: OwnerKind.DIRECT_DISPATCH,
         }
 

@@ -8,6 +8,7 @@ credential is persisted. Absence requires an explicit provider NotFound response
 from __future__ import annotations
 
 from .errors import BootstrapRefused
+from .progress import measure
 
 
 def _absent(error):
@@ -26,7 +27,8 @@ def _scope(value):
 def _pages(client, method, key, **kwargs):
     values, seen = [], set()
     while True:
-        response = getattr(client, method)(**kwargs)
+        with measure("eks_read"):
+            response = getattr(client, method)(**kwargs)
         items = response.get(key)
         if not isinstance(items, list):
             raise BootstrapRefused("EKS authority enumeration was not answered")

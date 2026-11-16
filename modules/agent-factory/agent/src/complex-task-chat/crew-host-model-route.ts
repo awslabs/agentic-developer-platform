@@ -64,9 +64,46 @@ const toolsReplySchema = z.object({ status: z.number().int().min(200).max(599), 
  */
 export async function invokeCrewHostTools(options: CrewHostRouteOptions, method: 'GET' | 'POST', path: string,
   body?: unknown, signal?: AbortSignal): Promise<{ status: number; body: unknown }> {
+  return invokeCrewHostBoundRoute(options, method, path, body, signal, false);
+}
+
+export function allowedCrewOrchestrationPath(method: string, path: string): boolean {
+  const [route, query, ...rest] = path.split('?');
+  if (rest.length || route.includes('%') || path.includes('#') || path.includes('\\') || path.length > 2048 ||
+      (query !== undefined && (!/^[A-Za-z0-9_.~+%=&-]*$/.test(query) || /%(?![A-Fa-f0-9]{2})/.test(query)))) return false;
+  const source = /^\/orchestration\/products\/[A-Za-z0-9_-]+\/projects\/[A-Za-z0-9_-]+\/sources$/.test(route);
+  // #9522: the adp-flow preflight reads the Product profile (delivery home) and the Project budget.
+  const profile = /^\/orchestration\/products\/[A-Za-z0-9_-]+\/projects\/[A-Za-z0-9_-]+$/.test(route);
+  const budget = /^\/orchestration\/projects\/[A-Za-z0-9_-]+\/budget$/.test(route);
+  const flow = /^\/orchestration\/flows\/[A-Za-z0-9][A-Za-z0-9._-]{0,63}(?:\/(?:plans|decisions))?$/.test(route);
+  // #9640: a verified host run exchanges its identity for the owner's session (the box CLI then
+  // calls the public API as the laptop does); the gateway proves the run, this only relays.
+  const parameters = method === 'POST' && route === '/orchestration/owner-session' ? [] :
+    method === 'POST' && route === '/orchestration/flows/drafts' ? ['reason'] :
+    method === 'POST' && route === '/orchestration/flows/drafts/preview' ? [] :
+    method === 'GET' && route === '/orchestration/products' ? ['limit', 'cursor'] :
+    method === 'GET' && source ? ['limit', 'cursor', 'connection_id', 'connection_kind', 'resource_cursor'] :
+    method === 'GET' && route === '/orchestration/flows' ? ['limit', 'offset', 'status', 'include_archived', 'needs_me'] :
+    method === 'GET' && (route === '/orchestration/github/status' || flow || profile || budget) ? [] : null;
+  if (parameters === null) return false;
+  if (query !== undefined) {
+    const keys = [...new URLSearchParams(query).keys()];
+    if (keys.length !== new Set(keys).size || keys.some(key => !parameters.includes(key))) return false;
+  }
+  return true;
+}
+
+export async function invokeCrewHostOrchestration(options: CrewHostRouteOptions, method: 'GET' | 'POST', path: string,
+  body?: unknown, signal?: AbortSignal): Promise<{ status: number; body: unknown }> {
+  if (!allowedCrewOrchestrationPath(method, path)) throw new Error('Crew orchestration route unavailable');
+  return invokeCrewHostBoundRoute(options, method, path, body, signal, true);
+}
+
+async function invokeCrewHostBoundRoute(options: CrewHostRouteOptions, method: 'GET' | 'POST', path: string,
+  body: unknown, signal: AbortSignal | undefined, orchestration: boolean): Promise<{ status: number; body: unknown }> {
   signal?.throwIfAborted();
   const url = approvedHostRoute(options);
-  if (!/^\/tools(?:[/?]|$)/.test(path) || path.length > 2048 || (method === 'GET' && body !== undefined)) {
+  if ((!orchestration && (!/^\/tools(?:[/?]|$)/.test(path) || path.length > 2048)) || (method === 'GET' && body !== undefined)) {
     throw new Error('Crew tools route unavailable');
   }
   const credentials = await options.credentials();
@@ -92,18 +129,22 @@ export async function invokeCrewHostTools(options: CrewHostRouteOptions, method:
   if (!token || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token) || options.currentRun() !== options.runId) {
     throw new Error('Current Crew host identity unavailable');
   }
-  const payload = JSON.stringify({ method, path, ...(body === undefined ? {} : { body }) });
+  const payload = orchestration ? (method === 'POST' ? JSON.stringify(body) : '') :
+    JSON.stringify({ method, path, ...(body === undefined ? {} : { body }) });
   // 1 MiB: a tool call's arguments (a file body, a long query) must fit; the gateway relay and façade
   // accept this size and API Gateway allows 10 MB (#8223 cause 36).
   if (Buffer.byteLength(payload) > TOOLS_REQUEST_MAX_BYTES) throw new Error('Crew tools request too large');
-  const toolsPath = `${stage}/agent/crew/tools`;
-  const signed = await signer.sign({ method: 'POST', protocol: 'https:', hostname: url.hostname, path: toolsPath, body: payload,
+  const toolsPath = orchestration ? `${stage}/agent/crew${path}` : `${stage}/agent/crew/tools`;
+  const destination = new URL(toolsPath, url.origin);
+  const signed = await signer.sign({ method: orchestration ? method : 'POST', protocol: 'https:', hostname: url.hostname,
+    path: destination.pathname, query: Object.fromEntries(destination.searchParams), body: payload,
     headers: { host: url.hostname, 'content-type': 'application/json', 'x-agent-runid': options.runId, 'x-adp-crew-model-token': token } });
   if (options.currentRun() !== options.runId) throw new Error('Crew host run was fenced');
   const response = await (options.send ?? fetch)(`${url.origin}${toolsPath}`, {
-    method: 'POST', redirect: 'error', signal: AbortSignal.any([AbortSignal.timeout(30_000), ...(signal ? [signal] : [])]), headers: signed.headers, body: payload,
+    method: orchestration ? method : 'POST', redirect: 'error', signal: AbortSignal.any([AbortSignal.timeout(30_000), ...(signal ? [signal] : [])]),
+    headers: signed.headers, ...(method === 'GET' && orchestration ? {} : { body: payload }),
   });
-  if (!response.ok) {
+  if (!response.ok && !orchestration) {
     await response.body?.cancel();
     throw new CrewHostModelRouteError(response.status);
   }
@@ -111,7 +152,7 @@ export async function invokeCrewHostTools(options: CrewHostRouteOptions, method:
     await response.body?.cancel();
     throw new Error('Crew host run was fenced');
   }
-  const reply = toolsReplySchema.parse(await response.json());
+  const reply = orchestration ? { status: response.status, body: await response.json() } : toolsReplySchema.parse(await response.json());
   signal?.throwIfAborted();
   if (options.currentRun() !== options.runId) throw new Error('Crew host run was fenced');
   return reply;

@@ -49,6 +49,19 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe('explicit DevOps resource and activation setup', () => {
+  it('shows the denied provider step and the action needed to recover verification', async () => {
+    vi.mocked(api.verifyResource).mockResolvedValue({ value: { ...operation, state: 'blocked',
+      gaps: ['association_readback_denied'] }, etag: '"2"' });
+    renderSetup(); await prepareConsent(); await click('Grant resource-verification consent');
+    vi.mocked(listOwnerGrants).mockResolvedValue({ items: [grant] });
+    await read();
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Verify the workload in the retained resource consent scope.' }));
+    await click('Verify resource access');
+    expect(screen.getAllByText(/AWS denied reading the workload connection/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/aidevops:GetAssociation access to the selected agent space/).length).toBeGreaterThan(0);
+    expect(api.verifyResource).toHaveBeenCalledOnce();
+    expect(api.activateInvestigation).not.toHaveBeenCalled();
+  });
   it('performs no reads, grants, provider operations or configuration changes on mount', () => {
     renderSetup();
     expect(getDevOpsConfiguration).not.toHaveBeenCalled();
@@ -115,10 +128,9 @@ describe('explicit DevOps resource and activation setup', () => {
     await userEvent.selectOptions(screen.getByLabelText('Resource verification binding'), 'binding');
     await click('Read verified workload references');
     fireEvent.change(screen.getByLabelText('Investigation classification'), { target: { value: 'internal' } });
-    fireEvent.change(screen.getByLabelText('Maximum cost (USD)'), { target: { value: '1.25' } });
+    fireEvent.change(screen.getByLabelText('Cost estimate (USD)'), { target: { value: '1.25' } });
     fireEvent.change(screen.getByLabelText('Deadline in seconds (60–3600)'), { target: { value: '300' } });
     fireEvent.change(screen.getByLabelText('Maximum polls (1–60)'), { target: { value: '10' } });
-    fireEvent.change(screen.getByLabelText('Existing hard organization budget policy reference (JSON)'), { target: { value: JSON.stringify(limits.budgetPolicy) } });
     await click('Review Investigation activation');
     expect(screen.getByRole('button', { name: 'Activate manual Investigation' })).toBeDisabled();
     expect(api.activateInvestigation).not.toHaveBeenCalled();
@@ -126,7 +138,7 @@ describe('explicit DevOps resource and activation setup', () => {
       expect(JSON.parse(sessionStorage.getItem(storageKey)!).activation).toEqual(receipt);
       return { value: { ...configuration, hash: 'activated-hash', revision: 4, settings: receipt.body }, etag: '"activated-hash"' };
     });
-    await userEvent.click(screen.getByRole('checkbox', { name: 'I reviewed these saved resources, budget and limits.' }));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'I reviewed these saved resources and run limits.' }));
     await click('Activate manual Investigation');
     expect(onActivated).toHaveBeenCalledTimes(1);
     expect(api.activateInvestigation).toHaveBeenCalledWith('product', 'project', expect.objectContaining({ etag: '"config-hash"', previous_revision: 3,

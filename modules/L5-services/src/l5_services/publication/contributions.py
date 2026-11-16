@@ -10,6 +10,9 @@ from l5_services.models.publication import Publication
 
 
 def create_publication(run, result, detail, findings, *, now):
+    from l5_services.continuum_eligibility import require_result_eligibility
+
+    require_result_eligibility(run, result.payload, now=now)
     if (run.tenant_id != result.tenant_id or run.run_id != result.run_id
             or detail.tenant_id != result.tenant_id or detail.result_id != result.result_id
             or any(finding.tenant_id != result.tenant_id or finding.result_id != result.result_id

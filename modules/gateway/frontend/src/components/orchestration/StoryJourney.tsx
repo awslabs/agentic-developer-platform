@@ -3,12 +3,13 @@ import type { DeliveryProgress, GraphNode } from '@/types/orchestration';
 import { storyJourney } from '@/utils/storyJourney';
 import { DeliveryChecks } from './DeliveryChecks';
 import { StoryAcceptanceChecklist } from './StoryAcceptanceChecklist';
+import { UnblockOptions } from './UnblockOptions';
 
 const stageLabels: Record<string, string> = {
   development: 'Development', delivering: 'Development', repair: 'Repairs', repairing: 'Repairs',
   review: 'Review', awaiting_review: 'Review', checks: 'CI checks', merge: 'Merge', merge_ready: 'Ready to merge',
-  handoff: 'PR handoff', binding: 'PR registration', verification: 'Delivery verification',
-  provider_unavailable: 'GitHub evidence unavailable', reconciliation: 'Delivery reconciliation',
+  handoff: 'Code handoff', binding: 'Code registration', verification: 'Delivery verification',
+  provider_unavailable: 'Repository evidence unavailable', reconciliation: 'Delivery reconciliation',
   historical_delivery: 'Historical delivery', continuation: 'Delivery continuation', complete: 'Complete',
 };
 const blockerLabels: Record<string, string> = {
@@ -16,10 +17,11 @@ const blockerLabels: Record<string, string> = {
   ci_failed: 'CI failed', ci_pending: 'CI is running', ci_missing: 'Successful CI is unverified',
   changes_requested: 'Review requested changes', review_stale: 'Review applies to an older commit',
   review_required: 'Current commit needs approval', review_unverified: 'Review evidence is unverified',
-  head_changed: 'PR head differs from registered revision', pr_identity_changed: 'PR identity changed',
-  pr_binding_missing: 'PR handoff is missing', evidence_not_observed: 'Fresh evidence is pending',
-  provider_unavailable: 'GitHub evidence is unavailable', mergeability_unverified: 'Merge eligibility is unverified',
-  merge_evidence_incomplete: 'Merge evidence is incomplete', merge_conflict: 'Merge conflicts', draft: 'PR is a draft',
+  head_changed: 'Head differs from registered revision', pr_identity_changed: 'Change identity changed',
+  pr_binding_missing: 'Code handoff is missing', evidence_not_observed: 'Fresh evidence is pending',
+  provider_unavailable: 'Repository evidence is unavailable', mergeability_unverified: 'Merge eligibility is unverified',
+  merge_evidence_incomplete: 'Merge evidence is incomplete', merge_conflict: 'Merge conflicts', draft: 'Change is a draft',
+  gitlab_access_denied: 'GitLab access must be restored', gitlab_repository_authority_unavailable: 'GitLab Product registration must be restored',
   github_merge_blocked: 'GitHub merge requirements are unmet', predecessor_pending: 'Predecessor requirements are pending',
   execution_stale: 'Execution belongs to a previous attempt or plan', execution_not_initialized: 'Automatic delivery is not initialized',
   execution_policy_reconciliation: 'Delivery policy obligations need reconciliation', flow_held: 'Flow is held',
@@ -114,7 +116,7 @@ export function StoryJourney({ node, execution }: { node: GraphNode; execution?:
               )}
               {step.id === 'merged' && node.bound_pull_request && (
                 <a href={node.bound_pull_request.url} target="_blank" rel="noreferrer" className="text-blue-600 underline dark:text-blue-400">
-                  Pull request #{node.bound_pull_request.pr_number}
+                  {node.bound_pull_request.provider === 'gitlab' ? 'Merge request !' : 'Pull request #'}{node.bound_pull_request.pr_number}
                 </a>
               )}
             </div>
@@ -130,6 +132,7 @@ export function StoryJourney({ node, execution }: { node: GraphNode; execution?:
         <span>{progress?.blocker === 'budget_exhausted' ? `${stageLabels[progress.stage] ?? words(progress.stage)} blocked by budget` : progress ? stageLabels[progress.stage] ?? words(progress.stage) : headline}</span>
       </p>
       {progress && <DeliveryDiagnosis progress={progress} />}
+      <UnblockOptions node={node} />
       {progress?.acceptance && <StoryAcceptanceChecklist acceptance={progress.acceptance} />}
       {node.executor?.role === 'operate' && node.run_id && <Link to={`/activity?id=${encodeURIComponent(node.run_id)}`} className="mt-2 inline-block text-xs text-blue-600 underline dark:text-blue-400">View operations run</Link>}
       {node.executor?.role !== 'operate' && (progress?.acceptance ? (

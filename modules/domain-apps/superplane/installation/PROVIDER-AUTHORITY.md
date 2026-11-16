@@ -111,9 +111,11 @@ and credential-evidence consumers, exact workspace delegation, current identity
 and policy drift, conditional evidence writes, revocation during provider/audit
 I/O, and a valid minted session near its deadline. No test result here claims
 cloud provisioning, spend approval, deployed readiness or a working demo. The
-existing approval contract also requires a second distinct, genuine human with
-current authority; installing provider infrastructure cannot manufacture that
-approval.
+existing approval contract requires an explicit decision by a currently authorized
+human; installing provider infrastructure cannot manufacture that approval. A
+second person is required only when the installation selects
+`require_distinct_approver: true`; the default permits an authorized administrator
+to approve their own exact plan.
 
 ## Genuine user draft and enrollment sequence
 
@@ -136,7 +138,8 @@ steps needed by this lifecycle path.
 3. The protected owner reviews the actual provider/storage plans and selected
    installation, then applies only through their maintained state owners. Build,
    qualify and install the API/worker versions that understand the child boundary.
-   Configure the exact lifecycle target, opaque credential reference and boundary,
+   Configure the exact lifecycle target, opaque credential reference and boundary
+   through the [paused workspace policy extension](WORKSPACE-POLICY-EXTENSION.md),
    and conditionally enroll the authority using the original draft operation ID
    and its derived workspace ID. Complete the owner checks described above.
 4. In the beneficiary's genuine authenticated session, call
@@ -155,8 +158,8 @@ steps needed by this lifecycle path.
    not look for this handle in the personal credential list. Changing draft
    inputs generates a different request UUID and therefore a different workspace;
    stop and review a new authority scope instead of reusing the old enrollment.
-7. Review the returned plan and request approval. A second distinct, genuine
-   currently authorized human must approve that exact plan. Only then submit
+7. Review the returned plan and request approval. A currently authorized human
+   must approve that exact plan under the ticket's recorded distinct-approver policy. Only then submit
    **Create this workspace**, follow its durable operation and lifecycle proposal
    approvals, and verify live readiness. Enrollment, registration, successful
    preview and validation alone do not prove workspace creation or demo success.
@@ -314,3 +317,44 @@ maintained partial-apply inspection, new repair plan and exact-plan approval;
 this policy repair grants no permission to replay a failed saved plan.
 
 `--repair-inventory-read-from PREVIOUS_DOCUMENT` with the authenticated `--previous-policy-document` and exact `--repaired-policy-version` permits only regional `tag:GetResources` on the existing read statement. Preserve all other fields and revalidate the new provider generation before execution resumes.
+
+## Restricted bootstrap inventory read repair
+
+An existing workspace provider may lack four reads used by managed bootstrap:
+`iam:SimulatePrincipalPolicy` on its deterministic node role, `iam:GetRole` on the
+account's exact EKS service-linked role, `eks:ListIdentityProviderConfigs` on its
+cluster, and `eks:ListAssociatedAccessPolicies` on all entries of that cluster.
+The provider performs these reads; they do not belong on the three Kubernetes
+actors or on the worker's control-plane role. Actor-only EKS mutations, original
+role trust, child boundary, secret identity and other policy shards stay fixed.
+
+Apply the reviewed app-owned Terraform plan through the original state owner.
+Prepare a successor document changing only `authority.generation` (by one) and
+`authority.policy_sha256`. The authenticated predecessor snapshot plus the exact
+new `lifecycle` and `state-validation` DefaultVersionIds determine the expected
+complete policy identity via `repaired_bootstrap_reads_policy`. The original
+expiry is preserved, including when it has elapsed; this records the corrected
+identity baseline without issuing executable authority or refreshing proof.
+
+```sh
+python -m installation.provider_authority \
+  --document successor.json \
+  --repair-bootstrap-reads-from predecessor.json \
+  --previous-policy-document previous-policy-snapshot.json \
+  --repaired-lifecycle-policy-version v2 \
+  --repaired-state-validation-policy-version v2
+```
+
+Use the actual reviewed versions and private owner documents. Review the normal
+check result, then invoke the identical command with `--write`. Current operator
+RoleId, installed binding, role/policy/secret identities and conditional record
+revision are still verified. A lost reply accepts only the exact successor; a
+revoked or concurrently changed record refuses. The result remains
+`human_admitted=false`, `worker_ready=false`.
+
+If the predecessor also predates the existing `s3:ListBucketVersions` recipe,
+explicit `--include-state-history-read` composes that maintained repair into the
+same two-shard update. It permits only the original state bucket and deterministic
+workspace prefixes, and changes no object-read or write permissions. Omitting the
+option refuses that extra delta. There is no intermediate live enrollment or
+policy version. Normal source, CI, plan and native operation gates remain.

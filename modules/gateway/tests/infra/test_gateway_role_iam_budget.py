@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import json
 import re
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 import pytest
@@ -183,6 +184,29 @@ def other_stack_inline_policies(environment: str, region: str, account: str, *, 
 
 class TestConsolidatedManagedPolicies:
     @pytest.mark.parametrize("target", [WORST, DEV], ids=["worst-case", "dev"])
+    def test_jira_managed_secret_access_preserves_the_adapter_boundary(self, target):
+        environment, region, account = target
+        documents = consolidated_documents(*target, everything_on=target is WORST)
+        grant = next(
+            statement
+            for document in documents.values()
+            for statement in document["Statement"]
+            if statement["Sid"] == "JiraSystemManagedSecretLifecycle"
+        )
+        assert set(grant["Action"]) == {"secretsmanager:CreateSecret", "secretsmanager:PutSecretValue", "secretsmanager:DeleteSecret"}
+        assert grant["Condition"] == {"ForAnyValue:StringEquals": {"aws:CalledVia": "bedrock-agentcore.amazonaws.com"}}
+        prefix = f"arn:aws:secretsmanager:{region}:{account}:secret:bedrock-agentcore-identity!default/apikey/"
+        provider = f"adp-tools-{environment}-atlassian-mcp-system-tenant-revision-12345678-AbCdEf"
+        assert fnmatchcase(prefix + provider, grant["Resource"])
+        for unrelated in (
+            prefix + provider.replace(f"-{environment}-", "-other-", 1),
+            prefix + provider.replace("-atlassian-mcp-system-", "-slack-system-", 1),
+            (prefix + provider).replace("/apikey/", "/oauth2/", 1),
+            (prefix + provider).replace(f":{account}:", ":999999999999:", 1),
+        ):
+            assert not fnmatchcase(unrelated, grant["Resource"])
+
+    @pytest.mark.parametrize("target", [WORST, DEV], ids=["worst-case", "dev"])
     def test_each_group_is_under_the_managed_policy_limit(self, target):
         documents = consolidated_documents(*target, everything_on=target is WORST)
         sizes = {group: hcl.policy_size(document) for group, document in documents.items()}
@@ -224,6 +248,34 @@ class TestConsolidatedManagedPolicies:
         ]
         worst = consolidated_documents(*WORST, everything_on=True)
         assert not any(statement["Sid"] == "ProductLegacyEvaluatorRoleIdentity" for document in worst.values() for statement in document["Statement"])
+
+    @pytest.mark.parametrize("enabled", [True, False])
+    @pytest.mark.parametrize("configured_queue", ["", "arn:aws:sqs:ap-southeast-2:123456789012:custom-ingestion"])
+    def test_ingestion_acknowledgement_uses_only_the_configured_ingestion_queue(self, enabled, configured_queue):
+        fixture = gateway_fixture(*WORST, everything_on=True)
+        fixture["var.enable_agent_context_sqs"] = enabled
+        fixture["var.agent_context_ingestion_queue_arn"] = configured_queue
+        scope = hcl.Scope(fixture, sorted(GATEWAY_INFRA.glob("*.tf")))
+        groups = scope.local("gateway_role_policy_statements")
+        grants = [
+            (group, statement) for group, statements in groups.items() for statement in statements if "sqs:DeleteMessage" in statement["Action"]
+        ]
+        queue = configured_queue or "arn:aws:sqs:ap-southeast-2:123456789012:adp-staging-eks-cluster-context-ingestion"
+        assert grants == (
+            [
+                (
+                    "data",
+                    {
+                        "Sid": "IngestionSQSPublish",
+                        "Effect": "Allow",
+                        "Action": ["sqs:SendMessage", "sqs:DeleteMessage", "sqs:GetQueueUrl"],
+                        "Resource": queue,
+                    },
+                )
+            ]
+            if enabled
+            else []
+        )
 
     @pytest.mark.parametrize("enabled", [True, False])
     def test_l5_grant_is_optional_send_only_on_its_work_queue(self, enabled):
@@ -471,18 +523,24 @@ class TestStatementsSurviveTheMove:
             sids = [statement["Sid"] for statement in documents[group]["Statement"]]
             # New app-registration grants were not part of the historical move.
             added = (
-                {"AtlassianMcpProviderSetup", "AtlassianMcpWorkloadSetup", "AtlassianMcpUserTokenAccess", "AtlassianMcpVaultBootstrap"}
+                {
+                    "AtlassianMcpProviderSetup",
+                    "AtlassianMcpWorkloadSetup",
+                    "AtlassianMcpUserTokenAccess",
+                    "AtlassianMcpVaultBootstrap",
+                    "ProductEvaluatorRoleIdentity",
+                }
                 if group == "identity"
                 else set()
             )
             if group == "agents":
                 added = {
-                    "ProductEvaluatorRoleIdentity",
                     "OauthAppExternalSecrets",
                     "OauthAppRegistration",
                     "OauthAppWorkloadSetup",
                     "SlackAppSetupProgress",
                     "JiraSystemProviderSetup",
+                    "JiraSystemManagedSecretLifecycle",
                 }
             elif group == "data":
                 added = {

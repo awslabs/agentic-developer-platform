@@ -194,7 +194,13 @@ def unavailable_case():
         "revision": 2,
         "product": {"purpose": "Saved direct edit"},
     }
-    session = {**fixture, "id": "owned-session", "revision": 2, "proposals": []}
+    session = {
+        **fixture,
+        "id": "owned-session",
+        "revision": 2,
+        "proposals": [],
+        "operation_ids": [],
+    }
     lineage = [
         {
             "revision": 1,
@@ -241,12 +247,17 @@ def unavailable_case():
         for actor, status in (("foreign", 404), ("revoked", 403))
     }
     effects = {
-        "peer_requests": [],
-        "queued_activations": [],
-        "receipts": [],
-        "results": [],
-        "provider_calls": [],
-        "operation_ids": ["prior-profile-save"],
+        "operations": [
+            {
+                "id": str(index),
+                "kind": kind,
+                "state": "succeeded",
+                "has_provider_operation": False,
+                "callback_sequence": 0,
+                "receipt_fingerprint": str(index) * 64,
+            }
+            for index, kind in enumerate(("createProduct", "startOnboarding"), 1)
+        ],
         "observation_ref": "private:before",
     }
     return fixture, {
@@ -314,15 +325,21 @@ def test_deferred_peer_proof_rejects_missing_or_fabricated_evidence(fault):
         "provider_dispatched",
         "changed_operation",
     ):
-        key = {
-            "fabricated_receipt": "receipts",
-            "queued_activation": "queued_activations",
-            "request_created": "peer_requests",
-            "result_invented": "results",
-            "provider_dispatched": "provider_calls",
-            "changed_operation": "operation_ids",
-        }[fault]
-        reads["effects_after"][key].append("unexpected-peer-effect")
+        operation = reads["effects_after"]["operations"][0]
+        if fault in ("fabricated_receipt", "result_invented"):
+            operation["receipt_fingerprint"] = "f" * 64
+        elif fault == "queued_activation":
+            operation["state"] = "pending"
+        elif fault == "provider_dispatched":
+            operation["has_provider_operation"] = True
+        else:
+            reads["effects_after"]["operations"].append(
+                {
+                    **operation,
+                    "id": "unexpected-peer-operation",
+                    "kind": "requestProductPeer",
+                }
+            )
     elif fault == "stale_session":
         reads["cli_resumed"]["revision"] = 1
     elif fault == "changed_history":
@@ -351,6 +368,28 @@ def test_deferred_peer_proof_requires_independent_readbacks():
     fixture, reads = unavailable_case()
     reads["cli_profile"] = None
     with pytest.raises(ValueError, match="independent reads"):
+        full.verify_peer_unavailable(fixture, **reads)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda operations: operations.clear(),
+        lambda operations: operations[0].update(kind="requestProductPeer"),
+        lambda operations: operations[0].update(state="pending"),
+        lambda operations: operations[0].update(has_provider_operation=True),
+        lambda operations: operations[0].update(callback_sequence=1),
+        lambda operations: operations[0].update(receipt_fingerprint=None),
+    ],
+)
+def test_peer_baseline_cannot_hide_existing_effects(change):
+    fixture, reads = unavailable_case()
+    change(reads["effects_before"]["operations"])
+    reads["effects_after"] = {
+        **deepcopy(reads["effects_before"]),
+        "observation_ref": "private:after",
+    }
+    with pytest.raises(AssertionError):
         full.verify_peer_unavailable(fixture, **reads)
 
 

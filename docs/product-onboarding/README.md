@@ -130,3 +130,5 @@ ownership, registered project and catalog mappings remain unresolved. Assign
 accountable owners and real child issues before marking dependent work ready;
 retain direct integration acceptance until qualified child criteria exist.
 Historical claims in the baseline must be revalidated at implementation planning.
+
+The [shared Product Profile](shared-profile.md) describes the product-level sections, APIs, persistence and source-authority boundaries.

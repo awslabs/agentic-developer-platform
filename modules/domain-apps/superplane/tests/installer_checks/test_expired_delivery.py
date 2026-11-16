@@ -193,6 +193,7 @@ def test_invalid_immediate_invocation_refused_before_owner_io(invocation):
     ],
 )
 @pytest.mark.parametrize("immediate", [None, "domain-" + "a" * 32])
+@pytest.mark.parametrize("defer_neighbor", [False, True])
 def test_maintenance_uses_recorded_management_region(
     monkeypatch,
     provider_region,
@@ -201,6 +202,7 @@ def test_maintenance_uses_recorded_management_region(
     recorded_region,
     accepted,
     immediate,
+    defer_neighbor,
 ):
     from types import SimpleNamespace
     from installation import expired_delivery, provider_authority
@@ -230,6 +232,14 @@ def test_maintenance_uses_recorded_management_region(
     released = []
     proof_calls = []
     batches = [[message(immediate), message("older")], []] if immediate else [[]]
+    neighbor = message("neighbor", domain="superplane", workspace_id="neighbor")
+    deferred = (
+        [hashlib.sha256(neighbor["Body"].encode()).hexdigest()]
+        if immediate and defer_neighbor
+        else []
+    )
+    if deferred:
+        batches[0].append(neighbor)
 
     class Session:
         def client(self, service, **kwargs):
@@ -325,6 +335,7 @@ def test_maintenance_uses_recorded_management_region(
             read_kube=read_kube,
             retained_visibility_seconds=300,
             immediate_invocation_id=immediate,
+            deferred_body_sha256=deferred,
         )
 
     if not accepted:
@@ -332,7 +343,7 @@ def test_maintenance_uses_recorded_management_region(
             asyncio.run(run())
         assert [service for service, _ in calls] == ["sts"]
     else:
-        count = 2 if immediate else 0
+        count = (2 if immediate else 0) + bool(deferred)
         assert asyncio.run(run()) == dict(
             examined=count, acknowledged=0, retained=count
         )
@@ -341,10 +352,72 @@ def test_maintenance_uses_recorded_management_region(
             == immediate
         )
         assert [r["VisibilityTimeout"] for r in released] == (
-            [0, 300] if immediate else []
+            ([0, 300] if immediate else []) + ([300] if deferred else [])
         )
+        if deferred:
+            assert (
+                installer.receipt["expired_delivery_maintenance"][
+                    "deferred_body_sha256"
+                ]
+                == deferred
+            )
         assert proof_calls == (["older"] if immediate else [])
         assert calls[-2:] == [
             ("sqs", {"region_name": recorded_region}),
             ("dynamodb", {"region_name": recorded_region}),
         ]
+
+
+@pytest.mark.parametrize(
+    "hashes,immediate,seconds",
+    [
+        (["a" * 64], None, 300),
+        (["a" * 64], "domain-" + "a" * 32, 0),
+        (["invalid"], "domain-" + "a" * 32, 300),
+        ([True], "domain-" + "a" * 32, 300),
+        (["a" * 64] * 2, "domain-" + "a" * 32, 300),
+        ([str(i) * 64 for i in range(5)], "domain-" + "a" * 32, 300),
+        ("a" * 64, "domain-" + "a" * 32, 300),
+    ],
+)
+def test_neighbor_deferral_requires_exact_finite_observer_selection(
+    hashes, immediate, seconds
+):
+    from installation.expired_delivery import maintain
+
+    with pytest.raises((ValueError, SystemExit)):
+        asyncio.run(
+            maintain(
+                None,
+                None,
+                None,
+                None,
+                None,
+                proof_batch=None,
+                read_kube=None,
+                retained_visibility_seconds=seconds,
+                immediate_invocation_id=immediate,
+                deferred_body_sha256=hashes,
+            )
+        )
+
+
+def test_neighbor_deferral_cannot_acknowledge_or_select_another_tenant():
+    from installation.expired_delivery import retained_visibility
+
+    neighbor = message("neighbor", domain="superplane", workspace_id="neighbor")
+    options = dict(
+        immediate_invocation_id="domain-" + "a" * 32,
+        deferred_body_sha256=[hashlib.sha256(neighbor["Body"].encode()).hexdigest()],
+    )
+    assert retained_visibility(neighbor, IDENTITY, 300, **options) == 300
+    changed = {**neighbor, "Body": neighbor["Body"] + " "}
+    assert retained_visibility(changed, IDENTITY, 300, **options) == 0
+    foreign = message("neighbor", domain="superplane", org_id="foreign")
+    options["deferred_body_sha256"] = [
+        hashlib.sha256(foreign["Body"].encode()).hexdigest()
+    ]
+    assert retained_visibility(foreign, IDENTITY, 300, **options) == 0
+    events, run = execute([neighbor], proven_ids=("neighbor",))
+    assert asyncio.run(run()) == dict(examined=1, acknowledged=0, retained=1)
+    assert events == [("release", "handle-neighbor")]

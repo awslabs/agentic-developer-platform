@@ -1,9 +1,30 @@
 import { render, screen, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import { CapabilitySummary, ProfileSetupSummary, ScheduleAvailability, ServiceJourney, ServiceSection, ServiceDisclosure } from '@/pages/products/services/L5ServiceJourney';
+import { CapabilitySummary, CompactServiceJourney, ProfileSetupSummary, ScheduleAvailability, ServiceJourney, ServiceSection, ServiceDisclosure } from '@/pages/products/services/L5ServiceJourney';
 
 describe('shared service information', () => {
+  it('combines setup and capabilities without losing drafts and reveals invalid hidden schedule fields', async () => {
+    const previous = window.location.href;
+    const submitted = vi.fn();
+    try {
+      window.history.replaceState(null, '', '#l5-security-setup');
+      render(<CompactServiceJourney><ServiceJourney service="security">
+        <ServiceSection service="security" step="setup"><form id="compact-form" onSubmit={event => { event.preventDefault(); submitted(); }}><button>Save setup</button><label>Region<input defaultValue="us-east-1" /></label></form></ServiceSection>
+        <ServiceSection service="security" step="capabilities"><p>Capability selections</p></ServiceSection>
+        <ServiceSection service="security" step="runs"><ServiceDisclosure title="Schedule editor"><label>Schedule interval<input form="compact-form" type="number" min={60} defaultValue={10} /></label></ServiceDisclosure></ServiceSection>
+      </ServiceJourney></CompactServiceJourney>);
+      expect(screen.getByText('Capability selections')).toBeVisible();
+      expect(within(screen.getByRole('navigation')).queryByRole('link', { name: 'Capabilities' })).not.toBeInTheDocument();
+      await userEvent.clear(screen.getByLabelText('Region')); await userEvent.type(screen.getByLabelText('Region'), 'us-west-2');
+      await userEvent.click(screen.getByRole('button', { name: 'Save setup' }));
+      expect(submitted).not.toHaveBeenCalled();
+      await waitFor(() => expect(screen.getByLabelText('Schedule interval')).toHaveFocus());
+      await userEvent.click(screen.getByRole('link', { name: 'Setup', exact: true }));
+      expect(screen.getByLabelText('Region')).toHaveValue('us-west-2');
+    } finally { window.history.replaceState(null, '', previous); }
+  });
+
   it('shows actual saved values, pinned revisions and override provenance without claiming the latest Profile', () => {
     render(<ProfileSetupSummary productId="product/a" projectId="project/a" configuration={{ revision: 4, inherited_fields: ['purpose', 'classification', 'source_refs'], settings: {
       purpose: 'Order processing', classification: 'confidential', profile_ref: { record_id: 'product/a', record_revision: '3' },
@@ -61,9 +82,9 @@ describe('shared service information', () => {
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
   });
 
-  it('does not imply that monthly FinOps templates are an installed scheduler', () => {
+  it('explains the FinOps monthly period and current execution prerequisites', () => {
     render(<ScheduleAvailability service="finops" />);
-    expect(screen.getByText(/Scheduled inquiries: Not available yet/)).toBeInTheDocument();
+    expect(screen.getByText(/Monthly inquiries cover the previous calendar month/)).toHaveTextContent('provider readiness, and owner consent');
     expect(screen.queryByText(/Existing backend schedules/)).not.toBeInTheDocument();
   });
   it('shows only the selected section while preserving drafts when sections or editors are closed', async () => {

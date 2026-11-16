@@ -1,0 +1,578 @@
+{
+  "version": 2,
+  "issue": 9795,
+  "updated_at": "2026-11-11T22:21:28.600Z",
+  "node_address": "adp-8149/epic-8149/w1/s6",
+  "flow_id": "483b74aa-8da8-462e-a73b-395c91eb4558",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Publish attributable guide sections from authorized source snapshots",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t2",
+        "AC-01-t3"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "P2",
+      "title": "Make authorized guides readable in the product interface and command line",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c2",
+        "AC-01-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "P3",
+      "title": "Resume interrupted guide generation without losing or duplicating work",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "P4",
+      "title": "Replace stale explanations when source behavior changes",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "P5",
+      "title": "Keep safe, usable partial guides when an optional capability fails",
+      "status": "done",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-c2",
+        "AC-04-t1",
+        "AC-04-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "P6",
+      "title": "Verify the repaired behavior and hand the patch to the controller",
+      "status": "in_progress",
+      "taskIds": [
+        "repair-verification",
+        "guide-command-manifest",
+        "guide-command-manifest-tests",
+        "base-producer-integration",
+        "base-producer-integration-tests",
+        "required-checks-failed"
+      ],
+      "completed": 5,
+      "total": 6
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Generate ordered source-backed Product guide sections with producer and revision evidence",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-context/images/ingestion/guide_adapters.py"
+      ],
+      "note": "Prior implementation retained; guide integration tests passed on the merged tree.",
+      "planStep": {
+        "id": "P1",
+        "title": "Publish attributable guide sections from authorized source snapshots"
+      },
+      "started_at": "2026-11-11T22:21:28.600Z",
+      "finished_at": "2026-11-11T22:21:28.600Z",
+      "run_id": "97068e9f-850d-54c5-ac4c-2bed50ffda4f",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation retained; guide integration tests passed on the merged tree."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect guide publication and authorized filtered reads to the existing Product indexing and API paths",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/knowledge/guide_routes.py"
+      ],
+      "note": "Prior verified completion retained; read routes are unchanged by this repair.",
+      "planStep": {
+        "id": "P1",
+        "title": "Publish attributable guide sections from authorized source snapshots"
+      },
+      "started_at": "2026-11-11T22:21:28.600Z",
+      "finished_at": "2026-11-11T22:21:28.600Z",
+      "run_id": "97068e9f-850d-54c5-ac4c-2bed50ffda4f",
+      "attempt": 1,
+      "checkpoint_note": "Prior verified completion retained; read routes are unchanged by this repair."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run snapshot fixture assertions for source spans, isolation, and rejected unsafe citations",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/agent-context/tests/integration/test_product_guides.py"
+      ],
+      "note": "Rerun successfully on the merged tree.",
+      "planStep": {
+        "id": "P1",
+        "title": "Publish attributable guide sections from authorized source snapshots"
+      },
+      "started_at": "2026-11-11T22:21:28.600Z",
+      "finished_at": "2026-11-11T22:21:28.600Z",
+      "run_id": "97068e9f-850d-54c5-ac4c-2bed50ffda4f",
+      "attempt": 1,
+      "checkpoint_note": "Rerun successfully on the merged tree."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run publication-admission and authorized HTTP list/read tests with scoped fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/knowledge/test_product_guides.py",
+        "modules/gateway/tests/knowledge/test_product_guides_postgres.py"
+      ],
+      "note": "Prior Gateway verification retained; these unchanged HTTP/database paths were not rerun in this batch.",
+      "planStep": {
+        "id": "P1",
+        "title": "Publish attributable guide sections from authorized source snapshots"
+      },
+      "started_at": "2026-11-11T22:21:28.600Z",
+      "finished_at": "2026-11-11T22:21:28.600Z",
+      "run_id": "97068e9f-850d-54c5-ac4c-2bed50ffda4f",
+      "attempt": 1,
+      "checkpoint_note": "Prior Gateway verification retained; these unchanged HTTP/database paths were not rerun in this batch."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Show consistent guide list and section details in the Product panel and CLI",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/components/knowledge/ProductGuidesPanel.tsx",
+        "modules/gateway/cli/adp-knowledge.py"
+      ],
+      "note": "Prior completion retained; clients and command-catalog repair remain unchanged.",
+      "planStep": {
+        "id": "P2",
+        "title": "Make authorized guides readable in the product interface and command line"
+      },
+      "started_at": "2026-11-11T22:21:28.600Z",
+      "finished_at": "2026-11-11T22:21:28.600Z",
+      "run_id": "97068e9f-850d-54c5-ac4c-2bed50ffda4f",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; clients and command-catalog repair remain unchanged."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run scoped two-Product integration and frontend client assertions against source spans and revision evidence",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [
+        "modules/agent-context/tests/integration/test_product_guides.py",
+        "modules/gateway/frontend/src/__tests__/components/knowledge/ProductGuidesPanel.test.tsx"
+      ],
+      "note": "Scoped snapshot assertions passed again. Prior frontend completion retained; frontend tests were not rerun.",
+      "planStep": {
+        "id": "P2",
+        "title": "Make authorized guides readable in the product interface and command line"
+      },
+      "started_at": "2026-11-11T22:21:28.600Z",
+      "finished_at": "2026-11-11T22:21:28.600Z",
+      "run_id": "97068e9f-850d-54c5-ac4c-2bed50ffda4f",
+      "attempt": 1,
+      "checkpoint_note": "Scoped snapshot assertions passed again. Prior frontend completion retained; frontend tests were not rerun."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Reuse compatible generation checkpoints and publish a single current guide version",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/knowledge/ingestion_catalog.py"
+      ],
+      "note": "Prior checkpoint-validation repair retained. The merged ingestion call now preserves the structural dependency supplied to documentation.",
+      "planStep": {
+        "id": "P3",
+        "title": "Resume interrupted guide generation without losing or duplicating work"
+      },
+      "started_at": "2026-11-11T22:21:28.600Z",
+      "finished_at": "2026-11-11T22:21:28.600Z",
+      "run_id": "97068e9f-850d-54c5-ac4c-2bed50ffda4f",
+      "attempt": 1,
+      "checkpoint_note": "Prior checkpoint-validation repair retained. The merged ingestion call now preserves the structural dependency supplied to documentation."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run fixture integration assertions for compatible checkpoint resume and complete receipts",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/agent-context/tests/integration/test_product_guides.py"
+      ],
+      "note": "Guide and Product Context recovery integration suites passed on the merged tree.",
+      "planStep": {
+        "id": "P3",
+        "title": "Resume interrupted guide generation without losing or duplicating work"
+      },
+      "started_at": "2026-11-11T22:21:28.600Z",
+      "finished_at": "2026-11-11T22:21:28.600Z",
+      "run_id": "97068e9f-850d-54c5-ac4c-2bed50ffda4f",
+      "attempt": 1,
+      "checkpoint_note": "Guide and Product Context recovery integration suites passed on the merged tree."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject incompatible checkpoint reuse in the scoped integration fixture",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/agent-context/tests/integration/test_product_guides.py"
+      ],
+      "note": "Scoped incompatible-checkpoint assertions passed again; prior PostgreSQL dependency evidence is retained.",
+      "planStep": {
+        "id": "P3",
+        "title": "Resume interrupted guide generation without losing or duplicating work"
+      },
+      "started_at": "2026-11-11T22:21:28.600Z",
+      "finished_at": "2026-11-11T22:21:28.600Z",
+      "run_id": "97068e9f-850d-54c5-ac4c-2bed50ffda4f",
+      "attempt": 1,
+      "checkpoint_note": "Scoped incompatible-checkpoint assertions passed again; prior PostgreSQL dependency evidence is retained."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Refresh explanations affected by body-only edits and supersede stale published sections",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-context/images/ingestion/guide_adapters.py"
+      ],
+      "note": "Snapshot-backed generation remains unchanged and its integration assertions passed.",
+      "planStep": {
+        "id": "P4",
+        "title": "Replace stale explanations when source behavior changes"
+      },
+      "started_at": "2026-11-11T22:21:28.600Z",
+      "finished_at": "2026-11-11T22:21:28.600Z",
+      "run_id": "97068e9f-850d-54c5-ac4c-2bed50ffda4f",
+      "attempt": 1,
+      "checkpoint_note": "Snapshot-backed generation remains unchanged and its integration assertions passed."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run body-only change integration assertions against refreshed source revisions",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/agent-context/tests/integration/test_product_guides.py"
+      ],
+      "note": "Passed again using synthetic model responses and snapshot fixtures.",
+      "planStep": {
+        "id": "P4",
+        "title": "Replace stale explanations when source behavior changes"
+      },
+      "started_at": "2026-11-11T22:21:28.600Z",
+      "finished_at": "2026-11-11T22:21:28.600Z",
+      "run_id": "97068e9f-850d-54c5-ac4c-2bed50ffda4f",
+      "attempt": 1,
+      "checkpoint_note": "Passed again using synthetic model responses and snapshot fixtures."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Assert stale or superseded sections cannot appear as current on guide reads",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/knowledge/test_product_guides.py"
+      ],
+      "note": "Prior passing verification retained; unchanged read paths were not rerun.",
+      "planStep": {
+        "id": "P4",
+        "title": "Replace stale explanations when source behavior changes"
+      },
+      "started_at": "2026-11-11T22:21:28.600Z",
+      "finished_at": "2026-11-11T22:21:28.600Z",
+      "run_id": "97068e9f-850d-54c5-ac4c-2bed50ffda4f",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing verification retained; unchanged read paths were not rerun."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Return explicit partial coverage while keeping source search and available sections usable",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-context/images/ingestion/guide_adapters.py",
+        "modules/gateway/src/knowledge/guide_routes.py"
+      ],
+      "note": "Prior implementation retained; affected ingestion failure-path assertions passed.",
+      "planStep": {
+        "id": "P5",
+        "title": "Keep safe, usable partial guides when an optional capability fails"
+      },
+      "started_at": "2026-11-11T22:21:28.600Z",
+      "finished_at": "2026-11-11T22:21:28.600Z",
+      "run_id": "97068e9f-850d-54c5-ac4c-2bed50ffda4f",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation retained; affected ingestion failure-path assertions passed."
+    },
+    {
+      "id": "AC-04-c2",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Render untrusted generated and source text without active content",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/components/knowledge/ProductGuidesPanel.tsx"
+      ],
+      "note": "Prior completion retained; rendering is unchanged.",
+      "planStep": {
+        "id": "P5",
+        "title": "Keep safe, usable partial guides when an optional capability fails"
+      },
+      "started_at": "2026-11-11T22:21:28.600Z",
+      "finished_at": "2026-11-11T22:21:28.600Z",
+      "run_id": "97068e9f-850d-54c5-ac4c-2bed50ffda4f",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; rendering is unchanged."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run partial engine/map failure integration assertions with source search intact",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/agent-context/tests/integration/test_product_guides.py"
+      ],
+      "note": "Affected guide failure-path assertions passed again on the merged tree.",
+      "planStep": {
+        "id": "P5",
+        "title": "Keep safe, usable partial guides when an optional capability fails"
+      },
+      "started_at": "2026-11-11T22:21:28.600Z",
+      "finished_at": "2026-11-11T22:21:28.600Z",
+      "run_id": "97068e9f-850d-54c5-ac4c-2bed50ffda4f",
+      "attempt": 1,
+      "checkpoint_note": "Affected guide failure-path assertions passed again on the merged tree."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run frontend assertions that hostile guide prose cannot create active content",
+      "status": "done",
+      "covers": [
+        "AC-04-c2"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/components/knowledge/ProductGuidesPanel.test.tsx"
+      ],
+      "note": "Prior frontend completion retained; frontend tests were not rerun in this merge-repair batch.",
+      "planStep": {
+        "id": "P5",
+        "title": "Keep safe, usable partial guides when an optional capability fails"
+      },
+      "started_at": "2026-11-11T22:21:28.600Z",
+      "finished_at": "2026-11-11T22:21:28.600Z",
+      "run_id": "97068e9f-850d-54c5-ac4c-2bed50ffda4f",
+      "attempt": 1,
+      "checkpoint_note": "Prior frontend completion retained; frontend tests were not rerun in this merge-repair batch."
+    },
+    {
+      "id": "repair-verification",
+      "kind": "test",
+      "criterion": "F1, F2, F3, F4",
+      "title": "Verify repaired guide reads, snapshot generation, and checkpoint recovery",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-02-c1",
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Earlier Gateway verification retained. Affected ingestion and recovery paths were revalidated within this batch’s 132 passing tests.",
+      "planStep": {
+        "id": "P6",
+        "title": "Verify the repaired behavior and hand the patch to the controller"
+      },
+      "started_at": "2026-11-11T22:21:28.600Z",
+      "finished_at": "2026-11-11T22:21:28.600Z",
+      "run_id": "97068e9f-850d-54c5-ac4c-2bed50ffda4f",
+      "attempt": 1,
+      "checkpoint_note": "Earlier Gateway verification retained. Affected ingestion and recovery paths were revalidated within this batch’s 132 passing tests."
+    },
+    {
+      "id": "guide-command-manifest",
+      "kind": "code",
+      "criterion": "AC-01; Test shard 1",
+      "title": "Register the existing guide commands in the command catalog",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/command-manifest.json"
+      ],
+      "note": "Prior mechanical repair retained unchanged.",
+      "planStep": {
+        "id": "P6",
+        "title": "Verify the repaired behavior and hand the patch to the controller"
+      },
+      "started_at": "2026-11-11T22:21:28.600Z",
+      "finished_at": "2026-11-11T22:21:28.600Z",
+      "run_id": "97068e9f-850d-54c5-ac4c-2bed50ffda4f",
+      "attempt": 1,
+      "checkpoint_note": "Prior mechanical repair retained unchanged."
+    },
+    {
+      "id": "guide-command-manifest-tests",
+      "kind": "test",
+      "criterion": "AC-01; Test shard 1",
+      "title": "Verify command-catalog parity and guide CLI behavior",
+      "status": "done",
+      "covers": [
+        "guide-command-manifest"
+      ],
+      "files": [
+        "modules/gateway/tests/cli/test_command_manifest.py",
+        "modules/gateway/tests/cli/test_adp_knowledge.py"
+      ],
+      "note": "Prior 83-test verification retained; catalog and CLI were not changed in this batch.",
+      "planStep": {
+        "id": "P6",
+        "title": "Verify the repaired behavior and hand the patch to the controller"
+      },
+      "started_at": "2026-11-11T22:21:28.600Z",
+      "finished_at": "2026-11-11T22:21:28.600Z",
+      "run_id": "97068e9f-850d-54c5-ac4c-2bed50ffda4f",
+      "attempt": 1,
+      "checkpoint_note": "Prior 83-test verification retained; catalog and CLI were not changed in this batch."
+    },
+    {
+      "id": "base-producer-integration",
+      "kind": "code",
+      "criterion": "Prepared base merge; AC-01; AC-02",
+      "title": "Preserve structural and documentation producers across the base update",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-context/images/ingestion/Dockerfile",
+        "modules/agent-context/images/ingestion/ingest-repo.py"
+      ],
+      "note": "Preserved both sides’ image modules and registered both producers in the Product ingestion call. The Dockerfile conflict is marked resolved; zero unmerged entries remain.",
+      "planStep": {
+        "id": "P6",
+        "title": "Verify the repaired behavior and hand the patch to the controller"
+      },
+      "started_at": "2026-11-11T22:21:28.600Z",
+      "finished_at": "2026-11-11T22:21:28.600Z",
+      "run_id": "97068e9f-850d-54c5-ac4c-2bed50ffda4f",
+      "attempt": 1,
+      "checkpoint_note": "Preserved both sides’ image modules and registered both producers in the Product ingestion call. The Dockerfile conflict is marked resolved; zero unmerged entries remain."
+    },
+    {
+      "id": "base-producer-integration-tests",
+      "kind": "test",
+      "criterion": "Prepared base merge; AC-01; AC-02",
+      "title": "Verify merged image packaging and producer dependency handoff",
+      "status": "done",
+      "covers": [
+        "base-producer-integration"
+      ],
+      "files": [
+        "modules/agent-context/tests/integration/test_product_guides.py"
+      ],
+      "note": "The new registered-pipeline regression failed before repair and passed afterward. Two focused runs passed 73 and 59 tests. COPY-source union, pinned lint, and diff checks passed. Actual Docker build remains unrun.",
+      "planStep": {
+        "id": "P6",
+        "title": "Verify the repaired behavior and hand the patch to the controller"
+      },
+      "started_at": "2026-11-11T22:21:28.600Z",
+      "finished_at": "2026-11-11T22:21:28.600Z",
+      "run_id": "97068e9f-850d-54c5-ac4c-2bed50ffda4f",
+      "attempt": 1,
+      "checkpoint_note": "The new registered-pipeline regression failed before repair and passed afterward. Two focused runs passed 73 and 59 tests. COPY-source union, pinned lint, and diff checks passed. Actual Docker build remains unrun."
+    },
+    {
+      "id": "required-checks-failed",
+      "kind": "infra",
+      "criterion": "Required current-head CI",
+      "title": "Publish inspected repairs and confirm required CI before merge",
+      "status": "open",
+      "covers": [],
+      "files": [],
+      "note": "Controller-owned. Prepared merge conflicts are resolved locally; the resulting revision still needs publication and required CI before PR merge.",
+      "planStep": {
+        "id": "P6",
+        "title": "Verify the repaired behavior and hand the patch to the controller"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Controller-owned. Prepared merge conflicts are resolved locally; the resulting revision still needs publication and required CI before PR merge."
+    }
+  ]
+}

@@ -5,7 +5,6 @@ configuration. Run admission still requires fresh consent for the new revision.
 """
 
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
 
 from fastapi import HTTPException
 from l5_services.adapters.devops.spaces import SpaceSelection
@@ -18,7 +17,6 @@ from sqlalchemy import select
 
 from src.auth.aws_connection_authority import owned_aws_connection, verified_connection_evidence
 from src.auth.l5_owner_delegation import _owner
-from src.shared.models.budget import BudgetConfig
 
 GOAL_READBACK_MAX_AGE = timedelta(minutes=15)
 
@@ -108,17 +106,3 @@ async def authorize_activation(backend, configuration_id, settings):
             "native_goal_readback_stale",
             "Activation requires a native readback from the last 15 minutes confirming every goal is disabled for this exact space.",
         )
-    policy = settings["limits"]["policy_ref"]
-    budget = await db.get(BudgetConfig, policy.get("record_id"), populate_existing=True)
-    if (
-        policy.get("tenant_id") != tenant
-        or policy.get("project_id") != config.project_id
-        or policy.get("record_type") != "policy"
-        or budget is None
-        or budget.org_id != tenant
-        or (budget.entity_type, budget.entity_id, budget.enforcement_mode) != ("org", tenant, "hard")
-        or budget.period_type not in {"daily", "weekly", "monthly"}
-        or not budget.budget_amount_usd.is_finite()
-        or budget.budget_amount_usd < Decimal(settings["limits"]["max_cost"])
-    ):
-        raise _denied("execution_policy_unavailable", "Select an active hard organization budget covering this bounded investigation reservation.")

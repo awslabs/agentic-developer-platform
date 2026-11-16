@@ -343,3 +343,9 @@ def test_invalid_pr_sha_fails_without_emitting_a_passing_selection(
     with pytest.raises(ValueError, match="full PR commit SHAs"):
         scope.main()
     assert not target.exists()
+
+
+def test_provider_metadata_selects_both_bootstrap_consumers():
+    assert scope.classify(
+        ["libs/python/adp-provider-metadata/adp_provider_metadata/eks.py"]
+    ) == {"domain", "api"}

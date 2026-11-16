@@ -1,7 +1,8 @@
 """Read-only, current-attempt diagnostics and the existing live task board.
 
 These observations never authorize recovery, acceptance, or task transitions.
-Task text has the same owner/admin boundary as retained activity transcripts.
+Product task details are shared with the current assigned team. Unbound flows
+retain their run-owner/admin boundary; private transcripts keep their own rules.
 """
 
 import re
@@ -12,7 +13,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationErro
 from sqlalchemy import func, select
 
 from .developer_personas import OPERATIONS_PERSONAS
-from .models import OrchestrationAction, OrchestrationExecution, OrchestrationNode
+from .models import OrchestrationAction, OrchestrationExecution, OrchestrationFlow, OrchestrationNode
 from .operations_retry_diagnosis import _completed_code
 from .run_reports import FAILURE_CATEGORIES, OrchestrationRunReport
 
@@ -46,6 +47,40 @@ class StoryRunInsight(BaseModel):
     task_board: TaskBoardSnapshot | None = None
     board_access: Literal["available", "not_recorded", "restricted"] = "not_recorded"
     failure: RunFailureDiagnosis | None = None
+
+
+def budget_failure_insight(execution, *, run_id, attempt):
+    """Diagnose an exited protected worker without inventing a shared receipt.
+
+    The caller supplies the current committed dispatch. Optional Activity reads
+    cannot authorize recovery or turn a truncated history into a current cause.
+    """
+    from src.activity.schemas import BUDGET_STOP_REASONS
+
+    if execution is None or execution.run_id != run_id or not execution.history_complete or not execution.runs or execution.activity is not None:
+        return None
+    latest = execution.runs[-1]
+    if latest.status != "budget_stopped" or latest.liveness != "exited":
+        return None
+    reason = latest.stop_reason if latest.stop_reason in BUDGET_STOP_REASONS else None
+    limit = BUDGET_STOP_REASONS.get(reason, "budget limit")
+    role = "reviewer" if latest.persona in {"reviewer", "agent-codex-reviewer"} else "developer"
+    return StoryRunInsight(
+        run_id=latest.invocation_id,
+        attempt=attempt,
+        persona=latest.persona,
+        outcome="failed",
+        failure=RunFailureDiagnosis(
+            code=reason or "budget_stopped",
+            detail=f"The {role} stopped because its next model request would exceed the {limit}. Its work is incomplete.",
+            responsible="budget owner",
+            next_action=(
+                f"Open this run's budget usage and compare spend plus the next request's reservation with the {limit}. "
+                "Resolve the limiting budget through the budget controls, then use the story's recovery control to continue the saved work. "
+                "Recovery still checks the approved limits and retains previous spend and attempts."
+            ),
+        ),
+    )
 
 
 _FAILURES = {
@@ -334,6 +369,8 @@ async def current_story_run_insights(session, *, current_user, flow_id, node_ids
     from src.admin.access_control import AccessControl
     from src.admin.config import Permission
     from src.admin.exceptions import AccessDeniedError
+    from src.products.models import Product
+    from src.shared.identity.product_scope import product_member, product_visibility_scope
     from src.shared.identity.resolver import resolve_canonical_user_id
 
     org_id = current_user.org_id
@@ -343,10 +380,12 @@ async def current_story_run_insights(session, *, current_user, flow_id, node_ids
     ranked = (
         select(
             report.run_id,
+            OrchestrationFlow.product_id,
             node.state.label("node_state"),
             func.row_number().over(partition_by=report.node_id, order_by=(report.created_at.desc(), report.run_id.desc())).label("position"),
         )
         .join(node, node.id == report.node_id)
+        .join(OrchestrationFlow, (OrchestrationFlow.id == node.flow_id) & (OrchestrationFlow.org_id == node.org_id))
         .where(
             report.org_id == org_id,
             report.flow_id == flow_id,
@@ -362,6 +401,7 @@ async def current_story_run_insights(session, *, current_user, flow_id, node_ids
         await session.execute(
             select(
                 report.run_id,
+                ranked.c.product_id,
                 ranked.c.node_state,
                 report.node_id,
                 report.attempt,
@@ -383,9 +423,37 @@ async def current_story_run_insights(session, *, current_user, flow_id, node_ids
         may_read_all = True
     except AccessDeniedError:
         pass
-    owner_id = await resolve_canonical_user_id(session, current_user.user_id, org_id=org_id)
+    product_id = rows[0].product_id
+    may_read_product = False
+    owner_id = None
+    if product_id and not may_read_all:
+        # Recheck current membership on every graph/activity refresh. A former
+        # team member cannot retain Product task details through run ownership,
+        # an old users.team_id pointer, or a cached display projection.
+        member = await product_member(
+            session,
+            user_id=current_user.user_id,
+            org_id=org_id,
+            username=current_user.cognito_username,
+            account_type=current_user.account_type or "human",
+            is_platform_admin=current_user.is_admin,
+        )
+        may_read_product = member is not None and bool(
+            await session.scalar(
+                select(Product.id).where(
+                    Product.id == product_id,
+                    product_visibility_scope(member, org_id, is_platform_admin=current_user.is_admin),
+                )
+            )
+        )
+    elif not product_id and not may_read_all:
+        owner_id = await resolve_canonical_user_id(session, current_user.user_id, org_id=org_id)
     diagnoses = await _current_completed_diagnoses(session, ranked=ranked, org_id=org_id, flow_id=flow_id)
     return {
-        row.node_id: project_insight(row, may_read_board=may_read_all or row.owner_id == owner_id, completed_diagnosis=diagnoses.get(row.node_id))
+        row.node_id: project_insight(
+            row,
+            may_read_board=may_read_all or may_read_product or (owner_id is not None and row.owner_id == owner_id),
+            completed_diagnosis=diagnoses.get(row.node_id),
+        )
         for row in rows
     }

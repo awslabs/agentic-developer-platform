@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.auth.middleware import get_current_user_context
 from src.cloud_desktop.capacity import check_capacity
+from src.cloud_desktop.checkpoint_health import checkpoint_health
 from src.cloud_desktop.host_identity import current_host
 from src.cloud_desktop.ssh_access import issue_ssh_credentials
 from src.cloud_desktop.status import infrastructure_status
@@ -510,6 +511,9 @@ async def box_response(db: AsyncSession, box: DevBox) -> dict:
         "crew_bootstrap": crew_bootstrap_mode(),
         "host_readiness_refusal": await host_readiness_refusal(db, box),
         "host_binding": await host_binding_state(db, box),
+        # Advisory backup health for a Crew box: a refused capture never blocks a stop, so this is the
+        # owner's only way to learn their Crew home stopped being backed up (checkpoint_health.py).
+        "crew_checkpoint": await checkpoint_health(db, box),
         "infrastructure_cost": await infrastructure_status(db, box),
     }
 
@@ -556,7 +560,19 @@ async def get_policy_status(context: TokenContext = Depends(get_current_user_con
             raise HTTPException(403, "No approved Dev Box template is available")
         await check_capacity(db, policy, deployment, new_box=True, requested_disk_gb=template.disk_gb)
     except HTTPException as error:
-        return {"contract_version": 1, "admission_allowed": False, "reason": error.detail}
+        detail = error.detail
+        # `reason` stays a plain string for existing clients (the frontend's `DevBoxPolicy.reason`
+        # is typed and rendered as `string | null`); a structured capacity refusal's extra fields
+        # (code, scope, limit/current values, breakdown) ride along additively under `reason_detail`
+        # for a UI that wants to act on them rather than just display text.
+        if isinstance(detail, dict):
+            return {
+                "contract_version": 1,
+                "admission_allowed": False,
+                "reason": detail.get("message") or detail.get("reason") or str(detail),
+                "reason_detail": detail,
+            }
+        return {"contract_version": 1, "admission_allowed": False, "reason": detail}
     return {"contract_version": 1, "admission_allowed": True, "reason": None}
 
 

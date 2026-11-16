@@ -32,6 +32,8 @@ export const personaSchema = z.object({
   surfaces: z.array(surfaceSchema).min(1).refine(unique),
   completionPolicy: z.enum(["report", "validated-change", "review-repair-merge", "operations", "aidlc"]),
   effort: z.enum(["low", "medium", "high", "xhigh"]),
+  /** Optional signed ceiling used only for explicitly admitted Task boards. */
+  taskBoardMaxTurns: z.number().int().min(1).max(100).optional(),
   limits: z.object({
     maxTurns: z.number().int().min(1).max(100),
     // Legacy signed-snapshot field; no runtime context-size gate.

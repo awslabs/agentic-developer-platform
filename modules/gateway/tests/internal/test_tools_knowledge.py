@@ -42,6 +42,58 @@ HEADERS = {
 }
 
 
+async def test_configuration_tool_is_listed_and_requires_separate_grant(bridge, monkeypatch):
+    from src.internal import tools_context_configuration as configuration_tools
+
+    monkeypatch.setenv("AGENT_CONTEXT_ENABLED", "true")
+    listing = await bridge.client.post(mediator.PATH, json={"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}, headers=HEADERS)
+    assert listing.status_code == 200
+    tools = {tool["name"]: tool for tool in listing.json()["result"]["tools"]}
+    assert {"configuration_show", "configuration_configure"} <= tools.keys()
+    assert "adp_assertion" in tools["configuration_configure"]["inputSchema"]["properties"]
+    arguments = {"product_id": "11111111-1111-4111-8111-111111111111", "configuration": {"expected_revision": 0}}
+    handler = AsyncMock(return_value={"content": [{"type": "text", "text": "{}"}]})
+    monkeypatch.setattr(configuration_tools, "execute", handler)
+    denied = await bridge.client.post(mediator.PATH, json=packet("configuration_configure", arguments), headers=HEADERS)
+    assert denied.status_code == 403
+    handler.assert_not_awaited()
+    bridge.policy["allowed_tools"].append("knowledge.configuration_configure")
+    bridge.policy["consented_tools"].append("knowledge.configuration_configure")
+    bridge.policy["tool_max_cost_usd"]["knowledge.configuration_configure"] = "0.01"
+    accepted = await bridge.client.post(mediator.PATH, json=packet("configuration_configure", arguments), headers=HEADERS)
+    assert accepted.status_code == 200, accepted.text
+    handler.assert_awaited_once()
+
+
+async def test_configuration_read_delegation_cannot_mutate(bridge, monkeypatch):
+    from src.internal import tools_context_configuration as configuration_tools
+
+    monkeypatch.setenv("AGENT_CONTEXT_ENABLED", "true")
+    bridge.policy["allowed_tools"].append("knowledge.configuration_show")
+    bridge.policy["consented_tools"].append("knowledge.configuration_show")
+    bridge.policy["tool_max_cost_usd"]["knowledge.configuration_show"] = "0.01"
+    handler = AsyncMock(return_value={"content": [{"type": "text", "text": '{"revision": 1}'}]})
+    monkeypatch.setattr(configuration_tools, "execute", handler)
+    product_id = "11111111-1111-4111-8111-111111111111"
+    read = await bridge.client.post(mediator.PATH, json=packet("configuration_show", {"product_id": product_id}), headers=HEADERS)
+    assert read.status_code == 200
+    handler.assert_awaited_once()
+    handler.reset_mock()
+    denied = await bridge.client.post(
+        mediator.PATH,
+        json=packet(
+            "configuration_configure",
+            {
+                "product_id": product_id,
+                "configuration": {"schema_version": 1, "expected_revision": 1},
+            },
+        ),
+        headers=HEADERS,
+    )
+    assert denied.status_code == 403
+    handler.assert_not_awaited()
+
+
 def assertion(operation, arguments, **overrides):
     claims = {
         "caller_role_arn": FACADE,
@@ -194,6 +246,99 @@ async def test_product_authority_checked_before_forward_and_before_release(bridg
         method, _, headers, body = bridge.forwards[0]
         claims = verify_identity(headers["x-adp-door-identity"], PUBLIC_KEYS, method=method, path="/mcp/", body=body)
         assert claims["product_id"] == product_id
+
+
+@pytest.mark.parametrize("refusal", [None, "before", "after"])
+async def test_product_understand_rechecks_current_source_across_mcp_dispatch(bridge, monkeypatch, refusal):
+    from src.agentauth import product_knowledge
+    from src.shared import database_agent_context
+
+    product_id = "00000000-0000-0000-0000-000000000001"
+    asset_id = "00000000-0000-0000-0000-000000000002"
+    monkeypatch.setattr(product_knowledge, "authorize_product", AsyncMock())
+    calls = []
+
+    async def sessions():
+        yield "scoped-context-db"
+
+    async def authorize(context_db, gateway_db, **kwargs):
+        assert context_db == "scoped-context-db"
+        assert kwargs == {"tenant_id": PRINCIPAL["tenant_id"], "product_id": product_id, "asset_id": asset_id}
+        calls.append(kwargs)
+        if (refusal == "before" and len(calls) == 1) or (refusal == "after" and len(calls) == 2):
+            raise HTTPException(404, "Source grant revoked")
+
+    monkeypatch.setattr(database_agent_context, "get_agent_context_db", sessions)
+    monkeypatch.setattr(product_knowledge, "authorize_product_structure", authorize)
+    bridge.policy["allowed_tools"].append("knowledge.understand")
+    bridge.policy["consented_tools"].append("knowledge.understand")
+    bridge.policy["tool_max_cost_usd"]["knowledge.understand"] = "0.01"
+    result = await bridge.client.post(
+        mediator.PATH, headers=HEADERS, json=packet("understand", {"product_id": product_id, "asset_id": asset_id, "target": "src/a.py::f"})
+    )
+    assert result.status_code == (404 if refusal else 200)
+    assert len(calls) == (1 if refusal == "before" else 2)
+    assert len(bridge.forwards) == (0 if refusal == "before" else 1)
+    if refusal:
+        assert "own-sentinel" not in result.text
+
+
+def test_product_understand_requires_qualified_asset_and_target_without_legacy_scope():
+    from src.agentauth.product_knowledge import requested_product
+
+    product_id = "00000000-0000-0000-0000-000000000001"
+    asset_id = "00000000-0000-0000-0000-000000000002"
+    arguments = {"product_id": product_id, "asset_id": asset_id, "target": "src/a.py::f"}
+    assert requested_product("understand", arguments) == product_id
+    for invalid in ({"asset_id": ""}, {"target": ""}, {"project": "legacy"}, {"asset_id": "foreign"}):
+        with pytest.raises(HTTPException) as denied:
+            requested_product("understand", {**arguments, **invalid})
+        assert denied.value.status_code == 422
+    with pytest.raises(HTTPException):
+        requested_product("impact", arguments)
+
+
+@pytest.mark.parametrize("refusal", [None, "before", "after"])
+async def test_product_impact_rechecks_current_binding_across_mcp_dispatch(bridge, monkeypatch, refusal):
+    from src.agentauth import product_knowledge
+    from src.shared import database_agent_context
+
+    product_id = "00000000-0000-0000-0000-000000000001"
+    binding = "00000000-0000-0000-0000-000000000003"
+    arguments = {
+        "product_id": product_id,
+        "source_binding_id": binding,
+        "base_revision": "old",
+        "head_revision": "new",
+        "diff": "diff --git a/src/a.py b/src/a.py\n@@ -1 +1 @@\n-old\n+new\n",
+    }
+    assert product_knowledge.requested_product("impact", arguments) == product_id
+    for invalid in ({"target": "legacy"}, {"diff": "x" * 32769}, {"head_revision": ""}, {"project": "legacy"}, {"source_binding_id": "invalid"}):
+        with pytest.raises(HTTPException) as denied:
+            product_knowledge.requested_product("impact", {**arguments, **invalid})
+        assert denied.value.status_code == 422
+    monkeypatch.setattr(product_knowledge, "authorize_product", AsyncMock())
+    calls = []
+
+    async def sessions():
+        yield "scoped-context-db"
+
+    async def authorize(context_db, gateway_db, **kwargs):
+        assert context_db == "scoped-context-db"
+        assert kwargs == {"tenant_id": PRINCIPAL["tenant_id"], "product_id": product_id, "source_binding_id": binding}
+        calls.append(kwargs)
+        if refusal == "before" and len(calls) == 1 or refusal == "after" and len(calls) == 2:
+            raise HTTPException(404, "Source grant revoked")
+
+    monkeypatch.setattr(database_agent_context, "get_agent_context_db", sessions)
+    monkeypatch.setattr(product_knowledge, "authorize_product_impact", authorize)
+    bridge.policy["allowed_tools"].append("knowledge.impact")
+    bridge.policy["consented_tools"].append("knowledge.impact")
+    bridge.policy["tool_max_cost_usd"]["knowledge.impact"] = "0.01"
+    result = await bridge.client.post(mediator.PATH, headers=HEADERS, json=packet("impact", arguments))
+    assert result.status_code == (404 if refusal else 200)
+    assert len(calls) == (1 if refusal == "before" else 2)
+    assert len(bridge.forwards) == (0 if refusal == "before" else 1)
 
 
 async def test_personal_search_uses_existing_signed_human_identity(bridge):

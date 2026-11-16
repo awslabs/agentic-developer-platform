@@ -41,7 +41,9 @@ def inventory(app):
             classification = "nonmutating-or-retired"
         elif isinstance(route, AuditedAdminRoute) and route.audit_mutation:
             classification = "durable-operation"
-        elif module.startswith(("src.admin.persona_models.", "src.admin.bedrock_routing.")):
+        elif module == "src.admin.smart_endpoint.routes" and endpoint == "admit_operation":
+            classification = "durable-operation"
+        elif module.startswith(("src.admin.persona_models.", "src.admin.bedrock_routing.")) or module == "src.admin.smart_endpoint.self_routes":
             classification = "existing-writer"
         else:
             classification = "UNCLASSIFIED"

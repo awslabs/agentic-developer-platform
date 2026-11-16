@@ -78,6 +78,56 @@ def fresh_registration(parameter, runner_id, started, now):
     return receipt
 
 
+def recover_terminating_manager(kube, group_id, account):
+    """Finish an interrupted shutdown only after the caller proves idle/paused."""
+    require(re.fullmatch(r"[1-9][0-9]*", group_id) is not None)
+    namespace = f"gitlab-runner-{group_id}"
+    pods = kube("get", "pods", "-n", namespace, "-l", "app=gitlab-runner", "-o", "json")["items"]
+    terminating = [pod for pod in pods if pod["metadata"].get("deletionTimestamp")]
+    if not terminating:
+        return
+    require(len(pods) == len(terminating) == 1)
+    pod = terminating[0]
+    metadata = pod["metadata"]
+    require(metadata["namespace"] == namespace and not metadata.get("finalizers")
+            and re.fullmatch(r"gitlab-runner-[a-z0-9]+-[a-z0-9]+", metadata["name"]) is not None
+            and pod["spec"]["serviceAccountName"] == "gitlab-runner")
+    sa = kube("get", "serviceaccount", "gitlab-runner", "-n", namespace, "-o", "json")
+    require(sa["metadata"]["annotations"].get("eks.amazonaws.com/role-arn")
+            == f"arn:aws:iam::{account}:role/adp-dev-gitlab-runner-{group_id}")
+    owners = metadata["ownerReferences"]
+    require(len(owners) == 1 and owners[0].get("controller") is True
+            and owners[0]["kind"] == "ReplicaSet"
+            and re.fullmatch(r"gitlab-runner-[a-z0-9]+", owners[0]["name"]) is not None)
+    replica = kube("get", "replicaset", owners[0]["name"], "-n", namespace, "-o", "json")
+    deployment = kube("get", "deployment", "gitlab-runner", "-n", namespace, "-o", "json")
+    require(replica["metadata"]["uid"] == owners[0]["uid"]
+            and replica["metadata"]["namespace"] == namespace
+            and deployment["metadata"]["namespace"] == namespace
+            and deployment["spec"]["strategy"]["type"] == "Recreate"
+            and deployment["spec"]["replicas"] == 1)
+    parents = replica["metadata"]["ownerReferences"]
+    require(len(parents) == 1 and parents[0].get("controller") is True
+            and parents[0]["kind"] == "Deployment" and parents[0]["name"] == "gitlab-runner"
+            and parents[0]["uid"] == deployment["metadata"]["uid"])
+    # Keep graceful deletion and let the API reject any concurrent replacement.
+    # Never force-delete, remove finalizers, or delete a non-terminating pod.
+    with tempfile.TemporaryDirectory(prefix="adp-manager-shutdown-") as directory:
+        body = Path(directory) / "delete-options.json"
+        body.write_text(json.dumps({"apiVersion": "v1", "kind": "DeleteOptions", "gracePeriodSeconds": 30,
+                                    "preconditions": {"uid": metadata["uid"], "resourceVersion": metadata["resourceVersion"]}}))
+        try:
+            kube("delete", "--raw", f"/api/v1/namespaces/{namespace}/pods/{metadata['name']}", "-f", str(body))
+            kube("wait", "--for=delete", "pod/" + metadata["name"], "-n", namespace, "--timeout=90s")
+        except Exception:
+            # Graceful shutdown can remove the pod between our ownership read
+            # and DELETE/wait. Prove that exact UID is gone; never touch a
+            # replacement or conceal a failure while the original remains.
+            current = kube("get", "pods", "-n", namespace, "-l", "app=gitlab-runner", "-o", "json")["items"]
+            if any(item["metadata"]["uid"] == metadata["uid"] for item in current):
+                raise
+
+
 def rollout(kube, group_id, operation_id, revision, account, runner_id, call=aws, now=None):
     now = now or datetime.now(timezone.utc)
     namespace = f"gitlab-runner-{group_id}"

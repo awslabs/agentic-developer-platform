@@ -1,3 +1,16 @@
+data "aws_ami" "job" {
+  filter {
+    name   = "image-id"
+    values = [var.host_ami_id]
+  }
+}
+
+locals {
+  job_root_device = one([for mapping in data.aws_ami.job.block_device_mappings : mapping
+    if mapping.device_name == data.aws_ami.job.root_device_name
+  ])
+}
+
 resource "aws_launch_template" "job" {
   for_each      = local.group_bindings
   name          = "adp-${var.environment}-gitlab-job-${each.key}"
@@ -5,12 +18,13 @@ resource "aws_launch_template" "job" {
   instance_type = var.host_instance_type
   user_data = base64encode(templatefile("${path.module}/templates/job-network-activate.sh.tftpl", {
     host_sha256           = filesha256("${path.module}/templates/job-user-data.sh.tftpl")
+    buildkit_sha256       = filesha256("${path.module}/image/buildkit.py")
     image_verifier_sha256 = filesha256("${path.module}/bootstrap/verify_images.py")
     job_image             = var.job_image_digest
     helper_image          = try(local.release_lock.helper_image, "")
     gitlab_ip             = try(data.aws_network_interface.endpoint["${each.key}/gitlab"].private_ip, "0.0.0.0")
     cache_ip              = try(data.aws_network_interface.endpoint["${each.key}/cache"].private_ip, "0.0.0.0")
-    cache_host            = "s3.${var.aws_region}.amazonaws.com"
+    cache_host            = local.cache_hostname
     gitlab_host           = local.private_gitlab_hostname
   }))
   depends_on = [terraform_data.release_ready]
@@ -28,9 +42,11 @@ resource "aws_launch_template" "job" {
     instance_metadata_tags      = "disabled"
   }
   block_device_mappings {
-    device_name = "/dev/xvda"
+    device_name = data.aws_ami.job.root_device_name
     ebs {
-      volume_size           = 30
+      # Set the exact approved AMI size explicitly: omitting this computed
+      # field can retain a smaller size from an existing launch template.
+      volume_size           = tonumber(local.job_root_device.ebs.volume_size)
       volume_type           = "gp3"
       encrypted             = true
       delete_on_termination = true
@@ -47,7 +63,7 @@ resource "aws_launch_template" "job" {
   lifecycle {
     precondition {
       condition     = can(regex("^ami-[0-9a-f]{8,17}$", var.host_ami_id))
-      error_message = "A reviewed immutable host AMI is required; no lookup or default AMI is allowed."
+      error_message = "A reviewed immutable host AMI ID is required; metadata reads must use that exact ID."
     }
   }
 }

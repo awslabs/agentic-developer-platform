@@ -242,6 +242,18 @@ async def test_leased_branch_work_receives_exact_broker_policy_and_rechecks_unli
         "transform-custom:ExecuteTransformation",
         "transform-custom:ConverseStream",
     }
+    source_body = CredentialSessionRequest(**{**body.model_dump(), "connection_ref": run.input["sources"][0]})
+    source_permit = await verify_l5_work(db_session, child, source_body)
+    assert source_permit.session_policy is None
+    assert source_permit.admitted_source_snapshot_ids == frozenset(snapshot["snapshot_id"] for snapshot in run.admission["source_snapshots"])
+    admitted = deepcopy(run.admission)
+    run.admission = {key: value for key, value in admitted.items() if key != "transform_qualification"}
+    await db_session.commit()
+    for request in (body, source_body):
+        with pytest.raises(HTTPException) as denied:
+            await verify_l5_work(db_session, child, request)
+        assert denied.value.status_code == 409
+    run.admission = admitted
     state.source_binding.unlinked_at, state.source_binding.status = datetime.now(UTC), "unlinked"
     await db_session.commit()
     with pytest.raises(HTTPException):

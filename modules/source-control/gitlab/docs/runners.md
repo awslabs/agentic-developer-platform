@@ -265,8 +265,15 @@ job/helper digests with temporary authentication in `/run`, restarts Docker and
 checks its local image store, then bakes the host guard for enforcement before
 networking on subsequent boots. A builder-only shutdown service runs after the
 SSM agent stops and removes all SSM state, AWS/Docker credentials, provisioning
-and SSH host keys, and cloud-init state. This avoids a live SSM agent rewriting
-credentials after cleanup. SSM is masked in the candidate. Before accepting
+and SSH host keys, and cloud-init state. Keep the active SSM unit unmasked during
+provisioning so its shutdown ordering remains intact. Cleanup masks it without
+reloading systemd only after verifying that the agent has stopped, then clears
+the machine ID explicitly for compatibility with AL2023's cloud-init 22.2.
+Leave `/etc/machine-id` as an empty regular file: AL2023's early read-only root
+needs that mountpoint for systemd to generate a fresh identity. Remove the
+separate D-Bus machine-ID copy so it cannot restore the builder's identity.
+This avoids a live SSM agent rewriting credentials after cleanup. SSM is masked
+in the candidate. Before accepting
 the AMI, independently verify the shutdown cleanup marker and the absence of
 these identities and caches on a new boot; a source test cannot prove that.
 The build retains package versions, source/digest tags and an
@@ -302,17 +309,93 @@ An operator compatibility review is a prerequisite, not live job evidence.
 
 ## Apply and activate
 
+For a new stack, prepare a foundation plan with
+`manager_activation_enabled=false` and `runtime_iam_policies_enabled=false`.
+Review/import the two identity-only roles through the IAM coordinator first,
+then generate an ordinary plan containing only the module's network, cache,
+zero-capacity ASGs, inert manager namespaces/service accounts and discovery records.
+Bind `deployment_role_arn` to the existing protected GitLab deployment identity
+to grant administration only inside those exact manager namespaces. The
+foundation owner creates these namespaces because namespace creation is a
+cluster-scoped Kubernetes operation; the runtime identity receives no cluster
+administration. This stage creates no Kubernetes
+manager and cannot consume or activate a staged runner token. Apply only its
+reviewed saved plan under the existing deployment approval.
+
+After foundation creation, keep `manager_activation_enabled=false` and set
+`runtime_iam_policies_enabled=true`. The ordinary plan now contains the exact
+ASG and launch-template identifiers in the manager and reconciler policies.
+Have the coordinator apply those policies and reconcile their state. Only then
+set `manager_activation_enabled=true`, produce the final ordinary saved plan,
+and qualify the promoted registration through the protected manager workflow.
+Both flags default to true to preserve existing deployments. Never turn them
+off on an active stack as a shortcut: the normal apply guard rejects deletes.
+Foundation setup and policy binding do not establish runner or CI readiness.
+
 The apply workflow validates selected identity, discovers read-only platform
-references, verifies the separate runner state key, creates a saved plan and
-checks its entire resource/configuration graph. Incomplete, errored,
+references, verifies the separate runner state key, retrieves the already
+reviewed private saved plan and checks its entire resource/configuration graph.
+Incomplete, errored,
 non-executable or deferred plans fail. It applies only that saved plan, under
 the account/environment lock shared with destroy.
+
+Before preparing the plan, the authorized deployment owner must verify the
+selected account and exact role, private backend/variables, reviewed source,
+qualified artifacts and release-lock digest using the operator procedure above.
+Use Terraform **1.14.6**, the checked-in provider lock, and the runner module as
+the working directory. The release lock must use the portable relative path
+`.terraform/runners-release-lock.json`, not an earlier runner's temporary path.
+The private file variables below name operator-owned absolute paths; they are
+not repository files or live target defaults.
+
+```bash
+cd modules/source-control/gitlab/runners
+umask 077
+terraform init -input=false -backend-config="$PRIVATE_BACKEND_FILE" -reconfigure
+install -m 0600 "$PRIVATE_RELEASE_LOCK_FILE" .terraform/runners-release-lock.json
+terraform plan -input=false -lock-timeout=5m \
+  -var-file="$PRIVATE_RUNNER_VARIABLES" \
+  -var='release_lock_file=.terraform/runners-release-lock.json' \
+  -var="release_lock_sha256=$APPROVED_LOCK_SHA256" -out="$PRIVATE_PLAN_FILE"
+terraform show -json "$PRIVATE_PLAN_FILE" > "$PRIVATE_PLAN_JSON"
+python3 -c 'import hashlib,json,sys; print(hashlib.sha256(json.dumps(json.load(open(sys.argv[1])), sort_keys=True, separators=(",", ":")).encode()).hexdigest())' "$PRIVATE_PLAN_JSON"
+```
+
+Review that exact plan JSON and retain its full canonical digest as
+`APPROVED_PLAN_SHA256`; timestamps and paths remain part of the approval.
+Through the authorized private artifact path, store the **same binary plan**
+in `GITLAB_RUNNERS_STATE_BUCKET` at
+`dev/gitlab-runners/plans/<approved_plan_sha256>/tfplan`. The deployment role
+needs read access to that object in the verified account. Do not upload the
+plan or its JSON as public Actions artifacts: both can contain secrets.
+The workflow downloads that binary, verifies its canonical digest and existing
+scope guards, restores the checksum-bound lock from the protected secret at
+the exact portable path, and applies the downloaded plan without regenerating
+it. A stale state requires a newly reviewed plan; it is not silently replanned.
+Runner variable values come from that saved plan; apply does not reload a
+separate variables file. Keep the private backend consistent with the plan.
 
 ```bash
 gh workflow run gitlab-runners-apply.yml --ref main \
   -f source_revision="$SOURCE_REVISION" \
-  -f account_id="$ACCOUNT_ID" -f region="$REGION" -f environment=dev
+  -f account_id="$ACCOUNT_ID" -f region="$REGION" -f environment=dev \
+  -f approved_plan_sha256="$APPROVED_PLAN_SHA256" \
+  -f adp_correlation="$ADP_CORRELATION" \
+  -f adp_source_revision="$SOURCE_REVISION" \
+  -f adp_definition_revision="$ADP_DEFINITION_REVISION" \
+  -f adp_contract_digest="$ADP_CONTRACT_DIGEST"
 ```
+
+The protected infrastructure environment must also supply
+`GITLAB_INFRA_DELIVERY_CONTRACT_DIGEST`, matching its accepted contract input.
+The registration workflow checks out that approved source from main history,
+while retaining the actual dispatched workflow revision separately. It names
+the run using the accepted ADP correlation and publishes signed deployment
+context before applying infrastructure. Both context and delivery evidence
+use the workflow-level S3 transport declarations consumed by the controller.
+Source, workflow revision and contract digest mismatches fail before deployment
+authentication. Both runner workflows export the validated environment for the
+shared signed publisher; selecting a GitHub environment alone is not sufficient.
 
 For initial activation, this dispatch belongs **inside** the lifecycle's
 manager switch after credential promotion. `RunnerLifecycle.qualify` promotes
@@ -401,11 +484,29 @@ the `run_id`/`targets` JSON documented below, not the JSON itself.
 The journal belongs in an operator-owned mode-0700 directory. Preserve the
 same config, journal and UUID after any failure.
 
+For an independent fixture child, both registrar and dispatch configs also
+contain `qualification_parent` with the approved parent's `group_id`, its
+canonical qualification `tenant_id`, and the new child's `run_id`. The child
+tenant is exactly `gitlab-runner-qualification/<run UUID>/a` or `/b`. Both
+parent and child must have the canonical paths/descriptions and only the
+service owner in direct and inherited membership. The parent remains a
+top-level qualification group; ordinary product tenants cannot be used as
+fixture parents. Registration records retain this binding through retries,
+activation and revocation. Product registration still requires a top-level
+tenant and does not accept this option together with product scope.
+
+Pass the same private release lock and approved checksum used for the runner
+deployment. The dispatcher checks its bytes before any GitLab mutation and
+binds the checksum into the journal; changing the lock requires a new reviewed
+scope. The incomplete checked-in release lock is not a dispatch input.
+
 After the existing live gate and trusted host collector are ready:
 
 ```bash
 python3 modules/source-control/gitlab/tests/acceptance/dispatch.py \
   --config "$DISPATCH_CONFIG" --journal "$DISPATCH_JOURNAL" \
+  --release-lock-file "$PRIVATE_RELEASE_LOCK_FILE" \
+  --release-lock-sha256 "$APPROVED_RELEASE_LOCK_SHA256" \
   --aws-profile "$OPERATOR_PROFILE" --prepare
 ```
 
@@ -418,6 +519,8 @@ changes the reviewed SHA. Push events cannot launch this API-only suite. Then:
 ```bash
 python3 modules/source-control/gitlab/tests/acceptance/dispatch.py \
   --config "$DISPATCH_CONFIG" --journal "$DISPATCH_JOURNAL" \
+  --release-lock-file "$PRIVATE_RELEASE_LOCK_FILE" \
+  --release-lock-sha256 "$APPROVED_RELEASE_LOCK_SHA256" \
   --aws-profile "$OPERATOR_PROFILE" --dispatch
 ```
 
@@ -639,6 +742,27 @@ PYTHON
    Kubernetes Deployment readback. Persistent ownership tags must find
    detached instances as well as ASG members; reconcile without terminating
    anything outside the owned account, VPC and groups.
+
+   Run the read-only cleanup poller for each `legal`, `failed`, `cancelled`
+   and `manager_loss` job immediately after its actual GitLab finish. It
+   retains every AWS/Kubernetes snapshot in a new mode-0600 file inside the
+   private mode-0700 directory; include only the final complete row for each
+   case in `cleanup`. Keep interim rows as private failure evidence. The
+   poller never terminates instances or changes capacity.
+   For manager loss, start polling while its Deployment is observably unready
+   after the job ends; recovery without an independently observed unready
+   resource version cannot establish the manager-loss case.
+
+   ```bash
+   python3 modules/source-control/gitlab/tests/acceptance/poll_cleanup.py \
+     --fixtures "$FIXTURES" --scenario "$CLEANUP_SCENARIO" \
+     --job-id "$CLEANUP_JOB_ID" --instance-id "$OWNED_INSTANCE_ID" \
+     --aws-profile "$OPERATOR_PROFILE" --region "$REGION" \
+     --expected-role "$OPERATOR_ROLE_ARN" --gitlab-url "$PRIVATE_RUNNER_URL" \
+     --admin-secret-arn "$ADMIN_SECRET_ARN" --ca-file "$ROOT_FILE" \
+     --cluster "$CLUSTER" --kubeconfig "$KUBECONFIG_FILE" \
+     --manager-deployment gitlab-runner --output "$PRIVATE_CLEANUP_JOURNAL"
+   ```
 6. Through the real selected identities, verify manager CA/own-token access
    and denial to unrelated gateway, agent, other-group and exporter identities.
    Require provider AccessDenied, not a network or credential-expiry error.
@@ -665,9 +789,22 @@ python3 modules/source-control/gitlab/tests/acceptance/verify.py \
   --aws-profile "$OPERATOR_PROFILE" --region "$REGION" \
   --expected-role "$OPERATOR_ROLE_ARN" --gitlab-url "$PRIVATE_RUNNER_URL" \
   --admin-secret-arn "$ADMIN_SECRET_ARN" --ca-file "$ROOT_FILE" \
+  --release-lock-file "$PRIVATE_RELEASE_LOCK_FILE" \
+  --release-lock-sha256 "$APPROVED_RELEASE_LOCK_SHA256" \
   --cluster "$CLUSTER" --kubeconfig "$KUBECONFIG_FILE" \
   --manager-deployment gitlab-runner --stage pre-teardown
 ```
+
+The private release lock must be the same reviewed, checksum-bound file used
+by the protected runner apply; the bundled incomplete lock cannot qualify a
+deployment. Before teardown, record the registered runner IDs, their one
+group each and exact token secret names in `ec01.registrations`; retain the
+instance-runner IDs from the full paginated admin API in
+`ec01.instance_runner_ids`. The verifier compares these receipts with fresh
+GitLab and Secrets Manager inventories. For manager, gateway and agent CA
+checks, record the selected caller role, `GetSecretValue` target, exit code,
+AWS request ID and denial code, without retaining the secret value. A failed
+probe, absent provider response or skipped identity is not a passing receipt.
 
 The historical evidence must come from trusted collection. Never populate it
 from the verifier's synthetic passing test fixture. Assemble the private
@@ -754,3 +891,139 @@ require exit 0, just as before and during runner deployment. Run the acceptance
 verifier again with `--stage final` and the retained token-revocation and
 teardown evidence. Close qualification only when every required check passes
 at the deployed source revision; retain the private audit evidence afterward.
+### Protected final delivery receipt
+
+`gitlab-runners-qualify.yml` is a **post-teardown, protected, manual** gate,
+not a shortcut for the live procedure above. The deployment owner first runs
+the product and separate-group control pipelines, all executor and network
+probes, three fresh starts and a restart, lifecycle cleanup including manager
+loss, and the independent fixture-stack teardown. Collect the EC-04 zero-drift
+plans and complete provider job logs with `tests/acceptance/ec04.py`; retain
+the raw records privately. Do not dispatch this gate until the final evidence,
+run-owned resources and token revocation are available for fresh readback.
+
+The owner places a reviewed, SHA-256-pinned `bundle.tar.gz` under the private
+state bucket key `dev/gitlab-runners/qualification/<run UUID>/bundle.tar.gz`.
+It contains only mode-0600 regular files: `fixtures.json`, `evidence.json`,
+`release-lock.json`, `ca.pem`, `kubeconfig`, `settings.json`, and one or more
+`host-history/<name>.json`. The fixtures and host histories are the private
+operator-collected inputs to the existing final acceptance verifier; never use
+directory entries, links, absolute paths or a parent `./` prefix in the archive;
+list only the exact files when creating it. Do not use
+synthetic test fixtures as operational evidence. `settings.json` contains only
+`region`, `expected_role_arn`, `gitlab_url`, `admin_secret_arn`, `cluster`, and
+`manager_deployment` (not token contents). The bundle hash and release-lock
+hash must match independently reviewed values. Restrict S3 access to the
+run-owned key; do not store the bundle in Git or attach it to a workflow run.
+
+In `fixtures.json`, `group_a` and `group_b` identify runner-owning roots;
+`project_namespace_a` and `project_namespace_b` separately identify each
+project's immediate GitLab group namespace. Both namespace fields are required,
+even when a project belongs directly to its runner root. For product subgroups,
+collectors and final readback verify the parent chain through the GitLab API.
+An unrelated namespace, missing parent or cycle fails qualification. Runner
+registration, secrets, tags and infrastructure cleanup remain scoped to the
+runner root, not the product subgroup. These bindings do not grant ownership
+of the product project or broaden independent fixture-stack teardown.
+
+Dispatch on protected `main` with `account_id`, `region`, `environment=dev`
+and the operational binding inputs
+`adp_correlation`, `adp_source_revision`, `adp_definition_revision`,
+`adp_contract_digest`. The last three bind the accepted source SHA, actual
+workflow definition SHA, and approved v2 contract digest. The protected
+`adp-gitlab-deploy-dev` environment supplies `ADP_DEPLOY_ROLE_ARN`,
+`GITLAB_RUNNERS_STATE_BUCKET`, `GITLAB_RUNNERS_RELEASE_LOCK_SHA256`,
+`GITLAB_QUALIFICATION_RUN_ID`, `GITLAB_QUALIFICATION_BUNDLE_SHA256`, and
+`GITLAB_RUNNERS_QUALIFICATION_DELIVERY_CONTRACT_JSON`,
+`GITLAB_RUNNERS_QUALIFICATION_DELIVERY_CONTRACT_DIGEST`,
+`GITLAB_RUNNERS_QUALIFICATION_DELIVERY_COMPONENT`,
+`GITLAB_RUNNERS_QUALIFICATION_DELIVERY_RESOURCE_KIND` and
+`GITLAB_RUNNERS_QUALIFICATION_DELIVERY_RESOURCE_ID`. The contract must bind
+the same resource and all EC-01–EC-04, product pipeline, cross-group control,
+three cold starts/restart, job and manager-loss cleanup, fixture independence,
+and qualification cleanup checks with `cleanup_required=true`. The workflow
+publishes signed context before verification and retains a distinct versioned
+readback for each semantic check only after the complete live verifier passes.
+Optional `source_revision`, `qualification_run_id`, and `bundle_sha256` inputs
+remain available for explicit operator dispatch; native delivery reads the
+reviewed run and bundle binding from the protected environment. The OIDC deployment role needs narrowly
+scoped private bundle read, live provider and GitLab secret readback, and
+evidence-store publication permissions; the runner needs private GitLab/EKS
+
+
+### Product runner activation through native delivery
+
+Set a group's `job_endpoints` entry to `{}` to discover a current interface
+belonging to the shared private GitLab ALB during planning. An explicit
+`gitlab_eni_id` remains available for a reviewed pin, but AWS can replace ALB
+interfaces. Refresh the complete runner plan before dispatch. Endpoint
+replacement updates the existing HTTPS `/32` egress rule, launch-template boot
+configuration and manager host mapping together; retain the existing pause,
+drain, source, saved-plan and exact IAM gates. Never replay an older plan after
+an endpoint disappears or changes.
+
+After foundation resources and their exact IAM policies are reconciled, the
+protected `gitlab-runners-apply.yml` retrieves the reviewed activation plan and
+release lock from versioned private evidence objects. Configure
+`GITLAB_RUNNER_CONFIG_JSON` with the accepted source/correlation, original
+runner backend, immutable artifact versions/hashes, registered product operation,
+actual ASG and launch-template identifiers, approved CA version/hash, and the
+reviewed product smoke branch/commit. The deployment role uses its existing
+exporter delegation for CA readback. Keep tokens out of configuration and logs.
+
+The workflow permits only manager Helm/ConfigMap changes; IAM, foundation,
+instance or destructive changes must be reconciled before activation. It uses
+the registrar lifecycle inside the current job to promote, roll out, verify and
+unpause the manager. It then preserves Developer membership while enabling CI,
+verifies the exact product runner assignment, runs the reviewed smoke commit,
+checks its artifact and waits for all owned job instances to disappear. Seven
+versioned observations feed the accepted delivery contract. A source merge or
+an infrastructure-only foundation apply cannot produce that receipt.
+
+Registration applies start from the approved running instance. If Terraform
+fails after stopping it, the protected workflow starts that same instance again
+and preserves the failure outcome. It does not change user data during recovery.
+The original failed plan must be replaced with a fresh reviewed plan before a
+retry, even when the intended user-data bytes remain the same.
+
+Configure `registration_diagnostics_repository_id` in the separate deployment
+identity root before registration. Complete Terraform stdout/stderr failures
+are retained as base64 fields in an encrypted, immutable private S3 object under
+`gitlab-registration-diagnostics/repos/<repository>/runs/<run>/attempts/<attempt>/terraform-failure.json`.
+These diagnostics may contain secrets; they are never printed in Actions logs
+or attached to the public delivery report. The instance mutation policy uses
+AWS's case-sensitive authorization context value `UserData`; the EC2 API's
+`userData` parameter spelling is different.
+
+
+### Independent qualification infrastructure
+
+Use the same `runners` root with a retained `qualification_run_id`, newly
+created runner-owning child groups below the approved fixture parent, and a
+separate backend `dev/gitlab-runners/qualification/<run UUID>/terraform.tfstate`.
+Its cache bucket, cache endpoint security group and reconciler role receive a
+run suffix. Group-specific managers, roles and ASGs use the new GitLab group
+IDs. The normal product input omits this option and keeps its resource names.
+Never enable it on the product backend, import product resources into the
+fixture backend, or use an existing product group or the approved parent as
+a fixture group.
+Keep `deployment_role_arn=null` so this stack cannot own the existing EKS
+access entry. Any namespace access must be reviewed in its existing owner.
+
+Plan the full fixture stack before applying and retain the separate backend,
+run UUID, actual GitLab parent/child readbacks and complete resource inventory.
+Create the role-only prerequisites through the coordinator, import them, then
+regenerate the plan before infrastructure apply. Bind manager/reconciler
+policies only after the actual ASGs and launch templates exist. Qualification
+registration inventory is scoped to its own two groups; unrelated product
+registrations remain outside its ownership. Preserve product stack and GitLab
+instance readbacks before, during and after the owned fixture teardown.
+
+For native ADP deployment runs, record `workflow_sources` in the private
+qualification scope. Bind each instance/runner workflow to its exact run and
+attempt, repository ID, deployed source revision, workflow revision, correlation,
+contract digest, and signed context digest/version reference. The EC-04 collector
+authenticates that context using the shared GitHub OIDC evidence reader before
+reading complete job logs. This handles a moving `main` while preserving the
+approved checkout identity; a different source, workflow, signature, or context
+version fails the audit. Legacy scopes retain the single-revision check.

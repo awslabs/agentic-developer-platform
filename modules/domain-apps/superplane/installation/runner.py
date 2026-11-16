@@ -47,22 +47,38 @@ from domain_ownership import validate_plan  # noqa: E402
 class Commands:
     def call(self, args, *, data=None, env=None, timeout=120, allow_failure=False):
         try:
-            result = subprocess.run(
-                args,
-                input=data,
-                text=True,
-                capture_output=True,
-                timeout=timeout,
-                env={
-                    k: v
-                    for k, v in (os.environ if env is None else env).items()
-                    if k
-                    not in {
-                        "SUPERPLANE_VERIFICATION_TOKEN",
-                        "SUPERPLANE_DATABASE_ADMIN_URL",
-                    }
-                },
-            )
+            with contextlib.ExitStack() as stack:
+                transport = {"input": data}
+                if (
+                    data is not None
+                    and Path(args[0]).name == "aws"
+                    and ("--cli-input-json", "file:///dev/stdin") in zip(args, args[1:])
+                ):
+                    # AWS CLI v2 opens its JSON input more than once. A pipe is
+                    # exhausted after the first read; an anonymous private file
+                    # can be reopened without exposing credentials in argv.
+                    stream = stack.enter_context(
+                        tempfile.TemporaryFile(mode="w+", encoding="utf-8")
+                    )
+                    stream.write(data)
+                    stream.seek(0)
+                    transport = {"stdin": stream}
+                result = subprocess.run(
+                    args,
+                    **transport,
+                    text=True,
+                    capture_output=True,
+                    timeout=timeout,
+                    env={
+                        k: v
+                        for k, v in (os.environ if env is None else env).items()
+                        if k
+                        not in {
+                            "SUPERPLANE_VERIFICATION_TOKEN",
+                            "SUPERPLANE_DATABASE_ADMIN_URL",
+                        }
+                    },
+                )
         except (OSError, subprocess.TimeoutExpired):
             raise Refusal(
                 f"{Path(args[0]).name} unavailable or timed out; stage did not complete"
@@ -511,6 +527,9 @@ class Installer:
             or (not missing and result.returncode == 0),
             "Production image lacks trusted capabilities: " + ", ".join(missing),
         )
+        from .reader_image import verify as verify_reader_image
+
+        verify_reader_image(self)
         controller = self.commands.call(
             [
                 "docker",
@@ -646,6 +665,9 @@ class Installer:
             )
             if self.env.get("api_adapters") or self.control_plane_only:
                 self.receipt["image_contract"] = observed
+            from .reader_image import verify as verify_reader_image
+
+            verify_reader_image(self, probe)
             controller = probe.run(
                 "superplane-controller",
                 [
@@ -708,6 +730,8 @@ class Installer:
             # credential used by the workspace controller and must not be loaded
             # when the workspace cluster has not yet been provisioned.
             required["workspace_access"] = {"kubeconfig"}
+        if self.env.get("dedicated_readers"):
+            required["observation"].add("skypilot-health-token")
         for kind, keys in required.items():
             require(
                 set(self.secret_values[kind]) == keys
@@ -717,6 +741,14 @@ class Installer:
                 f"Missing or unexpected fields in {kind} secret",
             )
         observation = self.secret_values["observation"]
+        if self.env.get("dedicated_readers"):
+            health_token = observation["skypilot-health-token"]
+            require(
+                48 <= len(health_token) <= 8192
+                and all(33 <= ord(character) <= 126 for character in health_token)
+                and health_token != observation["skypilot-token"],
+                "SkyPilot health credential must be distinct and bounded",
+            )
         require(
             len(observation["skypilot-token"]) >= 32,
             "SkyPilot service credential is too short",
@@ -754,7 +786,13 @@ class Installer:
                 # verify only that the credential pair exists and is non-empty.
                 require(
                     len(selected) == 1
-                    and selected[0].get("workspaces") == []
+                    and selected[0].get("workspaces")
+                    == sorted(
+                        w["workspace_id"]
+                        for w in self.env.get("dedicated_readers", {}).get(
+                            "workspaces", []
+                        )
+                    )
                     and selected[0].get("signing_key")
                     == observation[component + "-signing-key"],
                     f"Observation secret must contain the {component} credential pair",
@@ -836,6 +874,9 @@ class Installer:
         from .recovery_transport import load_material
 
         load_material(self)
+        from .dedicated_readers import load_material as load_reader_material
+
+        load_reader_material(self)
         self.receipt["secret_versions"] = self.secret_versions
         for doc in self.docs:
             if doc["kind"] == "Deployment":
@@ -1597,6 +1638,8 @@ class Installer:
                     "PodDisruptionBudget",
                     "ScaledJob",
                     "TriggerAuthentication",
+                    "Role",
+                    "RoleBinding",
                 }
             ]
         )
@@ -1633,6 +1676,30 @@ class Installer:
                     {key: key for key in ("tls.crt", "tls.key")},
                 )
             )
+        if self.env.get("dedicated_readers"):
+            mappings.append(
+                (
+                    "superplane-reader-auth",
+                    self.env["namespace"],
+                    "dedicated_reader_auth",
+                    {"credential": "credential"},
+                )
+            )
+            mappings.append(
+                (
+                    "superplane-workspace-observations",
+                    self.env["namespace"],
+                    "observation",
+                    {
+                        w["workspace_id"] + suffix: source
+                        for w in self.env["dedicated_readers"]["workspaces"]
+                        for suffix, source in (
+                            (".credential", "controller-credential"),
+                            (".signing-key", "controller-signing-key"),
+                        )
+                    },
+                )
+            )
         if not self.control_plane_only:
             # workspace_access secret is only created when the workspace cluster
             # and its controller credential are both present and verified.
@@ -1664,7 +1731,14 @@ class Installer:
                     "superplane-skypilot-auth",
                     namespace,
                     "observation",
-                    {"token": "skypilot-token"},
+                    {
+                        "token": "skypilot-token",
+                        **(
+                            {"health-token": "skypilot-health-token"}
+                            if self.env.get("dedicated_readers")
+                            else {}
+                        ),
+                    },
                 )
             )
         for name, namespace, kind, keys in mappings:

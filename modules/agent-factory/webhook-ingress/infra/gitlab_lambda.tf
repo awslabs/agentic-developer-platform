@@ -41,6 +41,8 @@ resource "aws_lambda_function" "gitlab_webhook" {
       ENVIRONMENT                         = var.environment
       SUBMIT_QUEUE_URL                    = aws_sqs_queue.agent_submit.url
       GITLAB_WEBHOOK_SECRET_ARN           = aws_secretsmanager_secret.gitlab_webhook_secret[0].arn
+      ADP_GITLAB_AUTOMATION_TABLE         = var.gitlab_automation_table
+      ADP_GITLAB_AUTOMATION_INSTANCE      = var.gitlab_automation_instance
     }
   }
 

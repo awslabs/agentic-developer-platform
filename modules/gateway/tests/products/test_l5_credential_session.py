@@ -619,10 +619,19 @@ def test_security_agent_session_policies_pin_known_space_and_limit_unknown_creat
         _security_session_policy(
             binding, {"bucket": "example-source-staging", "service_role": "arn:aws:iam::123456789012:role/example-security-execution"}, expires_at
         ),
-        _threat_model_session_policy(binding, expires_at),
+        _threat_model_session_policy(
+            binding, {"bucket": "example-source-staging", "service_role": "arn:aws:iam::123456789012:role/example-security-execution"}, expires_at
+        ),
     ):
         assert json.loads(policy)["Statement"][0]["Resource"] == exact
-    assert "securityagent:StartThreatModelJob" in json.loads(_threat_model_session_policy(binding, expires_at))["Statement"][0]["Action"]
+    assert (
+        "securityagent:StartThreatModelJob"
+        in json.loads(
+            _threat_model_session_policy(
+                binding, {"bucket": "example-source-staging", "service_role": "arn:aws:iam::123456789012:role/example-security-execution"}, expires_at
+            )
+        )["Statement"][0]["Action"]
+    )
     for invalid in ("space*", "../other", "space/other"):
         binding.native_resource_ref = {**space, "record_id": invalid}
         with pytest.raises(HTTPException) as denied:
@@ -631,9 +640,13 @@ def test_security_agent_session_policies_pin_known_space_and_limit_unknown_creat
             )
         assert denied.value.status_code == 409
         with pytest.raises(HTTPException):
-            _threat_model_session_policy(binding, expires_at)
+            _threat_model_session_policy(
+                binding, {"bucket": "example-source-staging", "service_role": "arn:aws:iam::123456789012:role/example-security-execution"}, expires_at
+            )
 
-    intent = SimpleNamespace(operation_id="setup-one")
+    intent = SimpleNamespace(
+        operation_id="setup-one", tenant_id="tenant-one", product_id="product-one", project_id="project-one", configuration_id="config-one"
+    )
     action = SimpleNamespace(action="create")
     create = json.loads(_security_setup_policy(identity["account_id"], identity["region"], expires_at, intent, action, None, False))["Statement"]
     assert create[0]["Resource"] == "*"
@@ -648,7 +661,27 @@ def test_security_agent_session_policies_pin_known_space_and_limit_unknown_creat
     assert reconciled[1]["Resource"] == exact and "StringEquals" not in reconciled[1]["Condition"]
     action.action = "check"
     check = json.loads(_security_setup_policy(identity["account_id"], identity["region"], expires_at, intent, action, space, True))["Statement"]
-    assert len(check) == 1 and check[0]["Resource"] == exact
+    assert len(check) == 2 and check[0]["Resource"] == exact
+    assert check[1]["Action"] == ["iam:PassRole"]
+    assert check[1]["Resource"].startswith("arn:aws:iam::123456789012:role/adp/security/ADP-Security-")
+    assert "*" not in check[1]["Resource"]
+    assert check[1]["Condition"]["StringEquals"] == {"iam:PassedToService": "securityagent.amazonaws.com"}
+    registered = {"service_role": "arn:aws:iam::123456789012:role/ExistingSourceRole", "bucket": "example-source-staging"}
+    selected_policy = json.loads(
+        _security_setup_policy(identity["account_id"], identity["region"], expires_at, intent, action, space, True, registered)
+    )
+    assert selected_policy["Statement"][1]["Resource"] == registered["service_role"]
+    with pytest.raises(HTTPException):
+        _security_setup_policy(
+            identity["account_id"],
+            identity["region"],
+            expires_at,
+            intent,
+            action,
+            space,
+            True,
+            {**registered, "service_role": "arn:aws:iam::210987654321:role/Foreign"},
+        )
     assert "securityagent:CreateThreatModel" in check[0]["Action"]
     assert "securityagent:ListThreatModels" in check[0]["Action"]
     assert "securityagent:BatchGetThreatModels" in check[0]["Action"]
@@ -720,10 +753,16 @@ async def test_transform_authorizer_consumes_actual_run_session_response(
 
 
 @pytest.mark.asyncio
-async def test_broker_requires_current_work_and_selected_verified_role(test_client, db_session, test_engine, app, source_member, monkeypatch):
+@pytest.mark.parametrize("shared", [False, True])
+async def test_broker_requires_current_work_and_selected_verified_role(test_client, db_session, test_engine, app, source_member, monkeypatch, shared):
     async with test_engine.begin() as connection:
         await connection.run_sync(L5Base.metadata.create_all)
     grant, credential, body, permit, authorize, assumed, identity = await setup_broker(test_client, db_session, app, source_member, monkeypatch)
+    if shared:
+        credential.user_id = None
+        credential.product_id = grant.product_id
+        credential.aws_verified_binding = connection_binding(credential)
+        await db_session.commit()
     path = "/internal/v1/l5/credential-session"
     unavailable = await test_client.post(path, json=body)
     assert unavailable.status_code == 409, unavailable.text
@@ -752,11 +791,37 @@ async def test_broker_requires_current_work_and_selected_verified_role(test_clie
     assert assumed.call_count == 1
     assert assumed.call_args.kwargs["role_arn"] == credential.scopes["role_arn"]
     assert assumed.call_args.kwargs["session_duration_seconds"] == 900
+    if shared:
+        assert assumed.call_args.kwargs["product_id"] == grant.product_id
+        assert assumed.call_args.kwargs["project_id"] == grant.project_id
+        assert assumed.call_args.kwargs["run_id"] == body["operation_id"]
     policy = json.loads(assumed.call_args.kwargs["session_policy"])
     assert all(statement["Condition"]["DateLessThan"]["aws:CurrentTime"] for statement in policy["Statement"])
     assert policy["Statement"][1]["Resource"] == "arn:aws:s3:::example-source-staging/security-agent/source/*"
     assert "securityagent:CreatePentest" not in policy["Statement"][0]["Action"]
     assert datetime.fromisoformat(result["expires_at"].replace("Z", "+00:00")) <= permit.expires_at
+
+
+@pytest.mark.asyncio
+async def test_product_agent_consent_revoked_during_identity_check_withholds_session(test_client, db_session, app, source_member, monkeypatch):
+    grant, credential, body, _, authorize, assumed, identity = await setup_broker(test_client, db_session, app, source_member, monkeypatch)
+    credential.user_id = None
+    credential.product_id = grant.product_id
+    credential.aws_verified_binding = connection_binding(credential)
+    await db_session.commit()
+    app.dependency_overrides[get_l5_work_authorizer] = lambda: authorize
+
+    async def revoke(*args):
+        await db_session.execute(update(UserCredential).where(UserCredential.id == credential.id).values(agent_consent=False))
+        await db_session.commit()
+        return identity.return_value
+
+    identity.side_effect = revoke
+    response = await test_client.post("/internal/v1/l5/credential-session", json=body)
+    assert response.status_code == 403, response.text
+    assert "test-secret" not in response.text
+    assert assumed.call_count == 1
+    identity.assert_awaited_once()
 
 
 @pytest.mark.asyncio

@@ -220,6 +220,20 @@ async def test_reconnect_and_replay_trace() -> None:
 # -- snapshot and handoff (T6-AC02) ----------------------------------------
 
 
+@pytest.mark.asyncio
+async def test_board_is_in_the_authorized_opening_and_reconnect_snapshot():
+    from tests.tasks.test_board import initial
+
+    board = initial()
+    store = make_store(task_board=board)
+    emit(store)
+    for after in (0, 1):
+        frames, _, _ = await collect(make_request(store, after=after), store, max_frames=1)
+        snapshot = json.loads(parse(frames[0])["data"])
+        assert snapshot["task_board"] == board
+        assert snapshot["advances_last_event_id"] is False
+
+
 async def test_stream_opens_with_a_snapshot_carrying_the_current_bounds() -> None:
     store = make_store()
     emit(store, 3)

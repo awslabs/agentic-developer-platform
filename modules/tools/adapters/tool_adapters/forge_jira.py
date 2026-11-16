@@ -190,12 +190,13 @@ def read(body, token, *, client_factory=JiraREST):
             params = {} if operation == "board" else page_args(args)
             value = client.request(f"/rest/agile/1.0/board/{board}/{suffix}", params=params)
             if operation == "board":
-                # Configuration contains column/estimation types, not the board
-                # type. Obtain the latter from the documented board resource.
+                # Configuration and board details have different location
+                # shapes. Take current type and scope from the board resource.
                 detail = client.request(f"/rest/agile/1.0/board/{board}")
                 if detail.get("id") != board or not isinstance(detail.get("type"), str):
                     raise ValueError("provider_board_invalid")
                 value["type"] = detail["type"]
+                value["location"] = detail.get("location")
     if operation in {"projects", "boards", "sprints"} and not isinstance(value.get("values"), list):
         raise ValueError("provider_page_invalid")
     if operation in {"issues", "backlog"}:

@@ -193,7 +193,10 @@ synced=false
 for attempt in {1..30}; do
   aws bedrock-agentcore-control list-gateway-targets --gateway-identifier "$gateway_id" --region "$region" --output json > "$workdir/targets.json"
   : > "$workdir/synchronized-targets.jsonl"
-  if jq -e --argjson expected "$target_ids" '[.items[]?.targetId] | sort == $expected' "$workdir/targets.json" >/dev/null; then
+  # Other Terraform roots own adapter targets in this same gateway. Verify every
+  # target owned by this release; do not synchronize or adopt unrelated targets.
+  # The saved-plan guard still restricts all mutations to the reviewed selectors.
+  if jq -e --argjson expected "$target_ids" '.items | map(.targetId) as $actual | ($expected - $actual) | length == 0' "$workdir/targets.json" >/dev/null; then
     synced=true
     for target_id in "${target_list[@]}"; do
       aws bedrock-agentcore-control get-gateway-target --gateway-identifier "$gateway_id" \

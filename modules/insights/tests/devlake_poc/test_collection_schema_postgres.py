@@ -18,6 +18,8 @@ ROOT = Path(__file__).resolve().parents[4]
 POC = ROOT / "modules/insights/poc/devlake"
 sys.path.insert(0, str(POC))
 import cell_grants
+import cell_registry
+import collection_result_source
 import migration_receipt
 
 
@@ -116,6 +118,27 @@ class CollectionSchemaPostgresTest(unittest.TestCase):
                 "TRUNCATE devlake_meta.collection_generations, devlake_meta.collection_batch_manifests, devlake_meta.collection_checkpoints CASCADE"
             )
 
+    def test_registration_uses_visible_postgres_role_and_membership_catalog(self):
+        roles = self.roles
+        statement = cell_registry.ROLES
+        for field, role in (("migration_username", roles["migration"]),
+                            ("writer_username", roles["writer"]),
+                            ("reader_username", roles["reader"])):
+            statement = statement.replace(":'" + field + "'", self.sql.Literal(role).as_string(self.admin))
+        masked = self.admin.execute(
+            "SELECT rolpassword FROM pg_catalog.pg_roles WHERE rolname = %s",
+            (roles["writer"],),
+        ).fetchone()[0]
+        self.assertEqual(masked, "********")
+        self.assertEqual(self.admin.execute(statement).fetchone()[0], 3)
+        self.admin.execute(self.sql.SQL("GRANT {} TO {}").format(
+            self.sql.Identifier(roles["foreign"]), self.sql.Identifier(roles["writer"])))
+        try:
+            self.assertEqual(self.admin.execute(statement).fetchone()[0], 2)
+        finally:
+            self.admin.execute(self.sql.SQL("REVOKE {} FROM {}").format(
+                self.sql.Identifier(roles["foreign"]), self.sql.Identifier(roles["writer"])))
+
     def begin(self, c, expected=0, attempt="attempt-one"):
         return c.execute(
             "SELECT devlake_meta.begin_collection('fixture-cell', %s, 'tenant-one', 'project-one', 'operation-one', %s)",
@@ -163,6 +186,73 @@ class CollectionSchemaPostgresTest(unittest.TestCase):
             ).fetchone()[0]
         )
 
+    def test_independent_batch_read_rejects_item_missing_from_manifest(self):
+        batch = self.batch()
+        with self.pg.connect(self.dsns["writer"], autocommit=True) as writer:
+            self.begin(writer)
+            self.seal(writer, batch)
+
+        query = collection_result_source.QUERY.replace(
+            ":'cell'", self.sql.Literal("fixture-cell").as_string(self.admin)
+        ).replace(":'batch'", self.sql.Literal(batch[0]).as_string(self.admin))
+        with self.pg.connect(self.dsns["reader"]) as reader:
+            intact = reader.execute(query).fetchone()[0]
+            self.assertEqual((intact["actual_items"], intact["manifest_items"], intact["items_intact"]),
+                             (1, 1, True))
+            self.assertEqual(intact["sealed_batch_count"], 1)
+            self.assertEqual(intact["manifest_bytes"], len(batch[2]))
+            self.assertGreaterEqual(intact["sealed_payload_bytes"], len(batch[2]) + len(batch[1][0]))
+            self.assertIsNone(reader.execute(query.replace("'fixture-cell'", "'foreign-cell'")).fetchone())
+            storage_query = collection_result_source.STORAGE_QUERY.replace(
+                ":'cell'", self.sql.Literal("fixture-cell").as_string(self.admin)
+            ).replace(":'resource'", self.sql.Literal(self.config["existing_db_resource_id"]).as_string(self.admin))
+            storage = reader.execute(storage_query).fetchone()[0]
+            self.assertEqual((storage["database"], storage["reader"], storage["cell_receipt"]),
+                             (self.database, self.roles["reader"], True))
+            self.assertGreaterEqual(storage["physical_bytes"], len(batch[2]))
+            foreign = reader.execute(storage_query.replace("'fixture-cell'", "'foreign-cell'")).fetchone()[0]
+            self.assertFalse(foreign["cell_receipt"])
+
+        changed = json.loads(batch[1][0])
+        changed["Key"]["NativeID"] = "different-item"
+        payload = encoded(changed)
+        with self.pg.connect(self.dsns["migration"]) as migration:
+            item_key = migration.execute(
+                "SELECT %s::jsonb::text", (json.dumps(changed["Key"]),)
+            ).fetchone()[0]
+            migration.execute(
+                "UPDATE devlake_meta.collection_batch_items SET item_key = %s, item_payload = %s, "
+                "payload_digest = %s WHERE batch_id = %s",
+                (item_key, payload, hashlib.sha256(payload).digest(), batch[0]),
+            )
+            altered = migration.execute(query).fetchone()[0]
+            self.assertEqual((altered["actual_items"], altered["manifest_items"], altered["items_intact"]),
+                             (1, 1, False))
+            migration.rollback()
+
+    def test_independent_batch_read_refuses_duplicate_manifest_identity(self):
+        batch = self.batch()
+        with self.pg.connect(self.dsns["writer"], autocommit=True) as writer:
+            self.begin(writer)
+            self.seal(writer, batch)
+
+        query = collection_result_source.QUERY.replace(
+            ":'cell'", self.sql.Literal("fixture-cell").as_string(self.admin)
+        ).replace(":'batch'", self.sql.Literal(batch[0]).as_string(self.admin))
+        manifest = json.loads(batch[2])
+        manifest["ItemDigests"].append(manifest["ItemDigests"][0])
+        tampered = encoded(manifest)
+        with self.pg.connect(self.dsns["migration"]) as migration:
+            migration.execute(
+                "UPDATE devlake_meta.collection_batch_manifests "
+                "SET manifest_payload=%s, content_digest=%s, item_count=2 WHERE batch_id=%s",
+                (tampered, hashlib.sha256(tampered).digest(), batch[0]),
+            )
+            observed = migration.execute(query).fetchone()[0]
+            self.assertEqual((observed["actual_items"], observed["manifest_items"],
+                              observed["items_intact"]), (1, 2, False))
+            migration.rollback()
+
     def test_migration_replay_and_actual_role_boundaries(self):
         with self.pg.connect(self.dsns["migration"]) as c:
             c.execute(self.migration_sql)
@@ -191,6 +281,14 @@ class CollectionSchemaPostgresTest(unittest.TestCase):
                 ):
                     c.execute(statement)
         with self.pg.connect(self.dsns["reader"], autocommit=True) as c:
+            self.assertEqual(
+                c.execute("SELECT cell_id, db_resource_id FROM devlake_meta.schema_receipts").fetchone(),
+                ("fixture-cell", self.config["existing_db_resource_id"]),
+            )
+            with self.assertRaises(self.pg.errors.InsufficientPrivilege):
+                c.execute("UPDATE devlake_meta.schema_receipts SET status='retired'")
+            with self.assertRaises(self.pg.errors.InsufficientPrivilege):
+                c.execute("SELECT count(*) FROM devlake_meta.collection_generations")
             self.assertEqual(
                 c.execute("SELECT count(*) FROM public.issues").fetchone()[0], 0
             )
@@ -423,6 +521,12 @@ class CollectionSchemaPostgresTest(unittest.TestCase):
             removed = reader.execute("SELECT item_payload, native_payload, normalized_payload FROM devlake_meta.collection_batch_items WHERE batch_id=%s", (second_id,)).fetchone()
             self.assertEqual(tuple(bytes(value) for value in removed), (second[1][0], b"", b""))
             self.assertEqual(reader.execute("SELECT count(*) FROM devlake_meta.collection_batch_items WHERE batch_id=%s", (empty_id,)).fetchone()[0], 0)
+            query = collection_result_source.QUERY.replace(
+                ":'cell'", self.sql.Literal("fixture-cell").as_string(self.admin)
+            ).replace(":'batch'", self.sql.Literal(empty_id).as_string(self.admin))
+            intact = reader.execute(query).fetchone()[0]
+            self.assertEqual((intact["actual_items"], intact["manifest_items"], intact["items_intact"]),
+                             (0, 0, True))
 
     def test_bad_digest_duplicate_or_foreign_identity_never_seals(self):
         with self.pg.connect(self.dsns["writer"], autocommit=True) as c:

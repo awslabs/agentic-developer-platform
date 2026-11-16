@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 from pathlib import Path
 from typing import Literal
 from uuid import UUID
@@ -49,6 +50,19 @@ OPERATIONS_STORY_PERSONA = "agent-codex-operations"
 
 async def _require_operations_story(session, store, record, grant):
     execution = store._read(f"TENANT#{record.tenant_id}", f"EXEC#{record.invocation_id}") or {}
+    if "gitlab_binding" in execution:
+        from src.agentauth.gitlab_execution import validate_execution
+
+        context = await validate_execution(session, execution, grant)
+        if execution.get("persona", {}).get("S") == OPERATIONS_STORY_PERSONA:
+            scope = context.get("operations")
+            if (
+                not scope
+                or scope["issue"] != context["issue"]
+                or datetime.fromisoformat(scope["expires_at"].replace("Z", "+00:00")) <= datetime.now(UTC)
+            ):
+                raise ValueError("Registered GitLab operations scope expired or absent")
+        return
     if execution.get("persona", {}).get("S") != OPERATIONS_STORY_PERSONA:
         return
     from src.agentauth.github_operation_service import authorize_operations_grant
@@ -84,6 +98,19 @@ def _snapshot(env, key):
     return selected
 
 
+def _provider_context(execution):
+    if "gitlab_binding" not in execution:
+        return "github", None
+    context = json.loads(execution["gitlab_binding"]["S"])
+    return "gitlab", context
+
+
+def _session_key(store, record):
+    execution = store._read(f"TENANT#{record.tenant_id}", f"EXEC#{record.invocation_id}") or {}
+    provider, _ = _provider_context(execution)
+    return f"CODEX_{provider.upper()}#{record.invocation_id}"
+
+
 def frozen_context(store, record, grant, env, *, now=None):
     """Freeze once in the protected authority table, including on pod replacement."""
     env = os.environ if env is None else env
@@ -91,21 +118,37 @@ def frozen_context(store, record, grant, env, *, now=None):
     pk = f"TENANT#{record.tenant_id}"
     execution = store._read(pk, f"EXEC#{record.invocation_id}") or {}
     persona = execution.get("persona", {}).get("S")
-    operations_story = persona == OPERATIONS_STORY_PERSONA and env.get("ADP_ENGINE_OPERATIONS_EXECUTOR", "").lower() in {"1", "true"}
+    provider, provider_context = _provider_context(execution)
+    if provider == "gitlab":
+        from src.agentauth.gitlab_execution import GITLAB_PERSONAS
+        from src.agentauth.grants import AUTHORITY_GATE_DECISION, AUTHORITY_GITLAB_EVENT
+
+        # Both routes validate_execution before freezing: flow sessions must
+        # prove the live graph assignment as well as current Product membership.
+        if grant.authority.kind not in {AUTHORITY_GITLAB_EVENT, AUTHORITY_GATE_DECISION} or persona not in GITLAB_PERSONAS:
+            raise ValueError("GitLab persona authority unavailable")
+    gitlab_operations = provider == "gitlab" and persona == OPERATIONS_STORY_PERSONA
+    operations_story = (
+        gitlab_operations or persona == OPERATIONS_STORY_PERSONA and env.get("ADP_ENGINE_OPERATIONS_EXECUTOR", "").lower() in {"1", "true"}
+    )
     if (persona not in REPORT_PERSONAS or persona == OPERATIONS_STORY_PERSONA and not operations_story) or record.repo not in grant.repo_scope:
         raise ValueError("unsupported GitHub persona")
-    enabled = {p.strip() for p in env.get("ADP_CODEX_GITHUB_PERSONAS", "").split(",") if p.strip()}
+    enabled = (
+        set(provider_context["personas"])
+        if provider_context
+        else {p.strip() for p in env.get("ADP_CODEX_GITHUB_PERSONAS", "").split(",") if p.strip()}
+    )
     if persona not in enabled and not operations_story:
         raise ValueError("GitHub persona disabled")
     if not grant.is_live(now):
         raise ValueError("expired grant")
     key = "gpt-operations-story" if operations_story else "gpt-" + persona.removeprefix("agent-codex-")
-    sk = f"CODEX_GITHUB#{record.invocation_id}"
+    sk = _session_key(store, record)
     existing = store._read(pk, sk)
     if not existing:
         snapshot, definition = _snapshot(env, key)
         completion = "report"
-        if definition.completionPolicy != completion or "github" not in definition.surfaces:
+        if definition.completionPolicy != completion or provider not in definition.surfaces:
             raise ValueError("unsupported completion policy or surface")
         capabilities = ["artifacts.publish"]
         if "repository.read" in definition.requiredCapabilities + definition.optionalCapabilities:
@@ -137,6 +180,16 @@ def frozen_context(store, record, grant, env, *, now=None):
             "maxOutputTokens": 4096,
             "harnessRevision": REVISION,
         }
+        if provider_context:
+            context.update(provider=provider, providerInstance=provider_context["instance"])
+        if gitlab_operations:
+            scope = provider_context.get("operations")
+            if not scope or scope["issue"] != context["issue"] or datetime.fromisoformat(scope["expires_at"].replace("Z", "+00:00")) <= now:
+                raise ValueError("Registered GitLab operations scope expired or absent")
+            context["operations"] = scope
+            context["deadlineMs"] = min(
+                context["deadlineMs"], int(datetime.fromisoformat(scope["expires_at"].replace("Z", "+00:00")).timestamp() * 1000)
+            )
         if not context["repositoryId"].isdigit() or int(context["repositoryId"]) < 1:
             raise ValueError("missing protected repository identity")
         if context["issue"] < 1:
@@ -162,6 +215,9 @@ def frozen_context(store, record, grant, env, *, now=None):
         context["persona"] != persona
         or definition.key != key
         or context["repository"] != record.repo
+        or context.get("provider", "github") != provider
+        or provider_context is not None
+        and context.get("providerInstance") != provider_context["instance"]
         or context["deadlineMs"] <= now.timestamp() * 1000
     ):
         raise ValueError("stale or incompatible GitHub session")
@@ -171,7 +227,7 @@ def frozen_context(store, record, grant, env, *, now=None):
 def operation(store, record, body):
     """Journal before effects. Unknown outcomes retain the fence across pods."""
     pk = f"TENANT#{record.tenant_id}"
-    session_key = {"pk": {"S": pk}, "sk": {"S": f"CODEX_GITHUB#{record.invocation_id}"}}
+    session_key = {"pk": {"S": pk}, "sk": {"S": _session_key(store, record)}}
     key = {"pk": {"S": pk}, "sk": {"S": f"CODEX_OPERATION#{record.invocation_id}#{body.operation_id}"}}
     session = store._read(pk, session_key["sk"]["S"])
     frozen = json.loads(session["context"]["S"])
@@ -183,7 +239,8 @@ def operation(store, record, body):
         ) or (frozen["persona"] == "agent-codex-pm" and "agents.delegate" in frozen["capabilities"] and body.effect_key.startswith("dispatch:"))
         if not allowed:
             raise ValueError("planning effect unavailable")
-        key["sk"] = {"S": f"CODEX_PLANNING#{frozen['repositoryId']}#{frozen['issue']}#{body.effect_key}"}
+        provider_scope = "gitlab#" + sha256(frozen["providerInstance"].encode()).hexdigest() + "#" if frozen.get("provider") == "gitlab" else ""
+        key["sk"] = {"S": f"CODEX_PLANNING#{provider_scope}{frozen['repositoryId']}#{frozen['issue']}#{body.effect_key}"}
     elif body.effect_key is not None:
         raise ValueError("unexpected planning effect key")
     existing = store._read(pk, key["sk"]["S"])

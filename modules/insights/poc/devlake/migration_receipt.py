@@ -13,13 +13,31 @@ HOST = re.compile(r"[a-zA-Z0-9.-]+\.rds\.amazonaws\.com\Z")
 RESOURCE_ID = re.compile(r"(?:db|cluster)-[A-Za-z0-9]+\Z")
 IDENTIFIER = re.compile(r"[a-z][a-z0-9_-]{0,62}\Z")
 ROLE = re.compile(r"[A-Za-z0-9+=,.@_-]{1,64}\Z")
-TABLE = re.compile(r"(?:_raw_(?:github|jira)_[a-z0-9_]+|_tool_(?:github|jira)_[a-z0-9_]+|[a-z][a-z0-9_]*)\Z")
-STAGING_TABLES = {"collection_generations", "collection_batch_manifests", "collection_batch_items", "collection_checkpoints"}
+TABLE = re.compile(r"(?:_raw_(?:github|jira|slack|sonarqube|jenkins|argocd|gitlab|pagerduty|linear)_[a-z0-9_]+|_tool_(?:github|jira|slack|sonarqube|jenkins|argocd|gitlab|pagerduty|linear)_[a-z0-9_]+|_devlake_subtask_states|[a-z][a-z0-9_]*)\Z")
+STAGING_TABLES = {"collection_generations", "native_connections", "collection_batch_manifests", "collection_batch_items", "collection_checkpoints"}
 RAW_TABLES = {"_raw_github_scopes", "_raw_jira_scopes", "_raw_github_api_issues",
-              "_raw_github_api_pull_requests", "_raw_jira_api_boards", "_raw_jira_api_issues"}
+              "_raw_github_api_pull_requests", "_raw_jira_api_boards", "_raw_jira_api_issues",
+              "_raw_slack_channel", "_raw_slack_channel_message",
+              "_raw_sonarqube_api_projects", "_raw_sonarqube_api_issues", "_raw_jenkins_api_jobs", "_raw_jenkins_api_builds", "_raw_argocd_api_applications",
+              "_raw_argocd_api_sync_operations", "_raw_gitlab_api_pipeline_details",
+              "_raw_pagerduty_services", "_raw_pagerduty_incidents",
+              "_raw_linear_teams", "_raw_linear_issues"}
 TOOL_TABLES = {"_tool_github_repos", "_tool_jira_boards", "_tool_github_issues",
-               "_tool_github_pull_requests", "_tool_jira_issues"}
-DOMAIN_TABLES = {"repos", "boards", "issues", "pull_requests"}
+               "_tool_github_pull_requests", "_tool_jira_issues",
+               "_tool_slack_channels", "_tool_slack_channel_messages",
+               "_tool_sonarqube_projects", "_tool_sonarqube_issues",
+               "_tool_sonarqube_issue_code_blocks", "_tool_sonarqube_issue_impacts",
+               "_tool_jenkins_builds", "_tool_jenkins_build_commits",
+               "_tool_argocd_applications", "_tool_argocd_sync_operations",
+               "_tool_argocd_revision_images", "_tool_gitlab_pipelines",
+               "_devlake_subtask_states",
+               "_tool_pagerduty_services", "_tool_pagerduty_incidents",
+               "_tool_pagerduty_assignments", "_tool_pagerduty_users",
+               "_tool_linear_teams", "_tool_linear_issues",
+               "_tool_linear_issue_labels", "_tool_linear_accounts"}
+DOMAIN_TABLES = {"repos", "boards", "issues", "pull_requests", "cq_projects", "cq_issues", "cicd_pipelines", "cicd_tasks", "cicd_scopes",
+                 "cicd_deployments", "cicd_deployment_commits",
+                 "board_issues", "issue_assignees"}
 
 
 def checked_manifest():
@@ -38,13 +56,13 @@ def checked_manifest():
     if (manifest.get("schema_version") != 2 or staging.get("status") != "ready" or
             not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest) or
             not all(isinstance(name, str) and TABLE.fullmatch(name) for name in tables) or
-            not all(name.startswith(("_raw_github_", "_raw_jira_")) for name in groups[0]) or
+            not all(name.startswith(("_raw_github_", "_raw_jira_", "_raw_slack_", "_raw_sonarqube_", "_raw_jenkins_", "_raw_argocd_", "_raw_gitlab_", "_raw_pagerduty_", "_raw_linear_")) for name in groups[0]) or
             not all(isinstance(name, str) and TABLE.fullmatch(name) for name in staging["tables"] + guards) or
             set(groups[0]) != RAW_TABLES or set(groups[1]) != TOOL_TABLES or set(groups[2]) != DOMAIN_TABLES or
             set(staging["tables"]) != STAGING_TABLES or
             len(tables) != len(set(tables)) or
             not set(tables).issubset(guards) or
-            not set(staging["tables"]).issubset(guards)):
+            not (set(staging["tables"]) - {"native_connections"}).issubset(guards)):
         raise ValueError("migration_required: pinned schema lacks complete tables and generation guards")
     return manifest
 

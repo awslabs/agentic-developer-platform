@@ -38,6 +38,9 @@ spec:
           envFrom:
             - configMapRef:
                 name: bedrockgateway-config
+            - configMapRef:
+                name: adp-gitlab-runtime
+                optional: true
           env:
             - name: FEATURE_GITLAB_ENABLED
               value: "true"

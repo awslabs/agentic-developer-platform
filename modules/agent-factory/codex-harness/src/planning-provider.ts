@@ -9,6 +9,17 @@ export interface PlanningTransport {
   effect(key: string, request: unknown, execute: () => Promise<unknown>): Promise<unknown>;
   dispatch(issue: number, persona: string, reason: string): Promise<unknown>;
 }
+/** Free GitLab keeps dependencies as a native related link plus a child marker. */
+export function gitlabBlockers(body: string, links: Record<string, unknown>[]): number[] {
+  const markers = [...body.matchAll(/<!--\s*adp-blocked-by:([^]*?)-->/g)].map(match => {
+    const marker = match[1]!.trim();
+    if (!/^[1-9][0-9]{0,14}$/.test(marker)) throw new Error('Invalid GitLab dependency marker');
+    const id = Number(marker);
+    if (!links.some(link => link.iid === id)) throw new Error('GitLab dependency link unavailable');
+    return id;
+  });
+  return [...new Set([...markers, ...links.filter(link => link.link_type === 'is_blocked_by').map(link => number.parse(link.iid))])];
+}
 const number = z.number().int().positive();
 const githubIssue = z.object({ id: number, number, state: z.enum(['open', 'closed']), state_reason: z.string().nullable().optional(),
   title: z.string(), body: z.string().nullable(), pull_request: z.unknown().optional() });
@@ -44,10 +55,12 @@ export class PlanningProvider {
     const children = (await this.children()).filter(child => onlyIssue === undefined || child.issue === onlyIssue);
     const result: BacklogStory[] = [];
     const external = new Set<number>();
-    for (const child of children) {
+    for (const listed of children) {
+      const child = this.issue(await this.host.read(`${this.root}/${listed.issue}`));
+      if (child.issue !== listed.issue) throw new Error('Story identity changed');
       const raw = await this.host.read(`${this.root}/${child.issue}/${this.provider === 'github' ? 'dependencies/blocked_by' : 'links'}?per_page=100`);
       const links = z.array(z.record(z.string(), z.unknown())).max(99).parse(raw);
-      const blockers = links.filter(link => this.provider === 'github' || link.link_type === 'is_blocked_by').map(link => this.issue(link).issue);
+      const blockers = this.provider === 'gitlab' ? gitlabBlockers(child.body, links) : links.map(link => this.issue(link).issue);
       for (const blocker of blockers) if (!children.some(c => c.issue === blocker)) external.add(blocker);
       let assigned = false;
       if (this.provider === 'github') {
@@ -71,21 +84,36 @@ export class PlanningProvider {
   }
   async publishStories(artifact: Extract<PlanningArtifact, { stories: unknown }>) {
     const receipts = new Map<string, ReturnType<PlanningProvider['issue']>>();
-    for (const story of artifact.stories) {
-      const body = `ADP parent: ${this.parent}\n\n${story.description}\n\nAcceptance criteria:\n${story.acceptance_criteria.map(c => `- ${c}`).join('\n')}\n\nSources: ${story.source_refs.join(', ')}\n\n${storyMarker(this.parent, story.key)}`;
+    // Create blockers first so the dependency marker exists even if linking is interrupted.
+    // An incomplete native link then blocks scheduling, rather than losing a dependency.
+    const ordered: typeof artifact.stories = [], visiting = new Set<string>(), visited = new Set<string>();
+    const visit = (key: string) => {
+      if (visiting.has(key)) throw new Error('Cyclic story dependencies');
+      if (visited.has(key)) return;
+      const story = artifact.stories.find(item => item.key === key);
+      if (!story) throw new Error('Unknown story dependency');
+      visiting.add(key); story.blocked_by.forEach(visit); visiting.delete(key); visited.add(key); ordered.push(story);
+    };
+    artifact.stories.forEach(story => visit(story.key));
+    for (const story of ordered) {
+      const dependencies = this.provider === 'gitlab' ? story.blocked_by.map(key => {
+        const id = receipts.get(key)!.issue;
+        return `Blocked by #${id}\n<!-- adp-blocked-by:${id} -->`;
+      }).join('\n') : '';
+      const body = `ADP parent: ${this.parent}\n\n${story.description}\n\nAcceptance criteria:\n${story.acceptance_criteria.map(c => `- ${c}`).join('\n')}\n\nSources: ${story.source_refs.join(', ')}\n\n${storyMarker(this.parent, story.key)}${dependencies ? `\n\n${dependencies}` : ''}`;
       const request = { title: story.title, body: body.replace(/@/g, '@\u200b') };
       const raw = await this.host.effect(`story-create:${story.key}`, request, () => this.host.write(this.root,
         this.provider === 'github' ? request : { title: request.title, description: request.body }));
       const issue = this.issue(raw); receipts.set(story.key, issue);
       await this.host.effect(`story-link:${story.key}`, { child: issue.id }, () => this.host.write(
         `${this.root}/${this.parent}/${this.provider === 'github' ? 'sub_issues' : 'links'}`,
-        this.provider === 'github' ? { sub_issue_id: issue.id } : { target_issue_iid: issue.issue, link_type: 'relates_to' }));
+        this.provider === 'github' ? { sub_issue_id: issue.id } : { target_project_id: this.repository, target_issue_iid: issue.issue, link_type: 'relates_to' }));
     }
     for (const story of artifact.stories) for (const blocker of story.blocked_by) {
       const child = receipts.get(story.key)!, dependency = receipts.get(blocker)!;
       await this.host.effect(`story-blocker:${story.key}:${blocker}`, { child: child.id, blocker: dependency.id }, () => this.host.write(
         `${this.root}/${child.issue}/${this.provider === 'github' ? 'dependencies/blocked_by' : 'links'}`,
-        this.provider === 'github' ? { issue_id: dependency.id } : { target_issue_iid: dependency.issue, link_type: 'is_blocked_by' }));
+        this.provider === 'github' ? { issue_id: dependency.id } : { target_project_id: this.repository, target_issue_iid: dependency.issue, link_type: 'relates_to' }));
     }
     return [...receipts].map(([key, value]) => ({ key, issue: value.issue }));
   }

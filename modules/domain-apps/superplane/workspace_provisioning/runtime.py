@@ -71,6 +71,7 @@ async def validate_phase(operation, context, *, require_fresh=True):
     resolve a grant, deliver credentials, or confer permission to execute a phase.
     """
     from harness_jobs.execution_descriptors import parse_execution_steps
+    from harness_jobs.recovery_grant import RecoveryGrant
 
     config, request, authorization = validated_request(operation, context)
     parameters = operation.request.parameters
@@ -78,6 +79,9 @@ async def validate_phase(operation, context, *, require_fresh=True):
     row = None
     if parameters.get("lifecycle_phase") == "prepare-partial-apply":
         from .partial_apply_request import registration_values
+
+        if isinstance(operation.grant, RecoveryGrant):
+            from .partial_apply_recovery_registration import registration_values
 
         async with context.connect() as connection, context.domain_connect() as domain:
             await registration_values(
@@ -126,7 +130,15 @@ async def validate_phase(operation, context, *, require_fresh=True):
                 raise
         from .planning_budget import verify_budget_artifact
 
-        await verify_budget_artifact(row, context.connect, context.domain_connect)
+        await verify_budget_artifact(
+            row,
+            context.connect,
+            context.domain_connect,
+            # Paid after-step inventory also reads historical proposals. Only
+            # a native recovery grant may use historical budget confirmation.
+            require_fresh=require_fresh
+            or not isinstance(operation.grant, RecoveryGrant),
+        )
         expected = continuation_parameters(row)
         if dict(parameters) != expected:
             raise LifecycleRefused(

@@ -149,11 +149,12 @@ def l5_http_request(tool: str, arguments: dict) -> tuple:
     for name in path_arguments:
         field = "run_id" if name == "assessment_ref" else name
         path = path.replace("{" + field + "}", quote(arguments[name], safe=""))
-    query = {
-        parameter["name"]: arguments[parameter["name"]]
-        for parameter in action.get("parameters", [])
-        if parameter["in"] == "query" and parameter["name"] in arguments
-    }
+    query = {}
+    for parameter in action.get("parameters", []):
+        name = parameter["name"]
+        argument = "assessment_ref" if name == "run_id" else name
+        if parameter["in"] == "query" and argument in arguments:
+            query[name] = arguments[argument]
     headers = {}
     if "idempotency_key" in arguments:
         headers["Idempotency-Key"] = arguments["idempotency_key"]

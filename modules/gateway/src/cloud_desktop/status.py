@@ -1,10 +1,28 @@
 """Owner-scoped infrastructure summaries without provider identifiers or credentials."""
 
+from dataclasses import dataclass
+from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from src.shared.models.dev_box import DevBoxOperation, DevBoxPolicy, DevBoxResource, DevBoxUsage
+
+PRECISION = Decimal("0.000001")
+
+
+def _money(value) -> Decimal:
+    """Usage rows are stored quantized to six places; keep the aggregate on the same scale on every backend."""
+    return (Decimal(0) if value is None else Decimal(str(value))).quantize(PRECISION)
+
+
+@dataclass(frozen=True)
+class UsageGroup:
+    reconciled: bool
+    resource_kind: str | None
+    cost_usd: Decimal
+    through: datetime | None
+    count: int
 
 
 async def infrastructure_status(db, box):
@@ -21,22 +39,33 @@ async def infrastructure_status(db, box):
             )
         ).all()
     )
-    usage = list(
-        (
-            await db.scalars(
-                select(DevBoxUsage).where(
-                    DevBoxUsage.box_id == box.id,
-                    DevBoxUsage.user_id == identity[0],
-                    DevBoxUsage.org_id == identity[1],
-                    DevBoxUsage.deployment_id == identity[2],
-                )
+    # Usage is aggregated in SQL. The controller accrues one row per resource per observation pass
+    # (about every 7 s on dev), so a two-week-old box owned 939 232 rows on 2026-11-03 and loading
+    # them here made every GET /cloud-desktops read take ~52 s (#9548). Sums and maxima grouped by
+    # reconciliation state and resource kind are everything the summary below ever used.
+    usage_rows = (
+        await db.execute(
+            select(
+                DevBoxUsage.reconciled,
+                DevBoxResource.resource_kind,
+                func.sum(DevBoxUsage.cost_usd),
+                func.max(DevBoxUsage.interval_end),
+                func.count(),
             )
-        ).all()
-    )
-    by_id = {resource.id: resource for resource in resources}
-    estimates = sum((item.cost_usd for item in usage if not item.reconciled), Decimal(0))
-    billed = [item for item in usage if item.reconciled]
-    reconciled = sum((item.cost_usd for item in billed), Decimal(0))
+            .outerjoin(DevBoxResource, DevBoxResource.id == DevBoxUsage.resource_id)
+            .where(
+                DevBoxUsage.box_id == box.id,
+                DevBoxUsage.user_id == identity[0],
+                DevBoxUsage.org_id == identity[1],
+                DevBoxUsage.deployment_id == identity[2],
+            )
+            .group_by(DevBoxUsage.reconciled, DevBoxResource.resource_kind)
+        )
+    ).all()
+    usage = [UsageGroup(bool(reconciled), kind, _money(cost), through, int(count)) for reconciled, kind, cost, through, count in usage_rows]
+    estimates = _money(sum(group.cost_usd for group in usage if not group.reconciled))
+    billed = [group for group in usage if group.reconciled]
+    reconciled = _money(sum(group.cost_usd for group in billed))
     unknown = not resources or any(
         resource.coverage_gap_at is not None or (resource.deletion_state != "verified_deleted" and resource.last_observed_state in (None, "unknown"))
         for resource in resources
@@ -80,11 +109,11 @@ async def infrastructure_status(db, box):
         pending += 1
     breakdown = {}
     for kind in ("instance", "workspace_disk", "snapshot"):
-        records = [item for item in usage if by_id.get(item.resource_id) is not None and by_id[item.resource_id].resource_kind == kind]
+        records = [group for group in usage if group.resource_kind == kind]
         breakdown[kind] = {
-            "known_cost_usd": str(sum((item.cost_usd for item in records), Decimal(0))),
-            "estimated_cost_usd": str(sum((item.cost_usd for item in records if not item.reconciled), Decimal(0))),
-            "covered_until": max((item.interval_end for item in records), default=None),
+            "known_cost_usd": str(_money(sum(group.cost_usd for group in records))),
+            "estimated_cost_usd": str(_money(sum(group.cost_usd for group in records if not group.reconciled))),
+            "covered_until": max((group.through for group in records if group.through is not None), default=None),
         }
         if kind == "snapshot":
             active = [resource for resource in retained if resource.resource_kind == "snapshot"]
@@ -101,8 +130,8 @@ async def infrastructure_status(db, box):
         "total_cost_usd": None if unknown or not usage else str(estimates + reconciled),
         "coverage": "partial_unknown" if unknown else ("reconciled" if billed and not estimates else "estimated"),
         "observed_at": max((resource.last_observed_at for resource in resources if resource.last_observed_at), default=None),
-        "estimated_through": max((item.interval_end for item in usage if not item.reconciled), default=None),
-        "reconciled_through": max((item.interval_end for item in billed), default=None),
+        "estimated_through": max((group.through for group in usage if not group.reconciled and group.through is not None), default=None),
+        "reconciled_through": max((group.through for group in billed if group.through is not None), default=None),
         "retained_resources": [
             {"kind": resource.resource_kind, "size_gb": resource.size_gb, "deletion_state": resource.deletion_state} for resource in retained
         ],

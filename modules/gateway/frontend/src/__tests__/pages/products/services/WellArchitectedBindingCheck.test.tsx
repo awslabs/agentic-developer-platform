@@ -56,6 +56,17 @@ describe('Well-Architected existing binding check', () => {
     expect(screen.getByRole('button', { name: 'Check binding' })).toBeDisabled();
   });
 
+  it.each(['update', 'resume'] as const)('supports %s with a fresh binding version and retains the exact action', async action => {
+    vi.mocked(checkWellArchitectedBinding).mockResolvedValue({ value: { ...operation, action }, etag: '"1"' });
+    render(<WellArchitectedBindingCheck {...props} />);
+    await userEvent.selectOptions(screen.getByLabelText('Binding action'), action);
+    await read();
+    await userEvent.click(screen.getByRole('button', { name: action === 'update' ? 'Update binding' : 'Resume binding' }));
+    await screen.findByText(new RegExp(`Action: ${action}; operation check-one: accepted`));
+    expect(checkWellArchitectedBinding).toHaveBeenCalledWith('product-one', 'project-one',
+      { action, configuration_revision: 3, binding_id: 'binding-one' }, '"7"', expect.any(String));
+  });
+
   it('keeps the original uncertain request across remount and explicitly replays the same key/body/ETag', async () => {
     vi.mocked(checkWellArchitectedBinding).mockRejectedValueOnce(new Error('Network response lost'));
     const mounted = render(<WellArchitectedBindingCheck {...props} />);

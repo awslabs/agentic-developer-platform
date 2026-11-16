@@ -14,8 +14,10 @@ import boto3
 from botocore.config import Config
 from botocore.exceptions import ClientError
 
+from src.crew.conversation_index import OWNER_SHELL_PREFIXES
+
 HEX_SHA256 = re.compile(r"^[a-f0-9]{64}$")
-COMPATIBLE_CREW_VERSION = "0.8.0"
+COMPATIBLE_CREW_VERSION = "0.11.2"
 MAX_ARCHIVE_BYTES = 512 * 1024 * 1024
 MAX_MANIFEST_BYTES = 1024 * 1024
 ALLOWED_FILES = frozenset({"memory.db", "memory_index.db", "lessons.jsonl", "notifications.jsonl", "telemetry_salt"})
@@ -104,6 +106,23 @@ def valid_path(name):
         or any(part in EXCLUDED_NAMES or part.endswith(EXCLUDED_SUFFIXES) for part in parts)
     ):
         raise InvalidCheckpointObjectsError("unsafe archive inventory")
+
+
+def archive_shape(files):
+    """The shape counts a restore decision needs, from the manifest's ``files`` inventory.
+
+    ``user_state_files`` counts entries OUTSIDE the owner-shell prefixes, i.e. the Crew home
+    state that follows an owner to a new box. The owner-shell trees hold the owner's own Claude
+    Code / Codex material, and ``.codex/owner-shell/config.toml`` is re-rendered by the image on
+    every boot (prepare_shell.sh), so a capture whose only entries are owner-shell paths proves
+    nothing of the home was archived even though it is a well-formed, non-empty archive. Such a
+    checkpoint is recorded and stays readable (its conversations are indexed) but is never a
+    restore source: restoring it onto an empty home would present an empty home as the owner's.
+    """
+    return {
+        "file_count": len(files),
+        "user_state_files": sum(1 for name in files if not name.startswith(OWNER_SHELL_PREFIXES)),
+    }
 
 
 class VersionedCheckpointObjects:
@@ -217,7 +236,7 @@ class VersionedCheckpointObjects:
         with closing(self._read_exact(objects["archive"], limit=MAX_ARCHIVE_BYTES)) as archive:
             with closing(self._read_exact(objects["manifest"], limit=MAX_MANIFEST_BYTES)) as manifest_file:
                 manifest_bytes = manifest_file.read()
-            self._verify_archive(archive, manifest_bytes, objects["archive"]["sha256"])
+            return self._verify_archive(archive, manifest_bytes, objects["archive"]["sha256"])
 
     def conversation_turns(self, checkpoint, path, source, conversation_id, offset, limit):
         from src.crew.conversation_index import codex_turns_extract, read_turns
@@ -279,5 +298,6 @@ class VersionedCheckpointObjects:
                         raise InvalidCheckpointObjectsError("archive member checksum mismatch")
             if seen != set(expected):
                 raise InvalidCheckpointObjectsError("incomplete archive")
+            return archive_shape(expected)
         except (KeyError, TypeError, ValueError, tarfile.TarError, UnicodeDecodeError) as error:
             raise InvalidCheckpointObjectsError("invalid checkpoint archive") from error

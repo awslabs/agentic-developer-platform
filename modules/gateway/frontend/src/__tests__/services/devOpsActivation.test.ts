@@ -64,6 +64,19 @@ describe('resource verification and activation contracts', () => {
     expect(result.devops.accounts).toEqual([{ account_id: '123456789012', environments: [{ environment_ref: configuration.settings.source_refs[0], resource_refs: resources.resource_refs }] }]);
     expect(configuration.settings.enabled).toBe(false);
   });
+  it('records a reason for a new classification and replaces an edited override without duplication', () => {
+    const now = Date.parse('2030-01-01T00:01:00Z');
+    const initial = buildActivation(configuration, binding, resources, policy, limits, now);
+    expect(initial.overrides).toContainEqual({ field: 'classification', value: 'internal', reason: expect.any(String) });
+    const other = { field: 'region', value: 'us-east-1', reason: 'Selected environment' };
+    const existing = { ...configuration, settings: { ...configuration.settings, classification: 'confidential', overrides: [other,
+      { field: 'classification', value: 'confidential', reason: 'Previous selection' }] } };
+    const edited = buildActivation(existing, binding, resources, policy, limits, now);
+    expect(edited.overrides).toEqual([other, { field: 'classification', value: 'internal', reason: expect.any(String) }]);
+    const unchanged = buildActivation(existing, binding, resources, policy, { ...limits, classification: 'confidential' }, now);
+    expect(unchanged.overrides).toEqual(existing.settings.overrides);
+    expect(existing.settings.overrides[1].value).toBe('confidential');
+  });
   it('verifies and activates the exact saved adopted space while preserving its ownership selection', () => {
     const adopted = { ...configuration, settings: { ...configuration.settings, devops: { ...configuration.settings.devops,
       space_mode: 'adopt' as const, existing_space_id: 'native-space' } } };
@@ -90,7 +103,7 @@ describe('resource verification and activation contracts', () => {
     expect(() => buildActivation(configuration, binding, resources, policy, limits, Date.parse(policy.document.resource_observation.expires_at))).toThrow(/fresh verified resources/);
     expect(() => buildActivation(configuration, { ...binding, generation: 3 }, resources, policy, limits, now)).toThrow();
     expect(() => buildActivation(configuration, binding, { ...resources, resource_refs: [{ ...resources.resource_refs[0], project_id: 'other' }] }, policy, limits, now)).toThrow();
-    for (const changes of [{ maxCost: 'Infinity' }, { maxCost: '0' }, { deadline: 3601 }, { polls: 61 }, { budgetPolicy: {} }]) {
+    for (const changes of [{ maxCost: 'Infinity' }, { maxCost: '0' }, { deadline: 3601 }, { polls: 61 }]) {
       expect(() => buildActivation(configuration, binding, resources, policy, { ...limits, ...changes }, now)).toThrow(/Set a classification/);
     }
   });

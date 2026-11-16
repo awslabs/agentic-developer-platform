@@ -36,6 +36,7 @@ from src.orchestration.models import (
     NodeKind,
     NodeState,
     OrchestrationAcceptedPlan,
+    OrchestrationCompletionCursor,
     OrchestrationDecision,
     OrchestrationFlow,
     OrchestrationNode,
@@ -73,6 +74,7 @@ async def session_factory(monkeypatch):
 
     async with eng.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        await conn.execute(OrchestrationCompletionCursor.__table__.insert().values(id=1))
 
     factory = async_sessionmaker(eng, class_=AsyncSession, expire_on_commit=False)
     monkeypatch.setattr("src.orchestration.tick_handler.get_session_factory", lambda: factory)
@@ -840,3 +842,74 @@ async def test_the_tick_never_projects_an_unapproved_flow(session_factory, provi
     # A refusal is not a failure: an unapproved flow is an ordinary state, and
     # reddening it would page someone for every draft in the system.
     assert projection.success is True
+
+
+@pytest.mark.parametrize("failure_phase", ["import", "run"])
+async def test_completion_service_runs_only_after_commit_and_cannot_undo_engine_state(session_factory, provider, monkeypatch, failure_phase):
+    import builtins
+
+    from src.orchestration import devlake_completion_pass
+
+    ids = await _seed(session_factory, states=[NodeState.RUNNING.value])
+    committed = []
+    original_commit = AsyncSession.commit
+
+    async def record_commit(session):
+        await original_commit(session)
+        committed.append(True)
+
+    async def failed_completion(factory):
+        assert factory is session_factory
+        assert committed
+        raise RuntimeError("post-verdict transport unavailable")
+
+    monkeypatch.setattr(AsyncSession, "commit", record_commit)
+    if failure_phase == "import":
+        original_import = builtins.__import__
+
+        def failed_import(name, *args, **kwargs):
+            if name == "devlake_completion_pass":
+                assert committed
+                raise ImportError("post-verdict module unavailable")
+            return original_import(name, *args, **kwargs)
+
+        monkeypatch.setattr(builtins, "__import__", failed_import)
+    else:
+        monkeypatch.setattr(devlake_completion_pass, "run_completion_pass", failed_completion)
+    report = await tick_handler_module._run()
+    assert report.completion_report == {"completed": 0, "errors": 1}
+    assert set(ids) == set((await _states(session_factory)).keys())
+
+
+async def test_gitlab_outbox_preserves_identical_numbers_on_different_instances(session_factory):
+    from src.orchestration.models import OrchestrationTrackerPublication
+    from src.orchestration.tracker_outbox import stage_tracker_publications
+    from src.orchestration.tracker_projection import PendingTrackerProjection, TrackerProjectionReport
+
+    await _seed(session_factory, states=[NodeState.PASSED.value])
+    async with session_factory() as session:
+        flow = (await session.scalars(select(OrchestrationFlow))).one()
+        report = TrackerProjectionReport(
+            pending=[
+                PendingTrackerProjection(
+                    org_id=ORG,
+                    flow_id=flow.id,
+                    repo="tenant/product/repo",
+                    repository_id=5,
+                    epic_ref="epic",
+                    installation_id=None,
+                    issue_number=9,
+                    body_region="progress",
+                    version=1,
+                    watermark=1,
+                    provider="gitlab",
+                    provider_instance=instance,
+                )
+                for instance in ("https://first.example.test", "https://second.example.test")
+            ]
+        )
+        await stage_tracker_publications(session, report)
+        rows = (await session.scalars(select(OrchestrationTrackerPublication))).all()
+        assert len(rows) == 2 and len({row.id for row in rows}) == 2
+        assert {row.provider_instance for row in rows} == {"https://first.example.test", "https://second.example.test"}
+        assert all(row.provider == "gitlab" and row.installation_id is None for row in rows)

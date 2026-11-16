@@ -847,7 +847,7 @@ async def test_resume_redacts_revoked_and_invalid_proposals_without_erasing_safe
     await db_session.commit()
     authorized = True
 
-    async def current_access(db, actor, candidate):
+    async def current_access(db, actor, candidate, *, lock=False):
         return object() if authorized else None
 
     monkeypatch.setattr("src.products.source_routes.connection_access", current_access)

@@ -103,7 +103,7 @@ class InvestigationAdapter:
         created = await asyncio.to_thread(
             client.create_backlog_task, agentSpaceId=space_id, taskType="INVESTIGATION",
             title=run.input["devops_input"]["question"][:400], description=description,
-            clientToken=attempt.idempotency_token,
+            priority="MEDIUM", clientToken=attempt.idempotency_token,
         )
         task = created.get("task") or {}
         if task.get("taskId"):

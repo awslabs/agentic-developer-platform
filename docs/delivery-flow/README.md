@@ -21,6 +21,30 @@ Both end at the same place: an **inert draft** whose acceptance gate you answer.
 runs before that answer. The rest of this page follows the first route; the second
 reaches step 4 with the plan the agent derived.
 
+### Plan directory for skill-authored flows
+
+When a planning skill builds the delivery plan, keep its reviewable artifacts
+under `docs/delivery-flow/plans/<slug>/` in the delivery home repository.
+Use `<home-repo-short>-<epic-number>` for the slug; append `-r2` for a second
+registration rather than overwriting the first plan. A hand-authored plan may
+still use any local JSON file with `adp flow create`.
+
+| File | Written during | Purpose |
+|---|---|---|
+| `intent.md` | Intent confirmation | Records the agreed intent before issue creation. |
+| `story-mapping.json` | Story creation | Records each story alias, repository, issue number, node id, URL, creation time and native-link status for resumable publication. |
+| `README.md` | Plan composition | Explains waves, repositories, gates, submission and the proposed approval command. |
+| `proposal.authored.json` | Plan composition | Holds the machine-readable Product-bound plan, repository-bound stories and proposed execution policy. |
+| `policy-intent.json` | Plan composition | Records the proposed policy, evaluation issues and unresolved bindings (which must be empty); `status` is `proposed_not_authorized`. |
+| `submission.json` | Inert registration | Records `flow_id`, `plan_version`, `plan_hash`, `acceptance_gate_id` and `status: registered_inert_not_accepted`. |
+
+The authored proposal is a request for review, not execution authority. The
+submission receipt confirms an inert draft, not approval or dispatch; the
+owner's acceptance gate remains a separate decision. Hosted AIDLC Step 7e
+also writes `aidlc/spaces/issue-<N>/construction/loop-proposal/proposal.json`
+for worker registration; that artifact is not the skill's delivery-home plan
+directory and existing committed copies are not rewritten.
+
 ## 1. Stories first
 
 The engine delivers **issues**. Before any plan:
@@ -293,11 +317,51 @@ adp flow gate approve|reject GATE_ID --expect-plan-hash HASH
   guarded by `scripts/check-assistant-deploy-boundary.sh`; deployment-boundary
   approval and live-acceptance gates remain human decisions.
 
+### Unblock options for stalled or blocked nodes (#9691)
+
+When the engine stops driving a node it records why (a block code such as
+`attempts_exhausted`, `budget_exhausted`, `credential_unavailable`, a gate waiting, a
+paused flow). Every such node now also carries `unblock_options` in the flow graph: a
+server-computed list of what a person can do, each with the engine's observation in
+plain words, the effect of taking it, who may take it (owner, platform admin, or the
+engine itself), whether its preconditions hold right now, the exact `adp` command, the
+API call and the dashboard location. Options whose preconditions are known to fail are
+still listed, marked "not now" with the reason, so a resume that the server would refuse
+is explained before it is tried.
+
+- **Dashboard:** the node panel shows an **Unblock** section with the options, copyable
+  commands, and a one-click **Re-review the current pull request head** form (preview,
+  then accept exactly the previewed snapshot) for the exhausted-review-cycle case. Node
+  resume, gate decisions and flow execution keep their existing controls, which the
+  option text points at.
+- **CLI:** `adp flow show` lists every node needing attention with its numbered options
+  and commands (detection uses the server's `display_state`, not only the `stalled`
+  flag); `adp flow node resume` refuses up front with the options when the node's state
+  does not allow a resume; `adp flow node review-recovery NODE --flow FLOW --head SHA
+  --reason TEXT` previews the review recovery and, with `--yes`, accepts it.
+- An unknown block code never produces silence: the node gets at least "wait for the
+  engine's next check" with the time, or "report this block" with the code.
+- **Why it stopped (#9694):** a story that has been through the review cycle also carries
+  `review_history`: one entry per review or repair attempt (the head it was dispatched
+  for, the reviewer's verdict and the head it reviewed, the required checks that failed or
+  the findings left open, how the worker exited) and a one-paragraph `summary`. When the
+  engine stops on exhausted attempts it writes that summary as the block detail, so the
+  observation reads "4 attempts on aws-e/adp#9689: 1 review, 3 repairs. Every attempt
+  ended with 'request-changes' because required check DevLake POC / verify failed
+  (heads 1732553d, 756e1489)." instead of the code. The dashboard shows the list under
+  **What happened** in the Unblock section; `adp flow show` prints it under each node
+  needing attention. Nothing is fetched from the provider or the run logs: the history
+  is the engine's own evidence rows.
+
 ### Budget visibility in the Delivery Flow UI
 
 Open a flow's **Overview** to see its effective flow budget, recorded model spend,
 outstanding reservations, remaining balance, per-run limit, concurrency and
-enforcement status. Approved budget amendments and tighter tenant run limits are
+enforcement status. While a plan is registered but not yet accepted, the same
+panel shows the **proposed** limits (flow budget, concurrency, attempts per node,
+wall clock, expiry) with the plan version and hash, labelled "awaiting
+acceptance": nothing is in force or enforceable until a human accepts, and the
+balance stays unknown rather than borrowing the proposed figure. Approved budget amendments and tighter tenant run limits are
 included. Each story's expandable **Run budgets** table links to its recent agent
 runs and shows their individual spend, reservations and remaining balances.
 

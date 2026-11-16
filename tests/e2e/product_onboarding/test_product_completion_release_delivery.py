@@ -151,3 +151,99 @@ def test_delivery_needs_complete_matching_observed_manifest(attempt, failure):  
             item["status"] == "deferred" and item["live_acceptance"] is False
             for item in release.DEFERRED_INTEGRATIONS.values()
         )
+
+
+@pytest.mark.parametrize("difference", ["pins", "configuration"])
+def test_contract_binding_adopts_only_the_engine_pinned_refresh(difference):
+    """Maintenance may refresh the accepted pins; nothing else may change."""
+    from src.orchestration.delivery_contract import DeliveryContract
+
+    from tests.e2e.product_onboarding.product_completion_context import (
+        accepted_contract,
+    )
+
+    recorded = DeliveryContract(
+        schema_version=2,
+        connection_id="fictional-connection",
+        resource_kind="service",
+        resource_id="fictional-test/service",
+        definition_revision="b" * 40,
+        baseline_revision="a" * 40,
+        workflow_inputs={
+            "environment": "dev",
+            "suite": "product-profile",
+            "max_parallel": "8",
+        },
+        required_checks=list(RELEASE_CHECKS),
+    )
+    engine = recorded.model_copy(
+        update={"definition_revision": "c" * 40, "baseline_revision": "d" * 40}
+        if difference == "pins"
+        else {"resource_id": "fictional-test/other-service"}
+    )
+    bound = accepted_contract(
+        recorded,
+        {
+            "ADP_CONTRACT_DIGEST": engine.digest,
+            "ADP_SOURCE_REVISION": "d" * 40,
+            "ADP_DEFINITION_REVISION": "c" * 40,
+        },
+        history=(),
+    )
+    if difference == "pins":
+        assert bound.digest == engine.digest
+        assert bound.baseline_revision == "d" * 40
+        assert bound.definition_revision == "c" * 40
+        assert bound.required_checks == recorded.required_checks
+    else:
+        assert engine.digest != recorded.digest
+        assert bound.digest == recorded.digest
+
+
+@pytest.mark.parametrize("reviewed", [True, False])
+def test_contract_binding_identifies_a_refreshed_pin_from_reviewed_history(reviewed):
+    """A refreshed pin that is not the dispatch pin must come from main history."""
+    from src.orchestration.delivery_contract import DeliveryContract
+
+    from tests.e2e.product_onboarding.product_completion_context import (
+        accepted_contract,
+        main_history,
+    )
+
+    recorded = DeliveryContract(
+        schema_version=2,
+        connection_id="fictional-connection",
+        resource_kind="service",
+        resource_id="fictional-test/service",
+        definition_revision="b" * 40,
+        baseline_revision="a" * 40,
+        workflow_inputs={
+            "environment": "dev",
+            "suite": "product-profile",
+            "max_parallel": "8",
+        },
+        required_checks=list(RELEASE_CHECKS),
+    )
+    refreshed = recorded.model_copy(
+        update={"baseline_revision": "e" * 40, "definition_revision": "e" * 40}
+    )
+    assert refreshed.digest != recorded.digest
+    bound = accepted_contract(
+        recorded,
+        {
+            "ADP_CONTRACT_DIGEST": refreshed.digest,
+            "ADP_SOURCE_REVISION": "f" * 40,
+            "ADP_DEFINITION_REVISION": "f" * 40,
+        },
+        history=("1" * 40, "e" * 40) if reviewed else ("1" * 40, "2" * 40),
+    )
+    if reviewed:
+        assert bound.digest == refreshed.digest
+        assert bound.baseline_revision == "e" * 40
+        assert bound.definition_revision == "e" * 40
+        assert bound.workflow_inputs == recorded.workflow_inputs
+    else:
+        # No reviewed revision reproduces the digest, so nothing is adopted.
+        assert bound.digest == recorded.digest
+    # The searched history is the checkout's own bounded first-parent main.
+    assert all(len(revision) == 40 for revision in main_history(5))

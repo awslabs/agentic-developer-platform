@@ -1,32 +1,82 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { ThreadEvent } from "@openai/codex-sdk";
-import { interruptedTransport, runResumableTurn } from "./turn.js";
+import { runResumableTurn } from "./turn.js";
 
 const completed = { items: [], finalResponse: "verified", usage: {
   input_tokens: 1, output_tokens: 1, cached_input_tokens: 0, cache_write_input_tokens: 0, reasoning_output_tokens: 0,
 } };
 
-test("an interrupted turn resumes the existing thread with the same schema and deadline", async () => {
-  const options = { signal: new AbortController().signal, outputSchema: { type: "object" } };
-  let calls = 0;
-  const result = await runResumableTurn({ id: "retained-thread", run: async (prompt, actual) => {
+const budgetCheckUnavailable = 'unexpected status 503 Service Unavailable: '
+  + JSON.stringify({ error: 'budget_check_unavailable', details: { reason: 'Accepted policy budget is unavailable or has unresolved usage' } })
+  + ', url: http://127.0.0.1:9090/openai/v1/responses, request id: fixture-request';
+
+test('a temporary budget check failure resumes the same reviewer once with its original deadline', async () => {
+  const options = { signal: new AbortController().signal, outputSchema: { type: 'object' } };
+  let calls = 0, waits = 0;
+  const result = await runResumableTurn({ id: 'retained-review', run: async (prompt, actual) => {
     assert.equal(actual, options);
-    if (++calls === 1) throw new Error("stream disconnected before completion: idle timeout waiting for SSE");
+    if (++calls === 1) throw new Error(budgetCheckUnavailable);
     assert.match(String(prompt), /Preserve completed work/);
     return completed;
-  } }, "review", options, async () => {});
+  } }, 'review', options, async ms => { assert.equal(ms, 2000); waits++; });
   assert.equal(result, completed);
+  assert.equal(calls, 2);
+  assert.equal(waits, 1);
+});
+
+test('a persistent budget check outage has a bounded retry and preserves the failure', async () => {
+  let calls = 0;
+  await assert.rejects(runResumableTurn({ id: 'retained-review', run: async () => {
+    calls++; throw new Error(budgetCheckUnavailable);
+  } }, 'review', {}, async () => {}), /budget_check_unavailable/);
   assert.equal(calls, 2);
 });
 
-test("a truncated SDK event resumes once, but repeated failure exits", async () => {
+test('budget exhaustion, policy refusals, malformed responses and unrelated 503s are not budget-check retries', async () => {
+  for (const message of [
+    budgetCheckUnavailable.replace('status 503', 'status 402'),
+    budgetCheckUnavailable.replace('budget_check_unavailable', 'policy_expired'),
+    budgetCheckUnavailable.replace('budget_check_unavailable', 'budget_exceeded'),
+    'unexpected status 503 Service Unavailable: invalid JSON budget_check_unavailable',
+    'unexpected status 503 Service Unavailable: {"error":"provider_unavailable"}',
+    'The document says: ' + budgetCheckUnavailable,
+  ]) {
+    let calls = 0;
+    await assert.rejects(runResumableTurn({ id: 'retained-review', run: async () => {
+      calls++; throw new Error(message);
+    } }, 'review', {}, async () => assert.fail('must not retry')));
+    assert.equal(calls, 1);
+  }
+});
+
+test('budget-check retry cannot start another thread or continue after cancellation during backoff', async () => {
+  await assert.rejects(runResumableTurn({ id: null, run: async () => { throw new Error(budgetCheckUnavailable); } },
+    'review', {}, async () => assert.fail('must not create a new thread')));
+  const controller = new AbortController();
+  let calls = 0;
+  await assert.rejects(runResumableTurn({ id: 'retained-review', run: async () => {
+    calls++; throw new Error(budgetCheckUnavailable);
+  } }, 'review', { signal: controller.signal }, async () => controller.abort()));
+  assert.equal(calls, 1);
+});
+
+test("an interrupted turn holds without repeating an unknown provider charge", async () => {
+  let calls = 0;
+  await assert.rejects(runResumableTurn({ id: "retained-thread", run: async () => {
+    calls++;
+    throw new Error("stream disconnected before completion: idle timeout waiting for SSE");
+  } }, "review", {}, async () => assert.fail("must not retry")), /idle timeout/);
+  assert.equal(calls, 1);
+});
+
+test("a truncated SDK event holds without replaying unknown provider usage", async () => {
   let calls = 0;
   await assert.rejects(runResumableTurn({ id: "thread", run: async () => {
     calls++;
     throw new Error("Failed to parse item: truncated event", { cause: new SyntaxError("Unterminated string") });
   } }, "repair", {}, async () => {}), /Failed to parse/);
-  assert.equal(calls, 2);
+  assert.equal(calls, 1);
 });
 
 test("missing turn completion is never accepted as a successful repair", async () => {
@@ -34,7 +84,7 @@ test("missing turn completion is never accepted as a successful repair", async (
   await assert.rejects(runResumableTurn({ id: "thread", run: async () => {
     calls++; return { ...completed, usage: null };
   } }, "repair", {}, async () => {}), /missing turn.completed/);
-  assert.equal(calls, 2);
+  assert.equal(calls, 1);
 });
 
 test("provider rejection, failed checks and invalid verdicts never trigger transport recovery", async () => {
@@ -47,7 +97,6 @@ test("provider rejection, failed checks and invalid verdicts never trigger trans
     } }, "review", {}, async () => assert.fail("must not wait")));
     assert.equal(calls, 1);
   }
-  assert.equal(interruptedTransport(new SyntaxError("invalid verdict JSON")), false);
 });
 
 test("no fresh thread is launched when identity is missing or the deadline expired", async () => {
@@ -113,7 +162,7 @@ for (const outcome of ['completed', 'failed', 'truncated', 'refused', 'cancelled
     if (outcome === 'completed') assert.equal((await run).finalResponse, 'verified');
     else await assert.rejects(run, outcome === 'truncated' ? /missing turn.completed/ :
       outcome === 'refused' ? /policy rejection/ : outcome === 'cancelled' ? /cancelled/ : /retries exhausted/);
-    const expectedStarts = outcome === 'failed' || outcome === 'truncated' ? 2 : 1;
+    const expectedStarts = 1;
     assert.equal(starts, expectedStarts);
     assert.equal(notifications, expectedStarts * 5);
     assert.equal(waits, expectedStarts - 1);

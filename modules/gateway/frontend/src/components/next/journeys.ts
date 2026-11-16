@@ -214,31 +214,6 @@ function buildUseAdp(features: FeatureFlags, perms: JourneyPermissions): Journey
     });
   }
 
-  // Chats are one capability across two current-UI pages; the design groups both
-  // under Agent activity.
-  if (features.chat) {
-    // Two entries, because chats really are two current-UI pages: /chat holds a
-    // conversation, /my-conversations lists past ones. Both mirror `Navigation.tsx`'s gate
-    // exactly — `features.chat` and NO role or permission predicate (#5123). Gating
-    // either more tightly than the current sidebar would silently take chat away
-    // from someone who has it today.
-    work.push({
-      id: 'chats-new',
-      to: '/chat',
-      label: 'Agent chat',
-      description: 'Start a conversation with an agent.',
-      currentUi: true,
-    });
-    work.push({
-      id: 'chats',
-      to: '/my-conversations',
-      // Not "and starting a new chat": this page lists past conversations and
-      // contains no navigation to /chat. Starting one is the entry above.
-      label: 'My conversations',
-      description: 'Your conversations across Claude Code, Codex, Kiro Crew and the web chat, newest first.',
-      currentUi: true,
-    });
-  }
   if (features.orchestration_engine) {
     work.push({
       id: 'flows',
@@ -248,26 +223,20 @@ function buildUseAdp(features: FeatureFlags, perms: JourneyPermissions): Journey
       currentUi: true,
     });
   }
-  // Issue #5037. Mirrors the sidebar's condition exactly — `features.superplane` and no
-  // role or permission predicate — because the journey model's coverage guard (#5123)
-  // compares this model against Navigation.tsx. A different condition here would show the
-  // destination in one surface and hide it in the other.
-  if (features.superplane) {
-    work.push({
-      id: 'superplane',
-      to: '/superplane',
-      label: 'Superplane',
-      description: 'The Superplane domain app.',
-      currentUi: true,
-    });
-  }
 
   const setup: JourneyEntry[] = [
     {
       id: 'cli-setup',
       to: '/setup',
-      label: 'CLI setup',
+      label: 'Apps & CLI setup',
       description: 'Set up Codex or Claude Code against ADP.',
+      currentUi: true,
+    },
+    {
+      id: 'my-tools',
+      to: '/settings/tools',
+      label: 'My Tools',
+      description: 'See available tools, manage your preferences and set up connections.',
       currentUi: true,
     },
   ];
@@ -321,6 +290,11 @@ function buildUseAdp(features: FeatureFlags, perms: JourneyPermissions): Journey
       currentUi: true,
     });
   }
+  // Restored by #9977. Hidden for the core release while GitLab was deferred; the
+  // instance, the SSO handoff and FEATURE_GITLAB_ENABLED are all live now, so the entry
+  // comes back on the same `features.gitlab` gate the sidebar uses. Mirroring that gate
+  // exactly is what the coverage guard (#5123) compares between the two surfaces, so
+  // changing it in one place alone would fail that guard.
   if (features.gitlab) {
     setup.push({
       id: 'gitlab',
@@ -338,8 +312,8 @@ function buildUseAdp(features: FeatureFlags, perms: JourneyPermissions): Journey
     insight.push({
       id: 'knowledge',
       to: '/knowledge',
-      label: 'Knowledge',
-      description: 'Your knowledge sources and their content.',
+      label: 'Context',
+      description: 'Your personal context sources and their content.',
       currentUi: true,
     });
   }
@@ -357,12 +331,12 @@ function buildUseAdp(features: FeatureFlags, perms: JourneyPermissions): Journey
   return {
     id: 'use',
     label: 'Use ADP',
-    description: 'Your work: agents, connections, knowledge and your own spend.',
+    description: 'Your work: agents, connections, context and your own spend.',
     home: JOURNEY_HOME.use,
     sections: nonEmpty([
       { title: 'Your work', entries: work },
       { title: 'Setup & connections', entries: setup },
-      { title: 'Knowledge & spend', entries: insight },
+      { title: 'Context & spend', entries: insight },
     ]),
   };
 }
@@ -458,6 +432,9 @@ function buildAdministration(
   if (perms.canManageTools) {
     limits.push({ id: 'tool-entitlements', to: '/admin/tools', label: 'Tool access', description: 'Tenant and team tool grants and cost ceilings.', currentUi: true });
   }
+  if (perms.isPlatformAdmin) {
+    limits.push({ id: 'smart-endpoint', to: '/admin/smart-endpoint', label: 'Smart Endpoint', description: 'Manage platform-wide Smart Endpoint provisioning.', currentUi: true, scope: 'platform' });
+  }
 
   // Routing configuration stays platform-admin-only on its own Model access page.
   if (perms.isPlatformAdmin && perms.canViewBudgets) {
@@ -522,16 +499,6 @@ function buildAdministration(
       label: 'Logs',
       description: 'The logs you are authorized to read.',
       currentUi: true,
-    });
-  }
-  if (features.indexing && perms.isPlatformAdmin) {
-    system.push({
-      id: 'indexing',
-      to: '/admin/indexing',
-      label: 'Indexing status',
-      description: 'Repository indexing status.',
-      currentUi: true,
-      scope: 'platform',
     });
   }
 

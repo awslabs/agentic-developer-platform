@@ -19,13 +19,15 @@ from harness_jobs.execution_rpc import ExecutionGrant
 from harness_jobs.identity import (
     OperationRefused,
     ResolvedPrincipal,
-    decode_payload,
     admitted_credential_reference,
     admitted_credential_target,
+    decode_payload,
     payload_digest,
 )
 from harness_jobs.leases import ExecutionLease
 from harness_jobs.recovery_grant import RecoveryGrant
+
+from .acquisition_diagnostics import AcquisitionDiagnostics
 
 
 def read_token(path: Path) -> str:
@@ -98,7 +100,23 @@ class GatewayAuthority:
         self.workload_file = Path(workload_token_file)
         self.session = session or botocore.session.get_session()
         self.client = client or httpx.AsyncClient(
-            timeout=10, follow_redirects=False, trust_env=False
+            # Default covers every path without an explicit per-path timeout
+            # override below (bootstrap/lease/heartbeat/dispatch). These are
+            # deliberately NOT retried on transport failure (see .post(): a
+            # mutating call that times out client-side may still have
+            # succeeded server-side, so replaying it risks a double effect).
+            # Observed production incident (2026-11-15): a connect-phase
+            # timeout of 10s was too tight for a freshly-scheduled pod's
+            # first outbound connection, causing OperationRefused on an
+            # otherwise-healthy gateway and cluster. Widening only the
+            # connect phase reduces that false-timeout rate without adding
+            # any retry or changing read/write bounds.
+            timeout=httpx.Timeout(10, connect=25),
+            follow_redirects=False,
+            trust_env=False,
+            # Control calls are bounded and independently signed. Do not let
+            # credential bootstrap inherit the acquisition connection.
+            limits=httpx.Limits(max_keepalive_connections=0),
         )
 
     def _headers(self, url, data, *, bootstrap=False):
@@ -129,6 +147,7 @@ class GatewayAuthority:
         data = json.dumps(payload, separators=(",", ":")).encode()
         headers = await asyncio.to_thread(self._headers, url, data, bootstrap=bootstrap)
         options = {}
+        acquisition_diagnostics = None
         if path in {
             "/internal/v1/controller-execution/authority",
             "/internal/v1/controller-execution/provider-session",
@@ -144,10 +163,25 @@ class GatewayAuthority:
         elif path == "/internal/v1/controller-execution/task/acquire":
             # SQS may long-poll for ten seconds before returning an empty queue.
             options["timeout"] = httpx.Timeout(10, read=15)
+            acquisition_diagnostics = AcquisitionDiagnostics()
+            options["extensions"] = {"trace": acquisition_diagnostics.trace}
+        elif path == "/internal/v1/controller-execution/bootstrap":
+            acquisition_diagnostics = AcquisitionDiagnostics()
+            options["extensions"] = {"trace": acquisition_diagnostics.trace}
         try:
             read_only = path in {
                 "/internal/v1/controller-execution/authority",
                 "/internal/v1/controller-execution/provider-preflight",
+                # Heartbeat only renews a liveness timestamp server-side
+                # (TaskDelivery.maintain(acknowledge=False)); it deletes no
+                # message and transitions no terminal state, so replaying it
+                # after a transport failure is as safe as the two routes
+                # above. Without this, a single transient ConnectError (e.g.
+                # 2026-11-16 production incident) during the long maintain()
+                # loop permanently loses an otherwise-healthy, already-bound
+                # execution for the rest of its grant -- with no other
+                # recovery path for this domain to reclaim it.
+                "/internal/v1/controller-execution/task/heartbeat",
             }
             # Re-read authority after a transient transport failure. Never replay
             # credential issuance, lease changes, or provider effects.
@@ -198,6 +232,15 @@ class GatewayAuthority:
                         "event": "paid_authority_transport_failed",
                         "exception_type": type(error).__name__,
                         "path": path,
+                        **(
+                            {
+                                "bootstrap_response"
+                                if path == "/internal/v1/controller-execution/bootstrap"
+                                else "acquisition_response": acquisition_diagnostics.summary
+                            }
+                            if acquisition_diagnostics is not None
+                            else {}
+                        ),
                     }
                 ),
                 file=sys.stderr,

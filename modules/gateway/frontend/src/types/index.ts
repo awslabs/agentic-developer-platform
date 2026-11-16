@@ -656,6 +656,7 @@ export interface KnowledgeAsset {
   projectId: string | null;
   productId: string | null;
   canManage: boolean;
+  canDownload?: boolean;
   status: AssetStatus;
   lastError: string | null;
   retryCount: number;
@@ -696,6 +697,8 @@ export interface AssetCreateRequest {
   metadata?: Record<string, unknown>;
   scope: 'personal' | 'tenant' | 'product';
   product_id?: string;
+  source_binding_id?: string;
+  keep_updated?: boolean;
 }
 
 /** A GitHub repo from the picker API. */

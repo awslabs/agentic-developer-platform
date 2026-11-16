@@ -1,0 +1,451 @@
+{
+  "version": 2,
+  "issue": 9793,
+  "updated_at": "2026-11-11T19:49:19.881Z",
+  "node_address": "adp-8149/epic-8149/w1/s9",
+  "flow_id": "483b74aa-8da8-462e-a73b-395c91eb4558",
+  "plan": [
+    {
+      "id": "admission",
+      "title": "Accept one authorized, replayable Product indexing request",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "execution",
+      "title": "Run selected capabilities against one shared source snapshot",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c-wire",
+        "AC-01-t2"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "recovery",
+      "title": "Recover completed work without reviving stale publications",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "invalidation",
+      "title": "Refresh explanations when their source or configuration changes",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "authority",
+      "title": "Continue eligible work while respecting source removal and refresh controls",
+      "status": "done",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-t2",
+        "AC-04-c2",
+        "AC-04-t3"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "ci-logging",
+      "title": "Verify ticket redaction reliably regardless of prior logging state",
+      "status": "done",
+      "taskIds": [
+        "CI-logging-t1"
+      ],
+      "completed": 1,
+      "total": 1
+    },
+    {
+      "id": "ci-dispatch",
+      "title": "Verify dispatch against the existing asset metadata schema",
+      "status": "done",
+      "taskIds": [
+        "CI-dispatch-t1"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Authorize and freeze versioned Product indexing requests with replayable receipts",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/knowledge/index_request_routes.py"
+      ],
+      "note": "Prior implementation retained; unchanged in this repair.",
+      "planStep": {
+        "id": "admission",
+        "title": "Accept one authorized, replayable Product indexing request"
+      },
+      "started_at": "2026-11-11T19:49:19.881Z",
+      "finished_at": "2026-11-11T19:49:19.881Z",
+      "run_id": "48b0e223-beaa-5d20-b13f-230968126797",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation retained; unchanged in this repair."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run Gateway receiver unit and scoped integration fixtures for acceptance, replay, conflict and independent status reads",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/knowledge/test_product_sources_postgres.py"
+      ],
+      "note": "Product-source PostgreSQL fixtures passed within the 128-test affected group; prior broader evidence retained.",
+      "planStep": {
+        "id": "admission",
+        "title": "Accept one authorized, replayable Product indexing request"
+      },
+      "started_at": "2026-11-11T19:49:19.881Z",
+      "finished_at": "2026-11-11T19:49:19.881Z",
+      "run_id": "48b0e223-beaa-5d20-b13f-230968126797",
+      "attempt": 1,
+      "checkpoint_note": "Product-source PostgreSQL fixtures passed within the 128-test affected group; prior broader evidence retained."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Carry the frozen source and configuration plan through the real refresh, dispatch and worker entry points",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/internal/ingestion_refresh_routes.py",
+        "modules/agent-context/images/ingestion/ingest-repo.py"
+      ],
+      "note": "Prior implementation retained; unchanged in this repair.",
+      "planStep": {
+        "id": "execution",
+        "title": "Run selected capabilities against one shared source snapshot"
+      },
+      "started_at": "2026-11-11T19:49:19.881Z",
+      "finished_at": "2026-11-11T19:49:19.881Z",
+      "run_id": "48b0e223-beaa-5d20-b13f-230968126797",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation retained; unchanged in this repair."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run SCN-01 integration fixture through real scheduler and worker with duplicate messages and deterministic contract producers",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/agent-context/tests/integration/test_product_context_refresh.py",
+        "modules/gateway/tests/knowledge/test_product_sources_postgres.py"
+      ],
+      "note": "Gateway scheduling and dispatch fixtures passed again. Prior worker evidence retained; worker tests were not rerun.",
+      "planStep": {
+        "id": "execution",
+        "title": "Run selected capabilities against one shared source snapshot"
+      },
+      "started_at": "2026-11-11T19:49:19.881Z",
+      "finished_at": "2026-11-11T19:49:19.881Z",
+      "run_id": "48b0e223-beaa-5d20-b13f-230968126797",
+      "attempt": 1,
+      "checkpoint_note": "Gateway scheduling and dispatch fixtures passed again. Prior worker evidence retained; worker tests were not rerun."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Persist versioned stage progress and reconcile compatible receipts before retrying within a bounded deadline",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/internal/ingestion_control_routes.py",
+        "modules/gateway/src/internal/ingestion_refresh_routes.py",
+        "modules/gateway/src/knowledge/ingestion_catalog.py"
+      ],
+      "note": "Prior implementation retained; unchanged in this repair.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover completed work without reviving stale publications"
+      },
+      "started_at": "2026-11-11T19:49:19.881Z",
+      "finished_at": "2026-11-11T19:49:19.881Z",
+      "run_id": "48b0e223-beaa-5d20-b13f-230968126797",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation retained; unchanged in this repair."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run SCN-02 integration fixture for worker loss after checkpoint and lost acknowledgement",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/agent-context/tests/integration/test_product_context_refresh.py",
+        "modules/gateway/tests/knowledge/test_product_sources_postgres.py"
+      ],
+      "note": "Gateway recovery fixtures passed again. Prior worker-loss evidence retained without claiming a new worker run.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover completed work without reviving stale publications"
+      },
+      "started_at": "2026-11-11T19:49:19.881Z",
+      "finished_at": "2026-11-11T19:49:19.881Z",
+      "run_id": "48b0e223-beaa-5d20-b13f-230968126797",
+      "attempt": 1,
+      "checkpoint_note": "Gateway recovery fixtures passed again. Prior worker-loss evidence retained without claiming a new worker run."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run SCN-02 negative fixture for late generation and incompatible checkpoint rejection",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/internal/test_ingestion_control_postgres.py",
+        "modules/gateway/tests/knowledge/test_product_sources_postgres.py"
+      ],
+      "note": "Ingestion-control and Product-source PostgreSQL fixtures passed within the affected group.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover completed work without reviving stale publications"
+      },
+      "started_at": "2026-11-11T19:49:19.881Z",
+      "finished_at": "2026-11-11T19:49:19.881Z",
+      "run_id": "48b0e223-beaa-5d20-b13f-230968126797",
+      "attempt": 1,
+      "checkpoint_note": "Ingestion-control and Product-source PostgreSQL fixtures passed within the affected group."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Key producer work to binding, content, producer and configuration revisions with dependency-aware invalidation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/knowledge/ingestion_catalog.py"
+      ],
+      "note": "Prior implementation retained; unchanged in this repair.",
+      "planStep": {
+        "id": "invalidation",
+        "title": "Refresh explanations when their source or configuration changes"
+      },
+      "started_at": "2026-11-11T19:49:19.881Z",
+      "finished_at": "2026-11-11T19:49:19.881Z",
+      "run_id": "48b0e223-beaa-5d20-b13f-230968126797",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation retained; unchanged in this repair."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run SCN-03 integration fixture for body-only changes, producer/configuration revisions and compatible reuse",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/agent-context/tests/integration/test_product_context_refresh.py",
+        "modules/gateway/tests/knowledge/test_product_sources_postgres.py"
+      ],
+      "note": "Gateway revision-change regressions passed again. Prior body-only worker evidence retained; worker tests were not rerun.",
+      "planStep": {
+        "id": "invalidation",
+        "title": "Refresh explanations when their source or configuration changes"
+      },
+      "started_at": "2026-11-11T19:49:19.881Z",
+      "finished_at": "2026-11-11T19:49:19.881Z",
+      "run_id": "48b0e223-beaa-5d20-b13f-230968126797",
+      "attempt": 1,
+      "checkpoint_note": "Gateway revision-change regressions passed again. Prior body-only worker evidence retained; worker tests were not rerun."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Enforce refresh-disable and current source authority while retaining authorized disconnected imports",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/internal/ingestion_refresh_routes.py",
+        "modules/gateway/src/internal/ingestion_control_routes.py"
+      ],
+      "note": "Prior implementation retained; unchanged in this repair.",
+      "planStep": {
+        "id": "authority",
+        "title": "Continue eligible work while respecting source removal and refresh controls"
+      },
+      "started_at": "2026-11-11T19:49:19.881Z",
+      "finished_at": "2026-11-11T19:49:19.881Z",
+      "run_id": "48b0e223-beaa-5d20-b13f-230968126797",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation retained; unchanged in this repair."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run SCN-04 negative fixture for removal/read revocation and disconnected retained imports",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/knowledge/test_product_sources_postgres.py",
+        "modules/agent-context/tests/integration/test_product_understanding_store.py"
+      ],
+      "note": "Gateway authority fixtures passed again. Prior retained-understanding read evidence retained; that reader suite was not rerun.",
+      "planStep": {
+        "id": "authority",
+        "title": "Continue eligible work while respecting source removal and refresh controls"
+      },
+      "started_at": "2026-11-11T19:49:19.881Z",
+      "finished_at": "2026-11-11T19:49:19.881Z",
+      "run_id": "48b0e223-beaa-5d20-b13f-230968126797",
+      "attempt": 1,
+      "checkpoint_note": "Gateway authority fixtures passed again. Prior retained-understanding read evidence retained; that reader suite was not rerun."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run SCN-04 negative fixture for disabled scheduling with independent eligible work",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/knowledge/test_product_sources_postgres.py"
+      ],
+      "note": "Product-source scheduling fixtures passed within the 128-test affected group.",
+      "planStep": {
+        "id": "authority",
+        "title": "Continue eligible work while respecting source removal and refresh controls"
+      },
+      "started_at": "2026-11-11T19:49:19.881Z",
+      "finished_at": "2026-11-11T19:49:19.881Z",
+      "run_id": "48b0e223-beaa-5d20-b13f-230968126797",
+      "attempt": 1,
+      "checkpoint_note": "Product-source scheduling fixtures passed within the 128-test affected group."
+    },
+    {
+      "id": "AC-04-c2",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Keep optional producer failures isolated and prohibit L5 assessment scheduling",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-context/images/ingestion/capability_plan.py"
+      ],
+      "note": "Prior implementation retained; unchanged and outside this repair batch.",
+      "planStep": {
+        "id": "authority",
+        "title": "Continue eligible work while respecting source removal and refresh controls"
+      },
+      "started_at": "2026-11-11T19:49:19.881Z",
+      "finished_at": "2026-11-11T19:49:19.881Z",
+      "run_id": "48b0e223-beaa-5d20-b13f-230968126797",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation retained; unchanged and outside this repair batch."
+    },
+    {
+      "id": "AC-04-t3",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run SCN-04 negative fixture for optional failure, independent progress and absent L5 retry",
+      "status": "done",
+      "covers": [
+        "AC-04-c2"
+      ],
+      "files": [
+        "modules/agent-context/tests/integration/test_product_context_refresh.py"
+      ],
+      "note": "Prior passing evidence retained; not rerun in this repair batch.",
+      "planStep": {
+        "id": "authority",
+        "title": "Continue eligible work while respecting source removal and refresh controls"
+      },
+      "started_at": "2026-11-11T19:49:19.881Z",
+      "finished_at": "2026-11-11T19:49:19.881Z",
+      "run_id": "48b0e223-beaa-5d20-b13f-230968126797",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained; not rerun in this repair batch."
+    },
+    {
+      "id": "CI-logging-t1",
+      "kind": "test",
+      "criterion": "Required check: Test shard 4",
+      "title": "Make ticket-redaction verification independent of cached logging levels",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/crew/test_handoff_ticket.py"
+      ],
+      "note": "Previous repair and local evidence retained unchanged. The supplied controller observation reports shard 4 passed at 083b933; not rerun locally in this batch.",
+      "planStep": {
+        "id": "ci-logging",
+        "title": "Verify ticket redaction reliably regardless of prior logging state"
+      },
+      "started_at": "2026-11-11T19:49:19.881Z",
+      "finished_at": "2026-11-11T19:49:19.881Z",
+      "run_id": "48b0e223-beaa-5d20-b13f-230968126797",
+      "attempt": 1,
+      "checkpoint_note": "Previous repair and local evidence retained unchanged. The supplied controller observation reports shard 4 passed at 083b933; not rerun locally in this batch."
+    },
+    {
+      "id": "CI-dispatch-t1",
+      "kind": "test",
+      "criterion": "Required check: Test shard 5",
+      "title": "Align the callback fixture with asset metadata and verify dispatch preservation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/internal/test_status_callback_asset_authority_postgres.py"
+      ],
+      "note": "Mechanical test-fixture repair. Reproduced both missing-column failures, restored the existing metadata schema, and added with-plan/without-plan coverage for successful and uncertain sends. Focused module: 13 passed. Six-module parallel affected group: 128 passed, no skips. Pinned Ruff and diff checks passed.",
+      "planStep": {
+        "id": "ci-dispatch",
+        "title": "Verify dispatch against the existing asset metadata schema"
+      },
+      "started_at": "2026-11-11T19:49:19.881Z",
+      "finished_at": "2026-11-11T19:49:19.881Z",
+      "run_id": "48b0e223-beaa-5d20-b13f-230968126797",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical test-fixture repair. Reproduced both missing-column failures, restored the existing metadata schema, and added with-plan/without-plan coverage for successful and uncertain sends. Focused module: 13 passed. Six-module parallel affected group: 128 passed, no skips. Pinned Ruff and diff checks passed."
+    }
+  ]
+}

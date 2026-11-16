@@ -101,6 +101,9 @@ while [ "$#" -gt 0 ]; do
     --chat-exception) CHAT_EXCEPTION="${2:?--chat-exception requires a qualification/exception record reference}"; shift ;;
     --dev-box) DEV_BOX_MODE="${2:?--dev-box requires on or off}"; shift ;;
     --dev-box-only) DEV_BOX_ONLY=true; DEV_BOX_MODE=on ;;
+    --l5-source-config)
+      ADP_L5_SOURCE_SETUP_CONFIG="${2:?--l5-source-config requires a private manifest}"
+      export ADP_L5_SOURCE_SETUP_CONFIG; shift ;;
     --help)
       echo "Usage: $0 [OPTIONS]"
       echo ""
@@ -116,7 +119,7 @@ while [ "$#" -gt 0 ]; do
       echo "  --resume               Resume completed named phases for this source and target"
       echo "  --from PHASE           Rerun PHASE and later phases (requires matching checkpoints)"
       echo "  --allow-known-claude-gap Accept the reviewed pricing gap across accounts"
-      echo "  Phases: bootstrap platform gateway-infra gateway gateway-alb broker admin webhook factory tools-adapters dev-box context finalize frontend verify"
+      echo "  Phases: bootstrap platform gateway-infra gateway gateway-alb broker admin webhook factory tools-adapters dev-box context finalize l5-sources frontend verify"
       echo "Target: --env <dev|staging|prod> --region <aws-region> (AWS_PROFILE selects account)"
       echo ""
       echo "Scope:"
@@ -128,6 +131,7 @@ while [ "$#" -gt 0 ]; do
       echo "  --tools-only           Deploy the independently gated tools module"
       echo "  --tools-adapters-only  Install adapter foundations using ADP_TOOLS_ADAPTERS_CONFIG"
       echo "                         --ci plans only; runtime deployment remains in the tools workflow"
+      echo "  --l5-source-config FILE Install selected Product source roles using operator authority"
       echo ""
       echo "Skip:"
       echo "  --skip-frontend        Skip frontend build and deploy"
@@ -254,6 +258,16 @@ for _scope in "$GATEWAY_ONLY" "$AGENT_FACTORY_ONLY" "$AGENT_CONTEXT_ONLY" "$DEV_
   [ "$_scope" != true ] || _SCOPE_COUNT=$((_SCOPE_COUNT + 1))
 done
 [ "$_SCOPE_COUNT" -le 1 ] || fail "Choose only one scope flag"
+if [ -n "${ADP_L5_SOURCE_SETUP_CONFIG:-}" ]; then
+  [ "$DESTROY" = false ] && [ "$_SCOPE_COUNT" -eq 0 ] \
+    || fail "Product source setup requires a full fresh/update deployment or the standalone module installer"
+  ADP_L5_SOURCE_SETUP_CONFIG=$(python3 -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]).expanduser().resolve(strict=True))' "$ADP_L5_SOURCE_SETUP_CONFIG") \
+    || fail "Cannot resolve the private Product source installer manifest"
+  export ADP_L5_SOURCE_SETUP_CONFIG
+  python3 "$ROOT_DIR/modules/L5-services/scripts/setup-product-sources.py" validate \
+    --config "$ADP_L5_SOURCE_SETUP_CONFIG" --platform-account "$ADP_ACCOUNT_ID" --environment "$ENVIRONMENT" \
+    || fail "Product source installer manifest does not match the explicit platform/Product target"
+fi
 if [ -n "${ADP_TOOLS_ADAPTERS_CONFIG:-}" ] && [ "$DESTROY" = false ] \
   && { [ "$_SCOPE_COUNT" -eq 0 ] || [ "$TOOLS_ADAPTERS_ONLY" = true ]; }; then
   ADP_TOOLS_ADAPTERS_CONFIG=$(python3 -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]).expanduser().resolve(strict=True))' "$ADP_TOOLS_ADAPTERS_CONFIG") \
@@ -962,6 +976,15 @@ if [ "$CI_MODE" = true ]; then
   if [ "$CI_FAILURES" -gt 0 ]; then
     fail "$CI_FAILURES module(s) missing outputs. Run the listed GitHub Actions workflows first."
   fi
+  if [ -n "${ADP_L5_SOURCE_SETUP_CONFIG:-}" ]; then
+    step "Plan selected Product source prerequisites (operator authority)"
+    L5_SOURCE_PLAN_DIR=$(mktemp -d "${TMPDIR:-/tmp}/adp-l5-source-plan.XXXXXX")
+    echo "Private Product source plans and receipts: $L5_SOURCE_PLAN_DIR"
+    python3 "$ROOT_DIR/modules/L5-services/scripts/setup-product-sources.py" plan \
+      --config "$ADP_L5_SOURCE_SETUP_CONFIG" --platform-account "$ACCOUNT_ID" --environment "$ENVIRONMENT" \
+      --receipt-dir "$L5_SOURCE_PLAN_DIR" \
+      || fail "Product source planning failed; inspect its private receipt and original operator authority"
+  fi
   ok "All modules have outputs. Infrastructure is managed via GitHub Actions CI."
   exit 0
 fi
@@ -1582,6 +1605,7 @@ print(json.dumps(v, separators=(",", ":")))')
   AGENT_AUTHORITY_ENABLED=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/agent-authority-enabled" "false")
   ADP_WORK_CLAIMS_ENABLED=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/work-claims-enabled" "false")
   ADP_PRODUCT_STORY_DISPATCH_ENABLED=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/product-story-dispatch-enabled" "false")
+  ADP_GITLAB_FLOW_ENABLED=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/gitlab-flow-enabled" "false")
   ADP_WORK_CLAIM_PRODUCER_ROLES=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/work-claim-producer-roles" "")
   # The table name is published as a SecureString by webhook-ingress; a renderer
   # identity without kms:Decrypt on that key must not blank it (an empty value
@@ -1594,6 +1618,12 @@ print(json.dumps(v, separators=(",", ":")))')
   ADP_TASK_API_WORKER_ENABLED=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/task-api-worker-enabled" "false")
   ADP_TASK_API_RECOVERY_ENABLED=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/task-api-recovery-enabled" "false")
   TASK_ARTIFACT_BUCKET_NAME=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/task-artifact-bucket-name" "")
+  ADP_VALIDATION_TABLE=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/task-validation-table-name" "")
+  if [[ -n "$ADP_VALIDATION_TABLE" && ! "$ADP_VALIDATION_TABLE" =~ ^[A-Za-z0-9_.-]{3,255}$ ]]; then
+    fail "Invalid Task validation inventory table name"
+  fi
+  PRODUCT_SOURCE_SNAPSHOT_BUCKET=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/product-source-snapshot-bucket" "")
+  [[ "$PRODUCT_SOURCE_SNAPSHOT_BUCKET" =~ ^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$ ]] || PRODUCT_SOURCE_SNAPSHOT_BUCKET=""
   # Delegated chat memory/artifact stores (#8028): agent-factory publishes the table
   # names (chat-agent-infra.tf); the bucket is the task-api artifact bucket read above.
   # Validated as names, with the deterministic defaults so a fresh environment is
@@ -1715,6 +1745,7 @@ print(json.dumps(v, separators=(",", ":")))')
       -e "s|__AGENT_AUTHORITY_ENABLED__|${AGENT_AUTHORITY_ENABLED}|g" \
       -e "s|__ADP_WORK_CLAIMS_ENABLED__|${ADP_WORK_CLAIMS_ENABLED}|g" \
       -e "s|__ADP_PRODUCT_STORY_DISPATCH_ENABLED__|${ADP_PRODUCT_STORY_DISPATCH_ENABLED}|g" \
+      -e "s|__ADP_GITLAB_FLOW_ENABLED__|${ADP_GITLAB_FLOW_ENABLED}|g" \
       -e "s|__ADP_WORK_CLAIM_PRODUCER_ROLES__|${ADP_WORK_CLAIM_PRODUCER_ROLES}|g" \
       -e "s|__AGENT_AUTHORITY_TABLE__|${AGENT_AUTHORITY_TABLE}|g" \
       -e "s|__WEBHOOK_EVENTS_TABLE__|${WEBHOOK_EVENTS_TABLE}|g" \
@@ -1739,6 +1770,8 @@ print(json.dumps(v, separators=(",", ":")))')
       -e "s|__ADP_TASK_API_WORKER_ENABLED__|${ADP_TASK_API_WORKER_ENABLED}|g" \
       -e "s|__ADP_TASK_API_RECOVERY_ENABLED__|${ADP_TASK_API_RECOVERY_ENABLED}|g" \
       -e "s|__TASK_ARTIFACT_BUCKET_NAME__|${TASK_ARTIFACT_BUCKET_NAME}|g" \
+      -e "s|__ADP_VALIDATION_TABLE__|${ADP_VALIDATION_TABLE}|g" \
+      -e "s|__PRODUCT_SOURCE_SNAPSHOT_BUCKET__|${PRODUCT_SOURCE_SNAPSHOT_BUCKET}|g" \
       -e "s|__MEMORY_TABLE__|${MEMORY_TABLE}|g" \
       -e "s|__ARTIFACTS_TABLE__|${ARTIFACTS_TABLE}|g" \
       -e "s|__ARTIFACTS_BUCKET__|${ARTIFACTS_BUCKET}|g" \
@@ -1806,15 +1839,17 @@ print(json.dumps(v, separators=(",", ":")))')
     fail "Invalid Insights results bucket setting"
   fi
   L5_WORK_QUEUE_URL=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/l5-work-queue-url" "")
+  L5_TRANSFORM_ARTIFACT_BUCKET=$(python3 "$ROOT_DIR/modules/gateway/scripts/l5-transform-config.py" validate --field L5_TRANSFORM_ARTIFACT_BUCKET)
+  L5_TRANSFORM_QUALIFICATION_REF=$(python3 "$ROOT_DIR/modules/gateway/scripts/l5-transform-config.py" validate --field L5_TRANSFORM_QUALIFICATION_REF)
+  L5_TRANSFORM_OPERATOR_CANDIDATE_REF=$(python3 "$ROOT_DIR/modules/gateway/scripts/l5-transform-config.py" validate --field L5_TRANSFORM_OPERATOR_CANDIDATE_REF)
   [[ "$L5_WORK_QUEUE_URL" =~ ^https://sqs\.[a-z0-9-]+\.amazonaws\.com/[0-9]{12}/adp-${ENVIRONMENT}-l5-work$ ]] || L5_WORK_QUEUE_URL=""
+  L5_ARCHIVE_BUCKET=$(python3 "$ROOT_DIR/modules/gateway/scripts/l5-archive-config.py" validate)
   L5_CONSUMER_TARGETS=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/l5-consumer-targets" "{}")
   L5_CONSUMER_TARGETS=$(printf '%s' "$L5_CONSUMER_TARGETS" | python3 "$ROOT_DIR/modules/gateway/src/l5_consumer_config.py")
   L5_FINOPS_ADMISSION_ENABLED=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/l5-finops-admission-enabled" "false")
   [[ "$L5_FINOPS_ADMISSION_ENABLED" == "true" ]] || L5_FINOPS_ADMISSION_ENABLED="false"
-  BG_PRODUCT_PROFILE_ENABLED=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/product-profile-enabled" "false")
-  BG_PRODUCT_ONBOARDING_ENABLED=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/product-onboarding-enabled" "false")
-  [[ "$BG_PRODUCT_PROFILE_ENABLED" == "true" ]] || BG_PRODUCT_PROFILE_ENABLED="false"
-  [[ "$BG_PRODUCT_ONBOARDING_ENABLED" == "true" ]] || BG_PRODUCT_ONBOARDING_ENABLED="false"
+  source "$ROOT_DIR/platform/scripts/load-profile-connector-settings.sh"
+  load_profile_connector_settings _get_ssm "$ENVIRONMENT" || fail "Invalid Gateway profile/connector settings"
   FEATURE_AGENT_MODELS_ENABLED=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/feature-agent-models" "$PERSONA_MODEL_MAPPING_ENABLED")
   # Chief-of-Staff surfaces (#7197): same parameters as gateway-deploy.yml; absent => off.
   FEATURE_CHAT_ENABLED=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/feature-chat" "false")
@@ -1849,12 +1884,21 @@ print(json.dumps(v, separators=(",", ":")))')
       -e "s|__FEATURE_AGENT_CONTROL_ENABLED__|${FEATURE_AGENT_CONTROL_ENABLED}|g" \
       -e "s|__FEATURE_NEW_UI_ENABLED__|${FEATURE_NEW_UI_ENABLED}|g" \
       -e "s|__L5_DEPLOYMENT_ENV__|${ENVIRONMENT}|g" \
+      -e "s|__L5_TRANSFORM_ARTIFACT_BUCKET__|${L5_TRANSFORM_ARTIFACT_BUCKET}|g" \
+      -e "s|__L5_TRANSFORM_QUALIFICATION_REF__|${L5_TRANSFORM_QUALIFICATION_REF}|g" \
+      -e "s|__L5_TRANSFORM_OPERATOR_CANDIDATE_REF__|${L5_TRANSFORM_OPERATOR_CANDIDATE_REF}|g" \
               -e "s|__L5_WORK_QUEUE_URL__|${L5_WORK_QUEUE_URL}|g" \
+      -e "s|__L5_ARCHIVE_BUCKET__|${L5_ARCHIVE_BUCKET}|g" \
       -e "s|__L5_FINOPS_ADMISSION_ENABLED__|${L5_FINOPS_ADMISSION_ENABLED}|g" \
       -e "s|__L5_CONSUMER_TARGETS__|${L5_CONSUMER_TARGETS}|g" \
       -e "s|__BG_PRODUCT_PROFILE_ENABLED__|${BG_PRODUCT_PROFILE_ENABLED}|g" \
+      -e "s|__BG_CATALOG_ENABLED__|${BG_CATALOG_ENABLED}|g" \
       -e "s|__BG_INSIGHTS_RESULTS_BUCKET__|${BG_INSIGHTS_RESULTS_BUCKET}|g" \
       -e "s|__BG_PRODUCT_ONBOARDING_ENABLED__|${BG_PRODUCT_ONBOARDING_ENABLED}|g" \
+      -e "s|__FEATURE_DEVLAKE_CONNECTORS_ENABLED__|${FEATURE_DEVLAKE_CONNECTORS_ENABLED}|g" \
+      -e "s|__DEVLAKE_COLLECTION_ENABLED__|${DEVLAKE_COLLECTION_ENABLED}|g" \
+      -e "s|__CONNECTOR_PROFILE_DISCOVERY_URL__|${CONNECTOR_PROFILE_DISCOVERY_URL}|g" \
+      -e "s|__CONNECTOR_PROFILE_DISCOVERY_CONSUMER__|${CONNECTOR_PROFILE_DISCOVERY_CONSUMER}|g" \
       -e "s|__FEATURE_AGENT_MODELS_ENABLED__|${FEATURE_AGENT_MODELS_ENABLED}|g" \
       -e "s|__FEATURE_CHAT_ENABLED__|${FEATURE_CHAT_ENABLED}|g" \
       -e "s|__FEATURE_ASSISTANT_UI_ENABLED__|${FEATURE_ASSISTANT_UI_ENABLED}|g" \
@@ -1925,6 +1969,11 @@ print(json.dumps(v, separators=(",", ":")))')
     # Fresh deployments require the same release-image readiness as updates.
     wait_for_gateway_rollout || fail "Gateway rollout not complete"
   fi
+
+  python3 "$ROOT_DIR/modules/gateway/scripts/l5-archive-config.py" verify --namespace adp-gateway \
+    || fail "Gateway L5 archive selection does not match the installed declaration"
+  python3 "$ROOT_DIR/modules/gateway/scripts/l5-transform-config.py" verify --namespace adp-gateway \
+    || fail "Gateway Transform declaration does not match protected configuration"
 
   # Enforce the restricted namespace policy only after the hardened image and
   # pod spec are Ready, then prove the API server rejects a privileged pod.
@@ -2717,6 +2766,19 @@ if [ "$UPDATE_MODE" = true ]; then
 fi
 
 deploy_phase_complete
+fi
+
+if deploy_phase_begin l5-sources; then
+  if [ -n "${ADP_L5_SOURCE_SETUP_CONFIG:-}" ]; then
+    step "Install selected Product source prerequisites (operator authority)"
+    python3 "$ROOT_DIR/modules/L5-services/scripts/setup-product-sources.py" apply \
+      --config "$ADP_L5_SOURCE_SETUP_CONFIG" --platform-account "$ACCOUNT_ID" --environment "$ENVIRONMENT" \
+      --receipt-dir "${DEPLOY_CHECKPOINT_FILE%.json}.l5-sources" \
+      || fail "Product source setup failed; inspect its private receipt and original operator authority"
+  else
+    echo "Product source prerequisites not selected for this deployment"
+  fi
+  deploy_phase_complete
 fi
 
 if deploy_phase_begin frontend; then

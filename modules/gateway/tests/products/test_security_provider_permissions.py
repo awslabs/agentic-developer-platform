@@ -37,7 +37,9 @@ def test_code_review_passes_only_its_observed_role_to_security_before_lease_expi
     assert statements[0]["Resource"] == f"arn:aws:securityagent:us-east-1:{ACCOUNT}:agent-space/space-selected"
     assert statements[1]["Resource"] == "arn:aws:s3:::example-security-source/security-agent/source/*"
     assert not any("pentest" in action.lower() for item in statements for action in item["Action"])
-    assert "iam:PassRole" not in _threat_model_session_policy(binding(), EXPIRY)
+    threat = json.loads(_threat_model_session_policy(binding(), REGISTRATION, EXPIRY))["Statement"]
+    assert [item for item in threat if "iam:PassRole" in item["Action"]] == iam
+    assert not any(action.startswith("s3:") for item in threat for action in item["Action"])
 
 
 @pytest.mark.parametrize(
@@ -57,10 +59,18 @@ def test_code_review_rejects_invalid_or_foreign_registration_before_granting_pas
     with pytest.raises(HTTPException) as error:
         _security_session_policy(binding(), {**REGISTRATION, **change}, EXPIRY)
     assert error.value.status_code == 409
+    with pytest.raises(HTTPException):
+        _threat_model_session_policy(binding(), {**REGISTRATION, **change}, EXPIRY)
 
 
 def test_new_space_tagging_is_scoped_to_the_original_intent_account_region_and_lease():
-    intent = SimpleNamespace(operation_id="setup-selected")
+    intent = SimpleNamespace(
+        operation_id="setup-selected",
+        tenant_id="tenant-one",
+        product_id="product-one",
+        project_id="project-one",
+        configuration_id="configuration-one",
+    )
     operation = SimpleNamespace(action="create")
     policy = json.loads(_security_setup_policy(ACCOUNT, "us-east-1", EXPIRY, intent, operation, None, False))
     tagging = [statement for statement in policy["Statement"] if "securityagent:TagResource" in statement["Action"]]
@@ -81,4 +91,4 @@ def test_new_space_tagging_is_scoped_to_the_original_intent_account_region_and_l
         operation.action = action
         scoped = _security_setup_policy(ACCOUNT, "us-east-1", EXPIRY, intent, operation, SPACE, True)
         assert "securityagent:TagResource" not in scoped
-        assert "iam:PassRole" not in scoped
+        assert ("iam:PassRole" in scoped) == (action in {"check", "update", "resume"})

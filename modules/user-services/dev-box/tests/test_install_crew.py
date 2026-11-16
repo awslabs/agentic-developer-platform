@@ -20,7 +20,10 @@ SPEC.loader.exec_module(INSTALLER)
 REQUIRED = ("venv/bin/kirocrew", "clients/node_modules/.bin/claude", "clients/node_modules/.bin/codex",
             "clients/node_modules/.bin/claude-agent-acp", "clients/node_modules/.bin/node", "default-agent.json", "host/crew-host-bootstrap.js",
             "models/qwen3-embedding-0.6b-q8_0.gguf", "host/node",
-            "host/crew-host-dashboard.js", "host/crew-host-model.js", "host/adp/adp-mcp.py")
+            "host/crew-host-dashboard.js", "host/crew-host-model.js", "host/adp/adp-mcp.py", "host/adp/adp",
+            "host/adp/adp_common.py", "host/adp/adp_deployments.py", "host/adp/adp-flow.py", "host/adp/adp-product.py", "host/adp/adp-github.py",
+            "host/adp/adp-gitlab.py", "host/adp/adp_gitlab_auth.py", "host/glab",
+            "host/adp/adp_skills.py", "host/adp/adp-skills.tar.gz", "host/adp/skills/MANIFEST.json")
 
 
 def bundle(tmp_path, paths=REQUIRED):
@@ -33,7 +36,7 @@ def bundle(tmp_path, paths=REQUIRED):
             member.mode = 0o755 if "/bin/" in path or "/.bin/" in path else 0o644
             archive.addfile(member, io.BytesIO(data))
     manifest = {"schema_version": 1, "revision": "crew-r1", "source_revision": "a" * 40,
-                "crew_version": "0.8.0", "bundle_sha256": hashlib.sha256(output.read_bytes()).hexdigest()}
+                "crew_version": "0.11.2", "bundle_sha256": hashlib.sha256(output.read_bytes()).hexdigest()}
     return output, manifest
 
 
@@ -52,7 +55,7 @@ def test_installs_owner_service_once_and_reruns_without_touching_workspace(tmp_p
     (workspace / "memory.db").write_text("retained")
     calls = []
     first = INSTALLER.install(manifest, archive, prefix=prefix, unit_dir=units, run=runner(calls))
-    assert first == {"profile_revision": "crew-r1", "crew_version": "0.8.0",
+    assert first == {"profile_revision": "crew-r1", "crew_version": "0.11.2",
                      "bundle_sha256": manifest["bundle_sha256"], "service": "adp-crew.service",
                      "host_service": "adp-crew-host.service", "checkpoint_timer": "adp-crew-checkpoint.timer"}
     assert (prefix / "current").readlink() == Path("crew-r1")
@@ -177,7 +180,7 @@ def test_failed_daemon_reload_restores_previous_units_and_current_profile(tmp_pa
     assert (prefix / "current").readlink() == Path("crew-r2")
 
 
-@pytest.mark.parametrize("missing", ["host/node", "clients/node_modules/.bin/node", "host/crew-host-dashboard.js", "host/crew-host-model.js", "host/crew-host-bootstrap.js", "host/adp/adp-mcp.py"])
+@pytest.mark.parametrize("missing", ["host/node", "clients/node_modules/.bin/node", "host/crew-host-dashboard.js", "host/crew-host-model.js", "host/crew-host-bootstrap.js", "host/adp/adp-mcp.py", "host/adp/adp", "host/adp/adp-skills.tar.gz", "host/adp/skills/MANIFEST.json", "host/adp/adp-gitlab.py", "host/adp/adp_gitlab_auth.py", "host/glab"])
 def test_missing_pinned_host_transport_is_not_published(tmp_path, missing):
     archive, manifest = bundle(tmp_path, paths=tuple(path for path in REQUIRED if path != missing))
     with pytest.raises(ValueError, match="incomplete"):

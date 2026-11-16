@@ -1,0 +1,178 @@
+name: Product Context Evaluation
+run-name: Product Context ${{ inputs.mode || 'integration' }} ${{ inputs.wave || 'requested' }} at ${{ github.sha }}
+
+on:
+  push:
+    branches: [main]
+    paths: [modules/agent-context/eval/product_context/wave-request.json]
+  workflow_dispatch:
+    inputs:
+      source_revision:
+        description: Immutable main commit to evaluate
+        type: string
+        required: true
+      mode:
+        type: choice
+        options: [qualify, integration, live]
+        default: qualify
+      wave:
+        type: choice
+        options: [w1, w2, w3]
+        default: w1
+
+permissions:
+  contents: read
+
+concurrency:
+  group: product-context-evaluation-${{ github.sha }}-${{ inputs.mode || 'integration' }}-${{ inputs.wave || 'requested' }}
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  verify-source:
+    name: Verify immutable reviewed source
+    if: github.ref == 'refs/heads/main'
+    runs-on: arc-runner-org
+    timeout-minutes: 5
+    outputs:
+      source_revision: ${{ steps.selection.outputs.source_revision }}
+      mode: ${{ steps.selection.outputs.mode }}
+      wave: ${{ steps.selection.outputs.wave }}
+    env:
+      PRODUCT_CONTEXT_REVISION: ${{ inputs.source_revision }}
+      PRODUCT_CONTEXT_MODE: ${{ inputs.mode }}
+      PRODUCT_CONTEXT_WAVE: ${{ inputs.wave }}
+      GITHUB_WORKFLOW_SHA: ${{ github.workflow_sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Require the immutable event source before protected access
+        id: selection
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 modules/agent-context/scripts/product-context-ci.py select \
+            --source . --directory "$RUNNER_TEMP/product-context-source-check"
+
+  evaluate:
+    name: Evaluate Product Context
+    needs: verify-source
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: arc-runner-org
+    timeout-minutes: 45
+    environment: adp-gateway-deploy-dev
+    env:
+      PRODUCT_CONTEXT_MODE: ${{ needs.verify-source.outputs.mode }}
+      PRODUCT_CONTEXT_WAVE: ${{ needs.verify-source.outputs.wave }}
+      PRODUCT_CONTEXT_REVISION: ${{ needs.verify-source.outputs.source_revision }}
+      PRODUCT_CONTEXT_REGION: ${{ vars.ADP_DEPLOY_REGION }}
+      PRODUCT_CONTEXT_CHECKS_ROLE: ${{ vars.ADP_CHECKS_ROLE_ARN }}
+      PRODUCT_CONTEXT_WORKER_CLUSTER: ${{ vars.PRODUCT_CONTEXT_WORKER_CLUSTER }}
+      GITHUB_WORKFLOW_SHA: ${{ github.workflow_sha }}
+    steps:
+      - name: Initialize private evaluation directory
+        shell: bash
+        run: |
+          set -euo pipefail
+          install -d -m 700 "$RUNNER_TEMP/product-context-evaluation"
+          echo "CONTEXT_EVALUATION_DIR=$RUNNER_TEMP/product-context-evaluation" >> "$GITHUB_ENV"
+      - name: Require scoped Context browser authorization
+        env:
+          LIVE_BROWSER_AUTHORIZED: ${{ vars.PRODUCT_CONTEXT_LIVE_BROWSER_AUTOMATION_ENABLED }}
+        run: test "$LIVE_BROWSER_AUTHORIZED" = true
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.verify-source.outputs.source_revision }}
+          path: evaluated-source
+          persist-credentials: false
+      - name: Require exact evaluated checkout
+        run: test "$(git -C evaluated-source rev-parse HEAD)" = "$PRODUCT_CONTEXT_REVISION"
+      - uses: ./.github/actions/setup-gateway-python
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - name: Install evaluated source and client test dependencies
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import pathlib, subprocess, sys, tomllib
+          project = tomllib.loads(pathlib.Path('evaluated-source/modules/agent-context/pyproject.toml').read_text())
+          subprocess.run([
+              sys.executable, '-m', 'pip', 'install',
+              '-e', 'evaluated-source/modules/gateway[dev,tracing]',
+              '-e', 'evaluated-source/modules/L5-services[dev]',
+              '-e', 'evaluated-source/libs/python/adp-common[l5-consumers]',
+              'mcp>=1.28.0,<2', 'neo4j>=5.15,<6', 'python-ulid>=2,<5',
+              *project['project']['dependencies'],
+          ], check=True)
+          PY
+          npm ci --include=dev --prefix evaluated-source/modules/agent-factory/agent --no-audit --no-fund
+          npm ci --include=dev --prefix evaluated-source/modules/gateway/frontend --no-audit --no-fund
+      - name: Install browser and require worker observer
+        run: |
+          set -euo pipefail
+          mkdir -p "$CONTEXT_EVALUATION_DIR/browser"
+          chmod 700 "$CONTEXT_EVALUATION_DIR"
+          npm install --prefix "$CONTEXT_EVALUATION_DIR/browser" --no-audit --no-fund playwright@1.56.1
+          "$CONTEXT_EVALUATION_DIR/browser/node_modules/.bin/playwright" install chromium --with-deps
+          command -v kubectl
+          command -v aws
+      - uses: ./.github/actions/trusted-checks
+        with:
+          role_arn: ${{ vars.ADP_CHECKS_ROLE_ARN }}
+          region: ${{ vars.ADP_DEPLOY_REGION }}
+      - name: Resolve protected fixture and worker configuration
+        run: python3 modules/agent-context/scripts/product-context-ci.py setup --source evaluated-source --directory "$CONTEXT_EVALUATION_DIR"
+      - name: Run exact source with fresh owned fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          count=1
+          if [ "$PRODUCT_CONTEXT_MODE" = qualify ]; then count=2; fi
+          failed=0
+          for attempt in $(seq 1 "$count"); do
+            python3 evaluated-source/modules/agent-context/eval/product_context/runner.py \
+              --mode "$PRODUCT_CONTEXT_MODE" --wave "$PRODUCT_CONTEXT_WAVE" \
+              --target-config "$CONTEXT_EVALUATION_DIR/target.json" \
+              --output "$CONTEXT_EVALUATION_DIR/run-$attempt.json" || failed=1
+          done
+          exit "$failed"
+      - name: Summarize actual reports without runtime identities
+        if: always()
+        run: python3 modules/agent-context/scripts/product-context-ci.py summarize --source evaluated-source --directory "$CONTEXT_EVALUATION_DIR"
+      - name: Remove runner-local prior owner token
+        if: always()
+        run: rm -f "$CONTEXT_EVALUATION_DIR/prior-owner-token"
+      - name: Retain private reports and ownership journals
+        if: always()
+        uses: ./.github/actions/upload-ci-evidence-s3
+        with:
+          name: product-context-private-reports
+          path: |
+            ${{ runner.temp }}/product-context-evaluation/run-*.json
+            ${{ runner.temp }}/product-context-evaluation/run-*/fixtures.json
+            ${{ runner.temp }}/product-context-evaluation/run-*/operations.json
+            ${{ runner.temp }}/product-context-evaluation/run-*/chat-sessions-*.json
+            ${{ runner.temp }}/product-context-evaluation/run-*/*.xml
+            ${{ runner.temp }}/product-context-evaluation/run-*/*.log
+          if-no-files-found: warn
+          retention-days: 14
+          source-directory: ${{ github.workspace }}/evaluated-source
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: product-context-evaluation
+          path: ${{ runner.temp }}/product-context-evaluation/public/report.json
+          if-no-files-found: error
+          retention-days: 14

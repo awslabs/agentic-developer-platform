@@ -6,7 +6,9 @@ import importlib.util
 import json
 import stat
 import subprocess
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -72,6 +74,8 @@ class FakeAWS:
         self.fail_event = False
         self.rule = "ENABLED"
         self.mapping = "Enabled"
+        self.recursive_loop = "Terminate"
+        self.ignore_recursion_update = False
         self.archive = b"selected-worker-archive"
         self.source = SOURCE
         self.fail_repair = False
@@ -126,6 +130,15 @@ class FakeAWS:
             }
         if service == "lambda" and action == "get-event-source-mapping":
             return {"State": self.mapping}
+        if service == "lambda" and action == "get-function-recursion-config":
+            assert args[args.index("--function-name") + 1] == f"{self.prefix}-worker"
+            return {"RecursiveLoop": self.recursive_loop}
+        if service == "lambda" and action == "put-function-recursion-config":
+            assert args[args.index("--function-name") + 1] == f"{self.prefix}-worker"
+            assert self.mapping == "Disabled" and self.rule == "DISABLED"
+            if not self.ignore_recursion_update:
+                self.recursive_loop = args[args.index("--recursive-loop") + 1]
+            return {"RecursiveLoop": self.recursive_loop}
         if service == "lambda" and action == "update-event-source-mapping":
             self.mapping = "Disabled" if "--no-enabled" in args else "Enabled"
             return {}
@@ -254,7 +267,7 @@ class FakeAWS:
                             f"{base}/*/POST/{path}/*/invalidate",
                             f"{base}/*/GET/{path}/*",
                         ])
-                    if self.service in {"well_architected", "transform", "security"}:
+                    if self.service in {"well_architected", "transform", "security", "finops"}:
                         resources.append(f"{base}/*/POST/internal/v1/l5/{self.service.replace('_', '-')}/schedule-admissions")
                     if self.repair_policy_fault == "wide_path":
                         resources[0] = f"arn:aws:execute-api:{region}:{ACCOUNT}:testapi/*/*/internal/*"
@@ -481,6 +494,7 @@ def test_explicit_release_pauses_both_consumers_before_code_update_then_resumes(
     result, receipt = invoke(fake, monkeypatch, tmp_path, "resume")
     assert result == 0 and receipt["observed"]["mapping_state"] == "Enabled"
     assert receipt["observed"]["repair_state"] == "ENABLED"
+    assert receipt["observed"]["recursive_loop"] == "Allow"
     result, receipt = invoke(fake, monkeypatch, tmp_path, "teardown")
     assert (
         result == 0 and receipt["result"] == "retained" and fake.mapping == "Disabled"
@@ -507,6 +521,28 @@ def test_partial_publication_failure_stays_paused_and_compatible_rollback_repair
     assert result == 0 and receipt["observed"]["mapping_state"] == "Disabled"
     assert fake.code["adp-dev-l5-worker"] == fake.code["adp-dev-l5-repair"]
     assert invoke(fake, monkeypatch, tmp_path, "resume", source=fake.source)[0] == 0
+
+
+@pytest.mark.parametrize("service", ["security", "devops", "transform", "well_architected", "finops"])
+def test_resume_allows_only_the_selected_workers_bounded_queue_chain(monkeypatch, tmp_path, service):
+    fake = FakeAWS(service)
+    assert invoke(fake, monkeypatch, tmp_path, "rollout", service=service)[0] == 0
+    assert invoke(fake, monkeypatch, tmp_path, "resume", service=service)[0] == 0
+    updates = [call for call in fake.calls if call[:2] == ("lambda", "put-function-recursion-config")]
+    assert len(updates) == 1 and updates[0][updates[0].index("--function-name") + 1] == f"{fake.prefix}-worker"
+    assert fake.recursive_loop == "Allow"
+    assert invoke(fake, monkeypatch, tmp_path, "resume", service=service)[0] == 0
+    assert len([call for call in fake.calls if call[:2] == ("lambda", "put-function-recursion-config")]) == 1
+
+
+def test_resume_stays_paused_when_continuation_policy_readback_disagrees(monkeypatch, tmp_path):
+    fake = FakeAWS()
+    assert invoke(fake, monkeypatch, tmp_path, "rollout")[0] == 0
+    fake.ignore_recursion_update = True
+    result, receipt = invoke(fake, monkeypatch, tmp_path, "resume")
+    assert result == 1 and receipt["failure_stage"] == "bounded_queue_continuations"
+    assert fake.mapping == "Disabled" and fake.rule == "DISABLED"
+    assert receipt["observed"]["recursive_loop"] == "Terminate"
 
 
 @pytest.mark.parametrize("case", ["bad-role", "wrong-wheel", "tampered-archive"])
@@ -580,6 +616,20 @@ def test_workflow_and_terraform_keep_publication_explicit_and_durable():
         and "ignore_changes = [enabled]" in queue
     )
     assert queue.count("prevent_destroy = true") == 2
+
+    native = artifact_workflow["jobs"]["qualify-selected"]["steps"]
+    resume = next(index for index, step in enumerate(native) if step.get("id") == "resume")
+    report = next(index for index, step in enumerate(native) if step.get("id") == "reports")
+    credentials, cleanup = native[-2:]
+    assert resume < report < len(native) - 2
+    assert credentials["uses"] == "./.github/actions/trusted-deployment"
+    # A zero exit from a limited native readback is not full qualification.
+    # Missing delivery evidence and failures/cancellation must both restore pause.
+    expected = 'always() && contains(fromJSON(\'["success","failure","cancelled"]\'), steps.resume.outcome) && (failure() || cancelled() || steps.reports.outputs.delivery != \'staged\')'
+    assert credentials["if"] == cleanup["if"] == expected
+    assert "worker-lifecycle.py teardown" in cleanup["run"]
+    assert '--service "${L5_SERVICE//-/_}"' in cleanup["run"]
+    assert "incomplete-paused.json" in cleanup["run"]
 
 
 def test_failed_resume_pauses_both_consumers_and_retains_readback(
@@ -669,6 +719,36 @@ def test_service_rollout_only_changes_its_workers(monkeypatch, tmp_path, service
     assert receipt["service"] == service
 
 
+@pytest.mark.parametrize("route", ["current", "missing", "wildcard", "foreign_service"])
+def test_finops_rollout_requires_exact_monthly_admission_scope(monkeypatch, tmp_path, route):
+    fake = FakeAWS("finops")
+
+    def observed_policy(*args):
+        result = fake(*args)
+        if args[:2] == ("iam", "get-role-policy") and args[args.index("--role-name") + 1].endswith("-repair"):
+            resources = result["PolicyDocument"]["Statement"][-1]["Resource"]
+            expected = f"arn:aws:execute-api:us-east-1:{ACCOUNT}:testapi/*/POST/internal/v1/l5/finops/schedule-admissions"
+            assert resources[-1] == expected
+            if route == "missing":
+                resources.pop()
+            elif route == "wildcard":
+                resources[-1] = expected.replace("/finops/schedule-admissions", "/*")
+            elif route == "foreign_service":
+                resources[-1] = expected.replace("/finops/", "/security/")
+        return result
+
+    result, receipt = invoke(observed_policy, monkeypatch, tmp_path, "rollout", service="finops")
+    assert result == (0 if route == "current" else 1)
+    if route == "current":
+        assert receipt["observed"]["mapping_state"] == "Disabled"
+        assert receipt["observed"]["repair_state"] == "DISABLED"
+    else:
+        assert receipt["failure_stage"] == "installed_scope"
+        assert not any(call[:2] in {("lambda", "update-function-code"), ("lambda", "invoke"),
+                                   ("lambda", "update-event-source-mapping"), ("events", "enable-rule")}
+                       for call in fake.calls)
+
+
 def test_resume_keeps_consumers_paused_if_factory_owns_another_service(monkeypatch, tmp_path):
     fake = FakeAWS("finops")
     assert invoke(fake, monkeypatch, tmp_path, "rollout", service="finops")[0] == 0
@@ -678,6 +758,143 @@ def test_resume_keeps_consumers_paused_if_factory_owns_another_service(monkeypat
     assert result == 1 and receipt["result"] == "failed"
     assert fake.mapping == "Disabled" and fake.rule == "DISABLED"
     assert not any(call[:2] == ("events", "enable-rule") for call in fake.calls)
+
+
+def installed_runtime_probes(fake, monkeypatch):
+    """Use the installed entrypoint contract, with no database or provider methods."""
+    from l5_services.workers import devops_events, devops_readback, execution, recovery
+
+    handlers = {"worker": execution, "repair": recovery,
+                "native": devops_events, "readback": devops_readback}
+
+    def aws(*args):
+        if (args[:2] == ("lambda", "invoke")
+                and json.loads(args[args.index("--payload") + 1]) == {"l5_runtime_probe": 1}):
+            fake.calls.append(args)
+            function = args[args.index("--function-name") + 1]
+            handler = handlers[function.rsplit("-", 1)[-1]]
+            with monkeypatch.context() as environment:
+                field = "L5_CONSUMER_QUALIFICATION_CASES"
+                if field in fake.extra_environment:
+                    environment.setenv(field, fake.extra_environment[field])
+                else:
+                    environment.delenv(field, raising=False)
+                result = handler.lambda_handler(
+                    {"l5_runtime_probe": 1}, None,
+                    service=SimpleNamespace(service_id=fake.probe_service),
+                )
+            Path(args[-1]).write_text(json.dumps(result))
+            return {"StatusCode": 200}
+        return fake(*args)
+
+    return aws
+
+
+@pytest.mark.parametrize("service", ["security", "devops", "transform", "well_architected", "finops"])
+@pytest.mark.parametrize("qualification", [None, "", "[]", '[{"contribution_id":"retained"}]'])
+def test_resume_accepts_exact_installed_worker_and_repair_probe_contracts(
+    monkeypatch, tmp_path, service, qualification,
+):
+    # The deployment process's environment must not select installed capabilities.
+    monkeypatch.setenv("L5_CONSUMER_QUALIFICATION_CASES", "unrelated-runner-configuration")
+    fake = FakeAWS(service)
+    if qualification is not None:
+        fake.extra_environment["L5_CONSUMER_QUALIFICATION_CASES"] = qualification
+    assert invoke(fake, monkeypatch, tmp_path, "rollout", service=service)[0] == 0
+    aws = installed_runtime_probes(fake, monkeypatch)
+    result, receipt = invoke(aws, monkeypatch, tmp_path, "resume", service=service)
+    assert result == 0 and receipt["result"] == "passed"
+    assert set(receipt["database_readiness"]) == set(fake.code)
+    assert fake.mapping == "Enabled" and fake.rule == "ENABLED"
+
+
+@pytest.mark.parametrize("function,qualification,result", [
+    ("worker", "[]", {"service_id": "devops", "consumer_fixture_protocol": "l5-consumer-fixture-v1"}),
+    ("native", "[]", {"service_id": "devops", "consumer_fixture_protocol": "l5-consumer-fixture-v1"}),
+    ("readback", "[]", {"service_id": "devops", "consumer_fixture_protocol": "l5-consumer-fixture-v1"}),
+    ("repair", None, {"service_id": "devops", "consumer_fixture_protocol": "l5-consumer-fixture-v1"}),
+    ("repair", "", {"service_id": "devops", "consumer_fixture_protocol": "l5-consumer-fixture-v1"}),
+    ("repair", "[]", {"service_id": "devops"}),
+    ("repair", "[]", {"service_id": "devops", "consumer_fixture_protocol": "l5-consumer-fixture-v2"}),
+    ("repair", "[]", {"service_id": "devops", "consumer_fixture_protocol": True}),
+    ("repair", "[]", {"service_id": "security", "consumer_fixture_protocol": "l5-consumer-fixture-v1"}),
+    ("repair", "[]", {"service_id": "devops", "consumer_fixture_protocol": "l5-consumer-fixture-v1",
+                       "unexpected": "private-response-marker"}),
+    ("worker", None, {"service_id": "devops", "unexpected": "private-response-marker"}),
+    ("repair", "[]", []),
+    ("repair", "[]", "malformed-private-response-marker"),
+])
+def test_runtime_probe_contract_mismatch_keeps_every_consumer_paused(
+    monkeypatch, tmp_path, capsys, function, qualification, result,
+):
+    fake = FakeAWS("devops")
+    if qualification is not None:
+        fake.extra_environment["L5_CONSUMER_QUALIFICATION_CASES"] = qualification
+    assert invoke(fake, monkeypatch, tmp_path, "rollout", service="devops")[0] == 0
+    actual = installed_runtime_probes(fake, monkeypatch)
+    fake.calls.clear()
+
+    def aws(*args):
+        invoked = actual(*args)
+        if (args[:2] == ("lambda", "invoke")
+                and args[args.index("--function-name") + 1] == fake.prefix + "-" + function
+                and json.loads(args[args.index("--payload") + 1]) == {"l5_runtime_probe": 1}):
+            Path(args[-1]).write_text(result if isinstance(result, str) else json.dumps(result))
+        return invoked
+
+    code, receipt = invoke(aws, monkeypatch, tmp_path, "resume", service="devops")
+    assert code == 1 and receipt["failure_stage"] == "runtime_factory"
+    assert fake.mapping == "Disabled" and fake.rule == "DISABLED"
+    assert set(fake.event_rules.values()) == {"DISABLED"}
+    assert "database_readiness" not in receipt
+    assert "private-response-marker" not in json.dumps(receipt) + capsys.readouterr().err
+    assert not any(call[:2] == ("events", "enable-rule")
+                   or (call[:2] == ("lambda", "update-event-source-mapping") and "--enabled" in call)
+                   for call in fake.calls)
+
+
+def test_missing_repair_probe_body_cannot_reuse_worker_success(monkeypatch, tmp_path):
+    fake = FakeAWS()
+    assert invoke(fake, monkeypatch, tmp_path, "rollout")[0] == 0
+    fake.calls.clear()
+
+    def aws(*args):
+        if (args[:2] == ("lambda", "invoke")
+                and args[args.index("--function-name") + 1] == fake.prefix + "-repair"
+                and json.loads(args[args.index("--payload") + 1]) == {"l5_runtime_probe": 1}):
+            fake.calls.append(args)
+            return {"StatusCode": 200}
+        return fake(*args)
+
+    code, receipt = invoke(aws, monkeypatch, tmp_path, "resume")
+    assert code == 1 and receipt["failure_stage"] == "runtime_factory"
+    assert fake.mapping == "Disabled" and fake.rule == "DISABLED"
+    assert "database_readiness" not in receipt
+    assert not any(call[:2] == ("events", "enable-rule") for call in fake.calls)
+
+
+def test_runtime_probe_validation_needs_only_the_standard_library():
+    program = f"""
+import importlib.util, json
+from pathlib import Path
+spec = importlib.util.spec_from_file_location('lifecycle', {str(MODULE / 'scripts/worker-lifecycle.py')!r})
+lifecycle = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(lifecycle)
+def aws(*args):
+    if args[:2] == ('lambda', 'get-function-configuration'):
+        assert args[args.index('--function-name') + 1] == 'repair'
+        return {{'Environment': {{'Variables': {{'L5_CONSUMER_QUALIFICATION_CASES': '[]'}}}}}}
+    result = {{'service_id': 'security'}}
+    if args[args.index('--function-name') + 1] == 'repair':
+        result['consumer_fixture_protocol'] = 'l5-consumer-fixture-v1'
+    Path(args[-1]).write_text(json.dumps(result))
+    return {{'StatusCode': 200}}
+lifecycle.aws = aws
+lifecycle.verify_runtime('worker', 'repair', 'security')
+"""
+    result = subprocess.run([sys.executable, "-S", "-"], input=program,
+                            text=True, capture_output=True)
+    assert result.returncode == 0, result.stderr
 
 
 @pytest.mark.parametrize("service", ["security", "devops", "transform", "well_architected", "finops"])

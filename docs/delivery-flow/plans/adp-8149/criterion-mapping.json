@@ -1,0 +1,93 @@
+{
+  "EC-01": [
+    "https://github.com/aws-e/adp/issues/9789#AC-01",
+    "https://github.com/aws-e/adp/issues/9794#AC-01",
+    "https://github.com/aws-e/adp/issues/9794#AC-02"
+  ],
+  "EC-02": [
+    "https://github.com/aws-e/adp/issues/9789#AC-01",
+    "https://github.com/aws-e/adp/issues/9789#AC-04",
+    "https://github.com/aws-e/adp/issues/9796#AC-01",
+    "https://github.com/aws-e/adp/issues/9796#AC-03",
+    "https://github.com/aws-e/adp/issues/9795#AC-01",
+    "https://github.com/aws-e/adp/issues/9795#AC-03",
+    "https://github.com/aws-e/adp/issues/9831#AC-01",
+    "https://github.com/aws-e/adp/issues/9831#AC-02",
+    "https://github.com/aws-e/adp/issues/9832#AC-01",
+    "https://github.com/aws-e/adp/issues/9832#AC-02"
+  ],
+  "EC-03": [
+    "https://github.com/aws-e/adp/issues/9789#AC-02",
+    "https://github.com/aws-e/adp/issues/9789#AC-04",
+    "https://github.com/aws-e/adp/issues/9793#AC-01",
+    "https://github.com/aws-e/adp/issues/9793#AC-02",
+    "https://github.com/aws-e/adp/issues/9793#AC-03",
+    "https://github.com/aws-e/adp/issues/9793#AC-04"
+  ],
+  "EC-04": [
+    "https://github.com/aws-e/adp/issues/9796#AC-01",
+    "https://github.com/aws-e/adp/issues/9796#AC-02",
+    "https://github.com/aws-e/adp/issues/9796#AC-03",
+    "https://github.com/aws-e/adp/issues/9796#AC-04",
+    "https://github.com/aws-e/adp/issues/9797#AC-01",
+    "https://github.com/aws-e/adp/issues/9797#AC-02",
+    "https://github.com/aws-e/adp/issues/9797#AC-03",
+    "https://github.com/aws-e/adp/issues/9797#AC-04",
+    "https://github.com/aws-e/adp/issues/9798#AC-01",
+    "https://github.com/aws-e/adp/issues/9798#AC-02",
+    "https://github.com/aws-e/adp/issues/9798#AC-03",
+    "https://github.com/aws-e/adp/issues/9798#AC-04",
+    "https://github.com/aws-e/adp/issues/9795#AC-01",
+    "https://github.com/aws-e/adp/issues/9795#AC-02",
+    "https://github.com/aws-e/adp/issues/9795#AC-03",
+    "https://github.com/aws-e/adp/issues/9795#AC-04",
+    "https://github.com/aws-e/adp/issues/9799#AC-01",
+    "https://github.com/aws-e/adp/issues/9799#AC-02",
+    "https://github.com/aws-e/adp/issues/9799#AC-03",
+    "https://github.com/aws-e/adp/issues/9799#AC-04",
+    "https://github.com/aws-e/adp/issues/9800#AC-01",
+    "https://github.com/aws-e/adp/issues/9800#AC-02",
+    "https://github.com/aws-e/adp/issues/9800#AC-03",
+    "https://github.com/aws-e/adp/issues/9800#AC-04",
+    "https://github.com/aws-e/adp/issues/9790#AC-03",
+    "https://github.com/aws-e/adp/issues/9831#AC-01",
+    "https://github.com/aws-e/adp/issues/9831#AC-02",
+    "https://github.com/aws-e/adp/issues/9832#AC-01",
+    "https://github.com/aws-e/adp/issues/9832#AC-02"
+  ],
+  "EC-05": [
+    "https://github.com/aws-e/adp/issues/9789#AC-03",
+    "https://github.com/aws-e/adp/issues/9796#AC-02",
+    "https://github.com/aws-e/adp/issues/9792#AC-03",
+    "https://github.com/aws-e/adp/issues/9800#AC-02",
+    "https://github.com/aws-e/adp/issues/9800#AC-03",
+    "https://github.com/aws-e/adp/issues/9831#AC-01",
+    "https://github.com/aws-e/adp/issues/9831#AC-02",
+    "https://github.com/aws-e/adp/issues/9832#AC-01",
+    "https://github.com/aws-e/adp/issues/9832#AC-02"
+  ],
+  "EC-06": [
+    "https://github.com/aws-e/adp/issues/9792#AC-01",
+    "https://github.com/aws-e/adp/issues/9792#AC-02",
+    "https://github.com/aws-e/adp/issues/9792#AC-03",
+    "https://github.com/aws-e/adp/issues/9792#AC-04",
+    "https://github.com/aws-e/adp/issues/9800#AC-01",
+    "https://github.com/aws-e/adp/issues/9832#AC-01",
+    "https://github.com/aws-e/adp/issues/9832#AC-02"
+  ],
+  "EC-07": [
+    "https://github.com/aws-e/adp/issues/9791#AC-01",
+    "https://github.com/aws-e/adp/issues/9791#AC-02",
+    "https://github.com/aws-e/adp/issues/9791#AC-03",
+    "https://github.com/aws-e/adp/issues/9791#AC-04",
+    "https://github.com/aws-e/adp/issues/9793#AC-01",
+    "https://github.com/aws-e/adp/issues/9793#AC-04"
+  ],
+  "EC-08": [
+    "https://github.com/aws-e/adp/issues/9794#AC-01",
+    "https://github.com/aws-e/adp/issues/9796#AC-01",
+    "https://github.com/aws-e/adp/issues/9796#AC-03",
+    "https://github.com/aws-e/adp/issues/9798#AC-03",
+    "https://github.com/aws-e/adp/issues/9801#AC-03"
+  ]
+}

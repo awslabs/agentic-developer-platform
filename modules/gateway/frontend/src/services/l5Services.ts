@@ -5,19 +5,24 @@ export interface SecurityOptions {
   connections: RecordReference[];
   sources: RecordReference[];
   regions: string[];
-  capabilities: ('threat_model' | 'code_review')[];
+  capabilities: ('threat_model' | 'code_review' | 'vulnerability_remediation')[];
   unavailable_reasons: string[];
 }
 
 export interface SecuritySettings {
+  code_review_branch_selector?: RecordReference;
+  continuum_branch_selector?: RecordReference;
+  continuum_delivery_mode?: 'pull_request' | 'auto_merge';
+  continuum_auto_rescan?: boolean;
   limits?: SecurityLimits;
+  continuum?: { integration_ref: RecordReference; source_bucket: string };
   purpose?: string;
   classification?: string;
   profile_ref: RecordReference;
   source_refs: RecordReference[];
   connection_ref?: RecordReference;
   region?: string;
-  capabilities: ('threat_model' | 'code_review')[];
+  capabilities: ('threat_model' | 'code_review' | 'vulnerability_remediation')[];
   enabled: boolean;
   visibility: 'only_me' | 'product_team';
   exclusions: string[];
@@ -126,6 +131,9 @@ export type TransformConfiguration = Omit<SecurityConfiguration, 'settings'> & {
     transform: TransformSettings;
   };
 };
+export type TransformTrigger = SecuritySettings['triggers'][number] & {
+  goal?: TransformSettings['goal_defaults']; source_policy?: 'pinned';
+};
 export const transformPath = (productId: string, projectId: string) =>
   `/v1/products/${encodeURIComponent(productId)}/projects/${encodeURIComponent(projectId)}/services/transform`;
 export const getTransformOptions = (productId: string, projectId: string) =>
@@ -138,7 +146,8 @@ export const getTransformConfigurationVersion = (productId: string, projectId: s
   apiClient.requestWithEtag<TransformConfiguration>(`${transformPath(productId, projectId)}/configuration/versions/${revision}`);
 export const saveTransformConfiguration = (
   productId: string, projectId: string, choices: { service_id: 'transform'; capabilities: TransformOptions['capabilities'];
-    enabled: boolean; transform: TransformSettings; source_refs?: RecordReference[]; overrides?: SecuritySettings['overrides'] },
+    enabled: boolean; transform: TransformSettings; source_refs?: RecordReference[]; overrides?: SecuritySettings['overrides'];
+    triggers?: TransformTrigger[] },
   etag?: string, receipt = productReceipt(),
 ) => apiClient.requestWithEtag<TransformConfiguration>(`${transformPath(productId, projectId)}/configuration`, {
   method: 'PUT', headers: { 'Idempotency-Key': receipt, ...(etag ? { 'If-Match': etag } : { 'If-None-Match': '*' }) }, body: choices,
@@ -162,6 +171,15 @@ export interface TransformResult {
 }
 export const listTransformBindings = (productId: string, projectId: string) =>
   apiClient.get<{ items: SecurityBinding[] }>(`${transformPath(productId, projectId)}/bindings`);
+export const getTransformBinding = (productId: string, projectId: string, bindingId: string) =>
+  apiClient.requestWithEtag<SecurityBinding>(`${transformPath(productId, projectId)}/bindings/${encodeURIComponent(bindingId)}`);
+export const startTransformBindingOperation = (
+  productId: string, projectId: string, request: BindingRequest, etag?: string, receipt = productReceipt(),
+) => apiClient.requestWithEtag<SecurityBindingOperation>(`${transformPath(productId, projectId)}/binding-operations`, {
+  method: 'POST', headers: { 'Idempotency-Key': receipt, ...(etag ? { 'If-Match': etag } : {}) }, body: request,
+});
+export const getTransformBindingOperation = (productId: string, projectId: string, operationId: string) =>
+  apiClient.get<SecurityBindingOperation>(`${transformPath(productId, projectId)}/binding-operations/${encodeURIComponent(operationId)}`);
 export const listTransformRuns = (productId: string, projectId: string, cursor?: string) =>
   apiClient.get<{ items: TransformRun[]; next_cursor?: string }>(`${transformPath(productId, projectId)}/runs${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`);
 export const getTransformRun = (productId: string, projectId: string, runId: string) =>
@@ -192,6 +210,7 @@ export interface DevOpsOptions {
   unavailable_reasons: string[];
 }
 export interface DevOpsSettings {
+  classification?: string | null;
   profile_ref: RecordReference;
   source_refs: RecordReference[];
   region?: string;
@@ -209,7 +228,7 @@ export interface DevOpsSettings {
     existing_space_id?: string;
     accounts: unknown[];
     integrations: unknown[];
-    access_policy_ref: RecordReference;
+    access_policy_ref?: RecordReference;
     authentication_mode: 'scoped_iam_federation';
     permitted_native_actions: string[];
     knowledge_policy: { source_refs: RecordReference[]; visibility: 'only_me' | 'product_team'; publish_results: boolean; refresh: 'manual' | 'on_change' };
@@ -238,9 +257,9 @@ export type DevOpsBinding = Omit<SecurityBinding, 'readiness'> & {
   assets?: { kind: string; status: string; reason?: string }[];
   readiness: (SecurityReadinessEntry & { configuration_revision?: number; binding_generation?: number; valid_until?: string })[];
 };
-export type DevOpsRun = Omit<SecurityRun, 'input'> & { origin?: 'adp_submitted' | 'native' };
+export type DevOpsRun = Omit<SecurityRun, 'input'> & { input?: DevOpsRunInput; origin?: 'adp_submitted' | 'native'; native_job_ref?: RecordReference | null; admission?: SecurityRun['admission'] & { admitted_at?: string } };
 export interface DevOpsReportArtifact { artifact_id: string; version: string; sha256: string; media_type: 'application/json'; bytes: number }
-export type DevOpsResult = Omit<SecurityResult, 'provider_outcome'> & { origin?: 'adp_submitted' | 'native'; service_id?: string; native_event_ref?: RecordReference; native_task_id?: string; evidence_ref?: DevOpsReportArtifact; provider_outcome?: 'completed' | 'failed' | 'stopped' | 'outcome_unknown' };
+export type DevOpsResult = Omit<SecurityResult, 'provider_outcome' | 'native_job_ref'> & { native_job_ref: RecordReference; origin?: 'adp_submitted' | 'native'; service_id?: string; native_event_ref?: RecordReference; native_task_id?: string; evidence_ref?: DevOpsReportArtifact; provider_outcome?: 'completed' | 'failed' | 'stopped' | 'outcome_unknown' };
 export interface DevOpsEvent { event_id: string; scope: SecurityScope; binding_id: string; origin: 'native_event'; state: string; received_at: string; result_ref?: RecordReference }
 export interface DevOpsPrevention { binding_id: string; configuration_revision: number; status: 'ready' | 'blocked'; reason: string | null; desired: { enabled: boolean }; observed: unknown }
 
@@ -282,6 +301,13 @@ export const listDevOpsRuns = (productId: string, projectId: string, cursor?: st
   apiClient.get<{ items: DevOpsRun[]; next_cursor?: string }>(`${devOpsPath(productId, projectId)}/runs${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`);
 export const getDevOpsRun = (productId: string, projectId: string, runId: string) =>
   apiClient.requestWithEtag<DevOpsRun>(`${devOpsPath(productId, projectId)}/runs/${encodeURIComponent(runId)}`);
+export const reconcileDevOpsRun = (productId: string, projectId: string, runId: string, receipt: string,
+  recovery?: Pick<DevOpsRun, 'revision' | 'native_job_ref'>) =>
+  apiClient.requestWithEtag<DevOpsRun>(`${devOpsPath(productId, projectId)}/runs/${encodeURIComponent(runId)}/reconcile`, {
+    method: 'POST', headers: { 'Idempotency-Key': receipt },
+    body: { reason: 'Read the existing investigation and collect its report without starting another investigation.',
+      ...(recovery ? { authorize_readback: true, expected_revision: recovery.revision, native_job_ref: recovery.native_job_ref } : {}) },
+  });
 export const submitDevOpsRun = (productId: string, projectId: string, input: DevOpsRunInput, receipt = productReceipt(), observationId?: string) =>
   apiClient.requestWithEtag<DevOpsRun>(`${devOpsPath(productId, projectId)}/runs`, {
     method: 'POST', headers: { 'Idempotency-Key': receipt, ...(observationId ? { 'X-ADP-Observation-Effect': observationId, 'X-ADP-Observation-Operation': 'submit' } : {}) }, body: input,
@@ -305,6 +331,35 @@ export const getSecurityOptions = (productId: string, projectId: string) =>
 
 export const getSecurityConfiguration = (productId: string, projectId: string) =>
   apiClient.requestWithEtag<SecurityConfiguration>(`${securityPath(productId, projectId)}/configuration`);
+
+export interface SecurityContinuumBranches {
+  source_connection_id: string;
+  repository_id: string;
+  repository: string;
+  default_branch: string;
+  branches: { name: string; commit_sha: string }[];
+  page: number;
+  next_page: number | null;
+}
+export const getSecurityContinuumBranches = (productId: string, projectId: string, source: RecordReference, page = 1, branch?: string, capability?: 'code_review' | 'vulnerability_remediation') =>
+  apiClient.get<SecurityContinuumBranches>(`${securityPath(productId, projectId)}/continuum/branches?${new URLSearchParams({
+    source_connection_id: source.source_connection_id, repository_id: source.record_id, page: String(page),
+    ...(branch ? { branch } : {}), ...(capability ? { capability } : {}),
+  })}`);
+
+export interface SecurityContinuumTarget {
+  capability?: 'code_review' | 'vulnerability_remediation';
+  target_id: string;
+  selector: RecordReference;
+  source_ref: RecordReference;
+  configuration_revision: number;
+  binding_id: string;
+}
+export const prepareSecurityContinuumTarget = (productId: string, projectId: string,
+  request: { configuration_revision: number; binding_id: string; capability?: 'code_review' | 'vulnerability_remediation' }, receipt: string, signal?: AbortSignal) =>
+  apiClient.request<{ input: SecurityRunInput; target: SecurityContinuumTarget }>(`${securityPath(productId, projectId)}/continuum/targets`, {
+    method: 'POST', body: request, headers: { 'Idempotency-Key': receipt }, ...(signal ? { signal } : {}),
+  });
 
 export interface SourceCapturePreflightResult {
   configuration_id: string;
@@ -384,7 +439,9 @@ export interface SecurityBinding {
  *  be rendered through securityReadinessSummary rather than assumed present. */
 export interface SecurityReadinessEntry {
   kind?: string;
+  observation?: Record<string, unknown>;
   registration?: { [key: string]: unknown };
+  selection?: SecuritySettings['continuum'];
   native_model_ref?: RecordReference;
   candidate_id?: string;
   observed_at?: string;
@@ -395,6 +452,7 @@ export interface SecurityReadinessEntry {
 
 const readinessKindLabels: { [kind: string]: string } = {
   code_review_source_registration: 'code review source registration',
+  continuum_integration: 'Continuum vulnerability remediation integration',
   threat_model: 'threat model',
   threat_model_outcome_unknown: 'threat model outcome unknown',
   threat_model_selection_required: 'threat model selection required',
@@ -456,29 +514,33 @@ export interface SecurityRunInput {
   sources: RecordReference[];
   pr_base?: string;
   pr_head?: string;
+  continuum_target?: { target_id: string; target_sha256: string };
 }
 
 export interface SecurityRunMonitoring {
-  state: 'not_started' | 'current' | 'overdue' | 'degraded' | 'finished';
+  state: 'not_started' | 'current' | 'overdue' | 'degraded' | 'finished' | 'recovery_pending';
   progress_state: 'unknown' | 'observed' | 'suspected_stalled';
   poll_attempts: number;
   consecutive_poll_errors: number;
   last_poll_attempt_at?: string;
-  last_poll_error?: { code: string };
+  last_poll_error?: { code: string; stage?: string; cause?: string; message?: string; action?: string; next_action?: string };
   last_successful_poll_at?: string;
   next_poll_at?: string;
   last_progress_at?: string;
   progress_baseline_at?: string;
   latest_observation?: {
+    status?: string;
     native_status?: string;
     outcome: string;
     progress_coverage: 'complete' | 'partial' | 'unavailable';
-    phases?: { name: string; native_status?: string }[];
-    tasks?: { running: number; completed: number; failed: number; stopped: number; unknown: number };
+    phases?: { name: string; status?: string; native_status?: string }[];
+    tasks?: { task_id: string; status: string; created_at?: string; updated_at?: string }[]
+      | { running: number; completed: number; failed: number; stopped: number; unknown: number };
   };
 }
 
 export interface SecurityRun {
+  continuum_target_detail?: SecurityContinuumTarget;
   scope: SecurityScope;
   run_id: string;
   revision: number;
@@ -509,7 +571,19 @@ export const mutateSecurityRun = (
   method: 'POST', headers: { 'Idempotency-Key': receipt }, body: { reason }, ...(signal ? { signal } : {}),
 });
 
+export interface SecurityNativeJobReference {
+  tenant_id: string;
+  project_id: string;
+  agent_space_id: string;
+  artifact_id: string;
+  threat_model_id: string;
+  threat_model_job_id: string;
+}
+
+export interface ContinuumPatch { patch: string; patchSha256?: string; format?: string; delivery?: { status: string } }
+export interface ContinuumArtifact { artifactId: string; artifactType: string; issue_id: string; body?: { patch?: ContinuumPatch; remediationProposal?: ContinuumPatch } }
 export interface SecurityResult {
+  continuum?: { remediation_state: string; fixed: false; artifacts: ContinuumArtifact[] };
   scope: SecurityScope;
   result_id: string;
   run_id: string;
@@ -519,10 +593,12 @@ export interface SecurityResult {
   coverage_mode: string;
   finding_count?: number;
   provider_outcome?: 'completed' | 'failed' | 'outcome_unknown';
-  native_job_ref: RecordReference;
+  native_job_ref: RecordReference | SecurityNativeJobReference;
   admission?: { adapter_revision: string; binding_generation: number; source_snapshots: { source_ref: RecordReference; snapshot_id: string }[] };
   publication_id?: string;
 }
+
+export type SecurityFindingLocation = string | { filePath: string; lineStart?: number; lineEnd?: number };
 
 export interface SecurityFinding {
   finding_id: string;
@@ -533,7 +609,7 @@ export interface SecurityFinding {
   validation: 'candidate' | 'supported' | 'contradicted' | 'unverified';
   source_refs: RecordReference[];
   evidence: { artifact_id: string; version: string }[];
-  locations: string[];
+  locations: SecurityFindingLocation[];
   assumptions: string[];
   mitigations: string[];
 }
@@ -567,8 +643,10 @@ export interface SecurityPublication {
 const resultPath = (productId: string, projectId: string, resultId: string) =>
   `${securityPath(productId, projectId)}/results/${encodeURIComponent(resultId)}`;
 
-export const listSecurityResults = (productId: string, projectId: string, cursor?: string) =>
-  apiClient.get<{ items: SecurityResult[]; next_cursor?: string }>(`${securityPath(productId, projectId)}/results${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`);
+export const listSecurityResults = (productId: string, projectId: string, cursor?: string, runId?: string) => {
+  const query = [cursor ? `cursor=${encodeURIComponent(cursor)}` : '', runId ? `run_id=${encodeURIComponent(runId)}` : ''].filter(Boolean).join('&');
+  return apiClient.get<{ items: SecurityResult[]; next_cursor?: string }>(`${securityPath(productId, projectId)}/results${query ? `?${query}` : ''}`);
+};
 export const getSecurityResult = (productId: string, projectId: string, resultId: string) =>
   apiClient.get<SecurityResult>(resultPath(productId, projectId, resultId));
 export const listSecurityFindings = (productId: string, projectId: string, resultId: string, cursor?: string) =>
@@ -599,6 +677,7 @@ export type FinOpsBinding = SecurityBinding;
 export type FinOpsRun = SecurityRun;
 export interface FinOpsRunInput {
   service_id: 'finops'; capability: 'cost_inquiry'; configuration_revision: number; binding_id: string;
+  sources?: RecordReference[];
   question: string; query: {
     start: string; end: string; metric: 'UnblendedCost'; granularity: 'DAILY' | 'MONTHLY';
     group_by: ('SERVICE' | 'LINKED_ACCOUNT')[]; currency: string;
@@ -708,3 +787,220 @@ export const compareWellArchitectedResults = (productId: string, projectId: stri
     { baseline_result_id: baselineId, candidate_result_id: candidateId });
 export const getWellArchitectedPublicationStatus = (productId: string, projectId: string, resultId: string) =>
   apiClient.get<WellArchitectedPublicationStatus>(`${wellArchitectedPath(productId, projectId)}/results/${encodeURIComponent(resultId)}/publication-status`);
+
+export interface SecurityRemediationContinuation {
+  schema: 'continuum-continuation/v1';
+  mode: 'server';
+  operation_id: string;
+  state: 'queued' | 'running' | 'waiting' | 'blocked' | 'unknown' | 'complete';
+  stage: 'waiting_task' | 'waiting_validation' | 'waiting_publication' | 'waiting_scan' | 'waiting_ci' | 'waiting_merge' | 'complete';
+  reason_code: string | null;
+  updated_at: string;
+  expires_at: string;
+  retry_at: string | null;
+}
+export interface SecurityPublicationPhase {
+  schema: 'remediation-publication-phase/v1';
+  operation_id: string;
+  source_task_id: string;
+  state: 'queued' | 'running' | 'confirmed' | 'unknown' | 'blocked';
+  reason_code: string | null;
+  updated_at: string;
+  expires_at: string;
+  diagnostic?: { stage: string; category: string; http_status: number | null };
+  retained_validation_count: number;
+  retained_check_count: number;
+  task_resumed: false;
+  validation_reexecuted: false;
+}
+export interface SecurityPublicationRefRecovery {
+  schema: 'remediation-publication-ref-recovery/v1';
+  operation_id: string;
+  publication_operation_id: string;
+  source_task_id: string;
+  state: 'queued' | 'running' | 'unknown' | 'confirmed';
+  reason_code: string | null;
+  diagnostic?: SecurityPublicationPhase['diagnostic'];
+  updated_at: string;
+  expires_at: string;
+  prior_git_objects: 'may_exist';
+  task_resumed: false;
+  validation_reexecuted: false;
+}
+export interface SecurityPublicationAmendment {
+  schema: 'remediation-publication-amendment/v1';
+  operation_id: string;
+  state: 'prepared' | 'running' | 'unknown' | 'confirmed' | 'blocked';
+  source_head_revision: string;
+  head_revision?: string;
+  plan_sha256: string;
+  upstream_commit: string;
+  paths: string[];
+  correction_sha256: string;
+  reason_code: string | null;
+  validation_inherited: true;
+  validation_reexecuted: false;
+  scan_revision?: string;
+}
+export interface SecurityRemediationCi {
+  head_revision: string;
+  state: 'pending' | 'passed' | 'blocked';
+  reason_codes: string[];
+}
+export interface SecurityRemediationReceipt {
+  continuum_target_detail?: SecurityContinuumTarget;
+  ci?: SecurityRemediationCi;
+  publication_phase?: SecurityPublicationPhase;
+  publication_recovery_available?: boolean;
+  publication_ref_recovery_available?: boolean;
+  publication_ref_recovery?: SecurityPublicationRefRecovery;
+  publication_amendment?: SecurityPublicationAmendment;
+  amended_publication?: { provider: 'github'; url: string; number: number; branch: string; head_revision: string;
+    source_head_revision: string; amendment_operation_id: string; equivalence_receipt_sha256: string; validation_status: 'inherited' };
+  continuation?: SecurityRemediationContinuation;
+  attempt_id?: string | null;
+  attempt_number?: number;
+  predecessor_task_id?: string | null;
+  retry_allowed?: boolean;
+  retry_blocker?: { code: string; message: string } | null;
+  delivery_mode?: 'pull_request' | 'auto_merge';
+  merge_verified?: boolean;
+  merge?: { state: 'pending' | 'waiting' | 'blocked' | 'outcome_unknown' | 'queued' | 'merged';
+    head_revision: string; reason_codes: string[]; observed_at?: string; merge_commit?: string;
+    method?: 'merge' | 'squash' | 'rebase' | 'queue'; queue_entry_id?: string };
+  state: string; fixed: boolean; idempotency_key: string; task_request: Record<string, unknown>;
+  auto_rescan?: boolean;
+  rescan_readiness?: { operation_id: string; state: string; binding_id: string; binding_generation: number };
+  patch_artifact_ids?: string[];
+  task_board_enabled?: boolean;
+  board_upload?: { content: string; content_sha256: string; content_length: number };
+  review_constraints?: string[];
+  task_id?: string; verified_revision?: string;
+  candidate_run_id?: string; candidate_result_id?: string; candidate_run_state?: string;
+  publication?: { provider: 'github'; url: string; number: number; branch: string; head_revision: string; validation_status: 'passed' };
+  patch_upload?: { patch: string; content_type?: 'application/json' | 'text/plain'; parts: { offset: number; content_length: number; content_sha256: string }[] };
+  task_observation?: { state: string; validated_commit?: string; publication_url?: string;
+    publication_phase?: 'completed'; phase_completion_receipt?: string;
+    error?: { code: string; message: string } };
+}
+export interface SecurityRemediationAttempt {
+  attempt_id: string | null;
+  attempt_number: number;
+  predecessor_task_id: string | null;
+  task_id?: string;
+  state: string;
+  error?: { code: string; message: string };
+  created_at?: string;
+  retry_allowed: boolean;
+  retry_blocker: { code: string; message: string } | null;
+}
+export interface SecurityRemediationAttempts {
+  current_attempt_id: string | null;
+  attempts: SecurityRemediationAttempt[];
+}
+export interface SecurityRemediationContext {
+  continuum_target_detail?: SecurityContinuumTarget;
+  delivery_mode?: 'pull_request' | 'auto_merge';
+  auto_merge_allowed?: boolean;
+  auto_rescan?: boolean;
+  repository_alias: string;
+  repository: { provider: string; repository_id: string; repository: string };
+  acceptance_criteria: string[];
+  patch_artifact_ids: string[];
+  review_constraints: string[];
+  validation_checks: { name: string }[];
+}
+const continuumPatchPath = (productId: string, projectId: string, resultId: string, artifactId: string) =>
+  `${securityPath(productId, projectId)}/results/${encodeURIComponent(resultId)}/continuum-patches/${encodeURIComponent(artifactId)}`;
+const continuumAttemptPath = (productId: string, projectId: string, resultId: string, artifactId: string,
+  operation: string, attemptId?: string | null) =>
+  `${continuumPatchPath(productId, projectId, resultId, artifactId)}/${operation}${attemptId ? `?attempt_id=${encodeURIComponent(attemptId)}` : ''}`;
+function requireRemediationAttempt(receipt: SecurityRemediationReceipt, attemptId?: string | null) {
+  if ((receipt.attempt_id ?? null) !== (attemptId ?? null)) throw new Error('The repair attempt changed');
+  return receipt;
+}
+export const getContinuumRemediationContext = (productId: string, projectId: string, resultId: string, artifactId: string) =>
+  apiClient.get<SecurityRemediationContext>(`${continuumPatchPath(productId, projectId, resultId, artifactId)}/context`);
+export const getContinuumRemediationAttempts = (productId: string, projectId: string, resultId: string, artifactId: string) =>
+  apiClient.get<SecurityRemediationAttempts>(`${continuumPatchPath(productId, projectId, resultId, artifactId)}/attempts`);
+export const retryContinuumRemediation = (productId: string, projectId: string, resultId: string, artifactId: string,
+  expectedPredecessorTaskId: string, reason: string, key = `continuum-retry-${expectedPredecessorTaskId}`) =>
+  apiClient.request<SecurityRemediationReceipt>(`${continuumPatchPath(productId, projectId, resultId, artifactId)}/retry`, {
+    method: 'POST', body: { expected_predecessor_task_id: expectedPredecessorTaskId, reason }, headers: { 'Idempotency-Key': key },
+  }).then(receipt => {
+    if (!receipt.attempt_id || receipt.predecessor_task_id !== expectedPredecessorTaskId) throw new Error('The linked repair attempt was not confirmed');
+    return receipt;
+  });
+export const getContinuumRemediationStatus = (productId: string, projectId: string, resultId: string, artifactId: string, attemptId?: string | null) =>
+  apiClient.get<SecurityRemediationReceipt>(continuumAttemptPath(productId, projectId, resultId, artifactId, 'status', attemptId))
+    .then(receipt => requireRemediationAttempt(receipt, attemptId));
+export const continueContinuumPublication = (productId: string, projectId: string, resultId: string, artifactId: string, attemptId?: string | null) =>
+  apiClient.post<SecurityRemediationReceipt>(continuumAttemptPath(productId, projectId, resultId, artifactId, 'publication-continue', attemptId), {})
+    .then(receipt => requireRemediationAttempt(receipt, attemptId));
+export const planContinuumRemediationRescan = (productId: string, projectId: string, resultId: string, artifactId: string, attemptId?: string | null) =>
+  apiClient.post<SecurityRemediationReceipt>(continuumAttemptPath(productId, projectId, resultId, artifactId, 'rescan-plan', attemptId), {})
+    .then(receipt => requireRemediationAttempt(receipt, attemptId));
+export const startContinuumRemediationRescan = (productId: string, projectId: string, resultId: string, artifactId: string, attemptId?: string | null) =>
+  apiClient.post<SecurityRemediationReceipt>(continuumAttemptPath(productId, projectId, resultId, artifactId, 'rescan-start', attemptId), {})
+    .then(receipt => requireRemediationAttempt(receipt, attemptId));
+export const mergeContinuumRemediation = (productId: string, projectId: string, resultId: string, artifactId: string, attemptId?: string | null) =>
+  apiClient.post<SecurityRemediationReceipt>(continuumAttemptPath(productId, projectId, resultId, artifactId, 'merge', attemptId), {})
+    .then(receipt => requireRemediationAttempt(receipt, attemptId));
+export const prepareContinuumRemediation = (productId: string, projectId: string, resultId: string, artifactId: string,
+  repositoryAlias: string, acceptanceCriteria: string[], artifactIds?: string[], patchArtifactIds?: string[], reviewConstraints?: string[], autoRescan?: boolean,
+  deliveryMode?: 'pull_request' | 'auto_merge', taskBoard?: boolean, boardArtifactId?: string, attemptId?: string | null) => apiClient.request<SecurityRemediationReceipt>(
+  continuumAttemptPath(productId, projectId, resultId, artifactId, 'prepare', attemptId),
+  { method: 'POST', body: { repository_alias: repositoryAlias, acceptance_criteria: acceptanceCriteria,
+      ...(artifactIds ? { artifact_ids: artifactIds } : {}), ...(patchArtifactIds ? { patch_artifact_ids: patchArtifactIds } : {}),
+      ...(reviewConstraints ? { review_constraints: reviewConstraints } : {}), ...(autoRescan !== undefined ? { auto_rescan: autoRescan } : {}),
+      ...(deliveryMode ? { delivery_mode: deliveryMode } : {}), ...(taskBoard !== undefined ? { task_board: taskBoard } : {}),
+      ...(boardArtifactId ? { board_artifact_id: boardArtifactId } : {}) },
+    headers: { 'Idempotency-Key': attemptId ? `continuum-prepare-${attemptId}` : `continuum:${resultId}:${artifactId}` } })
+    .then(receipt => requireRemediationAttempt(receipt, attemptId));
+export const verifyContinuumRemediation = (productId: string, projectId: string, resultId: string, artifactId: string,
+  taskId?: string, candidateResultId?: string, attemptId?: string | null) => apiClient.post<SecurityRemediationReceipt>(
+  continuumAttemptPath(productId, projectId, resultId, artifactId, 'verify', attemptId),
+  { ...(taskId ? { task_id: taskId } : {}), ...(candidateResultId ? { candidate_result_id: candidateResultId } : {}) })
+    .then(receipt => requireRemediationAttempt(receipt, attemptId));
+export const startContinuumRemediationTask = (receipt: SecurityRemediationReceipt) => apiClient.request<{ task_id: string }>(
+  '/v1/tasks', { method: 'POST', body: receipt.task_request, headers: { 'Idempotency-Key': receipt.idempotency_key } });
+
+export async function uploadContinuumPatchArtifacts(productId: string, projectId: string, resultId: string,
+  artifactId: string, receipt: SecurityRemediationReceipt): Promise<SecurityRemediationReceipt> {
+  let saved = receipt;
+  if (saved.state === 'awaiting_artifacts') {
+    if (!saved.patch_upload) throw new Error('Retained patch bytes are unavailable');
+    const content = new TextEncoder().encode(saved.patch_upload.patch);
+    const contentType = saved.patch_upload.content_type ?? 'text/plain';
+    const artifactIds: string[] = [];
+    for (const [index, part] of saved.patch_upload.parts.entries()) {
+      const filename = contentType === 'application/json' ? `continuum-${index}.json` : `continuum-${index}.patch-part`;
+      const form = new FormData();
+      form.append('metadata', JSON.stringify({ schema_version: '1.0', content_type: contentType,
+        content_sha256: part.content_sha256, content_length: part.content_length, filename }));
+      form.append('content', new Blob([content.slice(part.offset, part.offset + part.content_length)], { type: contentType }), filename);
+      const uploaded = await apiClient.request<{ artifact_id: string; content_sha256: string }>('/v1/task-artifacts', { method: 'POST', body: form });
+      if (uploaded.content_sha256 !== part.content_sha256) throw new Error('Patch upload digest differs');
+      artifactIds.push(uploaded.artifact_id);
+    }
+    const inputs = saved.task_request.inputs as { repository_binding: string };
+    saved = await prepareContinuumRemediation(productId, projectId, resultId, artifactId, inputs.repository_binding,
+      saved.task_request.acceptance_criteria as string[], artifactIds, saved.patch_artifact_ids, saved.review_constraints,
+      saved.auto_rescan, saved.delivery_mode ?? 'pull_request', saved.task_board_enabled, undefined, saved.attempt_id);
+  }
+  if (saved.state !== 'awaiting_board') return saved;
+  if (!saved.task_board_enabled || !saved.board_upload) throw new Error('Retained Task board is unavailable');
+  const board = saved.board_upload;
+  const bytes = new TextEncoder().encode(board.content);
+  if (bytes.byteLength !== board.content_length) throw new Error('Task board upload length differs');
+  const form = new FormData();
+  form.append('metadata', JSON.stringify({ schema_version: '1.0', content_type: 'application/json',
+    content_sha256: board.content_sha256, content_length: board.content_length, filename: 'task-board.json' }));
+  form.append('content', new Blob([bytes], { type: 'application/json' }), 'task-board.json');
+  const uploaded = await apiClient.request<{ artifact_id: string; content_sha256: string }>('/v1/task-artifacts', { method: 'POST', body: form });
+  if (uploaded.content_sha256 !== board.content_sha256) throw new Error('Task board upload digest differs');
+  const inputs = saved.task_request.inputs as { repository_binding: string };
+  return prepareContinuumRemediation(productId, projectId, resultId, artifactId, inputs.repository_binding,
+    saved.task_request.acceptance_criteria as string[], saved.task_request.artifact_ids as string[], saved.patch_artifact_ids,
+    saved.review_constraints, saved.auto_rescan, saved.delivery_mode ?? 'pull_request', true, uploaded.artifact_id, saved.attempt_id);
+}

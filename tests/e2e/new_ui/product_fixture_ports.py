@@ -33,6 +33,11 @@ class Membership:
     def shape(value):
         return {key: item for key, item in value["resource"].items() if key not in ("updated_at", "membership_status")}
 
+    @classmethod
+    def without_teams(cls, value):
+        # Canonical tenant revocation removes all team memberships as well.
+        return {**cls.shape(value), "team_id": "", "teams": []}
+
     def baseline(self):
         value = self.read()
         resource = value["resource"]
@@ -52,17 +57,22 @@ class Membership:
         checked_json(self.request.delete(self.path + "?expected_revision=" + before["revision"],
                                          headers=self.headers, timeout=30_000))
         after = self.read()
-        if self.shape(after) != self.shape(before) or after["resource"]["membership_status"] != "revoked":
+        if self.shape(after) != self.without_teams(before) or after["resource"]["membership_status"] != "revoked":
             raise RuntimeError("fixture revocation was not independently observed")
 
     def restore(self, state):
         if not state.document.get(self.restore_key):
             return
         before = self.read()
-        if self.shape(before) != self.shape(state.document[self.baseline_key]):
+        baseline = state.document[self.baseline_key]
+        expected = self.shape(baseline)
+        empty = self.without_teams(baseline)
+        if self.shape(before) not in (expected, empty):
             raise ValueError("refusing to overwrite an externally changed fixture membership")
         status = before["resource"]["membership_status"]
         if status == "revoked":
+            if self.shape(before) != empty:
+                raise ValueError("revoked fixture unexpectedly retained team authority")
             restored = checked_json(self.request.post(
                 self.org_path + "/members", headers=self.headers,
                 data={"user_id": self.binding["actor_id"], "role": "member"}, timeout=30_000,
@@ -71,6 +81,17 @@ class Membership:
                 raise ValueError("membership restoration returned a different person")
         elif status != "active":
             raise ValueError("unknown fixture membership status")
+        current = self.read()
+        if current["resource"]["membership_status"] != "active" or self.shape(current) not in (expected, empty):
+            raise ValueError("membership changed during fixture restoration")
+        if self.shape(current) != expected:
+            teams = baseline["resource"]["teams"]
+            if teams != [{"team_id": self.expected_team_id, "role": "member", "is_primary": True}] or not self.expected_team_id:
+                raise ValueError("fixture restoration requires its original ordinary team")
+            checked_json(self.request.patch(
+                self.path, headers=self.headers,
+                data={"expected_revision": current["revision"], "patch": {"team_add": teams[0]}}, timeout=30_000,
+            ))
         after = self.baseline()
         if self.shape(after) != self.shape(state.document[self.baseline_key]):
             raise RuntimeError("fixture membership baseline was not restored")

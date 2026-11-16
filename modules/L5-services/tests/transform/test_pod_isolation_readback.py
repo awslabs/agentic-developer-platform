@@ -12,16 +12,24 @@ from l5_services.workers.execution import AuthorityRevoked
 from test_isolated_executor import IMAGE, NODE_UID, observation, prepared
 
 
-async def running(kind, *, admission_mutation=None):
+TOPOLOGY = {"topology.kubernetes.io/region": "us-east-1", "topology.kubernetes.io/zone": "us-east-1a"}
+
+
+async def running(kind, *, admission_mutation=None, topology=False):
     source = b"x" * 220_000 if admission_mutation == "drop_part" else b"original\n"
     control, api, artifacts, intent, manifest, authority, contents = prepared(source_contents=source)
-    if admission_mutation:
+    if topology:
+        api.node["metadata"]["labels"].update(TOPOLOGY)
+    if admission_mutation or topology:
         request = api.request
 
         def admit(method, path, **kwargs):
             result = request(method, path, **kwargs)
             if method == "POST" and path.endswith("/pods"):
-                mutate(result, admission_mutation)
+                if topology:
+                    result["metadata"]["labels"].update(TOPOLOGY)
+                if admission_mutation:
+                    mutate(result, admission_mutation)
                 api.objects[path + "/" + result["metadata"]["name"]] = deepcopy(result)
             return result
 
@@ -105,7 +113,11 @@ DEEP_MUTATIONS = {
 
 
 def mutate(pod, change):
-    if change == "drop_part":
+    if change == "unknown_topology":
+        pod["metadata"]["labels"]["topology.kubernetes.io/unknown"] = "foreign"
+    elif change == "mismatched_topology":
+        pod["metadata"]["labels"]["topology.kubernetes.io/zone"] = "foreign"
+    elif change == "drop_part":
         sources = pod["spec"]["volumes"][0]["projected"]["sources"]
         assert len(sources) == 2
         sources.pop()
@@ -133,7 +145,7 @@ def mutate(pod, change):
 @pytest.mark.parametrize("kind", ["provider", "check"])
 @pytest.mark.parametrize("change", [*MUTATIONS, *DEEP_MUTATIONS, "legacy_apparmor"])
 async def test_mutated_execution_shape_cannot_be_read_or_retained(kind, change):
-    read, _, api, artifacts, pod, _, _, _ = await running(kind)
+    read, _, api, artifacts, pod, _, _, _ = await running(kind, topology=True)
     mutate(pod, change)
     with pytest.raises(AuthorityRevoked):
         await read()

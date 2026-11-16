@@ -6,6 +6,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from uuid import uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import adp_common as common  # noqa: E402
@@ -54,6 +55,11 @@ def parser():
         commands.add_parser(area, help="Scoped hierarchy and membership administration")
 
     commands.add_parser("models", help="Platform model defaults and runtime posture")
+
+    smart_endpoint = commands.add_parser("smart-endpoint", help="Control the platform-wide Smart Endpoint")
+    smart_actions = smart_endpoint.add_subparsers(dest="action", required=True)
+    for action in ("enable", "disable", "status"):
+        smart_actions.add_parser(action).add_argument("--json", action="store_true")
 
     for area in ("service-account", "agent", "service-principal"):
         commands.add_parser(area, help="Explicit machine identity lifecycle")
@@ -160,6 +166,20 @@ def setup(args, client):
     return result
 
 
+def smart_endpoint(args, client):
+    command = f"admin smart-endpoint {args.action}"
+    if args.action == "status":
+        return common.envelope("verified", command, client.request("GET", "/admin/smart-endpoint"))
+    common.ensure_can_mutate("smart_endpoint.write", request=client.request)
+    result = client.request(
+        "POST",
+        "/admin/smart-endpoint/operations",
+        {"action": args.action},
+        extra_headers={"Idempotency-Key": str(uuid4())},
+    )
+    return common.envelope("configured", command, result)
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     as_json = "--json" in argv
@@ -225,7 +245,12 @@ def main(argv=None):
             return module.main(argv[1:])
         args = parser().parse_args(argv)
         client = common.Api()
-        result = login(args, client) if args.command == "login" else setup(args, client)
+        if args.command == "login":
+            result = login(args, client)
+        elif args.command == "smart-endpoint":
+            result = smart_endpoint(args, client)
+        else:
+            result = setup(args, client)
         code = common.emit(result, as_json)
         return 0 if getattr(args, "dry_run", False) and code == 4 else code
     except (common.CliError, OSError, ValueError, KeyError, TypeError) as exc:

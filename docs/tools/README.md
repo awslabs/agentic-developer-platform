@@ -103,6 +103,7 @@ target is deployed, enabled or granted to you:
 | Tool name or family | Purpose | Availability |
 |---|---|---|
 | `websearch___search` | Search the web | Core target; gateway and provider charges may apply. |
+| `websearch___answer` | Answer a focused question with source citations | [Web Answer setup and examples](web-answer.md); available with the managed connector in `us-east-1`. |
 | `code_interpreter___*` | Start a session, execute code, read results and close | Core target; session and budget limits apply. |
 | `browser___*` | Start a browser, act on a page, inspect results and close | Core target; actions may cost money. |
 | `adp___operations_list`, `adp___operation_status`, `adp___operation_retry`, `adp___artifact_read`, `adp___execution_close` | Recover a saved operation or close an execution | Local shim helpers; gateway reads require the original owner. |

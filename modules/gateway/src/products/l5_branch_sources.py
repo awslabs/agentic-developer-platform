@@ -17,16 +17,6 @@ from src.shared.models.vault import ChannelTenantMap
 
 async def current_branch_binding(db, parent, trigger):
     """Branch authority is exact repository identity, never arbitrary history."""
-    denied = HTTPException(
-        403,
-        detail={
-            "code": "branch_source_unavailable",
-            "message": (
-                "Verify that the selected GitHub repository is still linked to this Product "
-                "and its installation remains accessible to the consent owner."
-            ),
-        },
-    )
     if not consent_for_trigger(parent.execution_scope, trigger):
         raise HTTPException(
             403,
@@ -36,6 +26,12 @@ async def current_branch_binding(db, parent, trigger):
             },
         )
     selector = trigger["branch_selector"]
+    return await owned_repository_binding(db, parent, selector)
+
+
+async def owned_repository_binding(db, parent, selector):
+    """Current repository ownership; callers separately establish source consent."""
+    denied = HTTPException(403, detail={"code": "branch_source_unavailable"})
     rows = (
         await db.scalars(
             select(ProductSourceBinding)

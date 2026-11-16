@@ -55,6 +55,18 @@ def _attempt_key(run, manifest, attempt):
     return f"security-agent/source/{expected_token}.zip"
 
 
+def source_location_path(path, files):
+    """Map only the provider's known checkout prefix onto a sealed source file."""
+    import re
+
+    if not isinstance(path, str):
+        raise ValueError("native finding lacks a source path")
+    relative = re.sub(r"^/tmp/opt/source_code/code_sc-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/", "", path)
+    if relative not in files or any(part in {"", ".", ".."} for part in relative.split("/")):
+        raise ValueError("native finding cites an unverified file")
+    return relative
+
+
 def _native_ref(run, job_id, review_id):
     return {"tenant_id": run.tenant_id, "project_id": run.project_id,
             "source_connection_id": run.admission["connection_ref"]["source_connection_id"],
@@ -141,6 +153,11 @@ def _stage_archive(s3, bucket, key, path, reference):
         except ClientError as error:
             if error.response.get("Error", {}).get("Code") not in {"PreconditionFailed", "412"}:
                 raise
+    _verify_staged_archive(s3, bucket, key, reference)
+
+
+def _verify_staged_archive(s3, bucket, key, reference):
+    """Read bounded current bytes without creating or replacing native input."""
     head = s3.head_object(Bucket=bucket, Key=key)
     if (head.get("ContentLength") != reference["bytes"]
             or (head.get("Metadata") or {}).get("sha256") != reference["sha256"]):
@@ -167,6 +184,9 @@ def _stage_archive(s3, bucket, key, path, reference):
             raise SourceIntegrityError("staged archive content changed")
     finally:
         body.close()
+    current = s3.head_object(Bucket=bucket, Key=key)
+    if any(current.get(field) != head.get(field) for field in ("VersionId", "ETag", "ContentLength")):
+        raise SourceIntegrityError("staged archive changed during verification")
 
 
 class CodeReviewAdapter:
@@ -215,8 +235,22 @@ class CodeReviewAdapter:
             with open(archived, "rb") as content:
                 if content.read(2) != b"PK":
                     raise SourceIntegrityError("source archive is not a ZIP")
-            await asyncio.to_thread(_stage_archive, provider_session.client("s3"),
-                                    bucket, key, archived, reference)
+            try:
+                await asyncio.to_thread(_stage_archive, provider_session.client("s3"),
+                                        bucket, key, archived, reference)
+            except ClientError as error:
+                code = error.response.get("Error", {}).get("Code")
+                if code not in {"AccessDenied", "AccessDeniedException", "NoSuchBucket", "NoSuchKey", "NoSuchVersion"}:
+                    raise
+                # The immutable upload is preparatory: CreateCodeReview and
+                # StartCodeReviewJob have not been called. Do not reconcile a
+                # nonexistent assessment indefinitely after a known rejection.
+                return AdapterOutcome("definitive_failure", observation={
+                    "code": "source_archive_unavailable", "stage": "verify_source_archive", "cause": code,
+                    "next_action": "Verify the Product source bucket and grant the connection role "
+                                   "s3:PutObject, s3:GetObject and s3:GetObjectVersion on its source prefix; "
+                                   "then start a new run. No assessment was started.",
+                })
         review = await asyncio.to_thread(
             client.create_code_review, title=f"adp-{run.run_id}", agentSpaceId=space_id,
             assets={"sourceCode": [{"s3Location": f"s3://{bucket}/{key}"}]},
@@ -336,8 +370,11 @@ class CodeReviewAdapter:
             if (item.get("codeReviewJobId") != native_job_ref["record_id"]
                     or item.get("agentSpaceId") != space_id or not item.get("codeLocations")):
                 raise ValueError("native finding lacks scoped source locations")
-            locations = item["codeLocations"]
-            if any(location.get("filePath") not in files or not location.get("lineStart")
+            locations = [{**location, "filePath": source_location_path(location.get("filePath"), files)}
+                         for location in item["codeLocations"]]
+            if any(("lineStart" in location and (type(location["lineStart"]) is not int or location["lineStart"] < 1))
+                   or ("lineEnd" in location and (type(location["lineEnd"]) is not int
+                       or "lineStart" not in location or location["lineEnd"] < location["lineStart"]))
                    for location in locations):
                 raise ValueError("native finding cites an unverified file")
             refs = list({json.dumps(files[location["filePath"]], sort_keys=True)
@@ -346,7 +383,7 @@ class CodeReviewAdapter:
                               "claim": item.get("description") or item.get("name") or "Static finding",
                               "provider_severity": item.get("riskLevel") or "unknown",
                               "source_refs": [json.loads(value) for value in refs],
-                              "locations": locations, "evidence": []})
+                              "locations": locations, "native_locations": item["codeLocations"], "evidence": []})
         result = {"native_job_ref": native_job_ref, "findings": converted,
                   "finding_count": len(converted), "coverage": "complete",
                   "coverage_mode": run.manifest["coverage_mode"]}

@@ -65,6 +65,41 @@ an explicit human-approved budget increase through the existing budget API;
 restoration itself grants no new allowance. This is a conservative bound, not a
 claim that the lost request inventory has been reconstructed exactly.
 
+### Explain and reconcile retained amounts
+
+The budget view separates unsettled model requests from historical recovery
+holds. Both remain included in `reserved_usd` and excluded from available
+headroom. A recovery hold is identified by the flow's restoration decision,
+not merely by a request name. This display change does not relax admission.
+
+For an interrupted text request, a gateway error or zero-valued diagnostic row
+does not establish zero provider usage. The privileged
+`modules/gateway/scripts/reconcile-flow-zero-usage.py` reads the configured AWS
+provider invocation log and requires the exact provider request, account, region,
+model and complete zero token counters. Preview with the selected `--account`,
+`--region`, `--org`, `--flow`, `--reason` and repeated `--request` IDs. Apply with
+`--apply --expected-snapshot` using the returned snapshot. It atomically records
+the provider evidence and a zero settlement receipt; ordinary scheduler
+reconciliation then releases the request. Missing, ambiguous or nonzero evidence
+leaves the reservation intact. No prompts or generated content enter the report.
+
+A synthetic recovery hold has no individual provider request to settle. When a
+complete historical inventory remains unavailable, an owner can explicitly
+accept that uncertainty through the privileged
+`modules/gateway/scripts/resolve-flow-recovery-hold.py`. Preview with `--account`,
+`--org`, `--flow`, `--recovery` and `--reason`. The preview states the exact release,
+current limits and that historical usage has **not** been reconstructed. Applying
+requires the current `--expected-snapshot`, `--acknowledge-unverified-history`
+and an `--approval-reference` identifying the owner's actual decision. A generic
+restart request or an agent-created acknowledgement is not that decision.
+
+This administrative adjustment preserves original usage, recovery evidence and
+configured limits. An append-only intent precedes an atomic change to only the
+named recovery hold; the operation retains a replay proof and a completion
+record. Ordinary model requests and other flows cannot be released through this
+path. Lost history is never relabelled as verified zero cost. These commands are
+operator maintenance, not new automatic story gates or task-board requirements.
+
 ## Remaining live handoff
 
 The original launch contract deliberately contains unresolved private bindings.

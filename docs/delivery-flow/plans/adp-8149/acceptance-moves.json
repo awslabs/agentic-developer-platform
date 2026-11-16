@@ -1,0 +1,31 @@
+{
+  "status": "refined requirements; original criterion/scenario IDs retained",
+  "moves": [
+    {
+      "from": "9796/AC-01,AC-04",
+      "subclaim": "actual MCP/CLI/Ask/Chat client parity",
+      "to": "9831/AC-01,AC-03",
+      "retained": "9796 API evidence/bounds/compatibility predicates"
+    },
+    {
+      "from": "9796/AC-02",
+      "subclaim": "actual Chat release and UI Product switch",
+      "to": "9831/AC-02",
+      "retained": "9796 API revalidation before release"
+    },
+    {
+      "from": "9800/AC-01,AC-02,AC-03,AC-04",
+      "subclaim": "actual task bootstrap consumption, frozen grants, revalidation and optional runtime continuation",
+      "to": "9832/AC-01,AC-02,AC-03",
+      "retained": "9800 package evidence/bounds/authority/expiry/partial-result predicates"
+    },
+    {
+      "from": "9790 Design (all wave selectors)",
+      "subclaim": "feature selector implementation and final enhanced comparison",
+      "to": "each feature owner; 9801 final enhanced/live proof",
+      "retained": "9790 shared harness/fixtures/cleanup/CI and direct/current baseline"
+    }
+  ],
+  "retired_ids": [],
+  "optional_scope_clarification": "Candidate engine installation/comparison is bounded and availability-qualified, not mandatory every-engine implementation. Baseline engines preserve the epic outcome."
+}

@@ -61,6 +61,9 @@ def view_run(run):
     if run.admission is not None:
         result["input"] = run.input
         result["admission"] = run.admission
+        if run.admission.get("continuum_target"):
+            from l5_services.continuum_target import target_detail
+            result["continuum_target_detail"] = target_detail(run.admission["continuum_target"])
         if run.service_id == "security":
             # These immutable pins are stored as FK-backed Run columns. Expose
             # them for setup/readback parity, including already admitted runs.
@@ -82,7 +85,7 @@ def view_run(run):
         result["provider_readback_ref"] = run.provider_readback_ref
     if run.monitoring is not None:
         result["monitoring"] = {key: value for key, value in run.monitoring.items()
-                                if key not in {"attribution", "native_status"}}
+                                if key not in {"attribution", "native_status", "security_recovery", "devops_recovery"}}
     if run.retry_of is not None:
         result["retry_of"] = run.retry_of
     return result

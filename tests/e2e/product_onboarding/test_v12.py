@@ -10,71 +10,66 @@ from tests.e2e.product_onboarding.product_catalog_fixture import load_membership
 from tests.e2e.product_onboarding.product_catalog_live_membership import verify_live_membership
 from tests.e2e.product_onboarding.product_catalog_live_history import verify_live_history
 from tests.e2e.product_onboarding.product_catalog_live_recovery import run_live_recovery
-from tests.e2e.product_onboarding.test_i18 import (
-    CATALOG,
-    create_portfolio,
-    create_product,
-    link_product,
-)
+if os.environ.get("PRODUCT_CATALOG_LIVE_ENABLED") != "1":
+    from tests.e2e.product_onboarding.test_i18 import (
+        CATALOG,
+        create_portfolio,
+        create_product,
+        link_product,
+    )
 
-pytest_plugins = ("modules.gateway.tests.conftest", "tests.e2e.product_onboarding.test_i18")
+    pytest_plugins = ("tests.e2e.product_onboarding.catalog_gateway_fixtures",)
 
 
 @pytest.fixture
 def catalog_live_provider(request):
     if os.environ.get("PRODUCT_CATALOG_LIVE_ENABLED") != "1":
         pytest.skip("Live catalog needs explicit authorization and a verified selected release")
-    required = ("PRODUCT_EXPECTED_REVISION", "E2E_CLOUDFRONT_URL", "PRODUCT_RECOVERY_RUN_ID",
-                "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT")
-    if request.node.name == "live_catalog_membership":
-        required += ("PRODUCT_CATALOG_FIXTURE_PATH",)
-    if request.node.name == "live_catalog_history_access":
-        required += ("PRODUCT_CATALOG_AUTHORIZED_TOKEN", "PRODUCT_CATALOG_REVOKED_TOKEN")
-    if request.node.name == "live_catalog_recovery":
-        required += ("PRODUCT_CATALOG_CLEANUP_AT",)
-    for name in required:
+    for name in ("PRODUCT_EXPECTED_REVISION", "E2E_CLOUDFRONT_URL", "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT"):
         if not os.environ.get(name):
             pytest.fail(f"Live catalog requires {name} and protected run-owned fixtures")
-    from playwright.sync_api import sync_playwright
-
-    from tests.e2e.chat.helpers import fetch_test_credentials, get_cognito_tokens
-    from tests.e2e.new_ui.product_fixture_provider import build_provider
-
-    with sync_playwright() as playwright:
-        context = playwright.request.new_context()
-        try:
-            provider = build_provider(os.environ, os.environ["E2E_CLOUDFRONT_URL"].rstrip("/"), context,
-                                      get_cognito_tokens(fetch_test_credentials()),
-                                      recovery_run_id=os.environ["PRODUCT_RECOVERY_RUN_ID"])
-            yield provider
-        finally:
-            context.dispose()
+    return request.getfixturevalue("catalog_suite_provider")
 
 
 @pytest.mark.live_only
 def live_catalog_membership(catalog_live_provider):
     """Check served API membership against pre-write Product and owned relationship receipts."""
     assert verify_live_membership(catalog_live_provider, catalog_live_provider.base_url,
-                                  os.environ["PRODUCT_CATALOG_FIXTURE_PATH"], os.environ["PRODUCT_EXPECTED_REVISION"])
+                                  catalog_live_provider.catalog_fixture_path, os.environ["PRODUCT_EXPECTED_REVISION"])
 
 
 @pytest.mark.live_only
 def live_catalog_history_access(catalog_live_provider):
     """Compare dated membership and Contribution reads under three authenticated actors."""
-    sessions = {"editor": catalog_live_provider.owner,
-                "authorized": {"access_token": os.environ["PRODUCT_CATALOG_AUTHORIZED_TOKEN"]},
-                "revoked": {"access_token": os.environ["PRODUCT_CATALOG_REVOKED_TOKEN"]}}
-    assert verify_live_history(catalog_live_provider, sessions, os.environ["PRODUCT_EXPECTED_REVISION"],
-                               getattr(catalog_live_provider, "native_work_reader", None))
+    from tests.e2e.product_onboarding.product_catalog_actor import revoke_team, restore_team
+    from tests.e2e.product_onboarding.product_catalog_journal import CatalogJournal
+    from urllib.parse import quote
+
+    provider = catalog_live_provider
+    sessions = {"editor": provider.owner, "authorized": provider.editor, "revoked": provider.catalog_peer_session}
+    first = provider.state.document["catalog_history"]["plan"]["products"][0]
+    visible = CatalogJournal(provider).read("/api/v1/catalog/projects/" + quote(first["project_id"], safe="") + "/contributions",
+                                            session=sessions["revoked"])
+    assert visible["items"], "The revoked actor must first have independently verified Product access"
+    try:
+        revoke_team(provider)
+        assert verify_live_history(provider, sessions, os.environ["PRODUCT_EXPECTED_REVISION"], provider.native_work_reader)
+    finally:
+        restore_team(provider)
+
 
 
 @pytest.mark.live_only
 def live_catalog_recovery(catalog_live_provider):
     """Retry one owned cleanup write, then independently verify history and peer preservation."""
-    intent = catalog_live_provider.state.document.get("catalog_recovery", {})
-    assert run_live_recovery(catalog_live_provider, getattr(catalog_live_provider, "catalog_release_reader", None),
-                             os.environ["PRODUCT_CATALOG_CLEANUP_AT"], intent.get("peer"),
-                             os.environ["PRODUCT_EXPECTED_REVISION"])
+    from tests.e2e.product_onboarding.product_catalog_suite import catalog_editor
+
+    provider = catalog_live_provider
+    intent = provider.state.document["catalog_recovery"]
+    with catalog_editor(provider):
+        assert run_live_recovery(provider, provider.catalog_release_reader, intent["cleanup_at"], intent["peer"],
+                                 os.environ["PRODUCT_EXPECTED_REVISION"])
+
 
 
 @pytest.mark.asyncio

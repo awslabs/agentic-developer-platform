@@ -75,7 +75,7 @@ function provisioner(verdict: string) {
 }
 
 test('selected scope and grant reach the restorer, and the pin is released', async () => {
-  const grant = { id: 'checkpoint', restore_token: 'a'.repeat(32), crew_version: '0.8.0', schema_version: 1,
+  const grant = { id: 'checkpoint', restore_token: 'a'.repeat(32), crew_version: '0.11.2', schema_version: 1,
     manifest_version: 7, objects: { archive: {}, manifest: {} } };
   const send = jest.fn(async (url) => new Response(JSON.stringify(String(url).endsWith('/context') ? scope
     : String(url).endsWith('/grant') ? grant : { id: 'checkpoint', status: 'released' }))) as unknown as typeof fetch;

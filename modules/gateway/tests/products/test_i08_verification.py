@@ -75,6 +75,7 @@ async def test_selected_repository_read_proves_original_identity():
             "observed_at": observed_at.isoformat(),
             "stale_after": (observed_at + timedelta(minutes=15)).isoformat(),
             "source_revision": "a" * 40,
+            "display_name": "example/app",
             "namespace": "0027",
             "native_id": "0035",
         },

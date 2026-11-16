@@ -94,6 +94,13 @@ locals {
       ] : "aidevops:${operation}"]
       Resource  = sort(tolist(var.devops.agent_space_arns))
       Condition = local.region_condition
+    },
+    {
+      Sid       = "DevOpsSelectedAssociations"
+      Effect    = "Allow"
+      Action    = ["aidevops:GetAssociation"]
+      Resource  = [for arn in sort(tolist(var.devops.agent_space_arns)) : "${arn}/association/*"]
+      Condition = local.region_condition
     }
   ] : statement if length(var.devops.agent_space_arns) > 0]
   devops_knowledge_statements = [for statement in [

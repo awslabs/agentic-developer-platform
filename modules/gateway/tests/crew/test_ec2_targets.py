@@ -2,6 +2,7 @@
 
 from datetime import UTC, datetime
 from decimal import Decimal
+from unittest.mock import AsyncMock
 
 import pytest
 from sqlalchemy import update
@@ -261,6 +262,27 @@ async def test_current_dashboard_write_records_only_current_box_activity(target)
         with pytest.raises(HTTPException) as refused:
             await record_crew_developer_activity(session, current)
         assert refused.value.status_code == 409
+
+
+@pytest.fixture(autouse=True)
+def crew_answers(monkeypatch):
+    """#9619: the default probe reaches the box; these tests have no box, so it answers "up"."""
+    from src.crew import host_readiness
+
+    probe = AsyncMock(return_value=True)
+    monkeypatch.setattr(host_readiness, "crew_host_answers", probe)
+    return probe
+
+
+async def test_host_whose_crew_is_not_answering_yet_resolves_as_starting(target, crew_answers):
+    """#9619: activation proves the ingress; the target stays "starting" until Crew answers."""
+    resolver, _, _ = target
+    crew_answers.return_value = False
+    starting = await resolver.resolve(CrewOwner("tenant-a", "user-a"), now=NOW)
+    assert starting.health == "starting" and starting.host_run_id == "run-a"
+    assert crew_answers.await_args.args[0].health == "ready", "the probe sees the fully resolved target"
+    crew_answers.return_value = True
+    assert (await resolver.resolve(CrewOwner("tenant-a", "user-a"), now=NOW)).health == "ready"
 
 
 async def test_current_owner_resolves_only_registered_private_host(target):

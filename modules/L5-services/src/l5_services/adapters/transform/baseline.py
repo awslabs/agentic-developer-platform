@@ -41,6 +41,11 @@ async def verify_pre_submit_baseline(run, bridge, runner, authority, *, clock):
                    or sha256(files[entry["path"]]).hexdigest() != entry["sha256"]
                    for entry in manifest["files"])):
         raise ValueError("detached baseline differs from sealed source files")
+    goal = run.input.get("transform_input", {}).get("goal", {})
+    if goal.get("kind") == "dependency_upgrade" and goal.get("target", {}).get("kind") == "runtime":
+        from l5_services.adapters.transform.runtime_oracle import validate_runtime_source
+
+        validate_runtime_source(files, goal["target"], policy, run.input["sources"])
     modes = {entry["path"]: entry.get("mode", "100644") for entry in manifest["files"]}
     tree = compare_source_trees(files, files, base_modes=modes, candidate_modes=modes)["base_tree"]
     verified = await verify_detached_checks(runner, policy, files, None, authority, base_modes=modes)

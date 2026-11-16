@@ -45,24 +45,44 @@ def digest(value):
     ).hexdigest()
 
 
-def review_terms(value, runtime_amendment):
+def review_terms(value, runtime_amendment, *, provenance_assumption=None):
+    from .bootstrap_provenance_assumption import FIELD, metadata
+
+    closure_sha256 = digest(validate(value))
+    assumption = metadata(closure_sha256)
+    if provenance_assumption is not None:
+        from .bootstrap_diagnostic_attestation import validate as validate_attestation
+
+        # Existing exact legacy acceptance cannot be replaced by a caller profile.
+        require(assumption is None)
+        assumption = validate_attestation(
+            provenance_assumption, closure_sha256=closure_sha256
+        )
     return {
         "version": 1,
         "kind": "settled-bootstrap-review-v1",
-        "closure_sha256": digest(validate(value)),
+        "closure_sha256": closure_sha256,
         "runtime_amendment": runtime_amendment,
+        **({FIELD: assumption} if assumption is not None else {}),
     }
 
 
 def review_runtime(terms):
+    from .bootstrap_provenance_assumption import FIELD, validate_review
+
     require(
         isinstance(terms, dict)
-        and set(terms) == {"version", "kind", "closure_sha256", "runtime_amendment"}
+        and set(terms) - {FIELD}
+        == {"version", "kind", "closure_sha256", "runtime_amendment"}
     )
     require(terms["version"] == 1 and terms["kind"] == "settled-bootstrap-review-v1")
     require(
         isinstance(terms["closure_sha256"], str) and len(terms["closure_sha256"]) == 64
     )
+    try:
+        validate_review(terms)
+    except ValueError:
+        require(False)
     return terms["runtime_amendment"]
 
 
@@ -73,6 +93,10 @@ def require(value):
 
 def validate(value):
     """Validate retained history without treating it as current authority."""
+    from . import settled_bootstrap_repeat as repeated
+
+    if isinstance(value, dict) and value.get("kind") == repeated.KIND:
+        return repeated.validate(value)
     require(
         isinstance(value, dict)
         and set(value)
@@ -230,7 +254,12 @@ def journal_bound(value, row):
 
 
 async def read(connection, operation, lease, call):
-    from .provider_retry import verify_partial_source_claim
+    from . import settled_bootstrap_repeat as repeated
+    from .provider_retry import (
+        active_call_rows,
+        receipts_for,
+        verify_partial_source_claim,
+    )
 
     require(lease is not None and call is not None)
     current = await connection.fetchrow(
@@ -245,19 +274,18 @@ async def read(connection, operation, lease, call):
         "SELECT * FROM harness_provider_call_intent WHERE operation_id=$1",
         operation["operation_id"],
     )
+    receipts = await receipts_for(connection, operation["operation_id"])
+    prior = None
+    if receipts:
+        prior = await repeated.predecessor(connection, operation, receipts)
+        require(len(calls) == len(receipts) + 1)
+        calls = await active_call_rows(connection, operation["operation_id"], calls)
     require(current is not None and current_lease is not None and len(calls) == 1)
     require(all(current[k] == operation[k] for k in OPERATION_FIELDS))
     require(dict(current_lease) == dict(lease) and dict(calls[0]) == dict(call))
     await verify_partial_source_claim(connection, lease, call, closed=True)
-    # This boundary covers an original stopped bootstrap, never a second terminal
-    # settlement or a replacement of a previously consumed owner proof.
-    require(
-        not await connection.fetchval(
-            "SELECT EXISTS(SELECT 1 FROM harness_provider_retries WHERE "
-            "operation_id=$1)",
-            operation["operation_id"],
-        )
-    )
+    # An original closure remains v1. The distinct successor boundary above
+    # verifies the immutable component retry and its retained first settlement.
     audits = await connection.fetch(
         "SELECT * FROM harness_execution_audit WHERE operation_id=$1 AND allowed "
         "AND ((event='recovery.settled' AND fence_token=$2) "
@@ -285,10 +313,21 @@ async def read(connection, operation, lease, call):
         call["fence_token"],
         lease["fence_token"],
     )
+    unstarted_retries = (
+        await repeated.read_unstarted_retries(connection, operation, lease, call, prior)
+        if prior is not None
+        else []
+    )
     value = validate(
         snapshot(
             {
-                "kind": KIND,
+                "kind": repeated.KIND if prior is not None else KIND,
+                **({"predecessor": prior} if prior is not None else {}),
+                **(
+                    {"unstarted_retries": unstarted_retries}
+                    if unstarted_retries
+                    else {}
+                ),
                 "operation": {k: operation[k] for k in OPERATION_FIELDS},
                 "lease": dict(lease),
                 "call": dict(call),

@@ -1,11 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import ProductsList from '@/pages/products/ProductsList';
 import ProductCreate from '@/pages/products/ProductCreate';
 import ProductOverview from '@/pages/products/ProductOverview';
-import { getProductPeople, createProduct, createScope, getProduct, linkScope, listPortfolios, listPortfolioMemberships, listProducts, listProductScopes, listProjectBindings, listProjects, unlinkScope, updateProduct, updateProject } from '@/services/products';
+import { getProjectBudget, getProductPeople, createProduct, createScope, getProduct, linkScope, listPortfolios, listPortfolioMemberships, listProducts, listProductScopes, listProjectBindings, listProjects, unlinkScope, updateProduct, updateProject } from '@/services/products';
 
 vi.mock('@/pages/products/ProductSources', () => ({ default: () => null }));
 
@@ -13,7 +14,7 @@ vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 'actor-a', org
 
 vi.mock('@/services/products', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/services/products')>(),
-  getProductPeople: vi.fn(),
+  getProjectBudget: vi.fn(), getProductPeople: vi.fn(),
   createProduct: vi.fn(), createScope: vi.fn(), getProduct: vi.fn(), linkScope: vi.fn(), listPortfolios: vi.fn(), listPortfolioMemberships: vi.fn(), listProducts: vi.fn(), listProductScopes: vi.fn(), listProjectBindings: vi.fn(), listProjects: vi.fn(), unlinkScope: vi.fn(), updateProduct: vi.fn(), updateProject: vi.fn(),
 }));
 
@@ -23,14 +24,14 @@ const profile = {
 };
 
 async function renderRoutes(path: string) {
-  const view = render(<MemoryRouter initialEntries={[path]}><Routes>
+  const view = render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><MemoryRouter initialEntries={[path]}><Routes>
     <Route path="/products" element={<ProductsList />} />
     <Route path="/products/new" element={<ProductCreate />} />
-    <Route path="/products/:productId/projects/:projectId" element={<ProductOverview />} />
-  </Routes></MemoryRouter>);
+    <Route path="/products/:productId/projects/:projectId/*" element={<ProductOverview />} />
+  </Routes></MemoryRouter></QueryClientProvider>);
   if (path.includes('/projects/')) {
-    await userEvent.click(await screen.findByRole('button', { name: 'Profile setup' }));
-    await userEvent.click(screen.getByRole('button', { name: /Environments & delivery/ }));
+    await screen.findByRole('button', { name: 'New project', exact: true });
+    await userEvent.click(screen.getByText('Current project settings', { selector: 'summary' }));
   }
   return view;
 }
@@ -38,6 +39,7 @@ async function renderRoutes(path: string) {
 describe('Product screens', () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    vi.mocked(getProjectBudget).mockImplementation(async projectId => ({ product_id: 'product-1', project_id: projectId, project_name: 'General', is_base: true, budget_usd: null, spent_usd: 0, reserved_usd: 0, available_usd: null, accounting_status: 'current', can_manage: false, flows: [] }));
     vi.mocked(getProductPeople).mockResolvedValue({ product_id: 'product-1', revision: 1, owner: { id: 'actor-a', name: 'Owner', github_username: null }, team: null, members: [], next_offset: null, is_owner: true, permissions: { manage_team: false, manage_people: false, enroll_github: false } });
     sessionStorage.clear();
     vi.mocked(listProducts).mockResolvedValue({ items: [{ id: 'product-1', name: 'Planner', revision: 1, project_ids: ['project-1'] }], next_cursor: null });
@@ -60,14 +62,14 @@ describe('Product screens', () => {
     });
     await renderRoutes('/products/product-1/projects/project-1');
 
-    await user.click(await screen.findByText('More options'));
-
-    expect(screen.getByText(/Ask your organization administrator for team access/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'New project', exact: true })).toBeDisabled();
+    expect(screen.getByText('The product owner can create or link projects.')).toBeInTheDocument();
     expect(screen.queryByRole('combobox', { name: 'Existing Project' })).not.toBeInTheDocument();
     expect(screen.queryByText('Restricted Project')).not.toBeInTheDocument();
     expect(listProjects).not.toHaveBeenCalled();
     expect(listProjectBindings).not.toHaveBeenCalled();
-    await user.click(screen.getByRole('button', { name: /Product information/ }));
+    await user.click(screen.getByRole('button', { name: 'Profile' }));
+    await user.click(screen.getByRole('button', { name: 'Edit information' }));
     const purpose = screen.getByRole('textbox', { name: 'Purpose' });
     await user.clear(purpose);
     await user.type(purpose, 'Editor can still work');
@@ -84,13 +86,13 @@ describe('Product screens', () => {
       { id: 'foreign-bound', name: 'Already bound', product_id: 'other-product' },
     ], next_cursor: null });
     await renderRoutes('/products/product-1/projects/project-1');
-    await user.click(await screen.findByText('More options'));
+    await user.click(await screen.findByText('Link an existing project'));
     expect(await screen.findByRole('option', { name: 'Eligible Project' })).toBeInTheDocument();
     expect(screen.queryByRole('option', { name: 'Already bound' })).not.toBeInTheDocument();
     expect(screen.queryByText(/hidden|more available|total projects/i)).not.toBeInTheDocument();
   });
 
-  it.each(['legacy', 'registry'])('adds a second Project from More options using %s binding history and switches to its scoped profile', async (format) => {
+  it.each(['legacy', 'registry'])('adds a second Project from Projects using %s binding history and switches to its scoped profile', async (format) => {
     const user = userEvent.setup();
     const owner = { ...profile, project: { id: 'project-1', name: 'Alpha' }, product: { ...profile.product, owner_ref: { kind: 'user', id: 'actor-a' } } };
     const second = { ...owner, project_id: 'project-2', project: { id: 'project-2', name: 'Beta' }, revision: 2 };
@@ -102,13 +104,14 @@ describe('Product screens', () => {
       ? { binding_id: 'binding-alpha', project_id: 'project-1' }
       : { relationship_id: 'binding-alpha', to_ref: { record_type: 'project', record_id: 'project-1', project_id: 'project-1' } },
     ] }] });
-    await user.click(await screen.findByText('More options'));
+    await user.click(await screen.findByText('Link an existing project'));
     expect(await screen.findByText('Binding: binding-alpha')).toBeInTheDocument();
-    await user.type(screen.getByRole('textbox', { name: 'New Project name' }), 'Beta');
-    await user.click(screen.getByRole('button', { name: 'Add delivery scope' }));
+    await user.click(screen.getByRole('button', { name: 'New project', exact: true }));
+    await user.type(screen.getByRole('textbox', { name: 'New project name' }), 'Beta');
+    await user.click(screen.getByRole('button', { name: 'Create project' }));
     await waitFor(() => expect(createScope).toHaveBeenCalledWith('product-1', 1, 'Beta', expect.any(String)));
     await waitFor(() => expect(screen.getByRole('textbox', { name: 'Project name' })).toHaveValue('Beta'));
-    expect(screen.getByRole('combobox', { name: 'Delivery scope' })).toHaveValue('project-2');
+    expect(screen.getByRole('combobox', { name: 'Project' })).toHaveValue('project-2');
     expect(screen.getByRole('heading', { name: 'Planner' })).toBeInTheDocument();
   });
 
@@ -121,18 +124,19 @@ describe('Product screens', () => {
     vi.mocked(listProductScopes).mockImplementation(async () => created ? ['project-1', 'project-2'] : ['project-1']);
     vi.mocked(createScope).mockRejectedValueOnce(new TypeError('Response dropped')).mockImplementation(async () => { created = true; return second; });
     const view = await renderRoutes('/products/product-1/projects/project-1');
-    await user.click(await screen.findByText('More options'));
-    await user.type(screen.getByRole('textbox', { name: 'New Project name' }), 'Beta');
-    await user.click(screen.getByRole('button', { name: 'Add delivery scope' }));
+    await user.click(await screen.findByText('Link an existing project'));
+    await user.click(screen.getByRole('button', { name: 'New project', exact: true }));
+    await user.type(screen.getByRole('textbox', { name: 'New project name' }), 'Beta');
+    await user.click(screen.getByRole('button', { name: 'Create project' }));
     expect(await screen.findByText(/Couldn't confirm the binding change/i)).toBeInTheDocument();
     const original = vi.mocked(createScope).mock.calls[0];
     view.unmount();
     await renderRoutes('/products/product-1/projects/project-1');
-    await user.click(await screen.findByText('More options'));
-    await user.click(await screen.findByRole('button', { name: 'Check binding status' }));
+    await user.click(await screen.findByText('Link an existing project'));
+    await user.click(await screen.findByRole('button', { name: 'Check project save status' }));
     await waitFor(() => expect(createScope).toHaveBeenCalledTimes(2));
     expect(vi.mocked(createScope).mock.calls[1]).toEqual(original);
-    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Delivery scope' })).toHaveValue('project-2'));
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Project' })).toHaveValue('project-2'));
   });
 
   it('links and unlinks an authorized existing Project without hiding saved configuration', async () => {
@@ -146,12 +150,14 @@ describe('Product screens', () => {
     vi.mocked(listProductScopes).mockResolvedValueOnce(['project-1']).mockResolvedValue(['project-1', 'project-2']);
     vi.spyOn(window, 'confirm').mockReturnValue(true);
     await renderRoutes('/products/product-1/projects/project-1');
-    await user.click(await screen.findByText('More options'));
+    await user.click(await screen.findByText('Link an existing project'));
     await user.selectOptions(await screen.findByRole('combobox', { name: 'Existing Project' }), 'project-2');
     await user.click(screen.getByRole('button', { name: 'Link Project' }));
     await waitFor(() => expect(linkScope).toHaveBeenCalledWith('product-1', 1, 'project-2', expect.any(String)));
-    await user.click(await screen.findByText('More options'));
-    await user.click(screen.getByText('More options'));
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Project' })).toHaveValue('project-2'));
+    const settings = await screen.findByText('Current project settings', { selector: 'summary' });
+    if (!(settings.closest('details') as HTMLDetailsElement).open) await user.click(settings);
+    expect(await screen.findByRole('textbox', { name: 'Project name' })).toHaveValue('Existing');
     await user.click(await screen.findByRole('button', { name: 'Unlink this Project' }));
     await waitFor(() => expect(unlinkScope).toHaveBeenCalledWith('product-1', 2, 'project-2', expect.any(String)));
   });
@@ -173,12 +179,12 @@ describe('Product screens', () => {
     const name = await screen.findByRole('textbox', { name: 'Project name' });
     await user.clear(name);
     await user.type(name, 'Alpha draft');
-    await user.click(screen.getByText('More options'));
+    await user.click(screen.getByText('Link an existing project'));
     await user.selectOptions(await screen.findByRole('combobox', { name: 'Existing Project' }), 'project-2');
     await user.click(screen.getByRole('button', { name: 'Link Project' }));
     await waitFor(() => expect(screen.getByRole('textbox', { name: 'Project name' })).toHaveValue('Beta'));
     expect(getProduct).toHaveBeenCalledWith('product-1', 'project-2');
-    const more = screen.getByText('More options');
+    const more = await screen.findByText('Link an existing project');
     if (!more.closest('details')?.open) await user.click(more);
     await user.click(await screen.findByRole('button', { name: 'Unlink this Project' }));
     await waitFor(() => expect(screen.getByRole('textbox', { name: 'Project name' })).toHaveValue('Alpha draft'));
@@ -195,7 +201,7 @@ describe('Product screens', () => {
       ...profile, project_id: project, project: { id: project, name: project === 'project-1' ? 'Alpha' : 'Beta' },
     }));
     await renderRoutes('/products/product-1/projects/project-1');
-    const selector = await screen.findByRole('combobox', { name: 'Delivery scope' });
+    const selector = await screen.findByRole('combobox', { name: 'Project' });
     const scopeName = await screen.findByRole('textbox', { name: 'Project name' });
     await user.clear(scopeName);
     await user.type(scopeName, 'Alpha draft');
@@ -203,9 +209,9 @@ describe('Product screens', () => {
     expect(await screen.findByRole('textbox', { name: 'Project name' })).toHaveValue('Beta');
     await user.clear(screen.getByRole('textbox', { name: 'Project name' }));
     await user.type(screen.getByRole('textbox', { name: 'Project name' }), 'Beta draft');
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Delivery scope' }), 'project-1');
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Project' }), 'project-1');
     expect(await screen.findByRole('textbox', { name: 'Project name' })).toHaveValue('Alpha draft');
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Delivery scope' }), 'project-2');
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Project' }), 'project-2');
     expect(await screen.findByRole('textbox', { name: 'Project name' })).toHaveValue('Beta draft');
     expect(screen.getByRole('heading', { name: 'Planner' })).toBeInTheDocument();
   });
@@ -250,17 +256,17 @@ describe('Product screens', () => {
     vi.mocked(listProductScopes).mockResolvedValue(['project-1', 'project-2']);
     vi.mocked(getProduct).mockImplementation(async (_product, project) => ({ ...profile, project_id: project }));
     await renderRoutes('/products/product-1/projects/project-1');
-    await user.selectOptions(await screen.findByRole('combobox', { name: 'Delivery scope' }), 'project-2');
+    await user.selectOptions(await screen.findByRole('combobox', { name: 'Project' }), 'project-2');
     await waitFor(() => expect(getProduct).toHaveBeenCalledWith('product-1', 'project-2'));
     expect(await screen.findByRole('heading', { name: 'Planner' })).toBeInTheDocument();
-    expect(screen.getByRole('combobox', { name: 'Delivery scope' })).toHaveValue('project-2');
+    expect(screen.getByRole('combobox', { name: 'Project' })).toHaveValue('project-2');
   });
 
   it('lists authorized results and loads a scoped overview without exposing a one-scope selector', async () => {
     const user = userEvent.setup();
     await renderRoutes('/products');
     await user.click(await screen.findByRole('link', { name: 'Planner' }));
-    expect(await screen.findByRole('region', { name: 'Information' })).toHaveTextContent('Coordinate releases');
+    expect(await screen.findByRole('region', { name: 'Product details and team' })).toHaveTextContent('Coordinate releases');
     expect(getProduct).toHaveBeenCalledWith('product-1', 'project-1');
     expect(screen.queryByRole('combobox', { name: /delivery scope/i })).not.toBeInTheDocument();
     expect(screen.queryByText(/not yet enabled for this product/i)).not.toBeInTheDocument();
@@ -295,10 +301,11 @@ describe('Product screens', () => {
     await user.click(screen.getByRole('button', { name: 'Save product' }));
     expect(await screen.findByText('Saved revision 1')).toBeInTheDocument();
     expect(listPortfolios).not.toHaveBeenCalled();
-    await user.click(await screen.findByRole('button', { name: 'Profile setup' }));
+    await user.click(await screen.findByRole('button', { name: 'Profile' }));
     await user.click(screen.getByText('Organization and Portfolios'));
     expect(await screen.findByText(/Portfolio coverage unavailable/)).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: /Product information/ }));
+    await user.click(screen.getByRole('button', { name: 'Profile' }));
+    await user.click(screen.getByRole('button', { name: 'Edit information' }));
     const purpose = screen.getByRole('textbox', { name: 'Purpose' });
     await user.clear(purpose);
     await user.type(purpose, 'Edited during catalog outage');

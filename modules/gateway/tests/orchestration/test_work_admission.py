@@ -668,19 +668,22 @@ async def test_recovery_release_reason_follows_the_recorded_terminal_outcome(ses
 
 
 @pytest.mark.parametrize(
-    ("silent_for", "absent", "expect_released", "why"),
+    ("silent_for", "absent", "why"),
     [
-        (3600, True, True, "pod gone and silent for the grace period: abandoned"),
-        (30, True, False, "pod gone but heartbeat still fresh: hold"),
-        (3600, False, False, "pod present or API error: hold"),
-        (3600, None, False, "verifier without is_absent (legacy fakes): hold"),
+        (3600, True, "pod gone and silent for a long time: still hold, #9930 B1"),
+        (30, True, "pod gone but heartbeat still fresh: hold"),
+        (3600, False, "pod present or API error: hold"),
+        (3600, None, "verifier without is_absent (legacy fakes): hold"),
     ],
 )
-async def test_vanished_pod_releases_a_silent_claim_as_abandoned(session, silent_for, absent, expect_released, why):
-    """A bound pod that the API positively reports NotFound is exit evidence once its claim is silent (#7783).
+async def test_vanished_pod_alone_never_releases_the_claim(session, silent_for, absent, why):
+    """A bound pod the API reports 404/NotFound is not exit evidence, however long the claim is silent (#9930 B1).
 
-    Job garbage collection, operator deletion or node loss remove the pod object before the
-    sweep reads it; `has_exited` alone then holds the claim until the stall fence hours later.
+    Before this fix, a long-silent claim whose pod the API reported absent was released as
+    `abandoned` on that signal alone (#7783) — but a force-deleted pod on a partitioned node
+    can still have a running process (Kubernetes: forced deletion does not wait for kubelet
+    confirmation). Only `has_exited`'s positive terminated-container evidence may release a
+    bound protected claim; `is_absent`, at any staleness, must never reach that decision.
     """
     from datetime import timedelta
 
@@ -704,9 +707,41 @@ async def test_vanished_pod_releases_a_silent_claim_as_abandoned(session, silent
 
     report = await recover_exited_claims(session, store=store, workloads=workloads)
 
-    assert report.released == int(expect_released), why
+    assert report.released == 0, why
     row = await session.get(OrchestrationWorkClaim, receipt["claim_id"])
-    assert row.state == (ClaimState.RELEASED.value if expect_released else ClaimState.HELD.value), why
-    if expect_released:
-        assert row.release_reason == "abandoned"
-        workloads.is_absent.assert_called_once_with(name="worker-v")
+    assert row.state == ClaimState.HELD.value, why
+
+
+async def test_native_gitlab_and_engine_cannot_mutate_the_same_story(session):
+    await admit(
+        session,
+        org_id=ORG,
+        repository_id=1234,
+        issue=99,
+        owner=ClaimOwner(OwnerKind.ENGINE_FLOW, "flow-a"),
+        invocation_id="engine-run",
+        provider="gitlab",
+        provider_instance="https://gitlab.example.test",
+    )
+    with pytest.raises(WorkClaimError):
+        await admit(
+            session,
+            org_id=ORG,
+            repository_id=1234,
+            issue=99,
+            owner=ClaimOwner(OwnerKind.DIRECT_DISPATCH, "native-event"),
+            invocation_id="native-run",
+            provider="gitlab",
+            provider_instance="https://gitlab.example.test",
+        )
+    other = await admit(
+        session,
+        org_id=ORG,
+        repository_id=1234,
+        issue=99,
+        owner=ClaimOwner(OwnerKind.DIRECT_DISPATCH, "other-event"),
+        invocation_id="other-run",
+        provider="gitlab",
+        provider_instance="https://other.example.test",
+    )
+    assert other["invocation_id"] == "other-run"

@@ -37,12 +37,13 @@ from src.auth import native_credentials as routes
 from src.auth.aws_connection_authority import connection_binding
 from src.auth.cognito_jwt import CognitoJWTValidator
 from src.auth.native_credential_wire import VERSION, canonical, decode, digest, encode
+from src.products.models import Product
 from src.shared.models.base import Base
 from src.shared.models.native_credentials import NativeCredentialRequest as Record
 from src.shared.models.onboarding import TenantMembership
 from src.shared.models.organization import Organization, Team, TeamMembership, User
 from src.shared.models.tool_entitlement import ToolEntitlement
-from src.shared.models.vault import UserCredential
+from src.shared.models.vault import UserCredential, UserIdentity
 from tests.migrations.conftest_postgres import pg_server, pg_url, to_async_url  # noqa: F401
 
 BASE = "/auth/native-credentials"
@@ -129,7 +130,11 @@ async def native(pg_url, monkeypatch):  # noqa: F811
 
     def schema(connection):
         Base.metadata.create_all(
-            connection, tables=[m.__table__ for m in (Organization, Team, User, TeamMembership, TenantMembership, UserCredential, ToolEntitlement)]
+            connection,
+            tables=[
+                m.__table__
+                for m in (Organization, Team, User, TeamMembership, TenantMembership, UserIdentity, Product, UserCredential, ToolEntitlement)
+            ],
         )
         with Operations.context(MigrationContext.configure(connection)):
             migration["upgrade"]()

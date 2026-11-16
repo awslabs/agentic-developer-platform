@@ -81,6 +81,7 @@ from .models import (
     OrchestrationNode,
     OrchestrationWorkClaim,
 )
+from .repository_connection import node_provider_scope
 from .stage_attempts import stage_attempts
 from .state import NodeState
 
@@ -588,6 +589,8 @@ async def resolve_authorization_context(
             and await session.scalar(
                 select(OrchestrationWorkClaim.id).where(
                     OrchestrationWorkClaim.org_id == node.org_id,
+                    OrchestrationWorkClaim.provider == node_provider_scope(node)[0],
+                    OrchestrationWorkClaim.provider_instance == node_provider_scope(node)[1],
                     OrchestrationWorkClaim.provider_repository_id == provider_repository_id,
                     OrchestrationWorkClaim.issue_number == issue,
                     OrchestrationWorkClaim.owner_kind == "engine_flow",

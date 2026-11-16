@@ -10,8 +10,18 @@
     "connection_id",
     "resource_id",
     "launch_manifest",
-    "approved_source_workflow_bindings"
+    "approved_source_workflow_bindings",
+    "protected_provider_selection_and_source_config",
+    "independent_provider_artifact_id_and_sha256"
   ],
+  "provider_evidence_handoff": {
+    "source": ".github/workflows/devlake-poc-provider-profile.yml",
+    "manifest_receipt": "provider_receipt",
+    "selection": "protected seven-provider revisions must agree with private manifest and independent Profile/provider readbacks",
+    "pilot": "require all 46 pre-closure criteria, including five S14 supplements, plus matching native and independent provider receipts",
+    "closure": "recheck every current provider revision before protected finalization; original 44 mapped rows retained",
+    "live_followup": "SCN-06 GitLab/SaaS consent, qualification, ownership and cleanup require coordinator/operator admission"
+  },
   "initial_owner_decisions": [
     "pilot scope and actual component/acceptance owners",
     "provider consents and actual source targets",

@@ -5,7 +5,7 @@ import json
 from harness_jobs.provider_retry import (
     active_call_rows,
     bootstrap_boundary_identity,
-    bootstrap_no_effects,
+    bootstrap_recoverable,
     receipt_for,
 )
 
@@ -88,7 +88,7 @@ async def retry_directory(operation, context, call):
             receipt[key] != getattr(lease, key)
             for key in ("org_id", "workspace_id", "operation_id")
         )
-        or not bootstrap_no_effects(proof)
+        or not bootstrap_recoverable(proof)
         or proof.get("source_artifact_id")
         != operation.request.parameters["lifecycle_artifact_id"]
     ):

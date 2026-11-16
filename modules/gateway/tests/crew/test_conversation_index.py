@@ -66,7 +66,7 @@ def archive_with_conversations(kiro_records=None, include_codex=False, include_o
             manifest_files[path] = {"sha256": hashlib.sha256(content).hexdigest(), "size": len(content)}
     body = archive.getvalue()
     manifest = json.dumps(
-        {"format": 1, "crew_version": "0.8.0", "archive_sha256": hashlib.sha256(body).hexdigest(), "files": manifest_files}
+        {"format": 1, "crew_version": "0.11.2", "archive_sha256": hashlib.sha256(body).hexdigest(), "files": manifest_files}
     ).encode()
     return body, manifest
 

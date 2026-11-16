@@ -1,0 +1,419 @@
+{
+  "version": 2,
+  "issue": 9663,
+  "updated_at": "2026-11-06T14:15:08.894Z",
+  "node_address": "adp-9658/epic-9658/w2/story-self-service-preference",
+  "flow_id": "276a50d5-2baa-4a9d-b9b9-2bb4cccbe287",
+  "scope_hash": "f3adefd8c9428740954718673d56e342d01bdd9621265773bd73c4264bad72a1",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Save each user's choice without mixing users or tenants",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-c-wire",
+        "AC-01-t1"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "P2",
+      "title": "Let users manage their choice from the CLI",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c3",
+        "AC-01-t2"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "P3",
+      "title": "Show the effective choice when no preference is saved",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "P4",
+      "title": "Keep preferences isolated between organizations",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "P5",
+      "title": "Make dirty-workspace validation deterministic while preserving preflight safeguards",
+      "status": "done",
+      "taskIds": [
+        "CI-c1",
+        "CI-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "P6",
+      "title": "Keep upgrade tests aligned with the new preference migration",
+      "status": "done",
+      "taskIds": [
+        "CI-t2"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Persist one Smart Endpoint choice per principal and persona with a migration",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/shared/models/smart_endpoint.py",
+        "modules/gateway/src/shared/models/__init__.py",
+        "modules/gateway/alembic/versions/185_smart_endpoint_preference.py"
+      ],
+      "note": "Prior completed implementation preserved. Schema tests pass locally; PostgreSQL execution remains unverified locally.",
+      "planStep": {
+        "id": "P1",
+        "title": "Save each user's choice without mixing users or tenants"
+      },
+      "commits": [
+        "0fb68c7"
+      ],
+      "started_at": "2026-11-06T12:54:16.199Z",
+      "finished_at": "2026-11-06T12:57:11.796Z",
+      "run_id": "orch:4928bf3b-6226-5e3c-ab14-5b00dc408009",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed implementation preserved. Schema tests pass locally; PostgreSQL execution remains unverified locally."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Write the authenticated user's Smart Endpoint preference",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/admin/smart_endpoint/self_routes.py"
+      ],
+      "note": "Implementation unchanged; self-only write and concurrency tests pass in this turn's Smart Endpoint suite.",
+      "planStep": {
+        "id": "P1",
+        "title": "Save each user's choice without mixing users or tenants"
+      },
+      "started_at": "2026-11-06T12:57:11.796Z",
+      "finished_at": "2026-11-06T12:57:11.796Z",
+      "run_id": "orch:4928bf3b-6226-5e3c-ab14-5b00dc408009",
+      "attempt": 1,
+      "checkpoint_note": "Implementation unchanged; self-only write and concurrency tests pass in this turn's Smart Endpoint suite."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Register self-service routes and inventory the mutation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/app.py",
+        "modules/gateway/tests/admin/admin_mutation_inventory.json",
+        "modules/gateway/tests/admin/admin_audit_inventory.py"
+      ],
+      "note": "Prior completed status preserved; implementation unchanged. Mutation-inventory suite not rerun this turn.",
+      "planStep": {
+        "id": "P1",
+        "title": "Save each user's choice without mixing users or tenants"
+      },
+      "started_at": "2026-11-06T12:57:11.796Z",
+      "finished_at": "2026-11-06T12:57:11.796Z",
+      "run_id": "orch:4928bf3b-6226-5e3c-ab14-5b00dc408009",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status preserved; implementation unchanged. Mutation-inventory suite not rerun this turn."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run gateway unit tests for self-only writes through the registered route",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/admin/smart_endpoint/test_self_routes.py",
+        "modules/gateway/tests/admin/test_admin_audit_inventory.py"
+      ],
+      "note": "Self-route/schema tests pass again, including concurrency cases. Prior mutation-inventory evidence preserved; that suite was not rerun.",
+      "planStep": {
+        "id": "P1",
+        "title": "Save each user's choice without mixing users or tenants"
+      },
+      "started_at": "2026-11-06T12:57:11.796Z",
+      "finished_at": "2026-11-06T12:57:11.796Z",
+      "run_id": "orch:4928bf3b-6226-5e3c-ab14-5b00dc408009",
+      "attempt": 1,
+      "checkpoint_note": "Self-route/schema tests pass again, including concurrency cases. Prior mutation-inventory evidence preserved; that suite was not rerun."
+    },
+    {
+      "id": "AC-01-c3",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Ship the enable, disable and status CLI actions and document their use",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp-smart-endpoint.py",
+        "modules/gateway/cli/adp",
+        "modules/gateway/cli/install.sh",
+        "modules/gateway/src/cli_download/routes.py",
+        "modules/gateway/src/cli_capabilities/contract.py",
+        "modules/gateway/cli/command-manifest.json",
+        "modules/gateway/cli/README.md"
+      ],
+      "note": "Prior completed status preserved; CLI implementation and documentation unchanged.",
+      "planStep": {
+        "id": "P2",
+        "title": "Let users manage their choice from the CLI"
+      },
+      "commits": [
+        "5f0b67a"
+      ],
+      "started_at": "2026-11-06T12:57:11.796Z",
+      "finished_at": "2026-11-06T12:59:51.530Z",
+      "run_id": "orch:4928bf3b-6226-5e3c-ab14-5b00dc408009",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status preserved; CLI implementation and documentation unchanged."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run CLI unit tests for action dispatch, request shapes and distribution",
+      "status": "done",
+      "covers": [
+        "AC-01-c3"
+      ],
+      "files": [
+        "modules/gateway/tests/admin/smart_endpoint/test_self_cli.py",
+        "modules/gateway/tests/cli/test_command_manifest.py",
+        "modules/gateway/tests/test_cli_download.py"
+      ],
+      "note": "Self-service CLI tests pass again. Prior manifest/download evidence preserved; distribution suites not rerun this turn.",
+      "planStep": {
+        "id": "P2",
+        "title": "Let users manage their choice from the CLI"
+      },
+      "commits": [
+        "117d3e2"
+      ],
+      "started_at": "2026-11-06T12:59:51.530Z",
+      "finished_at": "2026-11-06T12:59:51.530Z",
+      "run_id": "orch:4928bf3b-6226-5e3c-ab14-5b00dc408009",
+      "attempt": 1,
+      "checkpoint_note": "Self-service CLI tests pass again. Prior manifest/download evidence preserved; distribution suites not rerun this turn."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Resolve an unset choice from the platform's observed state",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/admin/smart_endpoint/self_routes.py"
+      ],
+      "note": "Implementation unchanged; observed-state fallback tests pass again.",
+      "planStep": {
+        "id": "P3",
+        "title": "Show the effective choice when no preference is saved"
+      },
+      "commits": [
+        "56279c2"
+      ],
+      "started_at": "2026-11-06T12:59:51.530Z",
+      "finished_at": "2026-11-06T13:02:10.044Z",
+      "run_id": "orch:4928bf3b-6226-5e3c-ab14-5b00dc408009",
+      "attempt": 1,
+      "checkpoint_note": "Implementation unchanged; observed-state fallback tests pass again."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run gateway unit tests for the no-row observed-state fallback",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/admin/smart_endpoint/test_self_routes.py"
+      ],
+      "note": "No-row fallback and explicit-override tests pass in this turn's Smart Endpoint suite.",
+      "planStep": {
+        "id": "P3",
+        "title": "Show the effective choice when no preference is saved"
+      },
+      "started_at": "2026-11-06T13:02:10.044Z",
+      "finished_at": "2026-11-06T13:02:10.044Z",
+      "run_id": "orch:4928bf3b-6226-5e3c-ab14-5b00dc408009",
+      "attempt": 1,
+      "checkpoint_note": "No-row fallback and explicit-override tests pass in this turn's Smart Endpoint suite."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Scope preference reads and writes to the authenticated tenant",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/admin/smart_endpoint/self_routes.py"
+      ],
+      "note": "Implementation unchanged; tenant-isolation tests pass again.",
+      "planStep": {
+        "id": "P4",
+        "title": "Keep preferences isolated between organizations"
+      },
+      "started_at": "2026-11-06T13:02:10.044Z",
+      "finished_at": "2026-11-06T13:23:18.161Z",
+      "run_id": "orch:4928bf3b-6226-5e3c-ab14-5b00dc408009",
+      "attempt": 1,
+      "checkpoint_note": "Implementation unchanged; tenant-isolation tests pass again."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run gateway unit tests for opposite choices in two tenant fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/admin/smart_endpoint/test_self_routes.py"
+      ],
+      "note": "Opposite preferences across organizations pass again.",
+      "planStep": {
+        "id": "P4",
+        "title": "Keep preferences isolated between organizations"
+      },
+      "commits": [
+        "daca48f"
+      ],
+      "started_at": "2026-11-06T13:23:18.161Z",
+      "finished_at": "2026-11-06T13:23:18.161Z",
+      "run_id": "orch:4928bf3b-6226-5e3c-ab14-5b00dc408009",
+      "attempt": 1,
+      "checkpoint_note": "Opposite preferences across organizations pass again."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run gateway negative-path test rejecting a cross-tenant preference read",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/admin/smart_endpoint/test_self_routes.py"
+      ],
+      "note": "Foreign-row isolation and targeted-path rejection tests pass again.",
+      "planStep": {
+        "id": "P4",
+        "title": "Keep preferences isolated between organizations"
+      },
+      "started_at": "2026-11-06T13:23:18.161Z",
+      "finished_at": "2026-11-06T13:23:18.161Z",
+      "run_id": "orch:4928bf3b-6226-5e3c-ab14-5b00dc408009",
+      "attempt": 1,
+      "checkpoint_note": "Foreign-row isolation and targeted-path rejection tests pass again."
+    },
+    {
+      "id": "CI-c1",
+      "kind": "code",
+      "criterion": "Required CI",
+      "title": "Reject dirty component sources before external preflight validation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/scripts/verify_poc.py"
+      ],
+      "note": "Existing repair preserved without changes; clean-source preflight remains mandatory.",
+      "planStep": {
+        "id": "P5",
+        "title": "Make dirty-workspace validation deterministic while preserving preflight safeguards"
+      },
+      "started_at": "2026-11-06T13:54:56.244Z",
+      "finished_at": "2026-11-06T13:54:56.244Z",
+      "run_id": "a5a71c6c-a886-5fe1-beef-8259e5375549",
+      "attempt": 1,
+      "checkpoint_note": "Existing repair preserved without changes; clean-source preflight remains mandatory."
+    },
+    {
+      "id": "CI-t1",
+      "kind": "test",
+      "criterion": "Required CI",
+      "title": "Verify dirty-source rejection and mandatory clean-source preflight",
+      "status": "done",
+      "covers": [
+        "CI-c1"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s09.py"
+      ],
+      "note": "Prior actual result preserved: 56 offline tests passed, 2 Go-dependent builds skipped. Not rerun for this migration-test repair; required DevLake CI remains uncleared.",
+      "planStep": {
+        "id": "P5",
+        "title": "Make dirty-workspace validation deterministic while preserving preflight safeguards"
+      },
+      "started_at": "2026-11-06T13:54:56.244Z",
+      "finished_at": "2026-11-06T13:54:56.244Z",
+      "run_id": "a5a71c6c-a886-5fe1-beef-8259e5375549",
+      "attempt": 1,
+      "checkpoint_note": "Prior actual result preserved: 56 offline tests passed, 2 Go-dependent builds skipped. Not rerun for this migration-test repair; required DevLake CI remains uncleared."
+    },
+    {
+      "id": "CI-t2",
+      "kind": "test",
+      "criterion": "Required CI",
+      "title": "Align migration expectations with the preference revision while retaining exact upgrade history",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/migrations/head_contract.py",
+        "modules/gateway/tests/migrations/test_163_merge_connector_cost.py"
+      ],
+      "note": "Reproduced the stale-head failure, updated the expected head to 185, and explicitly retained revision 184 in upgrade history. The dependent three failures pass after repair; final focused run: 52 passed, 17 skipped. Ruff and diff checks pass.",
+      "planStep": {
+        "id": "P6",
+        "title": "Keep upgrade tests aligned with the new preference migration"
+      },
+      "started_at": "2026-11-06T14:15:08.894Z",
+      "finished_at": "2026-11-06T14:15:08.894Z",
+      "run_id": "6c9f1fcd-1657-58af-8be8-d2569de0744d",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced the stale-head failure, updated the expected head to 185, and explicitly retained revision 184 in upgrade history. The dependent three failures pass after repair; final focused run: 52 passed, 17 skipped. Ruff and diff checks pass."
+    }
+  ]
+}

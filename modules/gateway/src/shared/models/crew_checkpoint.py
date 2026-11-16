@@ -40,6 +40,11 @@ class CrewCheckpoint(Base):
     manifest_sha256: Mapped[str | None] = mapped_column(String(64))
     manifest_size: Mapped[int | None] = mapped_column(BigInteger)
     crew_version: Mapped[str | None] = mapped_column(String(64))
+    # Archive shape, recorded at verification from the manifest inventory (checkpoint_objects.archive_shape).
+    # NULL on rows verified before the shape was recorded: unknown, not "no user state" — the restoring host
+    # re-reads the manifest, so a legacy row is still refused there rather than restored blind.
+    file_count: Mapped[int | None] = mapped_column(Integer)
+    user_state_files: Mapped[int | None] = mapped_column(Integer)
     schema_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
     captured_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

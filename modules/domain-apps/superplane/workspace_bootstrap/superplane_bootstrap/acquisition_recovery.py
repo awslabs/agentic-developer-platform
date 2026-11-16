@@ -6,6 +6,7 @@ plan and immutable identity. The resource-lifetime namespace is retained.
 
 import copy
 import re
+from contextlib import nullcontext
 
 from .denied_grant import digest
 from .errors import BootstrapRefused
@@ -21,7 +22,10 @@ def _prerequisites(evidence, original, prefix, journal, require):
     marker = original["prerequisite_inventory"]
     inventory = inventory_from_mapping(marker)
     require(inventory.workspace_id == journal.target.workspace_id)
-    require(len(inventory.prerequisites) == 3 and len(prefix) == 25)
+    require(
+        len(inventory.prerequisites) == 3
+        and len(prefix) == (29 if evidence.get("reader_renewal") is True else 25)
+    )
     items = {item.kind: item for item in inventory.prerequisites}
     require(
         set(items)
@@ -148,7 +152,8 @@ def recover_acquisition(journal, registry, eks, kube, *, revalidate, verify_abse
             require(all(evidence.get(k) == v for k, v in expected.items()))
             prefix = evidence.get("acquisition_prefix", [])
             require(
-                len(plan["grants"]) in {17, 25}
+                len(plan["grants"])
+                in ({21, 29} if evidence.get("reader_renewal") is True else {17, 25})
                 and 4 <= len(prefix) <= len(plan["grants"])
                 and prefix == plan["grants"][: len(prefix)]
             )
@@ -251,8 +256,18 @@ def recover_acquisition(journal, registry, eks, kube, *, revalidate, verify_abse
                 )
                 # The independent owner cleanup transport remains available
                 # after the original registrar entry has been removed.
-                for spec in prefix:
-                    if spec != namespace and spec["kind"] == "kubernetes":
+                selected = [
+                    spec
+                    for spec in prefix
+                    if spec != namespace and spec["kind"] == "kubernetes"
+                ]
+                batch = getattr(kube, "read_batch", None)
+                with (
+                    batch([spec["body"] for spec in selected])
+                    if batch is not None
+                    else nullcontext()
+                ):
+                    for spec in selected:
                         require(kube.observe(spec) is None)
                 require(verify_absence(plan) is True)
                 self.current()

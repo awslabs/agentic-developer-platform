@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { ChatDataError, type ChatDataClient } from './gateway/chat-data-client';
 import { modelOutputBlock, type ChatModelRequest } from './gateway/chat-model-contract';
-import { CrewHostModelRouteError, invokeCrewHostAwsCredentials, invokeCrewHostGithubToken, invokeCrewHostModel, invokeCrewHostModelStream, invokeCrewHostResponses, invokeCrewHostTools } from './crew-host-model-route';
+import { CrewHostModelRouteError, invokeCrewHostAwsCredentials, invokeCrewHostGithubToken, invokeCrewHostModel, invokeCrewHostModelStream, invokeCrewHostOrchestration, invokeCrewHostResponses, invokeCrewHostTools } from './crew-host-model-route';
 
 const replySchema = z.object({
   content: z.array(modelOutputBlock).max(64),
@@ -35,6 +35,15 @@ export function crewHostModelClient(route: Route, signal?: AbortSignal): ChatDat
         return reply;
       } catch (error) {
         if (error instanceof ChatDataError) throw error;
+        if (error instanceof CrewHostModelRouteError) throw routeFailure(error);
+        throw unavailable(error);
+      }
+    },
+    requestOrchestration: async (method: 'GET' | 'POST', path: string, body?: unknown) => {
+      signal?.throwIfAborted();
+      try {
+        return await invokeCrewHostOrchestration(route, method, path, body, signal);
+      } catch (error) {
         if (error instanceof CrewHostModelRouteError) throw routeFailure(error);
         throw unavailable(error);
       }

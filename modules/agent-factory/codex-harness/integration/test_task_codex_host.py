@@ -52,27 +52,49 @@ class CodexClient(FakeClient):
         self.requests = []
         self.amended = False
         self.command_id = str(uuid.uuid4())
+        self.input_pending = False
+        self.input_turn_id = None
+        self.staged_turn_id = None
+
+    def has_input(self):
+        return not self.amended and ((self.mode == "steer" and self.requests) or self.input_pending)
 
     def control(self, body):
         result = super().control(body)
-        if self.mode == "steer" and self.requests and not self.amended:
+        if self.has_input():
             result["pending_input_count"] = 1
         return result
 
     def turn(self, body):
         result = super().turn(body)
-        if self.mode == "steer" and self.requests and not self.amended:
+        # Match the gateway: already-composed autonomous requests leave newly
+        # pending commands for an explicit input turn.
+        if self.has_input() and not body.get("allow_autonomous"):
             self.amended = True
+            self.input_turn_id = body["request_id"]
             result["turn"]["command_ids"] = [self.command_id]
             result["messages"] = [{"command_id": self.command_id, "text": "Also inspect the retry configuration."}]
+        return result
+
+    def report(self, body):
+        result = super().report(body)
+        if self.mode == "clarify" and body["event_type"] == "input.required":
+            self.input_pending = True
         return result
 
     def model(self, body):
         self.events.append("model")
         self.requests.append(body)
         persona = self.bootstrap_response["persona"].removeprefix("agent-task-gpt-")
-        text = json.dumps(planning_output(persona) if persona in {"architect", "product", "pm", "intent-refinement"} else report())
-        if self.mode == "repair" and len(self.requests) == 1:
+        output = planning_output(persona) if persona in {"architect", "product", "pm", "intent-refinement"} else report()
+        if self.mode == "clarify":
+            if len(self.requests) == 1:
+                output["clarification"] = "Which configuration should be inspected?"
+            else:
+                output["artifact"]["requirements"].append({"id": "retry", "text": "Inspect retry configuration",
+                    "source_refs": ["follow_up_input." + self.command_id]})
+        text = json.dumps(output)
+        if self.mode in {"repair", "steer_staging"} and len(self.requests) == 1:
             text = "invalid report"
         if self.mode in {"invalid", "budget"}:
             text = "invalid report"
@@ -95,7 +117,8 @@ class CodexClient(FakeClient):
 @pytest.mark.parametrize("mode,expected_calls,outcome", [("success", 1, "completed"), ("repair", 2, "completed"),
                                                          ("invalid", 2, "failed"), ("cancel", 1, "cancelled"),
                                                          ("steer", 2, "completed"), ("unknown", 1, "failed"),
-                                                         ("tampered", 0, "failed"), ("budget", 1, "failed")])
+                                                         ("tampered", 0, "failed"), ("budget", 1, "failed"),
+                                                         ("steer_staging", 3, "completed")])
 def test_real_codex_task_lifecycle(tmp_path, monkeypatch, assignment_and_bootstrap, mode, expected_calls, outcome):
     node = os.environ.get("ADP_CODEX_TEST_NODE") or shutil.which("node")
     assert node, "Node >=24 and built Codex/investigator packages are required"
@@ -111,6 +134,27 @@ def test_real_codex_task_lifecycle(tmp_path, monkeypatch, assignment_and_bootstr
         bootstrap["harness"]["snapshot"]["instructions"] = "Unpinned instructions"
     events = []
     client = CodexClient(bootstrap, events, mode)
+    if mode == "steer_staging":
+        from lib.task_model_input import ModelInputTransfer, POLICY
+        from lib.task_protocol import MAX_FRAME_BYTES
+
+        bootstrap["harness"]["model_input_transport"] = POLICY
+        # Exercise actual SDK normalization and multiple digest-bound frames.
+        bootstrap["input"]["inputs"]["evidence"] = "Follow supplied evidence. " * 1500
+        accept = ModelInputTransfer.accept
+
+        def admit_chunk(transfer, frame):
+            accept(transfer, frame)
+            if len(client.requests) == 1 and frame["sequence"] == 1:
+                client.input_pending = True
+                client.staged_turn_id = frame["turn_id"]
+
+        monkeypatch.setattr(ModelInputTransfer, "accept", admit_chunk)
+        read = os.read
+        # Force polling between a staging frame and its commit, independent
+        # of OS pipe coalescing. Other process reads keep their normal bounds.
+        monkeypatch.setattr("lib.task_host.os.read", lambda fd, count: read(fd, min(count, 512) if count == MAX_FRAME_BYTES + 1 else count))
+        monkeypatch.setattr("lib.task_host._CONTROL_POLL_SECONDS", 0)
     monkeypatch.setattr("lib.task_host.workload_identity", lambda: {"pod_uid": str(uuid.uuid4()), "namespace": "test"})
     # Match the worker image layout outside the source tree. Dependency linkage
     # reuses the installed SDK; all application protocol imports must be packaged.
@@ -135,10 +179,20 @@ def test_real_codex_task_lifecycle(tmp_path, monkeypatch, assignment_and_bootstr
     if mode == "steer":
         assert "Also inspect the retry configuration." in json.dumps(client.requests[1])
         assert "follow_up_input." + client.command_id in json.dumps(client.requests[1])
+        assert client.requests[1]["turn_id"] == client.input_turn_id
+    if mode == "steer_staging":
+        assert client.input_pending and client.amended
+        assert len(json.dumps(client.requests[1])) > 32768
+        assert client.requests[1]["turn_id"] == client.staged_turn_id
+        assert client.requests[2]["turn_id"] == client.input_turn_id != client.staged_turn_id
+        assert "Also inspect the retry configuration." not in json.dumps(client.requests[1])
+        assert "Also inspect the retry configuration." in json.dumps(client.requests[2])
+        assert "follow_up_input." + client.command_id in json.dumps(client.requests[2])
 
 
-@pytest.mark.parametrize("name", ["architect", "product", "pm", "intent-refinement"])
-def test_packaged_report_persona_with_shared_rules(tmp_path, monkeypatch, assignment_and_bootstrap, name):
+@pytest.mark.parametrize("name,mode", [(name, "success") for name in ["architect", "product", "pm", "intent-refinement"]]
+                         + [("intent-refinement", "clarify")])
+def test_packaged_report_persona_with_shared_rules(tmp_path, monkeypatch, assignment_and_bootstrap, name, mode):
     import subprocess
     node = os.environ.get("ADP_CODEX_TEST_NODE") or shutil.which("node")
     package = ENTRY.parent.parent
@@ -156,7 +210,9 @@ def test_packaged_report_persona_with_shared_rules(tmp_path, monkeypatch, assign
     bootstrap["harness"]["policy"].update(personaKey=definition["key"], personaDigest=snapshot["digest"],
         canonicalModel="openai.gpt-6-astra", allowedEfforts=[definition["effort"]])
     events = []
-    client = CodexClient(bootstrap, events, "success")
+    client = CodexClient(bootstrap, events, mode)
+    if mode == "clarify":
+        monkeypatch.setattr("lib.task_host._CONTROL_POLL_SECONDS", 0.01)
     monkeypatch.setattr("lib.task_host.workload_identity", lambda: {"pod_uid": str(uuid.uuid4()), "namespace": "test"})
     packaged = tmp_path / "app/codex-harness"
     shutil.copytree(ENTRY.parent, packaged / "dist")
@@ -170,7 +226,12 @@ def test_packaged_report_persona_with_shared_rules(tmp_path, monkeypatch, assign
     document = client.finalize_body["result"]["report"]["documents"][0]
     assert document["name"] == f"{name}.json"
     assert json.loads(document["content"])["requirements"][0]["source_refs"] == ["instructions"]
-    assert len(client.requests) == 1
+    assert len(client.requests) == (2 if mode == "clarify" else 1)
+    if mode == "clarify":
+        assert client.amended
+        assert client.requests[1]["turn_id"] == client.input_turn_id
+        assert "Also inspect the retry configuration." in json.dumps(client.requests[1])
+        assert json.loads(document["content"])["requirements"][1]["source_refs"] == ["follow_up_input." + client.command_id]
     request = json.dumps(client.requests[0])
     assert f"personas/{name}.md" in request
     assert "tools/credential-access.md" in request

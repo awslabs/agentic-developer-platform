@@ -71,12 +71,19 @@ class WorkflowSafetyTests(unittest.TestCase):
         for name in ("apply", "destroy"):
             with self.subTest(name=name):
                 source = (workflows / f"gitlab-runners-{name}.yml").read_text()
-                for required in ("refs/heads/main", "adp-deploy-dev", "trusted-deployment",
-                                 "EXPECTED_BUCKET", "backend --expected-bucket", "deployment_guard.py identity",
-                                 "-out=\"$RUNNER_TEMP/runners.tfplan\"", "runner-stack-plan-guard.py " + name,
-                                 "terraform apply -input=false -no-color -auto-approve \"$RUNNER_TEMP/runners.tfplan\"",
-                                 "cancel-in-progress: false", "::add-mask::"):
+                environment = "adp-gitlab-deploy-dev" if name == "apply" else "adp-deploy-dev"
+                for required in ("refs/heads/main", environment, "trusted-deployment",
+                                 "deployment_guard.py identity", "cancel-in-progress: false"):
                     self.assertIn(required, source)
+                if name == "apply":
+                    self.assertIn('python3 modules/source-control/gitlab/scripts/runner_workflow.py', source)
+                    self.assertIn('GITLAB_RUNNER_CONFIG_JSON', source)
+                    self.assertNotIn('terraform plan ', source)
+                else:
+                    for required in ("EXPECTED_BUCKET", "backend --expected-bucket", "runner-stack-plan-guard.py destroy",
+                                     'terraform apply -input=false -no-color -auto-approve "$RUNNER_TEMP/runners.tfplan"',
+                                     '-out="$RUNNER_TEMP/runners.tfplan"', "::add-mask::"):
+                        self.assertIn(required, source)
                 for forbidden in ("tee ", "upload-artifact", "set -x", "terraform destroy -auto-approve"):
                     self.assertNotIn(forbidden, source)
 

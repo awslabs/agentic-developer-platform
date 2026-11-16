@@ -60,6 +60,93 @@ class ReleaseTests(unittest.TestCase):
                     release.upgrade(self.args(dev_box_only=True, **values))
             resolve.assert_not_called()
 
+    def test_selected_fresh_release_checks_prerequisites_before_backend_mutation(self):
+        # Use the production release checkout, configuration preparation,
+        # deploy-all and administrator gate. Double only network services and
+        # preflight's external dependency check; log every AWS child invocation.
+        for preflight_exit in (0, 23):
+            with self.subTest(preflight_exit=preflight_exit), tempfile.TemporaryDirectory() as temp:
+                directory = Path(temp)
+                origin = directory / 'origin'
+                scripts = origin / 'platform/scripts'
+                scripts.mkdir(parents=True)
+                for name in ('deploy-all.sh', 'bootstrap.sh', 'deploy-prerequisites.sh',
+                             'gateway-rollout.sh', 'load-deploy-config.sh', 'terraform-update.sh',
+                             'upgrade-scope.sh', 'gateway-alb-vars.sh', 'deploy-checkpoints.sh',
+                             'deploy-checkpoints.py', 'prepare-backends.py', 'prepare-release-config.py'):
+                    shutil.copy(ROOT / 'platform/scripts' / name, scripts / name)
+                (scripts / 'preflight-check.sh').write_text(f'exit {preflight_exit}\n')
+                admin = origin / 'modules/gateway/scripts/bootstrap-admin.py'
+                admin.parent.mkdir(parents=True)
+                shutil.copy(ROOT / 'modules/gateway/scripts/bootstrap-admin.py', admin)
+                shutil.copytree(ROOT / 'config/release-defaults', origin / 'config/release-defaults')
+                environment = origin / 'environments/dev'
+                environment.mkdir(parents=True)
+                (environment / 'backend.tfvars').write_text('bucket = "adp-terraform-state-ACCOUNT_ID"\n')
+
+                def git(*args):
+                    return subprocess.check_output(['git', *args], cwd=origin, text=True).strip()
+
+                git('init', '--quiet')
+                git('config', 'user.email', 'test@example.com')
+                git('config', 'user.name', 'Test')
+                git('add', '.')
+                git('commit', '--quiet', '-m', 'fresh release validation fixture')
+                git('tag', 'v1.2.0')
+                sha = git('rev-parse', 'HEAD')
+                work = directory / 'work'
+                work.mkdir()
+                binaries = directory / 'bin'
+                binaries.mkdir()
+                calls = directory / 'aws-calls.jsonl'
+                aws = binaries / 'aws'
+                aws.write_text('#!/usr/bin/env python3\n'
+                               'import json, os, sys\n'
+                               'with open(os.environ["AWS_CALLS"], "a") as out:\n'
+                               '    out.write(json.dumps(sys.argv[1:]) + "\\n")\n'
+                               'if sys.argv[1:3] == ["sts", "get-caller-identity"]:\n'
+                               '    print("123456789012")\n'
+                               'elif sys.argv[1:3] in (["s3api", "head-bucket"], ["dynamodb", "describe-table"]):\n'
+                               '    sys.exit(1)\n')
+                aws.chmod(0o755)
+                original_run = release.run
+                original_subprocess_run = subprocess.run
+                deployment_output = []
+
+                def capture_deployment(command, **kwargs):
+                    if command[:1] == ['bash'] and command[1].endswith('/deploy-all.sh'):
+                        kwargs.update(capture_output=True, text=True)
+                        result = original_subprocess_run(command, **kwargs)
+                        deployment_output.append(result.stdout + result.stderr)
+                        return result
+                    return original_subprocess_run(command, **kwargs)
+
+                def fake_services(command, **kwargs):
+                    if command[0] == 'aws':
+                        return json.dumps({'Account': '123456789012', 'Arn': 'caller'})
+                    if 'fetch' in command:
+                        command = ['git', 'fetch', '--no-tags', str(origin), 'refs/tags/v1.2.0']
+                    return original_run(command, **kwargs)
+
+                environment = dict(PATH=str(binaries) + os.pathsep + os.environ['PATH'],
+                                   AWS_CALLS=str(calls), ADP_BOOTSTRAP_ADMIN_EMAIL='',
+                                   ADP_BOOTSTRAP_USE_TEST_ADMIN='false', ADP_DEV_BOX='off')
+                with patch.dict(os.environ, environment, clear=True), \
+                     patch.object(release, 'resolve', return_value=({'id': 1}, sha)), \
+                     patch.object(release, 'run', side_effect=fake_services), \
+                     patch.object(release.subprocess, 'run', side_effect=capture_deployment), \
+                     patch.object(release.tempfile, 'mkdtemp', return_value=str(work)):
+                    self.assertNotEqual(release.upgrade(self.args(update=False)), 0)
+                self.assertEqual(len(deployment_output), 1)
+                self.assertIn('Preflight checks failed' if preflight_exit else 'Select ADP_BOOTSTRAP_ADMIN_EMAIL',
+                              deployment_output[0])
+                commands = [json.loads(line) for line in calls.read_text().splitlines()]
+                self.assertTrue(commands)
+                self.assertTrue(all(command[:2] == ['sts', 'get-caller-identity'] for command in commands), commands)
+                receipt = json.loads((work / 'release-install.json').read_text())
+                self.assertEqual(receipt['status'], 'failed')
+                self.assertEqual(receipt['source_sha'], sha)
+
     def test_public_release_launcher_forwards_module_options_to_selected_source(self):
         # Exercise both real argument parsers, the release checkout and its
         # child invocation. Only remote Git/GitHub/AWS and deployment are doubled.
@@ -250,7 +337,7 @@ else:
 
     def test_real_checkout_success_failure_and_moved_tag(self):
         # Use real git and a harmless deployment stand-in, including an annotated tag.
-        for exit_code, moved, update, bootstrap_exit in ((0, False, True, 0), (17, False, True, 0), (0, True, True, 0), (0, False, False, 0), (17, False, False, 0), (0, False, False, 12)):
+        for exit_code, moved, update in ((0, False, True), (17, False, True), (0, True, True), (0, False, False), (17, False, False)):
             with self.subTest(exit_code=exit_code, moved=moved), tempfile.TemporaryDirectory() as temp:
                 directory = Path(temp)
                 origin = directory / 'origin'
@@ -263,7 +350,7 @@ else:
                 script = origin / 'platform/scripts/deploy-all.sh'
                 script.parent.mkdir(parents=True)
                 (script.parent / 'prepare-release-config.py').write_text('from pathlib import Path\nPath("portable-config-used").touch()\n')
-                (script.parent / 'bootstrap.sh').write_text('printf bootstrap > bootstrap.txt\nexit ' + str(bootstrap_exit) + '\n')
+                (script.parent / 'bootstrap.sh').write_text('printf duplicate > duplicate-bootstrap.txt\nexit 12\n')
                 script.write_text('#!/bin/bash\n# --update) --confirm-destructive) --allow-known-claude-gap) --agent-factory-only)\nprintf "%s\\n" "$@" > forwarded.txt\nexit ' + str(exit_code) + '\n')
                 git('add', '.')
                 git('commit', '--quiet', '-m', 'test release')
@@ -286,21 +373,15 @@ else:
                             release.upgrade(self.args())
                         self.assertFalse((work / 'source/forwarded.txt').exists())
                     else:
-                        expected_exit = bootstrap_exit or exit_code
                         factory_only = update and exit_code == 0
-                        self.assertEqual(release.upgrade(self.args(local=True, gateway_only=not factory_only, agent_factory_only=factory_only, update=update, confirm_destructive=update, allow_known_claude_gap=True)), expected_exit)
+                        self.assertEqual(release.upgrade(self.args(local=True, gateway_only=not factory_only, agent_factory_only=factory_only, update=update, confirm_destructive=update, allow_known_claude_gap=True)), exit_code)
                         mode = 'upgrade' if update else 'install'
                         receipt = json.loads((work / f'release-{mode}.json').read_text())
                         self.assertEqual(receipt['scope'], 'agent-factory-only' if factory_only else 'gateway-only')
                         self.assertEqual(receipt['mode'], mode)
                         self.assertEqual(receipt['configuration'], 'portable-release-defaults')
                         self.assertTrue((work / 'source/portable-config-used').exists())
-                        self.assertEqual((work / 'source/bootstrap.txt').exists(), not update)
-                        if bootstrap_exit:
-                            self.assertEqual(receipt['failed_stage'], 'bootstrap')
-                            self.assertEqual(receipt['status'], 'failed')
-                            self.assertFalse((work / 'source/forwarded.txt').exists())
-                            continue
+                        self.assertFalse((work / 'source/duplicate-bootstrap.txt').exists())
                         self.assertEqual(receipt['status'], 'complete' if exit_code == 0 else 'failed')
                         self.assertEqual(receipt['source_sha'], sha)
                         self.assertEqual((work / 'source/forwarded.txt').read_text().splitlines(),

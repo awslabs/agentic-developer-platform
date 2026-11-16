@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Literal, Protocol
@@ -189,10 +189,13 @@ class EksPodTarget:
 
 
 class Ec2InstanceTarget:
-    def __init__(self, inventory: CrewExecutorInventory, lease_table, *, deployment_id: str):
+    def __init__(self, inventory: CrewExecutorInventory, lease_table, *, deployment_id: str, answers=None):
         self.inventory = inventory
         self.lease_table = lease_table
         self.deployment_id = deployment_id
+        # Issue #9619: whether the box's Crew answers through its ingress yet. Resolved
+        # late so tests (and the module default) can swap the probe; see host_readiness.
+        self._answers = answers
 
     async def resolve(self, owner: CrewOwner, *, now: int) -> ResolvedCrewTarget:
         if not owner.tenant_id or not owner.user_id or not self.deployment_id:
@@ -314,7 +317,7 @@ class Ec2InstanceTarget:
         endpoint = f"https://{address}:8443"
         if lease.endpoint != endpoint:
             raise CrewLeaseFencedError("lease_fenced")
-        return ResolvedCrewTarget(
+        target = ResolvedCrewTarget(
             endpoint=endpoint,
             lease=lease,
             health="ready",
@@ -322,6 +325,17 @@ class Ec2InstanceTarget:
             host_instance_ref=instance.provider_instance_id,
             host_fingerprint=instance.certificate_fingerprint,
         )
+        # The controller's activation proves the ingress and enrollment; Kiro Crew behind
+        # it warms up for another 20-30 s. Until it answers, the target is "starting" and
+        # the open flow keeps polling instead of handing off into a mint the box refuses.
+        answers = self._answers
+        if answers is None:
+            from src.crew import host_readiness
+
+            answers = host_readiness.crew_host_answers
+        if not await answers(target):
+            return replace(target, health="starting")
+        return target
 
 
 class OwnerTargetResolver:

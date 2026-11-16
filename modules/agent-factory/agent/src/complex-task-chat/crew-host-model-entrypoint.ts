@@ -12,6 +12,9 @@ import { crewHostModelClient } from './crew-host-model-client';
 import { clearToolsQuarantine, ensureGhWrapperFirst, renderCrewToolsServer } from './crew-kirocrew';
 import { crewHostToolsServer, type CrewToolsServer } from './crew-tools';
 import { currentCrewHostAuthority, readTrustedJson } from './crew-host-trusted';
+import { writeCrewHomeCodexConfig, type CrewCodexSettings } from './crew-home-codex-config';
+import { writeCrewHomeGuidance, type CrewGuidanceSettings } from './crew-home-guidance';
+import { setupCrewHomeGitLab } from './crew-home-gitlab';
 
 const modelConfigSchema = z.object({
   run_id: z.string().uuid(), lease_generation: z.number().int().positive(),
@@ -160,6 +163,10 @@ export async function startCrewHostModel(options: {
   warmTools?: () => Promise<number>;
   warmupWaitMs?: number;
   clearQuarantine?: (home: string) => Promise<void>;
+  seedSkills?: (home: string) => Promise<void>;
+  codexConfig?: (home: string, settings: CrewCodexSettings) => Promise<unknown>;
+  guidance?: (home: string, settings: CrewGuidanceSettings) => Promise<unknown>;
+  gitlabSetup?: (environment: NodeJS.ProcessEnv, report: (line: string) => void) => Promise<unknown>;
   refreshAws?: (environment: NodeJS.ProcessEnv) => Promise<void>;
   report?: (line: string) => void;
 } = {}) {
@@ -208,6 +215,25 @@ export async function startCrewHostModel(options: {
     // #8835: a quarantine verdict on the retained home is history, not evidence; never fatal.
     try { await (options.clearQuarantine ?? (home => clearToolsQuarantine(home, report)))('/mnt/crew'); }
     catch (error) { report(JSON.stringify({ event: 'crew_tools_quarantine_unreadable', message: error instanceof Error ? error.message.slice(0, 200) : 'unknown' })); }
+    // #9589: a dashboard session runs Claude Code and Codex as this user in this home, not in the
+    // owner shell, so the bundle's ADP skills (adp-flow, adp-grilling) are seeded here too. Same
+    // installer and provenance markers as the owner shell (`adp claude setup --skills-only`); a
+    // user-owned or modified skill directory is left alone. Advisory: a seeding failure is journaled,
+    // Kiro Crew still starts.
+    try { await (options.seedSkills ?? (home => seedCrewHomeSkills(home)))('/mnt/crew'); }
+    catch (error) { report(JSON.stringify({ event: 'crew_home_skills_unseeded', message: error instanceof Error ? error.message.slice(0, 200) : 'unknown' })); }
+    // #9628: Claude Code is configured by the ANTHROPIC_* environment below; Codex needs a provider in
+    // this home's ~/.codex/config.toml (the owner shell's codex() function never applies here). The
+    // managed block carries the same adp-shell provider the owner shell uses: this boot's loopback
+    // adapter, the published model, no web search, the adp-tools MCP server. Advisory like the skills.
+    try { await (options.codexConfig ?? ((home, settings) => writeCrewHomeCodexConfig(home, settings, report)))('/mnt/crew', { modelId: initial.modelId, baseUrl: adapter.baseUrl }); }
+    catch (error) { report(JSON.stringify({ event: 'crew_home_codex_unconfigured', message: error instanceof Error ? error.message.slice(0, 200) : 'unknown' })); }
+    // #9655: the facts an agent in this home needs and nothing on the box used to state: the retained
+    // workspace, the organisation's commit-reference rule, the owner's AWS connections through the
+    // SDK. One managed block in ~/.claude/CLAUDE.md and ~/.codex/AGENTS.md; the user's own text is
+    // kept. Advisory like the skills and the Codex provider.
+    try { await (options.guidance ?? ((home, settings) => writeCrewHomeGuidance(home, settings, report)))('/mnt/crew', { region: initial.region }); }
+    catch (error) { report(JSON.stringify({ event: 'crew_home_guidance_unwritten', message: error instanceof Error ? error.message.slice(0, 200) : 'unknown' })); }
     // #8835: list the tools now (and keep trying until the host is bound) so Kiro Crew's first MCP
     // probe answers from the adapter's memory.
     await warmCrewTools(options.warmTools ?? adapter.warmTools, report, { waitMs: options.warmupWaitMs, signal: hostCancellation.signal });
@@ -222,14 +248,31 @@ export async function startCrewHostModel(options: {
       AWS_SHARED_CREDENTIALS_FILE: '/dev/null',
       // host/ first: the Claude agent adapter is a `#!/usr/bin/env node` script and the guest has no
       // system Node (#8223 cause 31) — without it every ACP session died at exec and turns hung.
-      PATH: '/opt/adp/crew/current/host:/opt/adp/crew/current/clients/node_modules/.bin:/opt/adp/crew/current/venv/bin:/usr/local/bin:/usr/bin:/bin',
+      // host/adp right after host/: a dashboard session's Claude Code runs the box CLI (`adp …`) the
+      // way the owner shell does (#9589); the three ADP_CREW_* values below are what `adp` reads for
+      // host-run mode (loopback adapter URL, its secret, this host run), exactly as the owner shell's
+      // model.env and the ADP tools shim receive them.
+      PATH: `/opt/adp/crew/current/host:${CREW_HOST_ADP_DIR}:/opt/adp/crew/current/clients/node_modules/.bin:/opt/adp/crew/current/venv/bin:/usr/local/bin:/usr/bin:/bin`,
+      ADP_CREW_TOOLS_URL: adapter.baseUrl, ADP_CREW_TOOLS_TOKEN: adapter.secret, ADP_CREW_RUN_ID: initial.runId,
       CLAUDE_AGENT_ACP_BIN: '/opt/adp/crew/current/clients/node_modules/.bin/claude-agent-acp',
       CLAUDE_CODE_EXECUTABLE: '/opt/adp/crew/current/clients/node_modules/.bin/claude',
       ANTHROPIC_BASE_URL: adapter.baseUrl, ANTHROPIC_API_KEY: adapter.secret, ANTHROPIC_MODEL: initial.modelId,
+      // #9628: the Codex provider written into ~/.codex/config.toml names this variable (env_key).
+      OPENAI_API_KEY: adapter.secret,
       ANTHROPIC_DEFAULT_OPUS_MODEL: CREW_MODEL_FAMILY_DEFAULTS.opus, ANTHROPIC_DEFAULT_SONNET_MODEL: CREW_MODEL_FAMILY_DEFAULTS.sonnet,
       ANTHROPIC_DEFAULT_HAIKU_MODEL: CREW_MODEL_FAMILY_DEFAULTS.haiku,
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', DISABLE_TELEMETRY: '1',
     };
+    // #9955: a dashboard session uses GitLab as this user in this home; the owner shell's
+    // once-per-login `adp gitlab setup` never reaches it, so that home had no GitLab
+    // credential and a session told the owner to run a command they had already run. Same
+    // environment Kiro Crew gets below, so no new secret and no new privilege. Started here
+    // and awaited after Kiro Crew is spawned: minting is two HTTPS round trips and must not
+    // delay the dashboard mint. Advisory like the skills, the Codex provider and the guidance.
+    const gitlab = Promise.resolve()
+      .then(() => (options.gitlabSetup ?? setupCrewHomeGitLab)(environment, report))
+      .catch((error: unknown) => report(JSON.stringify({ event: 'crew_home_gitlab_unavailable',
+        message: error instanceof Error ? error.message.slice(0, 200) : 'unknown' })));
     let syncingAws = false;
     const refreshAws = async () => {
       if (syncingAws || hostCancellation.signal.aborted) return;
@@ -257,6 +300,7 @@ export async function startCrewHostModel(options: {
       args,
       { cwd: '/mnt/crew', env: environment, stdio: 'ignore' });
     await probe;
+    await gitlab;
     let closed = false;
     return { child, adapter, close: async () => {
       if (closed) return;
@@ -317,6 +361,26 @@ const execFile = promisify(runFile);
  * generic prerequisite card, so this names the real state. ``--version`` costs no model call.
  * Output is bounded and never includes the adapter secret (``--version`` prints a version).
  */
+export const CREW_HOST_ADP_DIR = '/opt/adp/crew/current/host/adp';
+const CREW_HOME_SKILL_CLIENTS = ['claude-code', 'codex'] as const;
+
+/**
+ * Install the bundle's ADP skills into the Crew home for both clients (#9589).
+ *
+ * The owner shell gets them from `prepare_shell.sh` (`adp claude setup --skills-only`); a dashboard
+ * session runs as the Crew agent user in `/mnt/crew`, which that path never touches. Same installer
+ * (`adp_skills.py`), same source (`host/adp/skills`, the archive the bundle verified) and the same
+ * provenance markers, so re-seeding on every start is idempotent and a modified or user-owned skill
+ * directory is preserved with a warning rather than replaced.
+ */
+export async function seedCrewHomeSkills(home: string,
+  runner: (file: string, args: string[], options: { timeout: number; maxBuffer: number }) => Promise<unknown> = execFile): Promise<void> {
+  for (const client of CREW_HOME_SKILL_CLIENTS) {
+    await runner('/opt/adp/crew/current/venv/bin/python3', ['-I', `${CREW_HOST_ADP_DIR}/adp_skills.py`,
+      '--client', client, '--source', `${CREW_HOST_ADP_DIR}/skills`, '--home', home], { timeout: 30_000, maxBuffer: 16_384 });
+  }
+}
+
 export async function probeClaudeBackend(environment: NodeJS.ProcessEnv,
   runner: (file: string, args: string[], env: NodeJS.ProcessEnv) => Promise<string> = defaultProbeRunner,
 ): Promise<string[]> {

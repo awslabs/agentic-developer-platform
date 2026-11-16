@@ -11,7 +11,7 @@ from httpx import HTTPStatusError
 from l5_services.adapters.protocol import AdapterOutcome
 from l5_services.adapters.transform.qualification import NativeReadback, ProviderQualification, reconcile_attempt
 from l5_services.adapters.transform.provenance import capture_original_patch, verify_original_patch
-from l5_services.adapters.transform.dependency_oracle import compare_dependency_upgrade
+from l5_services.adapters.transform.runtime_oracle import compare_upgrade
 from l5_services.adapters.transform.scope_oracle import check_write_scope
 from l5_services.adapters.transform.verification import verify_detached_checks
 from l5_services.work_store import TRANSFORM_SUBMIT_OPERATION
@@ -255,12 +255,13 @@ class TransformAdapter:
         goal = run.input["transform_input"]["goal"]
         if goal["kind"] == "dependency_upgrade":
             pins = run.admission.get("transform_artifact_hashes")
-            if pins is None:
+            if pins is None and goal["target"]["kind"] != "runtime":
                 result["dependency_comparison"] = {"status": "inconclusive"}
                 result["limitations"] = ["target_artifact_pins_unavailable"]
                 return AdapterOutcome("completed", result=result)
             try:
-                comparison = compare_dependency_upgrade(base, trees["candidate_files"], goal["target"], pins)
+                comparison = compare_upgrade(base, trees["candidate_files"], goal["target"],
+                                             run.admission, run.input["sources"])
             except ValueError:
                 result["dependency_comparison"] = {"status": "failed"}
                 result["limitations"] = ["dependency_scope_rejected"]

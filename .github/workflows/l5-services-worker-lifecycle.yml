@@ -6,14 +6,14 @@ on:
       operation:
         required: true
         type: choice
-        options: [status, rollout, rollback, resume, teardown, reconcile-wa-schedule-scope]
+        options: [status, rollout, rollback, resume, teardown, reconcile-wa-schedule-scope, reconcile-transform-schedule-scope, dispatch-transform-candidate]
       reconciliation_mode:
-        description: WA scope reconciliation only; plan inspects, apply verifies and applies one saved plan
+        description: Schedule scope reconciliation only; plan inspects, apply verifies and applies one saved plan
         type: choice
         default: plan
         options: [plan, apply]
       reviewed_plan_digest:
-        description: WA apply only; digest from the reviewed plan-only reconciliation receipt
+        description: Reconciliation apply only; digest from the reviewed plan-only receipt
         required: false
         type: string
       service:
@@ -25,7 +25,7 @@ on:
         type: choice
         options: [dev, test, prod]
       release_source_sha:
-        description: Reviewed main ancestor of the worker artifact; required for rollout, rollback, resume and WA reconciliation
+        description: Reviewed main ancestor of the worker artifact; required for rollout, rollback, resume and reconciliation
         required: false
         type: string
       gateway_wheel_sha256:
@@ -34,6 +34,10 @@ on:
         type: string
       manifest_version:
         description: Private version ID of the selected release manifest
+        required: false
+        type: string
+      candidate_handoff_ref:
+        description: Candidate dispatch only; JSON key/version_id/sha256 of the private retained owner-observation handoff
         required: false
         type: string
 
@@ -63,27 +67,44 @@ jobs:
           SOURCE_SHA: ${{ inputs.release_source_sha }}
           OPERATION: ${{ inputs.operation }}
           SERVICE: ${{ inputs.service }}
+          CANDIDATE_HANDOFF_REF: ${{ inputs.candidate_handoff_ref }}
+          CANDIDATE_DEPLOY_ROLE: ${{ vars.ADP_L5_DEPLOY_ROLE_ARN }}
         run: |
           set -euo pipefail
-          if [[ "$OPERATION" == rollout || "$OPERATION" == rollback || "$OPERATION" == resume || "$OPERATION" == reconcile-wa-schedule-scope ]]; then
+          if [[ "$OPERATION" == rollout || "$OPERATION" == rollback || "$OPERATION" == resume || "$OPERATION" == reconcile-wa-schedule-scope || "$OPERATION" == reconcile-transform-schedule-scope || "$OPERATION" == dispatch-transform-candidate ]]; then
             [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
             git merge-base --is-ancestor "$SOURCE_SHA" HEAD
           fi
           if [[ "$OPERATION" == reconcile-wa-schedule-scope ]]; then
             test "$SERVICE" = well_architected
           fi
+          if [[ "$OPERATION" == reconcile-transform-schedule-scope ]]; then
+            test "$SERVICE" = transform
+          fi
+          if [[ "$OPERATION" == dispatch-transform-candidate ]]; then
+            test "$SERVICE" = transform
+            test -n "$CANDIDATE_HANDOFF_REF"
+            test -n "$CANDIDATE_DEPLOY_ROLE"
+          fi
       - uses: hashicorp/setup-terraform@v4
-        if: inputs.operation == 'reconcile-wa-schedule-scope'
+        if: inputs.operation == 'reconcile-wa-schedule-scope' || inputs.operation == 'reconcile-transform-schedule-scope'
         with:
           terraform_wrapper: false
           terraform_version: 1.14.0
       - id: identity
+        if: inputs.operation != 'dispatch-transform-candidate'
         uses: ./.github/actions/trusted-deployment
         with:
           role_arn: ${{ vars.ADP_L5_DEPLOY_ROLE_ARN || vars.ADP_DEPLOY_ROLE_ARN }}
           region: ${{ vars.ADP_DEPLOY_REGION || 'us-east-1' }}
+      - id: candidate_identity
+        if: inputs.operation == 'dispatch-transform-candidate'
+        uses: ./.github/actions/trusted-deployment
+        with:
+          role_arn: ${{ vars.ADP_L5_DEPLOY_ROLE_ARN }}
+          region: ${{ vars.ADP_DEPLOY_REGION || 'us-east-1' }}
       - name: Apply bounded worker operation
-        if: inputs.operation != 'reconcile-wa-schedule-scope'
+        if: inputs.operation != 'reconcile-wa-schedule-scope' && inputs.operation != 'reconcile-transform-schedule-scope' && inputs.operation != 'dispatch-transform-candidate'
         env:
           OPERATION: ${{ inputs.operation }}
           ENVIRONMENT: ${{ inputs.environment }}
@@ -103,8 +124,30 @@ jobs:
             --bucket "$RELEASE_BUCKET" --source-sha "$SOURCE_SHA" \
             --gateway-wheel-sha256 "$GATEWAY_WHEEL" --manifest-version "$MANIFEST_VERSION" \
             --receipt "$RUNNER_TEMP/l5-worker-lifecycle-receipt.json"
-      - name: Reconcile only WA schedule admission permissions
-        if: inputs.operation == 'reconcile-wa-schedule-scope'
+      - name: Dispatch one retained Transform candidate with consumers paused
+        if: inputs.operation == 'dispatch-transform-candidate'
+        env:
+          ENVIRONMENT: ${{ inputs.environment }}
+          SOURCE_SHA: ${{ inputs.release_source_sha }}
+          GATEWAY_WHEEL: ${{ inputs.gateway_wheel_sha256 }}
+          MANIFEST_VERSION: ${{ inputs.manifest_version }}
+          RELEASE_BUCKET: ${{ vars.ADP_L5_RELEASE_BUCKET }}
+          DEPLOY_ROLE: ${{ vars.ADP_L5_DEPLOY_ROLE_ARN }}
+          CANDIDATE_HANDOFF_REF: ${{ inputs.candidate_handoff_ref }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test -n "$RELEASE_BUCKET"
+          [[ "$DEPLOY_ROLE" =~ ^arn:aws:iam::([0-9]{12}):role/[A-Za-z0-9+=,.@_/-]+$ ]]
+          TARGET_ACCOUNT="${BASH_REMATCH[1]}"
+          python3 modules/L5-services/scripts/dispatch-transform-candidate.py \
+            --environment "$ENVIRONMENT" --account "$TARGET_ACCOUNT" --role-arn "$DEPLOY_ROLE" \
+            --bucket "$RELEASE_BUCKET" --source-sha "$SOURCE_SHA" \
+            --gateway-wheel-sha256 "$GATEWAY_WHEEL" --manifest-version "$MANIFEST_VERSION" \
+            --candidate-handoff-ref "$CANDIDATE_HANDOFF_REF" \
+            --receipt "$RUNNER_TEMP/l5-worker-lifecycle-receipt.json"
+      - name: Reconcile only selected schedule admission permissions
+        if: inputs.operation == 'reconcile-wa-schedule-scope' || inputs.operation == 'reconcile-transform-schedule-scope'
         env:
           RECONCILIATION_MODE: ${{ inputs.reconciliation_mode || 'plan' }}
           REVIEWED_PLAN_DIGEST: ${{ inputs.reviewed_plan_digest }}
@@ -116,16 +159,18 @@ jobs:
           DEPLOY_ROLE: ${{ vars.ADP_L5_DEPLOY_ROLE_ARN }}
           TARGET_REGION: ${{ vars.ADP_DEPLOY_REGION || 'us-east-1' }}
           L5_INFRA_CONFIG_JSON: ${{ secrets.ADP_L5_INFRA_CONFIG_JSON }}
+          SERVICE: ${{ inputs.service }}
         run: |
           set -euo pipefail
           python3 modules/L5-services/scripts/reconcile-wa-schedule-scope.py "$RECONCILIATION_MODE" \
+            --service "$SERVICE" \
             --reviewed-plan-digest "$REVIEWED_PLAN_DIGEST" \
             --environment "$ENVIRONMENT" --region "$TARGET_REGION" --role-arn "$DEPLOY_ROLE" \
             --bucket "$RELEASE_BUCKET" --source-sha "$SOURCE_SHA" \
             --gateway-wheel-sha256 "$GATEWAY_WHEEL" --manifest-version "$MANIFEST_VERSION" \
             --receipt "$RUNNER_TEMP/l5-worker-lifecycle-receipt.json"
       - name: Save private lifecycle and retained-resource evidence
-        if: always() && steps.identity.outcome == 'success'
+        if: always() && (steps.identity.outcome == 'success' || steps.candidate_identity.outcome == 'success')
         env:
           RELEASE_BUCKET: ${{ vars.ADP_L5_RELEASE_BUCKET }}
         run: |

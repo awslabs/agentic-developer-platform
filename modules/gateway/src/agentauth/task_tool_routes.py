@@ -11,6 +11,8 @@ from datetime import datetime
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
@@ -75,7 +77,12 @@ def authorize_tool(repo, policies, identity, tool, *, cleanup=False, env=None):
             or task["persona"] not in policy.get("allowed_personas", [])
         ):
             raise HTTPException(403, "Task tool policy refused")
-        if tool not in frozen or tool not in policy.get("allowed_tools", []) or tool not in persona_tools(task["persona"], env):
+        from src.tasks.board_tools import admitted_board_tools
+
+        intrinsic = admitted_board_tools(task)
+        if tool not in frozen or (
+            tool not in intrinsic and (tool not in policy.get("allowed_tools", []) or tool not in persona_tools(task["persona"], env))
+        ):
             raise HTTPException(403, "Task tool permission refused")
         if tool.startswith("l5."):
             from src.internal.tools_l5 import available_l5_catalogue
@@ -245,10 +252,12 @@ async def repository_source(body: RepositorySourceBody, request: Request, db=Dep
     from botocore.exceptions import BotoCoreError, ClientError
 
     from src.agentauth.github_operations import OperationRefusedError
+    from src.agentauth.task_background import provider_async_requested
     from src.agentauth.task_repository_source import authorize_source_connection, fetch_task_source
     from src.agentauth.task_source_staging import TaskSourceStaging
     from src.tasks.routes import get_store
 
+    asynchronous = provider_async_requested(request)
     identity = await authenticate_task_attempt(request)
     require_body_attempt(identity, body.attempt)
     artifacts = get_store()
@@ -261,18 +270,47 @@ async def repository_source(body: RepositorySourceBody, request: Request, db=Dep
     async def reauthorize():
         if await authenticate_task_attempt(request) != identity:
             raise HTTPException(403, "Task source identity changed")
+        await require_current_owner(db, tenant=identity.tenant, principal=identity.canonical_principal)
         await run_in_threadpool(authorize_tool, repo, policies, identity, "repository.read")
 
     try:
+        await reauthorize()
         row = await run_in_threadpool(staging.read, identity)
         if row is None:
             if body.index != 0:
                 raise HTTPException(409, "Task source must be initialized first")
+            from functools import partial
+
+            from src.agentauth.task_background import RequestProof, launch
+            from src.agentauth.task_source_preparation import TaskSourcePreparation
+            from src.shared.database import get_session_factory
+
             authorization = await run_in_threadpool(authorize_tool, repo, policies, identity, "repository.read")
-            archive = await fetch_task_source(
-                db=db, tenant=identity.tenant, frozen=authorization["task"]["repository_binding"], reauthorize=reauthorize
-            )
-            await run_in_threadpool(staging.stage, identity, archive)
+            proof = RequestProof.capture(request, identity, authorization["task"]["deadline_at"])
+
+            async def fetch(**kwargs):
+                check = kwargs["reauthorize"]
+                async with get_session_factory()() as session:
+
+                    async def current():
+                        await proof.reauthorize()
+                        session.expire_all()
+                        await require_current_owner(session, tenant=identity.tenant, principal=identity.canonical_principal)
+                        await check()
+
+                    return await fetch_task_source(db=session, tenant=identity.tenant, **{**kwargs, "reauthorize": current})
+
+            if asynchronous:
+                pending = await TaskSourcePreparation(staging, fetch=fetch).request(
+                    identity, attempt=body.attempt.model_dump(), deadline_at=proof.deadline_at, launch=partial(launch, request.app)
+                )
+                if pending is not None:
+                    return JSONResponse(status_code=202, content=jsonable_encoder(pending))
+            else:
+                # Existing Jobs keep the original200-only transport during a
+                # gateway/worker rollout. New workers explicitly negotiate202.
+                archive = await fetch(frozen=authorization["task"]["repository_binding"], reauthorize=reauthorize)
+                await run_in_threadpool(staging.stage, identity, archive)
         authorization = await run_in_threadpool(authorize_tool, repo, policies, identity, "repository.read")
         await authorize_source_connection(db=db, tenant=identity.tenant, binding=authorization["task"]["repository_binding"]["binding"])
         result = await run_in_threadpool(staging.chunk, identity, index=body.index)
@@ -315,15 +353,26 @@ async def repository_publication(body: RepositoryPublicationBody, request: Reque
     def authorize(current, tool):
         return authorize_tool(repo, policies, current, tool)
 
+    from functools import partial
+
+    from src.agentauth.task_background import RequestProof, launch, provider_async_requested, require_capacity
+    from src.shared.database import get_session_factory
+
+    await require_current_owner(db, tenant=identity.tenant, principal=identity.canonical_principal)
+    task = (await run_in_threadpool(authorize, identity, "change.create"))["task"]
+    proof = RequestProof.capture(request, identity, task["deadline_at"])
+
     async def publisher(**kwargs):
         check = kwargs["reauthorize"]
+        async with get_session_factory()() as session:
 
-        async def reauthorize():
-            if await authenticate_task_attempt(request) != identity:
-                raise HTTPException(403, "Task publication identity changed")
-            await check()
+            async def reauthorize():
+                await proof.reauthorize()
+                session.expire_all()
+                await require_current_owner(session, tenant=identity.tenant, principal=identity.canonical_principal)
+                await check()
 
-        return await publish_task_change(db=db, **{**kwargs, "reauthorize": reauthorize})
+            return await publish_task_change(db=session, **{**kwargs, "reauthorize": reauthorize})
 
     service = TaskPublicationService(
         repo,
@@ -333,11 +382,23 @@ async def repository_publication(body: RepositoryPublicationBody, request: Reque
         authorize=authorize,
         publisher=publisher,
     )
+    asynchronous = provider_async_requested(request)
     try:
-        result = await service.execute(identity, **body.model_dump(exclude={"schema_version", "attempt"}))
+        if asynchronous:
+            if await run_in_threadpool(service.read, identity) is None:
+                require_capacity(request.app)
+            result = await service.request(
+                identity,
+                attempt=body.attempt.model_dump(),
+                deadline_at=proof.deadline_at,
+                launch=partial(launch, request.app),
+                **body.model_dump(exclude={"schema_version", "attempt"}),
+            )
+        else:
+            result = await service.execute(identity, **body.model_dump(exclude={"schema_version", "attempt"}))
         if await authenticate_task_attempt(request) != identity:
             raise HTTPException(403, "Task publication identity changed")
-        return result
+        return provider_response(result)
     except (
         TaskStoreError,
         ArtifactStoreError,
@@ -357,7 +418,7 @@ class RepositoryCompletionBody(BaseModel):
     attempt: TaskAttemptBody
 
 
-async def verify_developer_completion(request, identity, db):
+async def verify_developer_completion(request, identity, db, *, operation="repository-completion", request_digest=None):
     from src.agentauth.task_completion_service import TaskCompletionService
     from src.agentauth.task_publication_service import TaskPublicationService
     from src.agentauth.task_repository_publication import observe_task_change
@@ -372,15 +433,26 @@ async def verify_developer_completion(request, identity, db):
     def authorize(current, tool):
         return authorize_tool(repo, policies, current, tool)
 
+    from functools import partial
+
+    from src.agentauth.task_background import RequestProof, launch, provider_async_requested
+    from src.shared.database import get_session_factory
+
+    await require_current_owner(db, tenant=identity.tenant, principal=identity.canonical_principal)
+    task = (await run_in_threadpool(authorize, identity, "change.create"))["task"]
+    proof = RequestProof.capture(request, identity, task["deadline_at"])
+
     async def observe(**kwargs):
         check = kwargs["reauthorize"]
+        async with get_session_factory()() as session:
 
-        async def reauthorize():
-            if await authenticate_task_attempt(request) != identity:
-                raise HTTPException(403, "Completion identity changed")
-            await check()
+            async def reauthorize():
+                await proof.reauthorize()
+                session.expire_all()
+                await require_current_owner(session, tenant=identity.tenant, principal=identity.canonical_principal)
+                await check()
 
-        return await observe_task_change(db=db, **{**kwargs, "reauthorize": reauthorize})
+            return await observe_task_change(db=session, **{**kwargs, "reauthorize": reauthorize})
 
     publication = TaskPublicationService(
         repo,
@@ -390,7 +462,22 @@ async def verify_developer_completion(request, identity, db):
         authorize=authorize,
         publisher=None,
     )
-    result = await TaskCompletionService(publication, observe=observe).execute(identity)
+    attempt = {
+        "run": {key: getattr(identity, key) for key in ("task_id", "invocation_id", "generation")},
+        "runtime_attempt_id": identity.runtime_attempt_id,
+    }
+    service = TaskCompletionService(publication, observe=observe)
+    if provider_async_requested(request):
+        result = await service.request(
+            identity,
+            attempt=attempt,
+            deadline_at=proof.deadline_at,
+            launch=partial(launch, request.app),
+            operation=operation,
+            request_digest=request_digest,
+        )
+    else:
+        result = await service.execute(identity, operation=operation, request_digest=request_digest)
     if await authenticate_task_attempt(request) != identity:
         raise HTTPException(403, "Completion identity changed")
     return result
@@ -403,6 +490,12 @@ async def repository_completion(body: RepositoryCompletionBody, request: Request
     identity = await authenticate_task_attempt(request)
     require_body_attempt(identity, body.attempt)
     try:
-        return await verify_developer_completion(request, identity, db)
+        return provider_response(await verify_developer_completion(request, identity, db))
     except (TaskStoreError, OperationRefusedError):
         return {"schema_version": "1.0", "task_id": identity.task_id, "status": "unverified"}
+
+
+def provider_response(result):
+    if result.get("operation_status") == "pending":
+        return JSONResponse(status_code=202, content=jsonable_encoder(result))
+    return result

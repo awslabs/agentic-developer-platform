@@ -2,20 +2,21 @@
 # its ceiling, or the worker ceiling. Normal service release never applies here.
 data "aws_partition" "current" {}
 locals {
-  arn        = "arn:${data.aws_partition.current.partition}"
-  regional   = "${var.aws_region}:${var.aws_account_id}"
-  prefix     = "adp-${var.environment}-l5"
-  services   = ["security", "devops", "transform", "well_architected", "finops"]
-  prefixes   = [for s in local.services : "${local.prefix}${s == "security" ? "" : "-${replace(s, "_", "-")}"}"]
-  role_names = concat(flatten([for p in local.prefixes : ["${p}-worker", "${p}-repair"]]), ["${local.prefix}-devops-native", "${local.prefix}-devops-readback"])
-  functions  = concat(local.role_names, ["${local.prefix}-finops-executor"])
-  roles      = [for n in local.role_names : "${local.arn}:iam::${var.aws_account_id}:role/${n}"]
-  lambdas    = [for n in local.functions : "${local.arn}:lambda:${local.regional}:function:${n}"]
-  queues     = flatten([for p in local.prefixes : ["${local.arn}:sqs:${local.regional}:${p}-work", "${local.arn}:sqs:${local.regional}:${p}-work-dlq"]])
-  parameters = concat([for s in local.services : "${local.arn}:ssm:${local.regional}:parameter/adp/${var.environment}/l5-services/${s}/work-queue-url"], ["${local.arn}:ssm:${local.regional}:parameter/adp/${var.environment}/gateway/l5-work-queue-url"])
-  logs       = flatten([for n in local.functions : ["${local.arn}:logs:${local.regional}:log-group:/aws/lambda/${n}", "${local.arn}:logs:${local.regional}:log-group:/aws/lambda/${n}:*"]])
-  network    = ["ec2:CreateNetworkInterface", "ec2:DescribeNetworkInterfaces", "ec2:DeleteNetworkInterface", "ec2:AssignPrivateIpAddresses", "ec2:UnassignPrivateIpAddresses"]
-  registry   = "${local.arn}:dynamodb:${local.regional}:table/${var.agent_registry_table_name}"
+  arn             = "arn:${data.aws_partition.current.partition}"
+  regional        = "${var.aws_region}:${var.aws_account_id}"
+  prefix          = "adp-${var.environment}-l5"
+  services        = ["security", "devops", "transform", "well_architected", "finops"]
+  prefixes        = [for s in local.services : "${local.prefix}${s == "security" ? "" : "-${replace(s, "_", "-")}"}"]
+  role_names      = concat(flatten([for p in local.prefixes : ["${p}-worker", "${p}-repair"]]), ["${local.prefix}-devops-native", "${local.prefix}-devops-readback"])
+  functions       = concat(local.role_names, ["${local.prefix}-finops-executor"])
+  roles           = [for n in local.role_names : "${local.arn}:iam::${var.aws_account_id}:role/${n}"]
+  lambdas         = [for n in local.functions : "${local.arn}:lambda:${local.regional}:function:${n}"]
+  polling_workers = [for p in local.prefixes : "${local.arn}:lambda:${local.regional}:function:${p}-worker"]
+  queues          = flatten([for p in local.prefixes : ["${local.arn}:sqs:${local.regional}:${p}-work", "${local.arn}:sqs:${local.regional}:${p}-work-dlq"]])
+  parameters      = concat([for s in local.services : "${local.arn}:ssm:${local.regional}:parameter/adp/${var.environment}/l5-services/${s}/work-queue-url"], ["${local.arn}:ssm:${local.regional}:parameter/adp/${var.environment}/gateway/l5-work-queue-url"])
+  logs            = flatten([for n in local.functions : ["${local.arn}:logs:${local.regional}:log-group:/aws/lambda/${n}", "${local.arn}:logs:${local.regional}:log-group:/aws/lambda/${n}:*"]])
+  network         = ["ec2:CreateNetworkInterface", "ec2:DescribeNetworkInterfaces", "ec2:DeleteNetworkInterface", "ec2:AssignPrivateIpAddresses", "ec2:UnassignPrivateIpAddresses"]
+  registry        = "${local.arn}:dynamodb:${local.regional}:table/${var.agent_registry_table_name}"
   registry_key_grants = var.agent_registry_kms_key_arn == "" ? [] : [
     { Sid = "RegistryKey", Effect = "Allow", Action = ["kms:Decrypt"], Resource = [var.agent_registry_kms_key_arn], Condition = { StringEquals = {
       "kms:ViaService"                               = "dynamodb.${var.aws_region}.amazonaws.com",
@@ -70,6 +71,7 @@ locals {
     { Sid = "TransportPolicy", Effect = "Allow", Action = ["iam:GetPolicy", "iam:GetPolicyVersion", "iam:ListPolicyVersions", "iam:ListPolicyTags"], Resource = [local.transport] },
     { Sid = "ReadGatewayRole", Effect = "Allow", Action = ["iam:GetRole", "iam:ListAttachedRolePolicies", "iam:ListRolePolicies", "iam:GetRolePolicy"], Resource = ["${local.arn}:iam::${var.aws_account_id}:role/${var.gateway_role_name}"] },
     { Sid = "Functions", Effect = "Allow", Action = ["lambda:CreateFunction", "lambda:GetFunction", "lambda:GetFunctionConfiguration", "lambda:UpdateFunctionCode", "lambda:UpdateFunctionConfiguration", "lambda:DeleteFunction", "lambda:TagResource", "lambda:UntagResource", "lambda:ListTags", "lambda:GetPolicy", "lambda:RemovePermission", "lambda:InvokeFunction", "lambda:ListVersionsByFunction", "lambda:GetFunctionCodeSigningConfig"], Resource = local.lambdas },
+    { Sid = "BoundedContinuations", Effect = "Allow", Action = ["lambda:GetFunctionRecursionConfig", "lambda:PutFunctionRecursionConfig"], Resource = local.polling_workers },
     { Sid = "ScheduleInvocation", Effect = "Allow", Action = ["lambda:AddPermission"], Resource = local.lambdas, Condition = { StringEquals = { "lambda:Principal" = "events.amazonaws.com" } } },
     { Sid = "CreateConsumer", Effect = "Allow", Action = ["lambda:CreateEventSourceMapping"], Resource = ["*"], Condition = { ArnEquals = { "lambda:FunctionArn" = local.lambdas } } },
     { Sid = "UpdateConsumer", Effect = "Allow", Action = ["lambda:UpdateEventSourceMapping"], Resource = ["${local.arn}:lambda:${local.regional}:event-source-mapping:*"], Condition = { ArnEquals = { "lambda:FunctionArn" = local.lambdas }, StringEquals = { "aws:ResourceTag/adp:module" = "L5-services" } } },
@@ -112,22 +114,26 @@ locals {
   # Each IAM document has a 6,144-character limit. Keep independently scoped
   # grants separate; only the operator can change these policies or the ceiling.
   grant_groups = {
-    identity  = [for g in local.deployment_grants : g if startswith(g.Action[0], "iam:") || g.Sid == "Identity"]
-    functions = [for g in local.deployment_grants : g if startswith(g.Action[0], "lambda:")]
-    services  = [for g in local.deployment_grants : g if contains(["Queues", "Schedules", "Logs", "DescribeLogs", "Alarms", "Registry", "QueueDiscovery", "DescribeQueueParameters", "TransformClusterDiscovery"], g.Sid)]
-    storage   = [for g in local.deployment_grants : g if startswith(g.Action[0], "s3:") || startswith(g.Action[0], "ec2:") || startswith(g.Action[0], "kms:")]
-    images    = [for g in local.deployment_grants : g if startswith(g.Action[0], "ecr:")]
+    identity      = [for g in local.deployment_grants : g if startswith(g.Action[0], "iam:") || g.Sid == "Identity"]
+    functions     = [for g in local.deployment_grants : g if startswith(g.Action[0], "lambda:") && g.Sid != "BoundedContinuations"]
+    continuations = [for g in local.deployment_grants : g if g.Sid == "BoundedContinuations"]
+    services      = [for g in local.deployment_grants : g if contains(["Queues", "Schedules", "Logs", "DescribeLogs", "Alarms", "Registry", "QueueDiscovery", "DescribeQueueParameters", "TransformClusterDiscovery"], g.Sid)]
+    storage       = [for g in local.deployment_grants : g if startswith(g.Action[0], "s3:") || startswith(g.Action[0], "ec2:") || startswith(g.Action[0], "kms:")]
+    images        = [for g in local.deployment_grants : g if startswith(g.Action[0], "ecr:")]
   }
-  api_actions  = sort(distinct(flatten([for g in local.deployment_grants : g.Action])))
-  iam_actions  = [for a in local.api_actions : a if startswith(a, "iam:")]
-  ecr_actions  = [for a in local.api_actions : a if startswith(a, "ecr:") && a != "ecr:GetAuthorizationToken"]
-  lambda_calls = [for action in one([for g in local.deployment_grants : g.Action if g.Sid == "Functions"]) : action if !contains(["lambda:TagResource", "lambda:UntagResource", "lambda:ListTags"], action)]
+  api_actions       = sort(distinct(flatten([for g in local.deployment_grants : g.Action])))
+  iam_actions       = [for a in local.api_actions : a if startswith(a, "iam:")]
+  ecr_actions       = [for a in local.api_actions : a if startswith(a, "ecr:") && a != "ecr:GetAuthorizationToken"]
+  recursion_actions = ["lambda:GetFunctionRecursionConfig", "lambda:PutFunctionRecursionConfig"]
+  # The ceiling must fit IAM's document limit. Identity grants still enumerate
+  # the two configuration APIs and restrict them to queue workers only.
+  lambda_calls = concat([for action in one([for g in local.deployment_grants : g.Action if g.Sid == "Functions"]) : action if !contains(["lambda:TagResource", "lambda:UntagResource", "lambda:ListTags"], action)], ["lambda:*Recursion*"])
 }
 
 resource "aws_iam_policy" "deployment" {
   name = "${local.prefix}-deployment-ceiling"
   policy = jsonencode({ Version = "2012-10-17", Statement = concat([
-    { Effect = "Allow", Action = [for action in local.api_actions : action if !contains(concat(local.iam_actions, local.lambda_calls, local.ecr_actions, ["kms:Decrypt"]), action)], Resource = "*" },
+    { Effect = "Allow", Action = [for action in local.api_actions : action if !contains(concat(local.iam_actions, local.lambda_calls, local.recursion_actions, local.ecr_actions, ["kms:Decrypt"]), action)], Resource = "*" },
     { Effect = "Allow", Action = ["iam:PassRole"], Resource = local.roles, Condition = { StringEquals = { "iam:PassedToService" = "lambda.amazonaws.com" } } },
     { Effect = "Allow", Action = [for action in local.iam_actions : action if action != "iam:PassRole"], Resource = concat(local.roles, [local.transport, "${local.arn}:iam::${var.aws_account_id}:role/${var.gateway_role_name}"]) },
     { Effect = "Allow", Action = local.lambda_calls, Resource = local.lambdas },

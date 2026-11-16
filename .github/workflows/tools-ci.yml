@@ -34,6 +34,7 @@ on:
       - 'docs/tools/atlassian-mcp/repair-scope-8446.json'
       - '.github/workflows/gateway-deploy.yml'
       - '.github/workflows/tools-live-evaluation.yml'
+      - '.github/workflows/gateway-runtime-qualification.yml'
       - '.github/scripts/tools_ci_packages.py'
       - 'codebuild/bs-tools-facade-smoke.yml'
       - 'codebuild/bs-tool-adapters-smoke.yml'

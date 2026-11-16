@@ -43,7 +43,7 @@ function granted(expiry: string, scope = preview.scope): OwnerGrant {
 async function mount(strict = false) {
   const element = <DevOpsNativeConsent productId="product" projectId="project" configuration={configuration} binding={binding} disabled={false} onChange={vi.fn()} />;
   const result = render(strict ? <StrictMode>{element}</StrictMode> : element);
-  await userEvent.click(screen.getByText('Native UI owner consent'));
+  expect(screen.getByRole('heading', { name: 'Workspace sign-in access' })).toBeVisible();
   return result;
 }
 async function review(expiry = new Date(Date.now() + 300_000).toISOString()) {

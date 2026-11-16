@@ -51,8 +51,8 @@ export const IMPLEMENTED_CAPABILITIES = ['input', 'cancel'] as const;
 
 export type Capability = (typeof IMPLEMENTED_CAPABILITIES)[number];
 
-/** The four authored stages of an investigation (design section 3). */
-export type Stage = 'evidence_inventory' | 'analysis' | 'clarification' | 'synthesis';
+/** Shared authored investigation stages and reported developer tool activity. */
+export type Stage = 'evidence_inventory' | 'analysis' | 'clarification' | 'synthesis' | 'implementation' | 'validation' | 'publication';
 
 /** Model operation outcome as reported by the host. */
 export type OperationStatus = 'pending' | 'confirmed' | 'unknown' | 'rejected';
@@ -513,8 +513,8 @@ function requireEnvelope(
  * a returned error object invites a caller to carry on with a partially trusted
  * frame. The contract is explicit that invalid protocol fails the run.
  */
-export function parseHostFrame(line: string, maxTurns: 8 | 32 | 1000 = 1000): HostFrame {
-  if (maxTurns !== 8 && maxTurns !== 32 && maxTurns !== 1000) throw new ProtocolViolation("Unsupported Task turn profile");
+export function parseHostFrame(line: string, maxTurns: 8 | 32 | 100 | 1000 = 1000): HostFrame {
+  if (maxTurns !== 8 && maxTurns !== 32 && maxTurns !== 100 && maxTurns !== 1000) throw new ProtocolViolation("Unsupported Task turn profile");
   const bytes = Buffer.byteLength(line, 'utf8');
   if (bytes > MAX_FRAME_BYTES) {
     throw new ProtocolViolation(`host frame of ${bytes} bytes exceeds the ${MAX_FRAME_BYTES}-byte bound`);
@@ -888,7 +888,7 @@ export function assertChildFrame(frame: ChildFrame): void {
       requireString(record, 'report_id', 'progress frame', { pattern: UUID4 });
       requireString(record, 'message', 'progress frame', { max: 4000 });
       if (frame.stage !== undefined) {
-        const stages: readonly string[] = ['evidence_inventory', 'analysis', 'clarification', 'synthesis'];
+        const stages: readonly string[] = ['evidence_inventory', 'analysis', 'clarification', 'synthesis', 'implementation', 'validation', 'publication'];
         if (!stages.includes(frame.stage)) {
           throw new ProtocolViolation('progress frame stage is not a contract stage');
         }

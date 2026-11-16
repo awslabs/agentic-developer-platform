@@ -32,7 +32,12 @@ resource "aws_iam_role_policy" "context_deployment" {
     { Effect = "Allow", Action = ["secretsmanager:GetSecretValue"], Resource = data.aws_secretsmanager_secret.context_callback[0].arn },
     { Effect = "Allow", Action = ["ecr:DescribeImages"], Resource = [for image in [
       "ingestion", "context-mcp", "codegraph-context", "litellm-proxy", "deepwiki"
-    ] : "arn:aws:ecr:${var.aws_region}:${data.aws_caller_identity.current.account_id}:repository/adp-${var.environment}-agent-context-${image}"] }
+    ] : "arn:aws:ecr:${var.aws_region}:${data.aws_caller_identity.current.account_id}:repository/adp-${var.environment}-agent-context-${image}"] },
+    { Effect = "Allow", Action = "s3:GetObject", Resource = [for path in [
+      "release/*", "activation/*"
+    ] : "arn:aws:s3:::adp-${var.environment}-deployment-evidence-${data.aws_caller_identity.current.account_id}/product-context/${path}"] },
+    { Effect = "Allow", Action = "s3:PutObject", Resource = "arn:aws:s3:::adp-${var.environment}-deployment-evidence-${data.aws_caller_identity.current.account_id}/product-context/activation/*",
+    Condition = { StringEquals = { "s3:x-amz-server-side-encryption" = "AES256" }, Null = { "s3:if-match" = "false" } } }
   ] })
 }
 resource "aws_eks_access_entry" "context_deployment" {

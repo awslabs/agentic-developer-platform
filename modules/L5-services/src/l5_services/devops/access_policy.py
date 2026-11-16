@@ -10,7 +10,7 @@ class PolicyUnavailable(ValueError):
     pass
 
 
-def access_policy_document(binding, receipt, *, now):
+def access_policy_document(binding, receipt, *, now, admitted_at=None):
     """An old reference never resolves to a changed or incomplete observation."""
     try:
         selection = SpaceSelection(**receipt.selection)
@@ -20,7 +20,11 @@ def access_policy_document(binding, receipt, *, now):
         snapshot = effective["policy_snapshot"]
         expiry = datetime.fromisoformat(observed["expires_at"])
         checked = datetime.fromisoformat(observed["checked_at"])
-        if expiry.tzinfo is None or checked.tzinfo is None or not checked <= now < expiry:
+        # Existing native work retains the observation that was fresh at its
+        # admission. This does not refresh the proof or authorize a new run.
+        evaluated_at = now if admitted_at is None else admitted_at
+        if (expiry.tzinfo is None or checked.tzinfo is None or evaluated_at.tzinfo is None
+                or not checked <= evaluated_at < expiry or evaluated_at > now):
             raise PolicyUnavailable("access_policy_expired")
         if (
             binding.service_id != "devops" or binding.state != "ready"

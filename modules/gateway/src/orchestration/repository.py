@@ -44,7 +44,15 @@ from .progress_projection import node_progress_rows
 FLOW_SORTS: tuple[str, ...] = ("created", "updated", "stalled")
 
 KIND_COUNTS = {"story_count": "story", "gate_count": "gate", "eval_count": "eval"}
-FLOW_COUNT_FIELDS = (*KIND_COUNTS, "changes_requested_count", "completed_story_count", "eval_story_count", "completed_eval_story_count")
+SOURCE_CONTROL_COUNTS = {"github_story_count": "github", "gitlab_story_count": "gitlab", "unassigned_repository_story_count": None}
+FLOW_COUNT_FIELDS = (
+    *KIND_COUNTS,
+    "changes_requested_count",
+    "completed_story_count",
+    "eval_story_count",
+    "completed_eval_story_count",
+    *SOURCE_CONTROL_COUNTS,
+)
 
 
 def _kind_count_columns(nodes):
@@ -119,6 +127,9 @@ class FlowAggregate:
     # Additive presentation counts; preserve the existing engine-kind counts.
     eval_story_count: int = 0
     completed_eval_story_count: int = 0
+    github_story_count: int = 0
+    gitlab_story_count: int = 0
+    unassigned_repository_story_count: int = 0
     waves: tuple[WaveAggregate, ...] = field(default_factory=tuple)
 
     @property
@@ -329,6 +340,24 @@ class OrchestrationRepository:
 
         preserved = await preserved_execution_pairs(self._session, org_id=org_id, resolver=self._lineage_resolver)
         nodes = node_progress_rows(org_id=org_id, preserved_executions=preserved)
+        provider = nodes.c.repository_connection["provider"].as_string()
+        # Execution bindings, never the planning epic's provider. Legacy GitHub
+        # stories predate explicit connections, but still identify a repo/issue.
+        repository_provider = case(
+            (provider.in_(("github", "gitlab")), provider),
+            (
+                and_(
+                    provider.is_(None),
+                    or_(
+                        nodes.c.repository_connection["installation_id"].as_integer() > 0,
+                        func.trim(nodes.c.repository_identity) != "",
+                        func.trim(nodes.c.issue_ref) != "",
+                    ),
+                ),
+                "github",
+            ),
+            else_=None,
+        )
         evaluation_story = and_(nodes.c.kind == "eval", func.trim(nodes.c.issue_ref) != "", nodes.c.state != "superseded")
         columns = [func.count().filter(nodes.c.display_state == display.value).label(display.value) for display in DisplayState]
         return (
@@ -340,6 +369,10 @@ class OrchestrationRepository:
                 func.count().filter(nodes.c.kind == "story", nodes.c.state == "passed").label("completed_story_count"),
                 func.count().filter(evaluation_story).label("eval_story_count"),
                 func.count().filter(evaluation_story, nodes.c.state == "passed").label("completed_eval_story_count"),
+                *(
+                    func.count().filter(nodes.c.kind == "story", nodes.c.state != "superseded", repository_provider == source).label(name)
+                    for name, source in SOURCE_CONTROL_COUNTS.items()
+                ),
             )
             .group_by(nodes.c.flow_id)
             .subquery()
@@ -357,7 +390,7 @@ class OrchestrationRepository:
 
         return await cached_projection(self._session, org_id=org_id, operation="node-states", parameters=[flow_id], load=load, flow_id=flow_id)
 
-    async def _joined_flows(self, *, org_id: str, product_id: str | None = None) -> tuple[Select, dict[str, Any]]:
+    async def _joined_flows(self, *, org_id: str, product_id: str | None = None, project_id: str | None = None) -> tuple[Select, dict[str, Any]]:
         """`orchestration_flows` LEFT JOINed to current node aggregates, org-filtered.
 
         LEFT, not inner: a flow with zero nodes must still appear (as
@@ -379,6 +412,8 @@ class OrchestrationRepository:
         base = select(OrchestrationFlow).outerjoin(node_agg, node_agg.c.flow_id == OrchestrationFlow.id).where(OrchestrationFlow.org_id == org_id)
         if product_id is not None:
             base = base.where(OrchestrationFlow.product_id == product_id)
+        if project_id is not None:
+            base = base.where(OrchestrationFlow.project_id == project_id)
         return base, derived
 
     async def list_flows_page_with_aggregates(
@@ -394,6 +429,7 @@ class OrchestrationRepository:
         flow_id: str | None = None,
         include_archived: bool = False,
         product_id: str | None = None,
+        project_id: str | None = None,
     ) -> FlowPage:
         """One page of flows with their derived counts, statuses and waves.
 
@@ -420,7 +456,7 @@ class OrchestrationRepository:
         if sort not in FLOW_SORTS:
             raise ValueError(f"unknown sort {sort!r}; expected one of {FLOW_SORTS}")
 
-        base, derived = await self._joined_flows(org_id=org_id, product_id=product_id)
+        base, derived = await self._joined_flows(org_id=org_id, product_id=product_id, project_id=project_id)
         if flow_id is None:
             base = base.where(*self._archive_predicates(include_archived=include_archived, status=status, needs_me=needs_me))
 
@@ -488,6 +524,9 @@ class OrchestrationRepository:
                     completed_story_count=agg.completed_story_count,
                     eval_story_count=agg.eval_story_count,
                     completed_eval_story_count=agg.completed_eval_story_count,
+                    github_story_count=agg.github_story_count,
+                    gitlab_story_count=agg.gitlab_story_count,
+                    unassigned_repository_story_count=agg.unassigned_repository_story_count,
                     waves=tuple(waves_by_flow.get(agg.flow.id, ())),
                 )
                 for agg in aggregates
@@ -586,7 +625,9 @@ class OrchestrationRepository:
             ]
         return [OrchestrationFlow.created_at.desc(), tiebreak]
 
-    async def count_flows_by_status(self, *, org_id: str, include_archived: bool = False, product_id: str | None = None) -> dict[FlowStatus, int]:
+    async def count_flows_by_status(
+        self, *, org_id: str, include_archived: bool = False, product_id: str | None = None, project_id: str | None = None
+    ) -> dict[FlowStatus, int]:
         """How many flows are in each status, across the selected archive population.
 
         Deliberately unfiltered, and therefore necessarily a separate statement:
@@ -603,7 +644,7 @@ class OrchestrationRepository:
         on this endpoint. If it ever hurts: cache the archive-selected aggregate,
         rather than filtering by search, needs-me or status.
         """
-        base, derived = await self._joined_flows(org_id=org_id, product_id=product_id)
+        base, derived = await self._joined_flows(org_id=org_id, product_id=product_id, project_id=project_id)
         base = base.where(*self._archive_predicates(include_archived=include_archived))
         stmt = base.add_columns(
             *(derived[display.value].label(display.value) for display in DisplayState),

@@ -226,6 +226,21 @@ def test_unknown_event_kind_is_refused() -> None:
 #: declared kind. Enum-constrained keys draw from the enum itself so this table
 #: cannot drift out of agreement with it.
 SAMPLE_DATA = {
+    "board_revision": 2,
+    "board_items": [
+        {
+            "id": "one",
+            "title": "First item",
+            "description": "",
+            "dependencies": [],
+            "input_refs": [],
+            "acceptance_criteria": ["Evidence recorded"],
+            "status": "in_progress",
+            "activity": "Reading evidence",
+            "evidence_refs": [],
+            "updated_at": "2026-11-13T10:00:00Z",
+        }
+    ],
     "version": 3,
     "turn_number": 1,
     "message": "Correlating 503 responses against pool acquisition timeouts.",

@@ -1197,6 +1197,20 @@ class MantlePassthroughService:
                 # Starlette's disconnect cancellation must not interrupt
                 # closing the upstream or preserving this request's spend.
                 with anyio.CancelScope(shield=True):
+                    if attempt is None and outcome == "client_cancelled" and sniffer.terminal_event is None:
+                        # A single upstream chunk can contain a delta AND the
+                        # terminal receipt. Cancellation at the delta's yield
+                        # used to discard the already-received receipt. Consume
+                        # only complete buffered events: no new read or replay,
+                        # and no partial record is evidence of settled usage.
+                        while match := _SSE_EVENT_END.search(pending_event):
+                            if match.end() > _MAX_SNIFF_BUFFER_BYTES:
+                                break
+                            event = bytes(pending_event[: match.end()])
+                            del pending_event[: match.end()]
+                            sniffer.feed(event)
+                            if sniffer.terminal_event is not None:
+                                break
                     sniffer.finish()
 
                     async def close_upstream() -> bool:

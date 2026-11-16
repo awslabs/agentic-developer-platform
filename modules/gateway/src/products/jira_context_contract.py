@@ -13,6 +13,7 @@ contract = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(contract)
 JiraContextQuery = contract.JiraContextQuery
 jira_jql = contract.jira_jql
+jira_board_in_project = contract.jira_board_in_project
 context_tool = contract.context_tool
 CONTEXT_OPERATION = contract.CONTEXT_OPERATION
 CONTEXT_TOOL = contract.CONTEXT_TOOL

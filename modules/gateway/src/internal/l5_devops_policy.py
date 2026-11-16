@@ -42,7 +42,7 @@ def space_arn(binding):
     return f"arn:aws:aidevops:{region}:{account}:agentspace/{space}"
 
 
-def run_policy(binding, run, expires_at):
+def run_policy(binding, run, expires_at, *, work_kind=None):
     if (
         run.service_id != "devops"
         or run.input.get("capability") not in {"investigation", "release_readiness", "release_verification"}
@@ -50,16 +50,27 @@ def run_policy(binding, run, expires_at):
         or run.admission.get("provider_identity") != binding.provider_identity
     ):
         raise HTTPException(409, detail={"code": "stale_delegation_or_attempt"})
+    mutations = ("CreateBacklogTask", "UpdateBacklogTask")
+    if getattr(run, "native_job_ref", None):
+        # A known native job can be observed/collected without authorizing a
+        # replacement investigation, including after setup proof expires.
+        mutations = ("UpdateBacklogTask",) if work_kind == "cancel" else ()
     return json.dumps(
         {
             "Version": "2012-10-17",
             "Statement": [
                 {
                     "Effect": "Allow",
-                    "Action": ["aidevops:" + action for action in (*READ_ACTIONS, "CreateBacklogTask", "UpdateBacklogTask")],
+                    "Action": ["aidevops:" + action for action in (*READ_ACTIONS, *mutations)],
                     "Resource": space_arn(binding),
                     "Condition": {"DateLessThan": {"aws:CurrentTime": expires_at.isoformat()}},
-                }
+                },
+                {
+                    "Effect": "Allow",
+                    "Action": "aidevops:GetAssociation",
+                    "Resource": space_arn(binding) + "/association/*",
+                    "Condition": {"DateLessThan": {"aws:CurrentTime": expires_at.isoformat()}},
+                },
             ],
         },
         separators=(",", ":"),
@@ -104,7 +115,8 @@ def setup_policy(intent, verified, expires_at, binding=None):
         statements = [
             {
                 "Effect": "Allow",
-                "Action": ["aidevops:CreateAgentSpace"],
+                # AWS separately authorizes tags supplied during space creation.
+                "Action": ["aidevops:CreateAgentSpace", "aidevops:TagResource"],
                 "Resource": resource,
                 "Condition": {
                     **condition,
@@ -145,15 +157,15 @@ def resource_policy(intent, verified, expires_at, binding):
         raise HTTPException(409, detail={"code": "stale_delegation_or_attempt"})
     # Reuse the established native identity validation and exact space ARN.
     policy = json.loads(setup_policy(intent, verified, expires_at, binding))
+    # These reads share the exact resource and conditions. Keeping them together
+    # avoids exceeding STS's 2,048-character inline session-policy limit.
+    policy["Statement"][0]["Action"].extend(["aidevops:ListAssociations", "aidevops:GetAssociation"])
+    # GetAssociation authorizes BOTH the space and association resource types.
+    # The other reads in this statement support only the parent space ARN.
+    policy["Statement"][0]["Resource"] = [space_arn(binding), space_arn(binding) + "/association/*"]
     condition = {"DateLessThan": {"aws:CurrentTime": expires_at.isoformat()}}
     policy["Statement"].extend(
         [
-            {
-                "Effect": "Allow",
-                "Action": ["aidevops:ListAssociations", "aidevops:GetAssociation"],
-                "Resource": space_arn(binding),
-                "Condition": {**condition, "StringEquals": {"aws:RequestedRegion": selection.region}},
-            },
             {
                 "Effect": "Allow",
                 "Action": "aidevops:AssociateService",
@@ -174,14 +186,10 @@ def resource_policy(intent, verified, expires_at, binding):
             },
             {
                 "Effect": "Allow",
-                "Action": "lambda:GetFunction",
-                "Resource": selection.resource_arn,
-                "Condition": {**condition, "StringEquals": {"aws:RequestedRegion": selection.region}},
-            },
-            {
-                "Effect": "Allow",
-                "Action": "logs:FilterLogEvents",
-                "Resource": selection.telemetry_arn,
+                # These actions each support only their own service's resource
+                # ARN. Shared conditions keep this policy within STS's limit.
+                "Action": ["lambda:GetFunction", "logs:FilterLogEvents"],
+                "Resource": [selection.resource_arn, selection.telemetry_arn],
                 "Condition": {**condition, "StringEquals": {"aws:RequestedRegion": selection.region}},
             },
         ]

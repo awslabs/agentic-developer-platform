@@ -21,6 +21,11 @@ def _read_authority(authority_id, document):
     rules or relying on pytest/CLI environment path side effects.
     """
     packages = {
+        # Editable bootstrap installs map this exact private package to the
+        # canonical rules in the same checkout. Check it before its parent so
+        # other bootstrap modules cannot inherit the shared-source allowance.
+        "superplane_bootstrap._provider_metadata": MODULE.parents[2]
+        / "libs/python/adp-provider-metadata/adp_provider_metadata",
         "workspace_provisioning": MODULE / "workspace_provisioning",
         "superplane_bootstrap": MODULE / "workspace_bootstrap/superplane_bootstrap",
         "superplane_contracts": MODULE / "contracts/superplane_contracts",
@@ -34,6 +39,7 @@ def _read_authority(authority_id, document):
                     and Path(location).resolve().is_relative_to(directory.resolve()),
                     "credential validation cannot mix source checkouts or installed package versions",
                 )
+                break
     paths = list(sys.path)
     try:
         sys.path[:0] = [

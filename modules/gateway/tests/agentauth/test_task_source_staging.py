@@ -15,13 +15,15 @@ from src.agentauth.task_source_staging import CHUNK_BYTES, TaskSourceStaging
 from src.agentauth.task_tool_routes import authorize_tool
 from src.tasks.store import TaskStoreError
 from tests.agentauth.test_task_repository_policy import BINDING
-from tests.tasks.test_store import NOW, _bind_attempt, _request, client, store  # noqa: F401
+from tests.tasks.test_store import NOW, _bind_attempt, _request, client  # noqa: F401
+from tests.tasks.test_store import concurrent_store as store  # noqa: F401
 
 
 @pytest.fixture
-def staging(store, monkeypatch):
+def staging(store, monkeypatch, request):
     tool = "repository.read"
-    request = _request(tool_grants=(tool,), repository_binding={"alias": "application", "binding": BINDING})
+    binding = {**BINDING, **getattr(request, "param", {})}
+    request = _request(tool_grants=(tool,), repository_binding={"alias": "application", "binding": binding})
     store.accept(request)
     attempt = _bind_attempt(store, request.task_id, request.invocation_id)
     identity = SimpleNamespace(
@@ -32,7 +34,7 @@ def staging(store, monkeypatch):
         tenant=request.tenant,
         canonical_principal=request.canonical_principal,
     )
-    policy = {"status": "active", "allowed_personas": [request.persona], "allowed_tools": [tool], "repositories": {"application": dict(BINDING)}}
+    policy = {"status": "active", "allowed_personas": [request.persona], "allowed_tools": [tool], "repositories": {"application": binding}}
     policies = SimpleNamespace(get=lambda **kw: policy)
     env = {"ADP_TASK_PERSONA_TOOLS": json.dumps({request.persona: [tool]})}
     monkeypatch.setattr("src.agentauth.task_tool_routes.time.time", lambda: NOW.timestamp())
@@ -92,11 +94,30 @@ def test_incomplete_provider_archive_never_creates_a_manifest(staging):
     assert s.s3.list_objects_v2(Bucket=s.service.bucket)["KeyCount"] == 0
 
 
+@pytest.mark.parametrize("staging", [{"source_revision": "a" * 40, "path_prefixes": ["pkg/app"]}], indirect=True)
+def test_scoped_pin_mismatch_cannot_stage_even_an_integral_archive(staging):
+    with pytest.raises(TaskStoreError):
+        staging.service.stage(staging.identity, staging.archive)
+    assert staging.service.read(staging.identity) is None
+    assert staging.s3.list_objects_v2(Bucket=staging.service.bucket)["KeyCount"] == 0
+
+
+@pytest.mark.parametrize("staging", [{"source_revision": "b" * 40, "path_prefixes": ["pkg/app"]}], indirect=True)
+def test_scoped_source_transfer_retains_the_admitted_pin_and_prefixes(staging):
+    row = staging.service.stage(staging.identity, staging.archive)
+    chunk = staging.service.chunk(staging.identity, index=0)
+    assert row["commit"] == chunk["commit"] == "b" * 40
+    assert chunk["repository_binding"]["binding"]["path_prefixes"] == ["pkg/app"]
+
+
+@pytest.mark.parametrize("asynchronous", [True, False])
 @pytest.mark.parametrize("corruption", [None, "chunk", "revision", "scope"])
-def test_task_route_transfers_staged_archive_to_actual_worker_workspace(staging, tmp_path, monkeypatch, corruption):
+def test_task_route_transfers_staged_archive_to_actual_worker_workspace(staging, tmp_path, monkeypatch, corruption, asynchronous):
     import io
     import os
     import tarfile
+    from contextlib import asynccontextmanager
+    from datetime import timedelta
     from pathlib import Path
     from unittest.mock import AsyncMock
 
@@ -111,7 +132,7 @@ def test_task_route_transfers_staged_archive_to_actual_worker_workspace(staging,
     s = staging
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[4] / "modules/agent-factory/agent-worker-image"))
     from lib.codex_source import provision_workspace
-    from lib.task_run_client import TaskRunClientError
+    from lib.task_run_client import TaskRunClient, TaskRunClientError
 
     archive = io.BytesIO()
     with tarfile.open(fileobj=archive, mode="w:gz") as tar:
@@ -121,7 +142,24 @@ def test_task_route_transfers_staged_archive_to_actual_worker_workspace(staging,
             tar.addfile(member, io.BytesIO(content))
     content = archive.getvalue()
     fetched = ArchiveSlice(commit_sha="b" * 40, total_bytes=len(content), digest=hashlib.sha256(content).hexdigest(), content=content)
-    fetch = AsyncMock(return_value=fetched)
+
+    async def fetch_selected(**kwargs):
+        await kwargs["reauthorize"]()
+        if "on_selected" in kwargs:
+            await kwargs["on_selected"](fetched.commit_sha)
+        return fetched
+
+    fetch = AsyncMock(side_effect=fetch_selected)
+    from src.agentauth.task_background import RequestProof
+    from src.shared import database
+
+    monkeypatch.setattr(RequestProof, "capture", lambda *args: SimpleNamespace(deadline_at=NOW + timedelta(minutes=10), reauthorize=AsyncMock()))
+
+    @asynccontextmanager
+    async def session():
+        yield SimpleNamespace(expire_all=lambda: None)
+
+    monkeypatch.setattr(database, "get_session_factory", lambda: session)
     monkeypatch.setattr(task_repository_source, "fetch_task_source", fetch)
     monkeypatch.setattr(task_repository_source, "authorize_source_connection", AsyncMock(return_value=123))
     monkeypatch.setattr(task_tool_routes, "authenticate_task_attempt", AsyncMock(return_value=s.identity))
@@ -137,15 +175,40 @@ def test_task_route_transfers_staged_archive_to_actual_worker_workspace(staging,
         "runtime_attempt_id": s.identity.runtime_attempt_id,
     }
     with TestClient(app) as http:
+        for protocol in ("", "unknown-v2"):
+            refused = http.post(
+                "/internal/v1/agent/task/repository-source",
+                json={"schema_version": "1.0", "attempt": attempt},
+                headers={"X-Adp-Task-Provider-Protocol": protocol},
+            )
+            assert refused.status_code == 400
+        fetch.assert_not_awaited()
+        monkeypatch.setenv("ADP_AGENT_CONTROL_ENDPOINT", "https://fixture.execute-api.us-east-1.amazonaws.com/dev/internal/v1/agent")
 
-        class WorkerTransport:
+        class WorkerTransport(TaskRunClient):
+            def __init__(self):
+                super().__init__(clock=lambda: NOW.timestamp())
+                self._deadline = (NOW + timedelta(minutes=10)).timestamp()
+                self._repository_binding = s.service.authorize(s.identity, "repository.read")["task"]["repository_binding"]
+                self.provider_progress = lambda action: None
+
             def tool_authorize(self, body):
                 return s.service.authorize(s.identity, "repository.read")
 
-            def repository_source(self, body):
-                response = http.post("/internal/v1/agent/task/repository-source", json=body)
-                assert response.status_code == 200, response.text
+            def _post(self, action, body, **kwargs):
+                assert action == "repository-source"
+                response = http.post(
+                    "/internal/v1/agent/task/repository-source",
+                    json=body,
+                    headers={"X-Adp-Task-Provider-Protocol": "async-v1"} if asynchronous else {},
+                )
+                if not asynchronous:
+                    assert response.status_code == 200, response.text
+                assert response.status_code in {200, 202}, response.text
                 result = response.json()
+                if response.status_code == 202:
+                    self._validate_provider_pending(action, body, result)
+                    return result
                 if body["index"] == 1:
                     if corruption == "chunk":
                         result["content_base64"] = "AAAA"

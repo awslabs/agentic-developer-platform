@@ -70,6 +70,55 @@ async def test_stale_fence_and_one_transition_per_invocation(work_db):
         assert (await session.get(Run, ("tenant-one", "run-one"))).state == "running"
 
 
+async def test_old_security_reconcile_for_existing_job_never_prepares_another_submission(work_db):
+    from l5_services.models.attempt import WorkerAttempt
+    from l5_services.workers.execution import ExecutionService
+
+    native = {"record_id": "existing-job", "record_revision": "existing-review"}
+    async with work_db() as session:
+        run = await session.get(Run, ("tenant-one", "run-one"))
+        run.state, run.provider_state, run.native_job_ref = "running", "running", native
+        work = await session.get(Work, ("tenant-one", "work-one"))
+        work.kind = "reconcile"
+        await session.commit()
+
+    async def forbidden(*args):
+        raise AssertionError("Accepted-job reconciliation must not call or requeue the provider")
+
+    service = ExecutionService(work_db, None, None, forbidden, forbidden, clock=lambda: NOW)
+    assert await service.execute({"schema_version": "1.0", "work_id": "work-one", "generation": 1})
+    async with work_db() as session:
+        assert (await session.get(Work, ("tenant-one", "work-one"))).completed_at is not None
+        assert (await session.get(Run, ("tenant-one", "run-one"))).native_job_ref == native
+        assert (await session.scalars(select(WorkerAttempt))).all() == []
+
+
+async def test_old_devops_reconcile_queues_only_readback_for_accepted_job(work_db):
+    from unittest.mock import AsyncMock
+    from l5_services.models.attempt import WorkerAttempt
+    from l5_services.workers.execution import ExecutionService
+
+    native = {"record_id": "existing-execution", "record_revision": "existing-task"}
+    async with work_db() as session:
+        run = await session.get(Run, ("tenant-one", "run-one"))
+        run.service_id, run.state, run.provider_state = "devops", "outcome_unknown", "running"
+        run.input, run.native_job_ref = {"capability": "investigation"}, native
+        work = await session.get(Work, ("tenant-one", "work-one"))
+        work.kind = "reconcile"
+        await session.commit()
+    authorize = AsyncMock(side_effect=AssertionError("reconciliation cannot submit another task"))
+    publish = AsyncMock()
+    service = ExecutionService(work_db, None, None, publish, authorize, clock=lambda: NOW)
+    assert await service.execute({"schema_version": "1.0", "work_id": "work-one", "generation": 1})
+    authorize.assert_not_awaited()
+    async with work_db() as session:
+        pending = (await session.scalars(select(Work).where(Work.completed_at.is_(None)))).one()
+        assert pending.kind == "poll"
+        assert (await session.get(Run, ("tenant-one", "run-one"))).native_job_ref == native
+        assert (await session.scalars(select(WorkerAttempt))).all() == []
+    publish.assert_awaited_once()
+
+
 async def test_bounded_transition_publishes_only_after_commit(work_db):
     delivered = []
     seen = []
@@ -1332,7 +1381,8 @@ async def test_cancel_during_uncertain_submit_reconciles_original_job(work_db):
         assert not (await session.scalars(select(Work).where(Work.completed_at.is_(None)))).all()
 
 
-async def test_revoked_broker_response_is_a_terminal_authority_fence(work_db):
+@pytest.mark.parametrize("status", [403, 404])
+async def test_revoked_broker_response_is_a_terminal_authority_fence(work_db, status):
     import httpx
 
     from l5_services.workers.execution import ExecutionService
@@ -1351,7 +1401,7 @@ async def test_revoked_broker_response_is_a_terminal_authority_fence(work_db):
 
     async def authorize(run, claim, action):
         request = httpx.Request("POST", "http://internal.test/delegation")
-        response = httpx.Response(403, request=request)
+        response = httpx.Response(status, request=request, json={"detail": {"code": "delegation_denied", "message": "private provider text"}})
         raise httpx.HTTPStatusError("revoked", request=request, response=response)
 
     async def publish(envelope, delay):
@@ -1362,6 +1412,10 @@ async def test_revoked_broker_response_is_a_terminal_authority_fence(work_db):
     async with work_db() as session:
         run = await session.get(Run, ("tenant-one", "run-one"))
         assert (run.state, run.provider_state) == ("blocked", "unknown")
+        assert run.monitoring["last_poll_error"]["stage"] == "submit"
+        assert run.monitoring["last_poll_error"]["cause"] == "delegation_denied"
+        assert "Reconcile" in run.monitoring["last_poll_error"]["action"]
+        assert "private provider text" not in str(run.monitoring)
         assert (await session.get(Work, ("tenant-one", "work-one"))).completed_at is not None
 
 
@@ -1954,3 +2008,111 @@ async def test_service_dispatch_rechecks_durable_ownership_before_queue_send(wor
     publish.assert_not_awaited()
     assert await dispatch_work(work_db, "tenant-one", "work-one", publish, now=NOW, service_id="security") is True
     publish.assert_awaited_once_with({"schema_version": "1.0", "work_id": "work-one", "generation": 1}, 0)
+
+
+@pytest.mark.parametrize("capability", ["code_review", "threat_model"])
+async def test_expired_security_collects_same_job_once(work_db, capability):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from l5_services.models import AssessmentResult
+    from l5_services.models.attempt import WorkerAttempt
+    from l5_services.security_recovery import request_recovery
+    from l5_services.workers.execution import ExecutionService
+
+    native = {"record_id": "retained-job", "record_revision": "retained-review"}
+    async with work_db() as session:
+        run = await session.get(Run, ("tenant-one", "run-one"))
+        run.state, run.provider_state, run.native_job_ref = "expired", "running", native
+        run.deadline_at = NOW - timedelta(hours=2)
+        run.input = {"capability": capability, "sources": []}
+        run.admission = {**run.admission, "monitoring_policy": {"poll_interval_seconds": 60, "poll_grace_seconds": 300},
+                         "scope": {"tenant_id": run.tenant_id, "product_id": run.product_id, "project_id": run.project_id}}
+        run.monitoring = request_recovery(run, NOW)
+        work = await session.get(Work, ("tenant-one", "work-one"))
+        work.kind = "poll"
+        await session.commit()
+    observation = {"native_job_ref": native, "outcome": "completed", "observed_at": NOW.isoformat()}
+    result = {"native_job_ref": native, "findings": [], "finding_count": 0, "coverage": "complete"}
+    adapter = SimpleNamespace(observe=AsyncMock(return_value=SimpleNamespace(classification="completed", observation=observation)),
+        collect=AsyncMock(return_value=SimpleNamespace(classification="completed", result=result,
+            observation=observation if capability == "code_review" else None)))
+    authority, publish = AsyncMock(return_value=object()), AsyncMock()
+    service = ExecutionService(work_db, None, adapter, publish, authority, security_threat_adapter=adapter, clock=lambda: NOW)
+    envelope = {"schema_version": "1.0", "work_id": "work-one", "generation": 1}
+    assert await service.execute(envelope)
+    async with work_db() as session:
+        run = await session.get(Run, ("tenant-one", "run-one"))
+        assert run.state == "collecting" and run.native_job_ref == native
+        successor = (await session.scalars(select(Work).where(Work.completed_at.is_(None)))).one()
+        assert successor.kind == "collect"
+        envelope = {"schema_version": "1.0", "work_id": successor.work_id, "generation": 1}
+    assert await service.execute(envelope)
+    assert not await service.execute(envelope)
+    async with work_db() as session:
+        run = await session.get(Run, ("tenant-one", "run-one"))
+        assert run.state == "succeeded" and run.provider_state == "completed"
+        assert run.deadline_at.replace(tzinfo=UTC) == NOW - timedelta(hours=2)
+        assert len((await session.scalars(select(AssessmentResult))).all()) == 1
+        assert not (await session.scalars(select(WorkerAttempt))).all()
+    assert [call.args[2] for call in authority.await_args_list] == ["observe", "collect"]
+
+
+@pytest.mark.parametrize("service_id", ["security", "devops"])
+async def test_expired_job_without_recovery_window_never_contacts_provider(work_db, service_id):
+    from unittest.mock import AsyncMock
+    from l5_services.workers.execution import ExecutionService
+    async with work_db() as session:
+        run = await session.get(Run, ("tenant-one", "run-one"))
+        run.service_id = service_id
+        run.input = {"capability": "investigation" if service_id == "devops" else "code_review"}
+        run.state, run.native_job_ref = "expired", {"record_id": "original"}
+        run.deadline_at = NOW - timedelta(hours=2)
+        work = await session.get(Work, ("tenant-one", "work-one"))
+        work.kind = "poll"
+        await session.commit()
+    authority = AsyncMock(side_effect=AssertionError("expired authority"))
+    service = ExecutionService(work_db, None, None, AsyncMock(), authority, clock=lambda: NOW)
+    assert await service.execute({"schema_version": "1.0", "work_id": "work-one", "generation": 1})
+    authority.assert_not_awaited()
+    async with work_db() as session:
+        run = await session.get(Run, ("tenant-one", "run-one"))
+        assert run.state == "expired"
+        assert run.monitoring["last_poll_error"]["code"] == service_id + "_observation_window_expired"
+        assert "Reconcile" in run.monitoring["last_poll_error"]["action"]
+
+
+@pytest.mark.parametrize('kind', ['poll', 'collect'])
+async def test_continuum_unknown_readback_retains_native_identity_and_diagnostic(work_db, kind):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from l5_services.adapters.security.continuum import ContinuumAdapter
+    from l5_services.workers.execution import ExecutionService
+
+    native = {'tenant_id': 'tenant-one', 'project_id': 'project-one', 'source_connection_id': 'conn',
+              'record_type': 'continuum_scan', 'record_id': 'scan', 'record_revision': 'environment'}
+    async with work_db() as session:
+        run = await session.get(Run, ('tenant-one', 'run-one'))
+        run.state, run.provider_state, run.native_job_ref = 'running' if kind == 'poll' else 'collecting', 'running', native
+        run.input = {'capability': 'vulnerability_remediation'}
+        run.admission = {**run.admission, 'limits': {'max_polls': 3},
+                         'monitoring_policy': {'poll_interval_seconds': 60, 'poll_grace_seconds': 300}}
+        work = await session.get(Work, ('tenant-one', 'work-one'))
+        work.kind = kind
+        await session.commit()
+    adapter = ContinuumAdapter(None, clock=lambda: NOW)
+
+    async def unavailable(run, reference, claim, provider):
+        assert not hasattr(claim, 'started_at') and reference == native
+        return adapter._unknown('continuum_environment_source_unverified', reference)
+
+    service = ExecutionService(work_db, None, None, AsyncMock(), AsyncMock(return_value=SimpleNamespace()),
+                               security_continuum_adapter=SimpleNamespace(observe=unavailable, collect=unavailable), clock=lambda: NOW)
+    assert await service.execute({'schema_version': '1.0', 'work_id': 'work-one', 'generation': 1})
+    async with work_db() as session:
+        run = await session.get(Run, ('tenant-one', 'run-one'))
+        assert run.state == ('running' if kind == 'poll' else 'collecting')
+        assert run.native_job_ref == native and run.provider_state == 'unknown'
+        assert run.monitoring['last_poll_error']['code'] == 'continuum_environment_source_unverified'
+        successors = (await session.scalars(select(Work).where(Work.completed_at.is_(None)))).all()
+        assert len(successors) == 1 and successors[0].kind == 'poll'

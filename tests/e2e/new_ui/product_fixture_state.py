@@ -96,11 +96,15 @@ class BrowserRunState:
         self.document, self.version = deepcopy(value), new_version
 
     def release(self):
-        if self.document.get("restore_required") or self.document.get("scope_editor_restore_required") or self.document.get("scope_owner_role_restore_required") or any(
+        if self.document.get("release_recovery", {}).get("restore_required"):
+            raise ValueError("restore the release candidate before browser state release")
+        if self.document.get("source_connection", {}).get("restore_required"):
+            raise ValueError("restore the dedicated source connection before browser state release")
+        if self.document.get("catalog_owner_team_restore_required") or self.document.get("catalog_owner_role_restore_required") or self.document.get("catalog_peer_restore_required") or self.document.get("restore_required") or self.document.get("scope_editor_restore_required") or self.document.get("scope_owner_role_restore_required") or any(
             not case.get("cleanup") for case in self.document["cases"].values()
         ):
             raise ValueError("browser fixture cleanup must finish before release")
-        if any(self.document.get(key, {}).get("cleanup_pending") for key in ("catalog", "catalog_history", "catalog_recovery")):
+        if any(self.document.get(key, {}).get("cleanup_pending") for key in ("catalog", "catalog_history", "catalog_recovery", "catalog_suite", "catalog_history_provision")):
             raise ValueError("catalog fixture cleanup must finish before browser state release")
         if self.document.get("scope", {}).get("cleanup_pending"):
             raise ValueError("scope fixture cleanup must finish before browser state release")

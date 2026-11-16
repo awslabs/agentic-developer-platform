@@ -1,23 +1,46 @@
 # Connections and existing credentials
 
-Settings → Connections is the entry point for GitHub, Jira and Slack. There is
+Product → Profile setup → Connections & people → Add connection provides setup
+inside the Product. Choose a service to open its controls in the same dialog:
+
+| Service | Setup in the Product | External authorization |
+| --- | --- | --- |
+| GitHub | Use the existing GitHub App, register it if needed, and refresh repository access. | GitHub installation or app approval returns to the originating Product and reopens GitHub setup. |
+| AWS account | Enter account details, launch the access-role template, then verify and save without leaving the dialog. | Create the stack in the AWS console tab, then return to verify it. |
+| Jira | Administrators choose the configured ADP Forge app, service-account credentials, or an existing shared connection. Forge is the default when configured; a pending app is disabled with a setup explanation. Select the Jira project and optional board in the dialog. | A Jira administrator installs and approves the Forge app and enters ADP's connection code. Atlassian issues tokens for the service-account alternative. |
+| Slack | Administrators can create/register the app using a configuration token; users then connect their own accounts. | Slack consent returns to the originating Product and reopens Slack setup. |
+
+The dialog reports readiness from connection/source responses and keeps failures
+visible for correction. Closing it refreshes the Product's available sources.
+Credentials are never stored with the navigation context; callback navigation is
+limited to the same user and workspace and expires after 30 minutes. Product
+membership does not grant platform administration. A personal Slack or AWS
+connection does not automatically share that account with Product members.
+
+Settings → Connections remains the management page for GitHub, Jira and Slack. There is
 one card per service. GitHub repository installation remains the primary GitHub
 action. Optional personal profile access is inside that card. It requests only
 `read:user`; it does not replace repository access from a PAT or installation.
 
 Settings → Credentials continues to manage AWS roles and other credentials.
 There is no GitHub PAT setup form or dedicated legacy-token section. GitHub,
-Jira and Slack OAuth connections are managed only in Connections. Any bearer
+Jira and Slack OAuth connections remain available in Connections; Product setup
+reuses the same supported connection controls. Any bearer
 credentials retained by another deployment use the ordinary credential list,
 with agent consent, expiration and explicit removal. The general vault API and
 workspace PAT grace policy are unchanged by this UI change.
 
-## Provider app setup
+## Slack app setup
 
-A human platform administrator registers one reusable OAuth app per provider in
-Connections. Other users see **Setup required** until the app is registered.
+A platform administrator registers one reusable Slack OAuth app, either in
+Product setup or Connections. Other users see **Setup required** until the app is registered.
 Failure to read provider metadata is **Unavailable**, never permission to
 replace or recreate an existing app.
+
+For personal Atlassian access, use the Atlassian consent controls in Connections.
+For shared Product access, use the
+[shared Jira connection methods](atlassian-mcp/shared-connection-methods.md).
+The Product dialog does not require creating a legacy Jira OAuth 2.0 (3LO) app.
 
 1. For Slack, choose automated setup and enter a short-lived **app configuration
    access token** from Slack's app settings. ADP creates the app, stores its
@@ -25,21 +48,15 @@ replace or recreate an existing app.
    it back. The configuration token is never saved. An existing app can instead
    be registered manually; the manual section also offers a manifest link with
    the app settings prefilled.
-2. For Jira Cloud, open the developer console, create an OAuth 2.0 (3LO) app,
-   add the Jira API with `read:jira-work`, add the User Identity API with
-   `read:me`, and enable sharing under Distribution for other users.
-   `offline_access` is included in the authorization request so the managed
-   token vault can renew access between sessions.
-3. For manual setup, enter the client ID and client secret in the ADP form. ADP stores them in a
+2. For manual setup, enter the client ID and client secret in the ADP form. ADP stores them in a
    dedicated Secrets Manager secret and registers the AgentCore provider.
-4. Save the exact callback URL returned by AgentCore in the vendor's app
+3. Save the exact callback URL returned by AgentCore in the vendor's app
    settings. This URL is unique to the provider and cannot be known before
    registration. It is different from ADP's browser return URL.
    Automated Slack setup performs this step.
-5. Each user selects Connect and completes the provider's consent flow. ADP
-   verifies the provider account before showing **Account verified**. Jira also
-   records the accessible sites and checks the requested site again on each
-   issue read. Account verification does not grant workspace tool permissions.
+4. Each user selects Connect and completes Slack's consent flow. ADP
+   verifies the provider account before showing **Account verified**.
+   Account verification does not grant workspace tool permissions.
 
 Some organizations restrict app creation or approval. Those owner/browser steps
 must be completed with an authorized vendor account. Registering an app does

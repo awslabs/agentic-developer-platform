@@ -63,6 +63,15 @@ most, with its covering test runnable by one command. Titles are verb + object
 ("authorize by-id reads against session scope"), not categories ("auth work").
 `files` lists the primary paths once known.
 
+Separate implementer work from delivery gates. A developer's final task may
+verify local checks and publish a ready PR; it must not require waiting for
+repository CI, reviewer approval or its own merge. Report those gates and their
+owners in the handoff so the native flow/reviewer can enforce them. An observed
+code failure still needs repair, and required checks still gate merge. Preserve
+an inherited task's ID and evidence when correcting mistaken gate ownership;
+never report a pending gate as passed. This ownership guidance adds no new
+mechanical task-board rejection or operator gate.
+
 ## Step 3: Order and work the board
 
 Board order is the work order: criteria in issue order; within a criterion, code

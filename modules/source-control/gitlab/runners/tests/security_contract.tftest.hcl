@@ -23,7 +23,7 @@ override_resource {
 override_resource {
   target          = aws_vpc_endpoint.cache
   override_during = plan
-  values          = { id = "vpce-0123456789abcdef0", network_interface_ids = ["eni-0123456789abcdef0"] }
+  values          = { id = "vpce-0123456789abcdef0", network_interface_ids = ["eni-0123456789abcdef0"], dns_entry = [{ dns_name = "*.vpce-0123456789abcdef0.s3.us-east-1.vpce.amazonaws.com", hosted_zone_id = "ZEXAMPLE" }] }
 }
 override_data {
   target = data.aws_network_interface.endpoint["42/cache"]
@@ -46,6 +46,9 @@ override_resource {
   values          = { arn = "arn:aws:autoscaling:us-east-1:123456789012:autoScalingGroup:synthetic" }
 }
 mock_provider "aws" {
+  mock_data "aws_ami" {
+    defaults = { root_device_name = "/dev/xvda", block_device_mappings = [{ device_name = "/dev/xvda", ebs = { volume_size = "40" } }] }
+  }
   mock_data "aws_subnet" {
     defaults = { vpc_id = "vpc-0123456789abcdef0", map_public_ip_on_launch = false }
   }
@@ -73,13 +76,14 @@ override_data {
   target = data.terraform_remote_state.platform
   values = {
     outputs = {
-      vpc_id                     = "vpc-0123456789abcdef0"
-      private_subnet_ids         = ["subnet-0123456789abcdef0"]
-      eks_security_group_id      = "sg-0123456789abcdef0"
-      eks_cluster_name           = "example-cluster"
-      eks_cluster_endpoint       = "https://eks.example.test"
-      eks_cluster_ca_certificate = "Y2E="
-      eks_oidc_provider_arn      = "arn:aws:iam::123456789012:oidc-provider/oidc.eks.us-east-1.amazonaws.com/id/EXAMPLE"
+      vpc_id                        = "vpc-0123456789abcdef0"
+      private_subnet_ids            = ["subnet-0123456789abcdef0"]
+      eks_security_group_id         = "sg-0123456789abcdef0"
+      eks_cluster_security_group_id = "sg-0123456789abcdef2"
+      eks_cluster_name              = "example-cluster"
+      eks_cluster_endpoint          = "https://eks.example.test"
+      eks_cluster_ca_certificate    = "Y2E="
+      eks_oidc_provider_arn         = "arn:aws:iam::123456789012:oidc-provider/oidc.eks.us-east-1.amazonaws.com/id/EXAMPLE"
     }
   }
 }
@@ -152,17 +156,17 @@ run "independent_owned_instance_reconciler" {
         "arn:aws:ssm:us-east-1:123456789012:parameter/adp/test/gitlab-runners/42/registration-receipt"
       ] &&
       aws_ssm_parameter.registration_receipt["42"].name == "/adp/test/gitlab-runners/42/registration-receipt" &&
-      jsondecode(aws_iam_role_policy.reconciler.policy).Statement[0].Resource == [
+      jsondecode(aws_iam_role_policy.reconciler[0].policy).Statement[0].Resource == [
         "arn:aws:ssm:us-east-1:123456789012:parameter/adp/test/gitlab-runners/42/manager-alive"
       ] &&
-      contains(jsondecode(aws_iam_role_policy.reconciler.policy).Statement[1].Action, "ec2:DescribeLaunchTemplateVersions") &&
-      length(jsondecode(aws_iam_role_policy.reconciler.policy).Statement) == 4 &&
-      jsondecode(aws_iam_role_policy.reconciler.policy).Statement[3].Action == ["ec2:TerminateInstances"] &&
-      jsondecode(aws_iam_role_policy.reconciler.policy).Statement[3].Condition.StringEquals["ec2:ResourceTag/Component"] == "gitlab-job" &&
-      jsondecode(aws_iam_role_policy.reconciler.policy).Statement[3].Condition.StringEquals["ec2:ResourceTag/Environment"] == "test" &&
-      jsondecode(aws_iam_role_policy.reconciler.policy).Statement[3].Condition.StringEquals["ec2:ResourceTag/GroupId"] == "42" &&
-      jsondecode(aws_iam_role_policy.reconciler.policy).Statement[3].Condition.StringEquals["ec2:ResourceTag/LaunchTemplateId"] == "lt-0123456789abcdef0" &&
-      !contains(keys(jsondecode(aws_iam_role_policy.reconciler.policy).Statement[3].Condition.StringEquals), "ec2:ResourceTag/aws:autoscaling:groupName") &&
+      contains(jsondecode(aws_iam_role_policy.reconciler[0].policy).Statement[1].Action, "ec2:DescribeLaunchTemplateVersions") &&
+      length(jsondecode(aws_iam_role_policy.reconciler[0].policy).Statement) == 4 &&
+      jsondecode(aws_iam_role_policy.reconciler[0].policy).Statement[3].Action == ["ec2:TerminateInstances"] &&
+      jsondecode(aws_iam_role_policy.reconciler[0].policy).Statement[3].Condition.StringEquals["ec2:ResourceTag/Component"] == "gitlab-job" &&
+      jsondecode(aws_iam_role_policy.reconciler[0].policy).Statement[3].Condition.StringEquals["ec2:ResourceTag/Environment"] == "test" &&
+      jsondecode(aws_iam_role_policy.reconciler[0].policy).Statement[3].Condition.StringEquals["ec2:ResourceTag/GroupId"] == "42" &&
+      jsondecode(aws_iam_role_policy.reconciler[0].policy).Statement[3].Condition.StringEquals["ec2:ResourceTag/LaunchTemplateId"] == "lt-0123456789abcdef0" &&
+      !contains(keys(jsondecode(aws_iam_role_policy.reconciler[0].policy).Statement[3].Condition.StringEquals), "ec2:ResourceTag/aws:autoscaling:groupName") &&
       one([for tag in aws_autoscaling_group.job["42"].tag : tag.value if tag.key == "LaunchTemplateId"]) == "lt-0123456789abcdef0" &&
       one([for tag in aws_autoscaling_group.job["42"].tag : tag.propagate_at_launch if tag.key == "LaunchTemplateId"])
     )
@@ -187,14 +191,14 @@ run "two_groups_have_distinct_terminate_permissions" {
 
   assert {
     condition = (
-      length(jsondecode(aws_iam_role_policy.reconciler.policy).Statement) == 5 &&
-      length(distinct([for statement in jsondecode(aws_iam_role_policy.reconciler.policy).Statement : statement.Sid])) == 5 &&
-      jsondecode(aws_iam_role_policy.reconciler.policy).Statement[3].Sid == "TerminateDetachedOwnedInstances42" &&
-      jsondecode(aws_iam_role_policy.reconciler.policy).Statement[4].Sid == "TerminateDetachedOwnedInstances43" &&
-      jsondecode(aws_iam_role_policy.reconciler.policy).Statement[3].Condition.StringEquals["ec2:ResourceTag/GroupId"] == "42" &&
-      jsondecode(aws_iam_role_policy.reconciler.policy).Statement[4].Condition.StringEquals["ec2:ResourceTag/GroupId"] == "43" &&
-      jsondecode(aws_iam_role_policy.reconciler.policy).Statement[3].Condition.StringEquals["ec2:ResourceTag/LaunchTemplateId"] == "lt-0123456789abcdef0" &&
-      jsondecode(aws_iam_role_policy.reconciler.policy).Statement[4].Condition.StringEquals["ec2:ResourceTag/LaunchTemplateId"] == "lt-0123456789abcdef1"
+      length(jsondecode(aws_iam_role_policy.reconciler[0].policy).Statement) == 5 &&
+      length(distinct([for statement in jsondecode(aws_iam_role_policy.reconciler[0].policy).Statement : statement.Sid])) == 5 &&
+      jsondecode(aws_iam_role_policy.reconciler[0].policy).Statement[3].Sid == "TerminateDetachedOwnedInstances42" &&
+      jsondecode(aws_iam_role_policy.reconciler[0].policy).Statement[4].Sid == "TerminateDetachedOwnedInstances43" &&
+      jsondecode(aws_iam_role_policy.reconciler[0].policy).Statement[3].Condition.StringEquals["ec2:ResourceTag/GroupId"] == "42" &&
+      jsondecode(aws_iam_role_policy.reconciler[0].policy).Statement[4].Condition.StringEquals["ec2:ResourceTag/GroupId"] == "43" &&
+      jsondecode(aws_iam_role_policy.reconciler[0].policy).Statement[3].Condition.StringEquals["ec2:ResourceTag/LaunchTemplateId"] == "lt-0123456789abcdef0" &&
+      jsondecode(aws_iam_role_policy.reconciler[0].policy).Statement[4].Condition.StringEquals["ec2:ResourceTag/LaunchTemplateId"] == "lt-0123456789abcdef1"
     )
     error_message = "Reconciliation must not cross-match group ownership or duplicate IAM statement IDs."
   }
@@ -406,12 +410,13 @@ run "qualified_network_only" {
       alltrue([for rule in aws_vpc_security_group_egress_rule.job_https : rule.ip_protocol == "tcp" && rule.from_port == 443 && rule.to_port == 443]) &&
       aws_vpc_security_group_ingress_rule.manager_connector["42"].from_port == 22 &&
       aws_vpc_security_group_ingress_rule.manager_connector["42"].referenced_security_group_id == data.aws_security_group.eks_nodes.id &&
+      aws_vpc_security_group_ingress_rule.manager_connector["42"].referenced_security_group_id == "sg-0123456789abcdef2" &&
       tostring(aws_launch_template.job["42"].network_interfaces[0].associate_public_ip_address) == "false" &&
       aws_launch_template.job["42"].metadata_options[0].http_tokens == "required" &&
       aws_launch_template.job["42"].metadata_options[0].http_put_response_hop_limit == 1 &&
       aws_launch_template.job["42"].metadata_options[0].http_protocol_ipv6 == "disabled" &&
-      strcontains(yamldecode(helm_release.manager["42"].values[0]).runners.config, "extra_hosts = [\"gitlab.example.test:10.0.0.10\", \"s3.us-east-1.amazonaws.com:10.0.0.14\"]") &&
-      yamldecode(helm_release.manager["42"].values[0]).hostAliases == [{ ip = "10.0.0.14", hostnames = ["s3.us-east-1.amazonaws.com"] }]
+      strcontains(yamldecode(helm_release.manager["42"].values[0]).runners.config, "extra_hosts = [\"gitlab.example.test:10.0.0.10\", \"bucket.vpce-0123456789abcdef0.s3.us-east-1.vpce.amazonaws.com:10.0.0.14\"]") &&
+      yamldecode(helm_release.manager["42"].values[0]).hostAliases == [{ ip = "10.0.0.14", hostnames = ["bucket.vpce-0123456789abcdef0.s3.us-east-1.vpce.amazonaws.com"] }]
     )
     error_message = "Cache DNS must stay client-scoped while private endpoint policy, job routes and host-only IMDSv2 remain restricted."
   }
@@ -513,4 +518,207 @@ run "reject_public_cache_endpoint_address" {
     values = { private_ip = "8.8.8.8", subnet_id = "subnet-0123456789abcdef0", description = "VPC Endpoint Interface vpce-0123456789abcdef0", security_groups = ["sg-0123456789abcdef2"] }
   }
   expect_failures = [aws_security_group.job["42"]]
+}
+
+run "foundation_has_no_manager_or_unbound_runtime_policy" {
+  command = plan
+  variables {
+    manager_activation_enabled   = false
+    runtime_iam_policies_enabled = false
+  }
+  assert {
+    condition = (
+      length(helm_release.manager) == 0 &&
+      length(kubernetes_namespace_v1.manager) == 1 &&
+      length(kubernetes_service_account_v1.manager) == 1 &&
+      length(kubernetes_config_map_v1.manager_loader) == 0 &&
+      length(aws_iam_role_policy.manager) == 0 &&
+      length(aws_iam_role_policy.reconciler) == 0 &&
+      length(aws_iam_role.manager) == 1 &&
+      aws_autoscaling_group.job["42"].desired_capacity == 0
+    )
+    error_message = "Foundation must leave all managers inactive, capacity at zero, and unbound IAM policies absent."
+  }
+}
+
+run "bind_exact_policies_before_manager_activation" {
+  command = plan
+  variables {
+    manager_activation_enabled   = false
+    runtime_iam_policies_enabled = true
+  }
+  assert {
+    condition = (
+      length(helm_release.manager) == 0 &&
+      length(aws_iam_role_policy.manager) == 1 &&
+      length(aws_iam_role_policy.reconciler) == 1 &&
+      jsondecode(aws_iam_role_policy.manager["42"].policy).Statement[0].Resource == aws_autoscaling_group.job["42"].arn
+    )
+    error_message = "Policy binding must use actual capacity identifiers while managers remain inactive."
+  }
+}
+
+run "reject_activation_without_bound_runtime_policies" {
+  command = plan
+  variables {
+    manager_activation_enabled   = true
+    runtime_iam_policies_enabled = false
+  }
+  expect_failures = [var.manager_activation_enabled]
+}
+
+run "deployment_access_is_only_the_owned_manager_namespace" {
+  command = plan
+  variables {
+    manager_activation_enabled   = false
+    runtime_iam_policies_enabled = false
+    deployment_role_arn          = "arn:aws:iam::123456789012:role/adp-test-gitlab-trusted-deployment"
+  }
+  assert {
+    condition = (
+      aws_eks_access_entry.deployment[0].principal_arn == var.deployment_role_arn &&
+      aws_eks_access_policy_association.deployment[0].policy_arn == "arn:aws:eks::aws:cluster-access-policy/AmazonEKSAdminPolicy" &&
+      aws_eks_access_policy_association.deployment[0].access_scope[0].type == "namespace" &&
+      aws_eks_access_policy_association.deployment[0].access_scope[0].namespaces == toset(["gitlab-runner-42"]) &&
+      length(helm_release.manager) == 0
+    )
+    error_message = "Runtime access must remain inside the owned manager namespace and must not activate it."
+  }
+}
+
+run "reject_foreign_deployment_principal" {
+  command = plan
+  variables {
+    deployment_role_arn = "arn:aws:iam::999999999999:role/adp-test-gitlab-trusted-deployment"
+  }
+  expect_failures = [aws_eks_access_entry.deployment]
+}
+
+run "fixture_namespace_access_preserves_product_and_stays_in_original_owner" {
+  command = plan
+  variables {
+    manager_activation_enabled   = false
+    runtime_iam_policies_enabled = false
+    deployment_role_arn          = "arn:aws:iam::123456789012:role/adp-test-gitlab-trusted-deployment"
+    qualification_deployment_access = {
+      run_id          = "4ed14edc-f4c3-4e42-b0e7-bc61466ab27f"
+      parent_group_id = "41"
+      group_ids       = ["43", "44"]
+    }
+  }
+  assert {
+    condition = (
+      length(aws_eks_access_entry.deployment) == 1 &&
+      aws_eks_access_policy_association.deployment[0].access_scope[0].type == "namespace" &&
+      aws_eks_access_policy_association.deployment[0].access_scope[0].namespaces == toset(["gitlab-runner-42", "gitlab-runner-43", "gitlab-runner-44"]) &&
+      length(helm_release.manager) == 0
+    )
+    error_message = "Fixture access must add only its two namespaces to the existing product association without activation."
+  }
+}
+
+run "fixture_access_cannot_include_owned_product" {
+  command = plan
+  variables {
+    deployment_role_arn = "arn:aws:iam::123456789012:role/adp-test-gitlab-trusted-deployment"
+    qualification_deployment_access = {
+      run_id = "4ed14edc-f4c3-4e42-b0e7-bc61466ab27f", parent_group_id = "41", group_ids = ["42", "43"]
+    }
+  }
+  expect_failures = [terraform_data.qualification_deployment_access]
+}
+
+run "fixture_access_cannot_include_parent_or_wildcard" {
+  command = plan
+  variables {
+    qualification_deployment_access = {
+      run_id = "4ed14edc-f4c3-4e42-b0e7-bc61466ab27f", parent_group_id = "41", group_ids = ["41", "*"]
+    }
+  }
+  expect_failures = [var.qualification_deployment_access]
+}
+
+run "fixture_backend_cannot_extend_product_access" {
+  command = plan
+  variables {
+    qualification_run_id = "4ed14edc-f4c3-4e42-b0e7-bc61466ab27f"
+    qualification_deployment_access = {
+      run_id = "4ed14edc-f4c3-4e42-b0e7-bc61466ab27f", parent_group_id = "41", group_ids = ["43", "44"]
+    }
+  }
+  expect_failures = [terraform_data.qualification_deployment_access]
+}
+
+run "qualification_has_independent_shared_resources" {
+  command = plan
+  variables {
+    qualification_run_id         = "4ed14edc-f4c3-4e42-b0e7-bc61466ab27f"
+    manager_activation_enabled   = false
+    runtime_iam_policies_enabled = false
+  }
+  assert {
+    condition = (
+      endswith(aws_s3_bucket.cache.bucket, "-q-4ed14edcf4c34e42") &&
+      endswith(aws_security_group.cache_endpoint.name, "-q-4ed14edcf4c34e42") &&
+      aws_iam_role.reconciler.name == "adp-test-gitlab-runners-reconciler-q-4ed14edcf4c34e42" &&
+      length(aws_eks_access_entry.deployment) == 0 &&
+      length(helm_release.manager) == 0 &&
+      length(terraform_data.qualification_scope) == 1
+    )
+    error_message = "Qualification must own distinct shared resources without taking the production EKS access entry or activating managers."
+  }
+}
+
+run "qualification_cannot_own_shared_eks_entry" {
+  command = plan
+  variables {
+    qualification_run_id = "4ed14edc-f4c3-4e42-b0e7-bc61466ab27f"
+    deployment_role_arn  = "arn:aws:iam::123456789012:role/adp-test-gitlab-trusted-deployment"
+  }
+  expect_failures = [terraform_data.qualification_scope]
+}
+
+run "root_volume_inherits_the_reviewed_ami_snapshot_size" {
+  command = plan
+  assert {
+    condition     = one(one(aws_launch_template.job["42"].block_device_mappings).ebs).volume_size == 40
+    error_message = "Do not shrink the approved AMI snapshot with a fixed launch-template root size."
+  }
+}
+
+run "larger_reviewed_ami_sets_its_own_root_device_and_size" {
+  command = plan
+  override_data {
+    target = data.aws_ami.job
+    values = { root_device_name = "/dev/sda1", block_device_mappings = [{ device_name = "/dev/sda1", ebs = { volume_size = "80" } }] }
+  }
+  assert {
+    condition = (
+      one(aws_launch_template.job["42"].block_device_mappings).device_name == "/dev/sda1" &&
+      one(one(aws_launch_template.job["42"].block_device_mappings).ebs).volume_size == 80 &&
+      one(data.aws_ami.job.filter).name == "image-id" &&
+      one(one(data.aws_ami.job.filter).values) == var.host_ami_id
+    )
+    error_message = "Read root metadata from the exact reviewed AMI; never select an image or shrink its snapshot."
+  }
+}
+
+run "discover_current_shared_alb_interface_without_stale_input" {
+  command = plan
+  variables {
+    job_endpoints = { "42" = {} }
+  }
+  override_data {
+    target = data.aws_network_interfaces.gitlab[0]
+    values = { ids = ["eni-00000000000000043", "eni-00000000000000042"] }
+  }
+  assert {
+    condition     = local.endpoint_interfaces["42/gitlab"] == "eni-00000000000000042" && aws_vpc_security_group_egress_rule.job_https["42/gitlab"].cidr_ipv4 == "10.0.0.10/32"
+    error_message = "Automatic discovery must keep the qualified ALB interface and a single HTTPS /32 destination."
+  }
+}
+
+override_data {
+  target = data.aws_ssm_parameter.gateway_url
+  values = { value = "https://gateway.example.test" }
 }

@@ -82,7 +82,9 @@ case "$1 $2" in
     [[ "${FAKE_SYNC_REJECT:-}" != true && "${FAKE_SYNC_REJECT_TARGET:-}" != "${target_ids[0]}" ]] || exit 1
     printf '{"targets":[]}\\n' ;;
   'bedrock-agentcore-control list-gateway-targets')
-    if [[ "${FAKE_KNOWLEDGE_TARGET:-}" == true ]]; then
+    if [[ -n "${FAKE_TARGET_INVENTORY_JSON:-}" ]]; then
+      printf '%s\\n' "$FAKE_TARGET_INVENTORY_JSON"
+    elif [[ "${FAKE_KNOWLEDGE_TARGET:-}" == true ]]; then
       printf '{"items":[{"targetId":"search-target"},{"targetId":"code-target"},{"targetId":"browser-target"},{"targetId":"knowledge-target"}]}\\n'
     else
       printf '{"items":[{"targetId":"search-target"},{"targetId":"code-target"},{"targetId":"browser-target"}]}\\n'
@@ -514,6 +516,27 @@ else:
         self.assertIn("--target-id-list code-target --region", calls)
         self.assertNotIn("--target-id-list search-target", calls)
         self.assertNotIn("ssm put-parameter", calls)
+
+    def test_independently_owned_targets_do_not_block_or_join_platform_release(self):
+        self.env["FAKE_TARGET_INVENTORY_JSON"] = json.dumps({"items": [
+            {"targetId": value} for value in ("search-target", "code-target", "browser-target", "adapter-target")]})
+        self.env["FAKE_SYNC_REJECT_TARGET"] = "adapter-target"
+        result = self.invoke()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("adapter-target", self.aws_log.read_text())
+        release = json.loads((self.release_dir / "release.json").read_text())
+        self.assertEqual(set(release["targets"].values()), {"search-target", "code-target", "browser-target"})
+        self.assertEqual(release["native_smoke"]["cleanup_status"], "confirmed")
+
+    def test_unrelated_target_cannot_substitute_for_missing_owned_target(self):
+        self.env["FAKE_TARGET_INVENTORY_JSON"] = json.dumps({"items": [
+            {"targetId": value} for value in ("search-target", "code-target", "adapter-target")]})
+        result = self.invoke()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Gateway targets did not synchronize and become READY", result.stderr)
+        self.assertFalse((self.release_dir / "release.json").exists())
+        self.assertFalse(self.smoke_log.exists())
+        self.assertNotIn("ssm put-parameter", self.aws_log.read_text())
 
     def test_failed_target_sync_does_not_publish(self):
         for key, value in [("FAKE_SYNC_REJECT", "true"), ("FAKE_TARGET_STATUS", "FAILED")]:

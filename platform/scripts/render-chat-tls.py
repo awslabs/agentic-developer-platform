@@ -199,7 +199,19 @@ def render(deployment, certificate, key, ca, now=None):
                     "rollingUpdate": {"maxUnavailable": 0, "maxSurge": 1},
                 },
                 "selector": {"matchLabels": labels},
-                "template": {"metadata": {"labels": labels}, "spec": spec},
+                "template": {
+                    "metadata": {
+                        "labels": labels,
+                        "annotations": {
+                            # Match the ordinary Python gateway: the CloudWatch
+                            # controller otherwise enables Java injection, whose
+                            # init container fails restricted Pod Security.
+                            "cloudwatch.aws.amazon.com/auto-annotate-java": "false",
+                            "instrumentation.opentelemetry.io/inject-java": "false",
+                        },
+                    },
+                    "spec": spec,
+                },
             },
         },
         {

@@ -382,7 +382,7 @@
         "task_id": { "$ref": "common.schema.json#/$defs/task_id" },
         "report_id": { "$ref": "common.schema.json#/$defs/report_id" },
         "message": { "type": "string", "minLength": 1, "maxLength": 4000 },
-        "stage": { "enum": ["evidence_inventory", "analysis", "clarification", "synthesis"] },
+        "stage": { "enum": ["evidence_inventory", "analysis", "clarification", "synthesis", "implementation", "validation", "publication"] },
         "producer_timestamp": { "$ref": "common.schema.json#/$defs/timestamp" }
       },
       "not": {

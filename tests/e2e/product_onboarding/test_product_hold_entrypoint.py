@@ -8,8 +8,8 @@ from tests.e2e.cli_uplift import config, ports
 from tests.e2e.product_onboarding import product_execution
 
 
-@pytest.fixture
-def hold(monkeypatch):
+@pytest.fixture(params=[False, True], ids=["profile-only", "onboarding-enabled"])
+def hold(monkeypatch, request):
     cfg = config.load(config.EXAMPLE_PATH)
     cfg.update(
         expected_revision="a" * 40,
@@ -55,7 +55,7 @@ def hold(monkeypatch):
             "component": "gateway-backend",
             "workflow_path": ".github/workflows/gateway-deploy.yml",
             "product_profile_enabled": True,
-            "product_onboarding_enabled": False,
+            "product_onboarding_enabled": request.param,
             "cli_manifest_sha256": "f" * 64,
         },
     }

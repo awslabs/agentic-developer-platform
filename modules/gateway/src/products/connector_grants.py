@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.auth.dependencies import get_current_user
 from src.product_onboarding.routes import fingerprint, preconditions
 from src.products.models import ConnectorCell, ConnectorCollectionGrant, ConnectorPolicyRealm, ProductOperation
-from src.products.source_routes import binding_view, connection_access, scoped_binding
+from src.products.source_routes import binding_view, collection_connection_access, scoped_binding
 from src.shared.database import get_db
 from src.shared.models.base import utcnow
 from src.shared.schemas.auth import TokenContext
@@ -61,7 +61,9 @@ async def create_collection_grant(
     realm = await db.get(ConnectorPolicyRealm, (actor.org_id, project_id, cell.realm_id, cell.realm_revision))
     if realm is None or realm.state != "active":
         raise HTTPException(409, detail={"code": "cell_retired"})
-    if await connection_access(db, actor, binding, lock=True) is None:
+    if getattr(binding, "managed_gitlab_product_id", None):
+        raise HTTPException(422, detail={"code": "unsupported_collection_source"})
+    if await collection_connection_access(db, actor, binding, product_id, lock=True) is None:
         raise HTTPException(404, detail={"code": "not_found"})
     now = utcnow()
     if (

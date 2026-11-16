@@ -827,7 +827,16 @@ async def reconcile_host_readiness(session_factory, ec2, ssm, store, instance_id
         # A first host has no verified checkpoint to restore (#8171): it is verified with a
         # fresh scope (restore_manifest_version 0, no checkpoint pins) and starts with an
         # empty Crew home. An owner who has one is restored from exactly that checkpoint.
-        fresh = executor is not None and executor.latest_verified_checkpoint_id is None
+        # Shape, not bytes: a verified checkpoint whose every archived entry is owner-shell state
+        # (`.claude/owner-shell/`, `.codex/owner-shell/`) holds nothing of the Crew home, so it is
+        # never pinned as a restore source — the box provisions an empty home instead and the
+        # refusal is named once per generation on the box's operation. The owner's pinned scope was
+        # exactly that on 2026-11-10: one file, `.codex/owner-shell/config.toml`, which the image
+        # re-renders on every boot. A NULL count is a row verified before the shape was recorded:
+        # unknown, still pinned, and refused by the host itself (restore_crew_host) from the
+        # manifest. A small-but-real capture keeps a positive count and is pinned as before.
+        no_user_state = checkpoint is not None and checkpoint.user_state_files == 0
+        fresh = executor is not None and (executor.latest_verified_checkpoint_id is None or no_user_state)
         if (access is None or not access.provider_session_ref or device is None
                 or device.revoked_at or device.machine_generation != box.machine_generation
                 or not device.enrollment_consumed_at or executor is None
@@ -870,6 +879,14 @@ async def reconcile_host_readiness(session_factory, ec2, ssm, store, instance_id
             "checkpoint_id": None if fresh else checkpoint.id,
             "manifest_sha256": None if fresh else checkpoint.manifest_sha256,
         }
+        if no_user_state:
+            # The owner's only visible signal that their last capture was not usable as a restore
+            # source: a named event on this generation's operation, written once.
+            await record_readiness_refusal(db, box, "crew_checkpoint_no_user_state")
+            logger.warning(
+                "dev-box restore scope dropped a checkpoint without user state: box=%s checkpoint=%s file_count=%s",
+                box.id, checkpoint.id, checkpoint.file_count,
+            )
         public_scope = {key: value for key, value in scope.items() if key != "run_id"}
         public_scope["run_id_sha256"] = hashlib.sha256(scope["run_id"].encode()).hexdigest()
         bootstrap = crew_bootstrap_command(launch_template, dashboard_origin=crew_dashboard_origin())
@@ -927,7 +944,9 @@ async def reconcile_host_readiness(session_factory, ec2, ssm, store, instance_id
             await db.refresh(checkpoint)
         await db.refresh(device)
         if (box.auth_readiness != "pending" or instance.readiness_class == "host_fenced"
-                or (fresh and executor.latest_verified_checkpoint_id is not None)
+                or (fresh and not no_user_state and executor.latest_verified_checkpoint_id is not None)
+                # The dropped checkpoint must still be the owner's latest and still prove the shape.
+                or (no_user_state and (executor.latest_verified_checkpoint_id != checkpoint.id or checkpoint.user_state_files != 0))
                 or (not fresh and (
                     checkpoint.status != "verified" or checkpoint.restore_pins
                     or checkpoint.manifest_sha256 != scope["manifest_sha256"]

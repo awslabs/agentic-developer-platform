@@ -1,5 +1,5 @@
 import { ServiceDisclosure } from './L5ServiceJourney';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { productReceipt } from '@/services/products';
 import type { Versioned } from '@/services/l5Services';
 import {
@@ -11,7 +11,7 @@ import {
 
 interface Props {
   service: ConsentService; productId: string; projectId: string;
-  configuration: ConsentConfiguration | null; disabled?: boolean;
+  configuration: ConsentConfiguration | null; disabled?: boolean; guided?: boolean; onAttention?: (message: string) => void;
 }
 const statusOf = (error: unknown) => (error as { status?: number } | null)?.status;
 const denied = (error: unknown) => [401, 403, 404].includes(statusOf(error) ?? 0);
@@ -35,30 +35,37 @@ function ScopeDetails({ scope }: { scope: ConsentScope }) {
   </div>;
 }
 
+function ConsentSection({ service, children, guided }: { service: ConsentService; children: ReactNode; guided?: boolean }) {
+  if (guided) return <div className="security-guided-access">{children}</div>;
+  return service === 'devops' ? <div className="devops-setup-fields"><h4>Owner consent</h4>{children}</div>
+    : <ServiceDisclosure title="Owner consent" hint="Review access, scope and expiry">{children}</ServiceDisclosure>;
+}
+
 export default function L5OwnerConsent(props: Props) {
   const configuration = props.configuration;
   return <section aria-label="Owner consent" className="space-y-3" onKeyDown={event => {
     // This panel can live inside a configuration form. Enter in consent inputs must not save that form.
     if (event.key === 'Enter' && event.target instanceof HTMLInputElement) event.preventDefault();
   }}>
-    <ServiceDisclosure title="Owner consent" hint="Review access, scope and expiry">
+    <ConsentSection service={props.service} guided={props.guided}>
     <p>Only the current Product and configuration owner can grant consent. Review the saved scope and choose an expiry; consent is never renewed automatically.</p>
     {configuration && configuration.scope.product_id === props.productId && configuration.scope.project_id === props.projectId
       ? <ConsentPanel {...props} configuration={configuration}
           key={[props.service, configuration.scope.tenant_id, props.productId, props.projectId, configuration.configuration_id,
             configuration.scope.owner_id, configuration.revision, configuration.hash].join(':')} />
       : <p>Save and load a service configuration before reviewing consent.</p>}
-    </ServiceDisclosure>
+    </ConsentSection>
   </section>;
 }
 
-function ConsentPanel({ service, productId, projectId, configuration, disabled = false }: Props & { configuration: ConsentConfiguration }) {
+function ConsentPanel({ service, productId, projectId, configuration, disabled = false, guided = false, onAttention }: Props & { configuration: ConsentConfiguration }) {
   const [grants, setGrants] = useState<OwnerGrant[] | null>(null);
   const [bindings, setBindings] = useState<ConsentBinding[]>([]);
   const [mode, setMode] = useState('');
   const [bindingId, setBindingId] = useState('');
   const [preview, setPreview] = useState<Versioned<ConsentPreview> | null>(null);
   const [expiry, setExpiry] = useState('');
+  const [hours, setHours] = useState('8');
   const [reviewed, setReviewed] = useState(false);
   const [receipt, setReceipt] = useState<ConsentReceipt | null>(null);
   const [busy, setBusy] = useState(false);
@@ -74,6 +81,7 @@ function ConsentPanel({ service, productId, projectId, configuration, disabled =
     configuration.scope.tenant_id, productId, projectId, service, configuration.configuration_id, configuration.scope.owner_id,
   ])}` : null;
   const pending = receipt?.state === 'pending' ? receipt : null;
+  useEffect(() => { onAttention?.(error || (pending || revokeUncertain ? 'An access request needs review. Read its original outcome before trying again.' : '')); }, [error, pending, revokeUncertain, onAttention]);
   const blocked = disabled || busy;
   const active = grants?.some(grant => !grant.revoked_at && Date.parse(grant.expires_at) > Date.now()
     && !(service === 'devops' && grant.execution_scope?.purpose === 'devops_native_ui')) ?? false;
@@ -152,7 +160,12 @@ function ConsentPanel({ service, productId, projectId, configuration, disabled =
         if (epoch !== request.current) return;
         if (found.items.some(binding => !consentScopeMatches(binding.scope, configuration)
           || binding.configuration_id !== configuration.configuration_id || !Number.isInteger(binding.generation))) throw { status: 403 };
-        setBindings(found.items.filter(binding => !['cleaned', 'cleanup_pending', 'unlinked'].includes(binding.state)));
+        const available = found.items.filter(binding => !['cleaned', 'cleanup_pending', 'unlinked'].includes(binding.state));
+        setBindings(available);
+        if (guided && !stored && !mode) {
+          setMode(available.length === 0 ? 'initial' : 'execution');
+          setBindingId(available.length === 1 ? available[0].binding_id : '');
+        }
       } catch (caught) {
         if (epoch !== request.current) return;
         setBindings([]);
@@ -176,6 +189,7 @@ function ConsentPanel({ service, productId, projectId, configuration, disabled =
       if (pending && (pending.etag !== result.etag || pending.body.scope_digest !== result.value.scope_digest
         || !sameConsentScope(pending.scope, result.value.scope))) throw { status: 412 };
       setPreview(result);
+      if (guided && !pending) setExpiry(new Date(Date.now() + Number(hours) * 3600000).toISOString());
     } catch (caught) { if (epoch === request.current) fail(caught, 'The saved scope or binding changed. Reload the saved configuration and read consent again.'); }
     finally { if (epoch === request.current) setBusy(false); }
   }
@@ -231,7 +245,7 @@ function ConsentPanel({ service, productId, projectId, configuration, disabled =
     <button type="button" disabled={blocked} onClick={() => void readConsent()}>Read owner consent</button>
     {error && <p role="alert">{error}</p>}{message && <p role="status">{message}</p>}
     {!configuration.settings.enabled && <p>Execution consent requires an enabled saved configuration. Complete its prerequisites and explicitly enable it before granting execution consent.</p>}
-    {service === 'devops' && <>
+    {service === 'devops' && !configuration.settings.enabled && <>
       <p>Setup consent requires a saved disabled Investigation draft with integrations, triggers, prevention and native actions disabled. Select either creation of one new space or adoption of the exact saved existing space. It permits one setup operation, without investigation or native UI authority.</p>
       {setupTarget?.action === 'link' && <p>Saved adoption target: {setupTarget.native_resource_ref.record_id}. Consent permits reading and linking this space through its saved hosting connection. The space remains customer-owned.</p>}
       {!setupEligible && <p>This saved configuration does not match an eligible creation or adoption setup selection.</p>}
@@ -239,9 +253,9 @@ function ConsentPanel({ service, productId, projectId, configuration, disabled =
     </>}
     {grants !== null && !accessDenied && <>
       <div aria-label="Recorded owner grants">
-        <h4>Recorded grants</h4>{!grants.length && <p>No owner grants were returned.</p>}
+        <h4>{guided ? 'Saved access' : 'Recorded grants'}</h4>{!grants.length && <p>No owner grants were returned.</p>}
         {grants.map(item => <details key={item.delegation_id}>
-          <summary>{item.delegation_id}: {item.revoked_at ? 'revoked' : Date.parse(item.expires_at) <= Date.now() ? 'expired' : 'active'}; expires {item.expires_at}</summary>
+          <summary>{guided ? 'Access' : item.delegation_id}: {item.revoked_at ? 'revoked' : Date.parse(item.expires_at) <= Date.now() ? 'expired' : 'active'}; expires {item.expires_at}</summary>
           <p>Revision {item.revision}; revoked at: {item.revoked_at ?? 'not revoked'}.</p>
           <p>Capabilities: {item.capabilities.join(', ') || 'control scope'}; binding generation {item.binding_generation}.</p>
           <pre className="overflow-auto whitespace-pre-wrap">{JSON.stringify(item.execution_scope ?? { operations: item.operations, sources: item.sources }, null, 2)}</pre>
@@ -260,13 +274,13 @@ function ConsentPanel({ service, productId, projectId, configuration, disabled =
       </details>}
       {pending ? <p>The original request is retained. Read consent first, then review and replay that same request only if its scope and expiry remain valid.</p> : <>
         <label>Consent purpose <select value={mode} disabled={blocked} onChange={event => {
-          setMode(event.target.value); setBindingId(''); setPreview(null); setReviewed(false);
+          setMode(event.target.value); setBindingId(guided && bindings.length === 1 ? bindings[0].binding_id : ''); setPreview(null); setReviewed(false);
         }}><option value="">Choose a purpose</option>
-          {service !== 'devops' && <option value="initial">Initial binding generation — setup and execution</option>}
+          {service !== 'devops' && <option value="initial">{guided ? 'Create or connect a workspace and run assessments' : 'Initial binding generation — setup and execution'}</option>}
           {service === 'devops' && <option value="setup" disabled={!setupEligible}>{configuration.settings.devops?.space_mode === 'adopt'
             ? 'Link the saved existing DevOps space — setup only' : 'Create one DevOps space — setup only'}</option>}
-          <option value="execution">Execution on an existing binding</option>
-          <option value="control">Next binding generation — controls and execution</option>
+          <option value="execution">{guided ? 'Run assessments in a saved workspace' : 'Execution on an existing binding'}</option>
+          <option value="control">{guided ? 'Verify or update a saved workspace and run assessments' : 'Next binding generation — controls and execution'}</option>
         </select></label>
         {requiresBinding && <label>Consent binding <select value={bindingId} disabled={blocked} onChange={event => {
           setBindingId(event.target.value); setPreview(null); setReviewed(false);
@@ -277,12 +291,11 @@ function ConsentPanel({ service, productId, projectId, configuration, disabled =
       {service === 'security' && (mode === 'control' || mode === 'initial') && <p>Security provider setup and binding controls may initialize the first threat model in an ADP-owned space. Consent does not perform that action itself.</p>}
       <button type="button" disabled={blocked || Boolean(pending && !readAfterRequest) || (!pending && (!mode || (requiresBinding && !selectedBinding) || (mode === 'setup' && !setupEligible)))} onClick={() => void reviewScope()}>Review consent scope</button>
       {preview && <div aria-label="Reviewed owner consent" className="space-y-2">
-        <ScopeDetails scope={preview.value.scope} />
-        <p>Scope digest: {preview.value.scope_digest}</p>
-        {pending ? <p>Original expiry: {pending.body.expires_at}</p> : <label>Consent expiry (UTC)
+        {guided ? <><p>AWS account {preview.value.scope.provider_account_id} · {preview.value.scope.region}</p><p>Review the saved sources, permissions and exact target before approving.</p><details><summary>Review sources and permissions</summary><ScopeDetails scope={preview.value.scope} /><p>Scope digest: {preview.value.scope_digest}</p></details></> : <><ScopeDetails scope={preview.value.scope} /><p>Scope digest: {preview.value.scope_digest}</p></>}
+        {pending ? <p>Original expiry: {pending.body.expires_at}</p> : guided ? <><label>Access duration<select value={hours} disabled={blocked} onChange={event => { setHours(event.target.value); setExpiry(new Date(Date.now() + Number(event.target.value) * 3600000).toISOString()); setReviewed(false); }}><option value="1">1 hour</option><option value="8">8 hours</option><option value="24">24 hours</option></select></label><p>Expires {expiry} (UTC)</p></> : <label>Consent expiry (UTC)
           <input value={expiry} placeholder="YYYY-MM-DDTHH:MM:SSZ" disabled={blocked} onChange={event => { setExpiry(event.target.value); setReviewed(false); }} />
         </label>}
-        <p>Choose an explicit UTC expiry more than one minute and at most 24 hours from now. Daily schedules stop receiving authority when this consent expires.</p>
+        <p>{guided ? 'Access expires automatically. Renew it before running again or continuing daily schedules.' : 'Choose an explicit UTC expiry more than one minute and at most 24 hours from now. Daily schedules stop receiving authority when this consent expires.'}</p>
         <label><input type="checkbox" checked={reviewed} disabled={blocked} onChange={event => setReviewed(event.target.checked)} /> I reviewed this exact scope and expiry and authorize it as the owner.</label>
         <button type="button" disabled={blocked || active || !canGrant || !reviewed || !expiryValid(pending?.body.expires_at ?? expiry)} onClick={() => void grant()}>
           {pending ? 'Replay original consent request' : 'Grant reviewed consent'}

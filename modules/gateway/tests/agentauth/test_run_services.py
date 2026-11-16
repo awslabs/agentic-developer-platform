@@ -138,3 +138,64 @@ async def test_missing_service_key_is_unavailable(service):
     runtime.env.clear()
     response = await client.post("/internal/v1/agent/self/marker", json={}, headers=HEADERS)
     assert response.status_code == 503
+
+
+@pytest.mark.parametrize("persona", ["agent-codex-reviewer", "agent-codex-developer"])
+@pytest.mark.parametrize("mutation", [None, "head", "instance", "authority"])
+async def test_gitlab_flow_session_uses_current_owned_mr(service, monkeypatch, persona, mutation):
+    from contextlib import asynccontextmanager
+
+    from src.agentauth import gitlab_execution
+    from src.agentauth.bootstrap import BootstrapRefusedError
+    from src.orchestration import pr_bindings, review_assignment
+    from src.orchestration.gitlab_provider import GitlabFlowClient
+    from src.shared import database
+
+    client, runtime = service
+    grant = replace(GRANT, authority=replace(GRANT.authority, kind="gate_decision"))
+    runtime.authenticate.return_value = (*runtime.authenticate.return_value[:3], grant)
+    context = dict(
+        persona=persona, node_id="story", node_attempt=2, repo="tenant/product/repo", instance="https://gitlab.example.test", project_id=27
+    )
+    validation = AsyncMock(return_value=context)
+    if mutation == "authority":
+        validation.side_effect = BootstrapRefusedError("revoked graph")
+    monkeypatch.setattr(gitlab_execution, "validate_execution", validation)
+    credential = Mock(side_effect=lambda c: {"scope": c.get("review") or c.get("implementation")})
+    monkeypatch.setattr(gitlab_execution, "project_credential", credential)
+    binding = SimpleNamespace(
+        provider="gitlab",
+        provider_instance=context["instance"],
+        provider_repository_id=27,
+        repo=context["repo"],
+        pr_number=9,
+        provider_pr_node_id="45",
+        head_sha="a" * 40,
+    )
+    if mutation == "instance":
+        binding.provider_instance = "https://other.example.test"
+    monkeypatch.setattr(pr_bindings, "active_binding_for_node", AsyncMock(return_value=binding))
+    monkeypatch.setattr(review_assignment, "review_assignment", AsyncMock(return_value={"review_cycle_input": {"pr_number": 9}}))
+    mr = dict(
+        id=45,
+        iid=9,
+        sha=("b" if mutation == "head" else "a") * 40,
+        source_branch="agent/work",
+        target_branch="main",
+        web_url="https://gitlab.example.test/tenant/product/repo/-/merge_requests/9",
+    )
+    monkeypatch.setattr(GitlabFlowClient, "for_binding", AsyncMock(return_value=SimpleNamespace(merge_request=AsyncMock(return_value=mr))))
+
+    @asynccontextmanager
+    async def session():
+        yield object()
+
+    monkeypatch.setattr(database, "get_session_factory", lambda: session)
+    response = await client.post("/internal/v1/agent/self/gitlab/session", json={}, headers=HEADERS)
+    assert response.status_code == (403 if mutation else 200)
+    validation.assert_awaited_once()
+    if mutation:
+        credential.assert_not_called()
+    else:
+        assert response.json()["scope"]["expected_head_sha"] == "a" * 40
+        assert response.headers["cache-control"] == "no-store"

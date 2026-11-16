@@ -89,6 +89,8 @@ from src.orchestration.cost import (
     get_flow_cost,
 )
 from src.orchestration.cost_cache import SNAPSHOT_STARTED, DisplayCostRefreshUnavailable, get_display_costs, get_display_flow_cost
+from src.orchestration.decision_inventory import human_decision_inventory
+from src.orchestration.devlake_completion_routes import router as devlake_completion_router
 from src.orchestration.dispatch_pass import (
     RoutingBlocker,
     issue_number_for_dispatch,
@@ -100,6 +102,7 @@ from src.orchestration.display_state import FlowStatus
 from src.orchestration.draft_revision_routes import router as draft_revision_router
 from src.orchestration.evaluation_acceptance_routes import router as evaluation_acceptance_router
 from src.orchestration.evaluation_waiver_routes import router as evaluation_waiver_router
+from src.orchestration.evidence_review_routes import router as evidence_review_router
 from src.orchestration.execution_policy import PolicySummary, summarize_policy
 from src.orchestration.execution_read import MAX_EXECUTIONS_PER_PAGE, load_flow_execution_view
 from src.orchestration.executor_read import OperationsExecutorSummary
@@ -138,7 +141,9 @@ from src.shared.database import get_db
 from src.shared.schemas.auth import TokenContext
 
 from .delivery_progress import DeliveryProgress, current_executions, is_preserved_execution, node_progress, with_runtime_budget_wait
-from .story_run_insights import StoryRunInsight, current_story_run_insights
+from .review_history import ReviewHistory, review_history, review_rows_by_node
+from .story_run_insights import StoryRunInsight, budget_failure_insight, current_story_run_insights
+from .unblock_options import UnblockOption, options_when_waiting, unblock_options
 
 logger = logging.getLogger("bedrockgateway.orchestration")
 
@@ -679,8 +684,23 @@ async def recover_story_binding(
     if dispatch.get("repo") and dispatch["repo"].lower() != body.repo.lower():
         raise HTTPException(status_code=409, detail="pull request repository does not match the story dispatch")
 
-    installation_id = await resolve_installation_id(db, org_id=current_user.org_id)
-    if not installation_id:
+    from types import SimpleNamespace
+
+    from .repository_connection import node_provider_scope, provider_options
+
+    provider, instance = node_provider_scope(node)
+    provider_binding = SimpleNamespace(
+        org_id=current_user.org_id,
+        flow_id=flow.id,
+        repo=body.repo,
+        pr_number=body.pr_number,
+        provider=provider,
+        provider_instance=instance,
+        provider_repository_id=node.provider_repository_id,
+        installation_id=None,
+    )
+    installation_id = None if provider == "gitlab" else await resolve_installation_id(db, org_id=current_user.org_id)
+    if not installation_id and provider == "github":
         # Without an installation the binding could never be verified against the
         # provider, so recording it would produce a permanent hold with a confusing
         # reason. Refused up front with the actual cause.
@@ -690,7 +710,13 @@ async def recover_story_binding(
         )
 
     try:
-        identity = await resolve_pr_identity(org_id=current_user.org_id, installation_id=installation_id, repo=body.repo, pr_number=body.pr_number)
+        identity = await resolve_pr_identity(
+            org_id=current_user.org_id,
+            installation_id=installation_id,
+            repo=body.repo,
+            pr_number=body.pr_number,
+            **provider_options(provider_binding),
+        )
     except PrIdentityError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     if (
@@ -699,7 +725,7 @@ async def recover_story_binding(
         or (body.head_sha is not None and body.head_sha.lower() != identity.head_sha.lower())
         or (dispatch.get("provider_repository_id") is not None and dispatch["provider_repository_id"] != identity.provider_repository_id)
     ):
-        raise HTTPException(status_code=409, detail="pull request identity does not match GitHub or the story dispatch")
+        raise HTTPException(status_code=409, detail="change identity does not match its provider or the story dispatch")
 
     if body.adopt_delivery:
         from .delivery_adoption import adopt_delivery
@@ -711,6 +737,7 @@ async def recover_story_binding(
                 installation_id=installation_id,
                 repo=body.repo,
                 pr_number=body.pr_number,
+                **provider_options(SimpleNamespace(**{**vars(provider_binding), "provider_pr_node_id": identity.provider_pr_node_id})),
             )
             binding = await adopt_delivery(
                 db,
@@ -1132,6 +1159,9 @@ class FlowSummaryResponse(BaseModel):
     intent_ref: str | None
     product_id: str | None = None
     project_id: str | None = None
+    # Current story execution bindings; the planning epic can live elsewhere.
+    source_control_providers: list[Literal["github", "gitlab"]] = Field(default_factory=list)
+    has_unassigned_repositories: bool = False
     # --- The design loop's story (#4885) -----------------------------------
     # Both ride the flow row already fetched by the page query: no new query, no
     # change to the join, no change to the statement-count bound #4869 pins.
@@ -1189,6 +1219,7 @@ class FlowListResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     product_id: str | None = None
+    project_id: str | None = None
     flows: list[FlowSummaryResponse]
     total: int
     limit: int
@@ -1247,6 +1278,7 @@ async def list_flows_route(
     needs_me: Annotated[bool, Query()] = False,
     sort: Annotated[Literal["created", "updated", "stalled"], Query()] = "created",
     product_id: Annotated[str | None, Query(min_length=1, max_length=36)] = None,
+    project_id: Annotated[str | None, Query(min_length=1, max_length=255)] = None,
 ) -> FlowListResponse:
     """The tenant's delivery flows, with derived status, wave rollups and cost.
 
@@ -1285,6 +1317,13 @@ async def list_flows_route(
     from .read_cache import cached_projection
 
     async with _flow_read_snapshot(db) as read_db:
+        if project_id is not None:
+            from src.products.budget_routes import accessible_project
+
+            product, _, _, _ = await accessible_project(read_db, current_user, project_id)
+            if product_id is not None and product.id != product_id:
+                raise HTTPException(404, "Project unavailable or you do not have access.")
+            product_id = product.id
         if product_id is not None:
             from src.products.models import Product
             from src.shared.identity.product_scope import product_member, product_visibility_scope
@@ -1319,13 +1358,18 @@ async def list_flows_route(
                 include_archived=include_archived,
                 sort=sort,
                 product_id=product_id,
+                project_id=project_id,
             )
             flows = await _flow_summaries(read_db, current_user.org_id, page, include_costs=False)
             status_counts = await repo.count_flows_by_status(
-                org_id=current_user.org_id, include_archived=include_archived or status is FlowStatus.ARCHIVED, product_id=product_id
+                org_id=current_user.org_id,
+                include_archived=include_archived or status is FlowStatus.ARCHIVED,
+                product_id=product_id,
+                project_id=project_id,
             )
             return FlowListResponse(
                 product_id=product_id,
+                project_id=project_id,
                 flows=flows,
                 total=page.total,
                 limit=limit,
@@ -1337,7 +1381,7 @@ async def list_flows_route(
             read_db,
             org_id=current_user.org_id,
             operation="list",
-            parameters=[limit, offset, q, status, needs_me, include_archived, sort, product_id],
+            parameters=[limit, offset, q, status, needs_me, include_archived, sort, product_id, project_id],
             load=load,
         )
         response = FlowListResponse.model_validate(projection)
@@ -1411,6 +1455,8 @@ async def _flow_summaries(db: AsyncSession, org_id: str, page, *, include_costs:
                 intent_ref=aggregate.flow.intent_ref,
                 product_id=aggregate.flow.product_id,
                 project_id=aggregate.flow.project_id,
+                source_control_providers=[provider for provider in ("github", "gitlab") if getattr(aggregate, f"{provider}_story_count") > 0],
+                has_unassigned_repositories=aggregate.unassigned_repository_story_count > 0,
                 description=aggregate.flow.description,
                 design_history=aggregate.flow.design_history,
                 status="archived" if aggregate.flow.archived_at else aggregate.status.value,
@@ -1523,6 +1569,8 @@ class GraphNodeResponse(BaseModel):
     result_summary: str | None = None
     delivery_progress: DeliveryProgress | None = None
     run_insight: StoryRunInsight | None = None
+    # #9694: what each review/repair attempt did, from the engine's own evidence rows.
+    review_history: ReviewHistory | None = None
     configuration_problem: str | None = None
     last_gate_decision: GateDecisionSummary | None = None
     # True when the most recent stall/halt decision for this node was a stall.
@@ -1546,6 +1594,13 @@ class GraphNodeResponse(BaseModel):
     # generic message — so this never claims a binding exists where one does not.
     bound_pull_request: dict | None = None
     binding_hold: str | None = None
+    # #9691: what a person can do about a node that stopped moving, computed from the
+    # fields above so the dashboard, the CLI and the engine never disagree. Empty when
+    # nothing needs attention.
+    unblock_options: list[UnblockOption] = Field(default_factory=list)
+    # #9691: the options this node carries under each live-worker budget wait the dashboard
+    # may overlay client-side (keyed by the wait's blocker code); empty when none can apply.
+    unblock_options_when_waiting: dict[str, list[UnblockOption]] = Field(default_factory=dict)
     evaluation_waiver: dict | None = None
     cost: NodeCostResponse
     created_at: str
@@ -1688,6 +1743,7 @@ class StoryActivityItem(BaseModel):
     availability: Literal["available", "unavailable", "not_started"]
     execution_history: StoryExecution | None
     run_insight: StoryRunInsight | None = None
+    review_history: ReviewHistory | None = None
 
 
 class FlowActivityResponse(BaseModel):
@@ -1715,6 +1771,9 @@ async def get_flow_activity(
             selected = [(node.id, node.attempts, bindings[node.id]) for node in nodes]
             run_insights = await current_story_run_insights(db, current_user=current_user, flow_id=flow_id, node_ids=[node.id for node in nodes])
             current = await current_continuations(db, org_id=current_user.org_id, flow_id=flow_id, node_ids=[node.id for node in nodes])
+            review_rows = await review_rows_by_node(
+                db, org_id=current_user.org_id, flow_id=flow_id, attempts={node.id: node.attempts for node in nodes}
+            )
             continuations = {
                 run_id: current[node_id]
                 for node_id, attempt, run_id in selected
@@ -1743,10 +1802,18 @@ async def get_flow_activity(
                 run_id=run_id,
                 availability="not_started" if run_id is None else "available" if execution is not None else "unavailable",
                 execution_history=execution,
-                run_insight=run_insights.get(node_id),
+                run_insight=run_insights.get(node_id) or budget_failure_insight(execution, run_id=run_id, attempt=attempt),
+                review_history=review_history(review_rows.get(node_id, ()), run_status=_run_statuses(execution)),
             )
         )
     return FlowActivityResponse(flow_id=flow_id, observed_at=observed_at, items=items)
+
+
+def _run_statuses(execution) -> dict[str, str]:
+    """invocation id → status from an already-loaded story execution; nothing is fetched."""
+    if execution is None or not getattr(execution, "runs", None):
+        return {}
+    return {run.invocation_id: run.status for run in execution.runs if getattr(run, "invocation_id", None)}
 
 
 @router.get("/flows/{flow_id}", response_model=FlowGraphResponse)
@@ -1792,6 +1859,16 @@ async def get_flow_graph(
             if include_activity
             else {}
         )
+        review_rows = (
+            await review_rows_by_node(
+                read_db,
+                org_id=current_user.org_id,
+                flow_id=flow_id,
+                attempts={node.id: node.attempts for node in response.nodes if node.kind == "story" and node.run_id},
+            )
+            if include_activity
+            else {}
+        )
 
     # Optional spend must not hide the authorized graph. Finish its structural
     # snapshot before a separate cost read, so a cancelled ledger query cannot
@@ -1827,10 +1904,32 @@ async def get_flow_graph(
         for node in history_nodes:
             execution = executions.get(node.run_id)
             node.execution_history = execution
+            node.run_insight = node.run_insight or budget_failure_insight(execution, run_id=node.run_id, attempt=node.attempts)
+            node.review_history = review_history(review_rows.get(node.id, ()), run_status=_run_statuses(execution))
             if node.state in ("running", "awaiting_merge"):
                 node.activity = execution.activity if execution else None
                 node.delivery_progress = with_runtime_budget_wait(node.delivery_progress, node.activity)
+                # #9691: the overlay can turn a healthy node into a blocked one; the options follow it.
+                _attach_unblock_options(node, flow_id=response.flow_id, execution_paused=bool(response.execution_paused))
     return response
+
+
+def _attach_unblock_options(node: "GraphNodeResponse", *, flow_id: str, execution_paused: bool) -> None:
+    """Compute a node's unblock options from the read model exactly as it will be shown."""
+    context = dict(
+        flow_id=flow_id,
+        node_id=node.id,
+        kind=node.kind,
+        state=node.state,
+        display_state=node.display_state,
+        stalled=node.stalled,
+        progress=node.delivery_progress,
+        bound_pull_request=node.bound_pull_request,
+        execution_paused=execution_paused,
+        issue_url=node.issue_url,
+    )
+    node.unblock_options = unblock_options(**context)
+    node.unblock_options_when_waiting = options_when_waiting(**context)
 
 
 async def _flow_graph_core(
@@ -1903,7 +2002,9 @@ async def _flow_graph_core(
                 ),
             )
         )
-        publications = {(row.provider_repository_id, row.proposal_identity): row for row in rows}
+        from .repository_connection import artifact_scope
+
+        publications = {(*artifact_scope(row), row.provider_repository_id, row.proposal_identity): row for row in rows}
     flow_hold = await product_binding_hold(db, org_id=current_user.org_id, flow_id=flow.id) if flow.product_id else None
 
     nodes = await repo.list_nodes(org_id=current_user.org_id, flow_id=flow.id)
@@ -2101,15 +2202,21 @@ async def _flow_graph_core(
         source_issue = dispatch.get("issue")
         accepted_repository = node.repository_identity
         accepted_issue = issue_number_for_dispatch(node.issue_ref)
+        from .repository_connection import artifact_scope, connection_for
+
+        try:
+            connection = connection_for(node.repository_connection) if node.repository_connection else None
+        except ValueError:
+            connection = None
+        provider_name, instance = (connection.provider, connection.provider_instance) if connection else ("github", "https://github.com")
+        pattern = r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+" if provider_name == "gitlab" else r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"
         repository_verified = (
             node.kind == "story"
-            and bool(accepted_repository and re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", accepted_repository))
+            and bool(accepted_repository and re.fullmatch(pattern, accepted_repository))
             and type(node.provider_repository_id) is int
             and node.provider_repository_id > 0
-            and isinstance(node.repository_connection, dict)
-            and node.repository_connection.get("provider") == "github"
-            and type(node.repository_connection.get("installation_id")) is int
-            and node.repository_connection["installation_id"] > 0
+            and connection is not None
+            and (provider_name == "github" or connection.project_id == node.provider_repository_id)
         )
         accepted_node = accepted_nodes.get(address)
         repository_status = None
@@ -2130,7 +2237,7 @@ async def _flow_graph_core(
 
         publication_status = None
         if node.kind == "story" and accepted_node and accepted_node.get("proposal_identity") and flow.product_id:
-            publication = publications.get((accepted_node.get("provider_repository_id"), accepted_node["proposal_identity"]))
+            publication = publications.get((provider_name, instance, accepted_node.get("provider_repository_id"), accepted_node["proposal_identity"]))
             if publication is None or publication.issue_number is None:
                 publication_status = "issue_pending"
             elif (
@@ -2150,10 +2257,16 @@ async def _flow_graph_core(
             else:
                 publication_status = "unconfirmed"
 
+        issue_segment = "/-/issues/" if provider_name == "gitlab" else "/issues/"
         issue_url = (
-            f"https://github.com/{source_repo}/issues/{source_issue}"
-            if re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", source_repo) and isinstance(source_issue, int) and source_issue > 0
-            else f"https://github.com/{accepted_repository}/issues/{accepted_issue}"
+            f"{instance}/{source_repo}{issue_segment}{source_issue}"
+            if (
+                artifact_scope(dispatch) == (provider_name, instance)
+                and re.fullmatch(pattern, source_repo)
+                and isinstance(source_issue, int)
+                and source_issue > 0
+            )
+            else f"{instance}/{accepted_repository}{issue_segment}{accepted_issue}"
             if repository_status == "verified" and publication_status not in {"issue_pending", "unconfirmed"} and accepted_issue
             else None
         )
@@ -2279,6 +2392,8 @@ async def _flow_graph_core(
                 graph_nodes[-1].display_state = "stalled"
             if graph_nodes[-1].delivery_progress.stage in {"awaiting_gate", "evidence_wait", "admission"}:
                 graph_nodes[-1].configuration_problem = None
+        # #9691: after every adjustment above, so the options match what the reader sees.
+        _attach_unblock_options(graph_nodes[-1], flow_id=flow.id, execution_paused=flow.execution_paused)
 
     response = FlowGraphResponse(
         flow_id=flow.id,
@@ -2363,6 +2478,7 @@ class ExecutionActionResponse(BaseModel):
     receipt_ref: str | None
     created_at: str | None
     observed_at: str | None
+    dispatch_correlation_sha256: str | None = None
 
 
 class ExecutionSummaryResponse(BaseModel):
@@ -2449,6 +2565,67 @@ class FlowExecutionResponse(BaseModel):
 def _iso(moment: datetime | None) -> str | None:
     """Serialize an instant, or None. Always with an offset — see `_as_aware`."""
     return moment.isoformat() if moment is not None else None
+
+
+@router.get("/flows/{flow_id}/human-decisions")
+async def get_human_decisions(
+    flow_id: Annotated[str, Path(min_length=1, max_length=36)],
+    started_at: Annotated[datetime, Query()],
+    ended_at: Annotated[datetime, Query()],
+    current_user: Annotated[TokenContext, Depends(get_current_user)],
+    access: Annotated[AccessControl, Depends(get_access_control)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> dict:
+    await access.check_permission(current_user, Permission.USAGE_READ, target_org_id=current_user.org_id)
+    flow = await OrchestrationRepository(db).get_flow(org_id=current_user.org_id, flow_id=flow_id)
+    if flow is None:
+        raise HTTPException(status_code=404, detail="orchestration flow not found")
+    try:
+        return await human_decision_inventory(
+            db,
+            org_id=current_user.org_id,
+            flow_id=flow.id,
+            started_at=started_at,
+            ended_at=ended_at,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+@router.get("/flows/{flow_id}/nodes/{node_id}/operations-fixture-evidence")
+async def get_operations_fixture_evidence(
+    flow_id: Annotated[str, Path(min_length=1, max_length=36)],
+    node_id: Annotated[str, Path(min_length=1, max_length=36)],
+    cycle: Annotated[int, Query(ge=1, le=1000)],
+    current_user: Annotated[TokenContext, Depends(get_current_user)],
+    access: Annotated[AccessControl, Depends(get_access_control)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    successor_node_id: Annotated[str | None, Query(min_length=1, max_length=36)] = None,
+    control_renewal: bool = False,
+    worker_operation_id: Annotated[str | None, Query(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")] = None,
+) -> dict:
+    from .operations_fixture_evidence import read_fixture_evidence
+
+    await access.check_permission(current_user, Permission.USAGE_READ, target_org_id=current_user.org_id)
+    flow = await OrchestrationRepository(db).get_flow(org_id=current_user.org_id, flow_id=flow_id)
+    if flow is None:
+        raise HTTPException(404, detail=f"no orchestration flow {flow_id!r} in this tenant")
+    read_authority = None
+    if control_renewal or worker_operation_id is not None:
+        from src.agentauth.routes import get_agent_runtime
+
+        read_authority = get_agent_runtime().store._read
+    return await read_fixture_evidence(
+        db,
+        org_id=current_user.org_id,
+        flow_id=flow.id,
+        node_id=node_id,
+        cycle=cycle,
+        successor_node_id=successor_node_id,
+        control_renewal=control_renewal,
+        worker_operation_id=worker_operation_id,
+        read_authority=read_authority,
+    )
 
 
 @router.get("/flows/{flow_id}/execution", response_model=FlowExecutionResponse)
@@ -2566,6 +2743,7 @@ async def get_flow_execution(
                         receipt_ref=action.receipt_ref,
                         created_at=_iso(action.created_at),
                         observed_at=_iso(action.observed_at),
+                        dispatch_correlation_sha256=action.dispatch_correlation_sha256,
                     )
                     for action in execution.actions
                 ],
@@ -2585,7 +2763,9 @@ router.include_router(shared_concurrency_router)
 router.include_router(shared_retry_router)
 router.include_router(shared_window_router)
 router.include_router(evaluation_acceptance_router)
+router.include_router(evidence_review_router)
 router.include_router(build_completion_router)
+router.include_router(devlake_completion_router)
 router.include_router(external_completion_router)
 router.include_router(maintenance_adoption_router)
 router.include_router(l5_observation_router)

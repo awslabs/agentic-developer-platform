@@ -26,7 +26,7 @@ def test_old_rates_and_decisions_stay_replayable():
     old, new = load_snapshot("2026-09-24.2"), load_snapshot()
     assert set(old.rates) <= set(new.rates)
     assert old.snapshot_version in new.supported_predecessor_versions
-    assert len(new.required_variants - old.required_variants) == 152
+    assert len(new.required_variants - old.required_variants) == 406
 
 
 @pytest.mark.parametrize("family,expected", [("sol", "0.058437"), ("luna", "0.002922")])

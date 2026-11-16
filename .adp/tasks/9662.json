@@ -1,0 +1,383 @@
+{
+  "version": 2,
+  "issue": 9662,
+  "updated_at": "2026-11-06T12:08:45.266Z",
+  "node_address": "adp-9658/epic-9658/w1/story-reconciler-worker",
+  "flow_id": "276a50d5-2baa-4a9d-b9b9-2bb4cccbe287",
+  "scope_hash": "542f91be98b01922e5b2474e137040adc5be0ed953d24ebbb03ca3acc3ba4f67",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Turn admitted operations into confirmed capacity changes",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "P2",
+      "title": "Recover safely when scaling fails or a worker stops",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "P3",
+      "title": "Prevent competing workers from acting on one operation",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "P4",
+      "title": "Deliver the reconciler automatically and with limited permissions",
+      "status": "done",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-c2",
+        "AC-04-c-wire",
+        "AC-04-t1"
+      ],
+      "completed": 4,
+      "total": 4
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Scale von for enable and disable and wait for readiness",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/smart-gateway/endpoint/reconciler/worker.py"
+      ],
+      "note": "Existing implementation retained; enable/disable tests passed in the current 292-test run.",
+      "planStep": {
+        "id": "P1",
+        "title": "Turn admitted operations into confirmed capacity changes"
+      },
+      "commits": [
+        "b8d6f89"
+      ],
+      "started_at": "2026-11-06T11:02:26.800Z",
+      "finished_at": "2026-11-06T11:04:30.613Z",
+      "run_id": "orch:753b1f5a-e96b-5fc1-a23c-fbfdae76e0f4",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation retained; enable/disable tests passed in the current 292-test run."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect gateway operations and events to the worker",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/smart-gateway/endpoint/reconciler/worker.py"
+      ],
+      "note": "Operation status and event integration remain covered by passing worker tests.",
+      "planStep": {
+        "id": "P1",
+        "title": "Turn admitted operations into confirmed capacity changes"
+      },
+      "started_at": "2026-11-06T11:04:30.613Z",
+      "finished_at": "2026-11-06T11:04:30.613Z",
+      "run_id": "orch:753b1f5a-e96b-5fc1-a23c-fbfdae76e0f4",
+      "attempt": 1,
+      "checkpoint_note": "Operation status and event integration remain covered by passing worker tests."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run mocked database and Kubernetes unit tests for enable and disable",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/smart-gateway/endpoint/tests/test_reconciler_worker.py"
+      ],
+      "note": "Revalidated in the current 292-test run.",
+      "planStep": {
+        "id": "P1",
+        "title": "Turn admitted operations into confirmed capacity changes"
+      },
+      "started_at": "2026-11-06T11:04:30.613Z",
+      "finished_at": "2026-11-06T11:04:30.613Z",
+      "run_id": "orch:753b1f5a-e96b-5fc1-a23c-fbfdae76e0f4",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the current 292-test run."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Retry uncertain operations and exhaust recovery after three claims",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/smart-gateway/endpoint/reconciler/worker.py",
+        "modules/smart-gateway/endpoint/reconciler/fencing.py"
+      ],
+      "note": "Existing implementation retained; deadline, retry and exhaustion tests passed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Recover safely when scaling fails or a worker stops"
+      },
+      "commits": [
+        "2d2c6e9",
+        "d0b41c6"
+      ],
+      "started_at": "2026-11-06T11:04:30.613Z",
+      "finished_at": "2026-11-06T11:05:17.452Z",
+      "run_id": "orch:753b1f5a-e96b-5fc1-a23c-fbfdae76e0f4",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation retained; deadline, retry and exhaustion tests passed."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run mocked scale-error and retry unit tests",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/smart-gateway/endpoint/tests/test_reconciler_worker.py"
+      ],
+      "note": "Scale failure, readiness timeout, blocked PATCH/GET, successful retry and exhaustion tests passed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Recover safely when scaling fails or a worker stops"
+      },
+      "started_at": "2026-11-06T11:05:17.452Z",
+      "finished_at": "2026-11-06T11:05:17.452Z",
+      "run_id": "orch:753b1f5a-e96b-5fc1-a23c-fbfdae76e0f4",
+      "attempt": 1,
+      "checkpoint_note": "Scale failure, readiness timeout, blocked PATCH/GET, successful retry and exhaustion tests passed."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run interrupted-worker and expired-lease unit test",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/smart-gateway/endpoint/tests/test_reconciler_worker.py"
+      ],
+      "note": "Interrupted-worker, expired third claim and delayed-request regressions passed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Recover safely when scaling fails or a worker stops"
+      },
+      "started_at": "2026-11-06T11:05:17.452Z",
+      "finished_at": "2026-11-06T11:05:17.452Z",
+      "run_id": "orch:753b1f5a-e96b-5fc1-a23c-fbfdae76e0f4",
+      "attempt": 1,
+      "checkpoint_note": "Interrupted-worker, expired third claim and delayed-request regressions passed."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Claim and renew operations under a single-owner lease",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/smart-gateway/endpoint/reconciler/fencing.py",
+        "modules/smart-gateway/endpoint/reconciler/worker.py"
+      ],
+      "note": "Existing fencing retained; new admission tests permit its claim annotation update.",
+      "planStep": {
+        "id": "P3",
+        "title": "Prevent competing workers from acting on one operation"
+      },
+      "started_at": "2026-11-06T11:05:17.452Z",
+      "finished_at": "2026-11-06T11:06:02.240Z",
+      "run_id": "orch:753b1f5a-e96b-5fc1-a23c-fbfdae76e0f4",
+      "attempt": 1,
+      "checkpoint_note": "Existing fencing retained; new admission tests permit its claim annotation update."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run lease claim and renewal unit tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/smart-gateway/endpoint/tests/test_reconciler_worker.py"
+      ],
+      "note": "Claim, stale-generation renewal and cancellation-on-lease-loss tests passed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Prevent competing workers from acting on one operation"
+      },
+      "started_at": "2026-11-06T11:06:02.240Z",
+      "finished_at": "2026-11-06T11:06:02.240Z",
+      "run_id": "orch:753b1f5a-e96b-5fc1-a23c-fbfdae76e0f4",
+      "attempt": 1,
+      "checkpoint_note": "Claim, stale-generation renewal and cancellation-on-lease-loss tests passed."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run two-worker contention unit test",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/smart-gateway/endpoint/tests/test_reconciler_worker.py"
+      ],
+      "note": "Contention and delayed stale-write regressions passed unchanged.",
+      "planStep": {
+        "id": "P3",
+        "title": "Prevent competing workers from acting on one operation"
+      },
+      "commits": [
+        "eaafd79"
+      ],
+      "started_at": "2026-11-06T11:06:02.240Z",
+      "finished_at": "2026-11-06T11:06:02.240Z",
+      "run_id": "orch:753b1f5a-e96b-5fc1-a23c-fbfdae76e0f4",
+      "attempt": 1,
+      "checkpoint_note": "Contention and delayed stale-write regressions passed unchanged."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Package the worker with a hardened, narrowly authorized workload",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/smart-gateway/endpoint/reconciler/Dockerfile",
+        "modules/smart-gateway/endpoint/k8s/reconciler.yaml",
+        "modules/smart-gateway/endpoint/infra/build.tf",
+        "platform/automation-infra/smart-endpoint-deployment.tf",
+        "platform/automation-infra/smart-endpoint-release-rbac.yaml"
+      ],
+      "note": "R5 repaired with a worker-specific fail-closed admission guard restricting Deployment updates to fencing, while preserving Scale access.",
+      "planStep": {
+        "id": "P4",
+        "title": "Deliver the reconciler automatically and with limited permissions"
+      },
+      "commits": [
+        "898a606",
+        "cbde356"
+      ],
+      "started_at": "2026-11-06T11:06:02.240Z",
+      "finished_at": "2026-11-06T11:27:48.019Z",
+      "run_id": "orch:753b1f5a-e96b-5fc1-a23c-fbfdae76e0f4",
+      "attempt": 1,
+      "checkpoint_note": "R5 repaired with a worker-specific fail-closed admission guard restricting Deployment updates to fencing, while preserving Scale access."
+    },
+    {
+      "id": "AC-04-c2",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Deploy infrastructure, images, and manifests on pushes to main",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/smart-endpoint.yml",
+        "platform/automation-infra/smart-endpoint-deployment.tf",
+        "platform/automation-infra/smart-endpoint-release-rbac.yaml",
+        "platform/automation-infra/README.md"
+      ],
+      "note": "Existing deployment profile retained. Bootstrap documentation requires installing the worker guard before Deployment patch access is used; live bootstrap remains unperformed.",
+      "planStep": {
+        "id": "P4",
+        "title": "Deliver the reconciler automatically and with limited permissions"
+      },
+      "commits": [
+        "9548f7a"
+      ],
+      "started_at": "2026-11-06T11:27:48.019Z",
+      "finished_at": "2026-11-06T11:27:48.019Z",
+      "run_id": "orch:753b1f5a-e96b-5fc1-a23c-fbfdae76e0f4",
+      "attempt": 1,
+      "checkpoint_note": "Existing deployment profile retained. Bootstrap documentation requires installing the worker guard before Deployment patch access is used; live bootstrap remains unperformed."
+    },
+    {
+      "id": "AC-04-c-wire",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Wire the built images into the applied Kubernetes manifests",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/smart-endpoint.yml",
+        "modules/smart-gateway/endpoint/deploy_von.py",
+        "modules/smart-gateway/endpoint/k8s/von-deployment.yaml"
+      ],
+      "note": "Replica-preserving publication and bounded-rollout tests passed unchanged.",
+      "planStep": {
+        "id": "P4",
+        "title": "Deliver the reconciler automatically and with limited permissions"
+      },
+      "started_at": "2026-11-06T11:27:48.019Z",
+      "finished_at": "2026-11-06T11:27:48.019Z",
+      "run_id": "orch:753b1f5a-e96b-5fc1-a23c-fbfdae76e0f4",
+      "attempt": 1,
+      "checkpoint_note": "Replica-preserving publication and bounded-rollout tests passed unchanged."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run Smart Endpoint Static-style manifest and workflow tests",
+      "status": "done",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-c2",
+        "AC-04-c-wire"
+      ],
+      "files": [
+        "modules/smart-gateway/endpoint/tests/test_manifests.py",
+        "modules/smart-gateway/endpoint/tests/test_deploy_von.py",
+        "platform/automation-infra/tests/test_trust_contract.py",
+        "platform/automation-infra/tests/test_smart_endpoint_release.py",
+        "platform/automation-infra/tests/test_smart_endpoint_worker_admission.py",
+        "platform/automation-infra/tests/smart_endpoint_deployment.tftest.hcl",
+        ".github/workflows/automation-trust-ci.yml"
+      ],
+      "note": "Current Python suites: 292 passed, including executable worker-identity CEL regressions. CI installs cel-python==0.5.0. Shell syntax, diff and public-documentation checks passed; unchanged Terraform evidence is retained from the prior batch. Remote CI remains controller-owned.",
+      "planStep": {
+        "id": "P4",
+        "title": "Deliver the reconciler automatically and with limited permissions"
+      },
+      "started_at": "2026-11-06T11:27:48.019Z",
+      "finished_at": "2026-11-06T11:27:48.019Z",
+      "run_id": "orch:753b1f5a-e96b-5fc1-a23c-fbfdae76e0f4",
+      "attempt": 1,
+      "checkpoint_note": "Current Python suites: 292 passed, including executable worker-identity CEL regressions. CI installs cel-python==0.5.0. Shell syntax, diff and public-documentation checks passed; unchanged Terraform evidence is retained from the prior batch. Remote CI remains controller-owned."
+    }
+  ]
+}

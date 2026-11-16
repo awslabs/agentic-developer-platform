@@ -9,6 +9,9 @@ import (
 	"fmt"
 	"regexp"
 	"sort"
+	"strings"
+
+	"github.com/apache/devlake/core/models/common"
 )
 
 var ErrBatch = errors.New("collection_batch_invalid")
@@ -22,15 +25,17 @@ type EvidenceLink struct {
 }
 
 type BatchItem struct {
-	Key             NativeKey
-	Revision        string
-	NativeBytes     []byte
-	NormalizedBytes []byte
-	Links           []EvidenceLink
-	PolicyVersion   string
-	FieldMapVersion string
-	SchemaVersion   string
-	RemovalReason   string `json:",omitempty"`
+	Key                NativeKey
+	Revision           string
+	NativeConnectionID uint64                `json:",omitempty"`
+	RawDataOrigin      *common.RawDataOrigin `json:",omitempty"`
+	NativeBytes        []byte
+	NormalizedBytes    []byte
+	Links              []EvidenceLink
+	PolicyVersion      string
+	FieldMapVersion    string
+	SchemaVersion      string
+	RemovalReason      string `json:",omitempty"`
 }
 
 type BatchDigest struct {
@@ -56,15 +61,18 @@ func PrepareBatch(batchID, cellID string, generation int64, items []BatchItem) (
 }
 
 func PrepareSourceBatch(batchID, cellID string, generation int64, items []BatchItem, sources []Source) (PreparedBatch, error) {
-	if len(sources) != 2 || sources[0].Tool == sources[1].Tool {
+	if !validEvidenceSources(sources) {
 		return PreparedBatch{}, ErrBatch
 	}
+	tools := make(map[string]bool, len(sources))
 	keys := make([]string, 0, len(sources))
 	bindings := make(map[string]ObservationBinding, len(sources))
 	for _, source := range sources {
-		if source.CellID != cellID || source.TenantID != sources[0].TenantID || source.ProjectID != sources[0].ProjectID {
+		if source.CellID != cellID || source.TenantID != sources[0].TenantID || source.ProjectID != sources[0].ProjectID ||
+			tools[source.Tool] || !supportedEvidenceTool(source.Tool) {
 			return PreparedBatch{}, ErrBatch
 		}
+		tools[source.Tool] = true
 		keys = append(keys, SourceCheckpointKey(source))
 		bindings[SourceCheckpointKey(source)] = ObservationBinding{source.BindingID, source.BindingGeneration, source.BindingRevision}
 	}
@@ -114,6 +122,9 @@ func prepareSourceBatch(batchID, cellID string, generation int64, items []BatchI
 			}
 		}
 		seen[item.Key] = true
+		if expandedEvidenceTool(item.Key.Tool) && len(item.Links) != 0 {
+			return PreparedBatch{}, ErrBatch
+		}
 		links := make(map[EvidenceLink]bool, len(item.Links))
 		for _, link := range item.Links {
 			if !validBatchKey(link.From) || !validBatchKey(link.To) ||
@@ -125,6 +136,10 @@ func prepareSourceBatch(batchID, cellID string, generation int64, items []BatchI
 			links[link] = true
 		}
 		copyItem := item
+		if item.RawDataOrigin != nil {
+			origin := *item.RawDataOrigin
+			copyItem.RawDataOrigin = &origin
+		}
 		copyItem.NativeBytes = bytes.Clone(item.NativeBytes)
 		copyItem.NormalizedBytes = bytes.Clone(item.NormalizedBytes)
 		copyItem.Links = append([]EvidenceLink(nil), item.Links...)
@@ -177,8 +192,22 @@ func VerifyPreparedBatch(batch PreparedBatch) error {
 
 func validItemPayload(item BatchItem) bool {
 	if item.RemovalReason != "" {
-		return (item.RemovalReason == "policy_excluded" || item.RemovalReason == "absent_in_complete_source") &&
-			item.Revision == "" && len(item.NativeBytes) == 0 && len(item.NormalizedBytes) == 0 && len(item.Links) == 0
+		return item.NativeConnectionID == 0 && (item.RemovalReason == "policy_excluded" || item.RemovalReason == "absent_in_complete_source") &&
+			item.Revision == "" && len(item.NativeBytes) == 0 && len(item.NormalizedBytes) == 0 && len(item.Links) == 0 && item.RawDataOrigin == nil
+	}
+	if expandedEvidenceTool(item.Key.Tool) {
+		origin := item.RawDataOrigin
+		if origin == nil || origin.RawDataId == 0 || origin.RawDataParams == "" ||
+			!strings.HasPrefix(origin.RawDataTable, "_raw_"+item.Key.Tool+"_") {
+			return false
+		}
+		var params struct {
+			ConnectionID uint64 `json:"connectionId"`
+		}
+		if json.Unmarshal([]byte(origin.RawDataParams), &params) != nil || params.ConnectionID == 0 ||
+			params.ConnectionID != item.NativeConnectionID {
+			return false
+		}
 	}
 	return item.Revision != "" && len(item.NativeBytes) > 0 && len(item.NormalizedBytes) > 0
 }
@@ -188,7 +217,7 @@ func validSourceKey(encoded, cellID string) bool {
 	if json.Unmarshal([]byte(encoded), &source) != nil || SourceCheckpointKey(source) != encoded || source.CellID != cellID {
 		return false
 	}
-	return source.TenantID != "" && source.ProjectID != "" && (source.Tool == "github" || source.Tool == "jira") &&
+	return source.TenantID != "" && source.ProjectID != "" && supportedEvidenceTool(source.Tool) &&
 		source.ConnectionID != "" && source.Scope != ""
 }
 
@@ -197,8 +226,31 @@ func containsSourceKey(keys []string, key string) bool {
 	return index < len(keys) && keys[index] == key
 }
 
-func validBatchKey(key NativeKey) bool {
-	return key.CellID != "" && key.TenantID != "" && key.ProjectID != "" && (key.Tool == "github" || key.Tool == "jira") &&
+func expandedEvidenceTool(tool string) bool {
+	switch tool {
+	case "sonarqube", "jenkins", "argocd", "gitlab", "pagerduty", "linear", "slack":
+		return true
+	}
+	return false
+}
 
+func validEvidenceSources(sources []Source) bool {
+	if len(sources) == 0 || len(sources) > 9 {
+		return false
+	}
+	for _, source := range sources {
+		if expandedEvidenceTool(source.Tool) {
+			return true
+		}
+	}
+	return len(sources) == 2
+}
+
+func supportedEvidenceTool(tool string) bool {
+	return tool == "github" || tool == "jira" || expandedEvidenceTool(tool)
+}
+
+func validBatchKey(key NativeKey) bool {
+	return key.CellID != "" && key.TenantID != "" && key.ProjectID != "" && supportedEvidenceTool(key.Tool) &&
 		key.ConnectionID != "" && key.Scope != "" && key.Kind != "" && key.NativeID != ""
 }

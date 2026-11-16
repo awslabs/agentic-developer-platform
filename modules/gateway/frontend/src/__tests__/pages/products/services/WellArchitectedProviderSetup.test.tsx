@@ -20,7 +20,7 @@ const selection: WellArchitectedProviderSelection = { provider_contacted: true, 
   execution_role_ref: { ...connection, record_type: 'role', record_id: roleArn, record_revision: 'a'.repeat(64) },
   source_store_ref: { ...connection, record_type: 'artifact_store', record_id: bucket, record_revision: 'b'.repeat(64) } };
 const config: Versioned<WellArchitectedConfiguration> = { etag: '"hash-one"', value: {
-  scope: { tenant_id: props.tenantId, product_id: props.productId, project_id: props.projectId, relationship_revision: '5' },
+  scope: { tenant_id: props.tenantId, product_id: props.productId, project_id: props.projectId, relationship_revision: '5', owner_id: 'owner-one' },
   configuration_id: 'config-one', revision: 1, state: 'needs_input', gaps: ['binding_not_ready'], inherited_fields: ['purpose'], handoff_state: 'linked', hash: 'hash-one',
   settings: { service_id: 'well_architected', capabilities: ['architecture_review'], profile_ref: { ...connection, record_type: 'product', record_id: props.productId },
     connection_ref: connection, region: 'eu-west-1', source_refs: [source], purpose: 'Documented decisions', enabled: false, visibility: 'product_team', exclusions: ['private/**'],
@@ -45,9 +45,16 @@ async function openSetup() {
 }
 async function enterResources() {
   await openSetup();
-  await userEvent.type(screen.getByLabelText('Execution role ARN'), roleArn);
-  await userEvent.type(screen.getByLabelText('Source bucket name'), bucket);
-  await userEvent.type(screen.getByLabelText('Reason for explicit choices'), 'Review exact source-only resources');
+  const user = userEvent.setup();
+  // Exercise real input events without replaying every character of fixture IDs.
+  for (const [label, value] of [
+    ['Execution role ARN', roleArn],
+    ['Source bucket name', bucket],
+    ['Reason for explicit choices', 'Review exact source-only resources'],
+  ]) {
+    await user.click(screen.getByLabelText(label));
+    await user.paste(value);
+  }
 }
 async function validateAndReview() {
   await userEvent.click(validateButton());
@@ -56,7 +63,7 @@ async function validateAndReview() {
 
 describe('Well-Architected explicit provider setup', () => {
   beforeEach(() => {
-    vi.resetAllMocks();
+    vi.resetAllMocks(); sessionStorage.clear();
     vi.mocked(listWellArchitectedBindings).mockResolvedValue({ items: [] });
     vi.mocked(listWellArchitectedRuns).mockResolvedValue({ items: [] });
     vi.mocked(listWellArchitectedResults).mockResolvedValue({ items: [] });

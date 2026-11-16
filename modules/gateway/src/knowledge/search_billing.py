@@ -167,7 +167,7 @@ class SearchAdmission:
 async def admit_search(request, context, *, human_id, subject, aliases=()):
     """The context is resolved from live membership, never a search-body field."""
     aliases = tuple(value for value in {context.user_id, human_id, *aliases} if value)
-    await require_ordinary_tool_identity(request, human_id=human_id, subject_id=subject, aliases=aliases)
+    await require_search_identity(request, context, human_id, subject, aliases)
     price = SearchPrice.load()
     # Refuse active/unknown metering modes before spending. The normal usage
     # writer performs this check again in its settlement transaction.
@@ -175,7 +175,7 @@ async def admit_search(request, context, *, human_id, subject, aliases=()):
         await lock_legacy_metering_gates(db, org_id=context.org_id, root_user_id=context.user_id, human_root=True)
     rate = await get_rate_limit_service(request).consume_tool_rate_limit(context, TOOL)
     if not rate.allowed:
-        raise HTTPException(429, "Knowledge search rate limit reached", headers={"Retry-After": str(max(1, rate.retry_after_seconds or 1))})
+        raise HTTPException(429, "Context search rate limit reached", headers={"Retry-After": str(max(1, rate.retry_after_seconds or 1))})
     table = os.environ.get("WEBHOOK_EVENTS_TABLE")
     if not table:
         raise ValueError("Knowledge activity is unavailable")
@@ -183,8 +183,8 @@ async def admit_search(request, context, *, human_id, subject, aliases=()):
     result = await admission.budget.check_budget_hierarchy(context, price.ceiling, request_id=admission.request_id, tool_estimate=True)
     if not result.allowed:
         if result.deny_reason == DenyReason.BUDGET_EXCEEDED:
-            raise HTTPException(429, "Knowledge search budget is exhausted", headers={"Retry-After": "60"})
-        raise HTTPException(503, "Knowledge search budget is unavailable")
+            raise HTTPException(429, "Context search budget is exhausted", headers={"Retry-After": "60"})
+        raise HTTPException(503, "Context search budget is unavailable")
     try:
         await run_in_threadpool(
             admission.activity.record_tool_call,
@@ -195,11 +195,22 @@ async def admit_search(request, context, *, human_id, subject, aliases=()):
             request_id=admission.request_id,
         )
         admission.recorded = True
-        await require_ordinary_tool_identity(request, human_id=human_id, subject_id=subject, aliases=aliases)
+        await require_search_identity(request, context, human_id, subject, aliases)
     except BaseException:
         await finalize_search(admission)
         raise
     return admission
+
+
+async def require_search_identity(request, context, human_id, subject, aliases):
+    from src.agentauth.chat_capability import ChatLaunch
+
+    launch = getattr(request.state, "chat_launch", None)
+    if isinstance(launch, ChatLaunch):
+        if launch.user_id != human_id or launch.tenant_id != context.org_id:
+            raise HTTPException(403, "Context search identity changed")
+        return
+    await require_ordinary_tool_identity(request, human_id=human_id, subject_id=subject, aliases=aliases)
 
 
 async def finalize_search(admission):

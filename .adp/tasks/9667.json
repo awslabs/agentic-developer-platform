@@ -1,0 +1,298 @@
+{
+  "version": 2,
+  "issue": 9667,
+  "updated_at": "2026-11-07T13:27:23.138Z",
+  "node_address": "adp-9658/epic-9658/w4/story-e2e-eval",
+  "flow_id": "276a50d5-2baa-4a9d-b9b9-2bb4cccbe287",
+  "scope_hash": "b6be9407274ed9b725192c0b594e14e2293eae931958e6f11db2118ed3584896",
+  "plan": [
+    {
+      "id": "verify-cycle",
+      "title": "Record the complete Smart Endpoint verification cycle",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "safe-cleanup",
+      "title": "Remove the GPU node after success or failure",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "dispatch-job",
+      "title": "Run verification only when explicitly requested and retain its evidence",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c-wire",
+        "AC-03-t1"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "measure-latency",
+      "title": "Expose Smart Endpoint latency and its target under load",
+      "status": "done",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Record the five live-verification stages and JSON result",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/smart-gateway/endpoint/scripts/live_verify.py"
+      ],
+      "note": "Five-stage reporting remains intact; successful and failed-cycle tests passed.",
+      "planStep": {
+        "id": "verify-cycle",
+        "title": "Record the complete Smart Endpoint verification cycle"
+      },
+      "commits": [
+        "d955a79"
+      ],
+      "started_at": "2026-11-07T12:44:10.649Z",
+      "finished_at": "2026-11-07T12:47:38.617Z",
+      "run_id": "orch:7a170053-f635-562e-a6e0-9a466e105114",
+      "attempt": 1,
+      "checkpoint_note": "Five-stage reporting remains intact; successful and failed-cycle tests passed."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run mocked unit tests for a successful cycle and failed stage",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/smart-gateway/endpoint/tests/test_live_verify.py"
+      ],
+      "note": "Revalidated in the 19-test verifier suite.",
+      "planStep": {
+        "id": "verify-cycle",
+        "title": "Record the complete Smart Endpoint verification cycle"
+      },
+      "started_at": "2026-11-07T12:47:38.617Z",
+      "finished_at": "2026-11-07T12:47:38.617Z",
+      "run_id": "orch:7a170053-f635-562e-a6e0-9a466e105114",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the 19-test verifier suite."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Always disable the endpoint and record cleanup confirmation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/smart-gateway/endpoint/scripts/live_verify.py"
+      ],
+      "note": "R1 repaired with bounded active-operation reconciliation, disable retries, and deadline-aware replica confirmation.",
+      "planStep": {
+        "id": "safe-cleanup",
+        "title": "Remove the GPU node after success or failure"
+      },
+      "commits": [
+        "7bf0d3f",
+        "7da947d"
+      ],
+      "started_at": "2026-11-07T12:47:38.617Z",
+      "finished_at": "2026-11-07T12:48:32.956Z",
+      "run_id": "orch:7a170053-f635-562e-a6e0-9a466e105114",
+      "attempt": 1,
+      "checkpoint_note": "R1 repaired with bounded active-operation reconciliation, disable retries, and deadline-aware replica confirmation."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run mocked unit test for confirmed disable after a successful cycle",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/smart-gateway/endpoint/tests/test_live_verify.py"
+      ],
+      "note": "Successful cleanup, zero-ready-replica confirmation, and remaining-deadline tests passed.",
+      "planStep": {
+        "id": "safe-cleanup",
+        "title": "Remove the GPU node after success or failure"
+      },
+      "started_at": "2026-11-07T12:48:32.956Z",
+      "finished_at": "2026-11-07T12:48:32.956Z",
+      "run_id": "orch:7a170053-f635-562e-a6e0-9a466e105114",
+      "attempt": 1,
+      "checkpoint_note": "Successful cleanup, zero-ready-replica confirmation, and remaining-deadline tests passed."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run mocked abort-after-enable test for disable and cleanup status",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/smart-gateway/endpoint/tests/test_live_verify.py"
+      ],
+      "note": "Reproduced R1 before repair. Regressions now pass for eventual enable completion, completion before status lookup, stuck operations, and repeated rejection.",
+      "planStep": {
+        "id": "safe-cleanup",
+        "title": "Remove the GPU node after success or failure"
+      },
+      "started_at": "2026-11-07T12:48:32.956Z",
+      "finished_at": "2026-11-07T12:48:32.956Z",
+      "run_id": "orch:7a170053-f635-562e-a6e0-9a466e105114",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced R1 before repair. Regressions now pass for eventual enable completion, completion before status lookup, stuck operations, and repeated rejection."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Enable dispatch-only workflow execution and performance-file change detection",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/smart-endpoint.yml"
+      ],
+      "note": "Existing completion retained; workflow unchanged and local assertions passed.",
+      "planStep": {
+        "id": "dispatch-job",
+        "title": "Run verification only when explicitly requested and retain its evidence"
+      },
+      "commits": [
+        "211b121"
+      ],
+      "started_at": "2026-11-07T12:48:32.956Z",
+      "finished_at": "2026-11-07T12:50:13.846Z",
+      "run_id": "orch:7a170053-f635-562e-a6e0-9a466e105114",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion retained; workflow unchanged and local assertions passed."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Wire the live-verification script to the deploy-role job and artifact upload",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/smart-endpoint.yml",
+        ".github/runner-pools.json",
+        ".github/scripts/tests/test_ci_evidence_s3.py"
+      ],
+      "note": "Existing completion retained; local verifier workflow assertions passed. Remote CI remains controller-owned.",
+      "planStep": {
+        "id": "dispatch-job",
+        "title": "Run verification only when explicitly requested and retain its evidence"
+      },
+      "commits": [
+        "25e594e"
+      ],
+      "started_at": "2026-11-07T12:50:13.846Z",
+      "finished_at": "2026-11-07T12:50:13.846Z",
+      "run_id": "orch:7a170053-f635-562e-a6e0-9a466e105114",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion retained; local verifier workflow assertions passed. Remote CI remains controller-owned."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run static workflow assertions for dispatch condition and artifact upload",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/smart-gateway/endpoint/tests/test_live_verify.py"
+      ],
+      "note": "Static workflow assertions passed locally; no claim of fresh remote CI.",
+      "planStep": {
+        "id": "dispatch-job",
+        "title": "Run verification only when explicitly requested and retain its evidence"
+      },
+      "started_at": "2026-11-07T12:50:13.846Z",
+      "finished_at": "2026-11-07T12:50:13.846Z",
+      "run_id": "orch:7a170053-f635-562e-a6e0-9a466e105114",
+      "attempt": 1,
+      "checkpoint_note": "Static workflow assertions passed locally; no claim of fresh remote CI."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Add and document Smart Endpoint Locust latency reporting",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/performance/gateway/locustfile.py",
+        "tests/performance/gateway/README.md"
+      ],
+      "note": "Existing completion retained; Locust tests passed and documentation is unchanged.",
+      "planStep": {
+        "id": "measure-latency",
+        "title": "Expose Smart Endpoint latency and its target under load"
+      },
+      "commits": [
+        "2073b76"
+      ],
+      "started_at": "2026-11-07T12:50:13.846Z",
+      "finished_at": "2026-11-07T12:52:00.214Z",
+      "run_id": "orch:7a170053-f635-562e-a6e0-9a466e105114",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion retained; Locust tests passed and documentation is unchanged."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run mocked Locust-mode test for P50/P95/P99 and failing P99 threshold",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/smart-gateway/endpoint/tests/test_live_verify.py"
+      ],
+      "note": "Mocked request, percentile reporting, and 200 ms boundary tests passed.",
+      "planStep": {
+        "id": "measure-latency",
+        "title": "Expose Smart Endpoint latency and its target under load"
+      },
+      "started_at": "2026-11-07T12:52:00.214Z",
+      "finished_at": "2026-11-07T12:52:00.214Z",
+      "run_id": "orch:7a170053-f635-562e-a6e0-9a466e105114",
+      "attempt": 1,
+      "checkpoint_note": "Mocked request, percentile reporting, and 200 ms boundary tests passed."
+    }
+  ]
+}

@@ -33,7 +33,10 @@ def bootstrap_runtime_review(operation, original, renewal, *, pending_recovery):
         if terms is not None:
             if original["max_runtime_seconds"] != operation["max_runtime_seconds"]:
                 raise ValueError("original runtime changed")
-            contract.runtime_amendment(terms, operation["max_runtime_seconds"])
+            if settled_review is not None:
+                contract.settled_runtime_amendment(terms, operation["max_runtime_seconds"])
+            else:
+                contract.runtime_amendment(terms, operation["max_runtime_seconds"])
         if not pending_recovery:
             proof = json.loads(operation.get("provider_recovery_proof") or "{}")
             _, deadline = contract.runtime_authorization(proof, operation["max_runtime_seconds"], scope)
@@ -43,10 +46,12 @@ def bootstrap_runtime_review(operation, original, renewal, *, pending_recovery):
                 closure = harness("settled_bootstrap").validate(proof.get("settled_bootstrap"))
                 if harness("settled_bootstrap").digest(closure) != settled_review["closure_sha256"]:
                     raise ValueError("settled closure differs from current human decision")
+                if proof.get("provenance_assumption") != settled_review.get("provenance_assumption"):
+                    raise ValueError("diagnostic assumption differs from current human decision")
             elif "settled_bootstrap" in proof:
                 raise ValueError("settled closure requires explicit review")
         operation["bootstrap_runtime_amendment"] = terms
-    elif isinstance(terms, dict) and terms.get("kind") == "bootstrap-runtime-extension-v1":
+    elif isinstance(terms, dict) and terms.get("kind") in {"bootstrap-runtime-extension-v1", contract.SETTLED_REAUTHORIZATION_KIND}:
         raise ValueError("runtime amendment requires bootstrap scope")
 
 

@@ -91,6 +91,30 @@ def connections(environment, opener=None):
     return rows
 
 
+def unavailable_connections(environment, opener=None):
+    """Connections the gateway named a reason for (#10061); `[]` on an older gateway.
+
+    Deliberately NOT merged into `connections`: `sync` builds an AWS profile for every row
+    it returns, and a profile for an account that cannot be assumed would turn a clear
+    refusal into an SDK error at the first call. These rows are for telling the user and the
+    agent what to do, nothing else.
+    """
+    payload = request({"operation": "list"}, environment, opener)
+    rows = payload.get("unavailable") if isinstance(payload, dict) else None
+    if rows is None:
+        return []
+    if not isinstance(rows, list) or len(rows) > 1000:
+        raise Unavailable("Invalid AWS connection list")
+    for row in rows:
+        if (not isinstance(row, dict) or not isinstance(row.get("id"), str)
+                or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", row["id"])
+                or not isinstance(row.get("reason"), str)
+                or not re.fullmatch(r"[a-z0-9_]{1,64}", row["reason"])
+                or not isinstance(row.get("label"), str) or len(row["label"]) > 255):
+            raise Unavailable("Invalid AWS connection list")
+    return rows
+
+
 def profile(row):
     label = re.sub(r"[^a-zA-Z0-9_-]", "-", row["label"])[:64] or "account"
     return "adp-aws-" + label + "-" + hashlib.sha256(row["id"].encode()).hexdigest()[:8]
@@ -150,6 +174,29 @@ def credentials(environment, connection_id=None, label=None, opener=None):
     return result
 
 
+def select(environment, args):
+    """Exactly one assumable connection, or a refusal that says why (#10061).
+
+    When the requested account exists but is unavailable, the gateway's own reason and next
+    action are reported instead of "select one connected AWS account", which named the wrong
+    problem and left the user with nothing to do.
+    """
+    def matches(row):
+        return (args.label is None or row.get("label") == args.label) and (
+            args.connection_id is None or row.get("id") == args.connection_id
+        )
+
+    # Called with one argument, as the original selection did: tests substitute `connections`.
+    rows = [row for row in connections(environment) if matches(row)]
+    if len(rows) == 1:
+        return rows
+    if args.label is not None or args.connection_id is not None:
+        for row in unavailable_connections(environment):
+            if matches(row):
+                raise Unavailable(row.get("next_action") or f"That AWS account is unavailable: {row['reason']}")
+    raise Unavailable("Select one connected AWS account with --label")
+
+
 def main(argv=None, environment=None):
     environment = dict(os.environ if environment is None else environment)
     parser = argparse.ArgumentParser(prog="adp-cred")
@@ -167,14 +214,16 @@ def main(argv=None, environment=None):
         elif args.operation == "credential-process":
             print(json.dumps(credentials(environment, args.connection_id, args.label)))
         elif args.operation == "list":
-            print(json.dumps([{**row, "profile": profile(row)} for row in connections(environment)]))
+            # #10061: both halves. An empty list used to be the only possible answer for an
+            # owner whose connection was merely unconsented or stale, which is why the box
+            # looked as though it had no AWS access at all.
+            usable = [{**row, "profile": profile(row), "available": True} for row in connections(environment)]
+            refused = [{**row, "available": False} for row in unavailable_connections(environment)]
+            print(json.dumps(usable + refused))
         elif args.command is not None:
             if not args.command:
                 raise Unavailable("--exec requires a command")
-            rows = [row for row in connections(environment) if (args.label is None or row["label"] == args.label)
-                    and (args.connection_id is None or row["id"] == args.connection_id)]
-            if len(rows) != 1:
-                raise Unavailable("Select one connected AWS account with --label")
+            rows = select(environment, args)
             # The subprocess gets a refreshable, ID-bound profile, not expiring environment keys.
             # Use a private temporary config so a newly connected account works before the next sync.
             with tempfile.TemporaryDirectory(prefix="adp-aws-") as directory:
@@ -187,11 +236,7 @@ def main(argv=None, environment=None):
                                    AWS_SHARED_CREDENTIALS_FILE="/dev/null")
                 return subprocess.call(args.command, env=environment)
         else:
-            rows = [row for row in connections(environment) if (args.label is None or row["label"] == args.label)
-                    and (args.connection_id is None or row["id"] == args.connection_id)]
-            if len(rows) != 1:
-                raise Unavailable("Select one connected AWS account with --label")
-            print(profile(rows[0]))
+            print(profile(select(environment, args)[0]))
         return 0
     except (Unavailable, OSError) as error:
         print(str(error) if isinstance(error, Unavailable) else "AWS credential command failed", file=sys.stderr)

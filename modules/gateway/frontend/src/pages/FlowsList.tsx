@@ -324,6 +324,7 @@ function DesignStrip({ history }: { history: DesignHistory | null }) {
  */
 function FlowCard({ flow }: { flow: FlowSummary }) {
   const location = useLocation();
+  const sourceControl = flow.source_control_providers?.map(provider => provider === 'github' ? 'GitHub' : 'GitLab').join(' + ');
   const allStories = flow.eval_story_count !== undefined && flow.completed_eval_story_count !== undefined;
   const total = flow.story_count === undefined ? undefined : flow.story_count + (allStories ? flow.eval_story_count! : 0);
   const complete = flow.completed_story_count === undefined ? undefined : flow.completed_story_count + (allStories ? flow.completed_eval_story_count! : 0);
@@ -343,6 +344,13 @@ function FlowCard({ flow }: { flow: FlowSummary }) {
             <p className="mt-0.5 truncate text-xs text-gray-500">{flow.product_id ? 'Product-bound · ' : ''}{flow.intent_ref ? intentLabel(String(flow.intent_ref)) : flow.slug}</p>
           </div>
           <Badge variant={STATUS_VARIANTS[flow.status]}>{flow.status !== 'archived' && flow.changes_requested_count ? 'Changes requested' : STATUS_LABELS[flow.status]}</Badge>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 text-xs" data-testid="flow-source-control" title="Source control for the stories’ execution repositories">
+          <span className="text-gray-500 dark:text-gray-400">Source control</span>
+          <Badge size="sm" variant={sourceControl ? 'info' : 'default'}>
+            {sourceControl || (flow.source_control_providers ? 'Not assigned' : 'Not recorded')}
+          </Badge>
+          {sourceControl && flow.has_unassigned_repositories && <span className="text-gray-500 dark:text-gray-400">Some repositories unassigned</span>}
         </div>
         <p className="line-clamp-1 text-sm text-gray-600 dark:text-gray-400" data-testid="flow-next-step">
           {flow.execution_paused && flow.status !== 'complete' && flow.status !== 'archived' ? 'Execution is paused. ' : ''}
@@ -412,9 +420,9 @@ function flowLoadError(error: unknown): string {
   return 'The list could not be fetched. Try again in a moment.';
 }
 
-export function FlowsList({ productId }: { productId?: string } = {}) {
+export function FlowsList({ productId, projectId, readerKey }: { productId?: string; projectId?: string; readerKey?: string } = {}) {
   const { filters, setFilters } = useFlowFilters();
-  const { data, isPending, isError, error, dataUpdatedAt, isFetching, refetch } = useFlows(filters, productId);
+  const { data, isPending, isError, error, dataUpdatedAt, isFetching, refetch } = useFlows(filters, productId, projectId, readerKey);
   const location = useLocation();
   useEffect(() => {
     try {
@@ -439,9 +447,9 @@ export function FlowsList({ productId }: { productId?: string } = {}) {
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <Heading className="text-xl font-semibold text-gray-900 dark:text-gray-100">Delivery Flows</Heading>
-            <div className="flex gap-4 text-sm text-primary-700 dark:text-primary-300"><Link className="underline" to={productId ? `/flows/new?product=${encodeURIComponent(productId)}` : '/flows/new'}>New flow</Link><Link className="underline" to={`${location.pathname}?needs_me=true&sort=stalled`}>Attention view</Link></div>
+            <div className="flex gap-4 text-sm text-primary-700 dark:text-primary-300"><Link className="underline" to={productId ? `/flows/new?${new URLSearchParams({ product: productId, ...(projectId ? { project: projectId } : {}) })}` : '/flows/new'}>New flow</Link><Link className="underline" to={`${location.pathname}?needs_me=true&sort=stalled`}>Attention view</Link></div>
             <p className="mt-1 text-sm text-gray-600 dark:text-gray-400">
-              {productId ? 'Track delivery across all projects in this product.' : 'Track delivery, review decisions and inspect agent spend.'}
+              {projectId ? 'Delivery flows in this project share its total AI usage budget.' : productId ? 'Track delivery across all projects in this product.' : 'Track delivery, review decisions and inspect agent spend.'}
             </p>
           </div>
           <LastUpdated dataUpdatedAt={dataUpdatedAt} isFetching={isFetching} />
@@ -562,7 +570,7 @@ export function FlowsList({ productId }: { productId?: string } = {}) {
             ) : (
               <div data-testid="flows-empty">
                 <Alert variant="info" title="No delivery flows yet">
-                  {productId ? 'No delivery flows are linked to this product yet.' : 'Your organisation has no delivery plans. One appears here as soon as a plan is registered.'}
+                  {projectId ? 'No delivery flows are linked to this project yet.' : productId ? 'No delivery flows are linked to this product yet.' : 'Your organisation has no delivery plans. One appears here as soon as a plan is registered.'}
                 </Alert>
               </div>
             ))}

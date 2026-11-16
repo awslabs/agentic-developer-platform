@@ -662,15 +662,12 @@ class TestModelMigrationParity:
     """
 
     @pytest.fixture
-    async def migrated_columns(self):
-        engine = await _bare_engine()
-        await _upgrade(engine)
-        # The current model also includes the explicit no-worker adoption migration.
-        async with engine.begin() as conn:
-            # Batch reflection resolves the foreign keys that 051 alone does not need.
-            await conn.execute(sa.text("CREATE TABLE orchestration_flows (id VARCHAR(36) PRIMARY KEY)"))
-            await conn.execute(sa.text("CREATE TABLE orchestration_nodes (id VARCHAR(36) PRIMARY KEY)"))
-            await conn.run_sync(lambda c: _run_migration(c, _load_migration("063_pr_binding_adoption.py").upgrade))
+    async def migrated_columns(self, pg_head_url):
+        # Compare the current model with the actual current migration chain.
+        # The preceding tests still verify the immutable original revision.
+        from tests.migrations.conftest_postgres import to_async_url
+
+        engine = create_async_engine(to_async_url(pg_head_url))
         async with engine.connect() as conn:
             cols = await conn.run_sync(lambda c: {x["name"]: x for x in sa_inspect(c).get_columns(TABLE)})
         await engine.dispose()
@@ -693,9 +690,9 @@ class TestModelMigrationParity:
     async def test_column_types_match(self, migrated_columns):
         """Rendered types, not Python types: `Integer` vs `BigInteger` is the drift
         that matters here, and both are `int` in the model annotation."""
-        from sqlalchemy.dialects import sqlite
+        from sqlalchemy.dialects import postgresql
 
-        dialect = sqlite.dialect()
+        dialect = postgresql.dialect()
         model = {c.name: str(c.type.compile(dialect=dialect)) for c in OrchestrationPullRequestBinding.__table__.columns}
         migrated = {name: str(col["type"].compile(dialect=dialect)) for name, col in migrated_columns.items()}
         assert model == migrated

@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import logging
+from asyncio import sleep
 from datetime import UTC, datetime
+from time import monotonic
 from typing import Literal
 
 import httpx
@@ -16,9 +19,10 @@ from starlette.concurrency import run_in_threadpool
 
 from src.admin.cognito_claims import cognito_user_pool_id
 from src.agentauth.bootstrap import issue_bound_credential
-from src.agentauth.workload import WORKLOAD_HEADER
+from src.agentauth.workload import WORKLOAD_HEADER, WorkloadRefusedError, WorkloadUnavailableError
 from src.internal.auth_deps import verify_internal_or_irsa
 from src.internal.domain_current_identity import current_human_identity
+from src.internal.domain_observation_continuation import ObservationContinuation
 from src.internal.domain_operation_dispatch import dispatch
 from src.internal.domain_operation_runtime import (
     PRODUCER_SCOPE,
@@ -35,12 +39,15 @@ from src.internal.domain_operation_runtime import (
 from src.internal.domain_operation_store import aws_client, binding_for, domain_connect, harness, operation_connect, secret
 from src.shared.database import get_db
 
+logger = logging.getLogger(__name__)
+
 
 class DomainOperationRoute(APIRoute):
     def get_route_handler(self):
         handler = super().get_route_handler()
 
         async def guarded(request):
+            from src.agentauth.archived_worker_exit import ExitRecoveryRefusedError
             from src.agentauth.bootstrap import BootstrapRefusedError
             from src.agentauth.execution import ExecutionStateError
             from src.agentauth.run_credential import CredentialError
@@ -51,7 +58,26 @@ class DomainOperationRoute(APIRoute):
                 return await handler(request)
             except (HTTPException, RequestValidationError):
                 raise
-            except (BootstrapRefusedError, ExecutionStateError, CredentialError, TaskDeliveryError, WorkloadRefusedError):
+            except (
+                BootstrapRefusedError,
+                ExecutionStateError,
+                CredentialError,
+                TaskDeliveryError,
+                WorkloadRefusedError,
+                ExitRecoveryRefusedError,
+            ) as exc:
+                # TEMPORARY diagnostic (2026-11-16): the uniform 403 below hides
+                # which of these six exception types actually fired, which blocked
+                # root-causing a fresh, uncontested operation's acquire->bootstrap
+                # 403 (require_assignment's own diagnostic never logged for this
+                # path, so the cause is one of the other five). Remove once
+                # root-caused.
+                logger.warning(
+                    "domain operation authority refused: path=%s exception_type=%s detail=%s",
+                    request.url.path,
+                    type(exc).__name__,
+                    str(exc),
+                )
                 raise HTTPException(403, "domain operation authority refused") from None
             except Exception:
                 raise HTTPException(503, "domain operation dependency unavailable") from None
@@ -79,6 +105,9 @@ class CurrentIdentityRequest(DomainScope):
 
 
 class DispatchRequest(DomainScope):
+    observation_continuation: ObservationContinuation | None = None
+    expected_version: int | None = Field(default=None, strict=True, ge=1)
+    expected_fence: int | None = Field(default=None, strict=True, ge=1)
     operation_id: str = Field(min_length=1, max_length=255)
     job_id: str = Field(min_length=1, max_length=255)
     attempt_id: str = Field(min_length=1, max_length=255)
@@ -303,26 +332,48 @@ async def verify_run(body: VerifyRunRequest, request: Request):
 
 @router.post("/task/acquire")
 async def acquire_task(body: Empty, request: Request):
+    import json
+
+    from src.internal.domain_provider_recovery import recovered_delivery
+
     binding = worker_binding(request)
     runtime = runtime_for(binding)
     token = request.headers.get(WORKLOAD_HEADER, "")
-    pod = await run_in_threadpool(runtime.workloads.verify, token)
-    envelope = await run_in_threadpool(tasks(runtime, binding).acquire, pod.uid)
-    if await run_in_threadpool(runtime.workloads.verify, token) != pod:
-        raise HTTPException(403, "domain workload changed")
-    if envelope is not None:
-        import json
-
-        from src.internal.domain_provider_recovery import recovered_delivery
-
-        if await recovered_delivery(binding, json.loads(envelope), runtime.store):
-            # Use the existing conditional assignment/acknowledgement journal.
-            # The same pod cannot acquire another task after this tombstone.
+    # The process can start before kubelet publishes Running and imageID. Recheck
+    # the same TokenReview and complete pod verification before touching a queue.
+    # Dependency failures and every verification after assignment still fail once.
+    for attempt in range(3):
+        try:
+            pod = await run_in_threadpool(runtime.workloads.verify, token)
+            break
+        except WorkloadUnavailableError:
+            raise
+        except WorkloadRefusedError:
+            if attempt == 2:
+                raise
+            await sleep(0.5)
+    delivery = tasks(runtime, binding)
+    deadline = monotonic() + 8
+    for index in range(10):
+        envelope = await run_in_threadpool(delivery.acquire, pod.uid, wait_seconds=10 if index == 0 else 0)
+        if await run_in_threadpool(runtime.workloads.verify, token) != pod:
+            raise HTTPException(403, "domain workload changed")
+        if envelope is not None:
+            if not await recovered_delivery(binding, json.loads(envelope), runtime.store):
+                return {"body": envelope}
             if await run_in_threadpool(runtime.workloads.verify, token) != pod:
                 raise HTTPException(403, "domain workload changed")
-            await run_in_threadpool(tasks(runtime, binding).maintain, pod.uid, acknowledge=True)
+            await run_in_threadpool(delivery.maintain, pod.uid, acknowledge=True)
+        acknowledgement = await run_in_threadpool(delivery.read, pod.uid)
+        if acknowledgement["state"] != "acknowledged" or monotonic() >= deadline:
             return {"body": None}
-    return {"body": envelope}
+        # Retain every discard before receiving again. The transaction excludes
+        # any pod execution binding; the first live delivery stays permanent.
+        if await run_in_threadpool(runtime.workloads.verify, token) != pod:
+            raise HTTPException(403, "domain workload changed")
+        if not await run_in_threadpool(delivery.resume_after_obsolete, pod.uid, acknowledgement):
+            return {"body": None}
+    return {"body": None}
 
 
 @router.post("/bootstrap")
@@ -344,6 +395,16 @@ async def bootstrap(body: BootstrapRequest, request: Request):
     )
     resolved, original, _ = await validate_paid_execution(record, grant, store=runtime.store)
     if resolved != binding or await run_in_threadpool(runtime.workloads.verify, token) != pod:
+        # TEMPORARY diagnostic (2026-11-16): paired with the guarded() exception
+        # log above -- this explicit HTTPException bypasses that wrapper entirely,
+        # so without this it would look identical to any of the six caught
+        # exception types. Remove once root-caused.
+        resolved_mismatch = resolved != binding
+        logger.warning(
+            "domain bootstrap binding refused: resolved_mismatch=%s pod_reverify_mismatch=%s",
+            resolved_mismatch,
+            not resolved_mismatch,
+        )
         raise HTTPException(403, "domain bootstrap binding refused")
     # A deterministic paid worker has no model/GitHub/agent-control grant. It uses
     # this explicit authority kind and these bounded domain endpoints only.

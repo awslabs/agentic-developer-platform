@@ -20,6 +20,7 @@ def management_only() -> bool:
 
 MANAGEMENT_ROUTES = frozenset(
     {
+        ("GET", "/internal/readers/{workspace_id}"),
         ("GET", "/health"),
         ("GET", "/readyz"),
         ("GET", "/orgs/current"),
@@ -53,6 +54,18 @@ MANAGEMENT_ROUTES = frozenset(
         ("GET", "/operation-approvals/{approval_id}"),
         ("POST", "/operation-approvals/{approval_id}/decision"),
         ("GET", "/workspaces/{workspace_id}"),
+        # These routes require paused dispatch and publish only a bounded
+        # recovery observer. Workspace authorization and the original expired
+        # operation checks still run before Gateway can issue the task.
+        ("POST", "/workspaces/{workspace_id}/bootstrap-recovery/observe"),
+        # Original-human review may prepare recovery while execution stays off.
+        # Resume remains behind normal runtime activation.
+        ("POST", "/workspaces/{workspace_id}/settled-bootstrap-recovery/review"),
+        ("POST", "/workspaces/{workspace_id}/settled-bootstrap-recovery/decision"),
+        (
+            "POST",
+            "/workspaces/{workspace_id}/lifecycle-recovery/{operation_id}/observe",
+        ),
         ("GET", "/workspaces/{workspace_id}/provider-connections"),
         ("POST", "/workspaces/{workspace_id}/provider-connections"),
         ("POST", "/workspaces/{workspace_id}/provider-connections/{connection_id}"),
@@ -78,6 +91,9 @@ MANAGEMENT_ROUTES = frozenset(
         ("POST", "/internal/observations/leases"),
         ("POST", "/internal/observations/leases/release"),
         ("POST", "/internal/controller/reconcile"),
+        # Deliver only an authenticated immutable closed-operation receipt.
+        # This neither admits work nor resumes an expired execution.
+        ("POST", "/internal/controller/recovery/settlement"),
     }
 )
 

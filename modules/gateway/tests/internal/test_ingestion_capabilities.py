@@ -127,11 +127,11 @@ def test_vector_writes_override_worker_ownership_and_readback_cannot_return_cont
     assert metadata["tenant_id"] == "tenant-a" and metadata["repo"] == "fixture/service"
     assert metadata["asset_id"] == a.asset_id and metadata["visibility"] == "tenant"
     assert metadata["section_heading"] == "Title"
-    s3.query_vectors.return_value = {"vectors": [{"key": key, "metadata": {"secret": "never return"}}]}
+    s3.list_vectors.return_value = {"vectors": [{"key": key}]}
     assert storage.vector_command(a, "count", {"index_name": "tenant-tenant-a", "query_vector": [0.1] * 1024}) == 1
-    query = s3.query_vectors.call_args.kwargs
-    assert not query["returnMetadata"] and not query["returnDistance"]
-    assert {"asset_id": {"$eq": a.asset_id}} in query["filter"]["$and"]
+    listing = s3.list_vectors.call_args.kwargs
+    assert not listing["returnMetadata"] and not listing["returnData"]
+    s3.query_vectors.assert_not_called()
 
 
 @pytest.mark.parametrize("mutation", ["index", "key", "dimensions", "nan", "wiki_key"])
@@ -262,3 +262,42 @@ def test_vector_prepare_removes_only_prior_generations_of_own_asset(s3):
     s3.list_vectors.return_value = {"vectors": [{"key": own}, {"key": old}, {"key": "another-asset:chunk"}]}
     storage.vector_command(a, "prepare", {"index_name": "tenant-tenant-a"})
     assert s3.delete_vectors.call_args.kwargs["keys"] == [old]
+
+
+def test_object_capabilities_use_sigv4_for_kms_buckets(monkeypatch):
+    from urllib.parse import parse_qs, urlsplit
+
+    import boto3
+
+    # Generate real signatures locally with dummy credentials; no cloud call.
+    real_client = boto3.client
+    monkeypatch.setattr(
+        storage.boto3,
+        "client",
+        lambda service, **kwargs: real_client(service, aws_access_key_id="test-key", aws_secret_access_key="test-secret", **kwargs),
+    )
+    s3 = storage.client("s3")
+    url = s3.generate_presigned_url("get_object", Params={"Bucket": "fixture", "Key": "input.pdf"}, ExpiresIn=300)
+    assert parse_qs(urlsplit(url).query)["X-Amz-Algorithm"] == ["AWS4-HMAC-SHA256"]
+    post = s3.generate_presigned_post(Bucket="fixture", Key="output.md", ExpiresIn=300)
+    assert post["fields"]["x-amz-algorithm"] == "AWS4-HMAC-SHA256"
+
+
+@pytest.mark.parametrize("current_present", [False, True])
+def test_vector_readback_ignores_other_assets_and_old_attempts_across_pages(s3, current_present):
+    a = authority()
+    s3.list_vectors.side_effect = [
+        {"vectors": [{"key": f"{a.asset_id}:{uuid.uuid4()}:old"}, {"key": f"{uuid.uuid4()}:{a.attempt_id}:other"}], "nextToken": "next"},
+        {"vectors": [{"key": f"{a.asset_id}:{a.attempt_id}:current"}] if current_present else []},
+    ]
+    result = storage.vector_command(a, "count", {"index_name": "tenant-tenant-a", "query_vector": [0.1] * 1024})
+    assert result == int(current_present)
+    assert s3.list_vectors.call_args.kwargs["nextToken"] == "next"
+    s3.query_vectors.assert_not_called()
+    s3.get_vectors.assert_not_called()
+
+
+def test_vector_readback_cloud_failure_never_reports_success(s3):
+    s3.list_vectors.side_effect = ClientError({"Error": {"Code": "AccessDeniedException"}}, "ListVectors")
+    with pytest.raises(ClientError):
+        storage.vector_command(authority(), "count", {"index_name": "tenant-tenant-a", "query_vector": [0.1] * 1024})

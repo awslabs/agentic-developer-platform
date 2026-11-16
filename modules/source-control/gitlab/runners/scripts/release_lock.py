@@ -26,35 +26,56 @@ def require(condition):
         raise ReleaseError("reviewed_release_incomplete")
 
 
+def load_lock(path, sha256):
+    if path:
+        target = Path(path)
+        metadata = target.lstat()
+        require(target.is_absolute() and target.is_file() and not target.is_symlink()
+                and metadata.st_mode & 0o077 == 0 and metadata.st_size <= 65536
+                and re.fullmatch(SHA256, sha256 or "") is not None)
+        payload = target.read_bytes()
+        require(hashlib.sha256(payload).hexdigest() == sha256)
+    else:
+        require(not sha256)
+        payload = (ROOT / "versions.lock.json").read_bytes()
+    return json.loads(payload)
+
+
 def check_executor_policy(root):
     config = tomllib.loads((root / "templates" / "runner.toml.tftpl").read_text())
     require(set(config) == {"runners"} and len(config["runners"]) == 1)
     runner = config["runners"][0]
     require(set(runner) == {"name", "clone_url", "tls-ca-file", "executor", "limit", "request_concurrency", "debug_trace_disabled",
-                            "docker", "cache", "autoscaler"})
+                            "environment", "docker", "cache", "autoscaler"})
     require(runner["clone_url"] == "https://${gitlab_host}/gitlab")
     require(runner["tls-ca-file"] == "/secrets/ca.pem")
     require(runner["executor"] == "docker-autoscaler" and runner["debug_trace_disabled"] is True)
+    require(runner["environment"] == ["HOME=/tmp", "FF_NETWORK_PER_BUILD=1", "ADP_GATEWAY_URL=${gateway_url}",
+                                       "BUILDKIT_HOST=unix:///run/adp-buildkit/buildkitd.sock"])
     docker = runner["docker"]
     expected = {
-        "image": "${image}", "allowed_images": ["${image}"],
+        "image": "${image}", "allowed_images": [],
         "helper_image": "${helper_image}",
-        "pull_policy": "never", "allowed_pull_policies": ["never"],
-        "user": "10001:10001", "allowed_users": ["10001:10001"],
-        "disable_entrypoint_overwrite": True, "volumes": ["/builds", "/cache"],
-        "extra_hosts": ["${gitlab_host}:${gitlab_ip}", "s3.${aws_region}.amazonaws.com:${cache_ip}"],
-        "privileged": False, "services_privileged": False, "services_limit": 0,
+        "pull_policy": "if-not-present", "allowed_pull_policies": ["always", "if-not-present"],
+        "disable_entrypoint_overwrite": False,
+        "volumes": ["/builds", "/cache", "/opt/adp-ci:/opt/adp-ci:ro", "/run/adp-buildkit:/run/adp-buildkit:ro"],
+        "extra_hosts": ["${gitlab_host}:${gitlab_ip}", "${cache_host}:${cache_ip}"],
+        "dns": ["1.1.1.1"],
+        "privileged": False, "services_privileged": False, "services_limit": 3, "allowed_services": [],
         "cap_drop": ["ALL"], "services_cap_drop": ["ALL"],
+        "cap_add": ["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"],
+        "services_cap_add": ["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"],
         "security_opt": ["no-new-privileges:true"],
         "services_security_opt": ["no-new-privileges:true"],
         "memory": "4g", "memory_swap": "4g", "cpus": "1",
+        "service_memory": "1g", "service_memory_swap": "1g", "service_cpus": "0.5", "shm_size": 536870912,
     }
     require(docker == expected and type(docker["services_limit"]) is int and
             type(docker["privileged"]) is bool and type(docker["services_privileged"]) is bool)
     require(runner["cache"] == {
         "Type": "s3", "Path": "group/${group_id}", "Shared": False,
         "s3": {"BucketName": "${cache_bucket}", "BucketLocation": "${aws_region}",
-               "AuthenticationType": "iam", "ServerAddress": "s3.${aws_region}.amazonaws.com",
+               "AuthenticationType": "iam", "ServerAddress": "${cache_host}",
                "PathStyle": True},
     })
     autoscaler = runner["autoscaler"]
@@ -107,6 +128,7 @@ def check(lock, region, host_ami_id, job_image, root=ROOT):
     require(re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", host["docker_engine_version"]) is not None)
     require(re.fullmatch(SHA256, host["bootstrap_sha256"]) is not None)
     require(digest(root / "templates" / "job-user-data.sh.tftpl") == host["bootstrap_sha256"])
+    require(host.get("buildkit_sha256") == digest(root / "image/buildkit.py"))
     images = (lock["job_image"] + "\n" + lock["helper_image"] + "\n").encode()
     require(host["images_sha256"] == hashlib.sha256(images).hexdigest())
     require(host["image_verifier_sha256"] == lock["image_verifier_sha256"])
@@ -130,6 +152,7 @@ def verify_ami(host, region, run=subprocess.run):
     require(image["Architecture"] == host["architecture"] and image["State"] == "available" and image["Public"] is False)
     tags = {tag["Key"]: tag["Value"] for tag in image.get("Tags", [])}
     require(tags.get("adp:gitlab-runner:bootstrap-sha256") == host["bootstrap_sha256"])
+    require(tags.get("adp:gitlab-runner:buildkit-sha256") == host["buildkit_sha256"])
     require(tags.get("adp:gitlab-runner:images-sha256") == host["images_sha256"])
     require(tags.get("adp:gitlab-runner:image-verifier-sha256") == host["image_verifier_sha256"])
 
@@ -137,7 +160,7 @@ def verify_ami(host, region, run=subprocess.run):
 def main():
     try:
         query = json.load(sys.stdin)
-        lock = json.loads((ROOT / "versions.lock.json").read_text())
+        lock = load_lock(query.get("lock_path"), query.get("lock_sha256"))
         host = check(lock, query["region"], query["host_ami_id"], query["job_image"])
         verify_ami(host, query["region"])
         print(json.dumps({"ready": "true"}))

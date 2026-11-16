@@ -226,6 +226,8 @@ async def prepare(session, *, flow_id, actor, request, provider, lock=False):
         select(OrchestrationWorkClaim.id)
         .where(
             OrchestrationWorkClaim.org_id == node.org_id,
+            OrchestrationWorkClaim.provider == "github",
+            OrchestrationWorkClaim.provider_instance == "https://github.com",
             OrchestrationWorkClaim.provider_repository_id == repository_id,
             OrchestrationWorkClaim.issue_number == int(str(node.issue_ref).lstrip("#")),
             OrchestrationWorkClaim.state == "held",

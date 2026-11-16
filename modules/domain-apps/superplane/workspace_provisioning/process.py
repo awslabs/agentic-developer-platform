@@ -11,6 +11,7 @@ import tempfile
 import time
 
 from .runtime_config import LifecycleRefused
+from superplane_bootstrap.progress import timed
 
 
 class AsyncBridgeStore:
@@ -61,6 +62,7 @@ class AsyncBridgeStore:
 
                 self.wait(close())
 
+    @timed("sql")
     def execute(self, statement, parameters):
         names = []
 
@@ -94,6 +96,7 @@ class WorkerProcesses:
         self.binaries, self.directory = binaries, Path(directory)
         self.session, self.region, self.verify = session, region, verify
 
+    @timed("command")
     def run(self, argv, *, data=None, timeout=120, cwd=None):
         command = list(argv)
         supplied = data.encode() if isinstance(data, str) else data

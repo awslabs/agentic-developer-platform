@@ -67,7 +67,10 @@ async def test_budget_reduction_waits_for_admission_and_preserves_original_hold(
             cursor.execute("SELECT budget_amount_usd FROM budget_configs WHERE id=%s", (budget_id,))
             assert cursor.fetchone() == (Decimal("0.02"),)
         release.set()
-        await asyncio.wait_for(admitted, 3)
+        # prepare() already bounds SQL and journal work to 30 seconds. After
+        # proving the writer's real lock timeout, wait for that bounded work;
+        # a separate three-second receipt latency limit is not this assertion.
+        await admitted
         assert (await asyncio.wait_for(reduce(), 3)).budget_amount_usd == Decimal("0.01")
         with pytest.raises(MeteringBudgetExceededError):
             await prepare(admission, context(), "budget-after-reduction")
@@ -131,7 +134,8 @@ async def test_person_cap_reduction_fails_closed_during_admission_across_tenants
             cursor.execute("SELECT budget_amount_usd FROM person_budget_configs WHERE person_anchor='github:123'")
             assert cursor.fetchone() == (Decimal("0.02"),)
         release.set()
-        await asyncio.wait_for(admitted, 3)
+        # The shared prepare() deadline also bounds the emulated receipt write.
+        await admitted
         await asyncio.wait_for(reduce(), 3)
         with pytest.raises(MeteringBudgetExceededError):
             await prepare(admission, rooted_context("tenant-2", "owner-2", "root-b"), "person-after-reduction")

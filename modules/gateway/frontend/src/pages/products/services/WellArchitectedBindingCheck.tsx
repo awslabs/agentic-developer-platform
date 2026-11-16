@@ -22,6 +22,7 @@ const guidance: Record<string, string> = {
   delegation_scope_changed: 'Open Owner consent and review the saved sources, binding and control generation before checking again. Revoke outdated consent before explicitly granting the reviewed scope.',
   connection_not_selected: 'Select and save the AWS connection and region in Setup, then reload the configuration.',
   selected_connection_unavailable: 'Ask the connection owner to verify the selected AWS connection, then reload Setup.',
+  provider_subscription_required: 'The selected AWS account requires an eligible AWS Support subscription before native review generation can run.',
   provider_unqualified: 'Ask the service operator to restore the qualified Well-Architected provider, then read the binding again.',
   native_generation_active: 'A native review is still active. Inspect its original run and provider outcome before another binding check.',
   binding_not_active: 'This binding is being cleaned or is no longer linked. Read current binding status before choosing an active binding.',
@@ -40,6 +41,7 @@ export default function WellArchitectedBindingCheck(props: Props) {
 function CheckPanel({ productId, projectId, configuration, bindings, disabled, onInvalidate, onBusyChange, onRefresh,
   onAccessDenied, owner, scope }: Props & { owner?: string; scope: string }) {
   const [bindingId, setBindingId] = useState('');
+  const [action, setAction] = useState<WellArchitectedCheckRequest['action']>('check');
   const [current, setCurrent] = useState<Versioned<SecurityBinding> | null>(null);
   const [receipt, setReceipt] = useState<Receipt | null>(null);
   const [restored, setRestored] = useState(false);
@@ -59,7 +61,7 @@ function CheckPanel({ productId, projectId, configuration, bindings, disabled, o
       && referenceMatches(binding.connection_ref, configuration.value.settings.connection_ref);
   }
   function validOperation(operation: SecurityBindingOperation, original: Receipt) {
-    return operation.action === 'check' && operation.binding_id === original.body.binding_id
+    return operation.action === original.body.action && operation.binding_id === original.body.binding_id
       && typeof operation.operation_id === 'string' && operation.operation_id.length > 0
       && Number.isInteger(operation.revision) && operation.revision > 0
       && ['accepted', 'running', 'waiting', 'succeeded', 'blocked', 'failed', 'outcome_unknown', 'cancelled', 'abandoned'].includes(operation.state)
@@ -80,7 +82,7 @@ function CheckPanel({ productId, projectId, configuration, bindings, disabled, o
     const saved = JSON.parse(raw) as Receipt;
     if (saved.scope !== scope || !/^[A-Za-z0-9_-]{16,128}$/.test(saved.key) || !/^"[1-9][0-9]*"$/.test(saved.etag)
       || !saved.body || Object.keys(saved.body).sort().join(',') !== 'action,binding_id,configuration_revision'
-      || saved.body.action !== 'check' || typeof saved.body.binding_id !== 'string' || !saved.body.binding_id
+      || !['check', 'update', 'resume'].includes(saved.body.action) || typeof saved.body.binding_id !== 'string' || !saved.body.binding_id
       || !Number.isInteger(saved.body.configuration_revision) || saved.body.configuration_revision < 1
       || !['pending', 'confirmed', 'rejected'].includes(saved.state)
       || (saved.state === 'confirmed' && !saved.operation)
@@ -117,7 +119,7 @@ function CheckPanel({ productId, projectId, configuration, bindings, disabled, o
     if (blocked || !restored || !storageKey || (!replay && (!current || !active(current.value) || unresolved))
       || (replay && (!reviewed || receipt?.state !== 'pending' || receipt.body.configuration_revision !== configuration.value.revision))) return;
     const original: Receipt = replay ? receipt! : { key: productReceipt(), scope, etag: current!.etag,
-      body: { action: 'check', configuration_revision: configuration.value.revision, binding_id: current!.value.binding_id }, state: 'pending' };
+      body: { action, configuration_revision: configuration.value.revision, binding_id: current!.value.binding_id }, state: 'pending' };
     const request = begin(); onInvalidate(); setCurrent(null); setReviewed(false);
     let sent = false;
     try {
@@ -153,7 +155,10 @@ function CheckPanel({ productId, projectId, configuration, bindings, disabled, o
 
   return <section aria-label="Existing review binding check" className="space-y-2">
     <p>Check binding reads the provider profile under current owner authorization. Read its current version first; an accepted check does not establish readiness.</p>
-    <p>Updating or resuming a binding is not available from this screen. This action checks its current status.</p>
+    <p>Update revalidates the binding against the saved review configuration. Resume rechecks a suspended binding before making it available.</p>
+    <label>Binding action <select value={action} disabled={blocked || Boolean(unresolved)} onChange={event => { setAction(event.target.value as WellArchitectedCheckRequest['action']); setCurrent(null); setReviewed(false); }}>
+      <option value="check">Check</option><option value="update">Update</option><option value="resume">Resume</option>
+    </select></label>
     {!storageKey && <p>Reload the saved configuration with its current owner identity before checking a binding.</p>}
     <label>Existing review binding <select value={bindingId} disabled={blocked} onChange={event => { setBindingId(event.target.value); setCurrent(null); setReviewed(false); }}>
       <option value="">Choose an existing binding</option>{bindings.filter(item => active(item) && matches(item)).map(item =>
@@ -162,7 +167,7 @@ function CheckPanel({ productId, projectId, configuration, bindings, disabled, o
     <button type="button" disabled={blocked || !bindingId || !storageKey} onClick={() => void read()}>Read current binding</button>
     <button type="button" disabled={blocked || !storageKey} onClick={() => { try { restore(); } catch (caught) { fail(caught, 'Original receipt could not be restored.'); } }}>Read retained check receipt</button>
     {current && <p>Binding {current.value.binding_id}, revision {current.value.revision}, generation {current.value.generation}: {current.value.state}; gaps: {current.value.gaps.join(', ') || 'none'}.</p>}
-    <button type="button" disabled={blocked || !restored || !current || !active(current.value) || Boolean(unresolved)} onClick={() => void submit()}>Check binding</button>
+    <button type="button" disabled={blocked || !restored || !current || !active(current.value) || Boolean(unresolved)} onClick={() => void submit()}>{action === 'check' ? 'Check binding' : action === 'update' ? 'Update binding' : 'Resume binding'}</button>
     {receipt && <div>
       <p>Original check request {receipt.key}; binding {receipt.body.binding_id}; configuration revision {receipt.body.configuration_revision}; receipt: {receipt.state}.</p>
       {receipt.operation && <><p>Action: {receipt.operation.action}; operation {receipt.operation.operation_id}: {receipt.operation.state}; gaps: {receipt.operation.gaps.join(', ') || 'none'}.</p>

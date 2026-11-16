@@ -15,7 +15,7 @@ logger = logging.getLogger(__name__)
 
 # Pattern to detect @agent mentions in note bodies.
 # Matches @agent or @agent-<persona> (e.g. @agent-developer, @agent-reviewer).
-MENTION_PATTERN = re.compile(r"@agent(?:-([a-zA-Z0-9_-]+))?")
+MENTION_PATTERN = re.compile(r"(?<![\w@.-])@agent(?:-([a-zA-Z0-9_-]+))?(?![\w.-])")
 
 
 @dataclass
@@ -33,109 +33,46 @@ class ParsedGitLabEvent:
     body: str
     mention_target: str  # The persona after @agent- (or "agent" if bare @agent)
     reason: str  # Why the event was skipped (empty if actionable)
+    merge_request_iid: int | None = None
 
 
 def parse_event(payload: dict[str, Any]) -> ParsedGitLabEvent:
-    """Parse a GitLab webhook payload and determine if it's actionable.
-
-    An event is actionable if:
-    1. object_kind == "note"
-    2. The note is on an issue (not MR, snippet, or commit)
-    3. The note body contains an @agent mention
-
-    Args:
-        payload: Parsed JSON body from the GitLab webhook.
-
-    Returns:
-        ParsedGitLabEvent with is_actionable=True if the event should be
-        forwarded to SQS, False otherwise.
-    """
-    object_kind = payload.get("object_kind", "")
-
-    # Extract project info (present in all webhook events)
-    project = payload.get("project", {})
-    project_id = project.get("id", 0)
-    project_path = project.get("path_with_namespace", "")
-
-    # Only handle note events
-    if object_kind != "note":
-        return ParsedGitLabEvent(
-            is_actionable=False,
-            event_type="",
-            project_id=project_id,
-            project_path=project_path,
-            issue_iid=None,
-            note_id=None,
-            author_username="",
-            author_name="",
-            body="",
-            mention_target="",
-            reason=f"unsupported object_kind: {object_kind}",
-        )
-
-    # Check that the note is on an issue (not MR, snippet, or commit)
-    note_attrs = payload.get("object_attributes", {})
-    noteable_type = note_attrs.get("noteable_type", "")
-
-    if noteable_type != "Issue":
-        return ParsedGitLabEvent(
-            is_actionable=False,
-            event_type="",
-            project_id=project_id,
-            project_path=project_path,
-            issue_iid=None,
-            note_id=note_attrs.get("id"),
-            author_username="",
-            author_name="",
-            body="",
-            mention_target="",
-            reason=f"note on {noteable_type}, not Issue",
-        )
-
-    # Extract note details
-    note_body = note_attrs.get("note", "")
-    note_id = note_attrs.get("id", 0)
-
-    # Extract issue IID
-    issue = payload.get("issue", {})
-    issue_iid = issue.get("iid")
-
-    # Extract author
-    user = payload.get("user", {})
-    author_username = user.get("username", "")
-    author_name = user.get("name", "")
-
-    # Check for @agent mention
-    match = MENTION_PATTERN.search(note_body)
-    if not match:
-        return ParsedGitLabEvent(
-            is_actionable=False,
-            event_type="",
-            project_id=project_id,
-            project_path=project_path,
-            issue_iid=issue_iid,
-            note_id=note_id,
-            author_username=author_username,
-            author_name=author_name,
-            body=note_body,
-            mention_target="",
-            reason="no @agent mention found in note body",
-        )
-
-    # Determine the mention target (persona)
-    persona_suffix = match.group(1)
-    mention_target = persona_suffix if persona_suffix else "agent"
-
+    """Only new issue mentions; edits and bot echoes never start another run."""
+    project = payload.get("project") or {}
+    attrs = payload.get("object_attributes") or {}
+    user = payload.get("user") or {}
+    kind = payload.get("object_kind")
+    is_mr_note = kind == "note" and attrs.get("noteable_type") == "MergeRequest"
+    issue = attrs if kind == "issue" else (payload.get("merge_request") if is_mr_note else payload.get("issue")) or {}
+    body = (attrs.get("description") if kind == "issue" else attrs.get("note")) or ""
+    reason = ""
+    if kind not in {"note", "issue"}:
+        reason = f"unsupported object_kind: {kind}"
+    elif kind == "note" and attrs.get("noteable_type") not in {"Issue", "MergeRequest"}:
+        reason = f"note on {attrs.get('noteable_type')}, not Issue"
+    elif kind == "note" and attrs.get("action", "create") != "create":
+        reason = "not a new note"
+    elif kind == "issue" and attrs.get("action") != "open":
+        reason = "not a newly opened issue"
+    elif user.get("bot") or attrs.get("system"):
+        reason = "system or bot event"
+    elif issue.get("state") == "closed":
+        reason = "issue is closed"
+    elif not isinstance(body, str):
+        reason = "invalid mention body"
+    match = MENTION_PATTERN.search(body) if isinstance(body, str) else None
+    if not reason and not match:
+        reason = "no @agent mention found in note body"
+    if not reason and is_mr_note and match and match.group(1) != "codex-reviewer":
+        reason = "MR notes require Codex Reviewer, not Issue personas"
+    if not reason and (type(issue.get("iid")) is not int or issue["iid"] < 1):
+        reason = "missing issue IID"
     return ParsedGitLabEvent(
-        is_actionable=True,
-        event_type="mention",
-        project_id=project_id,
-        project_path=project_path,
-        issue_iid=issue_iid,
-        note_id=note_id,
-        author_username=author_username,
-        author_name=author_name,
-        body=note_body,
-        mention_target=mention_target,
-        reason="",
+        is_actionable=not reason, event_type="mention" if not reason else "",
+        project_id=project.get("id", 0), project_path=project.get("path_with_namespace", ""),
+        issue_iid=issue.get("iid"), note_id=attrs.get("id") if kind == "note" else None,
+        author_username=user.get("username", ""), author_name=user.get("name", ""),
+        body=body if isinstance(body, str) else "",
+        mention_target=(match.group(1) or "agent") if match else "", reason=reason,
+        merge_request_iid=issue.get("iid") if is_mr_note else None,
     )

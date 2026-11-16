@@ -52,6 +52,31 @@ variable "provider_egress_cidrs" {
   }
 }
 
+variable "gateway_api_url" {
+  type    = string
+  default = ""
+  validation {
+    condition     = var.gateway_api_url == "" || can(regex("^https://[a-zA-Z0-9.-]+(/[a-zA-Z0-9_-]+)?$", var.gateway_api_url))
+    error_message = "Supply the verified HTTPS gateway API base URL without credentials or query strings."
+  }
+}
+variable "gateway_api_arn" {
+  type    = string
+  default = ""
+  validation {
+    condition     = var.gateway_api_arn == "" || can(regex("^arn:aws:execute-api:${var.aws_region}:${var.aws_account_id}:[a-z0-9]+/[a-zA-Z0-9_-]+/POST/internal/v1/profile-discovery/github-page$", var.gateway_api_arn))
+    error_message = "Supply only an exact gateway Profile discovery page ARN."
+  }
+}
+variable "gateway_api_egress_cidrs" {
+  type    = list(string)
+  default = []
+  validation {
+    condition     = alltrue([for cidr in var.gateway_api_egress_cidrs : can(cidrhost(cidr, 0)) && cidr != "0.0.0.0/0" && cidr != "::/0"])
+    error_message = "Supply verified bounded gateway API egress CIDRs."
+  }
+}
+
 provider "aws" {
   region              = var.aws_region
   allowed_account_ids = var.enabled ? [var.aws_account_id] : null
@@ -101,7 +126,7 @@ resource "aws_iam_role" "api" {
   permissions_boundary = lookup(var.deployment_role_boundaries, "arn:aws:iam::${var.aws_account_id}:role/${local.name}-api", null)
   lifecycle {
     precondition {
-      condition     = var.api_image != "" && toset(keys(var.deployment_role_boundaries)) == toset(["arn:aws:iam::${var.aws_account_id}:role/${local.name}-api"]) && can(regex("^arn:aws:iam::${var.aws_account_id}:policy/", lookup(var.deployment_role_boundaries, "arn:aws:iam::${var.aws_account_id}:role/${local.name}-api", "")))
+      condition     = var.api_image != "" && var.gateway_api_url != "" && var.gateway_api_arn != "" && length(var.gateway_api_egress_cidrs) > 0 && toset(keys(var.deployment_role_boundaries)) == toset(["arn:aws:iam::${var.aws_account_id}:role/${local.name}-api"]) && can(regex("^arn:aws:iam::${var.aws_account_id}:policy/", lookup(var.deployment_role_boundaries, "arn:aws:iam::${var.aws_account_id}:role/${local.name}-api", "")))
       error_message = "Enable only with a pinned API image and the exact admitted role boundary."
     }
   }
@@ -115,6 +140,19 @@ resource "aws_iam_role" "api" {
         "${local.platform.eks_oidc_issuer}:sub" = "system:serviceaccount:${local.namespace}:connector-api"
         "${local.platform.eks_oidc_issuer}:aud" = "sts.amazonaws.com"
       } }
+    }]
+  })
+}
+resource "aws_iam_role_policy" "gateway_pages" {
+  count = var.enabled ? 1 : 0
+  name  = "profile-discovery-pages"
+  role  = aws_iam_role.api[0].id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = ["execute-api:Invoke"]
+      Resource = [for callback in ["github-page", "jira-boards-page", "resolve", "jenkins-page", "provider-page"] : replace(var.gateway_api_arn, "/github-page", "/${callback}")]
     }]
   })
 }
@@ -192,6 +230,15 @@ resource "kubernetes_network_policy_v1" "allow" {
       ports { port = "443" }
     }
     dynamic "egress" {
+      for_each = var.gateway_api_egress_cidrs
+      content {
+        to {
+          ip_block { cidr = egress.value }
+        }
+        ports { port = "443" }
+      }
+    }
+    dynamic "egress" {
       for_each = var.provider_egress_cidrs
       content {
         to {
@@ -213,7 +260,15 @@ resource "kubernetes_deployment_v1" "api" {
     replicas = 1
     selector { match_labels = { app = "connector-api" } }
     template {
-      metadata { labels = { app = "connector-api" } }
+      metadata {
+        labels = { app = "connector-api" }
+        # The API is Go; injected language runtimes can violate restricted PSA.
+        annotations = merge([
+          for prefix in ["instrumentation.opentelemetry.io/inject-", "cloudwatch.aws.amazon.com/auto-annotate-"] : {
+            for language in ["java", "nodejs", "python", "dotnet"] : "${prefix}${language}" => "false"
+          }
+        ]...)
+      }
       spec {
         service_account_name = kubernetes_service_account_v1.api[0].metadata[0].name
         security_context {
@@ -232,6 +287,14 @@ resource "kubernetes_deployment_v1" "api" {
             name  = "FEATURE_DEVLAKE_CONNECTORS_ENABLED"
             value = var.enabled ? "true" : "false"
           }
+          env {
+            name  = "CONNECTOR_GATEWAY_URL"
+            value = var.gateway_api_url
+          }
+          env {
+            name  = "AWS_REGION"
+            value = var.aws_region
+          }
           port { container_port = 8080 }
           liveness_probe {
             http_get {
@@ -246,6 +309,7 @@ resource "kubernetes_deployment_v1" "api" {
           security_context {
             allow_privilege_escalation = false
             read_only_root_filesystem  = true
+            run_as_non_root            = true
             run_as_user                = 10001
             capabilities { drop = ["ALL"] }
           }

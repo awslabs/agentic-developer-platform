@@ -24,12 +24,21 @@ from harness_jobs.provider_retry import recover_uncredentialed
 from harness_jobs.schema import downgrade
 
 from .conftest import cancellation_principal, requires_postgres
-from .test_admission_postgres import FakeLedger, admit, approval, principal, request
+from .test_admission_postgres import (
+    FakeLedger,
+    admit,
+    approval,
+    envelope,
+    principal,
+    request,
+)
 
 pytestmark = requires_postgres
 
 
-async def source(pool, *, partial=False, bootstrap=False, initial=False):
+async def source(
+    pool, *, partial=False, bootstrap=False, initial=False, max_runtime_seconds=3600
+):
     async with pool.acquire() as connection:
         req = request(
             execution_steps=json.dumps(
@@ -57,8 +66,13 @@ async def source(pool, *, partial=False, bootstrap=False, initial=False):
                 ]
             )
         )
+        budget = envelope(max_runtime_seconds=max_runtime_seconds)
         result = await admit(
-            connection, FakeLedger(), req=req, record=approval(req=req)
+            connection,
+            FakeLedger(),
+            req=req,
+            record=approval(req=req, approved=budget),
+            requested=budget,
         )
         record = result.operation.record
         lease = await acquire(

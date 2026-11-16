@@ -74,6 +74,7 @@ def collect(
     installer=None,
     archive_read_session=None,
     historical_environment=None,
+    provenance_assumption=None,
 ):
     schema, boundary = contract(), source_contract()
     authority = schema.validate(enrollment["authority"])
@@ -184,6 +185,15 @@ def collect(
     require(all(p["status"]["phase"] in {"Succeeded", "Failed"} for p in pods))
     require(all(descriptor[k] == authority[k] for k in ("org_id", "workspace_id")))
     require(descriptor["source_pod_uid"] == descriptor["workload_binding"])
+    if provenance_assumption is not None:
+        from .bootstrap_diagnostic_assumption import ApprovedDiagnosticAssumption
+        from .bootstrap_diagnostic_attestation import OwnerAttestedDiagnosticHistory
+
+        require(
+            type(provenance_assumption)
+            in {ApprovedDiagnosticAssumption, OwnerAttestedDiagnosticHistory}
+        )
+        provenance_assumption.bind_descriptor(descriptor)
     now = datetime.now(timezone.utc)
     pod, audit = source_pod(
         session,
@@ -194,9 +204,12 @@ def collect(
         acquired_at=datetime.fromisoformat(descriptor["source_acquired_at"]),
         now=now,
         management_region=region,
-        historical_bootstrap=context is not None,
+        # Archived installation statements establish owner context separately
+        # from the attestation's complete worker diagnostic history.
+        historical_bootstrap=context is not None and provenance_assumption is None,
         bootstrap_diagnostics=True,
         environment_history=environment_history,
+        provenance_assumption=provenance_assumption,
     )
     worker = pod["spec"]["containers"][0]
     image = worker["image"]
@@ -293,6 +306,11 @@ def collect(
         "source_revision": source["revision"],
         "source_hashes": source["hashes"],
         "source_audit": audit,
+        **(
+            {"provenance_assumption": audit["provenance_assumption"]}
+            if provenance_assumption is not None
+            else {}
+        ),
         "policy_sha256": policy_digest(selected),
         "policy_configmap_sha256": hashlib.sha256(
             policy["data"]["lifecycle.json"].encode()
@@ -409,7 +427,7 @@ def record(
         if not check_only:
             item = {
                 "record_id": {"S": evidence["record_id"]},
-                "document": {"S": schema.canonical(evidence)},
+                "document": {"S": schema.encode_document(evidence)},
                 "revision": {"S": schema.digest(evidence)},
             }
             installer.receipt["bootstrap_recovery_publication_intent"] = copy.deepcopy(

@@ -134,6 +134,9 @@ def test_replacement_host_cannot_finalize_with_unknown_validation_work(transport
     ("artifact", {"content_base64": "eA=="}, 201, True),
     ("artifact", {"operation": "read"}, 200, True),
     ("artifact", {"operation": "read"}, 201, False),
+    *[("artifact", {"operation": operation}, status, status == 200)
+      for operation in ("list", "read_range", "board_read", "board_update")
+      for status in (200, 201, 202, 204, 400, 409)],
     ("artifact", {"content_base64": "eA=="}, 200, False),
     ("model", {}, 201, False),
 ])
@@ -151,6 +154,51 @@ def test_created_status_is_only_accepted_for_artifact_upload(transport, monkeypa
         assert isinstance(run._post(action, body, run_bound=True), dict)
     else:
         with pytest.raises(client.TaskRunClientError, match="refused"):
+            run._post(action, body, run_bound=True)
+
+
+@pytest.mark.parametrize("operation", ["other", "", None, False, [], {}])
+def test_unknown_artifact_operation_is_refused_before_transport(transport, operation):
+    calls, _ = transport
+    run = client.TaskRunClient()
+    run._run_credential = "test-run-secret"
+    with pytest.raises(client.TaskRunClientError, match="unsupported task artifact operation"):
+        run.artifact({"operation": operation})
+    assert calls == []
+
+
+@pytest.mark.parametrize("action", ["repository-source", "repository-publication", "repository-completion", "finalize"])
+@pytest.mark.parametrize("status,valid", [(202, True), (200, False), (201, True), (202, False)])
+def test_only_exact_supported_http202_is_known_pending(transport, monkeypatch, action, status, valid):
+    run = client.TaskRunClient()
+    run._run_credential = "test-run-secret"
+    run._deadline = run._clock() + 600
+    run._repository_binding = {"alias": "application", "binding": {"repository": "org/repo"}}
+    attempt = {"run": {"task_id": "task-1", "invocation_id": "invocation-1", "generation": 1}, "runtime_attempt_id": "attempt-1"}
+    body = {"schema_version": "1.0", "attempt": attempt, **({"outcome": "completed"} if action == "finalize" else {})}
+    value = {"schema_version": "1.0", "operation_status": "pending", "operation": action, "operation_id": "a" * 64,
+             "attempt": attempt, "repository_binding": run._repository_binding,
+             "deadline_at": datetime.fromtimestamp(run._clock() + 300, UTC).isoformat(), "retry_after_seconds": 2}
+    if not valid:
+        value["unexpected"] = True
+    session = client.requests.Session
+    original = session.post
+
+    def post(self, url, **kwargs):
+        response = original(self, url, **kwargs)
+        response.status_code = status
+        response.raw.read.return_value = json.dumps(value).encode()
+        return response
+
+    monkeypatch.setattr(session, "post", post)
+    if status == 202 and valid:
+        assert run._post(action, body, run_bound=True) == value
+        calls, _ = transport
+        sent = {key.lower(): value for key, value in calls[-1][1]["headers"].items()}
+        assert sent[client.PROVIDER_PROTOCOL_HEADER.lower()] == "async-v1"
+        assert client.PROVIDER_PROTOCOL_HEADER.lower() in sent["authorization"]
+    else:
+        with pytest.raises(client.TaskRunClientError):
             run._post(action, body, run_bound=True)
 
 

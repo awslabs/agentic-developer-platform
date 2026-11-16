@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import re
+import time
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from urllib.parse import urlsplit
@@ -105,6 +106,18 @@ class ProducerTransport:
 
 
 class OperationDispatcher:
+    # A dispatched attempt needs real wall-clock time to run its full sequence
+    # (pod schedule, bootstrap, task/acquire, do work) before it can be judged
+    # stuck. Without a floor here, recover_once's 5s loop interval republishes
+    # a fresh attempt for the same operation on every single pass while an
+    # earlier attempt is still outstanding -- observed in production
+    # (2026-11-15/16) as both unbounded SQS queue growth (hundreds of duplicate
+    # messages within an hour) and, once a worker actually reached /bootstrap,
+    # a losing race against its own operation's next republished attempt. This
+    # is a per-process, best-effort throttle: it bounds how often any single
+    # operation is retried, not a durable claim or a correctness guarantee.
+    RECOVERY_COOLDOWN_SECONDS = 90
+
     def __init__(
         self,
         connect,
@@ -125,8 +138,27 @@ class OperationDispatcher:
         self.interval = interval
         self.settlement_delivery = settlement_delivery
         self._task = None
+        self._settlement_task = None
         self._recovery_cursor = ""
         self._dispatch_cursor = ""
+        self._recent_recovery_dispatch: dict[str, float] = {}
+
+    def _recently_dispatched(self, operation_id: str) -> bool:
+        last = self._recent_recovery_dispatch.get(operation_id)
+        if last is None:
+            return False
+        if time.monotonic() - last >= self.RECOVERY_COOLDOWN_SECONDS:
+            del self._recent_recovery_dispatch[operation_id]
+            return False
+        return True
+
+    def _mark_dispatched(self, operation_id: str) -> None:
+        self._recent_recovery_dispatch[operation_id] = time.monotonic()
+        # Bounded: a long-running process must not grow this dict without limit
+        # as distinct operations churn through recovery over days of uptime.
+        if len(self._recent_recovery_dispatch) > 1000:
+            oldest = min(self._recent_recovery_dispatch, key=self._recent_recovery_dispatch.get)
+            del self._recent_recovery_dispatch[oldest]
 
     async def _policy(self, org_id):
         if self.policy_for is not None:
@@ -242,6 +274,11 @@ class OperationDispatcher:
         request = decode_payload(row["request_payload"])
         if request.parameters.get("lifecycle_phase") == "prepare-partial-apply":
             from workspace_provisioning.partial_apply_request import registration_values
+
+            if row.get("mode") == "recovery":
+                from workspace_provisioning.partial_apply_recovery_registration import (
+                    registration_values,
+                )
 
             async with self.connect() as connection, self.domain_connect() as domain:
                 await registration_values(
@@ -473,6 +510,8 @@ class OperationDispatcher:
         self._recovery_cursor = rows[-1]["operation_id"] if len(rows) == limit else ""
         delivered = []
         for candidate in rows:
+            if self._recently_dispatched(candidate["operation_id"]):
+                continue
             try:
                 # No DB lock spans the HTTP call. Gateway independently locks and
                 # verifies current lease eligibility before any task is published.
@@ -510,6 +549,7 @@ class OperationDispatcher:
                         )
                     },
                 }
+                self._mark_dispatched(row["operation_id"])
                 if await self._dispatch(request, policy):
                     delivered.append(row["operation_id"])
             except asyncio.CancelledError:
@@ -544,6 +584,7 @@ class OperationDispatcher:
             )
 
     def start(self):
+        self.start_settlement_delivery()
         if not self.enabled or not dispatch_enabled():
             return
         if self._task is None:
@@ -551,18 +592,32 @@ class OperationDispatcher:
                 self._run(), name="superplane-operation-outbox"
             )
 
+    def start_settlement_delivery(self):
+        if self.settlement_delivery is not None and self._settlement_task is None:
+            self._settlement_task = asyncio.create_task(
+                self._run_settlements(), name="superplane-recovery-settlements"
+            )
+
     async def settle_once(self):
-        if (
-            not self.enabled
-            or not dispatch_enabled()
-            or self.settlement_delivery is None
-        ):
+        # Native terminal receipts must remain deliverable while paid work is
+        # paused. The receiver still checks their closed claim and ownership.
+        if self.settlement_delivery is None:
             return ()
         return await self.settlement_delivery.drain_once()
 
+    async def _run_settlements(self):
+        while True:
+            try:
+                await self.settle_once()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.warning("Recovery settlement delivery deferred", exc_info=False)
+            await asyncio.sleep(self.interval)
+
     async def _run(self):
         while True:
-            for deliver in (self.drain_once, self.recover_once, self.settle_once):
+            for deliver in (self.drain_once, self.recover_once):
                 try:
                     await deliver()
                 except asyncio.CancelledError:
@@ -573,11 +628,15 @@ class OperationDispatcher:
             await asyncio.sleep(self.interval)
 
     async def aclose(self):
-        if self._task is not None:
-            self._task.cancel()
+        for task in (self._task, self._settlement_task):
+            if task is not None:
+                task.cancel()
+        for task in (self._task, self._settlement_task):
+            if task is None:
+                continue
             try:
-                await self._task
+                await task
             except asyncio.CancelledError:
                 pass
-            self._task = None
+        self._task = self._settlement_task = None
         await self.transport.aclose()

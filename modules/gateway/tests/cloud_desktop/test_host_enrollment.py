@@ -104,7 +104,7 @@ async def pending_host(approved, run_store):
                 status="verified",
                 manifest_sha256="b" * 64,
                 manifest_version_id="v7",
-                crew_version="0.8.0",
+                crew_version="0.11.2",
                 archive_bucket="fixture-bucket",
                 archive_key=f"crew-checkpoints/{'a' * 52}/verified-one/archive",
                 archive_version_id="v7",
@@ -170,6 +170,39 @@ async def test_current_instance_discovers_only_its_provisioning_run_without_ssm(
     with pytest.raises(HTTPException) as wrong_instance:
         await routes.host_restore_context(request, identity, store)
     assert wrong_instance.value.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_host_context_drops_an_owner_shell_only_checkpoint_from_the_scope(pending_host, monkeypatch):
+    """The gateway's scope must agree with the controller's: both drop the pin by shape.
+
+    The checkpoint still fences this host (it remains the executor's latest verified capture), but
+    the scope the box publishes is the fresh shape, so it never asks for a restore grant.
+    """
+    from starlette.requests import Request
+    from starlette.responses import JSONResponse
+
+    from src.crew import checkpoint_routes as routes
+    from src.crew.checkpoint_store import CrewCheckpointStore
+
+    factory, run_store, _run_id = pending_host
+    async with factory.begin() as db:
+        checkpoint = await db.get(CrewCheckpoint, "verified-one")
+        checkpoint.file_count = 1
+        checkpoint.user_state_files = 0
+    monkeypatch.setattr(routes, "current_crew_store", lambda: run_store)
+    monkeypatch.setattr(routes, "gateway_client_identity", lambda: SimpleNamespace(certificate="public-cert", fingerprint="f" * 64))
+
+    async def public_keys():
+        return JSONResponse({"keys": {"test": "public-key"}})
+
+    monkeypatch.setattr(routes, "model_policy_keys", public_keys)
+    monkeypatch.setattr(routes, "verified_caller_identity", lambda _request: "arn:aws:sts::000000000000:assumed-role/guest/i-0123456789abcdef0")
+    request = Request({"type": "http", "method": "POST", "path": "/crew/host-restore/context", "headers": []})
+    identity = worker_context()
+    identity.requires_host_identity = True
+    result = json.loads((await routes.host_restore_context(request, identity, CrewCheckpointStore(factory))).body)
+    assert result["checkpoint_id"] is None and result["manifest_sha256"] is None and result["restore_manifest_version"] == 0
 
 
 @pytest.mark.asyncio
@@ -317,6 +350,82 @@ async def test_controller_promotes_only_verified_current_host_readback(pending_h
     async with factory() as db:
         box = await db.get(DevBox, "host-box")
         assert (box.auth_readiness == "ready") is is_ready
+
+
+@pytest.mark.asyncio
+async def test_an_owner_shell_only_checkpoint_is_dropped_from_the_restore_scope(pending_host):
+    """A verified capture with no entry outside the owner-shell prefixes is never a restore source.
+
+    The owner's last start pinned exactly that (one file, .codex/owner-shell/config.toml). Readiness
+    must still complete — the home is empty either way — so the scope degrades to the fresh shape a
+    first host gets, and the drop is named on the box's operation as an event rather than silently.
+    """
+    from controller.launch import LaunchTemplate
+
+    from src.shared.models.dev_box import DevBoxEvent, DevBoxOperation
+
+    factory, run_store, _run_id = pending_host
+    async with factory.begin() as db:
+        checkpoint = await db.get(CrewCheckpoint, "verified-one")
+        checkpoint.file_count = 1
+        checkpoint.user_state_files = 0
+        db.add(
+            DevBoxOperation(
+                id="operation-shape",
+                box_id="host-box",
+                user_id="alice",
+                org_id="one",
+                deployment_id="test-deployment",
+                machine_generation=1,
+                action="start",
+                status="succeeded",
+                idempotency_key="shape",
+                request_digest="d" * 64,
+                actor_user_id="alice",
+                provider_token="token-shape",
+            )
+        )
+
+    class Owned(Instance):
+        def describe_instances(self, **kwargs):
+            data = super().describe_instances(**kwargs)
+            data["Reservations"][0]["Instances"][0]["PrivateIpAddress"] = "10.4.0.3"
+            return data
+
+    class Proof:
+        def send_command(self, **kwargs):
+            scope = json.loads(shlex.split(kwargs["Parameters"]["commands"][0])[-1])
+            assert scope["checkpoint_id"] is None and scope["manifest_sha256"] is None
+            assert scope["restore_manifest_version"] == 0
+            return {"Command": {"CommandId": "ready-readback"}}
+
+        def get_command_invocation(self, **kwargs):
+            return {"Status": "Success", "StandardOutputContent": "crew-profile-ok\ncrew-ready-ok\n"}
+
+    template = LaunchTemplate(
+        "lt-example",
+        "4",
+        "us-east-1",
+        image_id="ami-approved",
+        revision="r1",
+        profile_revision="crew-r1",
+        source_revision="a" * 40,
+        gateway_execute_arn="arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev",
+        crew_model_id="us.anthropic.example-v1:0",
+    )
+    assert (
+        await reconcile_host_readiness(
+            factory, Owned(image_id="ami-approved"), Proof(), run_store, (await _host_instance_id(factory)), launch_template=template
+        )
+        is True
+    )
+    async with factory() as db:
+        assert (await db.get(DevBox, "host-box")).auth_readiness == "ready"
+        events = [row.event_type for row in await db.scalars(select(DevBoxEvent))]
+        assert "crew_checkpoint_no_user_state" in events
+        # The capture pointer is untouched: only the restore scope dropped the checkpoint.
+        executor = await db.scalar(select(CrewExecutor).where(CrewExecutor.user_id == "alice"))
+        assert executor.latest_verified_checkpoint_id == "verified-one"
 
 
 @pytest.mark.asyncio
@@ -2764,11 +2873,17 @@ async def test_explicit_owner_enrollment_binds_one_inert_canonical_executor(appr
 @pytest.mark.parametrize("from_pod", (False, True))
 @pytest.mark.parametrize("conflicting_lease", (False, True))
 async def test_verified_current_host_publishes_owner_lease_once(approved, run_store, monkeypatch, conflicting_lease, from_pod):
+    from unittest.mock import AsyncMock
+
     from controller.launch import LaunchTemplate
 
     from src.crew.inventory import CrewExecutorInventory
     from src.crew.targets import CrewLeaseFencedError, CrewOwner, OwnerTargetResolver
 
+    # This fixture models an attested host; its example private address is not
+    # a live endpoint. Transport readiness has its own probe tests.
+    answers = AsyncMock(return_value=True)
+    monkeypatch.setattr("src.crew.host_readiness.crew_host_answers", answers)
     factory, approval, url = approved
     generation = 2 if from_pod else 1
     instance_ref = "i-0123456789abcdef1" if from_pod else "i-0123456789abcdef0"
@@ -2907,7 +3022,7 @@ async def test_verified_current_host_publishes_owner_lease_once(approved, run_st
                 status="verified",
                 manifest_sha256="b" * 64,
                 manifest_version_id="v7",
-                crew_version="0.8.0",
+                crew_version="0.11.2",
                 archive_bucket="fixture-bucket",
                 archive_key=f"crew-checkpoints/{executor.owner_key}/verified-{generation}/archive",
                 archive_version_id="v7",
@@ -2989,12 +3104,15 @@ async def test_verified_current_host_publishes_owner_lease_once(approved, run_st
         # The conflicting mirror still fences the owner's resolution; it no longer withholds the
         # run's activation, which the controller completed at attestation.
         assert run_store.read_run(run_id)["status"] == "active"
+        answers.assert_not_awaited()
         return
     target = await resolver.resolve(owner, now=now)
     assert target.lease.generation == generation and target.lease.target_ref == "host-box"
     assert target.host_run_id == run_id and target.host_fingerprint == "a" * 64
     assert run_store.read_run(run_id)["status"] == "active"
     assert (await resolver.resolve(owner, now=now)).endpoint == "https://10.4.0.3:8443"
+    assert answers.await_count == 2
+    assert all(call.args[0].host_run_id == run_id and call.args[0].lease.generation == generation for call in answers.await_args_list)
     async with factory() as db:
         executor = await db.scalar(select(CrewExecutor).where(CrewExecutor.generation == generation))
         assert (executor.state, executor.generation, executor.lease_generation) == ("ready", generation, generation)
@@ -3010,6 +3128,7 @@ async def test_verified_current_host_publishes_owner_lease_once(approved, run_st
     with pytest.raises(CrewLeaseFencedError):
         await resolver.resolve(owner, now=now)
     assert context_table.get_item(Key={"PK": "crew#one#alice", "SK": "executor"})["Item"] == lease
+    assert answers.await_count == 2
 
 
 @pytest.mark.asyncio

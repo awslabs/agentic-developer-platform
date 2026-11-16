@@ -17,6 +17,7 @@ from src.cloud_desktop.routes import router
 from src.crew.inventory import CrewExecutorInventory
 from src.shared.database import get_db
 from src.shared.models.base import Base
+from src.shared.models.crew_checkpoint import CrewCheckpoint
 from src.shared.models.crew_executor import CrewExecutor, CrewOwnerGeneration
 from src.shared.models.dev_box import (
     DevBox,
@@ -65,6 +66,8 @@ async def database(monkeypatch):
         DevBoxTemplate.__table__,
         CrewExecutor.__table__,
         CrewOwnerGeneration.__table__,
+        # The desktop read reports Crew backup health (src/cloud_desktop/checkpoint_health.py).
+        CrewCheckpoint.__table__,
         DevBox.__table__,
         DevBoxInstance.__table__,
         DevBoxDevice.__table__,
@@ -308,6 +311,7 @@ async def concurrent_database(tmp_path, monkeypatch):
         DevBoxTemplate.__table__,
         CrewExecutor.__table__,
         CrewOwnerGeneration.__table__,
+        CrewCheckpoint.__table__,
         DevBox.__table__,
         DevBoxInstance.__table__,
         DevBoxDevice.__table__,
@@ -1410,6 +1414,83 @@ async def test_idle_stop_then_explicit_retain_release_keeps_owned_workspace_and_
 
 
 @pytest.mark.asyncio
+async def test_cost_summary_aggregates_usage_in_sql_without_loading_rows(database, monkeypatch):
+    """#9548: a two-week-old box on dev owned 939 232 usage rows (one per resource every ~7 s) and every
+    GET /cloud-desktops read loaded them all, taking ~52 s. The summary must come from grouped sums."""
+    from sqlalchemy import event
+
+    http, setup, ec2, launch_template, scan_once = await boot_workspace(database, monkeypatch)
+    start = datetime(2026, 11, 3, 12, 0, tzinfo=UTC)
+    async with database() as db:
+        box = await db.get(DevBox, setup["desktop_id"])
+        resources = list((await db.scalars(select(DevBoxResource))).all())
+        machine = next(item for item in resources if item.resource_kind == "instance")
+        disk = next(item for item in resources if item.resource_kind == "workspace_disk")
+        for resource in (machine, disk):
+            resource.last_observed_at = start
+            resource.last_observed_state = "running" if resource is machine else "present"
+        for index in range(1_200):
+            resource = machine if index % 3 else disk
+            interval_start = start + timedelta(seconds=7 * index)
+            db.add(
+                DevBoxUsage(
+                    id=f"usage-{index}",
+                    box_id=box.id,
+                    resource_id=resource.id,
+                    user_id=box.user_id,
+                    org_id=box.org_id,
+                    deployment_id=box.deployment_id,
+                    machine_generation=1,
+                    interval_start=interval_start,
+                    interval_end=interval_start + timedelta(seconds=7),
+                    units=Decimal("0.001944"),
+                    unit_name="hour" if resource is machine else "gb_hour",
+                    rate_usd=Decimal("0.1"),
+                    cost_usd=Decimal("0.000194") if index % 2 else Decimal("0.000388"),
+                    source_revision="policy:p1:test",
+                    reconciled=index % 5 == 0,
+                    currency="USD",
+                )
+            )
+        await db.commit()
+        expected = {
+            (reconciled, kind): total
+            for reconciled, kind, total in (
+                await db.execute(
+                    select(DevBoxUsage.reconciled, DevBoxResource.resource_kind, func.sum(DevBoxUsage.cost_usd))
+                    .join(DevBoxResource, DevBoxResource.id == DevBoxUsage.resource_id)
+                    .group_by(DevBoxUsage.reconciled, DevBoxResource.resource_kind)
+                )
+            ).all()
+        }
+
+    loaded = []
+
+    def note_load(target, context):
+        loaded.append(target.id)
+
+    event.listen(DevBoxUsage, "load", note_load)
+    try:
+        cost = http.get(f"/cloud-desktops/{box.id}").json()["infrastructure_cost"]
+    finally:
+        event.remove(DevBoxUsage, "load", note_load)
+    assert loaded == [], "the summary must not materialise usage rows"
+    money = lambda value: str(Decimal(str(value or 0)).quantize(Decimal("0.000001")))  # noqa: E731
+    estimated = sum(total for (reconciled, _), total in expected.items() if not reconciled)
+    reconciled_total = sum(total for (reconciled, _), total in expected.items() if reconciled)
+    assert cost["estimated_cost_usd"] == money(estimated)
+    assert cost["reconciled_cost_usd"] == money(reconciled_total)
+    assert cost["known_cost_usd"] == money(estimated + reconciled_total)
+    for kind in ("instance", "workspace_disk"):
+        assert cost["by_kind"][kind]["known_cost_usd"] == money(sum(total for (_, k), total in expected.items() if k == kind))
+        assert cost["by_kind"][kind]["estimated_cost_usd"] == money(
+            sum(total for (reconciled, k), total in expected.items() if k == kind and not reconciled)
+        )
+    assert cost["by_kind"]["instance"]["covered_until"] == (start + timedelta(seconds=7 * 1_200)).replace(tzinfo=None).isoformat()
+    assert cost["estimated_through"] is not None and cost["reconciled_through"] is not None
+
+
+@pytest.mark.asyncio
 async def test_provider_usage_keeps_retained_storage_after_verified_compute_stop(database, monkeypatch):
     from controller.usage import observe_resource
 
@@ -1613,6 +1694,95 @@ async def test_policy_status_reports_denial_without_exposing_another_owner(datab
         await db.commit()
     assert alice.get("/cloud-desktops/policy").status_code == 403
     assert alice.get(f"/cloud-desktops/{setup['desktop_id']}").status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_storage_capacity_refusal_names_the_term_and_breaks_down_the_contribution(database, monkeypatch):
+    """Formerly a single "storage or running-time" message with no numbers (#capacity-refusals).
+
+    The org-scoped branch is safe to report in full: both the aggregate and its breakdown belong
+    to the caller's own tenant.
+    """
+    alice = client(database, context("alice-sub"))
+    async with database() as db:
+        policy = await db.get(DevBoxPolicy, "p1")
+        policy.max_storage_gb = 20
+        await db.commit()
+    denied = alice.get("/cloud-desktops/policy")
+    assert denied.status_code == 200
+    body = denied.json()
+    assert body["reason"] != "Dev Box storage or running-time capacity reached"
+    assert body["reason"] == (
+        "Dev Box storage capacity reached: 30 GB used (0 GB reserved disk + 0 GB retained snapshots + 30 GB requested for "
+        "this box) against a 20 GB limit. Release workspaces or purge retained snapshots from boxes you no longer need, "
+        "or ask an admin to raise the limit."
+    )
+    detail = body["reason_detail"]
+    assert detail["code"] == "dev_box_storage_capacity_reached"
+    assert detail["scope"] == "org"
+    assert detail["limit_gb"] == "20"
+    assert detail["current_gb"] == "30"
+    assert detail["breakdown"] == {"reserved_disk_gb": "0", "retained_snapshots_gb": "0", "requested_disk_gb": "30"}
+    assert create(alice).status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_running_time_capacity_refusal_is_distinguishable_from_the_running_box_count_limit(database):
+    """The box-count limit ("Dev Box running capacity reached") and the hours-budget limit are
+    different quotas; they must not share a message or be confusable from the reason alone."""
+    alice = client(database, context("alice-sub"))
+    async with database() as db:
+        policy = await db.get(DevBoxPolicy, "p1")
+        policy.max_lease_minutes = 120
+        policy.max_running_hours = 1
+        await db.commit()
+    denied = alice.get("/cloud-desktops/policy")
+    assert denied.status_code == 200
+    body = denied.json()
+    assert body["reason"] != "Dev Box storage or running-time capacity reached"
+    assert body["reason"] != "Dev Box running capacity reached"
+    assert body["reason"] == (
+        "Dev Box running-time capacity reached: 2 hours used against a 1 hour limit. Stop or release boxes you are not "
+        "using, or ask an admin to raise the limit."
+    )
+    detail = body["reason_detail"]
+    assert detail["code"] == "dev_box_running_time_capacity_reached"
+    assert detail["scope"] == "org"
+    assert detail["limit_hours"] == "1"
+    assert detail["current_hours"] == "2"
+    assert create(alice).status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_deployment_wide_capacity_refusal_reports_caller_scope_not_other_tenants(database, monkeypatch):
+    """The deployment-wide branch (`org_id is None`) sums every tenant on the deployment. A denied
+    caller must see their own portion and the configured limit, never the cross-tenant total or
+    another org's contribution to it."""
+    other = client(database, context("other-sub", "two"))
+    alice = client(database, context("alice-sub"))
+    assert create(other).status_code == 202
+    async with database() as db:
+        assert await db.scalar(select(func.count(DevBox.id))) == 1
+    monkeypatch.setenv("BG_DEV_BOX_MAX_DEPLOYMENT_STORAGE_GB", "40")
+    denied = alice.get("/cloud-desktops/policy")
+    assert denied.status_code == 200
+    body = denied.json()
+    detail = body["reason_detail"]
+    assert detail["code"] == "dev_box_storage_capacity_reached"
+    assert detail["scope"] == "deployment"
+    assert detail["limit_gb"] == "40"
+    # Alice's own portion only (her requested 30 GB) — never the deployment total of 60 GB
+    # (her 30 + the other tenant's 30 reserved), and no mention of the other tenant.
+    assert detail["current_gb"] == "30"
+    assert detail["breakdown"] == {"reserved_disk_gb": "0", "retained_snapshots_gb": "0", "requested_disk_gb": "30"}
+    assert "60" not in body["reason"]
+    assert "other" not in body["reason"]
+    assert "two" not in body["reason"]
+    assert body["reason"] == (
+        "Dev Box storage capacity reached: the deployment-wide limit of 40 GB has been reached. Your usage is 30 GB "
+        "(0 GB reserved disk + 0 GB retained snapshots). Release workspaces or purge your retained snapshots, or ask an "
+        "admin to free deployment-wide capacity."
+    )
 
 
 @pytest.mark.asyncio

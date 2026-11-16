@@ -32,6 +32,8 @@ class BudgetReadScope:
             EntityType(entity_type)
         except ValueError:
             return False
+        if entity_type == EntityType.NATIVE_SERVICE.value:
+            return False  # Dedicated Transform reads explain allowance and unknown native billing.
         if entity_type == EntityType.PROJECT.value:
             from src.products.budget_routes import accessible_project
 

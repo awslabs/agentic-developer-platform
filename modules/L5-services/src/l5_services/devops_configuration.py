@@ -228,14 +228,13 @@ def manual_investigation_selection(settings):
     try:
         cost = Decimal(limits["max_cost"])
     except (KeyError, InvalidOperation, TypeError, ValueError):
-        raise ValueError("Manual investigation requires a finite USD budget") from None
+        raise ValueError("Manual investigation requires a finite USD planning estimate") from None
     if (
         not cost.is_finite() or cost <= 0 or limits.get("currency") != "USD"
         or type(limits.get("deadline_seconds")) is not int or not 60 <= limits["deadline_seconds"] <= 3600
         or limits.get("max_provider_attempts") != 1 or type(limits.get("max_provider_attempts")) is not int
         or type(limits.get("max_polls")) is not int or not 1 <= limits["max_polls"] <= 60
         or limits.get("concurrency") != 1 or type(limits.get("concurrency")) is not int
-        or not isinstance(limits.get("policy_ref"), dict)
     ):
-        raise ValueError("Manual investigation requires one provider attempt, concurrency one, finite polling and a budget policy")
+        raise ValueError("Manual investigation requires one provider attempt, concurrency one and finite polling")
     return trigger

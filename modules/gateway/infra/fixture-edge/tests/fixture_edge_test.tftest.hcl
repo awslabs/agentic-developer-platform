@@ -1,3 +1,39 @@
+run "controller_execution_is_buffered_without_changing_trust_or_neighbors" {
+  command = plan
+  variables { fixture_edge_enabled = true }
+
+  assert {
+    condition = alltrue([
+      for path in ["/internal/v1/controller-execution", "/internal/v1/controller-execution/{proxy+}"] :
+      jsondecode(local.fixture_api_body).paths[path]["x-amazon-apigateway-any-method"]["x-amazon-apigateway-integration"].responseTransferMode == "BUFFERED" &&
+      jsondecode(local.fixture_api_body).paths[path]["x-amazon-apigateway-any-method"]["x-amazon-apigateway-integration"].timeoutInMillis == 29000
+    ])
+    error_message = "Controller JSON must use buffered responses with a supported timeout."
+  }
+
+  assert {
+    condition = alltrue([
+      for path in keys(local.controller_execution_routes) :
+      jsondecode(local.fixture_api_body).paths[path]["x-amazon-apigateway-any-method"].security == [{ sigv4 = [] }] &&
+      jsondecode(local.fixture_api_body).paths[path]["x-amazon-apigateway-any-method"]["x-amazon-apigateway-auth"].type == "AWS_IAM" &&
+      jsondecode(local.fixture_api_body).paths[path]["x-amazon-apigateway-any-method"]["x-amazon-apigateway-integration"].integrationTarget == var.fixture_alb_arn &&
+      jsondecode(local.fixture_api_body).paths[path]["x-amazon-apigateway-any-method"]["x-amazon-apigateway-integration"].uri == "http://${local.fixture_alb_dns_discovered}${replace(path, "{proxy+}", "{proxy}")}" &&
+      jsondecode(local.fixture_api_body).paths[path]["x-amazon-apigateway-any-method"]["x-amazon-apigateway-integration"].requestParameters["integration.request.header.X-Caller-Identity"] == "context.identity.userArn" &&
+      jsondecode(local.fixture_api_body).paths[path]["x-amazon-apigateway-any-method"]["x-amazon-apigateway-integration"].requestParameters["integration.request.header.X-Adp-Edge-Provenance"] == local.fixture_verified_caller_identity["integration.request.header.X-Adp-Edge-Provenance"]
+    ])
+    error_message = "Every explicit route must preserve verified identity, provenance, fixture target and original URL prefix."
+  }
+
+  assert {
+    condition = alltrue([
+      for path in ["/internal/{proxy+}", "/internal/v1", "/internal/v1/{proxy+}", "/agent/model/{proxy+}"] :
+      jsondecode(local.fixture_api_body).paths[path]["x-amazon-apigateway-any-method"]["x-amazon-apigateway-integration"].responseTransferMode == "STREAM" &&
+      jsondecode(local.fixture_api_body).paths[path]["x-amazon-apigateway-any-method"]["x-amazon-apigateway-integration"].timeoutInMillis == var.integration_timeout_ms
+    ])
+    error_message = "Neighboring internal and model routes must retain streaming and their existing timeout."
+  }
+}
+
 # Tests for the Wave 2 fixture trusted edge — Issue #5836
 #
 # These are MOCKED tests: `command = plan` with a mocked AWS provider, so nothing
@@ -437,8 +473,12 @@ run "every_route_maps_both_trusted_headers" {
   # Exactly two planes today. A third route appearing without a deliberate test
   # update should draw a reviewer's attention.
   assert {
-    condition     = length(keys(jsondecode(local.fixture_api_body).paths)) == 3
-    error_message = "Expected exactly the internal, model and human routes; a new route needs its own auth-mapping assertions."
+    condition = toset(keys(jsondecode(local.fixture_api_body).paths)) == toset([
+      "/internal/{proxy+}", "/internal/v1", "/internal/v1/{proxy+}",
+      "/internal/v1/controller-execution", "/internal/v1/controller-execution/{proxy+}",
+      "/agent/model/{proxy+}", "/{proxy+}",
+    ])
+    error_message = "Expected only the reviewed internal, controller, model and human routes; each route requires auth-mapping assertions."
   }
 }
 

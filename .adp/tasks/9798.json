@@ -1,0 +1,380 @@
+{
+  "version": 2,
+  "issue": 9798,
+  "updated_at": "2026-11-15T04:39:53.679Z",
+  "node_address": "adp-8149/epic-8149/w2/s5",
+  "flow_id": "483b74aa-8da8-462e-a73b-395c91eb4558",
+  "scope_hash": "bb7af13d92a69ccabb5b9ab33dc6f17f5c4d889f8bf979b8b0563034604118f6",
+  "plan": [
+    {
+      "id": "map",
+      "title": "Share one authorized architecture map across Product clients",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "explore",
+      "title": "Explore component responsibilities and evidence without losing accessibility or scope",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "coverage",
+      "title": "Make incomplete architecture coverage visible rather than implying an empty map",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c2",
+        "AC-03-t1",
+        "AC-03-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "isolation",
+      "title": "Prevent false component merges and exposure of hidden sources",
+      "status": "done",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "merge-compatibility",
+      "title": "Preserve map and trace support when incorporating the current base",
+      "status": "in_progress",
+      "taskIds": [
+        "repair-base-conflicts"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Build bounded, qualified Product architecture grouping with evidence and analyzed revisions",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/knowledge/product_map.py"
+      ],
+      "note": "Existing implementation preserved; current map integration checks passed.",
+      "planStep": {
+        "id": "map",
+        "title": "Share one authorized architecture map across Product clients"
+      },
+      "commits": [
+        "0fb48a9"
+      ],
+      "started_at": "2026-11-14T22:43:38.514Z",
+      "finished_at": "2026-11-14T22:53:42.818Z",
+      "run_id": "orch:f5d96c4b-a7c8-5ed8-b6e8-b833b3235437",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; current map integration checks passed."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire map into Product understand and CLI without duplicating retrieval",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/internal/tools_product_map.py",
+        "modules/gateway/cli/adp-knowledge.py",
+        "modules/gateway/cli/command-manifest.json"
+      ],
+      "note": "Map dispatch and manifest remain intact alongside the base's trace command; current CLI/client checks passed.",
+      "planStep": {
+        "id": "map",
+        "title": "Share one authorized architecture map across Product clients"
+      },
+      "commits": [
+        "be13abc"
+      ],
+      "started_at": "2026-11-14T22:53:42.818Z",
+      "finished_at": "2026-11-14T22:53:42.818Z",
+      "run_id": "orch:f5d96c4b-a7c8-5ed8-b6e8-b833b3235437",
+      "attempt": 1,
+      "checkpoint_note": "Map dispatch and manifest remain intact alongside the base's trace command; current CLI/client checks passed."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Assert matching map identities, responsibilities and authorized evidence in integration fixtures (SCN-01)",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/agent-context/tests/integration/test_product_map.py",
+        "modules/gateway/tests/cli/test_adp_knowledge.py"
+      ],
+      "note": "Current map/trace integration run passed 20 tests; CLI, manifest, and trace-client run passed 96 tests.",
+      "planStep": {
+        "id": "map",
+        "title": "Share one authorized architecture map across Product clients"
+      },
+      "started_at": "2026-11-14T22:53:42.818Z",
+      "finished_at": "2026-11-14T22:53:42.818Z",
+      "run_id": "orch:f5d96c4b-a7c8-5ed8-b6e8-b833b3235437",
+      "attempt": 1,
+      "checkpoint_note": "Current map/trace integration run passed 20 tests; CLI, manifest, and trace-client run passed 96 tests."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Add keyboard-accessible Explore navigation and evidence drill-down with Product-switch isolation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/components/knowledge/ProductExplore.tsx",
+        "modules/gateway/frontend/src/pages/Knowledge.tsx"
+      ],
+      "note": "Implementation preserved; current Explore and Knowledge component tests passed.",
+      "planStep": {
+        "id": "explore",
+        "title": "Explore component responsibilities and evidence without losing accessibility or scope"
+      },
+      "commits": [
+        "241aaa1"
+      ],
+      "started_at": "2026-11-14T22:53:42.818Z",
+      "finished_at": "2026-11-14T22:55:40.302Z",
+      "run_id": "orch:f5d96c4b-a7c8-5ed8-b6e8-b833b3235437",
+      "attempt": 1,
+      "checkpoint_note": "Implementation preserved; current Explore and Knowledge component tests passed."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Exercise keyboard navigation, optional trace state and delayed Product switch in component tests (SCN-02)",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/components/knowledge/ProductExplore.test.tsx",
+        "modules/gateway/frontend/src/__tests__/pages/Knowledge.test.tsx"
+      ],
+      "note": "Component assertions passed on the repaired tree. Hosted browser validation remains pending.",
+      "planStep": {
+        "id": "explore",
+        "title": "Explore component responsibilities and evidence without losing accessibility or scope"
+      },
+      "commits": [
+        "18fbd14"
+      ],
+      "started_at": "2026-11-14T22:55:40.302Z",
+      "finished_at": "2026-11-14T22:55:40.302Z",
+      "run_id": "orch:f5d96c4b-a7c8-5ed8-b6e8-b833b3235437",
+      "attempt": 1,
+      "checkpoint_note": "Component assertions passed on the repaired tree. Hosted browser validation remains pending."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Preserve partial, stale, mixed-version and truncated coverage in map responses without Neptune",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/knowledge/product_map.py"
+      ],
+      "note": "Existing implementation preserved; current map coverage assertions passed.",
+      "planStep": {
+        "id": "coverage",
+        "title": "Make incomplete architecture coverage visible rather than implying an empty map"
+      },
+      "started_at": "2026-11-14T22:53:42.818Z",
+      "finished_at": "2026-11-14T22:53:42.818Z",
+      "run_id": "orch:f5d96c4b-a7c8-5ed8-b6e8-b833b3235437",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; current map coverage assertions passed."
+    },
+    {
+      "id": "AC-03-c2",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Show coverage and limits beside still-inspectable components in Explore",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/components/knowledge/ProductExplore.tsx"
+      ],
+      "note": "Existing implementation preserved; current component checks passed.",
+      "planStep": {
+        "id": "coverage",
+        "title": "Make incomplete architecture coverage visible rather than implying an empty map"
+      },
+      "commits": [
+        "acd79e2",
+        "41b4906"
+      ],
+      "started_at": "2026-11-14T22:55:40.302Z",
+      "finished_at": "2026-11-14T23:41:36.478Z",
+      "run_id": "orch:f5d96c4b-a7c8-5ed8-b6e8-b833b3235437",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; current component checks passed."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Assert partial, mixed-version and truncated server map coverage in integration fixtures (SCN-03)",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/agent-context/tests/integration/test_product_map.py"
+      ],
+      "note": "Passed in the current map integration run.",
+      "planStep": {
+        "id": "coverage",
+        "title": "Make incomplete architecture coverage visible rather than implying an empty map"
+      },
+      "started_at": "2026-11-14T22:53:42.818Z",
+      "finished_at": "2026-11-14T22:53:42.818Z",
+      "run_id": "orch:f5d96c4b-a7c8-5ed8-b6e8-b833b3235437",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the current map integration run."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Assert incomplete coverage and existing component inspection in frontend component tests (SCN-03)",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/components/knowledge/ProductExplore.test.tsx"
+      ],
+      "note": "Passed on the repaired tree.",
+      "planStep": {
+        "id": "coverage",
+        "title": "Make incomplete architecture coverage visible rather than implying an empty map"
+      },
+      "started_at": "2026-11-14T23:41:36.478Z",
+      "finished_at": "2026-11-14T23:41:36.478Z",
+      "run_id": "orch:f5d96c4b-a7c8-5ed8-b6e8-b833b3235437",
+      "attempt": 1,
+      "checkpoint_note": "Passed on the repaired tree."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Qualify joins and filter hidden sources before assembling nodes, edges, summaries and evidence",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/knowledge/product_map.py"
+      ],
+      "note": "Authorization and source-qualified assembly remain unchanged; current isolation assertions passed.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Prevent false component merges and exposure of hidden sources"
+      },
+      "started_at": "2026-11-14T22:53:42.818Z",
+      "finished_at": "2026-11-14T22:53:42.818Z",
+      "run_id": "orch:f5d96c4b-a7c8-5ed8-b6e8-b833b3235437",
+      "attempt": 1,
+      "checkpoint_note": "Authorization and source-qualified assembly remain unchanged; current isolation assertions passed."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Assert same-name source identities remain separate in integration fixtures (SCN-04)",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/agent-context/tests/integration/test_product_map.py"
+      ],
+      "note": "Passed in the current map integration run.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Prevent false component merges and exposure of hidden sources"
+      },
+      "started_at": "2026-11-14T22:53:42.818Z",
+      "finished_at": "2026-11-14T22:53:42.818Z",
+      "run_id": "orch:f5d96c4b-a7c8-5ed8-b6e8-b833b3235437",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the current map integration run."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Assert hidden sources disappear from all map projections and evidence links (SCN-04)",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/agent-context/tests/integration/test_product_map.py"
+      ],
+      "note": "Passed in the current map integration run.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Prevent false component merges and exposure of hidden sources"
+      },
+      "started_at": "2026-11-14T22:53:42.818Z",
+      "finished_at": "2026-11-14T22:53:42.818Z",
+      "run_id": "orch:f5d96c4b-a7c8-5ed8-b6e8-b833b3235437",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the current map integration run."
+    },
+    {
+      "id": "repair-base-conflicts",
+      "kind": "code",
+      "criterion": "AC-01 and current-base compatibility",
+      "title": "Resolve the prepared merge while retaining both Product map and trace entry points",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/cli/adp-knowledge.py",
+        "modules/gateway/src/knowledge/routes.py"
+      ],
+      "note": "Mechanical conflict resolution only. Both CLI commands and HTTP routes are verified. No unmerged entries remain; staged whitespace checks pass. Changes await controller publication.",
+      "planStep": {
+        "id": "merge-compatibility",
+        "title": "Preserve map and trace support when incorporating the current base"
+      },
+      "started_at": "2026-11-15T04:39:53.679Z",
+      "finished_at": "2026-11-15T04:39:53.679Z",
+      "run_id": "bd7b6aa5-b908-55bc-afc7-5fa3a842ba84",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical conflict resolution only. Both CLI commands and HTTP routes are verified. No unmerged entries remain; staged whitespace checks pass. Changes await controller publication."
+    }
+  ]
+}

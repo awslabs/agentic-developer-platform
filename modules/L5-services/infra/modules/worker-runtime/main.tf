@@ -58,7 +58,7 @@ resource "aws_lambda_function" "worker" {
   runtime           = "python3.12"
   handler           = "l5_services.workers.execution.lambda_handler"
   role              = aws_iam_role.worker.arn
-  timeout           = var.service_id == "security" ? 900 : 25
+  timeout           = var.service_id == "security" ? 900 : (var.service_id == "devops" ? 120 : (var.service_id == "transform" ? local.transform_worker_timeout_seconds : 25))
   memory_size       = var.service_id == "security" ? 1536 : 512
   s3_bucket         = var.worker_artifact_bucket
   s3_key            = var.worker_artifact_key
@@ -88,4 +88,12 @@ resource "aws_lambda_function" "worker" {
   }
 
   depends_on = [aws_cloudwatch_log_group.worker, aws_iam_role_policy.worker]
+}
+
+# A run intentionally sends its next durable poll back to this queue. Lambda's
+# default recursion cutoff would stop a healthy assessment after ~16 steps.
+# SQL deadlines, poll limits, dispatch limits and fenced claims bound this loop.
+resource "aws_lambda_function_recursion_config" "worker" {
+  function_name  = aws_lambda_function.worker.function_name
+  recursive_loop = "Allow"
 }

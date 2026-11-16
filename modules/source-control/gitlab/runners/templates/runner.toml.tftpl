@@ -6,27 +6,35 @@
   limit = 2
   request_concurrency = 1
   debug_trace_disabled = true
+  environment = ["HOME=/tmp", "FF_NETWORK_PER_BUILD=1", "ADP_GATEWAY_URL=${gateway_url}", "BUILDKIT_HOST=unix:///run/adp-buildkit/buildkitd.sock"]
   [runners.docker]
     image = "${image}"
-    allowed_images = ["${image}"]
+    # Empty lists allow qualified images too; "*" does not match a slash.
+    allowed_images = []
     helper_image = "${helper_image}"
-    pull_policy = "never"
-    allowed_pull_policies = ["never"]
-    user = "10001:10001"
-    allowed_users = ["10001:10001"]
-    disable_entrypoint_overwrite = true
-    volumes = ["/builds", "/cache"]
-    extra_hosts = ["${gitlab_host}:${gitlab_ip}", "s3.${aws_region}.amazonaws.com:${cache_ip}"]
+    pull_policy = "if-not-present"
+    allowed_pull_policies = ["always", "if-not-present"]
+    disable_entrypoint_overwrite = false
+    volumes = ["/builds", "/cache", "/opt/adp-ci:/opt/adp-ci:ro", "/run/adp-buildkit:/run/adp-buildkit:ro"]
+    extra_hosts = ["${gitlab_host}:${gitlab_ip}", "${cache_host}:${cache_ip}"]
+    dns = ["1.1.1.1"]
     privileged = false
     services_privileged = false
-    services_limit = 0
+    services_limit = 3
+    allowed_services = []
     cap_drop = ["ALL"]
     services_cap_drop = ["ALL"]
+    cap_add = ["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"]
+    services_cap_add = ["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"]
     security_opt = ["no-new-privileges:true"]
     services_security_opt = ["no-new-privileges:true"]
     memory = "4g"
     memory_swap = "4g"
     cpus = "1"
+    service_memory = "1g"
+    service_memory_swap = "1g"
+    service_cpus = "0.5"
+    shm_size = 536870912
   [runners.cache]
     Type = "s3"
     Path = "group/${group_id}"
@@ -35,7 +43,7 @@
       BucketName = "${cache_bucket}"
       BucketLocation = "${aws_region}"
       AuthenticationType = "iam"
-      ServerAddress = "s3.${aws_region}.amazonaws.com"
+      ServerAddress = "${cache_host}"
       PathStyle = true
   [runners.autoscaler]
     plugin = "fleeting-plugin-aws"

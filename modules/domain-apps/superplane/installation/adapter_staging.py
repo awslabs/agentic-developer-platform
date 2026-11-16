@@ -7,6 +7,7 @@ import ssl
 import httpx
 import json
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 from .api_adapters import project, verify_role
 from .config import Refusal, digest, require
@@ -499,7 +500,8 @@ def require_quiescent(installer, *, shared=True):
     from . import lifecycle_worker
 
     current = installer.existing(api_document(installer))
-    if shared and lifecycle_worker.enabled(installer.env):
+    native = lifecycle_worker.enabled(installer.env)
+    if native and (shared or current is not None):
         if current is None:
             lifecycle_worker.quiescence_job(installer)
         else:
@@ -515,18 +517,47 @@ def require_quiescent(installer, *, shared=True):
         "Cannot stage a foreign API Deployment",
     )
 
-    counts = installer.json(
-        installer.kube(
-            "exec",
-            "deployment/superplane-api",
-            "-n",
-            installer.env["namespace"],
-            "--",
-            "python",
-            "-c",
-            QUIESCENCE_PROGRAM,
+    arguments = [
+        "exec",
+        *(["-i"] if native else []),
+        "deployment/superplane-api",
+        "-n",
+        installer.env["namespace"],
+        "--",
+        "python",
+        "-c",
+        Path(__file__).with_name("native_quiescence.py").read_text()
+        if native
+        else QUIESCENCE_PROGRAM,
+    ]
+    data = (
+        json.dumps(
+            {
+                "org_id": installer.env["org_id"],
+                "adp_org_id": installer.env["adp_org_id"],
+                "domain_schema": installer.env["database"]["schema"],
+                "operation_schema": installer.env["paid_worker"]["operation_schema"],
+            }
         )
+        if native
+        else None
     )
+    observed = installer.json(installer.kube(*arguments, data=data))
+    if native:
+        require(
+            observed.get("version") == 1
+            and observed.get("org_id") == installer.env["org_id"]
+            and observed.get("adp_org_id") == installer.env["adp_org_id"]
+            and observed.get("database_row_mutations") is False
+            and isinstance(observed.get("dormant_workspaces"), list),
+            "Native workspace quiescence evidence differs",
+        )
+        # Recheck the protected source after reading both stores. No receipt
+        # substitutes for current shared operation, lease and outbox quiescence.
+        lifecycle_worker.proof(installer, "quiescent")
+        counts = observed.get("counts", {})
+    else:
+        counts = observed
     require(
         set(counts)
         == {
@@ -541,9 +572,14 @@ def require_quiescent(installer, *, shared=True):
     )
     installer.receipt["adapter_quiescence"] = {
         "counts": counts,
-        "active_work_verified": shared or not lifecycle_worker.enabled(installer.env),
+        "active_work_verified": True,
         "domain_work_verified": True,
         "observed_at": datetime.now(UTC).isoformat(),
+        **(
+            {"dormant_native_workspaces": observed["dormant_workspaces"]}
+            if native
+            else {}
+        ),
     }
     installer.save()
 

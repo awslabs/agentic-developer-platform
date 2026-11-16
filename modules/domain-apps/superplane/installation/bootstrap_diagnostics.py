@@ -16,6 +16,18 @@ from .provider_authority import require
 
 
 ROOT = Path(__file__).with_name("evidence") / "bootstrap-diagnostics-20261028"
+COMPONENT_ROOT = Path(__file__).with_name("evidence") / "bootstrap-diagnostics-20261102"
+
+
+def component_source(cluster, namespace, name):
+    """Select only the separately reviewed management-component worker."""
+    from .bootstrap_current_diagnostics import matches
+
+    return matches(cluster, namespace, name) or (cluster, namespace, name) == (
+        "adp-dev-eks-cluster",
+        "superplane",
+        "superplane-paid-worker-6nf6p-2gs8d",
+    )
 
 
 def digest(value):
@@ -24,13 +36,33 @@ def digest(value):
     ).hexdigest()
 
 
+def mutation_identity(value):
+    """Credential-free API evidence for the finite pod mutation history."""
+    return digest(
+        {
+            key: value.get(key)
+            for key in (
+                "auditID",
+                "stage",
+                "verb",
+                "objectRef",
+                "responseStatus",
+                "requestObject",
+                "responseObject",
+                "requestReceivedTimestamp",
+                "stageTimestamp",
+            )
+        }
+    )
+
+
 def instant(value):
     result = datetime.fromisoformat(value.replace("Z", "+00:00"))
     require(result.tzinfo is not None)
     return result
 
 
-def environment(session, known, *, created, management_region):
+def environment(session, known, *, created, management_region, precise=False):
     """Bind envFrom imports while the original runtime ConfigMap is retained.
 
     Kubernetes audit logs omit ConfigMap data, so the still-current object plus
@@ -69,12 +101,23 @@ def environment(session, known, *, created, management_region):
         "logs", **({"region_name": management_region} if management_region else {})
     )
     now, count, reads = datetime.now(timezone.utc), 0, 0
+    pattern = json.dumps(expected["name"])
+    if precise:
+        pattern = (
+            '{ $.objectRef.resource = "configmaps" && $.objectRef.namespace = '
+            + json.dumps(expected["namespace"])
+            + " && ($.objectRef.name = "
+            + json.dumps(expected["name"])
+            + " || $.responseObject.metadata.name = "
+            + json.dumps(expected["name"])
+            + ") }"
+        )
     for page in client.get_paginator("filter_log_events").paginate(
         logGroupName=f"/aws/eks/{known['cluster']}/cluster",
         logStreamNamePrefix="kube-apiserver-audit-",
         startTime=int((created - timedelta(minutes=5)).timestamp() * 1000),
         endTime=int(now.timestamp() * 1000),
-        filterPattern=json.dumps(expected["name"]),
+        filterPattern=pattern,
     ):
         for event in page.get("events", []):
             count += 1
@@ -106,8 +149,25 @@ def qualify(
     audit=None,
 ):
     """Accept the fixed complete audit set, with unchanged source and operator."""
-    known = json.loads((ROOT / "qualification.json").read_text())
     metadata = pod["metadata"]
+    from .bootstrap_current_diagnostics import matches, qualify as current_qualify
+
+    if matches(cluster, metadata["namespace"], metadata["name"]):
+        current_qualify(
+            events,
+            cluster=cluster,
+            pod=pod,
+            creation_event=creation_event,
+            terminals=terminals,
+            session=session,
+            management_region=management_region,
+            environment_history=environment_history,
+        )
+        return None
+    components = component_source(cluster, metadata["namespace"], metadata["name"])
+    root = COMPONENT_ROOT if components else ROOT
+    known = json.loads((root / "qualification.json").read_text())
+    require(not components or environment_history is None)
     actual = [
         (event, value)
         for event, value in events
@@ -121,6 +181,7 @@ def qualify(
         known["pod_name"],
         known["pod_uid"],
     )
+    require(not components or selected)
     if not selected and not actual:
         require(environment_history is None)
         return  # Ordinary bootstrap sources with no diagnostic session.
@@ -148,17 +209,41 @@ def qualify(
         for execution in known["execs"]
         for stage in execution["stages"]
     }
-    require(len(expected) == 8 and len(known["execs"]) == 4)
+    require(
+        len(expected) == (110 if components else 8)
+        and len(known["execs"]) == (55 if components else 4)
+    )
     require(
         len(actual) == len(expected)
         and {event["eventId"] for event, _ in actual} == set(expected)
     )
+    if components:
+        mutations = [
+            (event, value)
+            for event, value in events
+            if value.get("verb") not in {"get", "list", "watch"}
+        ]
+        require(
+            len(mutations) == len(known["mutations"]) == 8
+            and {event["eventId"] for event, _ in mutations} == set(known["mutations"])
+            and all(
+                mutation_identity(value) == known["mutations"][event["eventId"]]
+                for event, value in mutations
+            )
+        )
     # An exec ref may omit UID. The unique creation and all pod observations
     # must describe this same lifetime, and every stream falls inside it.
     for _, value in events:
-        observed = value.get("responseObject", {}).get("metadata", {})
+        response = value.get("responseObject", {})
+        observed = response.get("metadata", {})
         if observed.get("name") == known["pod_name"]:
             require(observed.get("uid") == known["pod_uid"])
+            if components and response.get("kind") == "Pod":
+                require(
+                    response["spec"]["containers"] == pod["spec"]["containers"]
+                    and response["spec"]["volumes"] == pod["spec"]["volumes"]
+                    and not response["spec"].get("ephemeralContainers")
+                )
     for event, value in actual:
         execution, stage = expected[event["eventId"]]
         require(
@@ -183,14 +268,15 @@ def qualify(
         )
         user = value.get("user", {})
         extra = user.get("extra", {})
+        actor = known["actors"][execution["actor"]] if components else execution
         require(
-            user.get("username") == execution["user_arn"]
-            and extra.get("arn") == [execution["user_arn"]]
-            and extra.get("principalId") == execution["principal_id"]
-            and extra.get("canonicalArn") == execution["canonical_arn"]
-            and extra.get("sessionName") == [execution["user_arn"].rsplit("/", 1)[1]]
-            and value.get("sourceIPs") == execution["source_ips"]
-            and value.get("userAgent") == execution["user_agent"]
+            user.get("username") == actor["user_arn"]
+            and extra.get("arn") == [actor["user_arn"]]
+            and extra.get("principalId") == actor["principal_id"]
+            and extra.get("canonicalArn") == actor["canonical_arn"]
+            and extra.get("sessionName") == [actor["user_arn"].rsplit("/", 1)[1]]
+            and value.get("sourceIPs") == actor["source_ips"]
+            and value.get("userAgent") == actor["user_agent"]
         )
         uri = value.get("requestURI", "")
         require(
@@ -205,18 +291,32 @@ def qualify(
             == f"/api/v1/namespaces/{known['namespace']}/pods/{known['pod_name']}/exec"
         )
         query = parse_qs(parsed.query, strict_parsing=True)
-        source = (ROOT / known["sources"][execution["query_hash"]]).read_bytes()
+        source = (root / known["sources"][execution["query_hash"]]).read_bytes()
         require(hashlib.sha256(source).hexdigest() == execution["query_hash"])
         require(
             query
             == {
-                "command": ["/opt/executor/bin/python", "-S", "-c", source.decode()],
+                "command": [
+                    *(
+                        ["python", "-B"]
+                        if components
+                        else ["/opt/executor/bin/python", "-S"]
+                    ),
+                    "-c",
+                    source.decode(),
+                ],
                 "container": ["paid-worker"],
                 "stderr": ["true"],
-                "stdin": ["true"],
+                **({} if components else {"stdin": ["true"]}),
                 "stdout": ["true"],
             }
         )
     if environment_history is not None:
         return environment_history.qualify(known, pod, created, ended, audit)
-    environment(session, known, created=created, management_region=management_region)
+    environment(
+        session,
+        known,
+        created=created,
+        management_region=management_region,
+        precise=components,
+    )

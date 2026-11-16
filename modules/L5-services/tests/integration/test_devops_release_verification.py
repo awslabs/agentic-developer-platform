@@ -618,12 +618,13 @@ async def test_gateway_release_verification_authorization(tmp_path, denial):
     from l5_services.models.binding import Binding
     from src import l5_integration
     from src.auth.aws_connection_authority import connection_binding
-    from src.products.models import Product
+    from src.products.models import Product, ProductProjectBinding, Project
     from src.shared.models.base import Base as GatewayBase
     from src.shared.models.budget import BudgetConfig
     from src.shared.models.onboarding import TenantMembership
     from src.shared.models.organization import Organization, Team, TeamMembership, User
     from src.shared.models.vault import CredentialServiceDelegation, UserCredential
+    from src.shared.schemas.auth import TokenContext
 
     scope, request, observation, verified = fixture_data()
     now = datetime.now(UTC)
@@ -640,6 +641,7 @@ async def test_gateway_release_verification_authorization(tmp_path, denial):
     if denial == "binding":
         request["binding_id"] = "other-binding"
     settings = {key: verified[key] for key in ("profile_ref", "visibility", "classification", "limits")}
+    settings["profile_ref"] = {**settings["profile_ref"], "record_revision": "1"}
     settings.update(enabled=True, devops={
         "region": verified["provider_identity"]["region"],
         "hosting_connection_ref": verified["connection_ref"], "trigger_policies": [trigger]})
@@ -667,6 +669,9 @@ async def test_gateway_release_verification_authorization(tmp_path, denial):
             Product(tenant_id=scope["tenant_id"], id=scope["product_id"], name="Release product",
                     purpose="Offline authorization fixture", intended_users=[], owner_user_id=scope["owner_id"],
                     team_id="team-one", starting_point="new", created_by=scope["owner_id"]),
+            Project(tenant_id=scope["tenant_id"], id=scope["project_id"], name="Release project",
+                    owner_user_id=scope["owner_id"], configuration={"selected_capabilities": [
+                        {"capability": "devops", "ownership_mode": "managed"}]}),
             credential, grant,
         ])
         if denial != "missing_team_membership":
@@ -688,6 +693,8 @@ async def test_gateway_release_verification_authorization(tmp_path, denial):
             id=verified["limits"]["policy_ref"]["record_id"], org_id=scope["tenant_id"], entity_type="org",
             entity_id=scope["tenant_id"], period_type="daily", budget_amount_usd=Decimal(100), enforcement_mode="hard"))
         await session.flush()
+        session.add(ProductProjectBinding(tenant_id=scope["tenant_id"], product_id=scope["product_id"],
+                    project_id=scope["project_id"], is_base=True, provenance={}))
         credential.aws_verified_binding = connection_binding(credential)
         await session.commit()
 
@@ -700,8 +707,9 @@ async def test_gateway_release_verification_authorization(tmp_path, denial):
     async def publish(envelope, delay):
         messages.append(envelope)
 
-    actor = SimpleNamespace(org_id=scope["tenant_id"], account_type="human", team_id="team-one", is_admin=False,
-                            user_id="other-owner" if denial == "owner" else scope["owner_id"])
+    actor = TokenContext(org_id=scope["tenant_id"], account_type="human", team_id="team-one", is_admin=False,
+                         department_id="department-one", cognito_username="", expires_at=now + timedelta(hours=1),
+                         user_id="other-owner" if denial == "owner" else scope["owner_id"])
 
     async def backend():
         async with sessions() as session:
@@ -721,8 +729,10 @@ async def test_gateway_release_verification_authorization(tmp_path, denial):
             assert not (await independent.scalars(select(Work))).all()
             assert not messages and reader.calls == 1
         else:
-            assert response.status_code == (403 if denial in {
-                "delegated_capability", "revoked_membership", "missing_team_membership"} else 404), response.text
+            # Product scope hides inaccessible records before provider authority is evaluated.
+            assert response.status_code == (403 if denial == "delegated_capability" else 404), response.text
+            if denial != "delegated_capability":
+                assert response.json()["detail"] == {"code": "not_found"}
             assert not (await independent.scalars(select(Run))).all()
             assert not (await independent.scalars(select(Work))).all()
             assert not (await independent.scalars(select(AdmissionPreparation))).all()

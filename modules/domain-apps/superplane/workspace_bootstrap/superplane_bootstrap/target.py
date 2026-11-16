@@ -112,6 +112,10 @@ class VerifiedTarget:
     certificate_authority_data: str
     principal_arn: str
     cluster_ownership: str
+    # The live provider observation, not the requested or saved-plan version.
+    # Older non-kubectl consumers can retain an absent value; real kubectl
+    # transport binding refuses it before contacting Kubernetes.
+    version: str = ""
 
     @property
     def is_adopted(self) -> bool:
@@ -219,4 +223,5 @@ def verify_target(
         certificate_authority_data=observed.certificate_authority_data,
         principal_arn=provider.principal_arn,
         cluster_ownership=cluster_ownership,
+        version=observed.version,
     )

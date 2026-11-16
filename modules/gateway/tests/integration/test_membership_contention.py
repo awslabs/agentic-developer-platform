@@ -46,6 +46,7 @@ async def members(pg_sessions, pg_url):
                 )
             )
             cursor.execute(sql.SQL("GRANT UPDATE ON orchestration_nodes TO {}").format(sql.Identifier(role)))
+            cursor.execute(sql.SQL("GRANT INSERT ON orchestration_actions TO {}").format(sql.Identifier(role)))
     async with factory() as session:
         assert not await session.scalar(text("SELECT rolsuper FROM pg_roles WHERE rolname = current_user"))
         session.add_all([Organization(id=ORG, name=ORG), Organization(id="unrelated", name="unrelated")])

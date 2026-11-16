@@ -1,0 +1,437 @@
+{
+  "version": 2,
+  "issue": 9729,
+  "updated_at": "2026-11-11T11:43:40.591Z",
+  "node_address": "devlake-poc-8887/epic-8887/w02-pilot/recovery-negative-build-evidence",
+  "flow_id": "77273271-7f72-4388-a118-366d2c154cc5",
+  "scope_hash": "7de323283f7f37fe7a178040d53f39181683debd2cf2028e861b6e57f3243181",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Preserve a complete failure-to-successor recovery sequence",
+      "status": "in_progress",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "R1",
+        "R2"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "P2",
+      "title": "Refuse plausible but disconnected evidence",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "AC-02-t4",
+        "AC-02-t5",
+        "AC-02-t6"
+      ],
+      "completed": 7,
+      "total": 7
+    },
+    {
+      "id": "P3",
+      "title": "Keep the original acceptance mapping and honest handoff",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c-wire",
+        "AC-03-t1"
+      ],
+      "completed": 3,
+      "total": 3
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Observe a correlated native recovery and failed-build-to-retry sequence",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/native_source.py",
+        "modules/insights/poc/devlake/s09_build_source.py",
+        "modules/insights/poc/devlake/verify_campaign.py"
+      ],
+      "note": "Existing completed status retained. R1 repairs the collector-to-recovery boundary.",
+      "planStep": {
+        "id": "P1",
+        "title": "Preserve a complete failure-to-successor recovery sequence"
+      },
+      "commits": [
+        "36655eb",
+        "6bd178c",
+        "f2f7d27"
+      ],
+      "started_at": "2026-11-11T10:42:52.537Z",
+      "finished_at": "2026-11-11T11:01:45.516Z",
+      "run_id": "orch:95872737-8d8d-5ee2-9c62-b9ebea4e3531",
+      "attempt": 1,
+      "checkpoint_note": "Existing completed status retained. R1 repairs the collector-to-recovery boundary."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect private input restoration and receipts to existing campaign entry points and consumers",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/devlake-poc-qualify.yml",
+        ".github/workflows/devlake-poc-provider-fixture-source.yml",
+        ".github/workflows/devlake-poc-s09-build-source.yml",
+        ".github/workflows/devlake-poc-native-source.yml",
+        "modules/insights/poc/devlake/checkpoint_store.py",
+        "modules/insights/poc/devlake/fixture_recovery.py",
+        "modules/insights/poc/devlake/source_reader.py"
+      ],
+      "note": "Existing completed status retained. R2 repairs the retry artifact filename contract.",
+      "planStep": {
+        "id": "P1",
+        "title": "Preserve a complete failure-to-successor recovery sequence"
+      },
+      "commits": [
+        "98a4f10",
+        "a3d52a4"
+      ],
+      "started_at": "2026-11-11T10:49:50.084Z",
+      "finished_at": "2026-11-11T11:01:45.516Z",
+      "run_id": "orch:95872737-8d8d-5ee2-9c62-b9ebea4e3531",
+      "attempt": 1,
+      "checkpoint_note": "Existing completed status retained. R2 repairs the retry artifact filename contract."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run controlled native recovery, build retry and fresh-runner scenario tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s07.py",
+        "modules/insights/tests/devlake_poc/test_s09_build_source.py"
+      ],
+      "note": "Strengthened regressions execute all three S07 criteria through the real collector and pass S09 output through the approved artifact reader.",
+      "planStep": {
+        "id": "P1",
+        "title": "Preserve a complete failure-to-successor recovery sequence"
+      },
+      "commits": [
+        "5f4a743",
+        "55ac0b1"
+      ],
+      "started_at": "2026-11-11T11:01:45.516Z",
+      "finished_at": "2026-11-11T11:01:45.516Z",
+      "run_id": "orch:95872737-8d8d-5ee2-9c62-b9ebea4e3531",
+      "attempt": 1,
+      "checkpoint_note": "Strengthened regressions execute all three S07 criteria through the real collector and pass S09 output through the approved artifact reader."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Reject invalid recovery, build and successor links at producers and consumers",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/verify_campaign.py",
+        "modules/insights/poc/devlake/native_source.py",
+        "modules/insights/poc/devlake/resume_campaign.py",
+        "modules/insights/poc/devlake/native_recovery.py",
+        "modules/insights/poc/devlake/s09_build_source.py"
+      ],
+      "note": "Existing validation remains intact; missing and foreign campaign-pin regressions pass.",
+      "planStep": {
+        "id": "P2",
+        "title": "Refuse plausible but disconnected evidence"
+      },
+      "commits": [
+        "92bbc73"
+      ],
+      "started_at": "2026-11-11T11:01:45.516Z",
+      "finished_at": "2026-11-11T11:06:56.610Z",
+      "run_id": "orch:95872737-8d8d-5ee2-9c62-b9ebea4e3531",
+      "attempt": 1,
+      "checkpoint_note": "Existing validation remains intact; missing and foreign campaign-pin regressions pass."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run controlled negative scenario for missing chain links",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s07.py"
+      ],
+      "note": "Existing completed status retained; affected S07 suite passes.",
+      "planStep": {
+        "id": "P2",
+        "title": "Refuse plausible but disconnected evidence"
+      },
+      "started_at": "2026-11-11T11:06:56.610Z",
+      "finished_at": "2026-11-11T11:06:56.610Z",
+      "run_id": "orch:95872737-8d8d-5ee2-9c62-b9ebea4e3531",
+      "attempt": 1,
+      "checkpoint_note": "Existing completed status retained; affected S07 suite passes."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run controlled negative scenario for reordered chain links",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s07.py"
+      ],
+      "note": "Existing completed status retained; affected S07 suite passes.",
+      "planStep": {
+        "id": "P2",
+        "title": "Refuse plausible but disconnected evidence"
+      },
+      "started_at": "2026-11-11T11:06:56.610Z",
+      "finished_at": "2026-11-11T11:06:56.610Z",
+      "run_id": "orch:95872737-8d8d-5ee2-9c62-b9ebea4e3531",
+      "attempt": 1,
+      "checkpoint_note": "Existing completed status retained; affected S07 suite passes."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run controlled negative scenario for foreign chain links",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s07.py"
+      ],
+      "note": "Existing completed status retained; affected S07 suite passes.",
+      "planStep": {
+        "id": "P2",
+        "title": "Refuse plausible but disconnected evidence"
+      },
+      "started_at": "2026-11-11T11:06:56.610Z",
+      "finished_at": "2026-11-11T11:06:56.610Z",
+      "run_id": "orch:95872737-8d8d-5ee2-9c62-b9ebea4e3531",
+      "attempt": 1,
+      "checkpoint_note": "Existing completed status retained; affected S07 suite passes."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run controlled negative scenario for replayed chain links",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s07.py"
+      ],
+      "note": "Existing completed status retained; affected S07 suite passes.",
+      "planStep": {
+        "id": "P2",
+        "title": "Refuse plausible but disconnected evidence"
+      },
+      "started_at": "2026-11-11T11:06:56.610Z",
+      "finished_at": "2026-11-11T11:06:56.610Z",
+      "run_id": "orch:95872737-8d8d-5ee2-9c62-b9ebea4e3531",
+      "attempt": 1,
+      "checkpoint_note": "Existing completed status retained; affected S07 suite passes."
+    },
+    {
+      "id": "AC-02-t5",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run controlled negative scenario for falsely successful build",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s09_build_source.py"
+      ],
+      "note": "Existing completed status retained; controlled S09 producer and consumer tests pass.",
+      "planStep": {
+        "id": "P2",
+        "title": "Refuse plausible but disconnected evidence"
+      },
+      "started_at": "2026-11-11T11:06:56.610Z",
+      "finished_at": "2026-11-11T11:06:56.610Z",
+      "run_id": "orch:95872737-8d8d-5ee2-9c62-b9ebea4e3531",
+      "attempt": 1,
+      "checkpoint_note": "Existing completed status retained; controlled S09 producer and consumer tests pass."
+    },
+    {
+      "id": "AC-02-t6",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run controlled negative scenario for unrelated successor",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s07.py"
+      ],
+      "note": "Existing completed status retained; affected S07 suite passes.",
+      "planStep": {
+        "id": "P2",
+        "title": "Refuse plausible but disconnected evidence"
+      },
+      "started_at": "2026-11-11T11:06:56.610Z",
+      "finished_at": "2026-11-11T11:06:56.610Z",
+      "run_id": "orch:95872737-8d8d-5ee2-9c62-b9ebea4e3531",
+      "attempt": 1,
+      "checkpoint_note": "Existing completed status retained; affected S07 suite passes."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Reconcile the original four predicates without converting missing live evidence to passes",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/criterion_inventory.py"
+      ],
+      "note": "Prior completed status preserved. Mapping and missing-live-evidence behavior are unchanged by this repair.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep the original acceptance mapping and honest handoff"
+      },
+      "commits": [
+        "47cc6c8"
+      ],
+      "started_at": "2026-11-11T11:06:56.610Z",
+      "finished_at": "2026-11-11T11:19:18.355Z",
+      "run_id": "orch:95872737-8d8d-5ee2-9c62-b9ebea4e3531",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status preserved. Mapping and missing-live-evidence behavior are unchanged by this repair."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Wire criterion outcomes into campaign verification and PR handoff",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/verify_campaign.py"
+      ],
+      "note": "Prior completed status preserved. No live verdict or merge is claimed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep the original acceptance mapping and honest handoff"
+      },
+      "commits": [
+        "1cdf52f"
+      ],
+      "started_at": "2026-11-11T11:19:18.355Z",
+      "finished_at": "2026-11-11T11:19:18.355Z",
+      "run_id": "orch:95872737-8d8d-5ee2-9c62-b9ebea4e3531",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status preserved. No live verdict or merge is claimed."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run criterion inventory, campaign verification and affected provider/Gateway suites",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_criterion_inventory.py",
+        "modules/insights/tests/devlake_poc/test_operating_batch_source.py",
+        "modules/insights/tests/devlake_poc/test_s07.py",
+        "modules/insights/tests/devlake_poc/test_s02_source_credentials.py"
+      ],
+      "note": "Prior completed status preserved, not a current-head inventory pass. This run passed 346 S07-related tests and 112 S09 tests, with two Go-dependent skips. Inventory checks require a post-commit rerun because the repaired workflow differs from HEAD.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep the original acceptance mapping and honest handoff"
+      },
+      "commits": [
+        "6abc9c4"
+      ],
+      "started_at": "2026-11-11T11:19:18.355Z",
+      "finished_at": "2026-11-11T11:19:18.355Z",
+      "run_id": "orch:95872737-8d8d-5ee2-9c62-b9ebea4e3531",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status preserved, not a current-head inventory pass. This run passed 346 S07-related tests and 112 S09 tests, with two Go-dependent skips. Inventory checks require a post-commit rerun because the repaired workflow differs from HEAD."
+    },
+    {
+      "id": "R1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Preserve campaign pins across the real S07 collector boundary",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-t1",
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/insights/poc/devlake/native_source.py",
+        "modules/insights/tests/devlake_poc/test_s07.py"
+      ],
+      "note": "Reproduced the pin mismatch before repair. The real collector now feeds all three recovery criteria successfully; missing and altered pins remain rejected.",
+      "planStep": {
+        "id": "P1",
+        "title": "Preserve a complete failure-to-successor recovery sequence"
+      },
+      "started_at": "2026-11-11T11:43:40.591Z",
+      "finished_at": "2026-11-11T11:43:40.591Z",
+      "run_id": "6e9006d6-fe94-57ba-b81d-5b5e0ff50ed2",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced the pin mismatch before repair. The real collector now feeds all three recovery criteria successfully; missing and altered pins remain rejected."
+    },
+    {
+      "id": "R2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Package the S09 retry receipt using the approved archive filename",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire",
+        "AC-01-t1"
+      ],
+      "files": [
+        ".github/workflows/devlake-poc-s09-build-source.yml",
+        "modules/insights/tests/devlake_poc/test_s09_build_source.py"
+      ],
+      "note": "Reproduced archive rejection before repair. The regression derives producer and upload paths from the workflow, packages the actual output basename, verifies private file permissions, and successfully reads the receipt.",
+      "planStep": {
+        "id": "P1",
+        "title": "Preserve a complete failure-to-successor recovery sequence"
+      },
+      "started_at": "2026-11-11T11:43:40.591Z",
+      "finished_at": "2026-11-11T11:43:40.591Z",
+      "run_id": "6e9006d6-fe94-57ba-b81d-5b5e0ff50ed2",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced archive rejection before repair. The regression derives producer and upload paths from the workflow, packages the actual output basename, verifies private file permissions, and successfully reads the receipt."
+    }
+  ]
+}

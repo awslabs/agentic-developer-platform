@@ -1,0 +1,401 @@
+{
+  "version": 2,
+  "issue": 9794,
+  "updated_at": "2026-11-11T21:38:37.861Z",
+  "node_address": "adp-8149/epic-8149/w1/s2",
+  "flow_id": "483b74aa-8da8-462e-a73b-395c91eb4558",
+  "scope_hash": "f4c8d2f7c8fd16f309ddcdd11a38c61fbc0c43ba92145e63c2eecd1f61d54e16",
+  "plan": [
+    {
+      "id": "structure",
+      "title": "Build accurate structure from each admitted source revision",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-ci-deps"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "isolation",
+      "title": "Keep each Product's structure separate from personal data",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "authority",
+      "title": "Fail closed when a Product source is missing or access is revoked",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "understand",
+      "title": "Return bounded target-based understanding without weakening legacy behavior",
+      "status": "done",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-c-wire",
+        "AC-04-t1",
+        "AC-04-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Publish qualified Python and TS/JS structural records from admitted snapshots",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-context/images/ingestion/product_structure.py",
+        "modules/agent-context/pyproject.toml",
+        "modules/agent-context/uv.lock"
+      ],
+      "note": "Prior completion preserved. Structural implementation is unchanged in this CI repair; its pinned-parser regressions pass.",
+      "planStep": {
+        "id": "structure",
+        "title": "Build accurate structure from each admitted source revision"
+      },
+      "commits": [
+        "e3a6488"
+      ],
+      "started_at": "2026-11-11T20:24:44.589Z",
+      "finished_at": "2026-11-11T20:38:15.996Z",
+      "run_id": "orch:526704ff-65b0-52c7-ab8e-7cef47afd532",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved. Structural implementation is unchanged in this CI repair; its pinned-parser regressions pass."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect the structural producer to the Product indexing stages",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-context/images/ingestion/product_structure_producer.py",
+        "modules/agent-context/images/ingestion/Dockerfile"
+      ],
+      "note": "Prior completion preserved. Packaged default-producer smoke validation passes again; no full Docker image was built locally.",
+      "planStep": {
+        "id": "structure",
+        "title": "Build accurate structure from each admitted source revision"
+      },
+      "started_at": "2026-11-11T20:38:15.996Z",
+      "finished_at": "2026-11-11T20:38:15.996Z",
+      "run_id": "orch:526704ff-65b0-52c7-ab8e-7cef47afd532",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved. Packaged default-producer smoke validation passes again; no full Docker image was built locally."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run pinned Python and TS/JS fixture integration tests with Neptune disabled",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/agent-context/tests/integration/test_product_structure.py",
+        "modules/agent-context/tests/integration/test_product_structure_parser.py",
+        "modules/agent-context/tests/fixtures/product_structure"
+      ],
+      "note": "The existing 11-case selector and expanded 16-case parser suite pass: 27 tests, no skips. Captured-parser evidence is reused; indexer binaries and live storage were not rerun in this CI-only repair.",
+      "planStep": {
+        "id": "structure",
+        "title": "Build accurate structure from each admitted source revision"
+      },
+      "started_at": "2026-11-11T20:38:15.996Z",
+      "finished_at": "2026-11-11T20:38:15.996Z",
+      "run_id": "orch:526704ff-65b0-52c7-ab8e-7cef47afd532",
+      "attempt": 1,
+      "checkpoint_note": "The existing 11-case selector and expanded 16-case parser suite pass: 27 tests, no skips. Captured-parser evidence is reused; indexer binaries and live storage were not rerun in this CI-only repair."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Read structural records by qualified Product and active source revision",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-context/door/structural_backend.py"
+      ],
+      "note": "Prior completion preserved; reader implementation is unchanged.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Keep each Product's structure separate from personal data"
+      },
+      "commits": [
+        "4a2d400"
+      ],
+      "started_at": "2026-11-11T20:38:15.996Z",
+      "finished_at": "2026-11-11T20:41:17.590Z",
+      "run_id": "orch:526704ff-65b0-52c7-ab8e-7cef47afd532",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; reader implementation is unchanged."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run two-Product two-revision and personal-compatibility integration fixture",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/agent-context/tests/integration/test_product_structure.py"
+      ],
+      "note": "Existing simulated-publication and personal-compatibility assertions pass again. Live PostgreSQL qualification remains outside this repair.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Keep each Product's structure separate from personal data"
+      },
+      "started_at": "2026-11-11T20:41:17.590Z",
+      "finished_at": "2026-11-11T20:41:17.590Z",
+      "run_id": "orch:526704ff-65b0-52c7-ab8e-7cef47afd532",
+      "attempt": 1,
+      "checkpoint_note": "Existing simulated-publication and personal-compatibility assertions pass again. Live PostgreSQL qualification remains outside this repair."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Assert equal symbol names never join tenant or Product scopes",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/agent-context/tests/integration/test_product_structure.py"
+      ],
+      "note": "Existing cross-tenant equal-name and personal-principal assertions pass again.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Keep each Product's structure separate from personal data"
+      },
+      "started_at": "2026-11-11T20:41:17.590Z",
+      "finished_at": "2026-11-11T20:41:17.590Z",
+      "run_id": "orch:526704ff-65b0-52c7-ab8e-7cef47afd532",
+      "attempt": 1,
+      "checkpoint_note": "Existing cross-tenant equal-name and personal-principal assertions pass again."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Require current Product registration, source authority, and exact artifact before reading",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-context/door/structural_backend.py",
+        "modules/gateway/src/agentauth/product_knowledge.py"
+      ],
+      "note": "Prior completion and inspection preserved. Authority implementation is unchanged in this CI-only repair.",
+      "planStep": {
+        "id": "authority",
+        "title": "Fail closed when a Product source is missing or access is revoked"
+      },
+      "commits": [
+        "163ea1a"
+      ],
+      "started_at": "2026-11-11T20:41:17.590Z",
+      "finished_at": "2026-11-11T20:45:34.799Z",
+      "run_id": "orch:526704ff-65b0-52c7-ab8e-7cef47afd532",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion and inspection preserved. Authority implementation is unchanged in this CI-only repair."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run missing-Product-entry and artifact integration cases with legacy index present",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/agent-context/tests/integration/test_product_structure.py"
+      ],
+      "note": "Existing missing-entry, missing-artifact, and digest-failure assertions pass again without legacy fallback.",
+      "planStep": {
+        "id": "authority",
+        "title": "Fail closed when a Product source is missing or access is revoked"
+      },
+      "started_at": "2026-11-11T20:45:34.799Z",
+      "finished_at": "2026-11-11T20:45:34.799Z",
+      "run_id": "orch:526704ff-65b0-52c7-ab8e-7cef47afd532",
+      "attempt": 1,
+      "checkpoint_note": "Existing missing-entry, missing-artifact, and digest-failure assertions pass again without legacy fallback."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run revoked-read-access integration case with protected content and legacy index",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/agent-context/tests/integration/test_product_structure.py",
+        "modules/gateway/tests/internal/test_tools_knowledge.py"
+      ],
+      "note": "Prior completion preserved. Door denial assertions pass again; Gateway tests were not repeated.",
+      "planStep": {
+        "id": "authority",
+        "title": "Fail closed when a Product source is missing or access is revoked"
+      },
+      "started_at": "2026-11-11T20:45:34.799Z",
+      "finished_at": "2026-11-11T20:45:34.799Z",
+      "run_id": "orch:526704ff-65b0-52c7-ab8e-7cef47afd532",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved. Door denial assertions pass again; Gateway tests were not repeated."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Resolve qualified symbol targets and bound graph-disabled traversal",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-context/door/structural_backend.py"
+      ],
+      "note": "Prior completion preserved; traversal implementation is unchanged.",
+      "planStep": {
+        "id": "understand",
+        "title": "Return bounded target-based understanding without weakening legacy behavior"
+      },
+      "commits": [
+        "373d709"
+      ],
+      "started_at": "2026-11-11T20:45:34.799Z",
+      "finished_at": "2026-11-11T21:00:36.031Z",
+      "run_id": "orch:526704ff-65b0-52c7-ab8e-7cef47afd532",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; traversal implementation is unchanged."
+    },
+    {
+      "id": "AC-04-c-wire",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Expose safe Product understanding through Door and Gateway MCP authority paths",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-context/door/server.py",
+        "modules/agent-context/door/mcp_app.py",
+        "modules/gateway/src/internal/tools_knowledge.py"
+      ],
+      "note": "Prior completion and inspection preserved; transport implementation is unchanged.",
+      "planStep": {
+        "id": "understand",
+        "title": "Return bounded target-based understanding without weakening legacy behavior"
+      },
+      "started_at": "2026-11-11T21:00:36.031Z",
+      "finished_at": "2026-11-11T21:00:36.031Z",
+      "run_id": "orch:526704ff-65b0-52c7-ab8e-7cef47afd532",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion and inspection preserved; transport implementation is unchanged."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run ambiguous-target qualified-selection and legacy understand integration fixture",
+      "status": "done",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-c-wire"
+      ],
+      "files": [
+        "modules/agent-context/tests/integration/test_product_structure.py"
+      ],
+      "note": "Existing ambiguity, qualified-selection, and signed legacy-response assertions pass again.",
+      "planStep": {
+        "id": "understand",
+        "title": "Return bounded target-based understanding without weakening legacy behavior"
+      },
+      "started_at": "2026-11-11T21:00:36.031Z",
+      "finished_at": "2026-11-11T21:00:36.031Z",
+      "run_id": "orch:526704ff-65b0-52c7-ab8e-7cef47afd532",
+      "attempt": 1,
+      "checkpoint_note": "Existing ambiguity, qualified-selection, and signed legacy-response assertions pass again."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Assert bounded traversal and explicit truncation in graph-disabled and MCP transport tests",
+      "status": "done",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-c-wire"
+      ],
+      "files": [
+        "modules/agent-context/tests/integration/test_product_structure.py",
+        "modules/gateway/tests/internal/test_tools_knowledge.py"
+      ],
+      "note": "Prior completion preserved. Door bounded-traversal and transport assertions pass again; Gateway tests were not repeated.",
+      "planStep": {
+        "id": "understand",
+        "title": "Return bounded target-based understanding without weakening legacy behavior"
+      },
+      "commits": [
+        "4b53eb4"
+      ],
+      "started_at": "2026-11-11T21:00:36.031Z",
+      "finished_at": "2026-11-11T21:00:36.031Z",
+      "run_id": "orch:526704ff-65b0-52c7-ab8e-7cef47afd532",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved. Door bounded-traversal and transport assertions pass again; Gateway tests were not repeated."
+    },
+    {
+      "id": "AC-01-ci-deps",
+      "kind": "infra",
+      "criterion": "AC-01",
+      "title": "Install the declared parser dependencies in the required CI test job",
+      "status": "done",
+      "covers": [
+        "AC-01-t1"
+      ],
+      "files": [
+        ".github/workflows/agent-context-ci.yml",
+        "modules/agent-context/tests/integration/test_product_structure_parser.py"
+      ],
+      "note": "Added the three existing dependency pins without changing check selection or permissions. The regression fails before repair and passes afterward. Fresh-environment import and syntax checks pass; remote CI confirmation remains pending.",
+      "planStep": {
+        "id": "structure",
+        "title": "Build accurate structure from each admitted source revision"
+      },
+      "started_at": "2026-11-11T21:38:37.861Z",
+      "finished_at": "2026-11-11T21:38:37.861Z",
+      "run_id": "23126504-1544-5b50-a154-a74642742eec",
+      "attempt": 1,
+      "checkpoint_note": "Added the three existing dependency pins without changing check selection or permissions. The regression fails before repair and passes afterward. Fresh-environment import and syntax checks pass; remote CI confirmation remains pending."
+    }
+  ]
+}

@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi import HTTPException
 
-from src.internal.l5_devops_policy import READ_ACTIONS, run_policy, setup_policy
+from src.internal.l5_devops_policy import READ_ACTIONS, resource_policy, run_policy, setup_policy
 
 
 @pytest.fixture
@@ -50,10 +50,27 @@ def test_run_policy_is_native_space_and_deadline_bounded(selected_work, capabili
                 "Resource": "arn:aws:aidevops:us-east-1:123456789012:agentspace/space-one",
                 "Action": ["aidevops:" + action for action in (*READ_ACTIONS, "CreateBacklogTask", "UpdateBacklogTask")],
                 "Condition": {"DateLessThan": {"aws:CurrentTime": deadline.isoformat()}},
-            }
+            },
+            {
+                "Effect": "Allow",
+                "Action": "aidevops:GetAssociation",
+                "Resource": "arn:aws:aidevops:us-east-1:123456789012:agentspace/space-one/association/*",
+                "Condition": {"DateLessThan": {"aws:CurrentTime": deadline.isoformat()}},
+            },
         ],
     }
     assert all("*" not in action and action.startswith("aidevops:") for action in policy["Statement"][0]["Action"])
+
+
+@pytest.mark.parametrize("kind", ["submit", "reconcile", "poll", "collect", "cancel"])
+def test_known_native_job_cannot_start_another_investigation(selected_work, kind):
+    binding, run = selected_work
+    run.native_job_ref = {"record_id": "execution-one", "record_revision": "task-one"}
+    policy = json.loads(run_policy(binding, run, datetime.now(UTC) + timedelta(seconds=30), work_kind=kind))
+    actions = policy["Statement"][0]["Action"]
+    assert "aidevops:CreateBacklogTask" not in actions
+    assert ("aidevops:UpdateBacklogTask" in actions) == (kind == "cancel")
+    assert {"aidevops:GetBacklogTask", "aidevops:ListJournalRecords", "aidevops:GetRecommendation"}.issubset(actions)
 
 
 @pytest.mark.parametrize(
@@ -132,7 +149,7 @@ def test_setup_creation_policy_requires_operation_ownership_and_deadline(selecte
     policy = json.loads(setup_policy(intent, verified, deadline))
     create, observe, listing = policy["Statement"]
     fingerprint = setup_selection(intent, verified).fingerprint()
-    assert create["Action"] == ["aidevops:CreateAgentSpace"]
+    assert create["Action"] == ["aidevops:CreateAgentSpace", "aidevops:TagResource"]
     assert create["Condition"]["StringEquals"]["aws:RequestTag/adp:scope"] == fingerprint
     assert create["Condition"]["ForAllValues:StringEquals"] == {"aws:TagKeys": ["adp:scope"]}
     assert observe["Action"] == ["aidevops:GetAgentSpace", "aidevops:ListGoals", "aidevops:UpdateGoal"]
@@ -154,6 +171,54 @@ def test_adoption_policy_cannot_create_or_modify_native_resources(selected_setup
     statement = policy["Statement"][0]
     assert statement["Action"] == ["aidevops:GetAgentSpace", "aidevops:ListGoals"]
     assert statement["Resource"] == "arn:aws:aidevops:us-east-1:123456789012:agentspace/space-one"
+
+
+def test_resource_verification_fits_sts_limit_with_full_length_names(selected_work):
+    binding, _ = selected_work
+    binding.product_id, binding.scope, binding.state = "product-one", {"product_id": "product-one"}, "ready"
+    binding.native_resource_ref["record_id"] = "00000000-0000-0000-0000-000000000001"
+    binding.connection_ref = {
+        **binding.native_resource_ref,
+        "record_type": "connection",
+        "record_id": "connection-one",
+        "record_revision": "version-one",
+    }
+    selection = {
+        "account_id": "123456789012",
+        "region": "us-east-1",
+        "role_arn": "arn:aws:iam::123456789012:role/" + "r" * 64,
+        "setup_role_arn": binding.provider_identity["role_arn"],
+        "connection_ref": {**binding.connection_ref, "record_type": "credential"},
+        "workload_kind": "lambda",
+        "cluster_name": None,
+        "namespace": None,
+        "resource_arn": "arn:aws:lambda:us-east-1:123456789012:function:" + "f" * 64,
+        "telemetry_arn": "arn:aws:logs:us-east-1:123456789012:log-group:/aws/lambda/" + "f" * 64 + ":*",
+    }
+    intent = SimpleNamespace(
+        tenant_id=binding.tenant_id,
+        product_id=binding.product_id,
+        project_id=binding.project_id,
+        service_id="devops",
+        scope=binding.scope,
+        request={"action": "check", "resource_selection": selection},
+        authorization={"purpose": "devops_resource_verification"},
+    )
+    verified = {**binding.provider_identity, "connection_ref": binding.connection_ref, "resource_selection": selection}
+    deadline = datetime(2026, 1, 1, 12, 0, 0, 123456, tzinfo=UTC)
+    policy_text = resource_policy(intent, verified, deadline, binding)
+    assert len(policy_text) <= 2048
+    statements = json.loads(policy_text)["Statement"]
+    reads = statements[0]
+    assert set(reads["Action"]) == {"aidevops:GetAgentSpace", "aidevops:ListGoals", "aidevops:ListAssociations", "aidevops:GetAssociation"}
+    space = "arn:aws:aidevops:us-east-1:123456789012:agentspace/00000000-0000-0000-0000-000000000001"
+    assert reads["Resource"] == [space, space + "/association/*"]
+    assert statements[-1]["Action"] == ["lambda:GetFunction", "logs:FilterLogEvents"]
+    assert statements[-1]["Resource"] == [selection["resource_arn"], selection["telemetry_arn"]]
+    for statement in statements:
+        assert statement["Condition"]["DateLessThan"] == {"aws:CurrentTime": deadline.isoformat()}
+    assert statements[1]["Condition"]["StringEquals"]["aidevops:ServiceType"] == "aws"
+    assert statements[2]["Condition"]["StringEquals"]["iam:PassedToService"] == "aidevops.amazonaws.com"
 
 
 @pytest.mark.parametrize("boundary", ["foreign_project", "foreign_connection", "wildcard", "wrong_kind", "unsupported_cleanup", "other_service"])

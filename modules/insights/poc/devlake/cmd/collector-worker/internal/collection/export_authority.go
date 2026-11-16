@@ -122,17 +122,20 @@ func checkExportEnvelope(observation Observation, envelope ExportPolicyEnvelope)
 
 func ExportAuthorizedPage(ctx context.Context, reader *sql.DB, cellID, batchID string, sources []Source,
 	after string, maxItems, maxBytes int, authority ExportAuthority) (AuthorizedExportPage, error) {
-	if authority == nil || len(sources) != 2 {
+	if authority == nil || !validEvidenceSources(sources) {
 		return AuthorizedExportPage{}, ErrUnauthorized
 	}
 	bySource := make(map[string]Source, len(sources))
+	tools := make(map[string]bool, len(sources))
 	for _, source := range sources {
 		if source.CellID != cellID || source.GrantID == "" || source.Consumer == "" ||
-			source.Tool == "" || source.TenantID == "" || source.ProjectID == "" ||
+			!supportedEvidenceTool(source.Tool) || source.TenantID == "" || source.ProjectID == "" ||
 			source.TenantID != sources[0].TenantID || source.ProjectID != sources[0].ProjectID ||
-			source.Consumer != sources[0].Consumer || exportGrant(ctx, authority, source) != nil {
+			source.Consumer != sources[0].Consumer || tools[source.Tool] ||
+			exportGrant(ctx, authority, source) != nil {
 			return AuthorizedExportPage{}, ErrUnauthorized
 		}
+		tools[source.Tool] = true
 		bySource[SourceCheckpointKey(source)] = source
 	}
 	if len(bySource) != len(sources) {

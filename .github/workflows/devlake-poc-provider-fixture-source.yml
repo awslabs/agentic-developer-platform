@@ -1,0 +1,114 @@
+name: DevLake POC / baseline provider fixture source
+on:
+  workflow_dispatch:
+    inputs:
+      launch_manifest:
+        description: Path to the private campaign manifest on the protected runner
+        type: string
+        required: true
+      campaign_id:
+        description: Pinned private campaign ID for checkpoint restore
+        type: string
+        required: true
+      source_revision:
+        description: Full accepted source commit, distinct from the dispatch commit
+        type: string
+        required: true
+      criterion_id:
+        description: Original acceptance criterion that owns this artifact
+        type: choice
+        required: true
+        default: S01-AC-02
+        options:
+          - S01-AC-02
+          - S10-AC-01
+          - S14-AC-01
+          - S14-AC-05
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  observe:
+    if: github.repository == 'aws-e/adp' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: arc-runner-org
+    environment: adp-devlake-campaign
+    timeout-minutes: 10
+    env:
+      INPUT_LAUNCH_MANIFEST: ${{ inputs.launch_manifest }}
+      CAMPAIGN_ID: ${{ inputs.campaign_id }}
+      ADP_DEVLAKE_STORE_CONFIG: ${{ secrets.ADP_DEVLAKE_STORE_CONFIG }}
+      SOURCE_REVISION: ${{ inputs.source_revision }}
+      CRITERION_ID: ${{ inputs.criterion_id }}
+      PROVIDER_CONFIG: ${{ secrets.ADP_DEVLAKE_PROVIDER_FIXTURE_CONFIG }}
+      ADP_DEVLAKE_PROVIDER_SELECTION: ${{ secrets.ADP_DEVLAKE_PROVIDER_SELECTION }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_revision }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require reviewed source on the default branch before executing it
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          [[ "$SOURCE_REVISION" =~ ^[a-f0-9]{40}$ ]]
+          git merge-base --is-ancestor "$SOURCE_REVISION" "refs/remotes/origin/$DEFAULT_BRANCH"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python3 -m pip install -r modules/insights/schemas/requirements.txt
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.ADP_DEVLAKE_CHECKPOINT_ROLE }}
+          aws-region: ${{ vars.ADP_DEVLAKE_REGION }}
+          allowed-account-ids: ${{ vars.ADP_DEVLAKE_ACCOUNT }}
+          unset-current-credentials: true
+          force-skip-oidc: false
+      - name: Restore private manifest before provider observation
+        run: |
+          [[ "$CAMPAIGN_ID" =~ ^[A-Za-z0-9_-]{1,80}$ ]]
+          [[ "$INPUT_LAUNCH_MANIFEST" == */"$CAMPAIGN_ID"/manifest.json ]]
+          umask 077
+          printf '%s' "$ADP_DEVLAKE_STORE_CONFIG" > "$RUNNER_TEMP/store.json"
+          mkdir -m 700 "$RUNNER_TEMP/campaign"
+          python3 modules/insights/poc/devlake/checkpoint_store.py restore-initial \
+            --config "$RUNNER_TEMP/store.json" --root "$RUNNER_TEMP/campaign" \
+            --campaign-id "$CAMPAIGN_ID" --revision "$SOURCE_REVISION"
+          echo "LAUNCH_MANIFEST=$RUNNER_TEMP/campaign/$CAMPAIGN_ID/manifest.json" >> "$GITHUB_ENV"
+      - run: |
+          umask 077
+          test -n "$PROVIDER_CONFIG"
+          printf '%s' "$PROVIDER_CONFIG" > "$RUNNER_TEMP/provider-fixture-config.json"
+          python3 modules/insights/poc/devlake/provider_fixture_source.py \
+            --manifest "$LAUNCH_MANIFEST" --config "$RUNNER_TEMP/provider-fixture-config.json" \
+            --criterion-id "$CRITERION_ID" --output "$RUNNER_TEMP/observation.json"
+      - uses: actions/upload-artifact@v4
+        if: inputs.criterion_id == 'S01-AC-02'
+        with:
+          name: devlake-s01-ac02-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/observation.json
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: inputs.criterion_id == 'S10-AC-01'
+        with:
+          name: devlake-s10-ac01-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/observation.json
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: inputs.criterion_id == 'S14-AC-01'
+        with:
+          name: devlake-s14-ac01-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/observation.json
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: inputs.criterion_id == 'S14-AC-05'
+        with:
+          name: devlake-s14-ac05-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/observation.json
+          if-no-files-found: error
+          retention-days: 7
+      - if: always()
+        run: rm -f "$RUNNER_TEMP/provider-fixture-config.json" "$RUNNER_TEMP/observation.json"

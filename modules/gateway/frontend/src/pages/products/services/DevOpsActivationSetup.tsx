@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { getDevOpsBindingOperation, getDevOpsConfiguration, type Versioned } from '@/services/l5Services';
 import { consentScopeMatches, devOpsSetupDraft, expiryValid, listOwnerGrants, sameConsentScope, type ConsentPreview, type OwnerGrant } from '@/services/l5OwnerConsent';
 import { productReceipt } from '@/services/products';
+import { investigationGapAction } from '@/services/devOpsReadiness';
 import {
   activateInvestigation, activationMatches, bindingMatches, buildActivation, grantResourceConsent, listResourceBindings,
   previewResourceConsent, readResourceAccessPolicy, readResourceBinding, readVerifiedResources, readDevOpsConfigurationVersion,
@@ -11,6 +12,7 @@ import {
 
 interface Props {
   productId: string; projectId: string; configuration: Versioned<SetupConfiguration>;
+  onAttention?: (message: string) => void;
   disabled?: boolean; onActivated: (configuration: Versioned<SetupConfiguration>, confirmedRevision?: number) => void;
 }
 const statusOf = (error: unknown) => (error as { status?: number } | null)?.status;
@@ -30,13 +32,13 @@ export default function DevOpsActivationSetup(props: Props) {
   return <section aria-label="Investigation activation setup" className="space-y-3" onKeyDown={event => {
     if (event.key === 'Enter' && event.target instanceof HTMLInputElement) event.preventDefault();
   }}>
-    <h3>Verify resources and activate Investigation</h3>
-    <p>Complete these steps after creating the DevOps space. They use the saved configuration; local setup edits are excluded.</p>
+    <h4>{config.settings.enabled ? "Workload setup saved" : "Verify resources and activate Investigation"}</h4>
+    <p>{config.settings.enabled ? "The workload and logs are saved for investigations. Current run access is checked in Runs & schedules." : "Complete these steps after creating the DevOps workspace. They use the saved configuration; local setup edits are excluded."}</p>
     <ActivationPanel {...props} key={[config.scope.tenant_id, props.productId, props.projectId, config.configuration_id, config.scope.owner_id].join(':')} />
   </section>;
 }
 
-function ActivationPanel({ productId, projectId, configuration, disabled = false, onActivated }: Props) {
+function ActivationPanel({ productId, projectId, configuration, disabled = false, onActivated, onAttention }: Props) {
   const config = configuration.value;
   const owner = config.scope.owner_id;
   const storageKey = owner?.trim() ? `adp:devops-activation:${JSON.stringify([config.scope.tenant_id, productId, projectId, config.configuration_id, owner])}` : null;
@@ -56,11 +58,10 @@ function ActivationPanel({ productId, projectId, configuration, disabled = false
   const [resources, setResources] = useState<ResourceReadback | null>(null);
   const [policy, setPolicy] = useState<AccessPolicyReadback | null>(null);
   const saved = config.settings as Partial<ActivationSettings>;
-  const [classification, setClassification] = useState(saved.classification ?? '');
-  const [maxCost, setMaxCost] = useState(saved.limits?.max_cost ?? '');
-  const [deadline, setDeadline] = useState(String(saved.limits?.deadline_seconds ?? ''));
-  const [polls, setPolls] = useState(String(saved.limits?.max_polls ?? ''));
-  const [budget, setBudget] = useState(JSON.stringify(saved.limits?.policy_ref ?? {}, null, 2));
+  const [classification, setClassification] = useState(saved.classification ?? 'internal');
+  const [maxCost, setMaxCost] = useState(saved.limits?.max_cost ?? '300');
+  const [deadline, setDeadline] = useState(String(saved.limits?.deadline_seconds ?? 3600));
+  const [polls, setPolls] = useState(String(saved.limits?.max_polls ?? 60));
   const [activation, setActivation] = useState<ActivationSettings | null>(null);
   const [activationReviewed, setActivationReviewed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -81,6 +82,7 @@ function ActivationPanel({ productId, projectId, configuration, disabled = false
   const pending = Boolean(pendingConsent || pendingCheck || pendingActivation);
   const verificationRunning = Boolean(journal.check?.operation && !['succeeded', 'blocked', 'failed'].includes(journal.check.operation.state));
   const setupEligible = devOpsSetupDraft(config.settings, config.scope);
+  useEffect(() => { onAttention?.(error || (pending || verificationRunning ? 'Workload setup has an unfinished request. Review its original outcome before continuing.' : '')); }, [error, pending, verificationRunning, onAttention]);
 
   function retain(next: SetupJournal) {
     if (!storageKey) throw new Error('Reload a configuration with its current owner before retaining a request.');
@@ -272,7 +274,7 @@ function ActivationPanel({ productId, projectId, configuration, disabled = false
       if (request !== epoch.current) return;
       if (operation.operation_id !== check.operation!.operation_id || operation.action !== 'check' || operation.binding_id !== check.body.binding_id) throw new Error('The operation readback did not match its retained receipt.');
       retain({ ...journal, check: { ...check, operation } });
-      setMessage(`Resource verification: ${operation.state}. ${operation.gaps.length ? `Resolve: ${operation.gaps.join(', ')}.` : 'Read verified resources after success.'}`);
+      setMessage(`Resource verification: ${operation.state}. ${operation.gaps.length ? operation.gaps.map(investigationGapAction).join(' ') : 'Read verified resources after success.'}`);
     }, 'The original verification operation could not be read. Keep its receipt and try the read again.');
   }
   async function readResources() {
@@ -296,7 +298,7 @@ function ActivationPanel({ productId, projectId, configuration, disabled = false
   function reviewActivation() {
     if (blocked || !binding || !resources || !policy || pending) return;
     try {
-      setActivation(buildActivation(config, binding.value, resources, policy, { classification, maxCost, deadline: Number(deadline), polls: Number(polls), budgetPolicy: JSON.parse(budget) }));
+      setActivation(buildActivation(config, binding.value, resources, policy, { classification, maxCost, deadline: Number(deadline), polls: Number(polls) }));
       setActivationReviewed(false); setError('');
     } catch (caught) { setActivation(null); setError(explanation(caught)); }
   }
@@ -326,12 +328,12 @@ function ActivationPanel({ productId, projectId, configuration, disabled = false
   const changeSelection = () => { setPreview(null); setConsentReviewed(false); setBinding(null); setResources(null); setPolicy(null); setActivation(null); };
   const changeLimits = () => { setActivation(null); setActivationReviewed(false); };
   return <div className="space-y-3">
-    <ol><li>Read the saved setup and existing consent.</li><li>Grant resource consent and verify one Lambda and log group.</li><li>Read verified references, review limits, and activate manual Investigation.</li><li>Review execution consent for the new revision, then start a run separately.</li></ol>
-    {!setupEligible && <p>Resource setup requires a saved disabled Investigation draft, one account and environment, a created or adopted space matching that saved selection, and native automation disabled.</p>}
+    {!config.settings.enabled && <p>Verify the workload, activate investigations, then review execution consent in Owner consent.</p>}
+    {!setupEligible && !config.settings.enabled && <p>Resource setup requires a saved disabled Investigation draft, one account and environment, a created or adopted space matching that saved selection, and native automation disabled.</p>}
     {!owner?.trim() && <p>Reload the configuration with its owner identity before making setup requests.</p>}
     <button type="button" disabled={blocked} onClick={() => void readSetup()}>Read resource setup and recover receipts</button>
     {error && <p role="alert">{error}</p>}{message && <p role="status">{message}</p>}
-    {readBack && !accessDenied && <>
+    {readBack && !accessDenied && (!config.settings.enabled || pending) && <>
       <label className="block">Resource verification binding <select value={bindingId} disabled={blocked || pending} onChange={event => { setBindingId(event.target.value); changeSelection(); }}>
         <option value="">Choose the created or adopted binding</option>{bindings.map(item => <option key={item.binding_id} value={item.binding_id}>{item.binding_id} — {item.state}</option>)}
       </select></label>
@@ -358,26 +360,28 @@ function ActivationPanel({ productId, projectId, configuration, disabled = false
     </div>}
     {journal.check && !accessDenied && <div>
       <p>Verification request {journal.check.key}: {journal.check.operation?.state ?? journal.check.state}.</p>
-      {journal.check.operation && <><p>Operation: {journal.check.operation.operation_id}; gaps: {journal.check.operation.gaps.join(', ') || 'none reported'}.</p>
+      {journal.check.operation && <><p>Verification: {journal.check.operation.state}.</p>
+        {journal.check.operation.gaps.map(code => <p key={code}>{investigationGapAction(code)} <small>({code})</small></p>)}
         <button type="button" disabled={blocked} onClick={() => void readOperation()}>Read original resource verification</button></>}
     </div>}
-    {readBack && !accessDenied && <button type="button" disabled={blocked || pending || !setupEligible} onClick={() => void readResources()}>Read verified workload references</button>}
+    {readBack && !accessDenied && (!config.settings.enabled || pending) && <button type="button" disabled={blocked || pending || !setupEligible} onClick={() => void readResources()}>Read verified workload references</button>}
     {resources && policy && <div>
       <details><summary>Verified workload and access policy</summary><pre className="overflow-auto whitespace-pre-wrap">{JSON.stringify({ ...resources, policy_ref: policy.policy_ref, expires_at: policy.document.resource_observation.expires_at }, null, 2)}</pre></details>
-      <fieldset disabled={blocked || pending}><legend>Bounded manual Investigation</legend>
+      <fieldset disabled={blocked || pending}><legend>Investigation settings</legend>
         <label className="block">Investigation classification <input value={classification} onChange={event => { setClassification(event.target.value); changeLimits(); }} /></label>
-        <label className="block">Maximum cost (USD) <input inputMode="decimal" value={maxCost} onChange={event => { setMaxCost(event.target.value); changeLimits(); }} /></label>
+        <details><summary>Advanced run limits</summary>
+        <label className="block">Cost estimate (USD) <input inputMode="decimal" value={maxCost} onChange={event => { setMaxCost(event.target.value); changeLimits(); }} /></label>
         <label className="block">Deadline in seconds (60–3600) <input inputMode="numeric" value={deadline} onChange={event => { setDeadline(event.target.value); changeLimits(); }} /></label>
         <label className="block">Maximum polls (1–60) <input inputMode="numeric" value={polls} onChange={event => { setPolls(event.target.value); changeLimits(); }} /></label>
-        <p>One provider attempt and one concurrent run. Supply an existing revisioned policy reference for a hard organization budget covering the cost limit. The server verifies that budget; a budget-policy picker is not available yet.</p>
-        <label className="block">Existing hard organization budget policy reference (JSON) <textarea value={budget} onChange={event => { setBudget(event.target.value); changeLimits(); }} /></label>
+        <p>One provider attempt and one concurrent run. No budget setup is required. The cost estimate is for planning, not a provider billing cap.</p>
+        </details>
       </fieldset>
       <button type="button" disabled={blocked || pending} onClick={reviewActivation}>Review Investigation activation</button>
     </div>}
     {(activation || pendingActivation) && !accessDenied && <div>
       <p>Activation saves one manual Investigation trigger for the verified workload. It starts no paid run and enables no native schedule. Fresh goal evidence must confirm every native goal is disabled.</p>
-      <details open><summary>Complete activation settings</summary><pre className="overflow-auto whitespace-pre-wrap">{JSON.stringify(pendingActivation?.body ?? activation, null, 2)}</pre></details>
-      <label className="block"><input type="checkbox" checked={activationReviewed} disabled={blocked || !readBack} onChange={event => setActivationReviewed(event.target.checked)} /> I reviewed these saved resources, budget and limits.</label>
+      <details><summary>Complete activation settings</summary><pre className="overflow-auto whitespace-pre-wrap">{JSON.stringify(pendingActivation?.body ?? activation, null, 2)}</pre></details>
+      <label className="block"><input type="checkbox" checked={activationReviewed} disabled={blocked || !readBack} onChange={event => setActivationReviewed(event.target.checked)} /> I reviewed these saved resources and run limits.</label>
       <button type="button" disabled={blocked || !readBack || !activationReviewed} onClick={() => void activate()}>{pendingActivation ? 'Retry original Investigation activation' : 'Activate manual Investigation'}</button>
     </div>}
     {pending && <p>An outcome is uncertain. Its original request and revision are retained in this owner’s session. Read setup before retrying; a retry keeps the exact body, expiry, request key and revision.</p>}

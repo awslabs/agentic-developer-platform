@@ -4,13 +4,12 @@ Workers cannot call this surface. A producer's STS proof covers the entire
 request digest, and deployment-owned bindings restrict the producer to a source
 and tenant. Human ownership is resolved in the tenant's canonical directory:
 chat subjects through the same current tenant-membership rule chat authorization
-uses, GitLab subjects through the tenant's verified identity links. The returned
+uses, GitLab subjects through the Product home and current team membership. The returned
 envelope is final: its digest is persisted before publication.
 """
 
 from __future__ import annotations
 
-import json
 import logging
 import os
 from datetime import UTC, datetime, timedelta
@@ -18,8 +17,7 @@ from typing import Literal
 
 from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field, model_validator
-from sqlalchemy import select
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
@@ -28,34 +26,13 @@ from src.agentauth.chat_authority import tenant_member_principal, tenant_member_
 from src.agentauth.chat_capability import ChatAuthorizationRefusedError
 from src.agentauth.grants import AgentAction, AuthorityReference, DelegatedGrant, TargetRelationship
 from src.agentauth.model_policy import ModelPolicyError, canonical_json, ensure_snapshot_report_only, registered_compatibility_class
+from src.agentauth.root_bindings import RootBinding, root_bindings
 from src.agentauth.store import AuthorityStoreError
 from src.agentauth.work_routes import PROOF_HEADER, verify_producer
 from src.shared.database import get_db
 from src.shared.identity.workspaces import primary_team_for_workspace
-from src.shared.models.organization import User
-from src.shared.models.vault import UserIdentity
 
 logger = logging.getLogger("bedrockgateway.agentauth.external_roots")
-
-
-class RootBinding(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-    source: Literal["chat", "gitlab"]
-    producer_role: str = Field(pattern=r"^arn:aws(?:-us-gov|-cn)?:iam::[0-9]{12}:role/[A-Za-z0-9/+=,.@_-]+$")
-    chat_supervisor_role: str | None = Field(default=None, pattern=r"^arn:aws(?:-us-gov|-cn)?:iam::[0-9]{12}:role/[A-Za-z0-9/+=,.@_-]+$")
-    tenant_id: str = Field(min_length=1, max_length=255)
-    # GitLab registration is instance AND immutable project qualified. Neither
-    # project path nor username is an identity. Chat has no external project.
-    instance: str = ""
-    project_id: int = Field(default=0, ge=0)
-    repo: str = ""
-    personas: frozenset[str]
-
-    @model_validator(mode="after")
-    def chat_only_supervisor(self):
-        if self.chat_supervisor_role is not None and (self.source != "chat" or self.chat_supervisor_role == self.producer_role):
-            raise ValueError("supervisor must be a separate chat identity")
-        return self
 
 
 class RootAdmission(BaseModel):
@@ -66,19 +43,6 @@ class RootAdmission(BaseModel):
     subject: str = Field(min_length=1, max_length=255)
     instance: str = ""
     project_id: int = Field(default=0, ge=0)
-
-
-def root_bindings() -> list[RootBinding]:
-    try:
-        raw = os.environ.get("ADP_MODEL_ROOT_BINDINGS", "[]")
-        if len(raw) > 65536:
-            raise ValueError()
-        value = json.loads(raw)
-        if not isinstance(value, list):
-            raise ValueError()
-        return [RootBinding.model_validate(row) for row in value]
-    except (ValueError, TypeError):
-        raise HTTPException(503, "model root registration unavailable") from None
 
 
 def root_store() -> BootstrapStore:
@@ -112,24 +76,7 @@ async def canonical_human(session: AsyncSession, binding: RootBinding, subject: 
                 extra={"tenant_id": binding.tenant_id, "subject": subject, "member_id": member.id},
             )
         return member.id
-    if not subject.isascii() or not subject.isdecimal() or int(subject) < 1:
-        raise HTTPException(403, "model root refused")
-    query = (
-        select(User)
-        .join(UserIdentity, UserIdentity.user_id == User.id)
-        .where(
-            User.user_kind == "human",
-            User.org_id == binding.tenant_id,
-            UserIdentity.org_id == binding.tenant_id,
-            UserIdentity.provider == "gitlab",
-            UserIdentity.provider_user_id == f"{binding.instance}#{subject}",
-            UserIdentity.verified_at.is_not(None),
-        )
-    )
-    users = (await session.scalars(query)).all()
-    if len(users) != 1:
-        raise HTTPException(403, "model root refused")
-    return users[0].id
+    raise HTTPException(403, "GitLab roots require Product admission")
 
 
 async def canonical_team(session: AsyncSession, binding: RootBinding, human_id: str) -> str:
@@ -147,9 +94,17 @@ async def canonical_team(session: AsyncSession, binding: RootBinding, human_id: 
 
 
 def provision_root(
-    store: BootstrapStore, envelope: dict, *, source: str, human_id: str, team_id: str, now: datetime, service_identity: str | None = None
+    store: BootstrapStore,
+    envelope: dict,
+    *,
+    source: str,
+    human_id: str,
+    team_id: str,
+    now: datetime,
+    service_identity: str | None = None,
+    gitlab_context: dict | None = None,
 ) -> None:
-    """Self-monitoring model authority; this never grants dispatch or control.
+    """Model authority, with bounded child dispatch only for registered GitLab PM.
 
     ``human_id`` and ``team_id`` are the canonical owner tuple admission will bind
     (``tenant_member_user`` + ``primary_team_for_workspace``), never the intake
@@ -184,13 +139,17 @@ def provision_root(
     except (ClientError, BotoCoreError):
         if store._read(f"TENANT#{tenant}", f"AUTHORITY#{reference}") != authority:
             raise BootstrapRefusedError("root authority unavailable") from None
+    gitlab_pm = source == "gitlab" and gitlab_context is not None and envelope["persona"] == "agent-codex-pm"
     grant = DelegatedGrant(
         grant_id=f"root-{invocation}",
         tenant_id=tenant,
         principal=f"{invocation}#1",
         authority=AuthorityReference(kind, reference, human_id, tenant),
-        allowed_actions=frozenset({AgentAction.MONITOR}),
-        target_relationships=frozenset({TargetRelationship.SELF}),
+        allowed_actions=frozenset({AgentAction.MONITOR, AgentAction.DISPATCH} if gitlab_pm else {AgentAction.MONITOR}),
+        target_relationships=frozenset({TargetRelationship.SELF, TargetRelationship.DESCENDANT} if gitlab_pm else {TargetRelationship.SELF}),
+        delegable_actions=frozenset({AgentAction.MONITOR}) if gitlab_pm else frozenset(),
+        max_dispatch_concurrency=2 if gitlab_pm else 0,
+        max_chain_depth=1 if gitlab_pm else 0,
         repo_scope=frozenset({repo}),
         flow_id=invocation,
         expires_at=expiry,
@@ -216,7 +175,58 @@ def provision_root(
         if delivery is not None:
             metadata["chat_delivery"] = delivery
         retained_chat_input = (input_table.name, input_item)
-    store.provision_pending(envelope=envelope, grant=grant, now=now, execution_metadata=metadata, retained_chat_input=retained_chat_input)
+    event_table, event_item = None, None
+    if gitlab_context is not None:
+        from boto3.dynamodb.types import TypeSerializer
+
+        metadata["gitlab_binding"] = {"S": canonical_json(gitlab_context).decode()}
+        metadata["provider"] = {"S": "gitlab"}
+        metadata["provider_instance"] = {"S": gitlab_context["instance"]}
+        metadata["provider_repository_id"] = {"N": str(gitlab_context["project_id"])}
+        metadata["issue_number"] = {"N": str(gitlab_context["issue"])}
+        event_table = os.environ.get("WEBHOOK_EVENTS_TABLE")
+        if not event_table:
+            raise BootstrapRefusedError("GitLab Activity storage unavailable")
+        target_kind = "merge_requests" if gitlab_context.get("target_kind") == "merge_request" else "issues"
+        event = {
+            "event_id": invocation,
+            "arrived_at": envelope["arrived_at"],
+            "tenant_id": tenant,
+            "user_id": human_id,
+            "actor_user_id": human_id,
+            "actor_kind": "human",
+            "channel": "gitlab",
+            "status": "queued",
+            "persona": envelope["persona"],
+            "repo": repo,
+            "issue_number": gitlab_context["issue"],
+            "topic": f"{repo}#{gitlab_context['issue']}",
+            "source_url": f"{gitlab_context['instance']}/{repo}/-/{target_kind}/{gitlab_context['issue']}",
+            "correlation_id": invocation,
+            "root_human_id": human_id,
+            "is_human_rooted": True,
+            "product_id": gitlab_context["product_id"],
+            "project_id": gitlab_context["adp_project_id"],
+            "ttl": int((created + timedelta(days=90)).timestamp()),
+        }
+        serializer = TypeSerializer()
+        event_item = {key: serializer.serialize(value) for key, value in event.items()}
+    store.provision_pending(
+        envelope=envelope,
+        grant=grant,
+        now=now,
+        execution_metadata=metadata,
+        grant_metadata={
+            "dispatch_personas": {"SS": ["agent-codex-developer"]},
+            "max_total_dispatches": {"N": "4"},
+            "work_item_issue": {"N": str(gitlab_context["issue"])},
+        }
+        if gitlab_pm
+        else None,
+        retained_chat_input=retained_chat_input,
+        events_table=event_table,
+        event_item=event_item,
+    )
 
 
 router = APIRouter(prefix="/internal/v1/agent/roots", tags=["agent-authority"])
@@ -256,11 +266,13 @@ async def admit_root(
         compatibility = registered_compatibility_class(persona)
         if body.source == "chat" and compatibility != "claude-agent-sdk":
             raise ModelPolicyError("persona_incompatible")
+        gitlab_context = None
         if body.source == "gitlab":
-            from src.gitlab.service import require_managed_association
+            from src.agentauth.gitlab_execution import admit_product
 
-            await require_managed_association(session, binding)
-        human_id = await canonical_human(session, binding, body.subject)
+            human_id, gitlab_context = await admit_product(session, binding, body.subject, envelope)
+        else:
+            human_id = await canonical_human(session, binding, body.subject)
         team_id = await canonical_team(session, binding, human_id) if body.source == "chat" else ""
         invocation = envelope["message_id"]
         if not isinstance(invocation, str) or not 1 <= len(invocation) <= 128:
@@ -281,6 +293,17 @@ async def admit_root(
         envelope["source_ref"] = {**envelope.get("source_ref", {}), "repo": repo}
         envelope["correlation"] = {"correlation_id": invocation, "root_human_id": human_id, "is_human_rooted": True}
         if body.source == "gitlab":
+            envelope["channel"] = "gitlab"
+            envelope["payload"] = {
+                **envelope.get("payload", {}),
+                "provider": "gitlab",
+                "source": {
+                    "instance": binding.instance,
+                    "project_id": binding.project_id,
+                    "project_path": binding.repo,
+                    "issue_iid": gitlab_context["issue"],
+                },
+            }
             envelope["actor"] = {**envelope.get("actor", {}), "user_id": human_id, "org_id": binding.tenant_id, "is_bot": False}
         # A root cannot claim to inherit somebody else's snapshot or authority.
         envelope.pop("parent_principal", None)
@@ -315,7 +338,25 @@ async def admit_root(
                 # supply one (popped above) and ephemeral envelopes stay byte-identical.
                 if selected_mode == "persistent" and selected.get("executor") is not None:
                     envelope["executor"] = selected["executor"]
-        await run_in_threadpool(provision_root, store, envelope, source=body.source, human_id=human_id, team_id=team_id, now=datetime.now(UTC))
+        await run_in_threadpool(
+            provision_root,
+            store,
+            envelope,
+            source=body.source,
+            human_id=human_id,
+            team_id=team_id,
+            now=datetime.now(UTC),
+            gitlab_context=gitlab_context,
+        )
+        if gitlab_context is not None:
+            from src.orchestration.work_admission import admit_pending
+            from src.orchestration.work_claims import WorkClaimError
+
+            try:
+                await admit_pending(store, invocation, session=session)
+                await session.commit()
+            except WorkClaimError as exc:
+                raise HTTPException(409, exc.code) from None
         snapshot = await ensure_snapshot_report_only(session, store=store, invocation_id=invocation)
         if mailbox is not None and selected_mode == "persistent":
             try:

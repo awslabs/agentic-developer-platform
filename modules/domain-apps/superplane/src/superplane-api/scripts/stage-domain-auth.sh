@@ -106,7 +106,7 @@ stage_one() {
 
   # Packages may live outside the domain module (the shared harness does), but
   # every reviewed source must remain within this checkout.
-  repo_root="$(cd "$component_dir/../../../.." && pwd)"
+  repo_root="$(cd "$component_dir/../../../../.." && pwd)"
   [[ "$src" == "$repo_root"/* ]] || {
     echo "error: $pkg resolves outside the repository" >&2
     exit 1
@@ -139,6 +139,9 @@ stage_one() {
     cp "$src/dependencies.lock.yaml" "$staged/$pkg/_data/"
     cp -R "$src/policies" "$src/manifests" "$src/vendor" "$staged/$pkg/_data/"
   elif [[ "$pkg" == "superplane_bootstrap" ]]; then
+    cp "$src/setup.py" "$staged/"
+    python3 "$repo_root/libs/python/adp-provider-metadata/stage.py" \
+      "$staged/$pkg/_provider_metadata"
     mkdir -p "$staged/$pkg/_data"
     cp "$src/../infra/workspaces/outputs.tf" "$staged/$pkg/_data/outputs.tf"
   elif [[ "$pkg" == "workspace_provisioning" ]]; then

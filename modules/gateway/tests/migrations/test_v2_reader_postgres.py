@@ -414,14 +414,52 @@ def test_reader_rows_match_the_snapshot_version_the_seed_recorded(pg_url, connec
     state = reader.get_rate_state(conn)
     assert state.from_database
     versions = {row.snapshot_version for row in state.rows if row.snapshot_version}
-    assert versions == {"2026-09-12.1", "2026-09-12.2", "2026-09-24.1", "2026-09-24.2", "2026-09-28.1"}, versions
-    assert {row.snapshot_version for row in state.rows if row.model_id.startswith("openai.")} == {"2026-09-12.1", "2026-09-28.1"}
-    # Migration 070 adds Opus 5.5 while preserving older models' provenance.
-    opus55 = [row for row in state.rows if row.model_id == "anthropic.claude-opus-5-5"]
-    legacy_anthropic = [row for row in state.rows if row.model_id.startswith("anthropic.") and row.model_id != "anthropic.claude-opus-5-5"]
-    assert opus55 and legacy_anthropic
-    assert {row.snapshot_version for row in legacy_anthropic} == {"2026-09-12.2"}
-    assert {row.snapshot_version for row in opus55} == {"2026-09-24.1"}
+    # Deliberately a literal: this asserts what the SEEDS recorded in the
+    # database, which is not the same as the stamps present in the current
+    # bundle file (a later bundle can re-stamp rows it carries forward, and the
+    # file does not retain every intermediate bundle's marks). Deriving it from
+    # load_snapshot() looks tidier but is wrong -- it drops 2026-09-28.1.
+    assert versions == {
+        "2026-09-12.1",
+        "2026-09-12.2",
+        "2026-09-24.1",
+        "2026-09-24.2",
+        "2026-09-28.1",
+        "2026-11-10.1",
+        "2026-11-11.1",
+        "2026-11-11.2",
+    }, versions
+    assert {row.snapshot_version for row in state.rows if row.model_id.startswith("openai.")} == {"2026-09-12.1", "2026-09-28.1", "2026-11-11.2"}
+    # Migration 070 adds Opus 5.5, migration 188 adds Sonnet 5.5, and migration
+    # 189 adds Haiku 5.5, each under its own snapshot_version while leaving the
+    # original legacy bundle's rows untouched. Group by snapshot_version -- the
+    # actual provenance marker -- instead of excluding models by name: a
+    # by-name exclusion set has to be extended by hand every time a new
+    # anthropic model's migration lands (this exclusion grew from one name to
+    # two to three across Opus 5.5, Sonnet 5.5 and Haiku 5.5), whereas grouping
+    # by snapshot_version leaves a new migration's rows out of every existing
+    # group automatically, with no edit required until this test is
+    # deliberately extended to cover it.
+    anthropic_rows = [row for row in state.rows if row.model_id.startswith("anthropic.")]
+    rows_by_snapshot: dict[str, list] = {}
+    for row in anthropic_rows:
+        rows_by_snapshot.setdefault(row.snapshot_version, []).append(row)
+    legacy_anthropic = rows_by_snapshot.get("2026-09-12.2", [])
+    opus55 = rows_by_snapshot.get("2026-09-24.1", [])
+    sonnet55 = rows_by_snapshot.get("2026-11-10.1", [])
+    haiku55 = rows_by_snapshot.get("2026-11-11.1", [])
+    assert opus55 and legacy_anthropic and sonnet55 and haiku55
+    assert {row.model_id for row in opus55} == {"anthropic.claude-opus-5-5"}
+    assert {row.model_id for row in sonnet55} == {"anthropic.claude-sonnet-5-5"}
+    assert {row.model_id for row in haiku55} == {"anthropic.claude-haiku-5-5"}
+    assert len(sonnet55) == 49
+    assert len(haiku55) == 53
+
+    # Migration 194 publishes gpt-6.1 sol/terra under 2026-11-11.2, the first
+    # openai bundle since 2026-09-28.1.
+    gpt61 = [row for row in state.rows if row.snapshot_version == "2026-11-11.2"]
+    assert {row.model_id for row in gpt61} == {"openai.gpt-6.1-sol", "openai.gpt-6.1-terra"}
+
     kimi = [row for row in state.rows if row.model_id == "moonshotai.kimi-k3"]
     assert len(kimi) == 111
     assert {row.snapshot_version for row in kimi} == {"2026-09-24.2"}

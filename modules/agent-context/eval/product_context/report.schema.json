@@ -1,0 +1,152 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Private Product Context evaluation report",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "mode",
+    "wave",
+    "required_case_ids",
+    "required_assertions",
+    "results",
+    "counts",
+    "cleanup",
+    "accepted",
+    "revisions",
+    "usage"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "mode": {
+      "enum": [
+        "qualify",
+        "integration",
+        "live"
+      ]
+    },
+    "wave": {
+      "enum": [
+        "w1",
+        "w2",
+        "w3"
+      ]
+    },
+    "required_case_ids": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string"
+      }
+    },
+    "required_assertions": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "array",
+        "minItems": 1,
+        "uniqueItems": true,
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "results": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "case_id",
+          "attempt",
+          "status",
+          "assertions",
+          "evidence"
+        ],
+        "properties": {
+          "case_id": {
+            "type": "string"
+          },
+          "attempt": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "status": {
+            "enum": [
+              "passed",
+              "failed",
+              "blocked",
+              "skipped",
+              "not_run"
+            ]
+          },
+          "assertions": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "boolean"
+            }
+          },
+          "evidence": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    "counts": {
+      "type": "object",
+      "required": [
+        "required",
+        "passed",
+        "failed",
+        "blocked",
+        "skipped",
+        "not_run"
+      ],
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 0
+      }
+    },
+    "cleanup": {
+      "type": "object",
+      "required": [
+        "status",
+        "assertions"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "passed",
+            "failed"
+          ]
+        },
+        "assertions": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "accepted": {
+      "type": "boolean"
+    },
+    "incomplete_reason": {
+      "type": "string",
+      "minLength": 1
+    },
+    "baselines": {
+      "type": "object",
+      "required": ["schema_version", "tasks_sha256", "tasks", "candidates", "complete"]
+    },
+    "revisions": {
+      "type": "object"
+    },
+    "usage": {
+      "type": "object"
+    }
+  },
+  "$comment": "Schema validity is not acceptance. Recompute acceptance from the trusted manifest using oracles.finalize; never accept a supplied accepted=true flag."
+}

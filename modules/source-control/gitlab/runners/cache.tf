@@ -1,6 +1,6 @@
 resource "aws_s3_bucket" "cache" {
-  bucket = "adp-${var.environment}-gitlab-runners-${data.aws_caller_identity.current.account_id}"
-  tags   = { Component = "gitlab-runners", Environment = var.environment }
+  bucket = "adp-${var.environment}-gitlab-runners-${data.aws_caller_identity.current.account_id}${local.qualification_suffix}"
+  tags   = merge({ Component = "gitlab-runners", Environment = var.environment }, local.qualification_tags)
 }
 
 resource "aws_s3_bucket_public_access_block" "cache" {

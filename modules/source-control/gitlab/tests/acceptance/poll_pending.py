@@ -15,10 +15,7 @@ def collect(fixtures, job_id, gitlab, *, clock=time.monotonic, wait=time.sleep,
             now=lambda: datetime.now(timezone.utc), save=lambda row: None):
     verify.require(type(job_id) is int and job_id > 0, "pending_job_id_invalid")
     project = gitlab(f"projects/{fixtures['project_b']}")
-    namespace = project.get("namespace") if isinstance(project, dict) else None
-    verify.require(isinstance(namespace, dict) and namespace.get("id") == fixtures["group_b"]
-                   and namespace.get("kind") == "group",
-                   "pending_project_group_wrong")
+    verify.project_scope(fixtures, "b", project, gitlab, "pending_project_group_wrong")
     started = clock()
     observations = []
     pipeline_id = None

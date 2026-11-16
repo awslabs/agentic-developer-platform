@@ -40,11 +40,15 @@ def selected(patterns, path):
     [
         "modules/L5-services/src/l5_services/workers/execution.py",
         "modules/L5-services/pyproject.toml",
+        "modules/L5-services/setup.py",
+        "libs/python/adp-provider-metadata/adp_provider_metadata/kubernetes.py",
+        "libs/python/adp-provider-metadata/stage.py",
         "modules/L5-services/requirements-security.lock",
         "modules/L5-services/scripts/build-package.sh",
         "modules/L5-services/scripts/stage-gateway.sh",
         "modules/gateway/scripts/stage-l5-wheel.sh",
         "modules/gateway/scripts/stage-common-wheel.sh",
+        "modules/gateway/scripts/l5-archive-config.py",
         "libs/python/adp-common/src/adp_platform_common/l5_contributions/http.py",
         "docs/l5-services/contracts/v1/capabilities.tsv",
         "docs/l5-services/contracts/v1/schemas.json",
@@ -336,14 +340,31 @@ def test_sibling_qualification_requires_private_fixture_and_concrete_driver_befo
     role = next(index for index, step in enumerate(steps) if step.get("uses") == "./.github/actions/trusted-deployment")
     resume = next(index for index, step in enumerate(steps) if "worker-lifecycle.py resume" in step.get("run", ""))
     execute = next(index for index, step in enumerate(steps) if 'run "$SOURCE_SHA"' in step.get("run", ""))
-    renewed_role = max(index for index, step in enumerate(steps) if step.get("uses") == "./.github/actions/trusted-deployment")
     emit = next(index for index, step in enumerate(steps) if "emit-${service}-qualification.py" in step.get("run", ""))
+    # The emitter needs its own renewed identity after native execution. A later
+    # cleanup renewal must not satisfy (or invalidate) that independent boundary.
+    renewed_role, = [index for index, step in enumerate(steps)
+                     if execute < index < emit and step.get("uses") == "./.github/actions/trusted-deployment"]
     assert selected < native < role < resume < execute < renewed_role < emit
     assert "qualification-dispatch.py prepare" in steps[selected]["run"]
     assert "PRIVATE_FIXTURE_JSON" in steps[selected]["env"]
     assert steps[emit]["env"]["GH_TOKEN"] == "${{ github.token }}"
     assert "GH_TOKEN" not in steps[execute].get("env", {})
     assert "PRIVATE_FIXTURE_JSON" not in sibling.get("env", {})
+    reports = next(index for index, step in enumerate(steps) if step.get("id") == "reports")
+    cleanup = next(index for index, step in enumerate(steps) if "worker-lifecycle.py teardown" in step.get("run", ""))
+    cleanup_role = cleanup - 1
+    assert emit < reports < cleanup_role < cleanup
+    assert steps[cleanup_role]["uses"] == "./.github/actions/trusted-deployment"
+    assert steps[renewed_role]["with"] == steps[cleanup_role]["with"] == steps[role]["with"]
+    assert steps[resume]["id"] == "resume"
+    incomplete = ('always() && contains(fromJSON(\'["success","failure","cancelled"]\'), steps.resume.outcome) '
+                  "&& (failure() || cancelled() || steps.reports.outputs.delivery != 'staged')")
+    assert steps[cleanup_role]["if"] == steps[cleanup]["if"] == incomplete
+    assert '--service "${L5_SERVICE//-/_}"' in steps[cleanup]["run"]
+    assert '"$RUNNER_TEMP/l5-services-qualification/incomplete-paused.json"' in steps[cleanup]["run"]
+    assert '--if-none-match \'*\'' in steps[cleanup]["run"]
+    assert "worker-lifecycle.py resume" not in steps[cleanup]["run"]
 
 
 def test_finops_qualification_installs_and_checks_browser_before_preflight(tmp_path):
@@ -423,8 +444,12 @@ def test_build_from_source_without_git_matches_checked_out_wheel(tmp_path):
     module = source / "modules/L5-services"
     module.mkdir(parents=True)
     shutil.copytree(MODULE / "src", module / "src")
+    shutil.copytree(
+        ROOT / "libs/python/adp-provider-metadata", source / "libs/python/adp-provider-metadata"
+    )
     shutil.copytree(MODULE / "scripts", module / "scripts")
     shutil.copy2(MODULE / "pyproject.toml", module / "pyproject.toml")
+    shutil.copy2(MODULE / "setup.py", module / "setup.py")
     shutil.copytree(
         ROOT / "docs/l5-services/contracts/v1", source / "docs/l5-services/contracts/v1"
     )

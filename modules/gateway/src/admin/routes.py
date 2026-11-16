@@ -334,6 +334,8 @@ async def update_budget_config(
     """
     if entity_type == "project":
         raise HTTPException(422, detail="Manage Project budgets through /v1/projects/{project_id}/budget.")
+    if entity_type == "native_service":
+        raise HTTPException(422, detail="Manage native allowances through the dedicated Product service budget route.")
     await access.check_permission(current_user, Permission.BUDGET_UPDATE, target_org_id=org_id)
     mark_admin_effects()
     result = await service.update_budget_config(org_id, entity_type, entity_id, request)

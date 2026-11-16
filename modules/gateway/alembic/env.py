@@ -11,6 +11,7 @@ import asyncio
 import os
 from logging.config import fileConfig
 
+from l5_services.migrations.worker_grants import reconcile_worker_grants
 from l5_services.models import Work as L5Work
 from sqlalchemy import create_engine, pool
 from sqlalchemy.ext.asyncio import async_engine_from_config
@@ -22,6 +23,7 @@ from src.shared.models.bedrock_routing import BedrockAccountMapping, BedrockDest
 from src.shared.models.budget import BudgetConfig, BudgetUsage, PersonBudgetConfig  # noqa: F401
 from src.shared.models.organization import Department, Organization, ServiceAccount, Team, TeamMembership, User  # noqa: F401
 from src.shared.models.persona_model_catalogue import ModelInvocabilityEvidence, ModelProbeCycle, ModelProbeSlot  # noqa: F401
+from src.shared.models.smart_endpoint import SmartEndpointEvent, SmartEndpointOperation  # noqa: F401
 from src.shared.models.token import Token  # noqa: F401
 from src.shared.models.tool_entitlement import ToolEntitlement  # noqa: F401
 from src.shared.models.usage import BedrockPoolAccount, ModelAlias, ModelPricing, RateLimitConfig, UsageLog  # noqa: F401
@@ -81,6 +83,7 @@ def run_migrations_offline() -> None:
     context.configure(url=url, target_metadata=target_metadata, literal_binds=True, dialect_opts={"paramstyle": "named"})
     with context.begin_transaction():
         context.run_migrations()
+        reconcile_worker_grants(context.get_bind())
 
 
 def do_run_migrations(connection):
@@ -88,6 +91,7 @@ def do_run_migrations(connection):
     context.configure(connection=connection, target_metadata=target_metadata)
     with context.begin_transaction():
         context.run_migrations()
+        reconcile_worker_grants(connection)
 
 
 async def run_async_migrations() -> None:

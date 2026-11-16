@@ -379,6 +379,19 @@ async def _determine_role_for_matched_user(
     return "member"
 
 
+async def _determine_role_for_tenant(github_login: str, org: Organization, github_id: str) -> str:
+    """Derive administrator authority from the tenant's own GitHub organization.
+
+    A linked child proves membership in the parent workspace, not administrator
+    authority over it. Use the same role proof for initial attach and login sync.
+    """
+    for installation_id in org.github_installation_ids or []:
+        role = await _determine_role_for_matched_user(github_login, org.name, int(installation_id), github_id)
+        if role == "org_admin":
+            return role
+    return "member"
+
+
 async def _attach_user_to_existing_tenant(
     db: AsyncSession,
     org_id: str,
@@ -406,8 +419,7 @@ async def _attach_user_to_existing_tenant(
         )
 
     # Determine role via GitHub API
-    install_id = int(org.github_installation_ids[0]) if org.github_installation_ids else 0
-    role = await _determine_role_for_matched_user(github_login, org.name, install_id, github_id)
+    role = await _determine_role_for_tenant(github_login, org, github_id)
 
     # Check approval policy
     auto_approve = org.member_approval_policy == "auto_approve_org_members"
@@ -532,8 +544,9 @@ async def _create_memberships_for_matches(
         if target_org is None or target_org.member_approval_policy != "auto_approve_org_members":
             continue
 
-        # D4: determine role from GitHub org membership
-        role = await _determine_role_for_matched_user(github_login, mt.org_name, mt.install_id, github_id)
+        # The matching org may be a linked child; its role cannot confer parent
+        # administrator authority. Membership evidence still comes from mt.
+        role = await _determine_role_for_tenant(github_login, target_org, github_id)
 
         # Set is_active on the first new membership only if user has no active one
         is_active = first_new and not has_active
@@ -547,6 +560,7 @@ async def _create_memberships_for_matches(
             github_org_id=mt.org_name,
         )
         db.add(membership)
+        existing_tenant_ids.add(mt.org_id)
         first_new = False
 
     # Flush to catch constraint violations within the transaction

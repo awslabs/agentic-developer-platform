@@ -63,6 +63,8 @@ class GitlabFixture:
             uid = len(self.users) + 10
             result = {**body, "id": uid, "is_admin": False, "state": "active", body["provider"]: body["extern_uid"]}
             self.users[uid] = result
+        elif path.startswith("users/") and method == "GET":
+            result = self.users[int(path.split("/")[1])]
         elif path.startswith("users/") and method == "PUT":
             result = self.users[int(path.split("/")[1])]
             result.update(body)
@@ -149,7 +151,8 @@ async def test_retry_preserves_group_identity_and_launch_is_product_bound(home_s
     assert len(fixture.groups) == 2 and len(fixture.users) == 1
     parent = next(g for g in fixture.groups.values() if g["parent_id"] is None)
     assert fixture.acl[parent["id"]] == {1: 50}
-    assert fixture.acl[first_id] == {1: 50, 10: 30}
+    # 40: a Product team member is a GitLab Maintainer by default (owner decision, 2026-11-15).
+    assert fixture.acl[first_id] == {1: 50, 10: 40}
     assert (await test_client.get(path)).json()["status"] == "ready"
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     pem = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
@@ -162,6 +165,64 @@ async def test_retry_preserves_group_identity_and_launch_is_product_bound(home_s
     assert claims["return_path"] == "/gitlab/" + home.full_path
     assert claims["tenant_id"] == source_member.org_id
     assert launch.headers["cache-control"] == "no-store"
+    assert (await test_client.get(path)).json()["can_create"] is True
+    creation = await test_client.post(path + "/launch?destination=create_repository")
+    assert creation.status_code == 200
+    token = parse_qs(urlsplit(creation.json()["redirect_url"]).query)["jwt"][0]
+    claims = jwt.decode(token, key.public_key(), algorithms=["RS256"], audience="adp-gitlab-dev")
+    assert claims["return_path"] == f"/gitlab/projects/new?namespace_id={home.group_id}"
+    assert claims["sub"] == source_member.user_id
+    assert (await test_client.post(path + "/launch?destination=https://other.example.test")).status_code == 422
+
+
+async def test_repository_creation_requires_ready_home_and_developer_role(home_setup, test_client, db_session, source_member, monkeypatch):
+    product, _, admin = home_setup
+    path = f"/v1/products/{product.id}/gitlab"
+    monkeypatch.setattr("src.gitlab.home_routes._load_signing_key", lambda: pytest.fail("Denied creation must not mint a login"))
+    assert (await test_client.post(path + "/launch?destination=create_repository")).status_code == 202
+    membership = await db_session.scalar(select(TeamMembership).where(TeamMembership.user_id == source_member.user_id))
+    membership.role = "viewer"
+    await db_session.commit()
+    await reconcile_product(db_session, admin, product, URL)
+    await db_session.commit()
+    view = (await test_client.get(path)).json()
+    assert view["status"] == "ready" and view["can_create"] is False
+    assert (await test_client.post(path + "/launch?destination=create_repository")).status_code == 403
+
+
+async def test_product_members_may_create_repositories_without_becoming_maintainers(home_setup, db_session):
+    """A Product team member can create a repository in their own Product space (#9970).
+
+    Team roles map to Developer or Maintainer, so a group pinned to
+    ``project_creation_level: "maintainer"`` refuses every ordinary member. The fix is this
+    group setting, not the role: raising members to Maintainer would also hand them
+    protected branches, project settings, webhooks, CI variables and runners.
+
+    Asserted on the group as it ends up, because the value is written at creation and
+    re-asserted on every reconcile; nothing covered it before, which is how it stayed wrong.
+    """
+    product, fixture, admin = home_setup
+    home = await reconcile_product(db_session, admin, product, URL)
+    await db_session.commit()
+
+    group = fixture.groups[home.group_id]
+    # Still `developer`, deliberately: the group setting is the lower of the two bounds and
+    # must not depend on the role ladder. If members are ever narrowed below Maintainer
+    # again, repository creation keeps working without a second change.
+    assert group["project_creation_level"] == "developer"
+    # A member is a Maintainer by default now (owner decision, 2026-11-15); Owner (50) stays
+    # with the ADP operator identity, which is what lets provisioning reconcile the group.
+    assert fixture.acl[home.group_id] == {1: 50, 10: 40}
+    # Unchanged by this: no member-made subgroups, no sharing out, still private.
+    assert group["subgroup_creation_level"] == "owner"
+    assert group["share_with_group_lock"] is True
+    assert group["visibility"] == "private"
+
+    # A GitLab-side edit must not persist, or the group drifts back to refusing members.
+    group["project_creation_level"] = "maintainer"
+    await reconcile_product(db_session, admin, product, URL)
+    await db_session.commit()
+    assert fixture.groups[home.group_id]["project_creation_level"] == "developer"
 
 
 async def test_removal_denies_new_launch_and_revokes_native_access(home_setup, test_client, db_session, source_member):
@@ -210,7 +271,10 @@ async def test_team_role_downgrade_and_archive_revoke_access(home_setup, db_sess
     membership.role = "member"
     await db_session.commit()
     await reconcile_product(db_session, admin, product, URL)
-    assert fixture.acl[home.group_id][10] == 30
+    # Both reachable team roles now map to Maintainer (owner decision, 2026-11-15), so
+    # lead -> member is no longer a downgrade. Revocation is what still removes access,
+    # and that is asserted below; there is no role change that lowers a member's level.
+    assert fixture.acl[home.group_id][10] == 40
     product.lifecycle_status = "retired"
     await db_session.commit()
     await reconcile_product(db_session, admin, product, URL)
@@ -224,6 +288,7 @@ async def test_foreign_tenant_nonmember_and_service_cannot_launch(home_setup, ap
     response = await test_client.post(f"/v1/products/{product.id}/gitlab/launch")
     assert response.status_code == 404
     assert product.name not in response.text
+    assert (await test_client.post(f"/v1/products/{product.id}/gitlab/launch?destination=create_repository")).status_code == 404
 
 
 async def test_namespace_collision_is_not_adopted(home_setup, db_session):
@@ -291,4 +356,33 @@ async def test_worker_keeps_binding_on_failure_then_recovers(home_setup, db_sess
     await reconcile_once(db_session_factory, admin, URL)
     await db_session.refresh(home)
     assert home.status == "ready" and home.group_id == group_id
-    assert len(fixture.groups) == 2 and fixture.acl[group_id][10] == 30
+    assert len(fixture.groups) == 2 and fixture.acl[group_id][10] == 40
+
+
+async def test_only_registered_project_bot_survives_home_reconciliation(home_setup, db_session):
+    from src.agentauth.root_bindings import RootBinding
+
+    product, fixture, admin = home_setup
+    home = await reconcile_product(db_session, admin, product, URL)
+    repo = home.full_path + "/repo"
+    fixture.projects[900] = {"id": 900, "path_with_namespace": repo, "namespace": {"id": home.group_id}, "shared_with_groups": []}
+    fixture.users[98] = {"id": 98, "bot": True, "is_admin": False}
+    fixture.acl[900] = {98: 30, 99: 40}
+    binding = RootBinding(
+        source="gitlab",
+        producer_role="arn:aws:iam::123456789012:role/ingress",
+        tenant_id=product.tenant_id,
+        product_id=product.id,
+        adp_project_id="project",
+        instance=URL,
+        project_id=900,
+        repo=repo,
+        agent_user_id=98,
+        personas=["agent-codex-developer"],
+    )
+    await reconcile_product(db_session, admin, product, URL, [binding])
+    assert fixture.acl[900] == {98: 30}
+    product.lifecycle_status = "retired"
+    await db_session.commit()
+    await reconcile_product(db_session, admin, product, URL, [binding])
+    assert fixture.acl[900] == {}

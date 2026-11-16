@@ -408,7 +408,16 @@ def test_installed_operation_manifest_matches_shared_contract(installed_devops):
         ("publication retry", "retryPublication"),
         ("artifact show", "getArtifactAccess"),
     ):
-        assert commands["adp service " + name]["request"]["paths"] == [base + paths[operation]]
+        expected_paths = [base + paths[operation]]
+        if name == "run":
+            security = base.replace("{service_id}", "security")
+            expected_paths.extend(
+                [
+                    security + paths["getConfiguration"],
+                    security + paths["prepareContinuumTarget"],
+                ]
+            )
+        assert commands["adp service " + name]["request"]["paths"] == expected_paths
     assert "tests/cli/test_devops_service.py" in commands["adp service publication show"]["tests"]
 
 

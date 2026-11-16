@@ -259,10 +259,15 @@ async def test_bounded_authority_responses_and_route_specific_retries(
             "event": "paid_authority_transport_failed",
             "exception_type": "ReadTimeout",
             "path": "/internal/v1/controller-execution/" + route,
+            **(
+                {"acquisition_response": {"phase": "request"}}
+                if route == "task/acquire"
+                else {}
+            ),
         }
 
 
-@pytest.mark.parametrize("route", ["authority", "provider-preflight"])
+@pytest.mark.parametrize("route", ["authority", "provider-preflight", "task/heartbeat"])
 async def test_authority_read_retries_once_with_fresh_workload_identity(
     tmp_path, route
 ):
@@ -298,7 +303,7 @@ async def test_authority_read_retries_once_with_fresh_workload_identity(
     assert len(seen) == 2 and seen[0].content == seen[1].content
 
 
-@pytest.mark.parametrize("route", ["authority", "provider-preflight"])
+@pytest.mark.parametrize("route", ["authority", "provider-preflight", "task/heartbeat"])
 async def test_authority_read_total_deadline_stops_a_hanging_transport(
     tmp_path, monkeypatch, route
 ):
@@ -333,7 +338,7 @@ async def test_authority_read_total_deadline_stops_a_hanging_transport(
     assert limits == [25] and len(calls) == 1
 
 
-@pytest.mark.parametrize("route", ["authority", "provider-preflight"])
+@pytest.mark.parametrize("route", ["authority", "provider-preflight", "task/heartbeat"])
 @pytest.mark.parametrize("status", [502, 503, 504])
 async def test_read_proxy_failure_rechecks_with_rotated_identity(
     tmp_path, route, status
@@ -412,6 +417,69 @@ async def test_proxy_retry_is_bounded_and_never_replays_mutations(
     event = json.loads(output)
     assert event["path"] == "/internal/v1/controller-execution/" + route
     assert event["status_code"] == (first if expected_calls == 1 else second)
+
+
+async def test_heartbeat_survives_one_connect_error(tmp_path):
+    """Pinned reproduction of the 2026-11-16 production incident: a transient
+    ConnectError on /task/heartbeat (a fresh connection per call, since the
+    client disables keepalive) used to be fatal immediately, permanently
+    losing an already-bound, otherwise-healthy execution for the rest of its
+    grant -- this domain has no other path to reclaim it. Heartbeat only
+    renews a liveness timestamp server-side, so replaying it is as safe as
+    the authority/provider-preflight reads it now shares retry behavior
+    with."""
+    run, workload = tmp_path / "run", tmp_path / "workload"
+    run.write_text("a" * 32)
+    workload.write_text("b" * 32)
+    session = Mock()
+    session.get_credentials.return_value = Credentials("test-access", "test-secret")
+    seen = []
+
+    def transport(request):
+        seen.append(request)
+        if len(seen) == 1:
+            raise httpx.ConnectError("connection reset", request=request)
+        return httpx.Response(200, json={"accepted": True})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(transport)) as client:
+        authority = GatewayAuthority(
+            endpoint="https://gateway.example",
+            region="us-east-1",
+            run_credential_file=run,
+            workload_token_file=workload,
+            session=session,
+            client=client,
+        )
+        assert await authority.post(
+            "/internal/v1/controller-execution/task/heartbeat", {}
+        ) == {"accepted": True}
+    assert len(seen) == 2
+
+
+async def test_heartbeat_still_fails_after_two_connect_errors(tmp_path):
+    run, workload = tmp_path / "run", tmp_path / "workload"
+    run.write_text("a" * 32)
+    workload.write_text("b" * 32)
+    session = Mock()
+    session.get_credentials.return_value = Credentials("test-access", "test-secret")
+    seen = []
+
+    def transport(request):
+        seen.append(request)
+        raise httpx.ConnectError("connection reset", request=request)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(transport)) as client:
+        authority = GatewayAuthority(
+            endpoint="https://gateway.example",
+            region="us-east-1",
+            run_credential_file=run,
+            workload_token_file=workload,
+            session=session,
+            client=client,
+        )
+        with pytest.raises(OperationRefused):
+            await authority.post("/internal/v1/controller-execution/task/heartbeat", {})
+    assert len(seen) == 2
 
 
 async def test_proxy_retry_delay_stays_inside_total_authority_deadline(

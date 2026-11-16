@@ -12,9 +12,24 @@ const steps: { id: ServiceStep; title: string; description: string }[] = [
 ];
 
 const SectionContext = createContext<ServiceStep | null>(null);
-const stepFromHash = (service: L5Service): ServiceStep => steps.find(step => window.location.hash === `#l5-${service}-${step.id}`)?.id ?? 'setup';
+const CompactContext = createContext(false);
+const JourneyNavigationContext = createContext<((hash: string) => void) | undefined>(undefined);
+const RequestedCapabilityContext = createContext<string | null>(null);
+export const useRequestedCapability = () => useContext(RequestedCapabilityContext);
+export function CompactServiceJourney({ children, capability = null, onNavigate }: { children: ReactNode; capability?: string | null; onNavigate?: (hash: string) => void }) {
+  return <CompactContext.Provider value><JourneyNavigationContext.Provider value={onNavigate}><RequestedCapabilityContext.Provider value={capability}>{children}</RequestedCapabilityContext.Provider></JourneyNavigationContext.Provider></CompactContext.Provider>;
+}
+const stepFromHash = (service: L5Service): ServiceStep => {
+  const step = steps.find(item => window.location.hash === `#l5-${service}-${item.id}`)?.id ?? 'setup';
+  return step === 'capabilities' ? service === 'security' ? 'setup' : service === 'devops' ? 'runs' : step : step;
+};
 
-export function ServiceJourney({ service, children }: { service: L5Service; children: ReactNode }) {
+export function ServiceJourney({ service, children, compact: compactOverride }: { service: L5Service; children: ReactNode; compact?: boolean }) {
+  const inheritedCompact = useContext(CompactContext);
+  const compact = compactOverride ?? inheritedCompact;
+  const navigateSection = useContext(JourneyNavigationContext);
+  const requested = useRequestedCapability();
+  const capability = serviceCapabilities[service].find(item => item.id === requested && !item.unavailable);
   const [active, setActive] = useState<ServiceStep>(() => stepFromHash(service));
   const [validation, setValidation] = useState<{ field: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement; reveal: boolean } | null>(null);
   const invalidField = validation?.field;
@@ -40,6 +55,18 @@ export function ServiceJourney({ service, children }: { service: L5Service; chil
     setValidation(current => current === validation ? { ...current, reveal: false } : current);
   }, [validation, invalidField, active, service]);
   return <SectionContext.Provider value={active}><div className="l5-service-journey"
+    onClickCapture={event => {
+      if (!compact || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      const target = event.target instanceof Element ? event.target.closest('a') : null;
+      const hash = target?.getAttribute('href');
+      const step = steps.find(item => hash === `#l5-${service}-${item.id}`);
+      if (!step || !hash) return;
+      event.preventDefault(); setActive(service === 'security' && step.id === 'capabilities' ? 'setup' : step.id);
+      // Keep the navigation visible; a native fragment jump would put these
+      // controls underneath ADP's fixed global header.
+      if (navigateSection) navigateSection(hash);
+      else window.history.replaceState(window.history.state, '', hash);
+    }}
     onInputCapture={() => setValidation(null)}
     onInvalidCapture={event => {
       const target = event.target;
@@ -47,10 +74,11 @@ export function ServiceJourney({ service, children }: { service: L5Service; chil
       event.preventDefault();
       setValidation(current => current?.reveal && current.field.isConnected ? current : { field: target, reveal: true });
     }}>
+    {capability && <p className="product-muted">Selected activity: {capability.title}. Review its saved setup and run requirements below.</p>}
     <nav aria-label={`${names[service]} service sections`} className="l5-journey-nav">
-      {steps.map(step => <a key={step.id} href={`#l5-${service}-${step.id}`} aria-current={active === step.id ? 'location' : undefined}
+      {steps.filter(step => step.id !== 'capabilities' || !compact && service !== 'security').map(step => <a key={step.id} href={`#l5-${service}-${step.id}`} aria-current={(active === step.id || compact && active === 'capabilities' && step.id === 'setup') ? 'location' : undefined}
         onClick={event => {
-          if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+          if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
           event.preventDefault(); setActive(step.id);
         }}>{step.title}</a>)}
     </nav>
@@ -61,9 +89,11 @@ export function ServiceJourney({ service, children }: { service: L5Service; chil
 
 export function ServiceSection({ service, step, description, children }: { service: L5Service; step: ServiceStep; description?: string; children: ReactNode }) {
   const active = useContext(SectionContext);
+  const compact = useContext(CompactContext);
   const definition = steps.find(item => item.id === step)!;
   const id = `l5-${service}-${step}`;
-  return <section id={id} aria-labelledby={`${id}-title`} className="l5-service-section" hidden={active !== null && active !== step}>
+  const visible = active === null || active === step || compact && ['setup', 'capabilities'].includes(active) && ['setup', 'capabilities'].includes(step);
+  return <section id={id} aria-labelledby={`${id}-title`} className="l5-service-section" hidden={!visible}>
     <header><h2 id={`${id}-title`}>{definition.title}</h2><p className="product-muted">{description ?? definition.description}</p></header>
     {children}
   </section>;
@@ -159,14 +189,14 @@ export function ProfileSetupSummary({ configuration, productId, projectId }: { c
 }
 
 /** Details stay mounted so folding a panel cannot reset edits, receipts or pending work. */
-export function ServiceDisclosure({ title, hint, open, children }: { title: string; hint?: string; open?: boolean; children: ReactNode }) {
-  return <details className="l5-disclosure" open={open}><summary>{title}{hint && <span>{hint}</span>}</summary><div className="l5-disclosure-content">{children}</div></details>;
+export function ServiceDisclosure({ title, hint, open, onOpen, children }: { title: string; hint?: string; open?: boolean; onOpen?: () => void; children: ReactNode }) {
+  return <details className="l5-disclosure" open={open} onToggle={event => { if (event.currentTarget.open) onOpen?.(); }}><summary>{title}{hint && <span>{hint}</span>}</summary><div className="l5-disclosure-content">{children}</div></details>;
 }
 
 interface Capability { id: string; title: string; description: string; requirements: string; unavailable?: boolean }
 // This catalog describes implemented contracts, not deployment readiness. Backend options
 // decide Product eligibility; existing admission and binding checks still decide execution.
-const catalog: Record<L5Service, Capability[]> = {
+export const serviceCapabilities: Record<L5Service, Capability[]> = {
   security: [
     { id: 'threat_model', title: 'Threat modeling', description: 'Identify threats, assumptions and mitigations from architecture documents.', requirements: 'Pinned documents, registered source storage, a selected threat model and current execution authorization.' },
     { id: 'code_review', title: 'Code scanning', description: 'Review a repository revision and return findings with severity and code locations.', requirements: 'A pinned repository commit, registered source storage and current execution authorization.' },
@@ -192,7 +222,7 @@ const catalog: Record<L5Service, Capability[]> = {
 };
 
 export function CapabilitySummary({ service, capabilities, selected = [], unavailable = [] }: { service?: L5Service; capabilities: readonly string[]; selected?: readonly string[]; unavailable?: readonly string[] }) {
-  const entries = service ? catalog[service] : capabilities.map(id => ({ id, title: id.replace(/_/g, ' '), description: '', requirements: '' }));
+  const entries = service ? serviceCapabilities[service] : capabilities.map(id => ({ id, title: id.replace(/_/g, ' '), description: '', requirements: '' }));
   return <div className="l5-capability-grid">{entries.map((capability: Capability) => <article key={capability.id} className="l5-capability" aria-label={capability.title}>
     <h3>{capability.title}</h3>
     <p>{capability.description}</p>
@@ -206,7 +236,7 @@ export function CapabilitySummary({ service, capabilities, selected = [], unavai
 export function ScheduleAvailability({ service }: { service: L5Service }) {
   return <aside className="l5-schedule-availability" aria-label="Scheduling availability">
     <h3>Scheduling</h3>
-    {service === 'finops' ? <p>Scheduled inquiries: Not available yet. FinOps currently supports manual inquiries only.</p>
+    {service === 'finops' ? <p>Monthly inquiries cover the previous calendar month. Configure them in Setup; each occurrence requires current billing access, provider readiness, and owner consent.</p>
       : service === 'security' ? <p>Daily UTC schedules use the selected source revisions. Each occurrence needs a current ready setup and execution authorization.</p>
       : service === 'transform' ? <p>Scheduled transformations: Not available yet. Use manual runs after completing setup.</p>
       : service === 'devops' ? <p>Scheduled investigations: Not available yet. Investigations currently use manual triggers. Existing prevention policies retain separate pause controls.</p>

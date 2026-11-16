@@ -1258,7 +1258,7 @@ async def test_gateway_binding_dispatch(gateway_configuration_scenario, app, mon
         await session.commit()
         scenario["permissions"][(actor.org_id, product["project_id"])].add((credential.id, credential.id))
 
-        async def selected_connections(db, current_actor):
+        async def selected_connections(db, current_actor, *, product_id=None):
             return [({"connection_ref": {"kind": "credential", "id": credential.id},
                       "record_ref": reference}, None)]
 
@@ -1681,7 +1681,7 @@ async def test_installed_finops_binding_intents_remain_project_scoped(gateway_co
         await session.commit()
     selected_project = {"id": products[0]["project_id"]}
 
-    async def authorized_connections(db, current_actor):
+    async def authorized_connections(db, current_actor, *, product_id=None):
         reference = {"tenant_id": actor.org_id, "project_id": selected_project["id"],
                      "source_connection_id": credential.id, "record_type": "connection",
                      "record_id": credential.id, "record_revision": "version-one"}

@@ -24,6 +24,11 @@ def staged(tmp_path):
         "modules/insights/projection.py",
         "modules/insights/results.py",
         "modules/domain-apps/superplane/installation/evidence/bootstrap-worker-61fcfc.json",
+        "modules/domain-apps/superplane/installation/evidence/bootstrap-management-worker-0025522e.json",
+        "modules/domain-apps/superplane/installation/evidence/bootstrap-reader-worker-1eb49977.json",
+        "modules/domain-apps/superplane/installation/evidence/bootstrap-reader-worker-c8f44a0b.json",
+        "modules/domain-apps/superplane/installation/evidence/bootstrap-reader-worker-b00619e2.json",
+        "modules/domain-apps/superplane/installation/evidence/bootstrap-reader-worker-35a86b61.json",
         "modules/gateway/" + str(CHECK),
     ):
         target = repo / relative
@@ -32,6 +37,9 @@ def staged(tmp_path):
     (repo / "modules/agent-factory/rules/personas").mkdir(parents=True)
     for name in ("orchestration-review", "orchestration-evaluation", "multi-repository-evaluation"):
         shutil.copytree(ROOT / "contracts" / name, repo / "contracts" / name)
+    for package in ("workspace_bootstrap/superplane_bootstrap", "contracts/superplane_contracts"):
+        relative = Path("modules/domain-apps/superplane") / package
+        shutil.copytree(ROOT / relative, repo / relative, ignore=shutil.ignore_patterns("__pycache__"))
     # An application sentinel in the owning tree must never enter the gateway.
     app = repo / "modules/tools/adapters/tool_adapters"
     app.mkdir()

@@ -26,10 +26,12 @@ OPERATIONS = [
     ("POST", SCOPE + "/bindings/{binding_id}/verify", "verifyBinding", None, "Operation", 202, "product binding verify", True),
     ("POST", SCOPE + "/onboarding-sessions", "startOnboarding", "SessionStart", "Session", 201, "onboard start", True),
     ("GET", SESSION, "getOnboarding", None, "Session", 200, "onboard resume", False),
+    ("GET", SESSION + "/receipts", "listOnboardingReceipts", None, "OnboardingReceiptPage", 200, None, False),
     ("PUT", SESSION + "/steps/{step_id}", "updateStep", "StepUpdate", "Session", 200, "onboard step", True),
     ("POST", SESSION + "/discoveries", "discoverSources", "DiscoveryRequest", "Operation", 202, "onboard discover", True),
     ("POST", SESSION + "/guidance", "guideOnboarding", "GuidanceRequest", "Guidance", 200, "onboard guide", True),
     ("POST", SESSION + "/handoffs", "startHandoff", "HandoffRequest", "Operation", 202, "onboard handoff", True),
+    ("GET", SCOPE + "/operations", "listProductOperations", None, "ProductOperationPage", 200, None, False),
     ("GET", SCOPE + "/operations/{operation_id}", "getOperation", None, "Operation", 200, "onboard operation show", False),
     ("POST", SCOPE + "/operations/{operation_id}/reconcile", "reconcileOperation", None, "Operation", 202, "onboard operation reconcile", True),
     ("POST", SCOPE + "/operations/{operation_id}/cancel", "cancelOperation", None, "Operation", 200, "onboard operation cancel", True),
@@ -64,6 +66,10 @@ def generate():
                 {"name": "cursor", "in": "query", "schema": {"type": "string", "maxLength": 2048}},
                 {"name": "limit", "in": "query", "schema": {"type": "integer", "minimum": 1, "maximum": 100, "default": 50}},
             ])
+        if operation_id in ("listOnboardingReceipts", "listProductOperations"):
+            next(parameter for parameter in parameters if parameter["name"] == "cursor")["schema"] = {
+                "type": "string", "maxLength": 36, "pattern": r"^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$",
+            }
         if operation_id == "getProductPeople":
             parameters.extend([
                 {"name": "offset", "in": "query", "schema": {"type": "integer", "minimum": 0, "default": 0}},
@@ -82,7 +88,7 @@ def generate():
         responses = {
             str(status): {"description": "Success; see operation semantics in api.md", "content": {"application/json": {"schema": schema(response)}}}
         }
-        if response in {"Profile", "Session", "Binding"}:
+        if response in {"Profile", "Session", "Binding", "OnboardingReceiptPage"}:
             responses[str(status)]["headers"] = {"Profile-Revision": {"schema": schema("Revision"), "description": "Committed aggregate revision; live progress/authorization overlays are checked separately"}}
         if status == 202:
             responses[str(status)]["headers"] = {"Location": {"schema": {"type": "string"}, "description": "Same-scope operation polling URL"}, "Retry-After": {"schema": {"type": "integer", "minimum": 1}}}

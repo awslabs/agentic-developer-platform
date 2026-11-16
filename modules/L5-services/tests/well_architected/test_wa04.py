@@ -25,6 +25,7 @@ from l5_services.source_retention import (RetentionError, pin_source_hold, relea
                                           source_cleanup_allowed)
 from l5_services.dispatcher import dispatch_work
 from l5_services.workers.execution import ExecutionService
+from gateway_fixture import product_actor, profile_ref
 
 
 NOW = datetime(2026, 10, 28, 12, tzinfo=UTC)
@@ -445,7 +446,9 @@ async def test_gateway_requires_matching_wa_authority_after_profile_readback(tmp
     verified = {"native_profile_ref": PROFILE, "profile_hash": "a" * 64,
                 "scope": SCOPE, "source_refs": [source],
                 "generation_scope": {"pillars": ["SECURITY"]}, "native_creator": "actor-example"}
-    version = SimpleNamespace(settings={"well_architected": {"pillars": ["SECURITY"]}})
+    actor = await product_actor(engine, sessions, SCOPE, user_id="actor-example")
+    version = SimpleNamespace(settings={"profile_ref": profile_ref(SCOPE),
+                                        "well_architected": {"pillars": ["SECURITY"]}})
 
     class SourceClient:
         async def pin_source(self, *args, **kwargs):
@@ -465,8 +468,7 @@ async def test_gateway_requires_matching_wa_authority_after_profile_readback(tmp
 
     try:
         async with sessions() as session:
-            backend = GatewayConfigurationBackend(session, SimpleNamespace(org_id=SCOPE["tenant_id"],
-                user_id="actor-example"), publish=publish, wa_authority=authority)
+            backend = GatewayConfigurationBackend(session, actor, publish=publish, wa_authority=authority)
             backend.current = current
             backend._wa_admission_readback = readback
             selected, client = await backend.admission_authority(
@@ -482,6 +484,7 @@ async def test_gateway_requires_matching_wa_authority_after_profile_readback(tmp
 
 
 async def accepted_review_journey(tmp_path, monkeypatch):
+    from decimal import Decimal
     import importlib.util
     import io
     import json
@@ -499,6 +502,9 @@ async def accepted_review_journey(tmp_path, monkeypatch):
     monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "fictional")
     monkeypatch.setenv("BG_TOKEN_SECRET_KEY", "fictional-test-key-0123456789abcdef")
     from src.l5_integration import GatewayConfigurationBackend
+    from src.budget.native_service_budget import policy_reference
+    from src.budget.well_architected_budget import entity_id, exposure
+    from src.shared.models.budget import BudgetConfig
     from src.internal import tools_l5
     from l5_services.api.router import create_router
 
@@ -617,6 +623,12 @@ async def accepted_review_journey(tmp_path, monkeypatch):
         published.append((envelope, delay))
 
     scope = {**SCOPE, "relationship_revision": "1"}
+    review_budget = BudgetConfig(
+        id="wa-review-budget", org_id=SCOPE["tenant_id"],
+        entity_type="native_service", entity_id=entity_id(scope),
+        period_type="daily", budget_amount_usd=Decimal("100"),
+        enforcement_mode="hard", updated_at=now,
+    )
     verified = {"service_id": "well_architected", "scope": scope,
                 "configuration_id": "configuration-example", "configuration_revision": 1,
                 "configuration_enabled": True, "binding_id": "binding-example",
@@ -628,7 +640,9 @@ async def accepted_review_journey(tmp_path, monkeypatch):
                 "trigger": {"kind": "manual", "enabled": True, "trigger_id": "manual-example",
                             "capability": "architecture_review", "binding_id": "binding-example"},
                 "configuration_hash": "c" * 64, "adapter_revision": "wa04-pinned-model",
-                "limits": {"deadline_seconds": 300, "max_polls": 4},
+                "limits": {"deadline_seconds": 300, "max_polls": 4,
+                           "max_cost": "25.00", "currency": "USD",
+                           "policy_ref": policy_reference(review_budget, SCOPE["project_id"])},
                 "visibility": "only_me", "classification": "private",
                 "causal_origin": "manual", "exclusions": [], "max_files": 1, "max_bytes": 8192,
                 "monitoring_policy": {"poll_interval_seconds": 5, "poll_grace_seconds": 300},
@@ -647,19 +661,18 @@ async def accepted_review_journey(tmp_path, monkeypatch):
     async def authority(configuration, version, run_input, actor):
         return verified, SourceClient()
 
-    async def budget(session, limits, selected_scope, observed_at, replay):
-        assert selected_scope == scope
-        return None
-
     async def current(product_id, project_id, service_id):
         return SimpleNamespace(), SimpleNamespace(settings={
-            "well_architected": {"pillars": ["RESILIENCE"]}})
+            "profile_ref": profile_ref(SCOPE), "well_architected": {"pillars": ["RESILIENCE"]}})
 
     async def readback(configuration, version, run_input):
         return PROFILE, {"readiness": [{"snapshot_hash": PROFILE["record_revision"]}]}
 
+    actor = await product_actor(engine, sessions, SCOPE, user_id="actor-example")
+    backend = None
     try:
         async with sessions() as session:
+            session.add(review_budget)
             session.add(Configuration(tenant_id=SCOPE["tenant_id"], configuration_id="configuration-example",
                                       product_id=SCOPE["product_id"], project_id=SCOPE["project_id"],
                                       service_id="well_architected", relationship_revision="1",
@@ -672,12 +685,9 @@ async def accepted_review_journey(tmp_path, monkeypatch):
                                 native_resource_ref=PROFILE, native_key="profile-example", readiness=[], gaps=[]))
             await session.commit()
         async with sessions() as session:
-            backend = GatewayConfigurationBackend(session, SimpleNamespace(
-                org_id=SCOPE["tenant_id"], user_id="actor-example", account_type="human"),
-                publish=publish, wa_authority=authority)
+            backend = GatewayConfigurationBackend(session, actor, publish=publish, wa_authority=authority)
             backend.current = current
             backend._wa_admission_readback = readback
-            backend._require_devops_budget = budget
             app = FastAPI()
             app.include_router(create_router(lambda: backend))
             path = (f"/v1/products/{SCOPE['product_id']}/projects/{SCOPE['project_id']}"
@@ -763,6 +773,9 @@ async def accepted_review_journey(tmp_path, monkeypatch):
         async with sessions() as session:
             assert len((await session.scalars(select(RunReceipt))).all()) == 1
             assert len((await session.scalars(select(Run))).all()) == 1
+            budget_status = await exposure(session, scope, "daily", datetime.now(UTC))
+            assert budget_status["exposure_usd"] == Decimal("25.00")
+            assert budget_status["current_period_admissions"] == 1
             assert len((await session.scalars(select(Work).where(Work.kind == "execute"))).all()) == 1
             assert len((await session.scalars(select(WorkerAttempt))).all()) == 1
         assert await worker.execute(published.pop(0)[0])
@@ -811,6 +824,9 @@ async def accepted_review_journey(tmp_path, monkeypatch):
     finally:
         tools_l5.l5_tool_catalogue.cache_clear()
         tools_l5.l5_operations.cache_clear()
+        if backend is not None:
+            # The later CLI replay reuses this session after its first context.
+            await backend.db.close()
         await engine.dispose()
 
 

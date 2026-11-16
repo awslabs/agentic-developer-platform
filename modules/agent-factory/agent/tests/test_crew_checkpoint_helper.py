@@ -148,7 +148,7 @@ class HelperTest(unittest.TestCase):
         def restore_open(request, *, timeout, context):
             if request.full_url.endswith("/restore-grant"):
                 return Reply(json.dumps({"id": self.env["ADP_CHECKPOINT_ID"], "restore_token": "p" * 32,
-                                         "crew_version": "0.8.0", "schema_version": 1,
+                                         "crew_version": "0.11.2", "schema_version": 1,
                                          "objects": receipt}).encode())
             if request.full_url.endswith("/restore-release"):
                 release_calls.append(json.loads(request.data))

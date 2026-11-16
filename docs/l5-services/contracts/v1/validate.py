@@ -9,7 +9,7 @@ from pathlib import Path
 from jsonschema import Draft202012Validator, FormatChecker
 from openapi_spec_validator import validate
 
-from catalog import HOME, OPERATIONS, artifacts
+from catalog import HOME, MCP_UNAVAILABLE, OPERATIONS, artifacts
 
 
 def walk_refs(value, definitions):
@@ -23,6 +23,40 @@ def walk_refs(value, definitions):
     elif isinstance(value, list):
         for child in value:
             walk_refs(child, definitions)
+
+
+def walk_mcp_refs(schema):
+    """Resolve local Draft 2020-12 refs in schema positions, never instance data."""
+    from referencing import Registry, Resource
+    from referencing.jsonschema import DRAFT202012
+
+    nodes = []
+    anchors = set()
+
+    def visit(node):
+        if not isinstance(node, dict):
+            return
+        nodes.append(node)
+        if "$anchor" in node:
+            assert node["$anchor"] not in anchors, "Ambiguous MCP anchor: " + node["$anchor"]
+            anchors.add(node["$anchor"])
+        for field in ("$defs", "definitions", "properties", "patternProperties", "dependentSchemas"):
+            for child in node.get(field, {}).values():
+                visit(child)
+        for field in ("additionalProperties", "unevaluatedProperties", "propertyNames", "items", "contains",
+                      "unevaluatedItems", "contentSchema", "not", "if", "then", "else"):
+            if field in node:
+                visit(node[field])
+        for field in ("allOf", "anyOf", "oneOf", "prefixItems"):
+            for child in node.get(field, []):
+                visit(child)
+
+    visit(schema)
+    resolver = Registry().resolver_with_root(Resource.from_contents(schema, default_specification=DRAFT202012))
+    for node in nodes:
+        if "$ref" in node:
+            assert node["$ref"].startswith("#"), node["$ref"]
+            resolver.lookup(node["$ref"])
 
 
 def references_in_scope(value, tenant_id, project_id):
@@ -56,13 +90,13 @@ def main():
     names = [operation[0] for operation in OPERATIONS]
     assert len(names) == len(set(names))
     tools = json.loads((HOME / "mcp-tools.json").read_text())
-    assert {tool["x-http-operation"] for tool in tools} == set(names) - {"launchNativeBrowser"}
+    assert {tool["x-http-operation"] for tool in tools} == set(names) - MCP_UNAVAILABLE
     for tool in tools:
         assert re.fullmatch(r"[a-z][a-z0-9_]{0,63}___[a-z][a-z0-9_]{0,63}", tool["name"])
         Draft202012Validator.check_schema(tool["inputSchema"])
         Draft202012Validator.check_schema(tool["outputSchema"])
         for direction in ("inputSchema", "outputSchema"):
-            walk_refs(tool[direction], tool[direction].get("$defs", {}))
+            walk_mcp_refs(tool[direction])
         assert not ({"tenant_id", "root_human_id", "run_id", "user_id", "adp_assertion"} & tool["inputSchema"]["properties"].keys())
     assert set(definitions["BindingAction"]["enum"]) == {"create", "link", "check", "update", "suspend", "resume", "unlink", "cleanup", "sync_knowledge"}
     scenarios = json.loads((HOME / "scenarios.json").read_text())
