@@ -5,6 +5,9 @@ All models are automatically created on app startup by importing them
 in src/app.py lifespan and calling Base.metadata.create_all().
 """
 
+# Register the target of product credential ownership. A module import also works
+# when this package was entered by Product's own base-model import.
+from src.products import models as _product_models  # noqa: F401, E402
 from src.shared.models.atlassian_system import AtlassianSystemConnection
 from src.shared.models.base import Base, TenantMixin, new_uuid, utcnow
 from src.shared.models.bedrock_routing import (

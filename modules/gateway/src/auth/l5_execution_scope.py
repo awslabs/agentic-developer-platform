@@ -9,6 +9,7 @@ from fastapi import HTTPException
 from l5_services.models.configuration import Configuration, ConfigurationVersion
 
 from src.auth.l5_transform_branch_scope import BRANCHES, OCCURRENCE, branch_selections, current_occurrence, occurrence_source
+from src.auth.product_aws_authority import credential_owner_access
 from src.l5_service_identity import service_for_worker
 from src.shared.models.vault import UserCredential
 
@@ -70,7 +71,7 @@ async def current_execution_scope(db, grant, *, check_binding=False, binding_id=
         or (credential.scopes or {}).get("account_id") != scope.get("provider_account_id")
         or (credential.scopes or {}).get("role_arn") != scope.get("provider_role_arn")
         or credential.org_id != grant.tenant_id
-        or credential.user_id != grant.created_by
+        or not await credential_owner_access(db, credential, grant.created_by, grant.project_id)
         or connection.get("record_id") != grant.credential_id
         or connection.get("record_revision") != credential.aws_verified_version_id
         or scope["sources"] != [{**connection, "record_type": "credential"}, *(settings.get("source_refs") or [])]

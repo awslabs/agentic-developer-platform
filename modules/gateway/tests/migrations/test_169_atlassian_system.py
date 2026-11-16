@@ -6,7 +6,6 @@ import pytest
 from sqlalchemy import MetaData, Table, create_engine, inspect, select, text
 
 from alembic.script import ScriptDirectory
-from src.shared.models.vault import UserCredential
 from tests.migrations.conftest_postgres import GATEWAY_ROOT, run_alembic, upgrade
 from tests.migrations.head_contract import GATEWAY_HEAD, HEAD_DOWNGRADE_REFUSAL
 
@@ -26,9 +25,11 @@ def test_additive_migration_retains_credentials_and_supports_provider_journal(pg
     engine = create_engine(pg_url)
     try:
         with engine.begin() as connection:
+            credentials = Table("user_credentials", MetaData(), autoload_with=connection)
             connection.execute(
-                UserCredential.__table__.insert().values(
+                credentials.insert().values(
                     id="credential",
+                    created_at=datetime.now(UTC),
                     org_id="tenant",
                     service="atlassian-mcp-system",
                     provider="agentcore-identity",
@@ -37,11 +38,11 @@ def test_additive_migration_retains_credentials_and_supports_provider_journal(pg
                     secret_arn="agentcore-identity:api-key:provider",
                 )
             )
-            before = dict(connection.execute(select(UserCredential.__table__)).mappings().one())
+            before = dict(connection.execute(select(credentials)).mappings().one())
         upgrade(pg_url, target_revision)
         expected_revision = GATEWAY_HEAD if target_revision == "head" else target_revision
         with engine.begin() as connection:
-            assert dict(connection.execute(select(UserCredential.__table__)).mappings().one()) == before
+            assert dict(connection.execute(select(credentials)).mappings().one()) == before
             assert connection.scalar(text("SELECT version_num FROM alembic_version")) == expected_revision
             # Reflect the selected historical schema rather than inserting newer ORM columns.
             binding = Table("atlassian_system_connections", MetaData(), autoload_with=connection)
@@ -80,7 +81,7 @@ def test_additive_migration_retains_credentials_and_supports_provider_journal(pg
         assert refusal_message in refused.stderr
         with engine.connect() as connection:
             assert connection.scalar(text("SELECT version_num FROM alembic_version")) == expected_revision
-            assert dict(connection.execute(select(UserCredential.__table__)).mappings().one()) == before
+            assert dict(connection.execute(select(credentials)).mappings().one()) == before
             assert dict(connection.execute(select(binding)).mappings().one()) == binding_before
             assert dict(connection.execute(select(journal)).mappings().one()) == journal_before
     finally:

@@ -64,6 +64,7 @@ async def owner_connections(db, owner):
                     UserCredential.user_id == owner.user_id,
                     UserCredential.team_id.is_(None),
                     UserCredential.domain_app_id.is_(None),
+                    UserCredential.product_id.is_(None),
                     UserCredential.service == "aws",
                     UserCredential.credential_type == "aws_role",
                 )

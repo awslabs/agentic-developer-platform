@@ -103,7 +103,7 @@ async def metadata_scope(test_client, test_engine, db_session, l5_owner, monkeyp
     rights = {(credential.id, source["record_id"])}
     visible_connections = {credential.id}
 
-    async def connections(db, actor):
+    async def connections(db, actor, *, product_id=None):
         selected = await db.get(UserCredential, credential.id)
         return [({"provider": "aws", "connection_ref": {"id": credential.id}}, selected)] if credential.id in visible_connections else []
 

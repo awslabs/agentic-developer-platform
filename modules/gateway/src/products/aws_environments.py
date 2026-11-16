@@ -183,10 +183,11 @@ async def product_aws_environments(db, product, *, user_id, now=None):
         if credential is None:
             environments.append(_entry(binding, "product_aws_grant_absent"))
             continue
-        # Decision 5: the v1 role template pins trust to one human, so it cannot serve
-        # another member. Until a Product grant exists, that is what a non-owner is told --
-        # naming the account they cannot yet use, rather than hiding it.
-        if user_id is not None and credential.user_id != user_id:
+        # Shared connections belong to this Product; personal v1 roles remain
+        # available only to their owner. Membership was checked above.
+        if (credential.product_id is not None and credential.product_id != product.id) or (
+            credential.product_id is None and user_id is not None and credential.user_id != user_id
+        ):
             environments.append(_entry(binding, "product_aws_grant_absent"))
             continue
         reason, sub_reason = connection_reason(credential, now=now) or (None, None)

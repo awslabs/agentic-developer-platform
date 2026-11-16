@@ -101,7 +101,7 @@ async def test_mounted_options_map_authorized_product_bindings(test_client, test
     db_session.add(credential)
     await db_session.commit()
 
-    async def connections(session, actor):
+    async def connections(session, actor, *, product_id=None):
         selected_credential = await session.get(UserCredential, credential.id)
         return [
             ({"connection_ref": {"kind": "github_installation", "id": "fixture-repository"}, "provider": "github"}, None),
@@ -204,7 +204,7 @@ async def test_project_verified_aws_reference_reaches_configuration_and_setup(db
     rights = {("selected-aws", "us-east-1")}
     backend.source_rights = AsyncMock(side_effect=lambda *_: rights.copy())
 
-    async def connections(*_):
+    async def connections(*_, product_id=None):
         return [({"provider": "aws", "connection_ref": {"kind": "credential", "id": "selected-aws"}}, credential)]
 
     monkeypatch.setattr(l5_integration, "authorized_connections", connections)
@@ -648,7 +648,7 @@ async def test_revoked_saved_source_hides_configuration(test_client, test_engine
     async def permitted(*args):
         return allowed
 
-    async def connections(*args):
+    async def connections(*args, product_id=None):
         return [({"connection_ref": {"kind": "credential", "id": "fixture-connection"}}, None)]
 
     monkeypatch.setattr(l5_integration, "permitted_source_refs", permitted)
@@ -706,7 +706,7 @@ async def test_transform_gateway_rejects_foreign_and_revoked_sources(test_client
     async def permitted(*args):
         return rights
 
-    async def connections(*args):
+    async def connections(*args, product_id=None):
         return [({"provider": "aws", "connection_ref": {"kind": "credential", "id": "example-connection"}, "record_ref": connection_ref}, None)]
 
     monkeypatch.setattr(l5_integration, "permitted_source_refs", permitted)
@@ -814,7 +814,7 @@ async def test_transform_selected_role_and_revoked_reference_deny_before_effect(
     backend = l5_integration.GatewayConfigurationBackend(db_session, l5_owner)
     backend.source_rights = AsyncMock(return_value={("example-connection", "example/repository"), ("example-connection", "example-connection")})
 
-    async def connections(*args):
+    async def connections(*args, product_id=None):
         return [({"provider": "aws", "connection_ref": {"id": "example-connection"}, "record_ref": connection}, None)]
 
     monkeypatch.setattr(l5_integration, "authorized_connections", connections)

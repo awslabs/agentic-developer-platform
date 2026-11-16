@@ -14,6 +14,7 @@ from sqlalchemy import select
 
 from src.auth.aws_connection_authority import verified_connection_evidence
 from src.auth.l5_delegation import required_l5_work_operations
+from src.auth.product_aws_authority import credential_owner_access
 from src.l5_service_identity import worker_id
 from src.products.models import Product, ProductProjectBinding, ProductSourceBinding, Project
 from src.products.source_routes import service_visible_bindings, source_ref_authorized
@@ -112,7 +113,7 @@ async def require_current_security_admission(db, run):
     if (
         credential is None
         or credential.org_id != run.tenant_id
-        or credential.user_id != member.id
+        or not await credential_owner_access(db, credential, member.id, run.project_id)
         or credential.aws_verified_version_id != connection.get("record_revision")
     ):
         raise _denied()

@@ -414,12 +414,12 @@ async def devops_portability_scenario(configuration_scenario, monkeypatch):
 
     source_connections = l5_integration.authorized_connections
 
-    async def owned_connections(db, actor):
+    async def owned_connections(db, actor, *, product_id=None):
         credentials = (await db.scalars(select(UserCredential).where(
             UserCredential.org_id == actor.org_id, UserCredential.user_id == actor.user_id,
             UserCredential.service == "aws",
         ))).all()
-        return [*await source_connections(db, actor), *[
+        return [*await source_connections(db, actor, product_id=product_id), *[
             ({"provider": "aws", "connection_ref": {"kind": "credential", "id": row.id}}, row)
             for row in credentials]]
 

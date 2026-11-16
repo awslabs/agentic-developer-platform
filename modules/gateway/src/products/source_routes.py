@@ -171,7 +171,16 @@ async def connection_access(db: AsyncSession, actor: TokenContext, binding: Prod
         except (InstallationOwnershipError, ValueError):
             return None
         return mapping
-    visible = _visible_credential_filter(actor)
+    from src.products.models import ProductProjectBinding
+
+    product_id = await db.scalar(
+        select(ProductProjectBinding.product_id).where(
+            ProductProjectBinding.tenant_id == actor.org_id,
+            ProductProjectBinding.project_id == binding.project_id,
+            ProductProjectBinding.valid_to.is_(None),
+        )
+    )
+    visible = _visible_credential_filter(actor, product_id=product_id)
     if not visible:
         return None
     query = select(UserCredential).where(
@@ -718,7 +727,7 @@ async def service_visible_bindings(db: AsyncSession, grant: CredentialServiceDel
                 from types import SimpleNamespace
 
                 owner = SimpleNamespace(org_id=grant.tenant_id, user_id=knowledge_owner.id, team_id=knowledge_owner.team_id, is_admin=False)
-                visible = _visible_credential_filter(owner)
+                visible = _visible_credential_filter(owner, product_id=grant.product_id)
                 if not visible or not await db.scalar(select(UserCredential.id).where(UserCredential.id == binding.credential_id, or_(*visible))):
                     continue
             credential = await db.scalar(

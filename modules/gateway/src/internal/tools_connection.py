@@ -23,6 +23,7 @@ async def connection_scopes(db, *, tenant_id, owner_id, tool, workload_name):
                 UserCredential.user_id == owner_id,
                 UserCredential.team_id.is_(None),
                 UserCredential.domain_app_id.is_(None),
+                UserCredential.product_id.is_(None),
                 UserCredential.service == service,
                 UserCredential.provider == "agentcore-identity",
                 UserCredential.credential_type == "oauth_token",

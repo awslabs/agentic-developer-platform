@@ -26,6 +26,45 @@ spec.loader.exec_module(cli)
 #: The genuine local-AWS wrapper, captured before any fixture substitutes it.
 RealAws = cli.Aws
 
+
+def test_product_session_emits_aws_credential_process_without_persisting(monkeypatch, capsys):
+    calls = []
+
+    class ProductApi:
+        def request(self, method, path, body=None, **kwargs):
+            calls.append((method, path, body))
+            if path == "/me/cli-capabilities":
+                return {
+                    "schema_version": cli.common.CAPABILITY_SCHEMA_VERSIONS[0],
+                    "gateway": {"state": "yes", "release": "test"},
+                    "tenant": {"org_id": "tenant"},
+                    "operations": [{"id": "connections.aws.session", "supported": "yes", "enabled": "yes", "permitted": "yes", "ready": "yes"}],
+                }
+            return {
+                "access_key_id": "temporary",
+                "secret_access_key": "private-fixture",
+                "session_token": "fixture-token",
+                "expiration": "2099-01-01T00:15:00Z",
+            }
+
+    monkeypatch.setattr(cli, "Api", ProductApi)
+    monkeypatch.setattr(cli.common, "write_state", lambda *args, **kwargs: pytest.fail("Sessions must not be persisted"))
+    assert cli.main(["session", "connection", "--product", "product", "--credential-process"]) == 0
+    output = capsys.readouterr()
+    assert json.loads(output.out) == {
+        "Version": 1,
+        "AccessKeyId": "temporary",
+        "SecretAccessKey": "private-fixture",
+        "SessionToken": "fixture-token",
+        "Expiration": "2099-01-01T00:15:00Z",
+    }
+    assert output.err == ""
+    assert calls == [
+        ("GET", "/me/cli-capabilities", None),
+        ("POST", "/auth/credentials/aws/product/product/connections/connection/session", {"project_id": None}),
+    ]
+
+
 ACCOUNT = "123456789012"
 OTHER_ACCOUNT = "999999999999"
 EXTERNAL = "fixture-external-id"

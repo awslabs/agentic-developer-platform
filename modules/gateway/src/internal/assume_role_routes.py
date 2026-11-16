@@ -13,13 +13,14 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import uuid
 from datetime import UTC, datetime
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
-from sqlalchemy import update
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.agentauth.broker_identity import user_credential_audit, verify_selected_user_credential, worker_tenant
@@ -65,6 +66,7 @@ class AssumeRoleRequestBody(BaseModel):
     purpose: str | None = None
     permission_tier: Literal["deploy-bootstrap"] | None = None
     invocation_id: str | None = None
+    credential_id: str | None = None
 
 
 class AssumeRoleResponse(BaseModel):
@@ -176,17 +178,71 @@ async def credential_assume_role(
         agent_id=body.agent_id,
         settings=settings,
     )
+    selected, product_context = None, None
+    grant = getattr(request.state, "agent_broker_grant", None)
+    if body.credential_id:
+        selected = await db.scalar(select(UserCredential).where(UserCredential.id == body.credential_id))
+        if selected is None or not selected.product_id:
+            raise HTTPException(404, "Product AWS connection not found")
+    elif grant is not None and body.service == "aws":
+        from src.products.models import ProjectRun
+
+        run = await db.get(ProjectRun, (grant.tenant_id, body.invocation_id)) if body.invocation_id else None
+        if run is not None:
+            query = select(UserCredential).where(
+                UserCredential.org_id == grant.tenant_id,
+                UserCredential.product_id == run.product_id,
+                UserCredential.service == "aws",
+                UserCredential.expires_at.is_(None),
+            )
+            if body.label:
+                query = query.where(UserCredential.label == body.label)
+            matches = (await db.scalars(query)).all()
+            if len(matches) > 1:
+                raise HTTPException(409, detail={"error": "select_aws_account", "message": "Select an AWS account by connection ID or name."})
+            selected = matches[0] if matches else None
+    if selected is not None:
+        from src.auth.product_aws_authority import worker_product_scope
+
+        run = await worker_product_scope(db, grant=grant, invocation_id=body.invocation_id)
+        if selected.product_id != run.product_id or selected.org_id != run.tenant_id or binding.resolved_user_id != run.owner_user_id:
+            raise HTTPException(403, "AWS connection does not belong to this run's product")
+        product_context = {"product_id": run.product_id, "tenant_id": run.tenant_id, "project_id": run.project_id, "run_id": run.run_id}
+        body = body.model_copy(
+            update={
+                "agent_id": re.sub(r"[^A-Za-z0-9_=,.@-]", "-", grant.principal)[:64],
+                "task_id": run.run_id,
+                "label": selected.label,
+            }
+        )
+
+    async def validate(credential, **kwargs):
+        await verify_selected_user_credential(request, credential, db=db, **kwargs)
+        if credential.product_id:
+            from src.auth.product_aws_authority import worker_product_scope
+
+            current = await worker_product_scope(db, grant=getattr(request.state, "agent_broker_grant", None), invocation_id=body.invocation_id)
+            if (current.product_id, current.project_id) != (product_context["product_id"], product_context["project_id"]):
+                raise HTTPException(403, "Product authority changed")
+            await db.refresh(credential)
+            if credential.agent_consent is not True:
+                raise HTTPException(403, detail={"error": "not_consented"})
+
     return await assume_bound_role(
         body,
         request,
         db,
         sm,
         binding=binding,
-        validate=lambda credential, **kwargs: verify_selected_user_credential(request, credential, db=db, **kwargs),
+        validate=validate,
+        selected_credential=selected,
+        product_context=product_context,
     )
 
 
-async def assume_bound_role(body, request, db, sm, *, binding, validate, audit_fields=None, session_policy=None, selected_credential=None):
+async def assume_bound_role(
+    body, request, db, sm, *, binding, validate, audit_fields=None, session_policy=None, selected_credential=None, product_context=None
+):
     """Shared vault delivery after a worker or deployment job proves its binding."""
     provenance_id = str(uuid.uuid4())
     settings = get_settings()
@@ -208,6 +264,13 @@ async def assume_bound_role(body, request, db, sm, *, binding, validate, audit_f
             team_id=user.team_id,
         )
     )
+
+    if cred.product_id:
+        if not product_context or product_context.get("product_id") != cred.product_id or product_context.get("tenant_id") != cred.org_id:
+            raise HTTPException(403, "Product AWS sessions require product authority")
+        audit_fields = {**(audit_fields or {}), **product_context}
+    elif product_context:
+        raise HTTPException(403, "Product AWS sessions require a product connection")
 
     async def _validate_selected(*, revalidate=False):
         try:
@@ -313,7 +376,7 @@ async def assume_bound_role(body, request, db, sm, *, binding, validate, audit_f
         # Quick-Create workspace records have server-owned account metadata.
         # Both delivery paths require the same server-issued ownership evidence.
         scopes = cred.scopes or {}
-        if "account_id" in scopes and scopes.get("source") != "imported_role":
+        if not cred.product_id and "account_id" in scopes and scopes.get("source") != "imported_role":
             try:
                 if scopes["account_id"] != role_config.get("account_id"):
                     raise STSClientError("Stored account metadata disagrees", details={"error_type": "invalid_account_role"})
@@ -351,6 +414,7 @@ async def assume_bound_role(body, request, db, sm, *, binding, validate, audit_f
                 task_id=body.task_id,
                 label=label_for_profile,
                 aws_region=settings.aws_region,
+                **(product_context or {}),
                 **({"session_policy": session_policy} if session_policy is not None else {}),
             )
     except STSAssumeError as exc:

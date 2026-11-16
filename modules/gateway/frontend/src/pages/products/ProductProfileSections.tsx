@@ -7,6 +7,7 @@ import ProductSources from './ProductSources';
 import ProductConnectionSetup from './ProductConnectionSetup';
 import ProductGitlabHome from './ProductGitlabHome';
 import ProductAddResource from './ProductAddResource';
+import ProductAwsAccess from './ProductAwsAccess';
 import { workspacePath } from './productWorkspaceNavigation';
 
 const sectionNames = { details: 'Product details', repositories: 'Code repositories', environments: 'Environments', backlog: 'Backlog', knowledge: 'Knowledge' };
@@ -30,6 +31,7 @@ export default function ProductProfileSections({ productId, projectId, revision,
   const [repository, setRepository] = useState<ProfileResource | null>(null);
   const [query, setQuery] = useState('');
   const [showAll, setShowAll] = useState(false);
+  const [awsRevision, setAwsRevision] = useState(0);
   const [retryWrite, setRetryWrite] = useState(false);
   const pending = useRef<{ revision: number; patch: SharedProfilePatch; receipt: string } | null>(null);
   const request = useRef(0);
@@ -142,13 +144,13 @@ export default function ProductProfileSections({ productId, projectId, revision,
       {retryWrite && <Button variant="secondary" disabled={saving} onClick={() => void save(pending.current!.patch)}>Check save status</Button>}
     </section>
     {addResource && profile?.can_edit && <ProductAddResource key={`${productId}:${addResource.kind}`} productId={productId} projectId={profile.base_project_id ?? projectId} {...addResource}
-      onSaved={() => { if (addResource.kind === 'repository') { setQuery(''); setShowAll(true); } void refresh(); onSaved(); }} onClose={() => {
+      onSaved={() => { if (addResource.kind === 'repository') { setQuery(''); setShowAll(true); } setAwsRevision(value => value + 1); void refresh(); onSaved(); }} onClose={() => {
         setAddResource(null);
         setSearchParams(current => { const next = new URLSearchParams(current); next.delete('connection_setup'); return next; }, { replace: true });
         window.setTimeout(() => setupTrigger.current?.focus(), 0);
       }} />}
     {connectionSetup && <ProductConnectionSetup productId={productId} projectId={connectionSetup.projectId} initialService={connectionSetup.service}
-      onSaved={() => { void refresh(); onSaved(); }}
+      onSaved={() => { setAwsRevision(value => value + 1); void refresh(); onSaved(); }}
       onClose={() => {
         setConnectionSetup(null); void refresh(); onSaved();
         window.setTimeout(() => setupTrigger.current?.focus(), 0);
@@ -159,7 +161,7 @@ export default function ProductProfileSections({ productId, projectId, revision,
         <label className="block">Project using these connections<select className="product-profile-input" value={connectionProject} onChange={event => setConnectionProject(event.target.value)}>
           {Object.entries(projects).map(([id, name]) => <option key={id} value={id}>{name}{id === profile?.base_project_id ? ' (Base)' : ''}</option>)}
         </select></label>
-        {connections && connectionProject && <ProductSources key={connectionProject} productId={productId} projectId={connectionProject} section={connectionSection} profile={productProfile} onSaved={() => { void refresh(); onSaved(); }}>
+        {connections && connectionProject && <ProductSources key={connectionProject} productId={productId} projectId={connectionProject} section={connectionSection} profile={productProfile} onSaved={() => { setAwsRevision(value => value + 1); void refresh(); onSaved(); }}>
           <details className="product-profile-more"><summary>GitLab home</summary><ProductGitlabHome productId={productId} /></details>
         </ProductSources>}
       </div>
@@ -178,6 +180,7 @@ export default function ProductProfileSections({ productId, projectId, revision,
       <div className="product-section-heading"><div><h2>Environments</h2><p className="product-muted">Name your Dev, Test, Prod or custom environments and map them to connected accounts.</p></div>
         <div className="flex flex-wrap gap-2"><Button variant="secondary" disabled={disabled} onClick={event => openResource(event.currentTarget, 'aws')}>Add AWS account</Button>
         {targets.length > 0 && <Button variant="secondary" disabled={disabled} onClick={() => setEnvironment({ id: crypto.randomUUID(), name: '', environment_class: 'development', resource_id: targets[0]?.id ?? '', deployment_target: '' })}>Add environment</Button>}</div></div>
+      <ProductAwsAccess key={productId} productId={productId} projectId={projectId} revision={revision + awsRevision} />
       <ul>{profile?.environments.map(env => <li key={env.id} className="product-profile-resource"><ProviderIcon provider={targets.find(target => target.id === env.resource_id)?.provider ?? ''} />
         <div className="min-w-0 flex-1"><strong>{env.name}</strong><p className="product-muted">{environmentClasses.find(([value]) => value === env.environment_class)?.[1]} · {targets.find(target => target.id === env.resource_id)?.label}</p>
           {env.deployment_target && <p className="break-words">{env.deployment_target}</p>}</div><Button variant="secondary" disabled={disabled} onClick={() => setEnvironment({ ...env })}>Edit</Button></li>)}</ul>

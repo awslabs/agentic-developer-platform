@@ -32,6 +32,7 @@ from src.auth.aws_connection_authority import connection_material, require_assum
 from src.auth.l5_delegation import issue_l5_work_delegation
 from src.auth.l5_execution_scope import require_execution_scope
 from src.auth.l5_schedule_scope import schedule_product_scope, schedule_worker_id
+from src.auth.product_aws_authority import credential_owner_access, product_session_tags
 from src.internal.sts_assume_service import assume_role
 from src.l5_readiness import profile_input_gaps
 from src.l5_service_identity import worker_id
@@ -144,9 +145,10 @@ async def current_selection(backend, receipt):
         or identity.get("region") != SECURITY_REGION
         or identity.get("account_id") != (credential.scopes or {}).get("account_id")
         or identity.get("role_arn") != (credential.scopes or {}).get("role_arn")
-        # Native admission stays with the configuration owner's own connection.
-        or (credential.id, credential.org_id, credential.user_id, credential.service, credential.credential_type, credential.aws_verified_version_id)
-        != (connection.get("source_connection_id"), receipt.tenant_id, configuration.owner_id, "aws", "aws_role", connection.get("record_revision"))
+        # Native admission retains the configuration owner's current connection access.
+        or not await credential_owner_access(db, credential, configuration.owner_id, receipt.project_id)
+        or (credential.id, credential.org_id, credential.service, credential.credential_type, credential.aws_verified_version_id)
+        != (connection.get("source_connection_id"), receipt.tenant_id, "aws", "aws_role", connection.get("record_revision"))
     ):
         raise denied
     verified_connection_evidence(credential)
@@ -303,6 +305,7 @@ async def _provider_session(backend, credential, identity, parent, audit_id):
                 user_id=parent.created_by,
                 agent_id="l5-security-schedule",
                 task_id=audit_id,
+                **product_session_tags(credential, parent.project_id, audit_id),
                 label=credential.label,
             )
             require_assumed_identity(assumed, role)

@@ -161,7 +161,7 @@ async def _service_product_scope(db, actor, delegation_id, product_id, project_i
         except (InstallationOwnershipError, ValueError):
             return None
         return grant
-    visible = _visible_credential_filter(owner)
+    visible = _visible_credential_filter(owner, product_id=grant.product_id)
     if not visible or not await db.scalar(select(UserCredential.id).where(UserCredential.id == credential.id, or_(*visible))):
         return None
     return grant

@@ -1309,6 +1309,7 @@ async def issue_credential_session(body, request, response, db, secrets_manager,
         or credential.org_id != grant.tenant_id
         or credential.service != "aws"
         or credential.credential_type != "aws_role"
+        or (credential.product_id is not None and (credential.product_id != grant.product_id or credential.agent_consent is not True))
         or body.connection_ref.source_connection_id != credential.id
         or body.connection_ref.record_type != "credential"
         or body.connection_ref.record_id != credential.id
@@ -1327,7 +1328,7 @@ async def issue_credential_session(body, request, response, db, secrets_manager,
             "is_admin": False,
         }
     )
-    visible = _visible_credential_filter(owner)
+    visible = _visible_credential_filter(owner, product_id=grant.product_id)
     if not visible or not await db.scalar(select(UserCredential.id).where(UserCredential.id == credential.id, or_(*visible))):
         raise HTTPException(403, detail={"code": "delegation_denied"})
     try:
@@ -1364,11 +1365,13 @@ async def issue_credential_session(body, request, response, db, secrets_manager,
                 select(Product.id).where(Product.id == grant.product_id, owner_scope(current_member, grant.tenant_id))
             ):
                 raise HTTPException(403, detail={"code": "delegation_denied"})
-            visible = _visible_credential_filter(owner)
+            visible = _visible_credential_filter(owner, product_id=grant.product_id)
             if not visible or not await db.scalar(select(UserCredential.id).where(UserCredential.id == selected.id, or_(*visible))):
                 raise HTTPException(403, detail={"code": "delegation_denied"})
             if selected.aws_verified_version_id != selected_version or (selected.scopes or {}).get("role_arn") != selected_role:
                 raise HTTPException(409, detail={"code": "selected_connection_changed"})
+        if selected.product_id is not None and (selected.product_id != grant.product_id or selected.agent_consent is not True):
+            raise HTTPException(403, detail={"code": "delegation_denied"})
         from src.agentauth.broker_identity import verify_selected_user_credential
 
         await verify_selected_user_credential(request, selected, db=db, revalidate=revalidate)
@@ -1389,6 +1392,12 @@ async def issue_credential_session(body, request, response, db, secrets_manager,
         validate=validate,
         session_policy=permit.session_policy,
         audit_fields={"l5_delegation_id": grant.id, "l5_operation_id": body.operation_id, "l5_attempt_id": body.attempt_id},
+        selected_credential=credential,
+        product_context=(
+            {"product_id": grant.product_id, "project_id": grant.project_id, "tenant_id": grant.tenant_id, "run_id": body.operation_id}
+            if credential.product_id
+            else None
+        ),
     )
     identity = await verify_assumed_session(delivered, selected_role, selected_account)
     if permit.provider_identity is not None and any(

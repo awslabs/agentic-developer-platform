@@ -6,7 +6,7 @@ from sqlalchemy import JSON, BigInteger, Boolean, CheckConstraint, DateTime, For
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
-from src.gitlab.home_models import ProductGitlabHome
+from src.gitlab import home_models as _gitlab_home_models  # noqa: F401
 from src.shared.models.base import Base, new_uuid, utcnow
 
 ProfileJSON = JSON().with_variant(JSONB(), "postgresql")
@@ -132,7 +132,7 @@ class ProductSourceBinding(Base):
         ForeignKeyConstraint(["credential_id"], ["user_credentials.id"]),
         ForeignKeyConstraint(
             ["tenant_id", "managed_gitlab_product_id"],
-            [ProductGitlabHome.__table__.c.tenant_id, ProductGitlabHome.__table__.c.product_id],
+            ["product_gitlab_homes.tenant_id", "product_gitlab_homes.product_id"],
         ),
         CheckConstraint(
             "(CASE WHEN installation_id IS NOT NULL THEN 1 ELSE 0 END + "

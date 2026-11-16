@@ -120,7 +120,7 @@ async def authorized_connections(db, actor, *, product_id=None):
     mappings = (
         await db.scalars(select(ChannelTenantMap).where(ChannelTenantMap.org_id == actor.org_id, ChannelTenantMap.provider == "github"))
     ).all()
-    visible = _visible_credential_filter(actor)
+    visible = _visible_credential_filter(actor, product_id=product_id)
     credentials = (await db.scalars(select(UserCredential).where(UserCredential.org_id == actor.org_id, or_(*visible)))).all() if visible else []
     connections = []
     for mapping in mappings:

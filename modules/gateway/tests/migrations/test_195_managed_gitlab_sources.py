@@ -2,11 +2,11 @@
 
 import psycopg2
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import MetaData, Table, create_engine
 from sqlalchemy.orm import Session
 
+from src.shared.models.base import utcnow
 from src.shared.models.organization import Organization
-from src.shared.models.vault import UserCredential
 from tests.migrations.conftest_postgres import downgrade, upgrade
 
 
@@ -16,7 +16,18 @@ def test_managed_home_source_migration_and_constraints(pg_url):
     with Session(engine) as db:
         db.add(Organization(id="tenant", name="Example"))
         db.flush()
-        db.add(UserCredential(id="credential", org_id="tenant", service="gitlab", credential_type="api_key", label="Existing", secret_arn="fixture"))
+        credentials = Table("user_credentials", MetaData(), autoload_with=db.connection())
+        db.execute(
+            credentials.insert().values(
+                id="credential",
+                org_id="tenant",
+                service="gitlab",
+                credential_type="api_key",
+                label="Existing",
+                secret_arn="fixture",
+                created_at=utcnow(),
+            )
+        )
         db.commit()
     engine.dispose()
     with psycopg2.connect(pg_url) as conn, conn.cursor() as cursor:

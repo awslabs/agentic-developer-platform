@@ -13,6 +13,7 @@ from sqlalchemy import select
 from starlette.concurrency import run_in_threadpool
 
 from src.auth.aws_connection_authority import verified_connection_evidence
+from src.auth.product_aws_authority import credential_owner_access
 from src.l5_backend_well_architected import WellArchitectedService
 from src.products.configuration import RecordRef
 from src.products.models import ProductSourceBinding
@@ -193,7 +194,7 @@ async def provider_selection(backend, project_id, selection, *, service_grant=No
     credential = await backend.db.get(UserCredential, connection["record_id"], populate_existing=True)
     if (
         credential is None
-        or credential.user_id != owner_id
+        or not await credential_owner_access(backend.db, credential, owner_id, project_id)
         or credential.org_id != tenant_id
         or credential.service != "aws"
         or credential.credential_type != "aws_role"
@@ -263,7 +264,7 @@ async def provider_selection(backend, project_id, selection, *, service_grant=No
     for binding in bindings:
         await backend.db.refresh(binding)
     if (
-        credential.user_id != owner_id
+        not await credential_owner_access(backend.db, credential, owner_id, project_id)
         or credential.org_id != tenant_id
         or credential.aws_verified_version_id != connection["record_revision"]
         or verified_connection_evidence(credential) != connection_evidence

@@ -358,7 +358,15 @@ async def authorize_worker_credential(
             else:
                 request = credential_request or {}
                 selected = await resolve_user_credential(
-                    session, org_id=grant.tenant_id, user_id=request.get("user_id", ""), service=request.get("service"), label=request.get("label")
+                    session,
+                    org_id=grant.tenant_id,
+                    user_id=request.get("user_id", ""),
+                    service=request.get("service", "aws") if broker_path == "/internal/v1/credential-assume-role" else request.get("service"),
+                    label=request.get("label"),
+                    credential_id=request.get("credential_id"),
+                    product_id=flow.product_id
+                    if broker_path == "/internal/v1/credential-assume-role" and request.get("service", "aws") == "aws"
+                    else None,
                 )
                 if selected.id not in authority.vault_credential_ids:
                     raise CredentialNotFoundError("credential is not approved")
