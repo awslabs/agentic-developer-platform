@@ -149,9 +149,14 @@ async def installed_wa(test_client, test_engine, db_session, app, source_member,
         handoff_state="linked",
     )
     budget = BudgetConfig(
-        id="wa-budget", org_id=tenant, entity_type="native_service",
+        id="wa-budget",
+        org_id=tenant,
+        entity_type="native_service",
         entity_id=entity_id({"tenant_id": tenant, "product_id": product_id, "project_id": project_id}),
-        period_type="monthly", budget_amount_usd=Decimal("2000"), enforcement_mode="hard", updated_at=now,
+        period_type="monthly",
+        budget_amount_usd=Decimal("2000"),
+        enforcement_mode="hard",
+        updated_at=now,
     )
     settings = {
         "service_id": "well_architected",
