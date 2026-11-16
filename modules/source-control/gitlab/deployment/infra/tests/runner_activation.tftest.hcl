@@ -43,6 +43,12 @@ run "exact_state_and_read_only_foundation" {
     condition     = jsondecode(aws_iam_role_policy.registration_tag_read[0].policy).Statement[0].Condition.StringEquals["aws:RequestedRegion"] == "us-west-2" && jsondecode(aws_iam_role_policy.registration_tag_read[0].policy).Statement[0].Action == "ec2:DescribeTags"
     error_message = "Post-update tag read must retain its exact region and action."
   }
+  assert {
+    condition = one([for statement in jsondecode(aws_iam_policy.runner_activation[0].policy).Statement : statement.Resource
+      if statement.Sid == "ReadRunnerCiGateway"
+    ]) == "arn:aws:ssm:us-west-2:123456789012:parameter/adp/test/gateway/apigw-invoke-url"
+    error_message = "Runner CI discovery must read only this deployment's gateway URL parameter."
+  }
 }
 
 run "reject_cross_account_access_entry" {
