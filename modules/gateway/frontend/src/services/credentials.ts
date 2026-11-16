@@ -21,6 +21,8 @@ export interface ConnectStartRequest {
   nickname: string;
   account_id: string;
   role_name?: string;
+  product_id?: string;
+  permission_tier?: 'read-only' | 'deploy';
 }
 
 export interface ConnectStartResponse {
@@ -30,6 +32,7 @@ export interface ConnectStartResponse {
 
 export interface ConnectVerifyRequest {
   credential_id: string;
+  product_id?: string;
 }
 
 export interface ConnectVerifyResponse {

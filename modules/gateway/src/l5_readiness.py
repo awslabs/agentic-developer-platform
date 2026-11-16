@@ -15,6 +15,7 @@ from sqlalchemy import select
 from src.auth.aws_connection_authority import verified_connection_evidence
 from src.auth.l5_delegation import required_l5_work_operations
 from src.auth.l5_execution_scope import current_execution_scope
+from src.auth.product_aws_authority import credential_owner_access
 from src.l5_service_identity import worker_id
 from src.products.models import ProductChange, ProductOperation, ProductSourceBinding
 from src.shared.models.vault import CredentialServiceDelegation, UserCredential
@@ -161,7 +162,7 @@ async def project_readiness(db, configuration, version, service_id, profile):
         credential is None
         or credential.id != connection.get("source_connection_id")
         or credential.org_id != tenant_id
-        or credential.user_id != configuration.owner_id
+        or not await credential_owner_access(db, credential, configuration.owner_id, configuration.project_id)
         or credential.service != "aws"
         or credential.credential_type != "aws_role"
         or credential.aws_verified_version_id != connection.get("record_revision")

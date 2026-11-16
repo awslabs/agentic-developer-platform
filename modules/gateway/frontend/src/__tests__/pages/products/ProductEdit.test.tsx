@@ -7,6 +7,7 @@ import { getSharedProductProfile, getProductPeople, getProduct, listProductScope
 
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 'actor-a', orgId: 'tenant-a' } }) }));
 vi.mock('@/pages/products/ProductGitlabHome', () => ({ default: () => null }));
+vi.mock('@/pages/products/ProductAwsAccess', () => ({ default: () => null }));
 vi.mock('@/pages/products/JiraContextSources', () => ({ default: () => null }));
 
 vi.mock('@/services/products', async (importOriginal) => ({

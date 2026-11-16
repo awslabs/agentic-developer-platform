@@ -5,6 +5,11 @@
 **Issue:** unfiled. Proposed as a sibling of the GitLab credential-broker epic #9189 (same "one broker, three authenticated callers" shape) and a continuation of #481 (`aws_role` + STS delivery).
 **Related:** #481 (aws_role delivery path), #3142 / #3175 (per-run credential-authorization binding), #4692 (per-principal AWS account routing), #9189 / #9198 (identity-bound GitLab broker for laptops, Dev Boxes and EKS), #9640 (Dev Box owner-session parity).
 
+**Implementation update:** [Shared AWS access in a Product](../product-onboarding/product-aws-access.md)
+describes the implemented ownership, team membership, protected worker and CLI
+session paths. It uses Product-owned vault connections and the existing broker;
+the separate environment-grant model below remains a historical proposal.
+
 ---
 
 ## Executive summary

@@ -6,7 +6,7 @@ Issue #134: Vault Phase 1 — schema + secret-store substrate
 from datetime import datetime
 from enum import StrEnum
 
-from sqlalchemy import JSON, Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, String, false
+from sqlalchemy import JSON, Boolean, CheckConstraint, DateTime, ForeignKey, ForeignKeyConstraint, Index, Integer, String, false, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
 from src.shared.identity.providers import SUPPORTED_PROVIDERS, IdentityProvider
@@ -114,24 +114,10 @@ class UserIdentity(Base, TenantMixin):
 class UserCredential(Base, TenantMixin):
     """Per-scope credential metadata. Secret values live in AWS Secrets Manager.
 
-    Issue #440: Scope relaxation — supports four ownership scopes:
-      - user:       user_id IS NOT NULL, team_id IS NULL, domain_app_id IS NULL
-      - team:       team_id IS NOT NULL, user_id IS NULL, domain_app_id IS NULL
-      - org:        org_id (from TenantMixin) IS NOT NULL, user_id IS NULL,
-                    team_id IS NULL, domain_app_id IS NULL  (implicit via both
-                    other columns being NULL — org-scoped creds are identified
-                    by having no narrower owner set)
-      - domain-app: domain_app_id IS NOT NULL, user_id IS NULL, team_id IS NULL
-
-    The CHECK constraint on PostgreSQL enforces that exactly one of
-    (user_id, team_id, domain_app_id) is non-NULL.  Org-scoped credentials
-    are the "all three NULL" case; this is intentional and distinct from
-    the domain-app scope — a domain-app cred belongs to a specific installed
-    app within an org, while an org cred belongs to the org itself.
-
-    NOTE: The CHECK constraint is only enforced at the database level on
-    PostgreSQL.  Application code (and the model validator below) enforces
-    the same invariant for SQLite / other backends.
+    Ownership is user, team, domain-app or product; organization-owned rows have
+    all narrower owner columns NULL. Product ownership is tenant-bound and cannot
+    coexist with another owner. Generic credential resolution excludes products:
+    the broker must first prove current membership or an authorized product run.
     """
 
     __tablename__ = "user_credentials"
@@ -142,6 +128,18 @@ class UserCredential(Base, TenantMixin):
         Index("uq_user_credentials_user_service_label", "user_id", "service", "label", unique=True),
         Index("uq_user_credentials_team_service_label", "team_id", "service", "label", unique=True),
         Index("uq_user_credentials_domain_app_service_label", "domain_app_id", "service", "label", unique=True),
+        Index(
+            "uq_user_credentials_product_service_label",
+            "org_id",
+            "product_id",
+            "service",
+            "label",
+            unique=True,
+            postgresql_where=text("expires_at IS NULL"),
+            sqlite_where=text("expires_at IS NULL"),
+        ),
+        ForeignKeyConstraint(["org_id", "product_id"], ["products.tenant_id", "products.id"]),
+        CheckConstraint("product_id IS NULL OR (user_id IS NULL AND team_id IS NULL AND domain_app_id IS NULL)", name="ck_credential_product_owner"),
         Index("ix_user_credentials_org_id_service", "org_id", "service"),
         Index("ix_user_credentials_org_id_team_id_service", "org_id", "team_id", "service"),
     )
@@ -167,6 +165,8 @@ class UserCredential(Base, TenantMixin):
     # domain-app-owned: a credential installed by a domain app for a specific
     # tenant (e.g. the cyber app's MISP key per-tenant).
     domain_app_id: Mapped[str | None] = mapped_column(String(255), nullable=True, default=None)
+
+    product_id: Mapped[str | None] = mapped_column(String(36), nullable=True, default=None)
 
     service: Mapped[str] = mapped_column(String(255), nullable=False)
     credential_type: Mapped[str] = mapped_column(String(20), nullable=False)
@@ -201,6 +201,8 @@ class UserCredential(Base, TenantMixin):
     @property
     def owner_scope(self) -> str:
         """Return the ownership scope name for this credential."""
+        if self.product_id is not None:
+            return "product"
         if self.user_id is not None:
             return "user"
         if self.team_id is not None:

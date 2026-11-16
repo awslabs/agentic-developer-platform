@@ -411,6 +411,12 @@ OPERATIONS = (
         feature="FEATURE_CONNECTIONS_ENABLED",
     ),
     Operation(
+        "connections.aws.session",
+        summary="Issue temporary AWS credentials for a current product team member",
+        feature="FEATURE_CONNECTIONS_ENABLED",
+        mutates=True,
+    ),
+    Operation(
         "connections.aws.verify.write",
         summary="Refresh stored verification evidence for your own AWS connection",
         feature="FEATURE_CONNECTIONS_ENABLED",

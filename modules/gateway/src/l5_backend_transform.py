@@ -169,6 +169,7 @@ class TransformWorkAuthority:
     async def __call__(self, configuration, version, binding, run_input, authority):
         from src.auth.aws_connection_authority import verified_connection_evidence
         from src.auth.l5_delegation import issue_l5_work_delegation
+        from src.auth.product_aws_authority import credential_owner_access
         from src.l5_service_identity import worker_id
         from src.products.l5_admission_capture import GatewayAdmissionSourceClient
         from src.shared.models.vault import CredentialServiceDelegation, UserCredential
@@ -237,7 +238,7 @@ class TransformWorkAuthority:
         if (
             credential is None
             or credential.org_id != backend.actor.org_id
-            or credential.user_id != backend.actor.user_id
+            or not await credential_owner_access(backend.db, credential, backend.actor.user_id, binding.project_id)
             or credential.id != connection["source_connection_id"]
             or credential.service != "aws"
             or credential.credential_type != "aws_role"

@@ -54,7 +54,7 @@ async def issue_l5_work_delegation(
         if binding.configuration_id != template.execution_scope["configuration_id"]:
             raise denied
     member = await product_member(db, user_id=actor.user_id, org_id=actor.org_id)
-    visible = _visible_credential_filter(actor)
+    visible = _visible_credential_filter(actor, product_id=template.product_id)
     if (
         member is None
         or template.created_by != member.id

@@ -24,6 +24,7 @@ from src.auth.aws_connection_authority import verified_connection_evidence
 from src.auth.l5_delegation import issue_l5_work_delegation
 from src.auth.l5_execution_scope import require_execution_scope
 from src.auth.l5_schedule_scope import schedule_product_scope, schedule_worker_id
+from src.auth.product_aws_authority import credential_owner_access
 from src.l5_backend_well_architected import WellArchitectedService, qualify_source_role
 from src.l5_readiness import profile_input_gaps
 from src.l5_service_identity import worker_id
@@ -92,8 +93,9 @@ async def current_selection(backend, receipt):
         or reference.get("project_id") != receipt.project_id
         or reference.get("record_type") != "agent_profile"
         or reference.get("source_connection_id") != credential.id
-        or (credential.id, credential.org_id, credential.user_id, credential.service, credential.credential_type, credential.aws_verified_version_id)
-        != (connection.get("source_connection_id"), receipt.tenant_id, configuration.owner_id, "aws", "aws_role", connection.get("record_revision"))
+        or not await credential_owner_access(db, credential, configuration.owner_id, receipt.project_id)
+        or (credential.id, credential.org_id, credential.service, credential.credential_type, credential.aws_verified_version_id)
+        != (connection.get("source_connection_id"), receipt.tenant_id, "aws", "aws_role", connection.get("record_revision"))
     ):
         raise denied
     verified_connection_evidence(credential)

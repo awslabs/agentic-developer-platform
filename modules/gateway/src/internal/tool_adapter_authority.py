@@ -622,6 +622,7 @@ async def _current_binding(db, *, tenant_id, owner_id, operation, expected_conne
             UserCredential.user_id == owner_id,
             UserCredential.team_id.is_(None),
             UserCredential.domain_app_id.is_(None),
+            UserCredential.product_id.is_(None),
             UserCredential.service == "atlassian-mcp",
             UserCredential.provider == "agentcore-identity",
         )
@@ -948,6 +949,7 @@ async def current_atlassian_read(db, *, tenant_id, owner_id, operation, argument
             UserCredential.user_id == owner_id,
             UserCredential.team_id.is_(None),
             UserCredential.domain_app_id.is_(None),
+            UserCredential.product_id.is_(None),
             UserCredential.service == "atlassian-mcp",
             UserCredential.provider == "agentcore-identity",
         )

@@ -25,6 +25,7 @@ from l5_services.security_registration import current_continuum, current_model, 
 from sqlalchemy import select
 
 from src.auth.aws_connection_authority import connection_material, require_assumed_identity, verified_connection_evidence
+from src.auth.product_aws_authority import credential_owner_access, product_session_tags
 from src.internal.l5_credential_routes import _security_space_arn
 from src.internal.sts_assume_service import STSAssumeError, assume_role
 from src.l5_service_identity import worker_id
@@ -160,7 +161,7 @@ async def read_native(backend, product_id, project_id, run_id, action, *, owned_
             or grant.revoked_at is not None
             or aware(grant.expires_at) <= datetime.now(UTC)
             or credential is None
-            or credential.user_id != backend.actor.user_id
+            or not await credential_owner_access(backend.db, credential, backend.actor.user_id, run.project_id)
             or credential.aws_verified_version_id != connection["record_revision"]
             or any(binding.provider_identity.get(field) != (credential.scopes or {}).get(field) for field in ("account_id", "role_arn"))
         ):
@@ -275,6 +276,7 @@ async def read_native(backend, product_id, project_id, run_id, action, *, owned_
                 user_id=backend.actor.user_id,
                 agent_id=worker_id("security"),
                 task_id=run_id,
+                **product_session_tags(credential, project_id, run_id),
                 label=credential.label,
                 session_policy=policy,
             )

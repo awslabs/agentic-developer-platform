@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Modal } from '@/components/ui';
 import { ProviderIcon } from '@/components/ui/ProviderIcon';
 import Connections from '@/pages/settings/Connections';
-import ConnectAws from '@/pages/settings/ConnectAws';
+import ProductAwsSetup from './ProductAwsSetup';
 import { useRevalidatingFeaturesQuery } from '@/hooks/useFeatures';
 import JiraContextSources from './JiraContextSources';
 import { registerProfileCredential } from '@/services/credentials';
@@ -69,7 +69,7 @@ function ConnectionStep({ service, productId, projectId, onSaved, onClose, onBac
             : service === 'aws' ? 'Create and verify access here. AWS opens in another tab when you authorize the role.'
               : 'Use the existing GitHub App to connect repositories. GitHub may ask you to authorize access; setup returns here afterward.'}</p>
         {service === 'jira' && <JiraContextSources productId={productId} projectId={projectId} onSaved={onSaved} setup onReadyChange={setReady} />}
-        {service === 'aws' && <ConnectAws embedded onConnected={connected} />}
+        {service === 'aws' && <ProductAwsSetup productId={productId} onConnected={connected} />}
         {connector && <ConnectorCredentialSetup service={service} onConnected={connected} />}
         {(service === 'github' || service === 'slack') && <Connections service={service} productContext={{ productId, projectId }} onReadyChange={setReady} />}
         {ready && <p role="status" className="rounded border border-green-300 bg-green-50 p-3 text-green-900">{embedded ? 'Access is ready. Continue to choose what to add to this product.' : connector ? 'Credential registered. Choose and verify a native source before using its Profile reference.' : service === 'jira' ? 'Jira sources are connected for this Product.' : service === 'slack' ? 'Your Slack account is verified and available to agent tools.' : 'Connection available. Return to your Product to choose its sources.'}</p>}

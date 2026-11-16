@@ -17,6 +17,7 @@ from l5_services.models.binding import Binding
 from starlette.concurrency import run_in_threadpool
 
 from src.auth.aws_connection_authority import connection_material, require_assumed_identity, verified_connection_evidence
+from src.auth.product_aws_authority import credential_owner_access, product_session_tags
 from src.internal.sts_assume_service import assume_role
 from src.shared.config import get_settings
 from src.shared.models.vault import CredentialServiceDelegation, UserCredential
@@ -182,7 +183,7 @@ class WellArchitectedService:
         if (
             (actor.account_type != "human" and service_grant is None)
             or credential.org_id != tenant_id
-            or credential.user_id != owner_id
+            or not await credential_owner_access(self.backend.db, credential, owner_id, connection.get("project_id"))
             or credential.id != connection.get("record_id")
             or credential.id != connection.get("source_connection_id")
             or credential.aws_verified_version_id != connection.get("record_revision")
@@ -225,6 +226,7 @@ class WellArchitectedService:
                 user_id=owner_id,
                 agent_id="l5-well-architected-admission",
                 task_id=audit_run_id or self.backend.admission_key or "profile-readback",
+                **product_session_tags(credential, connection.get("project_id"), audit_run_id),
                 label=credential.label,
                 session_policy=json.dumps(session_policy if session_policy is not None else policy, separators=(",", ":")),
             )

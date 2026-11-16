@@ -14,6 +14,7 @@ from sqlalchemy import select
 
 from src.auth.aws_connection_authority import verified_connection_evidence
 from src.auth.l5_execution_scope import current_execution_scope
+from src.auth.product_aws_authority import credential_owner_access
 from src.internal.l5_product_routes import service_actor
 from src.internal.l5_transform_policy import _policy, _selection
 from src.internal.service_authorization import require_service_operation
@@ -103,7 +104,7 @@ async def verify_candidate_work(db, grant, body):
     credential = await db.get(UserCredential, grant.credential_id, populate_existing=True)
     if (
         credential is None
-        or credential.user_id != grant.created_by
+        or not await credential_owner_access(db, credential, grant.created_by, grant.project_id)
         or credential.org_id != grant.tenant_id
         or credential.service != "aws"
         or credential.credential_type != "aws_role"

@@ -80,7 +80,7 @@ class DuplicateCredentialError(Exception):
 # ---------------------------------------------------------------------------
 
 
-def _visible_credential_filter(caller: TokenContext, scope_filter: str | None = None):
+def _visible_credential_filter(caller: TokenContext, scope_filter: str | None = None, *, product_id: str | None = None):
     """Build SQLAlchemy OR condition covering credentials visible to *caller*.
 
     Returns a list of conditions to be combined with or_().
@@ -118,6 +118,7 @@ def _visible_credential_filter(caller: TokenContext, scope_filter: str | None = 
                 UserCredential.user_id.is_(None),
                 UserCredential.team_id.is_(None),
                 UserCredential.domain_app_id.is_(None),
+                UserCredential.product_id.is_(None),
             )
         )
 
@@ -129,6 +130,10 @@ def _visible_credential_filter(caller: TokenContext, scope_filter: str | None = 
             )
         )
 
+    if product_id and scope_filter in (None, "product"):
+        from .product_aws_authority import visible_product_credentials
+
+        conditions.append(visible_product_credentials(caller, product_id))
     return conditions
 
 

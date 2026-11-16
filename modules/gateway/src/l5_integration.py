@@ -61,6 +61,7 @@ from src.auth.l5_devops_setup_scope import is_devops_resource_scope, is_devops_s
 from src.auth.l5_execution_scope import require_execution_scope
 from src.auth.l5_owner_delegation import create_owner_delegation_router
 from src.auth.native_launch_revocation import require_native_launch_session
+from src.auth.product_aws_authority import credential_owner_access, product_for_project, product_session_tags
 from src.budget.utils import get_period_start_end
 from src.internal.sts_assume_service import assume_role
 from src.internal.tools_l5 import available_l5_catalogue, dispatch_l5, l5_http_request
@@ -286,7 +287,7 @@ class GatewayConfigurationBackend:
         credential = await self.db.get(UserCredential, connection.get("record_id"))
         if (
             credential is None
-            or credential.user_id != configuration.owner_id
+            or not await credential_owner_access(self.db, credential, configuration.owner_id, project_id)
             or credential.org_id != self.store.tenant_id
             or credential.id != connection.get("source_connection_id")
             or credential.service != "aws"
@@ -352,6 +353,7 @@ class GatewayConfigurationBackend:
                 user_id=self.actor.user_id,
                 agent_id=f"l5-{purpose}",
                 task_id=action_id,
+                **product_session_tags(credential, selection.project_id, action_id),
                 label=credential.label,
             )
             require_assumed_identity(assumed, role)
@@ -571,7 +573,9 @@ class GatewayConfigurationBackend:
         allowed = await self.source_rights(project_id)
         available = [
             projected
-            for item, candidate in await _product_call(authorized_connections(self.db, self.actor))
+            for item, candidate in await _product_call(
+                authorized_connections(self.db, self.actor, product_id=await product_for_project(self.db, self.store.tenant_id, project_id))
+            )
             if (
                 projected := _project_connection(
                     item, candidate, allowed, self.store.tenant_id, project_id, source_free=service_id in {"finops", "devops"}
@@ -1009,7 +1013,7 @@ class GatewayConfigurationBackend:
         credential = await self.db.get(UserCredential, connection.get("record_id"), populate_existing=True)
         if (
             credential is None
-            or credential.user_id != configuration.owner_id
+            or not await credential_owner_access(self.db, credential, configuration.owner_id, project_id)
             or credential.org_id != self.actor.org_id
             or credential.id != connection.get("source_connection_id")
             or credential.service != "aws"
@@ -1267,7 +1271,7 @@ class GatewayConfigurationBackend:
         if (
             credential is None
             or credential.org_id != self.store.tenant_id
-            or credential.user_id != configuration.owner_id
+            or not await credential_owner_access(self.db, credential, configuration.owner_id, project_id)
             or credential.id != connection.get("source_connection_id")
             or credential.aws_verified_version_id != connection.get("record_revision")
             or credential.service != "aws"
@@ -1790,7 +1794,7 @@ class GatewayConfigurationBackend:
             credential is None
             or credential.id != connection.get("source_connection_id")
             or credential.org_id != self.store.tenant_id
-            or credential.user_id != configuration.owner_id
+            or not await credential_owner_access(self.db, credential, configuration.owner_id, project_id)
             or credential.service != "aws"
             or credential.credential_type != "aws_role"
             or credential.aws_verified_version_id != connection.get("record_revision")
@@ -2148,7 +2152,9 @@ class GatewayConfigurationBackend:
             scoped_grants = {grant.id: grant for grant in grants}
         permitted_connections = set()
         if scoped_runs and self.actor.account_type == "human":
-            connections = await _product_call(authorized_connections(self.db, self.actor))
+            connections = await _product_call(
+                authorized_connections(self.db, self.actor, product_id=await product_for_project(self.db, self.store.tenant_id, project_id))
+            )
             permitted_connections = {item["connection_ref"]["id"] for item, _ in connections if item.get("provider") == "aws"}
 
         def finops_connection_allowed(run):
@@ -2604,7 +2610,9 @@ class GatewayConfigurationBackend:
         await self.authorize_settings(version.settings, project_id, version.settings.get("service_id"), provider_readback=False)
 
     async def configuration_connections(self, project_id):
-        connections = await _product_call(authorized_connections(self.db, self.actor))
+        connections = await _product_call(
+            authorized_connections(self.db, self.actor, product_id=await product_for_project(self.db, self.store.tenant_id, project_id))
+        )
         scoped = []
         for descriptor, credential in connections:
             if descriptor.get("provider") == "aws" and isinstance(credential, UserCredential):
@@ -2636,7 +2644,9 @@ class GatewayConfigurationBackend:
                 raise HTTPException(404, detail={"code": "not_found"})
         connection = settings.get("connection_ref")
         if connection is not None and self.actor.account_type == "human":
-            connections = await _product_call(authorized_connections(self.db, self.actor))
+            connections = await _product_call(
+                authorized_connections(self.db, self.actor, product_id=await product_for_project(self.db, self.store.tenant_id, project_id))
+            )
             available = {
                 "coverage": "complete",
                 "next_cursor": None,
@@ -2666,7 +2676,9 @@ class GatewayConfigurationBackend:
                 ):
                     raise HTTPException(404, detail={"code": "not_found"})
             if self.actor.account_type == "human":
-                connections = await _product_call(authorized_connections(self.db, self.actor))
+                connections = await _product_call(
+                    authorized_connections(self.db, self.actor, product_id=await product_for_project(self.db, self.store.tenant_id, project_id))
+                )
                 if selected not in [
                     projected.get("record_ref")
                     for item, candidate in connections
@@ -2677,7 +2689,7 @@ class GatewayConfigurationBackend:
                 credential = await self.db.get(UserCredential, selected.get("record_id"))
                 if (
                     credential is None
-                    or credential.user_id != self.actor.user_id
+                    or not await credential_owner_access(self.db, credential, self.actor.user_id, project_id)
                     or credential.org_id != self.store.tenant_id
                     or credential.service != "aws"
                     or credential.credential_type != "aws_role"
@@ -2701,7 +2713,13 @@ class GatewayConfigurationBackend:
         devops = settings.get("devops")
         well_architected = settings.get("well_architected")
         if devops is not None or well_architected is not None:
-            connections = await _product_call(authorized_connections(self.db, self.actor)) if self.actor.account_type == "human" else []
+            connections = (
+                await _product_call(
+                    authorized_connections(self.db, self.actor, product_id=await product_for_project(self.db, self.store.tenant_id, project_id))
+                )
+                if self.actor.account_type == "human"
+                else []
+            )
             available = {
                 "coverage": "complete",
                 "next_cursor": None,
@@ -3072,7 +3090,9 @@ class GatewayConfigurationBackend:
         }
         allowed = await _product_call(permitted_source_refs(self.db, self.actor, project_id))
         connections = []
-        for source, credential in await _product_call(authorized_connections(self.db, self.actor)):
+        for source, credential in await _product_call(
+            authorized_connections(self.db, self.actor, product_id=await product_for_project(self.db, self.store.tenant_id, project_id))
+        ):
             projected = _project_connection(source, credential, allowed, self.store.tenant_id, project_id, source_free=service_id == "finops")
             if projected is None:
                 continue

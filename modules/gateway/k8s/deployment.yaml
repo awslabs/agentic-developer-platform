@@ -188,12 +188,12 @@ spec:
             - secretRef:
                 name: adp-tools-oauth-mediators
                 optional: true
+            - configMapRef:
+                name: adp-product-context-engines
+                optional: true
             # The fenced connector handoff owns this release configuration.
             - configMapRef:
                 name: adp-tool-adapter-runtime
-                optional: true
-            - configMapRef:
-                name: adp-product-context-engines
                 optional: true
           env:
             # Optional GitLab module owns activation so gateway updates preserve it.

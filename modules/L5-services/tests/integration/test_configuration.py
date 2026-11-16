@@ -208,7 +208,7 @@ async def configuration_scenario(app, test_client, test_engine, db_session, db_s
 
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", forbidden_outbound_request)
 
-    async def authorized_connections(db, actor):
+    async def authorized_connections(db, actor, *, product_id=None):
         connection_reads.append(actor.org_id)
         return [({"connection_ref": {"kind": "credential", "id": f"{actor.org_id}-connection-{suffix}"},
                   **({"provider": typed_connections["provider"]} if typed_connections.get("provider") else {}),

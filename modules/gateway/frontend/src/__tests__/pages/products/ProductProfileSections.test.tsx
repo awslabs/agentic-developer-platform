@@ -1,3 +1,4 @@
+import { listProductAws } from '@/services/productAws';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -19,8 +20,9 @@ const fixture: SharedProductProfile = {
 };
 const props = { productId: 'product', projectId: 'launch', revision: 7, projects: { base: 'Base', launch: 'Launch' }, onSaved: vi.fn(), children: <section id="product-details">Product details</section> };
 const mount = () => render(<MemoryRouter><ProductProfileSections {...props} /></MemoryRouter>);
+vi.mock('@/services/productAws', () => ({ listProductAws: vi.fn(), productAwsSetup: vi.fn(), productAwsTrust: vi.fn(), shareProductAws: vi.fn() }));
 beforeEach(() => {
-  vi.resetAllMocks();
+  vi.resetAllMocks(); vi.mocked(listProductAws).mockResolvedValue([]);
   vi.mocked(getSharedProductProfile).mockResolvedValue(structuredClone(fixture));
   vi.mocked(updateSharedProductProfile).mockResolvedValue({ revision: 8 } as never);
 });

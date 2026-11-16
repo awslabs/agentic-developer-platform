@@ -66,15 +66,8 @@ async def test_without_agent_consent_the_reason_is_named_rather_than_the_account
 
 @pytest.mark.asyncio
 async def test_another_team_member_sees_the_account_and_why_they_cannot_use_it_yet(test_client, db_session, app, source_member, monkeypatch):
-    """The headline acceptance: the inverse of the behaviour that caused the complaint.
-
-    The v1 role template pins AWS trust to the one human who connected the account
-    (Decision 5), so a second member of the same Product genuinely cannot assume it yet.
-    Before this, the Dev Box list path dropped that refusal and returned an empty array,
-    so a member could not tell "this Product has no AWS account" from "I am not entitled
-    to this Product's AWS account". Now they are told which account and which step is
-    missing: the Product grant the next increment adds.
-    """
+    """Personal trust stays private until explicitly shared and verified for the Product."""
+    from src.auth.aws_connection_authority import connection_binding
     from src.products.models import Product
     from src.shared.models.organization import User
 
@@ -105,6 +98,15 @@ async def test_another_team_member_sees_the_account_and_why_they_cannot_use_it_y
     # The owner is unaffected by the colleague's answer.
     owner_view = await product_aws_environments(db_session, product, user_id=credential.user_id)
     assert owner_view["environments"][0]["available"] is True
+
+    # Model explicit conversion followed by successful verification of product trust.
+    credential.user_id = None
+    credential.product_id = product.id
+    credential.aws_verified_binding = connection_binding(credential)
+    await db_session.commit()
+    shared_view = await product_aws_environments(db_session, product, user_id=colleague.id)
+    assert shared_view["environments"][0]["available"] is True
+    assert shared_view["environments"][0]["reason"] is None
 
 
 @pytest.mark.asyncio

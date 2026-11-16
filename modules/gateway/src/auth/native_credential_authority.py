@@ -308,6 +308,7 @@ async def current_authority(db, *, actor, providers, credential_id, operation, s
             UserCredential.user_id == user.id,
             UserCredential.team_id.is_(None),
             UserCredential.domain_app_id.is_(None),
+            UserCredential.product_id.is_(None),
             UserCredential.service == service,
             UserCredential.label == label,
         )

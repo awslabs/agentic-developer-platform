@@ -222,6 +222,7 @@ class CredentialResolver:
                 UserCredential.user_id.is_(None),
                 UserCredential.team_id.is_(None),
                 UserCredential.domain_app_id.is_(None),
+                UserCredential.product_id.is_(None),
             )
 
         # When multiple rows match, pick most-recently-verified (verified rows

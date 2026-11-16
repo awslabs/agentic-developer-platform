@@ -42,6 +42,7 @@ UNIT_MODULES = [
     "src.auth.atlassian_forge_routes",
     "src.products.jira_context",
     "src.auth.vault_authority_routes",  # Workspace delegation and independent validation
+    "src.auth.product_aws_routes",
     "src.auth.aws_connect_routes",  # Issue #562: self-serve AWS account connect
     "src.internal.routes",  # Issue #446: internal service-to-service endpoints
     "src.internal.credential_routes",  # Issue #136: credential delivery paths

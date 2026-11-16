@@ -1674,7 +1674,8 @@
       "mutates": false,
       "operation": "connections.aws.read",
       "flags": [
-        "--json"
+        "--json",
+        "--product"
       ],
       "arguments": [],
       "request": {
@@ -1683,7 +1684,8 @@
           "GET"
         ],
         "paths": [
-          "/auth/credentials?scope=user"
+          "/auth/credentials?scope=user",
+          "/auth/credentials/aws/product/*/connections"
         ],
         "schema": "helper parser and server route schemas"
       },
@@ -1700,6 +1702,43 @@
       ]
     },
     {
+      "command": "adp aws session",
+      "helper": "adp-aws.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "connections.aws.session",
+      "flags": [
+        "--credential-process",
+        "--json",
+        "--product",
+        "--project"
+      ],
+      "arguments": [
+        "connection"
+      ],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET",
+          "POST"
+        ],
+        "paths": [
+          "/auth/credentials/aws/product/*/connections/*/session",
+          "/me/cli-capabilities"
+        ],
+        "schema": "SessionRequest"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "AWS credential_process Version 1"
+      },
+      "tests": [
+        "tests/cli/test_adp_aws.py",
+        "tests/cli/test_command_manifest.py"
+      ],
+      "required_capabilities": ["connections.aws.session"]
+    },
+    {
       "command": "adp aws verify",
       "helper": "adp-aws.py",
       "status": "shipped",
@@ -1708,6 +1747,7 @@
       "flags": [
         "--dry-run",
         "--json",
+        "--product",
         "--yes"
       ],
       "arguments": [
@@ -1722,7 +1762,8 @@
         "paths": [
           "/auth/credentials?scope=user",
           "/auth/credentials/aws/verify",
-          "/me/cli-capabilities"
+          "/me/cli-capabilities",
+          "/auth/credentials/aws/product/*/connections"
         ],
         "schema": "helper parser and server route schemas"
       },

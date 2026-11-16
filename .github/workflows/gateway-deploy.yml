@@ -438,21 +438,7 @@ jobs:
 
 
       - name: Upload CFN templates to S3
-        # Issue #562: the AWS connect flow pre-signs a GET URL on these objects.
-        # They need to exist in S3 before the gateway pod can build valid Quick-Create
-        # URLs. Idempotent — copy-over on every deploy picks up template edits.
-        # Issue #4742: v2 is the routing-capable role (Bedrock invoke, no
-        # single-user trust pin); v1 stays for the read-only connect flow.
-        run: |
-          BUCKET=$(aws ssm get-parameter \
-            --name "/adp/${ENVIRONMENT}/gateway/frontend-bucket" \
-            --query "Parameter.Value" --output text)
-          for template in aws_role_v1 aws_role_v2 aws_role_deploy_v1; do
-            aws s3 cp \
-              "modules/gateway/src/auth/cfn_templates/${template}.yaml" \
-              "s3://${BUCKET}/cfn-templates/${template}.yaml" \
-              --content-type application/x-yaml
-          done
+        run: bash modules/gateway/scripts/publish-aws-role-templates.sh "${ENVIRONMENT}"
 
       - name: Acquire gateway capacity ownership
         id: capacity_lock

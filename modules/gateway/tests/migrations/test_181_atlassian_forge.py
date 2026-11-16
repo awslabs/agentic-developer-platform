@@ -5,7 +5,6 @@ from sqlalchemy import MetaData, Table, create_engine, inspect, select, text
 
 from alembic.script import ScriptDirectory
 from src.shared.models.base import utcnow
-from src.shared.models.vault import UserCredential
 from tests.migrations.conftest_postgres import GATEWAY_ROOT, run_alembic, upgrade
 from tests.migrations.head_contract import GATEWAY_HEAD, HEAD_DOWNGRADE_REFUSAL
 
@@ -20,10 +19,12 @@ def test_forge_merges_existing_branches_and_preserves_service_method(pg_url, ini
     engine = create_engine(pg_url)
     try:
         with engine.begin() as connection:
+            credentials = Table("user_credentials", MetaData(), autoload_with=connection)
             if initial == "169_atlassian_system":
                 connection.execute(
-                    UserCredential.__table__.insert().values(
+                    credentials.insert().values(
                         id="credential",
+                        created_at=utcnow(),
                         org_id="tenant",
                         service="atlassian-mcp-system",
                         provider="agentcore-identity",
@@ -64,13 +65,13 @@ def test_forge_merges_existing_branches_and_preserves_service_method(pg_url, ini
                 assert row["allowed_product_ids"] == ["product"]
                 assert row["forge_installation_id"] is None and row["pairing_hash"] is None
             bindings_before = connection.execute(select(table)).mappings().all()
-            credentials_before = connection.execute(select(UserCredential.__table__)).mappings().all()
+            credentials_before = connection.execute(select(credentials)).mappings().all()
         refusal = run_alembic(pg_url, "downgrade", initial)
         assert refusal.returncode != 0
         assert refusal_message in refusal.stderr
         with engine.connect() as connection:
             assert connection.scalar(text("SELECT version_num FROM alembic_version")) == expected_revision
             assert connection.execute(select(table)).mappings().all() == bindings_before
-            assert connection.execute(select(UserCredential.__table__)).mappings().all() == credentials_before
+            assert connection.execute(select(credentials)).mappings().all() == credentials_before
     finally:
         engine.dispose()

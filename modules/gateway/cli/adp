@@ -2007,6 +2007,7 @@ Connect your own AWS account:
     aws connect           Connect an AWS account (create the role, or reuse one)
     aws list              Show your AWS connections
     aws verify            Check a connection still works
+    aws session           Supply temporary product credentials to AWS CLI
     aws disconnect        Remove an ADP connection (leaves the AWS role)
 
 Wire up a tool (config only — sign in once, then set up as many as you like):

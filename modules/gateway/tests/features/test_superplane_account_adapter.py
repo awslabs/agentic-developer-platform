@@ -49,6 +49,7 @@ def credential(**overrides):
         "org_id": "org-1",
         "user_id": "user-1",
         "team_id": None,
+        "product_id": None,
         "domain_app_id": None,
         "service": "aws",
         "credential_type": "aws_role",
