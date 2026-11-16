@@ -98,6 +98,10 @@ administrator can write a positive `budget_amount_usd` and a nonempty `reason`.
 Create with `If-None-Match: *`; update with the ETag from the current read in
 `If-Match`. Save the returned immutable `policy_ref` in the configuration's
 `limits.policy_ref`, with an explicit per-review `limits.max_cost`.
+The same API is available through `adp service budget show` and
+`adp service budget set --input allowance.json`, selecting `--service well_architected`,
+the Product, project and `--period`. Set requires `--if-none-match` for creation
+or `--if-match` with the current ETag for an update.
 
 This allowance covers only Well-Architected reviews for that Product and project.
 It requires no organization-wide budget. All configured calendar-period caps
