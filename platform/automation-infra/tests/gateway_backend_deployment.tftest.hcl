@@ -68,6 +68,36 @@ run "gateway_backend_profile_is_bounded" {
     error_message = "Gateway profile exceeds IAM policy size limits."
   }
   assert {
+    condition = (
+      toset([for resource in flatten([
+        for statement in jsondecode(aws_iam_role_policy.gateway_backend[0].policy).Statement :
+        statement.Resource if statement.Effect == "Allow" && statement.Action == "s3:PutObject"
+        ]) : resource if strcontains(resource, "/cfn-templates/")]) == toset([
+        for name in ["aws_role_v1", "aws_role_v2", "aws_role_deploy_v1", "aws_role_product_v1"] :
+        "arn:aws:s3:::adp-test-frontend/cfn-templates/${name}.yaml"
+      ]) &&
+      toset([for resource in one([
+        for statement in jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement :
+        statement if try(statement.Sid, "") == "DenyOtherUploads"
+        ]).NotResource : resource if strcontains(resource, "/cfn-templates/")]) == toset([
+        for name in ["aws_role_v1", "aws_role_v2", "aws_role_deploy_v1", "aws_role_product_v1"] :
+        "arn:aws:s3:::adp-test-frontend/cfn-templates/${name}.yaml"
+      ])
+    )
+    error_message = "The role and its boundary must allow exactly the four published AWS setup templates, including shared Product access, without a template-prefix wildcard."
+  }
+  assert {
+    condition = (
+      one([for statement in jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement :
+        statement if statement.Effect == "Deny" && try(statement.Action, "") == "eks:DescribeCluster"
+      ]).NotResource == "arn:aws:eks:us-east-1:123456789012:cluster/adp-test-eks-cluster" &&
+      one([for statement in jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement :
+        statement if statement.Effect == "Deny" && try(toset(statement.Action), toset([])) == toset(["events:DisableRule", "events:EnableRule"])
+      ]).NotResource == "arn:aws:events:us-east-1:123456789012:rule/bedrockgw-test-pricing-refresh-schedule"
+    )
+    error_message = "Removing optional statement labels must retain the exact cluster and pricing-schedule restrictions."
+  }
+  assert {
     condition = alltrue([for policy in [aws_iam_role_policy.gateway_backend[0].policy] :
       try(one([for s in jsondecode(policy).Statement : s if try(s.Sid, "") == "GatewayCapacityLock"]).Resource == "arn:aws:dynamodb:us-east-1:123456789012:table/adp-terraform-locks" &&
         toset(one([for s in jsondecode(policy).Statement : s if try(s.Sid, "") == "GatewayCapacityLock"]).Action) == toset(["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem"]) &&
