@@ -9,6 +9,8 @@ import re
 import runpy
 import subprocess
 import tempfile
+from copy import deepcopy
+from datetime import datetime
 from pathlib import Path
 
 
@@ -22,12 +24,158 @@ HEAD = re.compile(r"[a-z0-9_]+")
 RETAINED_STATE = {"native_sources", "prior_evidence", "tombstones", "encryption_state"}
 S3_URI = re.compile(r"s3://([a-z0-9.-]+)/([a-zA-Z0-9/_-]+\.json)")
 ETAG = re.compile(r'"[0-9a-f]{32}(?:-[0-9]+)?"')
+SHA256 = re.compile(r"[0-9a-f]{64}")
+LEDGER_FIELDS = {"schema_version", "baseline_revision", "namespace", "activations"}
 
 
-def rehearse_recovery(active, recovery, before, after, activation_count):
+def document_digest(document):
+    """Canonical digest used by the private approval and preview contracts."""
+    return hashlib.sha256(json.dumps(document, sort_keys=True, separators=(",", ":"),
+                                     ensure_ascii=True, allow_nan=False).encode()).hexdigest()
+
+
+def read_approval(ledger_uri, approval_uri, approval_sha256):
+    ledger = S3_URI.fullmatch(ledger_uri or "")
+    approval = S3_URI.fullmatch(approval_uri or "")
+    if (not ledger or not approval or ledger[1] != approval[1] or ledger[2] == approval[2]
+            or not SHA256.fullmatch(approval_sha256 or "")):
+        raise ValueError("Approval must be a distinct private object in the ledger bucket")
+    document, _ = read_ledger(*approval.groups())
+    if document_digest(document) != approval_sha256:
+        raise ValueError("Owner approval digest changed")
+    return document
+
+
+def validate_approval(approval, ledger, ledger_uri):
+    """An operator records actual owner authority; text alone is not authentication.
+
+    The existing protected evidence-store IAM boundary controls publication and
+    acceptance. No public issue text or release input can increase this limit.
+    """
+    if (not isinstance(approval, dict) or set(approval) != {
+        "schema_version", "amendment_id", "ledger_uri", "baseline_revision", "namespace",
+        "original_ledger_sha256", "activations_used", "prior_limit", "additional_attempts",
+        "owner_approval",
+    } or approval["schema_version"] != "product-context-activation-amendment/v1"
+            or not isinstance(approval["amendment_id"], str)
+            or not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", approval["amendment_id"])
+            or approval["ledger_uri"] != ledger_uri
+            or approval["baseline_revision"] != ledger["baseline_revision"]
+            or approval["namespace"] != ledger["namespace"]
+            or type(approval["prior_limit"]) is not int or approval["prior_limit"] != 2
+            or type(approval["activations_used"]) is not int
+            or not 0 <= approval["activations_used"] <= 2
+            or approval["activations_used"] > len(ledger["activations"])
+            or type(approval["additional_attempts"]) is not int
+            or approval["additional_attempts"] <= 0):
+        raise ValueError("Invalid or differently scoped owner activation approval")
+    owner = approval["owner_approval"]
+    if (not isinstance(owner, dict) or set(owner) != {"actor", "reference", "approved_at"}
+            or any(not isinstance(value, str) or not value.strip() for value in owner.values())):
+        raise ValueError("Owner identity, decision reference and time are required")
+    try:
+        timestamp = datetime.fromisoformat(owner["approved_at"])
+        if timestamp.utcoffset() is None:
+            raise ValueError("Missing timezone")
+    except ValueError as error:
+        raise ValueError("Owner approval time must have a timezone") from error
+    original = {key: deepcopy(ledger[key]) for key in LEDGER_FIELDS}
+    original.update(schema_version=1, activations=original["activations"][:approval["activations_used"]])
+    if document_digest(original) != approval["original_ledger_sha256"]:
+        raise ValueError("Owner approval does not preserve the original activation history")
+    return 2 + approval["additional_attempts"]
+
+
+def activation_limit(ledger, ledger_uri, baseline, namespace):
+    """Default to two; an amended ledger requires its original scoped approval."""
+    if (not isinstance(ledger, dict) or type(ledger.get("schema_version")) is not int
+            or ledger["schema_version"] not in (1, 2)
+            or set(ledger) != (LEDGER_FIELDS | ({"amendment"} if ledger["schema_version"] == 2 else set()))
+            or not S3_URI.fullmatch(ledger_uri or "") or not SOURCE.fullmatch(baseline or "")
+            or not re.fullmatch(r"[a-z0-9-]+", namespace or "")
+            or ledger["baseline_revision"] != baseline or ledger["namespace"] != namespace
+            or not isinstance(ledger["activations"], list)
+            or any(not isinstance(entry, dict) or set(entry) != {
+                "run_id", "receipt_sha256", "source_revision",
+            } or not re.fullmatch(r"[0-9]+/[0-9]+", str(entry["run_id"]))
+                or not SHA256.fullmatch(str(entry["receipt_sha256"]))
+                or not SOURCE.fullmatch(str(entry["source_revision"]))
+                for entry in ledger["activations"])
+            or len({entry["run_id"] for entry in ledger["activations"]}) != len(ledger["activations"])):
+        raise ValueError("Activation ledger is missing or invalid")
+    limit = 2
+    if ledger["schema_version"] == 2:
+        amendment = ledger["amendment"]
+        if (not isinstance(amendment, dict) or set(amendment) != {
+            "approval_uri", "approval_sha256", "preview_sha256",
+        } or not isinstance(amendment["preview_sha256"], str)
+                or not SHA256.fullmatch(amendment["preview_sha256"])):
+            raise ValueError("Activation amendment is invalid")
+        approval = read_approval(ledger_uri, amendment["approval_uri"], amendment["approval_sha256"])
+        limit = validate_approval(approval, ledger, ledger_uri)
+    if len(ledger["activations"]) > limit:
+        raise ValueError("Activation ledger exceeds its approved limit")
+    return limit
+
+
+def amend_activation_limit(ledger_uri, approval_uri, approval_sha256, accept_preview_sha256=None):
+    """Preview or accept one explicit extension; never reset existing attempts.
+
+    Acceptance uses the existing conditional S3 writer. A duplicate acceptance
+    is read-only; stale previews and conflicting approvals fail closed.
+    """
+    selected = S3_URI.fullmatch(ledger_uri or "")
+    if not selected:
+        raise ValueError("A private activation ledger is required")
+    approval = read_approval(ledger_uri, approval_uri, approval_sha256)
+    ledger, etag = read_ledger(*selected.groups())
+    if not isinstance(ledger, dict) or not ETAG.fullmatch(etag or ""):
+        raise ValueError("Activation ledger is missing or invalid")
+    activation_limit(ledger, ledger_uri, ledger.get("baseline_revision"), ledger.get("namespace"))
+    limit = validate_approval(approval, ledger, ledger_uri)
+    if ledger["schema_version"] == 2:
+        existing = ledger["amendment"]
+        if (existing["approval_uri"] == approval_uri and existing["approval_sha256"] == approval_sha256
+                and accept_preview_sha256 == existing["preview_sha256"]):
+            return {"status": "already_accepted", "limit": limit,
+                    "activations_used": len(ledger["activations"])}
+        raise ValueError("Ledger already amended; reconcile the existing acceptance")
+    if approval["activations_used"] != len(ledger["activations"]):
+        raise ValueError("Activation history changed since owner approval")
+    preview = {"schema_version": "product-context-activation-preview/v1", "ledger_uri": ledger_uri,
+               "ledger_etag": etag, "original_ledger_sha256": document_digest(ledger),
+               "approval_uri": approval_uri, "approval_sha256": approval_sha256,
+               "prior_limit": 2, "new_limit": limit, "activations_used": len(ledger["activations"])}
+    digest = document_digest(preview)
+    if accept_preview_sha256 is None:
+        return {"status": "preview", "preview": preview, "preview_sha256": digest}
+    if accept_preview_sha256 != digest:
+        raise ValueError("Activation amendment preview is stale or mismatched")
+    amended = deepcopy(ledger)
+    amended.update(schema_version=2, amendment={"approval_uri": approval_uri,
+                   "approval_sha256": approval_sha256, "preview_sha256": digest})
+    write_ledger(*selected.groups(), amended, etag)
+    observed, _ = read_ledger(*selected.groups())
+    if observed != amended:
+        raise ValueError("Activation amendment write was not verified; reconcile before retry")
+    return {"status": "accepted", "limit": limit, "activations_used": len(ledger["activations"]),
+            "preview_sha256": digest, "ledger_sha256": document_digest(observed)}
+
+
+def rehearse_recovery(active, recovery, before, after, activation_count, *, ledger=None, ledger_uri=None):
     """Refuse rollback unless a prior compatible receipt preserves retained data."""
-    if type(activation_count) is not int or activation_count != 1:
-        raise ValueError("Recovery must be the second and final activation")
+    limit = 2
+    if ledger is not None:
+        if not isinstance(active, dict) or not isinstance(ledger, dict):
+            raise ValueError("Recovery requires an exact ledger and receipt")
+        limit = activation_limit(ledger, ledger_uri, active.get("baseline_revision"),
+                                 ledger.get("namespace"))
+        if activation_count != len(ledger["activations"]):
+            raise ValueError("Recovery count differs from the activation ledger")
+    elif ledger_uri is not None:
+        raise ValueError("Recovery ledger URI requires its observed ledger")
+    if type(activation_count) is not int or not 1 <= activation_count < limit:
+        raise ValueError("Recovery exceeds the approved activation limit")
     if not isinstance(active, dict) or not isinstance(recovery, dict) or any(
         not isinstance(receipt.get("components"), dict)
         or set(receipt["components"]) != COMPONENTS
@@ -51,7 +199,7 @@ def rehearse_recovery(active, recovery, before, after, activation_count):
             or any(not isinstance(value, str) or not DIGEST.fullmatch(value)
                    for value in before.values()) or before != after):
         raise ValueError("Recovery changed retained state")
-    return {"activation": 2, "source_revision": recovery["build_revision"],
+    return {"activation": activation_count + 1, "source_revision": recovery["build_revision"],
             "schema_heads": recovery["schema_heads"], "retained_state": after}
 
 
@@ -255,19 +403,10 @@ def reserve_activation(receipt_bytes, receipt_digest, ledger_uri, receipt_uri, n
         raise ValueError("Activation requires an exact source and baseline")
     bucket, key = selected.groups()
     ledger, etag = read_ledger(bucket, key)
-    if (not isinstance(ledger, dict) or set(ledger) != {
-        "schema_version", "baseline_revision", "namespace", "activations",
-    } or ledger["schema_version"] != 1 or ledger["baseline_revision"] != receipt["baseline_revision"]
-            or ledger["namespace"] != namespace or not isinstance(ledger["activations"], list)
-            or len(ledger["activations"]) > 2 or not ETAG.fullmatch(etag or "")
-            or any(not isinstance(entry, dict) or set(entry) != {
-                "run_id", "receipt_sha256", "source_revision",
-            } or not re.fullmatch(r"[0-9]+/[0-9]+", str(entry["run_id"]))
-                or not re.fullmatch(r"[0-9a-f]{64}", str(entry["receipt_sha256"]))
-                or not SOURCE.fullmatch(str(entry["source_revision"]))
-                for entry in ledger["activations"])):
+    if not ETAG.fullmatch(etag or ""):
         raise ValueError("Activation ledger is missing or invalid")
-    if len(ledger["activations"]) == 2 or any(
+    limit = activation_limit(ledger, ledger_uri, receipt["baseline_revision"], namespace)
+    if len(ledger["activations"]) >= limit or any(
         entry["run_id"] == run_id for entry in ledger["activations"]
     ):
         raise ValueError("Grouped activation budget exhausted or run already reserved")
@@ -282,13 +421,28 @@ def reserve_activation(receipt_bytes, receipt_digest, ledger_uri, receipt_uri, n
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--receipt", type=Path, required=True)
-    parser.add_argument("--sha256", required=True)
+    parser.add_argument("--receipt", type=Path)
+    parser.add_argument("--sha256")
     parser.add_argument("--reserve-ledger-uri")
     parser.add_argument("--receipt-uri")
     parser.add_argument("--namespace")
     parser.add_argument("--run-id")
+    parser.add_argument("--amend-ledger-uri")
+    parser.add_argument("--approval-uri")
+    parser.add_argument("--approval-sha256")
+    parser.add_argument("--accept-preview-sha256")
     args = parser.parse_args()
+    if args.amend_ledger_uri is not None:
+        if any((args.receipt, args.sha256, args.reserve_ledger_uri, args.receipt_uri,
+                args.namespace, args.run_id)) or not args.approval_uri or not args.approval_sha256:
+            parser.error("Amendment mode requires only ledger and approval inputs")
+        print(json.dumps(amend_activation_limit(args.amend_ledger_uri, args.approval_uri,
+                         args.approval_sha256, args.accept_preview_sha256), sort_keys=True))
+        return
+    if any((args.approval_uri, args.approval_sha256, args.accept_preview_sha256)):
+        parser.error("Approval inputs require --amend-ledger-uri")
+    if args.receipt is None or args.sha256 is None:
+        parser.error("Release mode requires --receipt and --sha256")
     if args.reserve_ledger_uri is not None:
         reserve_activation(args.receipt.read_bytes(), args.sha256, args.reserve_ledger_uri,
                            args.receipt_uri, args.namespace, args.run_id)

@@ -384,8 +384,9 @@ engine availability, supported extra L5 exports and measured operational limits;
 the existing engines are sufficient defaults. No extra human gate is introduced.
 
 Keep backend/worker rollouts grouped where compatible; the existing proposal aims
-for one grouped rollout, at most two including recovery, with explicit migration
-and reader/writer ordering.
+for one grouped rollout, at most two including recovery by default, with explicit
+migration and reader/writer ordering. An [owner-approved scoped amendment](activation-amendments.md)
+can extend one campaign while preserving its activation history and acceptance gates.
 Gateway and frontend can continue through their normal pipelines. Engine
 availability, file suggestions and optional enrichment must not become unrelated
 delivery-node blockers. Existing deployment/data-deletion gates remain unchanged.
