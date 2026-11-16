@@ -305,6 +305,7 @@ def test_ordinary_ci_uploads_use_s3_and_handoffs_remain_explicit():
         },
         'l5-well-architected-sources.yml': {'well-architected-source-prerequisite-receipts'},
         'product-context-evaluation.yml': {'product-context-evaluation'},
+        'product-context-live-evaluation.yml': {'product-context-evaluation'},
         'eval-claude-desktop-gateway.yml': {
             'adp-deployment-context-eval-claude-desktop-gateway.yml-${{ github.run_attempt }}',
         },

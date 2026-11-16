@@ -379,3 +379,26 @@ def test_private_fixture_journal_must_match_report_and_cleanup():
     changed = copy.deepcopy(journal)
     del changed["products"]["owner"]
     assert not ci.validate_fixture(report, changed)
+
+
+def test_live_workflow_satisfies_dispatch_only_contract_and_preserves_qualification():
+    import yaml
+
+    workflows = SCRIPT.parents[3] / ".github/workflows"
+    general = yaml.safe_load((workflows / "product-context-evaluation.yml").read_text())
+    live = yaml.safe_load((workflows / "product-context-live-evaluation.yml").read_text())
+    # A workflow_dispatch run alone is insufficient: the engine validates the
+    # definition's entire event set before it can consume a W3 report.
+    events = live.get("on", live.get(True))
+    assert set(events) == {"workflow_dispatch"}
+    inputs = events["workflow_dispatch"]["inputs"]
+    assert inputs["source_revision"]["required"] is True
+    assert inputs["mode"]["options"] == ["live"]
+    assert inputs["mode"]["default"] == "live"
+    assert inputs["wave"]["options"] == ["w3"]
+    assert inputs["wave"]["default"] == "w3"
+    assert "push" in general.get("on", general.get(True))
+    # Keep the same source checks, protected identity, evidence assertions,
+    # owned cleanup and artifact retention across the two entrypoints.
+    for key in ["jobs", "permissions", "concurrency", "run-name"]:
+        assert live[key] == general[key]
