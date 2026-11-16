@@ -15,10 +15,10 @@ from l5_services.security_remediation import public_receipt, selection
 from starlette.concurrency import run_in_threadpool
 
 from src.agentauth import task_publication_continuation as core
-from src.agentauth.task_publication_recovery import AUDIT_KEY
+from src.agentauth.task_publication_audits import read_snapshot
 from src.l5_continuation_context import aware, digest, fence, intent, refused
 from src.products.models import Product, ProductOperation, Project
-from src.tasks.records import payload_digest, task_ops_partition
+from src.tasks.records import payload_digest
 from src.tasks.store import TaskStore, TaskStoreError
 
 OPERATION = "publishRetainedTaskChange"
@@ -76,8 +76,12 @@ async def retained_plan(actor, run, task_id, *, audit_snapshot=None):
 
     def read():
         repository = TaskStore()
-        audit = repository._get(task_ops_partition(task_id), AUDIT_KEY) or {}
-        snapshot = audit_snapshot or audit.get("snapshot")
+        try:
+            snapshot = read_snapshot(repository, task_id)
+        except ValueError as error:
+            raise refused("remediation_publication_audit_required") from error
+        if audit_snapshot is not None and audit_snapshot != snapshot:
+            raise refused("remediation_publication_evidence_changed")
         if not snapshot:
             raise refused("remediation_publication_audit_required")
         return core.prepare(

@@ -11,50 +11,9 @@ from src.agentauth.github_operation_service import installation_token
 from src.agentauth.github_provider import PublishedCommit
 from src.agentauth.task_repository_policy import validate_frozen_repository
 from src.agentauth.task_repository_publication import SHA, TaskChangeManifest, TaskGitHubPublication, task_publication_branch
-from src.agentauth.task_repository_scope import ScopedTree, projection, read_json, require, selected, tree_sha
+from src.agentauth.task_repository_scope import require, selected
 from src.agentauth.task_repository_source import authorize_source_connection
-
-
-async def workflow_proof(provider, binding, manifest, changes):
-    """Authenticate both full Git trees; compare the complete workflow subtree."""
-    require(all(c.path.casefold() not in {".github", ".github/workflows"} for c in changes), "Workflow ancestors cannot be authored")
-    reader = ScopedTree(provider, binding.get("path_prefixes", []))
-    if binding.get("path_prefixes"):
-        snapshot = await reader.load(manifest.source_revision)
-        require(projection(snapshot.files) == manifest.base_tree, "Retained source projection differs")
-        projected, candidate_tree = snapshot.overlay(changes)
-        require(projected == manifest.tree, "Retained candidate projection differs")
-        source_tree, source_root = tree_sha(snapshot.root), snapshot.root
-    else:
-        commit = await read_json(provider, f"/repos/{provider.repo}/git/commits/{manifest.source_revision}")
-        require(commit.get("sha") == manifest.source_revision and commit.get("tree", {}).get("sha") == manifest.base_tree)
-        source_tree, candidate_tree = manifest.base_tree, manifest.tree
-        source_root = await reader.read_tree(source_tree)
-    candidate_root = await reader.read_tree(candidate_tree)
-
-    async def workflows(root):
-        github = root.get(".github")
-        if github is None:
-            return None
-        require(github.mode == "040000", "Workflow ancestor must be a directory")
-        entries = await reader.read_tree(github.sha)
-        entry = entries.get("workflows")
-        if entry is None:
-            return None
-        require(entry.mode == "040000", "Workflow source must be a directory")
-        # The authenticated tree hash binds every descendant path, mode/content.
-        return entry.sha
-
-    before, after = await workflows(source_root), await workflows(candidate_root)
-    require(before == after, "Retained publication changes the workflow subtree")
-    return {
-        "schema": "task-publication-workflow-inheritance/v1",
-        "repository_id": manifest.repository_id,
-        "source_revision": manifest.source_revision,
-        "source_tree": source_tree,
-        "candidate_tree": candidate_tree,
-        "workflow_tree": before,
-    }
+from src.agentauth.task_repository_workflows import create_ref_with_token, workflow_proof
 
 
 async def recover_ref(
@@ -134,8 +93,7 @@ async def recover_ref(
             # No token leaves the gateway; the broader capability is used only
             # for this assigned ref. It does not establish the historical cause.
             ref_token = await token({"contents": "write", "workflows": "write", "metadata": "read"})
-            async with TaskGitHubPublication(token=ref_token, **common) as ref:
-                await ref._update_ref(commit["sha"], expected_old=proposal.source_revision, create=True)
+            await create_ref_with_token(self, token=ref_token, sha=commit["sha"], parent=proposal.source_revision)
             return PublishedCommit(sha=commit["sha"], branch=self.assignment.branch, parent_sha=proposal.source_revision)
 
     async with Recovery(token=write_token, **common) as provider:

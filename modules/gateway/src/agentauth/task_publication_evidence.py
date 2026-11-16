@@ -1,4 +1,4 @@
-"""Trusted historical image, callback and retained-manifest evidence adapter.
+"""Trusted stopped-publisher image, callback and retained-manifest evidence.
 
 The exact callback proves a stopped serial coroutine. The reviewed GitHub
 synchronous endpoint contract is the historical evidence basis; it does not
@@ -34,7 +34,7 @@ def _operation_trace_warning(value, operation_key):
     )
 
 
-class HistoricalPublicationEvidence:
+class _StoppedPublicationEvidence:
     def __init__(
         self, *, aws, artifacts, account, region, log_group, gateway_request_id, worker_namespace, gateway_namespace, worker_image, gateway_image
     ):
@@ -71,7 +71,20 @@ class HistoricalPublicationEvidence:
             raise ValueError("Historical manifest exceeds the frozen repository scope")
         return hashlib.sha256(raw).hexdigest()
 
-    def _read(self, basis):
+    def _collect(self, basis, *, contract):
+        # Closed reviewed contracts only. Operators cannot supply image source
+        # hashes or an exception class to reinterpret a stopped publication.
+        if contract == CONTRACT:
+            if basis.get("contract") != CONTRACT or "failure_diagnostic" in basis["publication"]:
+                raise ValueError("Historical evidence cannot admit a prospective diagnostic")
+            sources, exception_type = SOURCE_HASHES, "OperationRefusedError"
+        else:
+            from src.agentauth import task_publication_refusal_recovery as refusal
+
+            if contract != refusal.CONTRACT or basis.get("contract") != refusal.CONTRACT:
+                raise ValueError("Unsupported stopped publication evidence contract")
+            refusal.validate_diagnostic(basis["publication"].get("failure_diagnostic"))
+            sources, exception_type = refusal.SOURCE_HASHES, "ProviderRequestError"
         if self.worker_namespace != basis["workload"]["namespace"]:
             raise ValueError("Historical worker namespace differs")
         if self.aws.client("sts").get_caller_identity()["Account"] != self.account:
@@ -137,7 +150,7 @@ class HistoricalPublicationEvidence:
             any(value.get("path") != "/internal/v1/agent/task/repository-publication" or value.get("method") != "POST" for _, value in (first, last))
             or last[1].get("status_code") != 202
             or stopped.get("message") != "Task provider operation stopped"
-            or stopped.get("exception_type") != "OperationRefusedError"
+            or stopped.get("exception_type") != exception_type
             or not instant(tool["claimed_at"])
             <= instant(first[1]["timestamp"])
             <= instant(last[1]["timestamp"])
@@ -151,7 +164,7 @@ class HistoricalPublicationEvidence:
             image=self.gateway_image,
             account=self.account,
             region=self.region,
-            expected=SOURCE_HASHES,
+            expected=sources,
         )
         # Also verify that the observed worker image is immutable and actually
         # exists in the selected registry. No worker-source inference is made.
@@ -168,15 +181,6 @@ class HistoricalPublicationEvidence:
             return {"count": len(rows), "sha256": payload_digest(rows)}
 
         return {
-            "contract": CONTRACT,
-            "mode": MODE,
-            "classification": CLASSIFICATION,
-            "basis_sha256": payload_digest(basis),
-            "sources": SOURCE_HASHES,
-            "provider_http_status": None,
-            "no_effect_proven": False,
-            "replay_permitted": False,
-            "output": "unavailable",
             "image_provenance": provenance,
             "worker_image_provenance": worker_provenance,
             "manifest_sha256": manifest_digest,
@@ -195,6 +199,26 @@ class HistoricalPublicationEvidence:
                 "gateway": inventory(request),
                 "operation": inventory(operations),
             },
+        }
+
+    async def read(self, basis):
+        return await asyncio.to_thread(self._read, basis)
+
+
+class HistoricalPublicationEvidence(_StoppedPublicationEvidence):
+    def _read(self, basis):
+        evidence = self._collect(basis, contract=CONTRACT)
+        return {
+            "contract": CONTRACT,
+            "mode": MODE,
+            "classification": CLASSIFICATION,
+            "basis_sha256": payload_digest(basis),
+            "sources": SOURCE_HASHES,
+            "provider_http_status": None,
+            "no_effect_proven": False,
+            "replay_permitted": False,
+            "output": "unavailable",
+            **evidence,
             "historical_contract": {
                 "description_revision": "2a33d9cc5d1dc6ca603b908e0796454af88c1999",
                 "publication_calls": "serial_synchronous_github_git_and_pull_request_endpoints",
@@ -204,6 +228,3 @@ class HistoricalPublicationEvidence:
                 ),
             },
         }
-
-    async def read(self, basis):
-        return await asyncio.to_thread(self._read, basis)

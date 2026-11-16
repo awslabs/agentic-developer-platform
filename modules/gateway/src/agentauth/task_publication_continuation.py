@@ -17,7 +17,8 @@ from types import SimpleNamespace
 import rfc8785
 
 from src.agentauth.task_completion_service import completion_policy, required_acceptance
-from src.agentauth.task_publication_recovery import _basis, _read, publication_closure
+from src.agentauth.task_publication_audits import retained_basis
+from src.agentauth.task_publication_recovery import _read
 from src.agentauth.task_repository_policy import TaskValidationCheck
 from src.agentauth.task_repository_publication import TaskChangeManifest, observe_task_change, publish_task_change, task_publication_branch
 from src.agentauth.task_repository_scope import selected
@@ -48,7 +49,7 @@ def prepare(repository, *, artifacts, task_id, tenant, principal, product_id, pr
     require(bool(validation_table), "Publication continuation requires the native validation inventory")
     context = _read(repository, task_id, validation_table)
     task, grant, operations, validation, _events, _artifact = context
-    basis = _basis(*context)
+    basis, audit = retained_basis(repository, context)
     require(
         task["scope"] == {"tenant": tenant, "canonical_principal": principal}
         and principal.startswith("human:")
@@ -56,7 +57,6 @@ def prepare(repository, *, artifacts, task_id, tenant, principal, product_id, pr
         and task.get("project_id") == project_id,
         "Publication continuation Product ownership differs",
     )
-    audit = publication_closure(repository=repository, task=task, grant=grant, operations=operations, validation=validation, tool=basis["tool"])
     require(audit is not None and audit.get("snapshot") == audit_snapshot, "Exact stopped-publication audit is required")
     require(completion_policy(repository, task) == "validated-change", "Original validated-change policy is required")
     commands = TaskCommands(repository).commands(task_id)

@@ -13,19 +13,33 @@ import boto3
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 
+def reviewed_contract(name):
+    if name == "historical":
+        from src.agentauth.task_publication_evidence import HistoricalPublicationEvidence
+        from src.agentauth.task_publication_recovery import reconcile_publication
+
+        return HistoricalPublicationEvidence, reconcile_publication
+    if name == "ref-create-403":
+        from src.agentauth.task_publication_refusal_evidence import RefCreationRefusalEvidence
+        from src.agentauth.task_publication_refusal_recovery import reconcile_publication
+
+        return RefCreationRefusalEvidence, reconcile_publication
+    raise ValueError("An explicit reviewed publication contract is required")
+
+
 async def run(config, args, aws):
     from fastapi import Request
     from l5_services.continuum_attempts import has_effect_intent, resolve_row
     from l5_services.security_remediation import selection
 
-    from src.agentauth.task_publication_evidence import HistoricalPublicationEvidence
-    from src.agentauth.task_publication_recovery import reconcile_publication
     from src.auth.dependencies import get_current_user
     from src.l5_integration import GatewayConfigurationBackend, l5_actor
     from src.l5_security_remediation import stopped_publication_visibility
     from src.shared.database import get_session_factory
     from src.tasks.dynamo_read_store import DynamoTaskReadStore
     from src.tasks.store import TaskStore
+
+    evidence_type, reconcile_publication = reviewed_contract(getattr(args, "contract", "historical"))
 
     # Authenticate an actual current owner credential through the same public
     # dependency. Maintenance never creates an identity from request labels.
@@ -48,7 +62,7 @@ async def run(config, args, aws):
         table_name=config["requests_table"], authority_table_name=config["authority_table"], dynamodb_client=aws.client("dynamodb")
     )
     artifacts = DynamoTaskReadStore(repository, s3_client=aws.client("s3"), artifact_bucket=config["artifact_bucket"])
-    evidence = HistoricalPublicationEvidence(aws=aws, artifacts=artifacts, **{key: config[key] for key in PROVENANCE})
+    evidence = evidence_type(aws=aws, artifacts=artifacts, **{key: config[key] for key in PROVENANCE})
     async with get_session_factory()() as db:
         # Public L5 routes resolve login subjects to the current workspace user.
         # Use that same resolver; a signed subject is not necessarily users.id.
@@ -95,6 +109,7 @@ def main():
     parser.add_argument("--output", required=True, help="New private preview or audit receipt file")
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--expected-snapshot")
+    parser.add_argument("--contract", choices=("historical", "ref-create-403"), default="historical", help="Reviewed evidence contract")
     args = parser.parse_args()
     config = json.loads(Path(args.request).read_text())
     required = {

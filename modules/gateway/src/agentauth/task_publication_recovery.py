@@ -77,6 +77,21 @@ def _read(repository, task_id, validation_table):
 
 
 def _basis(task, grant, operations, validation, events, artifact, *, now=None):
+    return _stopped_basis(
+        task,
+        grant,
+        operations,
+        validation,
+        events,
+        artifact,
+        now=now,
+        contract=CONTRACT,
+        audit_key=AUDIT_KEY,
+    )
+
+
+def _stopped_basis(task, grant, operations, validation, events, artifact, *, contract, audit_key, diagnostic_validator=None, now=None):
+    """Shared immutable native checks; each caller supplies its fixed contract."""
     from src.agentauth.task_recovery_eligibility import stopped_source_preparations
 
     identity = {key: task[key] for key in IDENTITY} | task["scope"]
@@ -106,7 +121,7 @@ def _basis(task, grant, operations, validation, events, artifact, *, now=None):
     preparations = stopped_source_preparations(task, grant, operations, now=now)
     if any(row["operation_status"] != "confirmed" for row in preparations):
         raise ValueError("Source preparation must be confirmed")
-    original = [row for row in operations if row["arrived_at"] != AUDIT_KEY]
+    original = [row for row in operations if row["arrived_at"] != audit_key]
     if any(row not in preparations and not row["arrived_at"].startswith(("MODEL#", "TOOL#", "SOURCE#", "PUBLICATION#")) for row in original):
         raise ValueError("Unsupported operation or completion inventory")
     publications = [row for row in original if row["arrived_at"].startswith("PUBLICATION#")]
@@ -126,6 +141,8 @@ def _basis(task, grant, operations, validation, events, artifact, *, now=None):
         "deadline_at",
         "worker_authorized_until",
     }
+    if diagnostic_validator is not None:
+        required.add("failure_diagnostic")
     if (
         set(publication) != required
         or publication["event_id"] != task_ops_partition(task["task_id"])
@@ -139,6 +156,8 @@ def _basis(task, grant, operations, validation, events, artifact, *, now=None):
         # Prospective failure diagnostics, pending receipts and unexpected provider
         # statuses cannot enter this exact historical source contract.
         raise ValueError("Only an untouched historical unknown publication is supported")
+    if diagnostic_validator is not None:
+        diagnostic_validator(publication["failure_diagnostic"])
     _owner(publication["owner_token"])
     deadline, authorized = instant(publication["deadline_at"]), instant(publication["worker_authorized_until"])
     if not authorized <= deadline < (now or datetime.now(UTC)):
@@ -283,7 +302,7 @@ def _basis(task, grant, operations, validation, events, artifact, *, now=None):
     ) or any(not grant.get("workload_" + key) for key in ("uid", "name", "namespace")):
         raise ValueError("Exact admitted publication authority and worker are required")
     return {
-        "contract": CONTRACT,
+        "contract": contract,
         "identity": identity,
         "task": {key: task[key] for key in (*IDENTITY, "scope", "version", "state", "child_exit", "terminal_event_id")},
         "task_sha256": payload_digest(task),
@@ -331,16 +350,30 @@ def validate_proof(proof, basis):
 
 def publication_closure(*, repository, task, grant, operations, validation, tool):
     """Return a validated separate audit, never a runtime result or replay grant."""
+    return _closure(
+        repository=repository,
+        task=task,
+        grant=grant,
+        operations=operations,
+        validation=validation,
+        tool=tool,
+        audit_key=AUDIT_KEY,
+        basis_reader=_basis,
+        proof_validator=validate_proof,
+    )
+
+
+def _closure(*, repository, task, grant, operations, validation, tool, audit_key, basis_reader, proof_validator):
     try:
         audits = [row for row in operations if row["arrived_at"].startswith("PUBLICATION_RECOVERY#")]
         if len(audits) != 1:
             return None
         audit = audits[0]
-        basis = _basis(task, grant, operations, validation, _history(repository, task["task_id"]), _artifact(repository, operations))
+        basis = basis_reader(task, grant, operations, validation, _history(repository, task["task_id"]), _artifact(repository, operations))
         plan = audit["plan"]
         if (
             audit.get("event_id") != task_ops_partition(task["task_id"])
-            or audit.get("arrived_at") != AUDIT_KEY
+            or audit.get("arrived_at") != audit_key
             or audit.get("record_type") != "TASK_OPS"
             or audit.get("schema_version") != "1.0"
             or audit.get("phase") != "complete"
@@ -350,7 +383,7 @@ def publication_closure(*, repository, task, grant, operations, validation, tool
             or basis["tool"] != tool
         ):
             return None
-        validate_proof(plan["proof"], basis)
+        proof_validator(plan["proof"], basis)
         validate_visibility(plan["visibility"], task_id=task["task_id"], frozen=grant["repository_binding"])
         return audit
     except (KeyError, ValueError, TypeError, AttributeError, IndexError):
@@ -383,17 +416,54 @@ async def _settlement(repository, task, grant, operations, budget=None):
 async def reconcile_publication(
     repository, *, task_id, validation_table, evidence, visibility, reason, apply=False, expected_snapshot=None, budget=None
 ):
+    return await _reconcile_publication(
+        repository,
+        task_id=task_id,
+        validation_table=validation_table,
+        evidence=evidence,
+        visibility=visibility,
+        reason=reason,
+        apply=apply,
+        expected_snapshot=expected_snapshot,
+        budget=budget,
+        audit_key=AUDIT_KEY,
+        classification=CLASSIFICATION,
+        basis_reader=_basis,
+        proof_validator=validate_proof,
+        closure_reader=publication_closure,
+        diagnostic_present=False,
+    )
+
+
+async def _reconcile_publication(
+    repository,
+    *,
+    task_id,
+    validation_table,
+    evidence,
+    visibility,
+    reason,
+    apply,
+    expected_snapshot,
+    budget,
+    audit_key,
+    classification,
+    basis_reader,
+    proof_validator,
+    closure_reader,
+    diagnostic_present,
+):
     if not isinstance(reason, str) or not reason.strip() or len(reason) > 1000 or (apply and not expected_snapshot):
         raise ValueError("A reason and exact reviewed apply snapshot are required")
     context = _read(repository, task_id, validation_table)
     task, grant, operations, validation, events, artifact = context
-    basis = _basis(*context)
+    basis = basis_reader(*context)
     settlement = await _settlement(repository, task, grant, operations, budget)
     fresh = await visibility(basis)
     validate_visibility(fresh, task_id=task_id, frozen=grant["repository_binding"])
-    prior = [row for row in operations if row["arrived_at"] == AUDIT_KEY]
+    prior = [row for row in operations if row["arrived_at"] == audit_key]
     if prior:
-        if not publication_closure(repository=repository, task=task, grant=grant, operations=operations, validation=validation, tool=basis["tool"]):
+        if not closure_reader(repository=repository, task=task, grant=grant, operations=operations, validation=validation, tool=basis["tool"]):
             raise ValueError("Stored publication audit differs from immutable native evidence")
         if apply and expected_snapshot != prior[0]["snapshot"]:
             raise ValueError("Apply snapshot differs from the stored audit")
@@ -402,12 +472,12 @@ async def reconcile_publication(
         return {
             "status": "complete",
             "snapshot": prior[0]["snapshot"],
-            "classification": CLASSIFICATION,
+            "classification": classification,
             "task_resumed": False,
             "tool_output_available": False,
         }
     proof = await evidence.read(basis)
-    validate_proof(proof, basis)
+    proof_validator(proof, basis)
     # Historical image verification may take minutes. Observe current provider
     # authority/state again afterwards, including during preview and every apply.
     fresh = await visibility(basis)
@@ -416,12 +486,12 @@ async def reconcile_publication(
     snapshot = payload_digest(plan)
     if _read(repository, task_id, validation_table) != context:
         raise ValueError("Complete native inventory changed during verification")
-    result = {"status": "review", "snapshot": snapshot, "classification": CLASSIFICATION, "task_resumed": False, "tool_output_available": False}
+    result = {"status": "review", "snapshot": snapshot, "classification": classification, "task_resumed": False, "tool_output_available": False}
     if not apply:
         return {**result, "plan": plan}
     if snapshot != expected_snapshot:
         raise ValueError("Recovery snapshot changed; review a fresh preview")
-    audit = base_item(partition=task_ops_partition(task_id), sort_key=AUDIT_KEY, record_type="TASK_OPS", scope=task["scope"]) | {
+    audit = base_item(partition=task_ops_partition(task_id), sort_key=audit_key, record_type="TASK_OPS", scope=task["scope"]) | {
         "phase": "complete",
         "snapshot": snapshot,
         "plan": plan,
@@ -443,8 +513,13 @@ async def reconcile_publication(
     for table, row, keys, serializer in selected:
         condition = _condition(row, key_fields=keys, serializer=serializer)
         if row is basis["publication"]:
-            condition["ConditionExpression"] += " AND attribute_not_exists(#result) AND attribute_not_exists(#diagnostic)"
-            condition["ExpressionAttributeNames"].update({"#result": "result", "#diagnostic": "failure_diagnostic"})
+            condition["ConditionExpression"] += " AND attribute_not_exists(#result)"
+            condition["ExpressionAttributeNames"]["#result"] = "result"
+            if not diagnostic_present:
+                condition["ConditionExpression"] += " AND attribute_not_exists(#diagnostic)"
+                condition["ExpressionAttributeNames"]["#diagnostic"] = "failure_diagnostic"
+            # For prospective receipts _condition already compares the exact
+            # diagnostic map, including every field, in the same transaction.
         checks.append({"ConditionCheck": {"TableName": table, "Key": serializer({key: row[key] for key in keys}), **condition}})
     # The terminal Task/version fence prevents future authority and catches late
     # native accounting. Complete inventories are reread, not truncated to the
@@ -456,6 +531,6 @@ async def reconcile_publication(
         ]
     )
     after = _read(repository, task_id, validation_table)
-    if not publication_closure(repository=repository, task=after[0], grant=after[1], operations=after[2], validation=after[3], tool=basis["tool"]):
+    if not closure_reader(repository=repository, task=after[0], grant=after[1], operations=after[2], validation=after[3], tool=basis["tool"]):
         raise ValueError("Committed publication audit could not be verified")
     return {**result, "status": "complete"}

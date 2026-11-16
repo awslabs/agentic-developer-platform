@@ -20,6 +20,7 @@ from src.agentauth.task_publication_diagnostics import provider_stage
 from src.agentauth.task_repository_policy import validate_frozen_repository
 from src.agentauth.task_repository_scope import ScopedTree, projection, selected, tree_sha
 from src.agentauth.task_repository_source import SourceAssignment, authorize_source_connection
+from src.agentauth.task_repository_workflows import create_ref_with_token, workflow_proof
 
 SHA = r"^[a-f0-9]{40}$"
 
@@ -40,8 +41,9 @@ class PublicationFile(BaseModel):
             or re.search(r"[\x00-\x1f\x7f\\:]", value)
         ):
             raise ValueError("invalid publication path")
-        # Workflow write authority is not part of this Task adapter's grant.
-        if value.casefold().startswith(".github/workflows/"):
+        # Task changes never author workflows or replace their ancestor paths.
+        # A proven inherited subtree may need a ref-only provider credential.
+        if value.casefold() in {".github", ".github/workflows"} or value.casefold().startswith(".github/workflows/"):
             raise ValueError("workflow publication is not admitted")
         return value
 
@@ -92,8 +94,10 @@ def task_publication_branch(task_id, publication_operation_id=None):
 
 
 class TaskGitHubPublication(GitHubProvider):
-    def __init__(self, *, token, binding, task_id, manifest, reauthorize, client=None, publication_operation_id=None):
+    def __init__(self, *, token, binding, task_id, manifest, reauthorize, client=None, publication_operation_id=None, reference_token=None):
         self.manifest, self.reauthorize = manifest, reauthorize
+        self.reference_token = reference_token
+        self._publication_message = None
         self.binding = binding
         self.provider_tree = manifest.tree
         self.provider_base_tree = manifest.base_tree
@@ -151,6 +155,41 @@ class TaskGitHubPublication(GitHubProvider):
             if projected != self.manifest.tree:
                 raise ProviderConflictError("Scoped provider changes differ from validated workspace")
             self.provider_base_tree = tree_sha(snapshot.root)
+
+    async def publish_commit(self, *, changes, message, expected_head, reauthorize):
+        if changes != self.manifest.file_changes() or expected_head is not None:
+            raise OperationRefusedError("Task publication must create its exact validated change")
+        self._publication_message = message
+        return await super().publish_commit(changes=changes, message=message, expected_head=expected_head, reauthorize=reauthorize)
+
+    async def _update_ref(self, sha, *, expected_old, create):
+        if not create or expected_old != self.manifest.source_revision or self._publication_message is None:
+            raise OperationRefusedError("Task publication cannot update or adopt a reference")
+        proof = await workflow_proof(self, self.binding, self.manifest, self.manifest.file_changes())
+        if proof["source_tree"] != self.provider_base_tree or proof["candidate_tree"] != self.provider_tree:
+            raise ProviderConflictError("Workflow inheritance differs from validated publication")
+        prepared = await self._call("GET", f"/repos/{self.repo}/git/commits/{sha}")
+        if (
+            prepared.get("sha") != sha
+            or prepared.get("tree", {}).get("sha") != proof["candidate_tree"]
+            or [parent.get("sha") for parent in prepared.get("parents", [])] != [self.manifest.source_revision]
+            or prepared.get("message") != self._publication_message
+        ):
+            raise ProviderConflictError("Prepared commit differs from authenticated publication")
+        state = await self.read_repository()
+        if state["branch_head"] is not None or state["pull_request"] is not None or state["default_branch_head"] != self.manifest.source_revision:
+            raise ProviderConflictError("Task source or branch changed before reference creation")
+        owner = self.repo.split("/")[0]
+        prior = await self._call("GET", f"/repos/{self.repo}/pulls?head={owner}:{self.assignment.branch}&state=all&per_page=100&page=1")
+        if not isinstance(prior, list) or prior:
+            raise ProviderConflictError("Task reference creation requires complete pull-request absence")
+        if proof["workflow_tree"] is None:
+            await super()._update_ref(sha, expected_old=expected_old, create=True)
+        else:
+            if self.reference_token is None:
+                raise OperationRefusedError("Inherited workflow reference authority is unavailable")
+            token = await self.reference_token()
+            await create_ref_with_token(self, token=token, sha=sha, parent=expected_old)
 
     async def publish(self, *, title, body, changes):
         if not isinstance(title, str) or not title.strip() or len(title) > 255 or not isinstance(body, str) or len(body.encode()) > 16384:
@@ -234,6 +273,16 @@ async def publish_task_change(
         permissions={"contents": "write", "pull_requests": "write", "metadata": "read"},
     )
     await authorize()
+
+    async def reference_token():
+        installation = await authorize()
+        return await installation_token(
+            org_id=tenant,
+            installation_id=installation,
+            repository=binding["repository"],
+            permissions={"contents": "write", "workflows": "write", "metadata": "read"},
+        )
+
     async with TaskGitHubPublication(
         token=token,
         binding=binding,
@@ -242,6 +291,7 @@ async def publish_task_change(
         reauthorize=authorize,
         client=provider_client,
         publication_operation_id=publication_operation_id,
+        reference_token=reference_token,
     ) as provider:
         return await provider.publish(title=title, body=body, changes=changes)
 

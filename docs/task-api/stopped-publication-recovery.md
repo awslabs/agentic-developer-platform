@@ -129,7 +129,7 @@ at the selected patch's `publication-continue` endpoint, with the existing
 candidate replacement or validation result. This path creates no repair Task
 and executes no model or validation job.
 
-Admission requires the exact completed historical audit, the latest selected
+Admission requires an exact completed supported audit, the latest selected
 repair, no rescan or merge effect intent, and an eligible stopped continuation.
 An operator or security stop cannot be rearmed through this path. The service
 independently verifies the retained manifest's bytes and ownership, the original
@@ -174,3 +174,43 @@ status exposes the operation state and evidence counts, not the private manifest
 or publication plan. Neither the historical audit nor a phase completion alone
 claims that security findings were resolved; that requires the native
 verification result.
+
+## Prospective ref-creation refusal
+
+An original Task can also stop with a durable typed `ref_create` / `refused` /
+HTTP 403 diagnostic. This has a separate publication-only contract:
+`task-stopped-ref-refusal-publication-v1`, stored at
+`PUBLICATION_RECOVERY#ref-create-403-v1`. Select it explicitly with
+`--contract ref-create-403` on the maintenance command above; the default remains
+historical. The request fields and preview/review/apply procedure are unchanged.
+
+The prospective reader requires the exact bounded GitHub integration-refusal
+reason, request ID and accepted-permissions hint, and a correlated
+`ProviderRequestError` callback. It verifies thirteen reviewed source hashes
+from the immutable original Gateway image, including the diagnostic collectors.
+The diagnostic is retained verbatim in the proof and transactionally fenced in
+the original publication row. Pending publications, other errors, uncertain
+transport outcomes, active publishers and changed native inventories remain
+ineligible. New source implementations require a separately reviewed evidence
+basis; operators cannot supply replacement source hashes.
+
+Its classification is `ref_creation_refused`, with `provider_http_status: 403`,
+`prior_git_objects: may_exist`, `no_effect_proven: false` and
+`replay_permitted: false`. GitHub's accepted-permissions header describes endpoint
+requirements; it does not identify the actual token permissions or establish
+why that token was refused. The historical validator still rejects prospective
+diagnostics. Generic linked-successor Task recovery does not consume this new
+audit. Only the existing retained-publication Product operation can consume it,
+with all current owner, source, accounting, retained validation and visibility
+checks intact. No repair Task or validation job is repeated.
+
+Before the first branch creation, both ordinary Task publication and retained
+Product publication authenticate the complete source and candidate Git trees.
+The `.github/workflows` subtree must be unchanged, and changes cannot replace
+its ancestor paths. The prepared commit must match the validated tree, source
+parent and exact publication message. Source, branch and all-state pull-request
+absence are checked again before sending. When an unchanged workflow subtree
+exists, a repository-scoped workflow-write token is used for that single exact
+ref POST; it is never installed in a shared client or used for Git-object or
+pull-request writes. A repository without workflows uses the ordinary contents
+permission. Refusal or an uncertain response is never automatically retried.
