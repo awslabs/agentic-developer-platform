@@ -40,7 +40,7 @@ terraform-plan:
 
 aws-identity:
   image:
-    name: public.ecr.aws/aws-cli/aws-cli:2
+    name: public.ecr.aws/aws-cli/aws-cli:2.40.4@sha256:eaf444b45380050f920ab07492754aa76223dd90234e51c1f92c2e9391b5ee6b
     entrypoint: [""]
   environment:
     name: Dev
@@ -53,7 +53,7 @@ aws-identity:
 # Copy build-ecr.sh beside this example into your repository's ci/ directory.
 container-build:
   image:
-    name: public.ecr.aws/aws-cli/aws-cli:2
+    name: public.ecr.aws/aws-cli/aws-cli:2.40.4@sha256:eaf444b45380050f920ab07492754aa76223dd90234e51c1f92c2e9391b5ee6b
     entrypoint: [""]
   environment:
     name: Dev
