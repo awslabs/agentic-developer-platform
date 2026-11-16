@@ -83,6 +83,10 @@ resource "aws_iam_policy" "runner_activation" {
         Resource = [for name in ["manager-alive", "registration-receipt"] : "arn:aws:ssm:${var.aws_region}:${var.account_id}:parameter/adp/${var.environment}/gitlab-runners/${var.runner_activation.group_id}/${name}"]
       },
       {
+        Sid      = "ReadRunnerCiGateway", Effect = "Allow", Action = ["ssm:GetParameter", "ssm:ListTagsForResource"]
+        Resource = "arn:aws:ssm:${var.aws_region}:${var.account_id}:parameter/adp/${var.environment}/gateway/apigw-invoke-url"
+      },
+      {
         Sid      = "ReadRunnerCacheControls", Effect = "Allow"
         Action   = ["s3:ListBucket", "s3:GetBucketLocation", "s3:GetBucketPolicy", "s3:GetBucketAcl", "s3:GetBucketCORS", "s3:GetBucketWebsite", "s3:GetBucketVersioning", "s3:GetAccelerateConfiguration", "s3:GetBucketRequestPayment", "s3:GetBucketLogging", "s3:GetLifecycleConfiguration", "s3:GetReplicationConfiguration", "s3:GetEncryptionConfiguration", "s3:GetBucketObjectLockConfiguration", "s3:GetBucketTagging", "s3:GetBucketPublicAccessBlock"]
         Resource = local.runner_activation_cache_bucket
